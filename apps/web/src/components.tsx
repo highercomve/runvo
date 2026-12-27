@@ -65,7 +65,7 @@ export function ProjectPauseBanner({ client, projectId }: { client: Client; proj
     return scheduleAt(until, () => setRefreshKey((k) => k + 1), browserTimers);
   }, [until, expired]);
 
-  const text = projectPause ? formatPauseText(projectPause, undefined, "This project is paused") : undefined;
+  const text = projectPause ? `${formatPauseText(projectPause, undefined, "This project is paused")}. Its schedules wait.` : undefined;
   if (!text) return null;
 
   const onGoOn = async () => {

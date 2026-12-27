@@ -4,6 +4,7 @@ import type { Make, Runs } from "../interfaces";
 import { unfinished } from "../projects";
 import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
+import { scheduleOf } from "../triggers";
 import { addJobs, apply, unfinishedRuns } from "./change";
 import { previewOf, runLine, runView } from "./view";
 import { makeWork } from "./work";
@@ -28,16 +29,21 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       const { facts, jobs } = runRules.begin(id, compiled, inputs, given(clock));
       const begin = clock.now();
       const key = queueKeyOf(pipeline, compiled, inputs);
-      const queueKey = key.ok ? key.value : undefined;
+      const scheduleId = scheduleOf(by);
+      const scheduleTrigger = scheduleId !== undefined ? tx.table("triggers").get(scheduleId) : undefined;
+      const scheduleOverlap = scheduleTrigger?.settings.overlap;
+      const useScheduleQueue = !(key.ok && key.value !== undefined && compiled.pipeline.concurrency) && scheduleId !== undefined && (scheduleOverlap === "skip" || scheduleOverlap === "queue");
+      const queueKey = useScheduleQueue ? `schedule:${scheduleId}` : key.ok ? key.value : undefined;
+      const queueMode = useScheduleQueue ? ("queue" as const) : compiled.pipeline.concurrency?.on_conflict;
       let queueState: "holder" | "waiting" | undefined;
       let queueSeq: number | undefined;
       let hold = true;
-      if (queueKey !== undefined && compiled.pipeline.concurrency) {
+      if (queueKey !== undefined && queueMode) {
         const arrived = arriveQueue(
           tx,
           clock,
           queueKey,
-          compiled.pipeline.concurrency.on_conflict,
+          queueMode,
           id,
           (holder) => {
             apply(tx, clock, holder.id, { is: "tap", button: "stop_run", by: { service: "app", id: "concurrency" }, basis: holder.facts.basis });
@@ -57,6 +63,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         version,
         startKey,
         by,
+        ...(scheduleId !== undefined && { scheduleId }),
         trust,
         ...(queueKey !== undefined && { queueKey }),
         ...(queueState && { queueState }),

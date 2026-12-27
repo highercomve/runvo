@@ -108,7 +108,7 @@ test("a pause during the check of the repository refuses the start of a key, not
   expect(await world.services.starts["start.now"](key, { pipeline: world.id, inputs: {} }, request("job"))).toEqual({ ok: true, value: { checking: "page:k:job" } });
   await world.services.system["system.pause"](who, { on: true, project }, request("pause"));
   for (const id of ["page:tap", "page:k:job"]) await drainChecks(world, world.services, id);
-  expect(await world.get("page:k:job")).toMatchObject({ value: { state: "refused", problem: "Runvo is paused." } });
+  expect(await world.get("page:k:job")).toMatchObject({ value: { state: "refused", problem: "Runvo was paused." } });
   expect(await world.get("page:tap")).toMatchObject({ value: { state: "started" } });
 });
 

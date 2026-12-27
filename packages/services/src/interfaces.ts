@@ -46,7 +46,7 @@ export interface Agents extends Handles<"agent"> {
 }
 export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
-  due(now: c.Time): void;
+  due(now: c.Time, trigger?: c.TriggerId): void;
 }
 export interface Connections extends Handles<"connection" | "secret" | "tool"> {
   forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result<{ id: c.SecretId; version: number; as: string }[]>;
@@ -87,6 +87,6 @@ export interface Live {
 }
 
 /** The modules of M1a. */
-export type Services = { door: Door; projects: Projects; pipelines: Pipelines; starts: Starts; runs: Runs; inbox: Inbox; people: People; system: System; live: Live };
+export type Services = { door: Door; projects: Projects; pipelines: Pipelines; starts: Starts; runs: Runs; inbox: Inbox; people: People; system: System; triggers: Triggers; live: Live };
 /** Each module is made from the ports; it finds the others through `all()`, and only after everything is made. */
 export type Make<M> = (ports: Ports, all: () => Services) => M;

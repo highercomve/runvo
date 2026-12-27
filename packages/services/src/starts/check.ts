@@ -16,6 +16,7 @@ import type { Clock, Ports, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { syncPins } from "../retention";
+import { recordScheduleStartResult } from "../triggers";
 
 const CHECK_TIMEOUT_SECONDS = 15 * 60;
 const MAX_CHECK_ATTEMPTS = 3;
@@ -95,6 +96,7 @@ function refuseStart(
     const current = tx.table("start_requests").get(id);
     if (current?.state !== "checking") return;
     tx.table("start_requests").replace(current, { ...current, ...extra, state: "refused", problem });
+    recordScheduleStartResult(tx, ports.clock.now(), current, { outcome: "failed", reason: problem });
     if (cleanup) enqueueCleanup(tx, cleanup.execution, cleanup.disposition);
     if (deleteFile) enqueueDeleteFile(tx, deleteFile.file, deleteFile.execution, deleteFile.owner, deleteFile.epoch);
     if (tx.table("settings").get("stop_all")) {
@@ -434,31 +436,22 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
   ports.store.change((tx) => {
     const current = tx.table("start_requests").get(startId);
     if (current?.state !== "checking" || current.run) return;
-    const pipeline = tx.table("pipelines").get(current.pipeline);
-    const paused = pipeline && current.untapped && services.system.pausedAt(pipeline.project, ports.clock.now());
-    if (current.checkStopping || !pipeline || pipeline.removedAt !== undefined || paused) {
+    const refuseIt = (problem: string, outcome: "skipped" | "failed" = "skipped") => {
       if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
-      tx.table("start_requests").replace(current, {
-        ...current,
-        state: "refused",
-        problem: current.checkStopping ? "Stopped." : paused ? "Runvo is paused." : "The pipeline was deleted.",
-        checkExecution: undefined,
-        checkAdmitted: false,
-      });
-      return;
+      tx.table("start_requests").replace(current, { ...current, state: "refused", problem, checkExecution: undefined, checkAdmitted: false });
+      recordScheduleStartResult(tx, ports.clock.now(), current, { outcome, reason: problem });
+    };
+    if (current.checkStopping) return refuseIt("Stopped.");
+    const pipeline = tx.table("pipelines").get(current.pipeline);
+    if (!pipeline || pipeline.removedAt !== undefined) return refuseIt("The pipeline was deleted.");
+    if (current.untapped && services.system.pausedAt(pipeline.project, ports.clock.now())) return refuseIt("Runvo was paused.");
+    if (current.scheduleId !== undefined) {
+      const schedule = tx.table("triggers").get(current.scheduleId);
+      if (!schedule || schedule.removedAt !== undefined) return refuseIt("The schedule was deleted.");
+      if (!schedule.on) return refuseIt("The schedule was switched off.");
     }
     const queueKey = queueKeyOf(current.pipeline, compiled, current.inputs);
-    if (!queueKey.ok) {
-      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
-      tx.table("start_requests").replace(current, {
-        ...current,
-        state: "refused",
-        problem: queueKey.problems[0]?.text ?? "Invalid concurrency key.",
-        checkExecution: undefined,
-        checkAdmitted: false,
-      });
-      return;
-    }
+    if (!queueKey.ok) return refuseIt(queueKey.problems[0]?.text ?? "Invalid concurrency key.", "failed");
     if (queueKey.value !== undefined && compiled.pipeline.concurrency?.on_conflict === "skip") {
       const { holder, waiting } = queueLine(tx, queueKey.value);
       const decision = queueRules.arrive(
@@ -467,20 +460,14 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
         waiting.map((run) => run.id),
         current.startKey as RunId,
       );
-      if (decision.skip) {
-        const problem = "Skipped because another run with the same key is already running or waiting.";
-        if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
-        tx.table("start_requests").replace(current, {
-          ...current,
-          state: "refused",
-          problem,
-          checkExecution: undefined,
-          checkAdmitted: false,
-        });
-        return;
-      }
+      if (decision.skip) return refuseIt("Skipped because another run with the same key is already running or waiting.");
     }
-    const run = services.runs.create(tx, { pipeline: current.pipeline, inputs: current.inputs, by: current.by, startKey: current.startKey, origin: current.origin, tapped: true }, compiled, "trusted");
+    const run = services.runs.create(
+      tx,
+      { pipeline: current.pipeline, inputs: current.inputs, by: current.by, startKey: current.startKey, origin: current.origin, tapped: !current.untapped },
+      compiled,
+      "trusted",
+    );
     const runRow = tx.table("runs").get(run);
     if (runRow) {
       const updated = { ...runRow, repo: repoUrl, commit: current.commit, checkoutFile: current.checkoutFile };
@@ -498,5 +485,6 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
       syncPins(tx, updated);
     }
     tx.table("start_requests").replace(current, { ...current, state: "started", run, checkExecution: undefined, checkAdmitted: false });
+    recordScheduleStartResult(tx, ports.clock.now(), current, { outcome: "started", reason: "Started.", run });
   });
 }

@@ -16,6 +16,7 @@ import type {
   RunState,
   StepName,
   Time,
+  TriggerId,
   Trust,
   UserId,
   Value,
@@ -38,6 +39,7 @@ export interface Tables {
     by: Actor;
     startKey: string;
     origin: Origin;
+    scheduleId?: TriggerId;
     state: "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
     problem?: string;
@@ -52,7 +54,7 @@ export interface Tables {
     checkAdmitted?: boolean;
     checkPublished?: boolean;
     checkStopping?: boolean;
-    /** Asked by a key: a pause also refuses it at the end of the check. */
+    /** Asked by a key or a schedule: a pause also refuses it at the end of the check. */
     untapped?: true;
     at: Time;
   };
@@ -64,6 +66,7 @@ export interface Tables {
     version: number;
     startKey: string;
     by: Actor;
+    scheduleId?: TriggerId;
     trust: Trust;
     queueKey?: string;
     repo?: string;
@@ -144,6 +147,21 @@ export interface Tables {
   audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean /** The name of the key that asked. */; key?: string };
   /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */
   requests: { id: string; action: Action; answer: unknown; at: Time };
+  /** Triggers (schedules in M1b; other kinds come later). */
+  triggers: {
+    id: TriggerId;
+    project: ProjectId;
+    pipeline: PipelineId;
+    kind: "http" | "github" | "gitlab" | "gmail" | "schedule";
+    on: boolean;
+    settings: Record<string, unknown>;
+    by: Actor;
+    nextAt?: Time;
+    lastAt?: Time;
+    lastResult?: { at: Time; plannedAt?: Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: RunId };
+    problem?: string;
+    removedAt?: Time;
+  };
 }
 /** Where a request arrived. Sessions of one don't count on another. */
 export type Listener = "local" | "private" | "public_app";

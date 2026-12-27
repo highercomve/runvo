@@ -6,6 +6,7 @@ import { allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
 import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
+import { formatStartedBy, removeSchedulesForPipeline } from "../triggers";
 import { examples } from "./examples";
 
 const PAGE = 50;
@@ -33,7 +34,7 @@ function pipelineOf(tx: ReadTx, id: PipelineId): Row<"pipelines"> | undefined {
 function lastRunOf(tx: ReadTx, { id, name }: Row<"pipelines">): RunLine | undefined {
   const run = tx.table("runs").find({ pipeline: id }, { limit: 1 })[0];
   if (!run) return undefined;
-  const startedBy = "user" in run.by ? (tx.table("users").get(run.by.user)?.name ?? run.by.user) : run.by.service;
+  const startedBy = formatStartedBy(tx, run.by, run.begin);
   return { id: run.id, pipeline: id, name, state: run.state, startedBy, begin: run.begin, ...(run.end !== undefined && { end: run.end }), trust: run.trust };
 }
 
@@ -179,8 +180,10 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
           return refuse("changed_meanwhile", "A run of this pipeline isn't over. Stop it first.");
         tx.table("pipelines").replace(row, { ...row, removedAt: clock.now() });
         tx.table("settings").remove(savedInputsKey(id));
+        removeSchedulesForPipeline(tx, id, clock.now());
         stopCheckingStarts(tx, clock, id);
         changed(tx, clock.now(), "pipelines", who.actor);
+        changed(tx, clock.now(), "triggers", who.actor);
         return ok(null);
       });
     },

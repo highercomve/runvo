@@ -5,6 +5,7 @@ import { allowsProject } from "../people";
 import { savedInputsKey } from "../pipelines";
 import { trustedReposKey } from "../starts/check";
 import { changed } from "../system";
+import { removeSchedulesForProject } from "../triggers";
 
 export const unfinished = (state: RunState): boolean => state === "queued" || state === "running" || state === "waiting";
 export function projectOf(tx: ReadTx, id: ProjectId): Row<"projects"> | undefined {
@@ -70,8 +71,10 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
             tx.table("settings").remove(savedInputsKey(pipeline.id));
           }
         }
+        removeSchedulesForProject(tx, id, now);
         changed(tx, now, "projects", who.actor);
         changed(tx, now, "pipelines", who.actor);
+        changed(tx, now, "triggers", who.actor);
         return ok(null);
       });
     },

@@ -9,6 +9,7 @@ export * from "./projects";
 export * from "./runs";
 export * from "./starts";
 export * from "./system";
+export * from "./triggers";
 
 import type { Ports } from "@runvo/ports";
 import { makeDoor } from "./door";
@@ -21,6 +22,7 @@ import { makeProjects } from "./projects";
 import { makeRuns } from "./runs";
 import { makeStarts } from "./starts";
 import { makeSystem } from "./system";
+import { makeTriggers } from "./triggers";
 
 /** All modules put together. */
 export function makeServices(ports: Ports): Services {
@@ -34,6 +36,7 @@ export function makeServices(ports: Ports): Services {
     inbox: makeInbox(ports, all),
     people: makePeople(ports, all),
     system: makeSystem(ports, all),
+    triggers: makeTriggers(ports, all),
     live: makeLive(ports, all),
   };
   return services;

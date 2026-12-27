@@ -658,7 +658,7 @@ export function RunPage({
               <StateBadge state={run.state} />
             </div>
             <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
-              Started by {showHiddenChars(run.startedBy)} · {words.time(run.begin, Date.now())}
+              Started by {run.startedBy.startsWith("schedule ") ? `the ${showHiddenChars(run.startedBy)}` : showHiddenChars(run.startedBy)} · {words.time(run.begin, Date.now())}
               {run.end !== undefined ? ` · took ${formatDuration(run.begin, run.end)}` : ""} · v{run.version}
               {run.trust !== "trusted" ? ` · ${run.trust}` : ""}
             </p>

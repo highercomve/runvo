@@ -29,6 +29,7 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
     inbox: services.inbox,
     person: services.people,
     system: services.system,
+    trigger: services.triggers,
   };
   return modules[action.slice(0, action.indexOf("."))];
 }

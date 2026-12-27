@@ -6,7 +6,7 @@ import { type RunId, reached } from "@runvo/core";
 import type { Job, Page, ReadTx, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 import { replaceFile } from "./disk";
 
-const migrations = ["001.sql", "002.sql", "003.sql", "004.sql", "006.sql", "007.sql", "008.sql"];
+const migrations = ["001.sql", "002.sql", "003.sql", "004.sql", "006.sql", "007.sql", "008.sql", "009.sql"];
 const mib = 1024 * 1024;
 type Query = <R = unknown>(sql: string) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
 

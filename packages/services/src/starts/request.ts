@@ -3,6 +3,7 @@ import type { Clock, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
+import { scheduleOf } from "../triggers";
 
 /** The start key of a request. Each key has its own, so that it never gets the start of another caller. */
 export const startKeyOf = (what: "page" | "again", { key }: Caller, request: RequestId): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
@@ -70,6 +71,7 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
   const allowed = policyRules.check(saved.compiled, { project: pipeline.project, trust: "trusted", images: Object.keys(saved.images) });
   if (!allowed.ok) return allowed;
 
+  const scheduleId = scheduleOf(by);
   if (workspace.value) {
     tx.table("start_requests").add({
       id: startKey,
@@ -79,6 +81,8 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
       by,
       startKey,
       origin,
+      ...(!tapped && { untapped: true as const }),
+      ...(scheduleId !== undefined && { scheduleId }),
       state: "checking",
       repo: workspace.value.repo,
       ref: workspace.value.ref,
@@ -106,7 +110,19 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
     }
   }
 
-  const request = { id: startKey, pipeline: id, version: saved.version, inputs: inputs.value, by, startKey, origin, state: "checking" as const, at: clock.now() };
+  const request = {
+    id: startKey,
+    pipeline: id,
+    version: saved.version,
+    inputs: inputs.value,
+    by,
+    startKey,
+    origin,
+    ...(!tapped && { untapped: true as const }),
+    ...(scheduleId !== undefined && { scheduleId }),
+    state: "checking" as const,
+    at: clock.now(),
+  };
   tx.table("start_requests").add(request);
   const run = runs.create(tx, { ...start, inputs: inputs.value }, saved.compiled, "trusted");
   tx.table("start_requests").replace(request, { ...request, state: "started", run });

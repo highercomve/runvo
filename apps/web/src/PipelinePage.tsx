@@ -4,6 +4,7 @@ import { type Device, drawPipelineYaml, isRepoListedError, openPipelineView, sho
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, useStartChecking } from "./components";
+import { SchedulesSection } from "./SchedulesSection";
 import { useScreen, useWatched } from "./useScreen";
 
 export function PipelinePage({
@@ -354,7 +355,7 @@ export function PipelinePage({
             ) : null}
 
             {inputEntries.length === 0 ? (
-              <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+              <p className="text-sm mb-3 mt-0" style={{ color: "var(--muted)" }}>
                 This pipeline has no inputs.
               </p>
             ) : (
@@ -461,6 +462,17 @@ export function PipelinePage({
             </button>
           </section>
         </div>
+
+        {state.pipelineId ? (
+          <SchedulesSection
+            client={client}
+            projectId={projectId}
+            pipelineId={state.pipelineId}
+            inputRules={state.inputRules}
+            savedInputs={state.savedInputs}
+            hasConcurrencyKey={/^concurrency:/m.test(state.yaml)}
+          />
+        ) : null}
       </div>
     </PageShell>
   );

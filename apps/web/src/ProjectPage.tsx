@@ -295,7 +295,7 @@ export function ProjectPage({
                   <div className="min-w-0 space-y-0.5">
                     <div className="font-semibold text-sm truncate">{showHiddenChars(run.name)}</div>
                     <div className="text-xs flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={{ color: "var(--muted)" }}>
-                      <span>by {showHiddenChars(run.startedBy)}</span>
+                      <span>{run.startedBy.startsWith("schedule ") ? `by the ${showHiddenChars(run.startedBy)}` : `by ${showHiddenChars(run.startedBy)}`}</span>
                       <span>·</span>
                       <span>{words.time(run.begin, Date.now())}</span>
                       <span>·</span>

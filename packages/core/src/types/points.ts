@@ -11,6 +11,7 @@ export type Point =
   | "server.restart_saved"
   | "server.log_written"
   | "server.start_saved"
+  | "server.schedule_saved"
   | "runner.before_create"
   | "runner.created"
   | "runner.before_start"

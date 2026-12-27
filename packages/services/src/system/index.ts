@@ -81,7 +81,7 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
 }
 
 /** Tells open pages that a list has changed. */
-export function changed(tx: Tx, at: Time, what: "projects" | "pipelines" | "system", by?: Actor) {
+export function changed(tx: Tx, at: Time, what: "projects" | "pipelines" | "triggers" | "system", by?: Actor) {
   tx.events.add({ at, about: {}, is: "changed", data: { what }, ...(by && { by }) });
 }
 

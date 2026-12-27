@@ -3,5 +3,6 @@ export * from "./access";
 export * from "./pipeline";
 export * from "./queue";
 export * from "./runs";
+export * from "./schedules";
 export * from "./trust";
 export * from "./types";

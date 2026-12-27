@@ -12,7 +12,7 @@ const TICK = 500;
 const LEASE_SECONDS = 10;
 /** Places for jobs that ask the runner for something that may take long. All others are worked on at once, so nothing holds up a Stop. */
 const PLACES = 50;
-const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "expire_approval", "stop", "raise_epoch", "lock_runner"];
+const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "expire_approval", "stop", "raise_epoch", "lock_runner", "schedule_due"];
 const RECONCILE = 60_000;
 const SOON = 1000;
 /** One kept copy goes each time while the disk is in an emergency, and the disk is measured in between. */
@@ -265,6 +265,10 @@ export function makeWork(ports: Ports, all: () => Services) {
       case "check_start":
         await all().starts.check(job.start);
         return task.done();
+      case "schedule_due":
+        if (all().system.locked() !== undefined) return task.again(RECONCILE);
+        all().triggers.due(clock.now(), job.trigger);
+        return task.done();
       case "tidy_up":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
         await tidyUp(ports);
@@ -337,6 +341,20 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (life.connection === connection) life.ready = true;
       // Freed slots do this by themselves; this is for a limit that was raised.
       store.change(startWaiting);
+      // Catch up schedules after downtime or clock changes, yielding between schedules.
+      if (all().system.locked() === undefined) {
+        const ids = store.read((tx) =>
+          tx
+            .table("triggers")
+            .find({ kind: "schedule", on: true })
+            .filter((row) => row.removedAt === undefined && row.nextAt !== undefined)
+            .map((row) => row.id),
+        );
+        for (let i = 0; i < ids.length; i++) {
+          if (i > 0) await new Promise<void>((done) => setTimeout(done, 0));
+          all().triggers.due(clock.now(), ids[i]);
+        }
+      }
     } catch {
       // The runner can't be reached. Nothing changes and nothing starts until it is back.
       if (life.connection === connection) life.ready = false;

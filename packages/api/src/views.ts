@@ -82,6 +82,7 @@ export type TriggerView = {
   on: boolean;
   settings: Record<string, unknown>;
   nextAt?: c.Time;
+  lastResult?: { at: c.Time; plannedAt?: c.Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: c.RunId };
   problem?: string;
 };
 export type ConnectionView = {

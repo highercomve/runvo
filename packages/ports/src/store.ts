@@ -1,4 +1,4 @@
-import type { Actor, ExecutionId, FileId, Given, KnowledgeId, LogLine, ProjectId, Result, RunId, RunJob, Time } from "@runvo/core";
+import type { Actor, ExecutionId, FileId, Given, KnowledgeId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
 import type { Tables } from "./rows";
 
 /** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
@@ -36,6 +36,7 @@ export type Job = {
     | { do: "check_start"; start: string }
     | { do: "cleanup_check"; execution: ExecutionId; disposition: "saved" | "dropped" }
     | { do: "delete_check_file"; file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }
+    | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
     | { do: "tidy_up" }
     | { do: "lock_runner" };
 };

@@ -3,6 +3,7 @@ import { type Actor, type Compiled, id, runRules } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
+import { formatStartedBy } from "../triggers";
 
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
 const SHOWN = 20_000;
@@ -11,7 +12,7 @@ type Run = Row<"runs">;
 
 export function runLine(tx: ReadTx, run: Run, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
   const { id, pipeline, facts, state, by, begin, end, trust } = run;
-  const startedBy = "user" in by ? (tx.table("users").get(by.user)?.name ?? by.user) : by.service;
+  const startedBy = formatStartedBy(tx, by, begin);
   const waitingFor = waitingForOf(tx, run, knownHolders);
   return { id, pipeline, name: facts.compiled.pipeline.name, state, startedBy, begin, ...(end !== undefined && { end }), trust, ...(waitingFor && { waitingFor }) };
 }
