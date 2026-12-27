@@ -125,6 +125,7 @@ Get the new version, build it, and start it. Your projects and runs stay.
 
 ```sh
 git pull
+./start stop
 ./setup
 ./start
 ```

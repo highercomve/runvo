@@ -17,15 +17,12 @@ export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "orig
 });
 
 /** What a pipeline may say, but the engine can't do yet. */
-function notYet({ pipeline, steps }: Compiled): Result<null> {
+function notYet({ steps }: Compiled): Result<null> {
   const no = (what: string, step?: string) => refuse("unavailable", `${what} can't run yet.`, step ? { step } : undefined);
-  if (pipeline.workspace && pipeline.workspace.connection !== "public") {
-    return refuse("unavailable", `Only connection "public" is supported yet; "${pipeline.workspace.connection}" can't run yet.`);
-  }
   for (const { step } of steps) {
     if (step.type === "agent") return no("Agent steps", step.id);
     if (step.type === "approval") continue;
-    if (step.secrets?.length || step.tools?.length) return no("Steps with secrets or tools", step.id);
+    if (step.tools?.length) return no("Steps with tools", step.id);
     if (step.resources?.memory && !memoryMb(step.resources.memory)) return refuse("invalid", 'Write the memory like "512m" or "2g".', { step: step.id, field: "resources.memory" });
   }
   return ok(null);
@@ -46,7 +43,7 @@ function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Re
 }
 
 /** Checks a start and makes its run, in one transaction. Without a version it takes the newest. The same start key always gives the same run. */
-export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start: StartRequest, version?: number, mustBeVersion?: number): Result<{ run?: RunId; checking?: string }> {
+export function startRun(tx: Tx, clock: Clock, { runs, system, connections }: Services, start: StartRequest, version?: number, mustBeVersion?: number): Result<{ run?: RunId; checking?: string }> {
   const { pipeline: id, by, startKey, origin, tapped } = start;
   const before = tx.table("start_requests").get(startKey);
   if (before?.run) return ok({ run: before.run });
@@ -63,10 +60,18 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
   if (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length) return refuse("unavailable", "Only you can start runs yet.");
   const able = notYet(saved.compiled);
   if (!able.ok) return able;
+  for (const { step } of saved.compiled.steps) {
+    if (step.type !== "script" || !step.secrets?.length) continue;
+    const found = connections.forStep(tx, pipeline.project, step.secrets, "trusted");
+    if (!found.ok) return refuse("unavailable", `${step.id}: ${found.problems[0]?.text ?? "A secret is unavailable."}`);
+  }
   const inputs = pipelineText.inputs(saved.compiled.pipeline, start.inputs);
   if (!inputs.ok) return inputs;
   const workspace = resolveWorkspace(saved.compiled, inputs.value);
   if (!workspace.ok) return workspace;
+  const connectionName = saved.compiled.pipeline.workspace?.connection;
+  const connection = workspace.value && connectionName && connectionName !== "public" ? connections.forCheckout(tx, connectionName, new URL(workspace.value.repo).origin) : undefined;
+  if (connection && !connection.ok) return connection;
   const broken = Object.entries(saved.images).find(([, image]) => !image.digest && image.problem);
   if (broken) return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
   // One that is still being fetched is fine: its step waits for the digest.
@@ -88,6 +93,7 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
       state: "checking",
       repo: workspace.value.repo,
       ref: workspace.value.ref,
+      ...(connectionName && connectionName !== "public" && connection?.ok && { connection: connectionName, connectionId: connection.value.id, connectionVersion: connection.value.version }),
       ...(!tapped && { untapped: true }),
       at: clock.now(),
     });

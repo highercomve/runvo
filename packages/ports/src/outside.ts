@@ -47,10 +47,28 @@ export interface Channel {
   listen(got: (message: { id: string; from: string; text?: string; button?: string; replyTo?: string }) => Promise<void>): { close(): Promise<void> };
 }
 
+/** Hides secrets in what is saved or shown. */
+export interface Mask {
+  text(whole: string): string;
+  stream(): MaskStream;
+}
+/** The same for a text that comes in pieces, so that a secret cut in two is hidden as well. */
+export interface MaskStream {
+  add(piece: string): void;
+  /** The next piece, hidden. Undefined while a secret may have begun in it, or when there is none. */
+  take(): string | undefined;
+  /** Doesn't wait any longer: what may be the beginning of a secret is hidden. */
+  hide(): void;
+  /** Nothing comes any more. */
+  end(): void;
+}
+
 /** Encrypts and masks. Only the vault ever holds the master key. */
 export interface Vault {
-  seal(value: string): Uint8Array;
-  open(sealed: Uint8Array): string;
-  mask(text: string, secrets: c.SecretId[]): string;
-  recoveryKey(): string;
+  seal(value: string, id: string, version: number): string;
+  open(sealed: string, id: string, version: number): string;
+  mask(values: string[]): Mask;
+  makeRecovery(): { key: string; publicKey: string; sealed: { from: string; nonce: string; box: string } };
+  stageRecovery(sealed: { from: string; nonce: string; box: string }, key: string): c.Result<string>;
+  activateRecovery(hash: string): void;
 }

@@ -16,6 +16,7 @@ function workspace() {
     runner: join(root, "vol-runner"),
     files: join(root, "vol-files"),
     run: join(root, "vol-run"),
+    keys: join(root, "vol-keys"),
   };
   for (const dir of Object.values(volumes)) Bun.spawnSync(["mkdir", "-p", dir]);
   return { root, stateDir, volumes };
@@ -44,13 +45,48 @@ describe("runSetup", () => {
     expect(existsSync(join(ws.volumes.runner, RUNNER_DB))).toBe(true);
 
     const inst = openInstallation("inst-1");
-    for (const [name, folder] of Object.entries(ws.volumes) as ["app" | "runner" | "files" | "run", string][]) {
+    for (const [name, folder] of Object.entries(ws.volumes) as ["app" | "runner" | "files" | "run" | "keys", string][]) {
       expect((await inst.check(name, folder)).ok).toBe(true);
     }
 
     // Running again reports alreadyReady without error.
     const again = await runSetup({ id: "inst-1", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
     expect(again).toEqual({ ok: true, value: { id: "inst-1", alreadyReady: true } });
+  }, 60_000);
+
+  test("updates a ready installation by marking a new empty keys volume", async () => {
+    const ws = workspace();
+    expect((await runSetup({ id: "inst-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    for (const name of readdirSync(ws.volumes.keys)) unlinkSync(join(ws.volumes.keys, name));
+    const updated = await runSetup({ id: "inst-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    expect(updated).toEqual({ ok: true, value: { id: "inst-upgrade", alreadyReady: true } });
+    expect((await openInstallation("inst-upgrade").check("keys", ws.volumes.keys)).ok).toBe(true);
+  }, 60_000);
+
+  test("an update asks to stop a running server before marking keys", async () => {
+    const ws = workspace();
+    expect((await runSetup({ id: "inst-busy", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    for (const name of readdirSync(ws.volumes.keys)) unlinkSync(join(ws.volumes.keys, name));
+    const { openStore } = await import("@runvo/db");
+    const running = openStore(join(ws.volumes.app, APP_DB), "inst-busy");
+    try {
+      const update = await runSetup({ id: "inst-busy", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+      expect(update).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("./start stop") }] });
+    } finally {
+      running.close();
+    }
+  }, 60_000);
+
+  test("a lost keys volume explains recovery", async () => {
+    const ws = workspace();
+    expect((await runSetup({ id: "inst-lost-keys", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    const { openStore } = await import("@runvo/db");
+    const db = openStore(join(ws.volumes.app, APP_DB), "inst-lost-keys");
+    db.change((tx) => tx.table("settings").add({ id: "keys", value: { version: 1 } }));
+    db.close();
+    for (const name of readdirSync(ws.volumes.keys)) unlinkSync(join(ws.volumes.keys, name));
+    const update = await runSetup({ id: "inst-lost-keys", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    expect(update).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("Restore a backup into a new folder") }] });
   }, 60_000);
 
   test.each(["setup.markers", "setup.first_database", "setup.databases"] satisfies Point[])(

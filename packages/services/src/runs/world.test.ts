@@ -1,7 +1,7 @@
 // For the tests of this folder: a server that can be killed at any point, and a runner, a disk and an owner that outlive it.
 import { type Caller, type ExecutionId, onPoint, type RequestId, type RunFacts, type RunId, type UserId } from "@runvo/core";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
-import type { Backend, Clock, Ports } from "@runvo/ports";
+import type { Backend, Clock, Ports, Vault } from "@runvo/ports";
 import { makeServices } from "..";
 import type { Services } from "../interfaces";
 
@@ -15,7 +15,7 @@ export type Play = (step: string, time: number) => Ending | "never";
 const forever = new Promise<never>(() => {});
 onPoint(() => {});
 
-export function makeWorld(play: Play = (step) => ({ success: true, output: `from ${step}` }), change: (backend: Backend, clock: Clock) => Partial<Backend> = () => ({})) {
+export function makeWorld(play: Play = (step) => ({ success: true, output: `from ${step}` }), change: (backend: Backend, clock: Clock) => Partial<Backend> = () => ({}), vault?: Vault) {
   const disk = { store: fakeStore(), logs: fakeLogs(), files: fakeFiles(), clock: fakeClock() };
   const runner = fakeBackend();
   const own = change(runner, disk.clock);
@@ -63,6 +63,7 @@ export function makeWorld(play: Play = (step) => ({ success: true, output: `from
       logs: mortal(disk.logs, ["create", "append", "confirm", "compare"]),
       files: mortal(disk.files, ["save"]),
       backend: mortal(backend, ["launch", "stop", "raise_epoch", "collect", "publish", "take_back", "cleanup", "inspect", "prepare_image", "set_allowed_images"]),
+      ...(vault && { vault }),
     };
     program.services = makeServices(ports);
     return program;

@@ -1,7 +1,7 @@
 // What the app does. Pages, triggers, bots, the CLI and the main agent all end up here, so a rule holds for all of them.
 import type { LiveEvent, Operations, Topic } from "@runvo/api";
 import type * as c from "@runvo/core";
-import type { Incoming, Listener, Ports, Tx } from "@runvo/ports";
+import type { Incoming, Listener, Ports, ReadTx, Tx } from "@runvo/ports";
 
 type Of<Group extends string> = Extract<c.Action, `${Group}.${string}`>;
 /** A module answers all operations of its groups. A missing one doesn't compile. */
@@ -50,6 +50,7 @@ export interface Triggers extends Handles<"trigger"> {
 }
 export interface Connections extends Handles<"connection" | "secret" | "tool"> {
   forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result<{ id: c.SecretId; version: number; as: string }[]>;
+  forCheckout(tx: ReadTx, name: string, origin: string, version?: number): c.Result<{ id: c.SecretId; version: number; value: string }>;
 }
 export interface Knowledge extends Handles<"knowledge"> {
   forStep(project: c.ProjectId, about: string): c.KnowledgeEntry[];
@@ -61,6 +62,7 @@ export interface Chat extends Handles<"chat"> {
   tool(conversation: c.ConversationId, action: c.Action, input: unknown): Promise<c.Result<unknown>>;
 }
 export interface People extends Handles<"person"> {
+  verifyPassword(password: string): Promise<c.Result<null>>;
   /** Who a cookie belongs to on this listener. Also checks the CSRF value of a write. */
   callerOf(proof: { cookie?: string; csrf?: string; write: boolean }, listener: Listener): c.Result<c.Caller>;
   /** Who a CLI key (`Authorization: Bearer`) belongs to. Never on the public address. Wrong keys are limited per address, apart from passwords. */
@@ -90,6 +92,18 @@ export interface Live {
 }
 
 /** The modules of M1a. */
-export type Services = { door: Door; projects: Projects; pipelines: Pipelines; starts: Starts; runs: Runs; inbox: Inbox; people: People; system: System; triggers: Triggers; live: Live };
+export type Services = {
+  door: Door;
+  projects: Projects;
+  pipelines: Pipelines;
+  starts: Starts;
+  runs: Runs;
+  inbox: Inbox;
+  people: People;
+  system: System;
+  triggers: Triggers;
+  live: Live;
+  connections: Connections;
+};
 /** Each module is made from the ports; it finds the others through `all()`, and only after everything is made. */
 export type Make<M> = (ports: Ports, all: () => Services) => M;

@@ -1,3 +1,4 @@
+export { UNREADABLE } from "./connections";
 export * from "./door";
 export * from "./inbox";
 export * from "./interfaces";
@@ -12,6 +13,7 @@ export * from "./system";
 export * from "./triggers";
 
 import type { Ports } from "@runvo/ports";
+import { makeConnections } from "./connections";
 import { makeDoor } from "./door";
 import { makeInbox } from "./inbox";
 import type { Services } from "./interfaces";
@@ -38,6 +40,7 @@ export function makeServices(ports: Ports): Services {
     system: makeSystem(ports, all),
     triggers: makeTriggers(ports, all),
     live: makeLive(ports, all),
+    connections: makeConnections(ports, all),
   };
   return services;
 }

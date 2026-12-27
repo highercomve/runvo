@@ -67,6 +67,7 @@ export class WebLab extends Lab {
     const job = this.launchProgram("server", "tests/crash/server.ts", [], {
       RUNVO_RUNNER_SOCKET: relaySocket,
       RUNVO_DATA: this.env.RUNVO_APP_DIR,
+      RUNVO_KEYS: this.env.RUNVO_KEYS_DIR,
       RUNVO_PORT: port,
       RUNVO_ADDRESS: "http://localhost",
     });

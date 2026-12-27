@@ -10,7 +10,6 @@ export interface Store {
   saved(tell: (upTo: number) => void): () => void;
   /** A consistent copy for the backup. The server pauses while SQLite copies it. */
   snapshot(to: string): Promise<void>;
-  readOffItems?(): { secrets: { id: string; name: string; problem?: string }[]; connections: { id: string; name: string; problem?: string }[] };
   close(): void;
 }
 export type Row<N extends keyof Tables> = Tables[N];
@@ -39,7 +38,8 @@ export type Job = {
     | { do: "delete_check_file"; file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
     | { do: "tidy_up" }
-    | { do: "lock_runner" };
+    | { do: "lock_runner" }
+    | { do: "block_secret"; secret: import("@runvo/core").SecretId; version: number; executions: ExecutionId[] };
 };
 export type Taken = Job & { id: string; lease: string; tries: number };
 export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };

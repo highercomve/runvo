@@ -30,6 +30,9 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
     person: services.people,
     system: services.system,
     trigger: services.triggers,
+    secret: services.connections,
+    connection: services.connections,
+    tool: services.connections,
   };
   return modules[action.slice(0, action.indexOf("."))];
 }
@@ -160,7 +163,7 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
         throw error;
       }
       record(caller, action, input, true);
-      store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: action === "person.make_key" && result.ok ? KEY_SHOWN : result }));
+      store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
       return result;
     })().finally(() => running.delete(id));
     running.set(id, { action, answer });

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { ExecutionId, FileId, PipelineId, RunId } from "@runvo/core";
 import { ok, refuse } from "@runvo/core";
-import type { Backend, Clock } from "@runvo/ports";
+import type { Backend, Clock, Vault } from "@runvo/ports";
+import { apply } from "./change";
 import { makeWorld, type Play, pipeline, request, savePipeline, script, who } from "./world.test";
 
 const FILE = "01900000-0000-7000-8000-00000000000f" as FileId;

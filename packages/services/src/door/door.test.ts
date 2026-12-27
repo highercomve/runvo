@@ -50,8 +50,11 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "connection.list": {},
   "connection.save": { kind: "secret", name: "n", settings: {} },
   "connection.test": { id: "c" },
+  "connection.switch": { id: "c", on: false },
   "connection.delete": { id: "c" },
   "secret.save": { name: "n", value: "v" },
+  "secret.list": {},
+  "secret.switch": { id, on: false },
   "secret.delete": { id },
   "tool.sign_in": { tool: "gh" },
   "knowledge.search": {},
@@ -80,6 +83,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "system.backup": {},
   "system.standby": {},
   "system.go_live": { confirmOriginalOff: true },
+  "system.recovery_make": { password: "password" },
+  "system.recovery_confirm": { password: "password", key: "key" },
   "system.audit": {},
 };
 

@@ -56,7 +56,7 @@ function ChoiceField({ field, id, onSet, onAskAgain }: { field: Extract<Field, {
   );
 }
 
-function ListField({ field, id, onSet }: { field: Extract<Field, { kind: "list" }>; id: string; onSet: (value: unknown) => void }) {
+function ListField({ field, id, onSet, secretChoices }: { field: Extract<Field, { kind: "list" }>; id: string; onSet: (value: unknown) => void; secretChoices: string[] }) {
   const [draft, setDraft] = useState("");
   const items = Array.isArray(field.value) ? field.value.map((v) => String(v)) : [];
   const add = () => {
@@ -78,7 +78,8 @@ function ListField({ field, id, onSet }: { field: Extract<Field, { kind: "list" 
               aria-label={`Remove ${item}`}
               onClick={() => onSet(items.filter((x) => x !== item).length ? items.filter((x) => x !== item) : undefined)}
             >
-              {showHiddenChars(item)} ×
+              {showHiddenChars(item)}
+              {field.name === "secrets" && !secretChoices.includes(item) ? " (missing)" : ""} ×
             </button>
           ))}
         </div>
@@ -91,6 +92,7 @@ function ListField({ field, id, onSet }: { field: Extract<Field, { kind: "list" 
           value={draft}
           aria-invalid={Boolean(field.problem)}
           placeholder="Add item"
+          list={field.name === "secrets" ? "saved-secret-names" : undefined}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
@@ -99,6 +101,13 @@ function ListField({ field, id, onSet }: { field: Extract<Field, { kind: "list" 
             }
           }}
         />
+        {field.name === "secrets" ? (
+          <datalist id="saved-secret-names">
+            {secretChoices.map((choice) => (
+              <option key={choice} value={choice} />
+            ))}
+          </datalist>
+        ) : null}
         <button type="button" className="btn ed-btn-sm shrink-0" onClick={add}>
           Add
         </button>
@@ -355,7 +364,21 @@ function ConditionField({ field, id, onSet }: { field: Extract<Field, { kind: "c
   );
 }
 
-function FieldRow({ field, earlierSteps, screen, onMutate }: { field: Field; earlierSteps: c.StepName[]; screen: EditorScreen; onMutate: () => void }) {
+function FieldRow({
+  field,
+  earlierSteps,
+  screen,
+  onMutate,
+  secretChoices,
+  connectionChoices,
+}: {
+  field: Field;
+  earlierSteps: c.StepName[];
+  screen: EditorScreen;
+  onMutate: () => void;
+  secretChoices: string[];
+  connectionChoices: string[];
+}) {
   const id = `ed-field-${field.name.replace(/\./g, "-")}`;
   const set = (value: unknown) => {
     onMutate();
@@ -385,7 +408,20 @@ function FieldRow({ field, earlierSteps, screen, onMutate }: { field: Field; ear
       <label htmlFor={id} className="ed-label">
         {field.label}
       </label>
-      {field.kind === "text" ? (
+      {field.name === "workspace.connection" ? (
+        <select id={id} className="input ed-input" value={field.value === undefined || field.value === null ? "" : String(field.value)} onChange={(event) => set(event.target.value)}>
+          <option value="">None</option>
+          <option value="public">Public</option>
+          {field.value && field.value !== "public" && !connectionChoices.includes(String(field.value)) ? (
+            <option value={String(field.value)}>{showHiddenChars(String(field.value))} (missing)</option>
+          ) : null}
+          {connectionChoices.map((choice) => (
+            <option key={choice} value={choice}>
+              {showHiddenChars(choice)}
+            </option>
+          ))}
+        </select>
+      ) : field.kind === "text" ? (
         <input
           id={id}
           type="text"
@@ -416,7 +452,7 @@ function FieldRow({ field, earlierSteps, screen, onMutate }: { field: Field; ear
       ) : field.kind === "choice" ? (
         <ChoiceField field={field} id={id} onSet={set} onAskAgain={() => screen.askChoicesAgain()} />
       ) : field.kind === "list" ? (
-        <ListField field={field} id={id} onSet={set} />
+        <ListField field={field} id={id} onSet={set} secretChoices={secretChoices} />
       ) : field.kind === "pairs" ? (
         <PairsField field={field} id={id} onSet={set} />
       ) : field.kind === "inputs" ? (
@@ -464,6 +500,8 @@ export function EditorFields({
   screen,
   stepProblems,
   onMutate,
+  secretChoices,
+  connectionChoices,
 }: {
   title: string;
   subtitle?: string;
@@ -472,6 +510,8 @@ export function EditorFields({
   screen: EditorScreen;
   stepProblems: c.Problem[];
   onMutate: () => void;
+  secretChoices: string[];
+  connectionChoices: string[];
 }) {
   const groups: { name: string; items: Field[] }[] = [];
   for (const field of fields) {
@@ -515,7 +555,7 @@ export function EditorFields({
             </summary>
             <div className="ed-fields-list">
               {group.items.map((field) => (
-                <FieldRow key={field.name} field={field} earlierSteps={earlierSteps} screen={screen} onMutate={onMutate} />
+                <FieldRow key={field.name} field={field} earlierSteps={earlierSteps} screen={screen} onMutate={onMutate} secretChoices={secretChoices} connectionChoices={connectionChoices} />
               ))}
             </div>
           </details>

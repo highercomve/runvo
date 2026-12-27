@@ -266,13 +266,31 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
 
   const env: Record<string, string> = step === "source_check" ? { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_REF: ref } : { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_COMMIT: req.commit ?? "" };
   const spec = buildSpec(req, step, execution, attempt, parsed.value.host, env);
+  if (req.connection) {
+    const selected = store.read((tx) => services.connections.forCheckout(tx, req.connection ?? "", new URL(parsed.value.url).origin, req.connectionVersion));
+    if (!selected.ok || selected.value.id !== req.connectionId) {
+      // An earlier request may have arrived although its answer was lost.
+      await backend.stop(execution, "cancelled");
+      return refuseStart(
+        ports,
+        startId,
+        "The repository connection is unavailable. Enter its token again.",
+        { checkExecution: undefined, checkAdmitted: false },
+        { execution, disposition: "dropped" },
+      );
+    }
+    spec.secrets = [{ id: selected.value.id, version: selected.value.version, as: "RUNVO_GIT_TOKEN", value: selected.value.value }];
+  }
 
   if (!admitted) {
     let launched: Awaited<ReturnType<typeof backend.launch>>;
     try {
       launched = await backend.launch(spec);
     } catch (error) {
-      if (!(error instanceof Error) || !error.message.includes("outside address yet")) throw error;
+      if (!(error instanceof Error) || !error.message.includes("outside address yet")) {
+        if (req.connection) throw new Error("The private repository check could not reach the runner.");
+        throw error;
+      }
       store.change((tx) => {
         updateRequest(tx, startId, { reason: OUTSIDE_UNKNOWN });
         scheduleCheck(tx, clock, startId);
@@ -342,7 +360,13 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       const lines: string[] = [];
       if (facts.state === "over") for await (const line of backend.read_log(execution, 0)) if (line.stream === "err") lines.push(line.text);
       const raw = lines.at(-1) ?? (facts.state === "over" && facts.ending?.known && !facts.ending.success ? facts.ending.reason : undefined) ?? facts.why;
-      return refuseStart(ports, startId, sourceCheckProblem(raw), { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "dropped" });
+      return refuseStart(
+        ports,
+        startId,
+        req.connection ? "The private repository could not be checked. Check its address and connection." : sourceCheckProblem(raw),
+        { checkExecution: undefined, checkAdmitted: false },
+        { execution, disposition: "dropped" },
+      );
     }
 
     // Item 3: read log BEFORE any cleanup, then save verdict AND cleanup_check job in ONE transaction.
@@ -390,7 +414,7 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       return refuseStart(
         ports,
         startId,
-        published.problems[0]?.text ?? "The checked-out files could not be saved.",
+        req.connection ? "The private repository could not be saved." : (published.problems[0]?.text ?? "The checked-out files could not be saved."),
         { checkExecution: undefined, checkAdmitted: false },
         { execution, disposition: "dropped" },
         { file: checkoutFile, execution, owner: spec.owner, epoch: spec.epoch },
@@ -427,8 +451,11 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     });
     return;
   }
-  const reason =
-    facts.state === "over" && facts.ending?.known && !facts.ending.success && facts.ending.reason ? `The checkout failed: ${facts.ending.reason}.` : "The repository could not be checked out.";
+  const reason = req.connection
+    ? "The private repository could not be checked out. Check its address and connection."
+    : facts.state === "over" && facts.ending?.known && !facts.ending.success && facts.ending.reason
+      ? `The checkout failed: ${facts.ending.reason}.`
+      : "The repository could not be checked out.";
   return refuseStart(ports, startId, reason, { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "dropped" }, checkoutFile ? { file: checkoutFile } : undefined);
 }
 

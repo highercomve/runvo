@@ -1,8 +1,9 @@
 // The program "server". `./setup` has made the database before.
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { connectRunner } from "@runvo/backend";
-import { cleanupBackupTemps, createBackup, openFiles, openLogs, openStore, storeProblem } from "@runvo/db";
+import { cleanupBackupTemps, createBackup, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
 import { makeServices } from "@runvo/services";
@@ -19,6 +20,7 @@ if (uid === 0 || uid === 1000) {
 
 const env = (name: string, fallback: string): string => process.env[name] ?? fallback;
 const data = env("RUNVO_DATA", "/data");
+const keys = env("RUNVO_KEYS", "/keys");
 const hostname = env("RUNVO_BIND", "127.0.0.1");
 const port = Number(env("RUNVO_PORT", "8080"));
 const listeners: At[] = [{ listener: "local", address: env("RUNVO_ADDRESS", `http://localhost:${port}`), port, hostname }];
@@ -34,16 +36,22 @@ async function wrongVolumes(): Promise<{ reason: string; runOk: boolean } | unde
   const installation = openInstallation(installationId);
   const run = await installation.check("run", dirname(socket));
   if (!run.ok) return { reason: run.problems[0]?.text ?? "The run volume does not fit this installation.", runOk: false };
-  const keys = process.env.RUNVO_KEYS;
-  if (keys) {
-    const checked = await installation.check("keys", keys);
-    if (!checked.ok) return { reason: checked.problems[0]?.text ?? "The keys volume does not fit this installation.", runOk: true };
-  }
   const held = await installation.hold("app", data);
   if (!held.ok) return { reason: held.problems[0]?.text ?? "The app volume does not fit this installation.", runOk: true };
   if (!existsSync(join(data, "app.db"))) return { reason: "The app's database is missing.", runOk: true };
   const dbProblem = storeProblem(join(data, "app.db"), installationId);
-  return dbProblem ? { reason: dbProblem, runOk: true } : undefined;
+  if (dbProblem) return { reason: dbProblem, runOk: true };
+  let keyVolume = await installation.hold("keys", keys);
+  if (!keyVolume.ok && existsSync(keys) && readdirSync(keys).every((name) => name === "lost+found")) {
+    const db = openStore(join(data, "app.db"), installationId);
+    const neverHadKeys = db.read((tx) => tx.table("settings").get("keys") === undefined);
+    db.close();
+    if (neverHadKeys) {
+      const marked = await installation.mark("keys", keys);
+      if (marked.ok) keyVolume = await installation.hold("keys", keys);
+    } else return { reason: "The keys volume is missing. Restore a backup into a new folder with ./setup --from.", runOk: true };
+  }
+  return keyVolume.ok ? undefined : { reason: keyVolume.problems[0]?.text ?? "The key volume does not fit this installation.", runOk: true };
 }
 const wrong = await wrongVolumes();
 if (wrong !== undefined) {
@@ -71,10 +79,17 @@ const store = openStore(join(data, "app.db"), installationId);
 cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
-const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock });
+const vault = openVault(store, keys);
+const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock, ...(vault.ok && { vault: vault.value }) });
+if (!vault.ok) services.system.problem("keys", vault.problems[0]?.text);
+const sealHash = store.read((tx) => tx.table("settings").get("seal_hash")?.value);
+if (typeof sealHash === "string") {
+  const sealFile = join(keys, "seal");
+  if (!existsSync(sealFile) || createHash("sha256").update(readFileSync(sealFile)).digest("hex") !== sealHash)
+    services.system.problem("seal", "Backups cannot be sealed. Confirm a recovery key again.");
+}
 const filesDir = join(data, "files");
 const logsDir = join(data, "logs");
-const keysDir = process.env.RUNVO_KEYS;
 services.system.configureBackup({
   backupsDir: env("RUNVO_BACKUPS", join(data, "backups")),
   ...(installationId ? { installation: installationId } : {}),
@@ -84,11 +99,10 @@ services.system.configureBackup({
       snapshot: (snapTo) => store.snapshot(snapTo),
       filesDir,
       logsDir,
-      ...(keysDir ? { keysDir } : {}),
+      keysDir: keys,
       ...(installationId ? { installation: installationId } : {}),
       now,
     }),
-  readOffItems: () => store.readOffItems?.() ?? { secrets: [], connections: [] },
 });
 const backupSocket = serveBackupSocket(env("RUNVO_BACKUP_SOCKET", join(dirname(socket), "backup.sock")), services);
 

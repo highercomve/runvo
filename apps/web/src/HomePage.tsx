@@ -11,15 +11,20 @@ export function HomePage({
   onOpenProject,
   onOpenRun,
   onOpenKeys,
+  onOpenSecrets,
+  onOpenRecovery,
 }: {
   client: Client;
   device: Device;
   onOpenProject: (id: c.ProjectId) => void;
   onOpenRun: (id: c.RunId) => void;
   onOpenKeys: () => void;
+  onOpenSecrets: () => void;
+  onOpenRecovery: () => void;
 }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
+  const status = useWatch(() => client.watch("system.status", {}), [client]);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
@@ -106,6 +111,19 @@ export function HomePage({
       }
     >
       <div className="space-y-6">
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn text-sm min-h-11" onClick={onOpenSecrets}>
+            Connections and secrets
+          </button>
+          <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
+            Recovery key
+          </button>
+        </div>
+        {status.is === "ready" && !status.value.recoveryConfirmed ? (
+          <button type="button" className="text-sm underline text-left" onClick={onOpenRecovery}>
+            Save a recovery key to protect your secrets.
+          </button>
+        ) : null}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight m-0">Projects</h1>

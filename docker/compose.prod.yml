@@ -18,19 +18,19 @@ services:
     environment:
       RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
       RUNVO_DATA: /data
+      RUNVO_KEYS: /keys
       RUNVO_BIND: "0.0.0.0"
       RUNVO_PORT: "8080"
       RUNVO_ADDRESS: http://localhost:${RUNVO_PORT:-8080}
       RUNVO_PRIVATE_PORT: "8081"
       RUNVO_PRIVATE_ADDRESS: ${RUNVO_PRIVATE_ADDRESS:-}
       RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
-      RUNVO_KEYS: /keys
     ports:
       - "127.0.0.1:${RUNVO_PORT:-8080}:8080"
     volumes:
       - app:/data
+      - keys:/keys
       - run:/run/runvo
-      - keys:/keys:ro
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
@@ -151,6 +151,9 @@ volumes:
   app:
     external: true
     name: ${RUNVO_INSTALLATION}-app
+  keys:
+    external: true
+    name: ${RUNVO_INSTALLATION}-keys
   runner:
     external: true
     name: ${RUNVO_INSTALLATION}-runner
@@ -169,6 +172,3 @@ volumes:
   outside:
     external: true
     name: ${RUNVO_INSTALLATION}-outside
-  keys:
-    external: true
-    name: ${RUNVO_INSTALLATION}-keys

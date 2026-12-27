@@ -49,8 +49,11 @@ const table: AccessTable = {
   "connection.list": read,
   "connection.save": inApp,
   "connection.test": inApp,
+  "connection.switch": inApp,
   "connection.delete": inApp,
   "secret.save": inApp,
+  "secret.list": owner,
+  "secret.switch": inApp,
   "secret.delete": inApp,
   "tool.sign_in": inApp,
   "knowledge.search": read,
@@ -80,6 +83,8 @@ const table: AccessTable = {
   "system.backup": inApp,
   "system.standby": owner,
   "system.go_live": inApp,
+  "system.recovery_make": owner,
+  "system.recovery_confirm": owner,
   "system.audit": owner,
 };
 

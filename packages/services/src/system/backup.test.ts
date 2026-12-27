@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type ExecutionId, type FileId, ok, type PipelineId, type ProjectId, type RequestId, type RunId, type TriggerId, type UserId } from "@runvo/core";
+import { type ExecutionId, type FileId, ok, type PipelineId, type ProjectId, type RequestId, type RunId, type SecretId, type TriggerId, type UserId } from "@runvo/core";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "../index";
 import { tidyUp } from "../retention";
@@ -229,6 +229,15 @@ describe("system backup, standby and go live", () => {
     );
     expect(saveOn.ok).toBe(false);
 
+    // system.standby lists the secrets and accounts that are off, without deleted ones
+    w.store.change((tx) => {
+      const row = { version: 1, sealed: "", old: [], createdAt: w.clock.now(), createdBy: w.owner.actor };
+      tx.table("secrets").add({ ...row, id: "s-off" as SecretId, name: "TOKEN", on: false, problem: "Enter it again." });
+      tx.table("secrets").add({ ...row, id: "s-on" as SecretId, name: "FINE", on: true });
+      tx.table("secrets").add({ ...row, id: "s-gone" as SecretId, name: "GONE", on: false, removedAt: w.clock.now() });
+      tx.table("connections").add({ ...row, id: "c-off" as SecretId, kind: "github", address: "github.com", name: "Work", on: false });
+    });
+
     // system.standby lists missed schedules
     const sbView = await services.system["system.standby"](w.owner, {}, "req-sb" as RequestId);
     expect(sbView.ok).toBe(true);
@@ -236,6 +245,8 @@ describe("system backup, standby and go live", () => {
       expect(sbView.value.standby).toBe(true);
       expect(sbView.value.missedSchedules.length).toBe(1);
       expect(sbView.value.missedSchedules[0]?.name).toBe("Hourly");
+      expect(sbView.value.offSecrets).toEqual([{ id: "s-off", name: "TOKEN", problem: "Enter it again." }]);
+      expect(sbView.value.offConnections).toEqual([{ id: "c-off", name: "Work" }]);
     }
 
     // go_live refuses without confirmation

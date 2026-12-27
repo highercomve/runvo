@@ -69,20 +69,26 @@ export const makePeople: Make<People> = ({ store, clock }) => {
   }
 
   async function signIn(password: string, listener: Listener, address: string) {
+    const checked = await verifyPassword(password, `sign_in:${address}`);
+    return store.change((tx) => {
+      const user = checked.ok ? ownerOf(tx) : undefined;
+      audit(tx, "person.sign_in", listener, address, user ? { user: user.id } : undefined);
+      return checked.ok && user ? session(tx, user.id, listener) : checked.ok ? refuse("not_allowed", "Wrong password.") : checked;
+    });
+  }
+
+  async function verifyPassword(password: string, bucket = "recovery"): Promise<Result<null>> {
     const now = clock.now();
-    const recent = (failed.get(address) ?? []).filter((at) => at > now - CODE_LIFE);
+    const recent = (failed.get(bucket) ?? []).filter((at) => at > now - CODE_LIFE);
     if (recent.length >= PASSWORD_TRIES) return refuse("not_allowed", "Too many attempts. Try again in 15 minutes.");
     // Counted before the slow check, so that many requests at once don't all get through.
-    failed.set(address, [...recent, now]);
+    failed.set(bucket, [...recent, now]);
     const user = store.read(ownerOf);
     const right = user !== undefined && (await Bun.password.verify(password, user.secret));
-    return store.change((tx) => {
-      audit(tx, "person.sign_in", listener, address, right ? { user: user.id } : undefined);
-      if (!right) return refuse("not_allowed", "Wrong password.");
-      // Only this attempt: others that are still being checked keep counting.
-      failed.set(address, (failed.get(address) ?? []).toSpliced((failed.get(address) ?? []).indexOf(now), 1));
-      return session(tx, user.id, listener);
-    });
+    if (!right) return refuse("not_allowed", "Wrong password.");
+    // Only this attempt: others that are still being checked keep counting.
+    failed.set(bucket, (failed.get(bucket) ?? []).toSpliced((failed.get(bucket) ?? []).indexOf(now), 1));
+    return ok(null);
   }
 
   const userOf = (who: Caller) => ("user" in who.actor ? who.actor.user : undefined);
@@ -90,6 +96,7 @@ export const makePeople: Make<People> = ({ store, clock }) => {
   const onlyByPage = async () => refuse("invalid", "Use the sign-in page.");
 
   return {
+    verifyPassword,
     async open(proof, listener, address) {
       const elsewhere = refuse("not_allowed", "This only works on the machine itself or the private address.");
       if ("code" in proof) {

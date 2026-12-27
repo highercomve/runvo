@@ -90,6 +90,7 @@ export class Lab {
       RUNVO_INSTALLATION: this.installation,
       RUNVO_STATE_DIR: join(this.root, "state"),
       RUNVO_APP_DIR: join(this.root, "app"),
+      RUNVO_KEYS_DIR: join(this.root, "keys"),
       RUNVO_RUNNER_DIR: join(this.root, "runner"),
       RUNVO_FILES_DIR: join(this.root, "files"),
       RUNVO_RUN_DIR: join(this.root, "run"),
@@ -129,7 +130,7 @@ export class Lab {
       throw new Error("C1 was interrupted.");
     }
     openLabs.add(this);
-    for (const name of ["app", "runner", "files", "run", "proxy"]) mkdirSync(join(this.root, name));
+    for (const name of ["app", "runner", "files", "run", "keys", "proxy"]) mkdirSync(join(this.root, name));
   }
   private async create(...args: string[]) {
     if (interrupting || this.closing) throw new Error("C1 is closing.");
@@ -301,7 +302,7 @@ export class Lab {
       await runSetup({
         id: this.installation,
         stateDir: this.env.RUNVO_STATE_DIR,
-        volumes: { app: this.env.RUNVO_APP_DIR, runner: this.env.RUNVO_RUNNER_DIR, files: this.env.RUNVO_FILES_DIR, run: this.env.RUNVO_RUN_DIR },
+        volumes: { app: this.env.RUNVO_APP_DIR, runner: this.env.RUNVO_RUNNER_DIR, files: this.env.RUNVO_FILES_DIR, run: this.env.RUNVO_RUN_DIR, keys: this.env.RUNVO_KEYS_DIR },
         createStore: (file, id) => createStore(file, id, 0),
         createJournal: (file) => createJournal(file, this.installation, 4),
       }),

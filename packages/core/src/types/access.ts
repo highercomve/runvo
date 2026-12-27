@@ -44,8 +44,11 @@ export type Action =
   | "connection.list"
   | "connection.save"
   | "connection.test"
+  | "connection.switch"
   | "connection.delete"
   | "secret.save"
+  | "secret.list"
+  | "secret.switch"
   | "secret.delete"
   | "tool.sign_in"
   | "knowledge.search"
@@ -74,6 +77,8 @@ export type Action =
   | "system.backup"
   | "system.standby"
   | "system.go_live"
+  | "system.recovery_make"
+  | "system.recovery_confirm"
   | "system.audit";
 /** Where a request came in. The same person may do less from some places. */
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";

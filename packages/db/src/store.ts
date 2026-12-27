@@ -6,7 +6,7 @@ import { type RunId, reached } from "@runvo/core";
 import type { Job, Page, ReadTx, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 import { replaceFile } from "./disk";
 
-const migrations = ["001.sql", "002.sql", "003.sql", "004.sql", "006.sql", "007.sql", "008.sql", "009.sql"];
+const migrations = ["001.sql", "002.sql", "003.sql", "004.sql", "006.sql", "007.sql", "008.sql", "009.sql", "010.sql"];
 const mib = 1024 * 1024;
 type Query = <R = unknown>(sql: string) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
 
@@ -333,23 +333,6 @@ export function openStore(database: string, target = 256 * mib, installation?: s
       return saved.answer;
     },
     read: (work) => transaction((query, check) => work(readTx(query, check)), false),
-    readOffItems: () =>
-      transaction((query) => {
-        const items = (table: "secrets" | "connections") => {
-          const exists = query<{ name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table);
-          if (!exists) return [];
-          return query<{ id: string; body: string }>(`SELECT id, body FROM ${table} ORDER BY id`)
-            .all()
-            .flatMap(({ id, body }) => {
-              const value: unknown = JSON.parse(body);
-              if (typeof value !== "object" || value === null || !("on" in value) || value.on !== false) return [];
-              const name = "name" in value && typeof value.name === "string" ? value.name : id;
-              const problem = "problem" in value && typeof value.problem === "string" ? value.problem : undefined;
-              return [{ id, name, ...(problem ? { problem } : {}) }];
-            });
-        };
-        return { secrets: items("secrets"), connections: items("connections") };
-      }, false),
     saved(tell) {
       listeners.add(tell);
       return () => void listeners.delete(tell);

@@ -72,6 +72,16 @@ test("password sign-in, sign-out, and limited attempts", async () => {
   expect(text(await signIn(password))).toContain("Too many");
 });
 
+test("recovery password attempts have their own limit without blocking sign-in", async () => {
+  const { people, setUp } = start();
+  await setUp();
+  for (let i = 0; i < 10; i++) expect(text(await people.verifyPassword("wrong password"))).toContain("Wrong password");
+  expect(text(await people.verifyPassword(password))).toContain("Too many attempts");
+  expect((await people.open({ password }, "private", "2.2.2.2")).ok).toBe(true);
+  for (let i = 0; i < 10; i++) expect(text(await people.open({ password: "wrong password" }, "private", "3.3.3.3"))).toContain("Wrong password");
+  expect((await people.open({ password }, "private", "4.4.4.4")).ok).toBe(true);
+});
+
 test("the origin must be exactly the listener's", () => {
   expect(originAllowed("https://runvo.example.ts.net", "https://runvo.example.ts.net/")).toBe(true);
   expect(originAllowed("https://runvo-web.example.ts.net", "https://runvo.example.ts.net")).toBe(false);

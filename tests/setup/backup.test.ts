@@ -9,6 +9,7 @@ import type { ExecutionId, FileId, RunId } from "@runvo/core";
 import { runSetup } from "../../apps/setup/src/index";
 import { createBackup, newRecoveryKey, openFiles, openLogs, readRecoveryKey, sealMaster, verifyBackup } from "../../packages/db/src/index";
 import { createStore, openStore } from "../../packages/db/src/store";
+import { openVault } from "../../packages/db/src/vault";
 
 const runDocker = process.env.RUNVO_DOCKER_TESTS === "1" || process.env.RUNVO_DOCKER === "1";
 
@@ -16,12 +17,12 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
   test("an incomplete restore cannot become an empty installation", async () => {
     const base = mkdtempSync(join(tmpdir(), "runvo-incomplete-restore-"));
     try {
-      const volumes = { app: join(base, "app"), runner: join(base, "runner"), files: join(base, "files"), run: join(base, "run") };
+      const volumes = { app: join(base, "app"), runner: join(base, "runner"), files: join(base, "files"), run: join(base, "run"), keys: join(base, "keys") };
       for (const dir of Object.values(volumes)) mkdirSync(dir);
       const stateDir = join(base, "state");
       const bad = join(base, "bad.rvb");
       writeFileSync(bad, "bad backup");
-      const first = await runSetup({ id: "restore-test", stateDir, volumes, restore: { backupFile: bad, keysDir: join(base, "keys"), allowUnsealed: true } });
+      const first = await runSetup({ id: "restore-test", stateDir, volumes, restore: { backupFile: bad, allowUnsealed: true } });
       expect(first.ok).toBe(false);
       const plain = await runSetup({ id: "restore-test", stateDir, volumes });
       expect(plain.ok).toBe(false);
@@ -41,6 +42,7 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
         runner: join(origDir, "runner"),
         files: join(origDir, "files"),
         run: join(origDir, "run"),
+        keys: join(origDir, "keys"),
       };
       for (const p of [origState, ...Object.values(origVols)]) mkdirSync(p, { recursive: true });
       const origSetup = await runSetup({
@@ -52,20 +54,16 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
       expect(origSetup.ok).toBe(true);
 
       const origStore = openStore(join(origVols.app, "app.db"), 1024 * 1024, "orig-15");
-      const recKey = newRecoveryKey();
-      const rec = readRecoveryKey(recKey);
-      if (!rec.ok) throw new Error("recovery key failed");
-      const master = randomBytes(32);
-      const origKeys = join(origDir, "keys");
-      mkdirSync(origKeys, { recursive: true });
-      writeFileSync(join(origKeys, "master.1"), master, { mode: 0o600 });
-      writeFileSync(join(origKeys, "seal"), rec.value.seal, { mode: 0o600 });
+      const vault = openVault(origStore, origVols.keys);
+      if (!vault.ok) throw new Error("The keys could not be opened.");
+      const { key: recKey, publicKey, sealed } = vault.value.makeRecovery();
+      const hash = vault.value.stageRecovery(sealed, recKey);
+      if (!hash.ok) throw new Error("The recovery key was refused.");
+      vault.value.activateRecovery(hash.value);
+      const secret = vault.value.seal("the-secret", "sec-15", 1);
       origStore.change((tx) => {
-        tx.table("settings").add({ id: "keys", value: { current: 1 } });
-        tx.table("settings").add({
-          id: "recovery",
-          value: { publicKey: rec.value.publicKey, sealed: sealMaster(master, rec.value.publicKey), version: 1, confirmedAt: 1000 },
-        });
+        tx.table("settings").add({ id: "seal_hash", value: hash.value });
+        tx.table("settings").add({ id: "recovery", value: { publicKey, sealed, version: 1, confirmedAt: 1000 } });
         tx.table("projects").add({ id: "proj-15" as never, name: "KeepMe", createdBy: { service: "app", id: "t" }, createdAt: 1000 });
       });
 
@@ -75,7 +73,7 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
         snapshot: (to) => origStore.snapshot(to),
         filesDir: join(origVols.app, "files"),
         logsDir: join(origVols.app, "logs"),
-        keysDir: origKeys,
+        keysDir: origVols.keys,
         installation: "orig-15",
         now: 2000,
       });
@@ -89,15 +87,15 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
         runner: join(newDir, "runner"),
         files: join(newDir, "files"),
         run: join(newDir, "run"),
+        keys: join(newDir, "keys"),
       };
-      const newKeys = join(newDir, "keys");
-      for (const p of [newState, newKeys, ...Object.values(newVols)]) mkdirSync(p, { recursive: true });
+      for (const p of [newState, ...Object.values(newVols)]) mkdirSync(p, { recursive: true });
 
       const failed = await runSetup({
         id: "new-15",
         stateDir: newState,
         volumes: newVols,
-        restore: { backupFile, recoveryKey: newRecoveryKey(), keysDir: newKeys, now: 3000 },
+        restore: { backupFile, recoveryKey: newRecoveryKey(), now: 3000 },
       });
       expect(failed.ok).toBe(false);
       expect(existsSync(join(newVols.app, "app.db"))).toBe(false);
@@ -107,7 +105,7 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
         id: "new-15",
         stateDir: newState,
         volumes: newVols,
-        restore: { backupFile, recoveryKey: recKey, keysDir: newKeys, now: 3000 },
+        restore: { backupFile, recoveryKey: recKey, now: 3000 },
       });
       expect(okRestore.ok).toBe(true);
 
@@ -121,7 +119,21 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
       const checkNew = openStore(join(newVols.app, "app.db"), 1024 * 1024, "new-15");
       expect(checkNew.read((tx) => tx.table("projects").get("proj-15" as never)?.name)).toBe("KeepMe");
       expect(checkNew.read((tx) => tx.table("settings").get("standby"))).toBeDefined();
+      const restoredVault = openVault(checkNew, newVols.keys);
+      expect(restoredVault.ok && restoredVault.value.open(secret, "sec-15", 1)).toBe("the-secret");
       checkNew.close();
+
+      // Without the key a copy opens too, with new keys that cannot read the old secrets
+      const bareDir = join(base, "bare");
+      const bareVols = { app: join(bareDir, "app"), runner: join(bareDir, "runner"), files: join(bareDir, "files"), run: join(bareDir, "run"), keys: join(bareDir, "keys") };
+      for (const p of Object.values(bareVols)) mkdirSync(p, { recursive: true });
+      const bare = await runSetup({ id: "bare-15", stateDir: join(bareDir, "state"), volumes: bareVols, restore: { backupFile, allowUnsealed: true, now: 3000 } });
+      expect(bare.ok).toBe(true);
+      const bareStore = openStore(join(bareVols.app, "app.db"), 1024 * 1024, "bare-15");
+      const bareVault = openVault(bareStore, bareVols.keys);
+      expect(bareVault.ok).toBe(true);
+      if (bareVault.ok) expect(() => bareVault.value.open(secret, "sec-15", 1)).toThrow();
+      bareStore.close();
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

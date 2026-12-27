@@ -100,6 +100,7 @@ test("openHome loads projects, tracks live asks, pauses, stops everything, and s
         api: 1,
         needsSetUp: false,
         signedIn: true,
+        recoveryConfirmed: false,
         paused: { note: "Maintenance" },
         locked: "Restore the runner database.",
         problems: [{ code: "unavailable", text: "The disk is nearly full." }],

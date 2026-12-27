@@ -295,11 +295,9 @@ describe("backup format, verification and restore", () => {
         tx.table("settings").add({ id: "setup_code", value: "123456" });
         tx.table("settings").add({ id: "locked", value: "old lock" });
       });
-      // Add secrets/connections tables to verify restore disables them
+      // Rows to verify that restore switches them off
       src.store.close();
       const raw = new Database(src.dbPath, { readwrite: true });
-      raw.run("CREATE TABLE secrets (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID;");
-      raw.run("CREATE TABLE connections (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID;");
       const s1 = raw.prepare("INSERT INTO secrets (id, body) VALUES (?, ?)");
       s1.run("s1", JSON.stringify({ id: "s1", name: "TOKEN", on: true }));
       s1.finalize();
@@ -512,30 +510,6 @@ describe("backup format, verification and restore", () => {
       expect(existsSync(staleDb)).toBe(false);
       expect(existsSync(staleArchive)).toBe(false);
       src.store.close();
-    } finally {
-      rmSync(base, { recursive: true, force: true });
-    }
-  });
-
-  test("off items are listed when optional secret tables exist", () => {
-    const base = makeTemp();
-    try {
-      const src = setupSource(base);
-      expect(src.store.readOffItems?.()).toEqual({ secrets: [], connections: [] });
-      src.store.close();
-      const raw = new Database(src.dbPath, { readwrite: true });
-      raw.run("CREATE TABLE secrets (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID");
-      raw.run("CREATE TABLE connections (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID");
-      const insertSecret = raw.prepare("INSERT INTO secrets VALUES (?, ?)");
-      insertSecret.run("s1", JSON.stringify({ id: "s1", name: "TOKEN", on: false }));
-      insertSecret.finalize();
-      const insertConnection = raw.prepare("INSERT INTO connections VALUES (?, ?)");
-      insertConnection.run("c1", JSON.stringify({ id: "c1", name: "GH", on: false, problem: "Enter it again." }));
-      insertConnection.finalize();
-      raw.close(true);
-      const reopened = openStore(src.dbPath, 1024 * 1024, src.installation);
-      expect(reopened.readOffItems?.()).toEqual({ secrets: [{ id: "s1", name: "TOKEN" }], connections: [{ id: "c1", name: "GH", problem: "Enter it again." }] });
-      reopened.close();
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

@@ -3,7 +3,7 @@ import { closeSync, copyFileSync, cpSync, existsSync, fsyncSync, mkdirSync, mkdt
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok, type Result, reached, refuse } from "@runvo/core";
-import { createStore as defaultCreateStore, prepareRestoredStore, verifyBackup } from "@runvo/db";
+import { createStore as defaultCreateStore, openStore, prepareRestoredStore, verifyBackup } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import type { VolumeName } from "@runvo/protocol";
 import { createJournal as defaultCreateJournal } from "@runvo/runner";
@@ -11,7 +11,7 @@ import { createJournal as defaultCreateJournal } from "@runvo/runner";
 export const STATE_FILE = "installation.json";
 export const APP_DB = "app.db";
 export const RUNNER_DB = "runner.db";
-export const VOLUME_NAMES: readonly Exclude<VolumeName, "keys">[] = ["app", "runner", "files", "run"];
+export const VOLUME_NAMES: readonly VolumeName[] = ["app", "runner", "files", "run", "keys"];
 
 export type SetupState = { id: string; ready: boolean; restore?: true };
 
@@ -19,15 +19,13 @@ export type SetupRestoreOptions = {
   backupFile: string;
   recoveryKey?: string;
   allowUnsealed?: boolean;
-  keysDir: string;
   now?: number;
 };
 
 export type SetupOptions = {
   id: string;
   stateDir: string;
-  volumes: Record<Exclude<VolumeName, "keys">, string>;
-  keysDir?: string;
+  volumes: Record<VolumeName, string>;
   restore?: SetupRestoreOptions;
   createStore?: (file: string, installation: string) => void;
   createJournal?: (file: string, installation: string) => void;
@@ -116,20 +114,34 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   const inst = openInstallation(id);
   const appDb = join(volumes.app, APP_DB);
   const runnerDb = join(volumes.runner, RUNNER_DB);
-  const keysDir = options.keysDir ?? options.restore?.keysDir;
 
   // Already marked ready: verify everything is still intact; never recreate a missing DB or marker.
   if (current.value?.ready) {
     for (const volume of VOLUME_NAMES) {
+      if (volume === "keys") continue;
       const checked = await inst.check(volume, volumes[volume]);
       if (!checked.ok) return checked;
     }
-    if (keysDir) {
-      const marked = await inst.mark("keys", keysDir);
-      if (!marked.ok) return marked;
-    }
     if (!existsSync(appDb)) return refuse("locked", "App database is missing. Installation is locked.");
     if (!existsSync(runnerDb)) return refuse("locked", "Runner database is missing. Installation is locked.");
+    const keysChecked = await inst.check("keys", volumes.keys);
+    if (!keysChecked.ok) {
+      if (!existsSync(volumes.keys) || readdirSync(volumes.keys).some((name) => name !== "lost+found")) return keysChecked;
+      let neverHadKeys = false;
+      try {
+        const db = openStore(appDb, id);
+        try {
+          neverHadKeys = db.read((tx) => tx.table("settings").get("keys") === undefined);
+        } finally {
+          db.close();
+        }
+      } catch {
+        return refuse("locked", "Runvo is still running. Stop it first with ./start stop, then run ./setup again.");
+      }
+      if (!neverHadKeys) return refuse("locked", "The keys volume is missing. Restore a backup into a new folder with ./setup --from.");
+      const marked = await inst.mark("keys", volumes.keys);
+      if (!marked.ok) return marked;
+    }
     return ok({ id, alreadyReady: true });
   }
 
@@ -140,13 +152,6 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
     const entries = readdirSync(folder).filter((name) => name !== "lost+found" && !name.startsWith(".runvo-installation.tmp."));
     if (entries.length > 0) {
       const checked = await inst.check(volume, folder);
-      if (!checked.ok) return checked;
-    }
-  }
-  if (keysDir && existsSync(keysDir)) {
-    const entries = readdirSync(keysDir).filter((name) => name !== "lost+found");
-    if (entries.length > 0) {
-      const checked = await inst.check("keys", keysDir);
       if (!checked.ok) return checked;
     }
   }
@@ -161,17 +166,13 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
     const marked = await inst.mark(volume, volumes[volume]);
     if (!marked.ok) return marked;
   }
-  if (keysDir) {
-    const marked = await inst.mark("keys", keysDir);
-    if (!marked.ok) return marked;
-  }
   reached("setup.markers");
 
   const createStore = options.createStore ?? defaultCreateStore;
   const createJournal = options.createJournal ?? defaultCreateJournal;
 
   if (options.restore) {
-    const { backupFile, recoveryKey, allowUnsealed, keysDir, now } = options.restore;
+    const { backupFile, recoveryKey, allowUnsealed, now } = options.restore;
     const staging = mkdtempSync(join(tmpdir(), "runvo-restore-"));
     try {
       // A retry uses only volumes whose markers were checked above.
@@ -189,7 +190,7 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
       const prepared = prepareRestoredStore({
         database: stagedDb,
         installation: id,
-        keysDir,
+        keysDir: volumes.keys,
         manifest: verified.value.manifest,
         ...(verified.value.recovery ? { recovery: verified.value.recovery } : {}),
         now: now ?? Date.now(),

@@ -56,8 +56,8 @@ test("the same tap, sent again, is the same run; another tap is another one", as
 
 test("what the engine can't do yet is refused in words, and leaves nothing behind", async () => {
   const cases = {
-    'connection "public"': `${pipeline(script("one"))}workspace: { connection: github, repo: "${REPO}", ref: main }\n`,
-    "secrets or tools": pipeline(script("one", "    secrets: [KEY]\n")),
+    "Connections are unavailable": `${pipeline(script("one"))}workspace: { connection: github, repo: "${REPO}", ref: main }\n`,
+    "Secret KEY is missing": pipeline(script("one", "    secrets: [KEY]\n")),
     memory: pipeline(script("one", "    resources: { memory: lots }\n")),
   };
   for (const [words, yaml] of Object.entries(cases)) {

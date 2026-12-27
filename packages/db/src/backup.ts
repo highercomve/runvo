@@ -858,7 +858,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       // Keys & recovery settings
       if (recoveryMissing) {
         // The new key is noted when it is opened for the first time.
-        runSql("DELETE FROM settings WHERE id IN ('keys', 'keys_check', 'recovery', 'seal_hash')");
+        runSql("DELETE FROM settings WHERE id IN ('keys', 'keys_check', 'recovery', 'recovery_pending', 'seal_hash')");
       } else {
         putSetting("keys", { current: recoveredVersion });
       }

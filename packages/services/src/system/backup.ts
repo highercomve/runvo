@@ -14,11 +14,6 @@ export type BackupRuntimeOptions = {
   installation?: string;
   /** Performs the streaming backup (injected from `@runvo/db` by the server so `services` stays free of db). */
   createBackup: (options: { to: string; now: Time }) => Promise<{ path: string; size: number; sealed: boolean }>;
-  /** Optional hook to read off secrets/connections (from tables owned by the secrets part). */
-  readOffItems?: () => {
-    secrets: { id: string; name: string; problem?: string }[];
-    connections: { id: string; name: string; problem?: string }[];
-  };
 };
 
 let activeBackupHolds = 0;

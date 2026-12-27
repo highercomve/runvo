@@ -216,6 +216,7 @@
         "@runvo/api": "workspace:*",
         "@runvo/client": "workspace:*",
         "@runvo/core": "workspace:*",
+        "@runvo/db": "workspace:*",
         "@runvo/ports": "workspace:*",
         "@runvo/protocol": "workspace:*",
         "@runvo/runner": "workspace:*",

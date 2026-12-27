@@ -46,6 +46,9 @@ export interface Tables {
     reason?: string;
     repo?: string;
     ref?: string;
+    connection?: string;
+    connectionId?: import("@runvo/core").SecretId;
+    connectionVersion?: number;
     commit?: string;
     checkoutFile?: FileId;
     checkStep?: "source_check" | "checkout";
@@ -108,6 +111,7 @@ export interface Tables {
     attempt: string;
     epoch: number;
     generation: number;
+    secretRefs?: { id: import("@runvo/core").SecretId; version: number; as: string }[];
     facts?: ExecutionFacts;
     stopReason?: string;
     position: number;
@@ -143,6 +147,36 @@ export interface Tables {
   api_keys: { id: string; user: UserId; name: string; hash: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; createdAt: Time; lastUsed?: Time };
   /** System. One row for each setting, also `locked` and the setup code. */
   settings: { id: string; value: unknown };
+  secrets: {
+    id: import("@runvo/core").SecretId;
+    project?: ProjectId;
+    name: string;
+    version: number;
+    sealed: string;
+    old: { version: number; sealed: string }[];
+    on: boolean;
+    problem?: string;
+    createdAt: Time;
+    createdBy: Actor;
+    replacedAt?: Time;
+    removedAt?: Time;
+  };
+  connections: {
+    id: import("@runvo/core").SecretId;
+    kind: "github" | "gitlab";
+    name: string;
+    address: string;
+    version: number;
+    sealed: string;
+    old: { version: number; sealed: string }[];
+    on: boolean;
+    problem?: string;
+    createdAt: Time;
+    createdBy: Actor;
+    replacedAt?: Time;
+    account?: string;
+    removedAt?: Time;
+  };
   /** Door */
   audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean /** The name of the key that asked. */; key?: string };
   /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */

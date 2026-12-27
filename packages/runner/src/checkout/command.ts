@@ -66,6 +66,7 @@ export function checkoutScript(): string {
     'if [ "$LEN" -ne 40 ] && [ "$LEN" -ne 64 ]; then echo "invalid commit length" >&2; exit 2; fi',
     'if [ -n "$(ls -A /workspace 2>/dev/null)" ]; then echo "workspace is not empty" >&2; exit 3; fi',
     "cd /workspace",
+    ...askpassLines(),
     "git -c core.hooksPath=/dev/null init -q",
     `git ${flags} remote add origin "$URL"`,
     `git ${flags} fetch --depth=1 --no-tags --no-recurse-submodules origin "$COMMIT"`,
@@ -88,6 +89,7 @@ export function sourceCheckScript(): string {
     'URL="$RUNVO_GIT_URL"',
     'REF="$RUNVO_GIT_REF"',
     'if [ -z "$URL" ] || [ -z "$REF" ]; then echo "missing url or ref" >&2; exit 2; fi',
+    ...askpassLines(),
     'HEADS_FILE="/tmp/runvo-heads"',
     `git ${flags} ls-remote --heads "$URL" > "$HEADS_FILE"`,
     'COMMIT=""',
@@ -163,13 +165,25 @@ export function sourceCheckScript(): string {
   ].join("\n");
 }
 
+function askpassLines(): string[] {
+  return [
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion
+    'if [ -n "${RUNVO_GIT_TOKEN:-}" ]; then',
+    "  printf '%s\\n' '#!/bin/sh' 'case \"$1\" in *Username*) printf %s oauth2 ;; *) printf %s \"$RUNVO_GIT_TOKEN\" ;; esac' > /tmp/runvo-askpass",
+    "  chmod 700 /tmp/runvo-askpass",
+    "  export GIT_ASKPASS=/tmp/runvo-askpass",
+    "  trap 'rm -f /tmp/runvo-askpass' EXIT",
+    "fi",
+  ];
+}
+
 /** Builds the hardened Docker container template for `checkout` and `source_check`. */
 export function checkoutTemplate(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string) {
   if (spec.kind !== "checkout" && spec.kind !== "source_check") {
     throw new Refused(400, "Not a checkout or source check execution.");
   }
-  if (spec.secrets.length || spec.tools.length || spec.login) {
-    throw new Refused(400, "Checkout and source check cannot receive secrets, tools or logins.");
+  if (spec.secrets.length > 1 || spec.secrets.some((item) => item.as !== "RUNVO_GIT_TOKEN") || spec.tools.length || spec.login || "RUNVO_GIT_TOKEN" in spec.env) {
+    throw new Refused(400, "Checkout and source check can receive only one repository token.");
   }
   const urlCheck = parseRepoUrl(spec.env.RUNVO_GIT_URL ?? "");
   if (!urlCheck.ok) {
@@ -193,6 +207,7 @@ export function checkoutTemplate(spec: LaunchSpec, network: string, mounts: Moun
   const memory = spec.limits.memoryMb * 1024 * 1024;
   const env: Record<string, string> = {
     ...spec.env,
+    ...(spec.secrets[0] && { RUNVO_GIT_TOKEN: spec.secrets[0].value }),
     ...proxyEnvironment(proxy),
     ...SAFE_GIT_ENV,
   };

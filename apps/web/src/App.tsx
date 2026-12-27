@@ -10,7 +10,9 @@ import { HomePage } from "./HomePage";
 import { KeysPage } from "./KeysPage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
+import { RecoveryPage } from "./RecoveryPage";
 import { RunPage } from "./RunPage";
+import { SecretsPage } from "./SecretsPage";
 import { SignInPage } from "./SignInPage";
 import { useWatch, useWatched } from "./useScreen";
 
@@ -30,6 +32,8 @@ function buildRouter(client: Client, device: Device) {
           onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
           onOpenKeys={() => void navigate({ to: "/keys" })}
+          onOpenSecrets={() => void navigate({ to: "/connections-and-secrets" })}
+          onOpenRecovery={() => void navigate({ to: "/recovery-key" })}
         />
       );
     },
@@ -41,6 +45,22 @@ function buildRouter(client: Client, device: Device) {
     component: function KeysRoute() {
       const navigate = useNavigate();
       return <KeysPage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+  const secretsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/connections-and-secrets",
+    component: function SecretsRoute() {
+      const navigate = useNavigate();
+      return <SecretsPage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+  const recoveryRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/recovery-key",
+    component: function RecoveryRoute() {
+      const navigate = useNavigate();
+      return <RecoveryPage client={client} onHome={() => void navigate({ to: "/" })} />;
     },
   });
 
@@ -193,7 +213,7 @@ function buildRouter(client: Client, device: Device) {
   });
 
   return createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, keysRoute, goLiveRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, keysRoute, secretsRoute, recoveryRoute, goLiveRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
   });
 }
 

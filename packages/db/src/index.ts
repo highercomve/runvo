@@ -17,8 +17,10 @@ export {
 } from "./backup";
 export { openFiles } from "./files";
 export { openLogs } from "./logs";
+export { makeMask } from "./mask";
 export { newRecoveryKey, type Recovery, readRecoveryKey, type SealedMaster, sealMaster } from "./recovery";
 export { storeProblem } from "./store";
+export { openVault } from "./vault";
 
 import { createStore as create, openStore as open } from "./store";
 

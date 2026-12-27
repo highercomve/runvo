@@ -1,20 +1,31 @@
 import type { ExecutionId, LogLine, RunEvent } from "@runvo/core";
-import type { Ports, Row, Tx } from "@runvo/ports";
+import type { MaskStream, Ports, Row, Tx } from "@runvo/ports";
+import { maskFor, NOTHING_TO_HIDE } from "../connections";
 import type { System } from "../interfaces";
 import { apply, type ExecutionFacts, logEnded, mark } from "./change";
 
 const LOOK_AGAIN = 500;
 const TRY_AGAIN = 1000;
 const LOG_TRIES = 5;
-const BATCH = 500;
+/** So many lines or characters are read ahead and saved together. */
+const BATCH = 5000;
+const BATCH_SIZE = 4_000_000;
+/** Masking stops for a moment after so many characters, so that others get their turn. */
+const MASK_CHUNK = 250_000;
+/** A line in which a secret may have begun waits for the next one, but no longer than this and with no more lines behind it. */
+const HOLD = 1000;
+const HELD_LINES = 2000;
 export const CLEANED = "The runner has cleaned up a step that the database still wants.";
 export const GAP = "Some lines may be missing: the runner was interrupted while this step ran.";
 
 /** `over`: the program ends, nothing may be saved any more. `connection` counts them; `ready`: on this one the runner knows every Stop, so steps may start. */
 export type Life = { over: boolean; connection: number; ready: boolean };
 
+/** How far a log was read and masked. The lines in `waiting` aren't saved yet. */
+type Copy = { next: number; streams: Record<LogLine["stream"], MaskStream>; waiting: LogLine[]; since: number };
+
 /** Watches executions until they are over and their whole log is saved. */
-export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, system: () => System) {
+export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: Life, system: () => System) {
   const followed = new Map<ExecutionId, Promise<void>>();
   const logFailures = new Map<ExecutionId, number>();
   const pause = (milliseconds: number) => new Promise<void>((done) => void clock.after(milliseconds, done));
@@ -42,21 +53,54 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
     await logs.confirm(id, to);
   }
 
-  /** Saves the lines from the saved position on, as fast as they come. False if some are missing. */
-  async function copyLog({ id, position }: Row<"executions">): Promise<boolean> {
-    let next = position;
+  /** Begins a copy. With secrets it reads from the first line on, since one may have begun long before the saved position. */
+  function beginCopy({ run, position }: Row<"executions">): Copy {
+    const mask = store.read((tx) => maskFor(tx, vault, run));
+    return { next: mask === NOTHING_TO_HIDE ? position : 0, streams: { out: mask.stream(), err: mask.stream() }, waiting: [], since: clock.now() };
+  }
+
+  /** Saves the lines as fast as they come. `over`: no more can come, so nothing has to wait. False if some are missing. */
+  async function copyLog(id: ExecutionId, copy: Copy, over: boolean): Promise<boolean> {
+    const { streams, waiting } = copy;
+    let saved = store.read((tx) => tx.table("executions").get(id)?.position ?? 0);
     let lines: LogLine[] = [];
+    let size = 0;
     let ended = false;
+    let left = false;
     let problem: unknown;
     let wake = () => {};
     let room = () => {};
     const read = async () => {
-      for await (const line of backend.read_log(id, position)) {
+      for await (const line of backend.read_log(id, copy.next)) {
         lines.push(line);
         wake();
-        if (lines.length >= BATCH) await new Promise<void>((done) => (room = done));
-        if (life.over) return;
+        size += line.text.length;
+        if (lines.length >= BATCH || size >= BATCH_SIZE) await new Promise<void>((done) => (room = done));
+        if (life.over || left) return;
       }
+    };
+    /** Saves every line from the first one on that is known to show no secret. */
+    const save = async () => {
+      const ready: LogLine[] = [];
+      let count = 0;
+      for (const line of waiting) {
+        const text = streams[line.stream].take();
+        if (text === undefined) break;
+        count++;
+        if (line.position >= saved) ready.push({ ...line, text });
+      }
+      if (!count) return;
+      waiting.splice(0, count);
+      copy.since = clock.now();
+      if (!ready.length) return;
+      await saveLines(id, ready, saved);
+      saved += ready.length;
+    };
+    const waitNoLonger = async () => {
+      const first = waiting[0];
+      if (!first || (waiting.length <= HELD_LINES && clock.now() - copy.since < HOLD)) return;
+      streams[first.stream].hide();
+      await save();
     };
     void read()
       .catch((error: unknown) => (problem = error ?? new Error("the log can't be read")))
@@ -64,17 +108,46 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
         ended = true;
         wake();
       });
-    while (lines.length || !ended) {
-      if (!lines.length) await new Promise<void>((done) => (wake = done));
-      const batch = lines.filter((line) => line.position >= next);
-      lines = [];
+    try {
+      while (lines.length || !ended) {
+        if (!lines.length) {
+          let stopWaiting = () => {};
+          await new Promise<void>((done) => {
+            wake = done;
+            if (waiting.length) stopWaiting = clock.after(Math.max(0, copy.since + HOLD - clock.now()), done);
+          });
+          stopWaiting();
+        }
+        const batch = lines;
+        lines = [];
+        size = 0;
+        room();
+        if (batch.some((line, i) => line.position !== copy.next + i)) return false;
+        let masked = 0;
+        if (!waiting.length) copy.since = clock.now();
+        for (const line of batch) {
+          streams[line.stream].add(line.text);
+          waiting.push(line);
+          copy.next++;
+          masked += line.text.length;
+          if (masked < MASK_CHUNK) continue;
+          masked = 0;
+          await new Promise<void>((done) => setImmediate(done));
+        }
+        await save();
+        await waitNoLonger();
+      }
+      if (problem) throw problem;
+      if (over) {
+        streams.out.end();
+        streams.err.end();
+        await save();
+      } else await waitNoLonger();
+      return true;
+    } finally {
+      left = true;
       room();
-      if (batch.some((line, i) => line.position !== next + i)) return false;
-      if (batch.length) await saveLines(id, batch, next);
-      next += batch.length;
     }
-    if (problem) throw problem;
-    return true;
   }
 
   /** The runner has forgotten a step that it had started. It must never start any more, and nobody knows how it ended. */
@@ -84,12 +157,16 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
   }
 
   /** One look at an execution. True when there is nothing more to see. */
-  async function look(id: ExecutionId): Promise<boolean> {
+  async function look(id: ExecutionId, copy: Copy): Promise<boolean> {
     const row = store.read((tx) => tx.table("executions").get(id));
     if (!row || row.logOver) return true;
     const attempt = row.attempt as Extract<RunEvent, { is: "ended" }>["attempt"];
     const never: ExecutionFacts = { execution: id, state: "never_started", log: "complete", result: "none", spool: "complete" };
     const facts = (await backend.inspect(id)) ?? (row.facts ? await forgotten(id) : never);
+    const mask = store.read((tx) => maskFor(tx, vault, row.run));
+    if (facts.why) facts.why = mask.text(facts.why);
+    if (facts.logGap) facts.logGap = mask.text(facts.logGap);
+    if (facts.ending?.known && facts.ending.reason) facts.ending.reason = mask.text(facts.ending.reason);
     const tell = (event: RunEvent, fields: Partial<Row<"executions">> = {}) =>
       change((tx) => {
         mark(tx, id, { facts, ...fields });
@@ -116,7 +193,7 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
     let whole = false;
     if (readable) {
       try {
-        whole = await copyLog(row);
+        whole = await copyLog(id, copy, ending !== undefined && typeof facts.log !== "number");
         logFailures.delete(id);
       } catch (error) {
         if (!ending || typeof facts.log === "number" || life.connection !== connection) throw error;
@@ -137,18 +214,20 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
   }
 
   async function watch(id: ExecutionId) {
-    let open = false;
+    let copy: Copy | undefined;
     while (!life.over) {
       try {
         const row = store.read((tx) => tx.table("executions").get(id));
         if (!row || row.logOver) return;
-        if (!open && !(await openLog(row))) return;
-        open = true;
-        if (await look(id)) return;
+        if (!copy) {
+          if (!(await openLog(row))) return;
+          copy = beginCopy(row);
+        }
+        if (await look(id, copy)) return;
         await pause(LOOK_AGAIN);
       } catch {
         // The connection broke, or a line was written but not saved: compared again before going on.
-        open = false;
+        copy = undefined;
         await pause(TRY_AGAIN);
       }
     }

@@ -63,8 +63,11 @@ export const inputs = {
   "connection.list": none,
   "connection.save": z.strictObject({ id: z.string().optional(), kind: connectionKind, name, settings }),
   "connection.test": z.strictObject({ id: z.string() }),
+  "connection.switch": z.strictObject({ id: z.string(), on: z.boolean() }),
   "connection.delete": z.strictObject({ id: z.string() }),
   "secret.save": z.strictObject({ project: project.optional(), name, value: z.string().min(1) }),
+  "secret.list": none,
+  "secret.switch": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId>, on: z.boolean() }),
   "secret.delete": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId> }),
   "tool.sign_in": z.strictObject({ tool: z.string() }),
   "knowledge.search": z.strictObject({ ...perProject, words: z.string().optional(), state: knowledgeState.optional() }),
@@ -109,6 +112,8 @@ export const inputs = {
   "system.backup": none,
   "system.standby": none,
   "system.go_live": z.strictObject({ confirmOriginalOff: z.boolean() }),
+  "system.recovery_make": z.strictObject({ password: z.string().min(1).max(1000) }),
+  "system.recovery_confirm": z.strictObject({ password: z.string().min(1).max(1000), key: z.string().min(1).max(200) }),
   "system.audit": z.strictObject(page),
 } satisfies Record<Action, z.ZodType>;
 

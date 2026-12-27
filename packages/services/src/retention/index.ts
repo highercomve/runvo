@@ -1,5 +1,6 @@
 import type { AttemptId, ExecutionId, FileId } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import { pruneOldSecrets } from "../connections";
 import { unfinished } from "../projects";
 import { apply } from "../runs/change";
 import { filesForStep } from "../runs/launch";
@@ -54,6 +55,7 @@ function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean
       else if (!unfinished(run.state) && (!oldest || attempt.resumeUntil < oldest.until)) oldest = { run: run.id, attempt: attempt.id, until: attempt.resumeUntil };
     }
   });
+  store.change(pruneOldSecrets);
   const last = oldest;
   if (emergency && last) store.change((tx) => apply(tx, clock, last.run, { is: "release_copy", attempt: last.attempt, reason: "disk_full" }));
 }

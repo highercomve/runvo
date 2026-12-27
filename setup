@@ -441,15 +441,15 @@ printf '%s\n' "$RECOVERY_KEY" | docker run --rm -i \
   -e "RUNVO_RUNNER_DIR=/volumes/runner" \
   -e "RUNVO_FILES_DIR=/volumes/files" \
   -e "RUNVO_RUN_DIR=/volumes/run" \
-  -e "RUNVO_PROXY_RUN_DIR=/volumes/proxy-run" \
   -e "RUNVO_KEYS_DIR=/volumes/keys" \
+  -e "RUNVO_PROXY_RUN_DIR=/volumes/proxy-run" \
   -v "${STATE_DIR}:/state" \
   -v "${RUNVO_INSTALLATION}-app:/volumes/app" \
   -v "${RUNVO_INSTALLATION}-runner:/volumes/runner" \
   -v "${RUNVO_INSTALLATION}-files:/volumes/files" \
   -v "${RUNVO_INSTALLATION}-run:/volumes/run" \
-  -v "${RUNVO_INSTALLATION}-proxy-run:/volumes/proxy-run" \
   -v "${RUNVO_INSTALLATION}-keys:/volumes/keys" \
+  -v "${RUNVO_INSTALLATION}-proxy-run:/volumes/proxy-run" \
   "$RUNVO_SETUP_IMAGE"
 
 if [ -n "$RESTORE_FILE" ]; then RESTORE_DONE=1; fi

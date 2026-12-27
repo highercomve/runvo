@@ -102,7 +102,7 @@ export async function lockRunner({ store, backend }: Pick<Ports, "store" | "back
   if (reason !== undefined) await backend.lock(reason);
 }
 
-export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
+export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) => {
   // Only this module writes these settings. Kept in memory, because others ask in the middle of their own transaction.
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
@@ -206,7 +206,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
     async "system.status"(who) {
       const needsSetUp = store.read((tx) => !ownerOf(tx) && !tx.table("settings").get("owner_set_up"));
       const signedIn = "user" in who.actor;
-      const status: Operations["system.status"]["out"] = { version: VERSION, api: API, needsSetUp, signedIn, problems: [] };
+      const status: Operations["system.status"]["out"] = { version: VERSION, api: API, needsSetUp, signedIn, problems: [], recoveryConfirmed: false };
       // A stranger learns nothing about the state of the app.
       if (!signedIn) return ok(status);
       const paused = pause(pauseId(), clock.now());
@@ -220,6 +220,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
       });
       return ok({
         ...status,
+        recoveryConfirmed: Boolean((saved.get("recovery") as { confirmedAt?: Time } | undefined)?.confirmedAt),
         problems: currentProblems,
         ...(paused && { paused }),
         ...(stopping && { stopping }),
@@ -310,15 +311,19 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
           nextAt: row.nextAt as Time,
         }));
       });
-      const off = backupOptions?.readOffItems?.() ?? { secrets: [], connections: [] };
+      const off = (table: "secrets" | "connections") =>
+        store
+          .read((tx) => tx.table(table).find())
+          .filter((row) => !row.on && !row.removedAt)
+          .map(({ id, name, problem }) => ({ id, name, ...(problem && { problem }) }));
       return ok({
         standby: sb !== undefined,
         ...(sb?.backupAt !== undefined && { backupAt: sb.backupAt }),
         originals: sb?.originals ?? originalsOf(),
         ...(sb?.recoveryMissing && { recoveryMissing: true }),
         missedSchedules,
-        offSecrets: off.secrets,
-        offConnections: off.connections,
+        offSecrets: off("secrets"),
+        offConnections: off("connections"),
       });
     },
     async "system.go_live"(who, { confirmOriginalOff }) {
@@ -350,6 +355,48 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
       });
       void all().runs.reconcile();
       return ok({ originals, claimed: claim.value.container });
+    },
+    async "system.recovery_make"(_who, { password }) {
+      if (!vault) return refuse("unavailable", "The master key is unavailable.");
+      const passwordCheck = await all().people.verifyPassword(password);
+      if (!passwordCheck.ok) return passwordCheck;
+      const made = vault.makeRecovery();
+      change((tx) => {
+        put(tx, "recovery_pending", { publicKey: made.publicKey, sealed: made.sealed });
+        changed(tx, clock.now(), "system");
+      });
+      return ok({ key: made.key });
+    },
+    async "system.recovery_confirm"(_who, { password, key }) {
+      if (!vault) return refuse("unavailable", "The master key is unavailable.");
+      const passwordCheck = await all().people.verifyPassword(password);
+      if (!passwordCheck.ok) return passwordCheck;
+      const pending = saved.get("recovery_pending");
+      if (typeof pending !== "object" || pending === null || !("publicKey" in pending) || !("sealed" in pending) || typeof pending.publicKey !== "string")
+        return refuse("not_found", "Make a recovery key first.");
+      const sealed = pending.sealed;
+      if (
+        typeof sealed !== "object" ||
+        sealed === null ||
+        !("from" in sealed) ||
+        !("nonce" in sealed) ||
+        !("box" in sealed) ||
+        typeof sealed.from !== "string" ||
+        typeof sealed.nonce !== "string" ||
+        typeof sealed.box !== "string"
+      )
+        return refuse("unavailable", "The recovery key cannot be checked.");
+      const staged = vault.stageRecovery({ from: sealed.from, nonce: sealed.nonce, box: sealed.box }, key);
+      if (!staged.ok) return staged;
+      change((tx) => {
+        put(tx, "recovery", { publicKey: pending.publicKey, sealed, version: 1, confirmedAt: clock.now() });
+        put(tx, "seal_hash", staged.value);
+        tx.table("settings").remove("recovery_pending");
+        changed(tx, clock.now(), "system");
+      });
+      vault.activateRecovery(staged.value);
+      problems.delete("seal");
+      return ok(null);
     },
   };
 };

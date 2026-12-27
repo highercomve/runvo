@@ -26,7 +26,7 @@ class DiskLab extends WebLab {
       await runSetup({
         id: this.installation,
         stateDir: this.env.RUNVO_STATE_DIR,
-        volumes: { app: this.env.RUNVO_APP_DIR, runner: this.env.RUNVO_RUNNER_DIR, files: this.env.RUNVO_FILES_DIR, run: this.env.RUNVO_RUN_DIR },
+        volumes: { app: this.env.RUNVO_APP_DIR, runner: this.env.RUNVO_RUNNER_DIR, files: this.env.RUNVO_FILES_DIR, run: this.env.RUNVO_RUN_DIR, keys: this.env.RUNVO_KEYS_DIR },
         createStore: (file, id) => createStore(file, id, 32 * 1024 * 1024),
         createJournal: (file, id) => createJournal(file, id, 16),
       }),

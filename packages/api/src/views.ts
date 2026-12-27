@@ -90,7 +90,22 @@ export type ConnectionView = {
   kind: "github" | "gitlab" | "gmail" | "telegram" | "slack" | "tool" | "secret";
   name: string;
   state: "works" | "broken" | "unchecked";
-  usedBy: c.PipelineId[];
+  usedBy: { id: c.PipelineId; name: string }[];
+  on?: boolean;
+  address?: string;
+  account?: string;
+  problem?: string;
+};
+export type SecretView = {
+  id: c.SecretId;
+  project?: c.ProjectId;
+  name: string;
+  version: number;
+  on: boolean;
+  createdAt: c.Time;
+  replacedAt?: c.Time;
+  usedBy: { id: c.PipelineId; name: string }[];
+  problem?: string;
 };
 export type MessagePart =
   | { is: "text"; markdown: string }
@@ -159,8 +174,11 @@ export interface Outputs {
   "connection.list": ConnectionView[];
   "connection.save": ConnectionView;
   "connection.test": ConnectionView;
+  "connection.switch": ConnectionView;
   "connection.delete": null;
-  "secret.save": ConnectionView;
+  "secret.save": SecretView;
+  "secret.list": SecretView[];
+  "secret.switch": SecretView;
   "secret.delete": null;
   "tool.sign_in": { terminal: string };
   "knowledge.search": Page<c.KnowledgeEntry>;
@@ -190,6 +208,7 @@ export interface Outputs {
     locked?: string;
     standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
     problems: c.Problem[];
+    recoveryConfirmed: boolean;
   };
   "system.pause": null;
   "system.stop_everything": null;
@@ -198,6 +217,8 @@ export interface Outputs {
   "system.backup": { file: c.FileId; path: string; size: number; sealed: boolean };
   "system.standby": StandbyView;
   "system.go_live": { originals: string[]; claimed: string };
+  "system.recovery_make": { key: string };
+  "system.recovery_confirm": null;
   "system.audit": Page<{ at: c.Time; who: string; action: c.Action; about: string }>;
   "person.set_up": null;
 }

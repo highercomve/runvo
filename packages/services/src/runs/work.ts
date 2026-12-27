@@ -1,5 +1,6 @@
 import { type Attempt, type AttemptId, type ExecutionId, type FileId, type RunJob, reached } from "@runvo/core";
 import { type Ports, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
+import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { sendAllowedImages } from "../pipelines";
@@ -61,6 +62,14 @@ export function makeWork(ports: Ports, all: () => Services) {
         mark(tx, execution.id, { logOver: true, end: clock.now(), slotAt: undefined, waitReason: undefined, notStarted: again ? reason : undefined, ...(!again && { disposition: "dropped" }) });
         apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
       });
+    const admitted = (facts: ExecutionFacts) => {
+      task.done((tx) => {
+        // Only noted as accepted. `follow` looks for itself.
+        mark(tx, execution.id, { facts: { ...facts, state: "possibly_started" }, notStarted: undefined });
+        apply(tx, clock, run.id, { is: "admitted", attempt: attempt.id });
+      });
+      void follow(execution.id);
+    };
     /** Read again: a Stop or a new round may have come while the runner answered. */
     const stillWanted = () => {
       const now = find(run.id, attempt.id)?.attempt;
@@ -76,15 +85,30 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (!current || now?.state !== "starting" || now.stopRequested || now.launchVersion !== attempt.launchVersion) return "skip" as const;
       if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
       if (!hasSlot(tx, current)) return "wait" as const;
+      // Chosen once, together with the slot: from here on the runner may have been asked, and a repeated request must be the same.
+      const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+      const chosen = all().connections.forStep(tx, run.project, (step?.type === "script" && step.secrets) || [], run.trust);
+      if (!chosen.ok) return chosen;
+      if (chosen.value.length) mark(tx, current.id, { secretRefs: chosen.value });
       mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined, notStarted: undefined });
       return "proceed" as const;
     });
     if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
     // The job ends here: whatever frees a slot adds it again.
     if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: `Waiting for a free script slot (${scriptLimit(tx)} run at a time).` }));
+    if (typeof slot === "object") return refused(slot.problems[0]?.text ?? "A secret of this step can't be used.", false);
     await ports.logs.create(execution.id);
     // The connection may have broken meanwhile. Nothing may come between this and the request.
     if (!allowed()) return task.again(SOON);
+    const secrets = store.read((tx) => openSecrets(tx, ports.vault, tx.table("executions").get(execution.id)?.secretRefs ?? []));
+    if (!secrets) {
+      // An earlier request may have arrived although its answer was lost. After this it either runs, or never will.
+      await backend.stop(execution.id, "stopped");
+      const facts = await backend.inspect(execution.id);
+      if (!facts || facts.state === "never_started") return refused(`A secret of step ${attempt.step} was deleted or switched off, or can't be opened.`, false);
+      return admitted(facts);
+    }
+    spec.value.secrets = secrets;
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
@@ -105,13 +129,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         apply(tx, clock, run.id, { is: "ended", attempt: attempt.id, ending: { known: false }, powerCut: true });
       });
     }
-    const facts: ExecutionFacts = answer.facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 };
-    task.done((tx) => {
-      // Only noted as accepted. `follow` looks for itself.
-      mark(tx, execution.id, { facts: { ...facts, state: "possibly_started" }, notStarted: undefined });
-      apply(tx, clock, run.id, { is: "admitted", attempt: attempt.id });
-    });
-    void follow(execution.id);
+    admitted(answer.facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 });
   }
 
   async function stop({ run, attempt, execution }: Step, task: Task) {
@@ -163,8 +181,9 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!execution || attempt.state !== "collecting" || attempt.publication) return task.done();
     if (!execution.logOver) return task.again(SOON);
     const found = await backend.collect(execution.id);
-    const artifacts = found.ok ? found.value.artifacts : [];
-    let problem = found.ok ? undefined : (found.problems[0]?.text ?? "The result can't be read.");
+    const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
+    const artifacts = found.ok ? found.value.artifacts.map((artifact) => ({ ...artifact, name: mask.text(artifact.name) })) : [];
+    let problem = mask === HIDE_ALL ? UNREADABLE : found.ok ? undefined : mask.text(found.problems[0]?.text ?? "The result can't be read.");
     for (const artifact of artifacts) if (!problem && !(await copyArtifact(artifact))) problem = `The file ${artifact.name} can't be saved.`;
     reached("server.result_copied");
     task.done((tx) => {
@@ -200,10 +219,12 @@ export function makeWork(ports: Ports, all: () => Services) {
     const moved = file ? await backend.publish(execution.id, file, epoch) : undefined;
     reached("server.published");
     const result = moved?.ok === false ? moved : await backend.collect(execution.id);
+    const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
     task.done((tx) => {
-      if (!result.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: result.problems[0]?.text ?? "The files can't be saved." });
+      if (mask === HIDE_ALL) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: UNREADABLE });
+      if (!result.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: mask.text(result.problems[0]?.text ?? "The files can't be saved.") });
       markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash }) });
-      apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: result.value.output, ...(file && { files: file }) });
+      apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: mask.text(result.value.output), ...(file && { files: file }) });
       const updated = tx.table("runs").get(run.id);
       if (updated) syncPins(tx, updated);
     });
@@ -264,6 +285,13 @@ export function makeWork(ports: Ports, all: () => Services) {
         return task.done();
       case "check_start":
         await all().starts.check(job.start);
+        return task.done();
+      case "block_secret":
+        await backend.block({ secret: job.secret, version: job.version });
+        for (const id of job.executions) {
+          await backend.stop(id, "stopped");
+          void follow(id);
+        }
         return task.done();
       case "schedule_due":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
