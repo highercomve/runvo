@@ -40,7 +40,10 @@ test("a journal of another installation locks the runner, and nothing is written
     expect(answer).toContain("another installation");
     expect(state()).toEqual(before);
   } finally {
-    program.kill("SIGKILL");
-    await program.exited;
+    const start = Date.now();
+    program.kill("SIGTERM");
+    const code = await program.exited;
+    expect(code).toBe(0);
+    expect(Date.now() - start).toBeLessThan(1000);
   }
 }, 20_000);

@@ -131,7 +131,10 @@ function proxyServers() {
       const lineEnd = headers.indexOf("\r\n");
       const authority = /^CONNECT ([^\s]+) HTTP\/1\.[01]$/.exec(headers.toString("latin1", 0, lineEnd))?.[1];
       if (end < 0 || end > 8192 || !authority) {
-        client.end("HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n", () => client.destroy());
+        const body = "Only HTTPS on port 443 is allowed through this proxy.\n";
+        client.end(`HTTP/1.1 405 Method Not Allowed\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`, () =>
+          client.destroy(),
+        );
         return;
       }
       void connectProxy(client, authority.toLowerCase(), headers.subarray(end + 4));
@@ -235,4 +238,14 @@ function tunnel(client: Socket, head: Buffer, host: string, address: string, lis
   if (client.listenerCount("data") && !client.destroyed) client.resume();
 }
 
-if (import.meta.main) proxyServers().server.listen(PROXY_PORT, "0.0.0.0");
+if (import.meta.main) {
+  const { server, control } = proxyServers();
+  server.listen(PROXY_PORT, "0.0.0.0");
+  const shutdown = (): void => {
+    control.stop(true);
+    server.close();
+    process.exit(0);
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
+}

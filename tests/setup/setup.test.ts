@@ -101,7 +101,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       }
       if (env.RUNVO_INSTALLATION) {
         createdIds.push(env.RUNVO_INSTALLATION);
-        for (const vol of ["app", "runner", "files", "run", "proxy-run", "tailscale"]) {
+        for (const vol of ["app", "runner", "files", "run", "proxy-run", "tailscale", "outside"]) {
           Bun.spawnSync(["docker", "volume", "rm", `${env.RUNVO_INSTALLATION}-${vol}`]);
         }
       }
@@ -121,7 +121,9 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       join(standinDir, "Dockerfile"),
       [
         "FROM oven/bun:1.3.5-slim",
-        'RUN printf \'#!/bin/sh\\nif [ "$1" = "netcheck" ]; then echo "{\\"GlobalV4\\":\\"\\"}"; exit 0; fi\\nexit 0\\n\' > /usr/local/bin/tailscale && chmod +x /usr/local/bin/tailscale',
+        // Returns 1.2.3.4 on first netcheck, then 5.6.7.8 on subsequent calls (no outside request, nothing printed).
+        'RUN printf \'#!/bin/sh\\nif [ "$1" = "--socket=/tmp/ts.sock" ]; then shift; fi\\nif [ "$1" = "netcheck" ]; then c=/tmp/nc.count; n=$(cat "$c" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$c"; if [ "$n" -eq 1 ]; then echo "{\\"GlobalV4\\":\\"1.2.3.4:1234\\"}"; else echo "{\\"GlobalV4\\":\\"5.6.7.8:1234\\"}"; fi; exit 0; fi\\nif [ "$1" = "status" ]; then echo "{\\"BackendState\\":\\"NeedsLogin\\",\\"Self\\":{\\"DNSName\\":\\"\\"}}"; exit 0; fi\\nexit 0\\n\' > /usr/local/bin/tailscale && chmod +x /usr/local/bin/tailscale',
+        "RUN printf '#!/bin/sh\\nexec sleep 300\\n' > /usr/local/bin/tailscaled && chmod +x /usr/local/bin/tailscaled",
         'CMD ["sleep", "infinity"]',
       ].join("\n"),
     );
@@ -133,10 +135,12 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
 
       copyRepo(install1);
       // Pin stand-in Tailscale entrypoint by overriding image in env after setup creates it.
+      const tSetup0 = Date.now();
       const setup1 = Bun.spawnSync([join(install1, "setup")], {
         cwd: install1,
         env: { ...process.env, RUNVO_BUILD_LABEL: "runvo-test=R12" },
       });
+      const setupMs = Date.now() - tSetup0;
       if (setup1.exitCode !== 0) {
         console.error(setup1.stdout.toString(), setup1.stderr.toString());
       }
@@ -149,13 +153,18 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       writeFileSync(envFile1, `${readFileSync(envFile1, "utf8")}RUNVO_TAILSCALE_IMAGE=${standinTag}\n`);
       // Override tailscale entrypoint for the offline stand-in.
       const compose1 = join(install1, "docker/compose.prod.yml");
-      const composeText = readFileSync(compose1, "utf8").replace('entrypoint: ["/bin/sh", "/tailscale-entry.sh"]', 'entrypoint: ["/bin/sh", "-c", "sleep infinity"]');
+      const composeText = readFileSync(compose1, "utf8").replace(
+        'entrypoint: ["/bin/sh", "/tailscale-entry.sh"]',
+        'entrypoint: ["/bin/sh", "-c", "TS_OUTSIDE_INTERVAL=1 TS_POLL_SECONDS=1 exec /bin/sh /tailscale-entry.sh"]',
+      );
       writeFileSync(compose1, composeText);
 
+      const tStart0 = Date.now();
       const start1 = Bun.spawnSync([join(install1, "start")], {
         cwd: install1,
         env: { ...process.env, RUNVO_TS_WAIT_SECONDS: "0" },
       });
+      const startMs = Date.now() - tStart0;
       if (start1.exitCode !== 0) {
         console.error(start1.stdout.toString(), start1.stderr.toString());
         const rcid = Bun.spawnSync(["docker", "compose", "-p", env1.RUNVO_PROJECT ?? "", "-f", compose1, "--env-file", envFile1, "ps", "-q", "runner"])
@@ -168,6 +177,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       }
       expect(start1.exitCode).toBe(0);
       expect(start1.stdout.toString()).toContain("Runvo is running at http://localhost:");
+      expect(start1.stdout.toString()).toContain("./start logs server");
 
       const baseUrl = `http://127.0.0.1:${env1.RUNVO_PORT}`;
       const origin = `http://localhost:${env1.RUNVO_PORT}`;
@@ -192,6 +202,53 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       expect(sockCheck.exitCode).toBe(0);
       expect(sockCheck.stdout.toString().trim()).toBe("uid=2000");
 
+      // Verify outside.json updates to the second address (after tailscale-entry.sh socket wait) and runner sees it read-only.
+      let parsedOutside: { addresses: string[]; readAt: number } | undefined;
+      for (let i = 0; i < 20; i++) {
+        const runnerRead = Bun.spawnSync([
+          "docker",
+          "compose",
+          "-p",
+          env1.RUNVO_PROJECT ?? "",
+          "-f",
+          compose1,
+          "--env-file",
+          envFile1,
+          "exec",
+          "-T",
+          "runner",
+          "cat",
+          "/var/lib/runvo-outside/outside.json",
+        ]);
+        if (runnerRead.exitCode === 0) {
+          parsedOutside = JSON.parse(runnerRead.stdout.toString()) as { addresses: string[]; readAt: number };
+          if (parsedOutside.addresses[0] === "5.6.7.8") break;
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      expect(parsedOutside?.addresses).toEqual(["5.6.7.8"]);
+      expect(typeof parsedOutside?.readAt).toBe("number");
+      // Runner must NOT be able to write to the outside volume.
+      const runnerWrite = Bun.spawnSync([
+        "docker",
+        "compose",
+        "-p",
+        env1.RUNVO_PROJECT ?? "",
+        "-f",
+        compose1,
+        "--env-file",
+        envFile1,
+        "exec",
+        "-T",
+        "runner",
+        "sh",
+        "-c",
+        "touch /var/lib/runvo-outside/bad 2>/dev/null",
+      ]);
+      expect(runnerWrite.exitCode).not.toBe(0);
+      // Verify ./start did NOT write RUNVO_DETECTED_OUTSIDE_ADDRESSES into .runvo.env.
+      expect(parseEnv(envFile1).RUNVO_DETECTED_OUTSIDE_ADDRESSES).toBeUndefined();
+
       const statusRes = await fetch(`${baseUrl}/api/system.status`);
       expect(statusRes.status).toBe(200);
       const statusBody = (await statusRes.json()) as { ok: boolean; value: { needsSetUp: boolean; locked?: string } };
@@ -215,15 +272,20 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       const setupJson = (await setupAccount.json()) as { ok: boolean };
       expect(setupJson.ok).toBe(true);
 
-      // 3. Stop and start again; verify data persisted by signing in.
+      // 3. Stop and start again; verify fast stop, data persistence, and no setup-code hint once owner exists.
+      const tStop0 = Date.now();
       const stop1 = Bun.spawnSync([join(install1, "start"), "stop"], { cwd: install1 });
+      const stopMs = Date.now() - tStop0;
       expect(stop1.exitCode).toBe(0);
+      expect(stopMs).toBeLessThan(8000);
 
       const restart1 = Bun.spawnSync([join(install1, "start")], {
         cwd: install1,
         env: { ...process.env, RUNVO_TS_WAIT_SECONDS: "0" },
       });
       expect(restart1.exitCode).toBe(0);
+      expect(restart1.stdout.toString()).not.toContain("./start logs server");
+      console.log(`timings: setup=${(setupMs / 1000).toFixed(1)}s start=${(startMs / 1000).toFixed(1)}s stop=${(stopMs / 1000).toFixed(1)}s`);
 
       const signIn = await fetch(`${baseUrl}/api/person.sign_in`, {
         method: "POST",

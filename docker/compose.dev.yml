@@ -45,7 +45,7 @@ services:
       RUNVO_DOCKER_SOCKET: /var/run/docker.sock
       RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
       RUNVO_PROXY_SOCKET: /run/runvo-proxy/proxy.sock
-      RUNVO_DETECTED_OUTSIDE_ADDRESSES: ${RUNVO_DETECTED_OUTSIDE_ADDRESSES:-}
+      RUNVO_OUTSIDE_FILE: /var/lib/runvo-outside/outside.json
       RUNVO_OUTSIDE_ADDRESSES: ${RUNVO_OUTSIDE_ADDRESSES:-unknown}
     volumes:
       - ..:/app:ro
@@ -54,6 +54,7 @@ services:
       - files:/var/lib/runvo-files
       - run:/run/runvo
       - proxy-run:/run/runvo-proxy
+      - outside:/var/lib/runvo-outside:ro
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
@@ -125,3 +126,6 @@ volumes:
   proxy-run:
     external: true
     name: ${RUNVO_INSTALLATION}-proxy-run
+  outside:
+    external: true
+    name: ${RUNVO_INSTALLATION}-outside

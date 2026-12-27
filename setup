@@ -225,7 +225,7 @@ set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
 
 # Create the installation's labeled external volumes (idempotent).
 # Port and Tailscale name are stored as labels on the app volume so stopped installations are seen.
-for vol in app runner files run proxy-run tailscale; do
+for vol in app runner files run proxy-run tailscale outside; do
   extra_vol_labels=()
   if [ "$vol" = "app" ]; then
     extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")

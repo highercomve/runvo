@@ -26,7 +26,6 @@ RUNVO_PROXY_IMAGE=""
 RUNVO_SERVER_IMAGE=""
 RUNVO_TAILSCALE_IMAGE=""
 RUNVO_PRIVATE_ADDRESS=""
-RUNVO_DETECTED_OUTSIDE_ADDRESSES=""
 RUNVO_OUTSIDE_ADDRESSES=""
 OUTSIDE_SET=0
 
@@ -53,7 +52,6 @@ read_env_file() {
       RUNVO_SERVER_IMAGE) RUNVO_SERVER_IMAGE="$val" ;;
       RUNVO_TAILSCALE_IMAGE) RUNVO_TAILSCALE_IMAGE="$val" ;;
       RUNVO_PRIVATE_ADDRESS) RUNVO_PRIVATE_ADDRESS="$val" ;;
-      RUNVO_DETECTED_OUTSIDE_ADDRESSES) RUNVO_DETECTED_OUTSIDE_ADDRESSES="$val" ;;
       RUNVO_OUTSIDE_ADDRESSES) RUNVO_OUTSIDE_ADDRESSES="$val"; OUTSIDE_SET=1 ;;
     esac
   done < "$file"
@@ -90,26 +88,13 @@ set_env_var() {
   mv "$tmp" "$ENV_FILE"
 }
 
-merged_outside() {
-  local out=""
-  if [ -n "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" ] && [ "$OUTSIDE_SET" -eq 1 ] && [ -n "$RUNVO_OUTSIDE_ADDRESSES" ]; then
-    out="${RUNVO_DETECTED_OUTSIDE_ADDRESSES},${RUNVO_OUTSIDE_ADDRESSES}"
-  elif [ -n "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" ]; then
-    out="$RUNVO_DETECTED_OUTSIDE_ADDRESSES"
-  elif [ "$OUTSIDE_SET" -eq 1 ]; then
-    out="$RUNVO_OUTSIDE_ADDRESSES"
-  else
-    out="unknown"
-  fi
-  printf '%s' "$out"
-}
-
 compose() {
-  local combined
-  combined="$(merged_outside)"
-  RUNVO_OUTSIDE_ADDRESSES="$combined" \
-  RUNVO_DETECTED_OUTSIDE_ADDRESSES="$RUNVO_DETECTED_OUTSIDE_ADDRESSES" \
+  if [ "$OUTSIDE_SET" -eq 1 ]; then
+    RUNVO_OUTSIDE_ADDRESSES="$RUNVO_OUTSIDE_ADDRESSES" \
+      docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  else
     docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  fi
 }
 
 port_in_use_by_other() {
@@ -189,22 +174,15 @@ if ! compose up -d --wait --wait-timeout 90; then
   exit 1
 fi
 
-# Detect this computer's public address using tailscale netcheck (works without sign-in).
-# Strip any :port from GlobalV4; keep detected and manually entered addresses in separate variables.
-netcheck_json="$(compose exec -T tailscale tailscale netcheck --format=json 2>/dev/null || true)"
-global_v4="$(printf '%s\n' "$netcheck_json" | sed -n 's/.*"GlobalV4"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | cut -d: -f1 || true)"
-if [ -n "$global_v4" ]; then
-  if [ "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" != "$global_v4" ]; then
-    set_env_var RUNVO_DETECTED_OUTSIDE_ADDRESSES "$global_v4"
-    RUNVO_DETECTED_OUTSIDE_ADDRESSES="$global_v4"
-    compose up -d --wait --wait-timeout 60 runner
-  fi
-elif [ -z "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" ] && [ "$OUTSIDE_SET" -eq 0 ]; then
-  echo "Could not find this computer's public address. To allow steps that need the internet, add RUNVO_OUTSIDE_ADDRESSES=<address> to ${ENV_FILE} and run ./start again."
-fi
-
 echo "Runvo is running at http://localhost:${RUNVO_PORT} (localhost works already)."
+needs_setup="$(curl -fsS --max-time 3 "http://127.0.0.1:${RUNVO_PORT}/api/system.status" 2>/dev/null | grep -oE '"needsSetUp"[[:space:]]*:[[:space:]]*true' || true)"
+if [ -n "$needs_setup" ]; then
+  echo "First-time setup: run ./start logs server to see your setup code (valid for 15 minutes)."
+fi
 if [ "${WAIT_SECONDS}" -le 0 ]; then
+  if [ "$OUTSIDE_SET" -eq 0 ] && ! compose exec -T tailscale test -s /var/lib/runvo-outside/outside.json 2>/dev/null; then
+    echo "Could not find this computer's public address yet. To allow steps that need the internet, wait for Tailscale or add RUNVO_OUTSIDE_ADDRESSES=<address> to ${ENV_FILE} and run ./start again."
+  fi
   exit 0
 fi
 echo "Waiting up to ${WAIT_SECONDS}s for the private Tailscale address..."
@@ -247,4 +225,8 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 2
 done
 
-echo "Still waiting for Tailscale. Check progress with: ./start logs tailscale"
+if [ "$OUTSIDE_SET" -eq 0 ] && ! compose exec -T tailscale test -s /var/lib/runvo-outside/outside.json 2>/dev/null; then
+  echo "Tailscale is still starting, and no public address was found yet. Check ./start logs tailscale, or add RUNVO_OUTSIDE_ADDRESSES=<address> to ${ENV_FILE} and run ./start again."
+else
+  echo "Still waiting for Tailscale. Check progress with: ./start logs tailscale"
+fi

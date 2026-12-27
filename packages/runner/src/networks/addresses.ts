@@ -1,7 +1,64 @@
-import { isIP, isIPv4 } from "node:net";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { BlockList, isIP, isIPv4 } from "node:net";
 
 export const readInterval = 10 * 60 * 1000;
 export const maxAge = 24 * 60 * 60 * 1000;
+
+const nonPublic = new BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.88.99.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 3],
+] as const)
+  nonPublic.addSubnet(address, prefix);
+
+export function isPublicIPv4(address: string): boolean {
+  return isIPv4(address) && !nonPublic.check(address, "ipv4");
+}
+
+/** What a small ordinary file holds. The Tailscale container writes it and isn't trusted: no links, no pipes, nothing big. */
+function readSmallFile(file: string): string | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const buffer = Buffer.alloc(4097);
+    if (!fstatSync(fd).isFile()) return undefined;
+    const size = readSync(fd, buffer, 0, buffer.length, 0);
+    return size < buffer.length ? buffer.toString("utf8", 0, size) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Reads the outside-address snapshot written by Tailscale. Anything missing, stale, or non-public returns undefined. */
+export function readOutsideFile(file: string, now: () => number): string[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readSmallFile(file) ?? "");
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || !("addresses" in parsed) || !("readAt" in parsed)) return undefined;
+  const { addresses, readAt } = parsed as { addresses: unknown; readAt: unknown };
+  if (typeof readAt !== "number" || !Number.isFinite(readAt)) return undefined;
+  const age = now() - readAt;
+  if (age < -readInterval || age > maxAge) return undefined;
+  if (!Array.isArray(addresses) || !addresses.every((address) => typeof address === "string" && isPublicIPv4(address))) return undefined;
+  return [...new Set(addresses)].sort();
+}
 
 type Snapshot = { addresses: string[]; readAt: number };
 type Docker = (path: string, method?: string, body?: object) => Promise<Response>;

@@ -69,7 +69,7 @@ async function start(): Promise<RunnerRequests> {
     journal: makeJournal(settings),
     containers,
     images: makeImages(settings),
-    networks: makeNetworks(settings, connectProxy(settings.proxySocket)),
+    networks: makeNetworks(settings, connectProxy(settings.proxySocket), Date.now, env.RUNVO_OUTSIDE_FILE),
     files: makeStepFiles(settings, containers.helper),
     disk: makeDisk(settings),
   };
@@ -79,7 +79,16 @@ async function start(): Promise<RunnerRequests> {
 }
 const wordsOf = ({ problems }: { problems: Problem[] }) => problems.map((problem) => problem.text).join(" ");
 
+// Stop accepting new requests on SIGTERM/SIGINT while leaving running step containers alone.
+let serving: { close(): void } | undefined;
+const shutdown = (): void => {
+  serving?.close();
+  process.exit(0);
+};
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
+
 // Into a volume of another installation nothing is written, also no socket.
 const run = await installation.check("run", dirname(socket));
-if (run.ok) await serve(socket, await start(), [Number(env.RUNVO_SERVER_USER ?? 2000)]);
+if (run.ok) serving = await serve(socket, await start(), [Number(env.RUNVO_SERVER_USER ?? 2000)]);
 else locked(wordsOf(run));

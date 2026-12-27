@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { type ExecutionId, reached } from "@runvo/core";
 import { LABEL, PROXY_PORT, type ProxyRule, type ProxyRules, proxyRule } from "@runvo/protocol";
 import type { Networks, RunnerSettings } from "../interfaces";
-import { addressInventory, hostAddressReader, readInterval } from "./addresses";
+import { addressInventory, hostAddressReader, readInterval, readOutsideFile } from "./addresses";
 
 export function connectProxy(socket: string): ProxyRules {
   async function request(path: string, method: string, rule?: ProxyRule) {
@@ -43,7 +43,7 @@ function gateway(subnet: string, offset: number): string {
   return subnet.slice(0, suffix) + (Number(subnet.slice(suffix, -3)) + offset);
 }
 
-export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: () => number = Date.now): Networks {
+export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: () => number = Date.now, outsideFile?: string): Networks {
   const db = new Database(join(dirname(settings.database), "networks.db"), { strict: true });
   db.exec(`PRAGMA locking_mode = EXCLUSIVE;
     PRAGMA synchronous = FULL;
@@ -156,9 +156,17 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
     throw new Error("No execution network subnets available");
   }
 
+  function currentOutside(): string[] | undefined {
+    const manual = settings.outsideAddresses;
+    const detected = outsideFile ? readOutsideFile(outsideFile, now) : undefined;
+    if (manual === undefined && detected === undefined) return undefined;
+    return [...new Set([...(manual ?? []), ...(detected ?? [])].filter(isIPv4))].sort();
+  }
+
   function rule(row: Row, id: string, addresses: string[] | undefined): ProxyRule {
-    const hosts = addresses && settings.outsideAddresses !== undefined ? proxyRule.shape.hosts.parse(JSON.parse(row.hosts)) : [];
-    const never = [...new Set([...(addresses ?? []), ...(settings.outsideAddresses ?? []), gateway(row.subnet, 1)].filter(isIPv4))].sort();
+    const outside = currentOutside();
+    const hosts = addresses && outside !== undefined ? proxyRule.shape.hosts.parse(JSON.parse(row.hosts)) : [];
+    const never = [...new Set([...(addresses ?? []), ...(outside ?? []), gateway(row.subnet, 1)].filter(isIPv4))].sort();
     return { network: id, subnet: row.subnet, execution: row.execution, hosts, never };
   }
 
@@ -237,7 +245,7 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
       return serial(async () => {
         const previous = find.get(execution);
         const savedHosts = previous?.hosts ?? JSON.stringify(hosts);
-        if (savedHosts !== "[]" && settings.outsideAddresses === undefined) {
+        if (savedHosts !== "[]" && currentOutside() === undefined) {
           throw new Error("Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.");
         }
         const addresses = savedHosts !== "[]" || refresh ? await updateRules() : await inventory(false);
@@ -277,7 +285,7 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
         const running = new Set(alive);
         const live = journal.filter((row) => running.has(row.execution));
         if (live.length !== running.size) errors.push(new Error("An active execution is missing from the network journal"));
-        const needsAddresses = live.some((row) => row.hosts !== "[]" && settings.outsideAddresses !== undefined);
+        const needsAddresses = live.some((row) => row.hosts !== "[]" && currentOutside() !== undefined);
         const addresses = await inventory(needsAddresses);
         const liveRules = new Set<string>();
         for (const row of live) {

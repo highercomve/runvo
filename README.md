@@ -27,7 +27,19 @@ Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
 
    `./start` prints the local address (for example `http://localhost:8080`), which works right away, and waits up to a minute for Tailscale to print its sign-in link or private address. When the private address is ready, it saves `RUNVO_PRIVATE_ADDRESS` in `.runvo.env` and restarts only the server.
 
+3. On first start (before an owner account exists), view the setup code with:
+
+   ```sh
+   ./start logs server
+   ```
+
+   Open the local address and enter the setup code shown in the log (valid for 15 minutes).
+
 You can run more than one Runvo installation on the same Docker host. Each gets its own id, volumes, local port, and Tailscale name (`runvo`, `runvo-2`, and so on). Copying an installation folder and starting the copy is refused so two instances never share the same volumes.
+
+## Steps and the internet
+
+Steps can only reach allowed hosts over **HTTPS on port 443**. Plain `http://` requests through the proxy are refused with `405 Method Not Allowed`.
 
 ## Private address with Tailscale
 
