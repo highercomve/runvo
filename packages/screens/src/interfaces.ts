@@ -64,10 +64,41 @@ export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: D
   press(button: c.Button): void;
   confirm(yes: boolean): Promise<c.Result<null>>;
 }
-export interface LogScreen extends Screen<{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[] }> {
+export interface LogScreen extends Screen<{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[]; matchIndex: number; loadedTail: boolean }> {
   follow(on: boolean): void;
   earlier(): void;
   search(words: string): void;
+  nextMatch(): void;
+  prevMatch(): void;
+  setEnded(ended: boolean): void;
+}
+export interface PipelineScreen
+  extends Screen<{
+    loading: boolean;
+    loadProblems: c.Problem[];
+    pipelineId?: c.PipelineId;
+    name: string;
+    version?: number;
+    yaml: string;
+    dirty: boolean;
+    changedMeanwhile: boolean;
+    checkProblems: c.Problem[];
+    inputRules: Record<string, c.InputRule>;
+    inputValues: Record<string, string | boolean>;
+    savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
+    saving: boolean;
+    starting: boolean;
+    savedNote?: string;
+    waitsFor?: c.AskId;
+    canSave: boolean;
+    canStart: boolean;
+    problems: c.Problem[];
+  }> {
+  typeYaml(yaml: string): void;
+  setInput(name: string, value: string | boolean): void;
+  pickPreset(name: string): void;
+  save(): Promise<c.Result<c.PipelineId>>;
+  start(): Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId }>>;
 }
 export interface ActivityScreen extends Screen<{ items: { activity: c.Activity; depth: number; open: boolean }[]; only?: c.ActivityKind[]; errorsOnly: boolean }> {
   show(only?: c.ActivityKind[]): void;

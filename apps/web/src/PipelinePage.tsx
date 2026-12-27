@@ -1,38 +1,13 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { pipelineText } from "@runvo/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type Device, openPipeline } from "@runvo/screens";
+import { useEffect } from "react";
 import { PageShell, ProblemsList } from "./components";
-
-const starterYaml = `version: 1
-name: Build the site
-inputs:
-  branch:
-    type: string
-    default: main
-steps:
-  - id: prepare
-    type: script
-    image: oven/bun:1
-    run: bun install
-  - id: test
-    type: script
-    image: oven/bun:1
-    run: bun test
-`;
-
-function buildInitialValues(rules: Record<string, c.InputRule>, preset?: Record<string, c.Value>): Record<string, string | boolean> {
-  const out: Record<string, string | boolean> = {};
-  for (const [key, rule] of Object.entries(rules)) {
-    const val = preset?.[key] ?? rule.default;
-    if (rule.type === "boolean") out[key] = Boolean(val);
-    else out[key] = val !== undefined ? String(val) : "";
-  }
-  return out;
-}
+import { useScreen, useWatched } from "./useScreen";
 
 export function PipelinePage({
   client,
+  device,
   projectId,
   pipelineId,
   onHome,
@@ -41,6 +16,7 @@ export function PipelinePage({
   onStartedRun,
 }: {
   client: Client;
+  device: Device;
   projectId: c.ProjectId;
   pipelineId?: c.PipelineId;
   onHome: () => void;
@@ -48,188 +24,41 @@ export function PipelinePage({
   onSaved: (id: c.PipelineId) => void;
   onStartedRun: (id: c.RunId) => void;
 }) {
-  const [yaml, setYaml] = useState(pipelineId ? "" : starterYaml);
-  const [version, setVersion] = useState<number | undefined>(undefined);
-  const [name, setName] = useState(pipelineId ? "" : "New pipeline");
-  const [loading, setLoading] = useState(Boolean(pipelineId));
-  const [loadProblems, setLoadProblems] = useState<c.Problem[]>([]);
-  const [serverProblems, setServerProblems] = useState<c.Problem[]>([]);
-  const [saveProblems, setSaveProblems] = useState<c.Problem[]>([]);
-  const [startProblems, setStartProblems] = useState<c.Problem[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [savedNote, setSavedNote] = useState<string | undefined>(undefined);
-  const [savedInputs, setSavedInputs] = useState<{ name: string; values: Record<string, c.Value>; complete: boolean }[]>([]);
-  const [inputValues, setInputValues] = useState<Record<string, string | boolean>>({});
-  const checkSeqRef = useRef(0);
-
-  // Instant local check using @runvo/core pipelineText
-  const localCheck = useMemo(() => {
-    if (loading || !yaml) return { parsed: undefined as c.Pipeline | undefined, problems: [] as c.Problem[] };
-    const read = pipelineText.read(yaml);
-    if (!read.ok) return { parsed: undefined, problems: read.problems };
-    const compiled = pipelineText.compile(read.value);
-    if (!compiled.ok) return { parsed: read.value, problems: compiled.problems };
-    return { parsed: read.value, problems: [] as c.Problem[] };
-  }, [loading, yaml]);
-
-  const inputRules = localCheck.parsed?.inputs ?? {};
-  const inputEntries = Object.entries(inputRules);
-  const checkProblems = localCheck.problems.length > 0 ? localCheck.problems : serverProblems;
+  const { screen, state } = useScreen(() => openPipeline(client, device, { project: projectId, ...(pipelineId && { pipeline: pipelineId }) }), [client, device, projectId, pipelineId]);
+  const liveState = useWatched(client.live.state);
+  const offline = liveState !== "connected";
+  const dirty = state?.dirty ?? false;
 
   useEffect(() => {
-    if (!pipelineId) {
-      setLoading(false);
-      setLoadProblems([]);
-      setYaml(starterYaml);
-      setName("New pipeline");
-      setVersion(undefined);
-      setSavedInputs([]);
-      return;
-    }
-    let active = true;
-    setLoading(true);
-    setLoadProblems([]);
-    setYaml("");
-    setName("");
-    setSavedInputs([]);
-    setServerProblems([]);
-    setSaveProblems([]);
-    setStartProblems([]);
-    void client.call("pipeline.get", { id: pipelineId }).then((result) => {
-      if (!active) return;
-      setLoading(false);
-      if (result.ok) {
-        setYaml(result.value.yaml);
-        setVersion(result.value.version);
-        setName(result.value.name);
-        setSavedInputs(result.value.savedInputs);
-        const read = pipelineText.read(result.value.yaml);
-        if (read.ok && read.value.inputs) {
-          setInputValues(buildInitialValues(read.value.inputs, result.value.savedInputs[0]?.values));
-        } else {
-          setInputValues({});
-        }
-      } else {
-        setLoadProblems(result.problems);
-      }
-    });
-    return () => {
-      active = false;
+    if (!dirty) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
     };
-  }, [client, pipelineId]);
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
 
-  // Only ask the server when local checks pass, and ignore stale responses
-  useEffect(() => {
-    const seq = ++checkSeqRef.current;
-    if (loading || !yaml || localCheck.problems.length > 0) {
-      setServerProblems([]);
-      return;
-    }
-    const timer = setTimeout(() => {
-      void client.call("pipeline.check", { project: projectId, yaml }).then((result) => {
-        if (seq !== checkSeqRef.current) return;
-        if (result.ok) setServerProblems(result.value.problems);
-        else setServerProblems(result.problems);
-      });
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [client, projectId, yaml, loading, localCheck.problems.length]);
-
-  const save = async () => {
-    setSaving(true);
-    setSaveProblems([]);
-    setSavedNote(undefined);
-    try {
-      const result = await client.call("pipeline.save", {
-        project: projectId,
-        ...(pipelineId && { id: pipelineId }),
-        ...(version !== undefined && { basedOn: version }),
-        yaml,
-      });
-      if (result.ok) {
-        setVersion(result.value.version);
-        setName(result.value.name);
-        setSavedNote(`Saved version ${result.value.version}.`);
-        if (!pipelineId) onSaved(result.value.id);
-      } else {
-        setSaveProblems(result.problems);
-      }
-    } finally {
-      setSaving(false);
-    }
+  const confirmLeave = (next: () => void) => {
+    if (dirty && !window.confirm("You have unsaved changes. Leave without saving?")) return;
+    next();
   };
 
-  const start = async () => {
-    if (!pipelineId) return;
-    setStarting(true);
-    setStartProblems([]);
-    try {
-      const inputs: Record<string, c.Value> = {};
-      const validationProblems: c.Problem[] = [];
-
-      for (const [key, rule] of inputEntries) {
-        const raw = inputValues[key] ?? (rule.type === "boolean" ? Boolean(rule.default) : rule.default !== undefined ? String(rule.default) : "");
-        if (rule.type === "boolean") {
-          inputs[key] = Boolean(raw);
-        } else if (rule.type === "number") {
-          const text = String(raw).trim();
-          if (text === "") {
-            if (rule.required && rule.default === undefined) {
-              validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
-            }
-          } else {
-            const num = Number(text);
-            if (Number.isNaN(num)) {
-              validationProblems.push({ code: "invalid", text: "Must be a number.", at: { field: key } });
-            } else {
-              inputs[key] = num;
-            }
-          }
-        } else {
-          const text = String(raw);
-          if (text === "") {
-            if (rule.required && rule.default === undefined) {
-              validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
-            } else if (rule.default !== undefined) {
-              inputs[key] = rule.default;
-            }
-          } else {
-            inputs[key] = text;
-          }
-        }
-      }
-
-      if (validationProblems.length > 0) {
-        setStartProblems(validationProblems);
-        return;
-      }
-
-      const result = await client.call("start.now", { pipeline: pipelineId, inputs });
-      if (result.ok && result.value.run) {
-        onStartedRun(result.value.run);
-      } else if (!result.ok) {
-        setStartProblems(result.problems);
-      }
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  if (loading) {
+  if (!state || state.loading) {
     return (
       <PageShell
-        onHome={onHome}
+        onHome={() => confirmLeave(onHome)}
+        offline={offline}
         breadcrumbs={
           <>
             <span>/</span>
-            <button type="button" onClick={onBackToProject} className="cursor-pointer hover:underline">
+            <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
               Project
             </button>
           </>
         }
         right={
-          <button type="button" className="btn text-sm" onClick={onBackToProject}>
+          <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBackToProject)}>
             Back
           </button>
         }
@@ -242,38 +71,54 @@ export function PipelinePage({
     );
   }
 
-  if (loadProblems.length > 0) {
+  if (state.loadProblems.length > 0) {
     return (
       <PageShell
         onHome={onHome}
+        offline={offline}
         right={
           <button type="button" className="btn text-sm" onClick={onBackToProject}>
             Back
           </button>
         }
       >
-        <ProblemsList problems={loadProblems} title="Could not load pipeline" />
+        <ProblemsList problems={state.loadProblems} title="Could not load pipeline" />
       </PageShell>
     );
   }
 
+  const inputEntries = Object.entries(state.inputRules);
+
+  const handleSave = async () => {
+    if (!screen) return;
+    const result = await screen.save();
+    if (result.ok && !pipelineId) onSaved(result.value);
+  };
+
+  const handleStart = async () => {
+    if (!screen) return;
+    const result = await screen.start();
+    if (result.ok && result.value.run) onStartedRun(result.value.run);
+  };
+
   return (
     <PageShell
-      onHome={onHome}
+      onHome={() => confirmLeave(onHome)}
+      offline={offline}
       breadcrumbs={
         <>
           <span>/</span>
-          <button type="button" onClick={onBackToProject} className="cursor-pointer hover:underline">
+          <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
             Project
           </button>
           <span>/</span>
           <span className="font-semibold truncate" style={{ color: "var(--ink)" }}>
-            {name}
+            {state.name}
           </span>
         </>
       }
       right={
-        <button type="button" className="btn text-sm" onClick={onBackToProject}>
+        <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBackToProject)}>
           Back
         </button>
       }
@@ -281,27 +126,32 @@ export function PipelinePage({
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight m-0">{name}</h1>
-            {version !== undefined ? (
-              <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
-                Version {version}
-              </p>
-            ) : null}
+            <h1 className="text-2xl font-bold tracking-tight m-0">{state.name}</h1>
+            <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+              {state.version !== undefined ? `Version ${state.version}` : "Not saved yet"}
+              {state.dirty ? " · Unsaved changes" : ""}
+            </p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={saving || checkProblems.length > 0}>
-              {saving ? "Saving..." : "Save"}
+            <button type="button" className="btn btn-primary" onClick={() => void handleSave()} disabled={!state.canSave}>
+              {state.saving ? "Saving..." : "Save"}
             </button>
           </div>
         </div>
 
-        {savedNote ? (
+        {state.savedNote ? (
           <div role="status" className="rounded-lg border px-3 py-2 text-sm font-medium" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>
-            {savedNote}
+            {state.savedNote}
           </div>
         ) : null}
 
-        <ProblemsList problems={saveProblems} title="Could not save" />
+        {state.waitsFor ? (
+          <div role="status" className="rounded-lg border px-3 py-2 text-sm font-semibold" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+            Waiting for your approval before it starts
+          </div>
+        ) : null}
+
+        <ProblemsList problems={state.problems} title={state.changedMeanwhile ? "Changed meanwhile" : "Could not continue"} />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <section className="lg:col-span-2 space-y-2">
@@ -310,16 +160,14 @@ export function PipelinePage({
             </label>
             <textarea
               id="pipeline-yaml"
-              className="textarea textarea-code min-h-[340px]"
+              className="textarea textarea-code"
+              rows={Math.min(30, Math.max(12, state.yaml.split("\n").length + 2))}
               spellCheck={false}
-              value={yaml}
-              onChange={(e) => {
-                setYaml(e.target.value);
-                setSavedNote(undefined);
-              }}
+              value={state.yaml}
+              onChange={(e) => screen?.typeYaml(e.target.value)}
             />
-            {checkProblems.length > 0 ? (
-              <ProblemsList problems={checkProblems} title="YAML errors" />
+            {state.checkProblems.length > 0 ? (
+              <ProblemsList problems={state.checkProblems} title="YAML errors" />
             ) : (
               <p className="text-xs m-0 font-medium" style={{ color: "var(--good)" }}>
                 Valid YAML
@@ -331,14 +179,18 @@ export function PipelinePage({
             <div>
               <h2 className="text-base font-bold m-0">Start with inputs</h2>
               <p className="text-xs m-0 mt-0.5" style={{ color: "var(--muted)" }}>
-                {pipelineId ? "Set input values and start a new run." : "Save this pipeline first before starting a run."}
+                {state.dirty
+                  ? "Save your changes before starting a run."
+                  : state.pipelineId
+                    ? "Set input values from the saved version and start a run."
+                    : "Save this pipeline first before starting a run."}
               </p>
             </div>
 
-            {savedInputs.length > 0 && inputEntries.length > 0 ? (
+            {state.savedInputs.length > 0 && inputEntries.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
-                {savedInputs.map((preset) => (
-                  <button key={preset.name} type="button" className="btn text-xs py-1 px-2.5" onClick={() => setInputValues(buildInitialValues(inputRules, preset.values))}>
+                {state.savedInputs.map((preset) => (
+                  <button key={preset.name} type="button" className="btn text-xs py-1 px-2.5" onClick={() => screen?.pickPreset(preset.name)}>
                     {preset.name}
                   </button>
                 ))}
@@ -347,13 +199,13 @@ export function PipelinePage({
 
             {inputEntries.length === 0 ? (
               <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
-                {localCheck.problems.length > 0 ? "Fix the YAML errors to see inputs." : "This pipeline has no inputs."}
+                This pipeline has no inputs.
               </p>
             ) : (
               <div className="space-y-3">
                 {inputEntries.map(([key, rule]) => {
                   const id = `input-${key}`;
-                  const value = inputValues[key] ?? (rule.type === "boolean" ? Boolean(rule.default) : rule.default !== undefined ? String(rule.default) : "");
+                  const value = state.inputValues[key] ?? (rule.type === "boolean" ? Boolean(rule.default) : rule.default !== undefined ? String(rule.default) : "");
                   return (
                     <div key={key} className="space-y-1">
                       <label htmlFor={id} className="flex items-center justify-between text-sm font-semibold">
@@ -371,7 +223,7 @@ export function PipelinePage({
                       </label>
                       {rule.type === "boolean" ? (
                         <label className="flex items-center gap-2 text-sm min-h-[44px] sm:min-h-[36px] cursor-pointer">
-                          <input id={id} type="checkbox" className="w-5 h-5" checked={Boolean(value)} onChange={(e) => setInputValues((prev) => ({ ...prev, [key]: e.target.checked }))} />
+                          <input id={id} type="checkbox" className="w-5 h-5" checked={Boolean(value)} onChange={(e) => screen?.setInput(key, e.target.checked)} />
                           <span>{value ? "On" : "Off"}</span>
                         </label>
                       ) : (
@@ -382,7 +234,7 @@ export function PipelinePage({
                           required={rule.required}
                           placeholder={rule.default !== undefined ? String(rule.default) : undefined}
                           value={String(value)}
-                          onChange={(e) => setInputValues((prev) => ({ ...prev, [key]: e.target.value }))}
+                          onChange={(e) => screen?.setInput(key, e.target.value)}
                         />
                       )}
                     </div>
@@ -391,10 +243,8 @@ export function PipelinePage({
               </div>
             )}
 
-            <ProblemsList problems={startProblems} title="Could not start run" />
-
-            <button type="button" className="btn btn-primary w-full" onClick={() => void start()} disabled={!pipelineId || starting || localCheck.problems.length > 0}>
-              {starting ? "Starting..." : "Start run"}
+            <button type="button" className="btn btn-primary w-full" onClick={() => void handleStart()} disabled={!state.canStart}>
+              {state.starting ? "Starting..." : state.dirty ? "Save first" : "Start run"}
             </button>
           </section>
         </div>

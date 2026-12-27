@@ -1,7 +1,7 @@
 import type * as api from "@runvo/api";
 import type * as c from "@runvo/core";
 import { words } from "@runvo/screens";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
   quiet: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
@@ -52,7 +52,19 @@ export function BrandLogo({ height = 26 }: { height?: number }) {
   );
 }
 
-export function PageShell({ onHome, right, breadcrumbs, children }: { onHome: () => void; right?: ReactNode; breadcrumbs?: ReactNode; children: ReactNode }) {
+/** True once something has lasted two seconds: a page that is only just connecting isn't offline. */
+function useLasting(now: boolean): boolean {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!now) return setLasting(false);
+    const timer = setTimeout(() => setLasting(true), 2000);
+    return () => clearTimeout(timer);
+  }, [now]);
+  return now && lasting;
+}
+
+export function PageShell({ onHome, right, breadcrumbs, offline = false, children }: { onHome: () => void; right?: ReactNode; breadcrumbs?: ReactNode; offline?: boolean; children: ReactNode }) {
+  const showOffline = useLasting(offline);
   return (
     <div className="min-h-screen flex flex-col">
       <header className="sticky top-0 z-10 border-b" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
@@ -69,6 +81,11 @@ export function PageShell({ onHome, right, breadcrumbs, children }: { onHome: ()
           </div>
           {right ? <div className="flex items-center gap-2 shrink-0">{right}</div> : null}
         </div>
+        {showOffline ? (
+          <div role="status" className="border-t px-4 py-1.5 text-xs font-semibold text-center" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+            Offline. This may be out of date.
+          </div>
+        ) : null}
       </header>
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 py-6">{children}</main>
     </div>

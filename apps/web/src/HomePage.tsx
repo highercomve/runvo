@@ -31,13 +31,21 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
     }
   };
 
+  const signOut = async () => {
+    setProblems([]);
+    const result = await client.session.signOut();
+    if (!result.ok) setProblems(result.problems);
+  };
+
   const connection = state?.connection ?? "connecting";
   const paused = state?.paused;
   const openAsks = state?.openAsks ?? 0;
+  const isOffline = connection !== "connected" || (state?.projects.is === "ready" && state.projects.old);
 
   return (
     <PageShell
       onHome={() => {}}
+      offline={Boolean(state) && isOffline}
       right={
         <>
           <span
@@ -55,7 +63,7 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
             />
             {connection === "connected" ? "Live" : connection === "offline" ? "Offline" : "Connecting"}
           </span>
-          <button type="button" className="btn text-sm" onClick={() => void client.session.signOut()}>
+          <button type="button" className="btn text-sm" onClick={() => void signOut()}>
             Sign out
           </button>
         </>
@@ -95,7 +103,7 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
         {confirmStop ? (
           <div role="alertdialog" aria-label="Confirm stop everything" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>
             <p className="text-sm font-semibold m-0" style={{ color: "var(--bad)" }}>
-              Stop all running steps right now?
+              Stop all running steps right now? This also pauses everything until you resume.
             </p>
             <div className="flex flex-wrap gap-2">
               <button

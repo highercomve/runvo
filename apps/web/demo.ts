@@ -103,7 +103,9 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/api/live") {
-      return new Response(": keepalive\n\n", {
+      // Stays open, as the real one does.
+      const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
+      return new Response(line, {
         headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
       });
     }

@@ -52,6 +52,7 @@ function buildRouter(client: Client, device: Device) {
       return (
         <PipelinePage
           client={client}
+          device={device}
           projectId={projectId as c.ProjectId}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
@@ -71,6 +72,7 @@ function buildRouter(client: Client, device: Device) {
       return (
         <PipelinePage
           client={client}
+          device={device}
           projectId={projectId as c.ProjectId}
           pipelineId={pipelineId as c.PipelineId}
           onHome={() => void navigate({ to: "/" })}

@@ -30,6 +30,10 @@ function buildDrawing(run: api.RunView): Drawing {
   return { rows };
 }
 
+function chooseInitialStep(run: api.RunView): c.StepName | undefined {
+  return run.steps.find((s) => s.state === "running" || s.state === "waiting_input" || s.state === "lost")?.name ?? run.steps[0]?.name;
+}
+
 function confirmTextFor(button: c.Button): string {
   const parts: string[] = [];
   if (button.runsAgain.length > 0) parts.push(`This will run these steps again: ${button.runsAgain.join(", ")}.`);
@@ -45,8 +49,14 @@ export const openRun: OpenScreen<c.RunId, RunScreen> = (client, _device, runId) 
   let problems: c.Problem[] = [];
   let closed = false;
 
+  const ensurePicked = (run: api.RunView) => {
+    if (picked !== undefined && run.steps.some((s) => s.name === picked)) return;
+    picked = chooseInitialStep(run);
+  };
+
   const readState = () => {
     const run = view.now();
+    if (run.is === "ready") ensurePicked(run.value);
     return {
       run,
       drawing: run.is === "ready" ? buildDrawing(run.value) : { rows: [] },

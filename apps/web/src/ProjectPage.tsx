@@ -2,7 +2,7 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { words } from "@runvo/screens";
 import { PageShell, ProblemsList, StateBadge } from "./components";
-import { useWatch } from "./useScreen";
+import { useWatch, useWatched } from "./useScreen";
 
 export function ProjectPage({
   client,
@@ -21,10 +21,13 @@ export function ProjectPage({
 }) {
   const pipelinesView = useWatch(() => client.watch("pipeline.list", { project: projectId }), [client, projectId]);
   const runsView = useWatch(() => client.watch("run.list", { project: projectId }), [client, projectId]);
+  const liveState = useWatched(client.live.state);
+  const offline = liveState !== "connected" || (pipelinesView.is === "ready" && pipelinesView.old) || (runsView.is === "ready" && runsView.old);
 
   return (
     <PageShell
       onHome={onHome}
+      offline={offline}
       breadcrumbs={
         <>
           <span>/</span>
