@@ -66,6 +66,7 @@ export function fakeClient(answers: Answers): Client & { asked: { action: Action
       },
       async signOut() {
         state.set("signed_out");
+        return { ok: true, value: null };
       },
     },
     tell(event) {

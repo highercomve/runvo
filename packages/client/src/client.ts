@@ -94,12 +94,13 @@ export const makeClient: MakeClient = (address, platform) => {
       // A key is only forgotten here. A cookie counts as gone once the server says so.
       if (!proof.key) {
         const result = await calls.call("person.sign_out", {});
-        if (!result.ok && result.problems[0]?.code !== "signed_out") return;
+        if (!result.ok && result.problems[0]?.code !== "signed_out") return result;
       }
       proof.key = undefined;
       proof.csrf = undefined;
       await platform.keep.set(KEY, undefined);
       signedOut();
+      return ok(null);
     },
   };
 
