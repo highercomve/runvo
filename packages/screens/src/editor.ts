@@ -1,0 +1,605 @@
+import type * as api from "@runvo/api";
+import type { Client, Loaded } from "@runvo/client";
+import type * as c from "@runvo/core";
+import { ok, pipelineEdit, pipelineText, refuse } from "@runvo/core";
+import { box } from "./box";
+import { agentFields, approvalFields, common, fixedChoices, groupFields, pipelineFields, scriptFields } from "./editorFields";
+import type { Device, Drawing, EditorScreen, Field } from "./interfaces";
+
+export type EditorInput = { project: c.ProjectId; pipeline?: c.PipelineId; copy?: c.PipelineId; yaml?: string; proposal?: boolean };
+
+function selected(pipeline: c.Pipeline, picked?: c.StepName): c.Step | c.Group | c.Pipeline {
+  if (!picked) return pipeline;
+  for (const item of pipeline.steps) {
+    if (item.id === picked) return item;
+    if ("parallel" in item) {
+      const member = item.parallel.find((step) => step.id === picked);
+      if (member) return member;
+    }
+  }
+  return pipeline;
+}
+
+function atPath(value: unknown, path: string): unknown {
+  let current = value;
+  for (const part of path.split(".")) {
+    if (typeof current !== "object" || current === null || Array.isArray(current)) return undefined;
+    current = Object.entries(current).find(([key]) => key === part)?.[1];
+  }
+  return current;
+}
+
+function setPath(value: Record<string, unknown>, path: string, next: unknown): void {
+  const parts = path.split(".");
+  const head = parts.shift();
+  if (!head) return;
+  if (parts.length === 0) {
+    if (next === undefined) delete value[head];
+    else value[head] = next;
+    return;
+  }
+  const child = value[head];
+  const copy: Record<string, unknown> = typeof child === "object" && child !== null && !Array.isArray(child) ? { ...child } : {};
+  setPath(copy, parts.join("."), next);
+  if (Object.keys(copy).length === 0) delete value[head];
+  else value[head] = copy;
+}
+
+function normalize(value: unknown): unknown {
+  return value === "" || value === null ? undefined : value;
+}
+
+function conditionChoices(pipeline: c.Pipeline, picked?: c.StepName): api.Choice[] {
+  const choices: api.Choice[] = Object.keys(pipeline.inputs ?? {}).map((name) => ({ id: `inputs.${name}`, name: `Input: ${name}` }));
+  const index = pipeline.steps.findIndex((item) => item.id === picked || ("parallel" in item && item.parallel.some((step) => step.id === picked)));
+  for (const item of pipeline.steps.slice(0, Math.max(index, 0))) {
+    for (const step of "parallel" in item ? item.parallel : [item]) {
+      choices.push({ id: `steps.${step.id}.status`, name: `${step.id} status` }, { id: `steps.${step.id}.output`, name: `${step.id} result` });
+    }
+  }
+  return choices;
+}
+
+const initialYaml = `version: 1\nname: New pipeline\nsteps:\n  - id: first\n    type: script\n    image: alpine:3\n    run: echo Hello\n`;
+const draftKey = (input: EditorInput, id?: c.PipelineId) => `runvo:editor:${input.project}:${id ?? input.pipeline ?? (input.copy ? `copy:${input.copy}` : "new")}`;
+type Draft = { yaml: string; basedOn?: number };
+function readDraft(raw: string | undefined): Draft | undefined {
+  if (!raw) return undefined;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+    const yaml = Object.entries(value).find(([key]) => key === "yaml")?.[1];
+    const basedOn = Object.entries(value).find(([key]) => key === "basedOn")?.[1];
+    if (typeof yaml !== "string" || (basedOn !== undefined && (!Number.isInteger(basedOn) || typeof basedOn !== "number" || basedOn < 1))) return undefined;
+    return { yaml, ...(typeof basedOn === "number" && { basedOn }) };
+  } catch {
+    return undefined;
+  }
+}
+
+export function openEditor(client: Client, device: Device, input: EditorInput): EditorScreen {
+  let yaml = input.yaml ?? (input.pipeline || input.copy ? "" : initialYaml);
+  let pipeline: c.Pipeline | undefined;
+  let picked: c.StepName | undefined;
+  let drawing: Drawing = { rows: [] };
+  let yamlBroken: c.Problem | undefined;
+  let localProblems: c.Problem[] = [];
+  let actionProblems: c.Problem[] = [];
+  let lostComments: string[] = [];
+  let commentsAtRisk: string[] = [];
+  let draft: Draft | undefined;
+  let loading = Boolean(input.pipeline || input.copy);
+  let saving = false;
+  let changedMeanwhile = false;
+  let id = input.pipeline;
+  let version: number | undefined;
+  let savedYaml = input.pipeline ? yaml : "";
+  let proposalBase: c.Pipeline | undefined;
+  let closed = false;
+  type Snapshot = { yaml: string; pipeline?: c.Pipeline; yamlBroken?: c.Problem; lostComments: string[] };
+  const snapshot = (): Snapshot => ({ yaml, ...(pipeline && { pipeline }), ...(yamlBroken && { yamlBroken }), lostComments });
+  const history: Snapshot[] = [];
+  let future: Snapshot[] = [];
+  let coalescing: string | undefined;
+  let pendingCommentChange: { next: c.Pipeline; key?: string; picked?: c.StepName } | undefined;
+  let agents: api.AgentView[] = [];
+  let agentChoices: Loaded<api.Choice[]> = { is: "loading" };
+  let modelChoices: Loaded<api.Choice[]> = { is: "loading" };
+  let agentsLoaded = false;
+  let agentsPending = false;
+  let loadedLogin: c.LoginId | undefined;
+  let choicesSeq = 0;
+
+  const problems = () => [...localProblems, ...actionProblems];
+  const fields = (): Field[] => {
+    if (!pipeline) return [];
+    const target = selected(pipeline, picked);
+    const group = "parallel" in target;
+    const descriptions =
+      target === pipeline
+        ? pipelineFields
+        : group
+          ? groupFields
+          : "type" in target
+            ? [...common, ...(target.type === "agent" ? agentFields : target.type === "script" ? scriptFields : approvalFields)]
+            : pipelineFields;
+    const currentPipeline = pipeline;
+    return descriptions.map((d) => {
+      let choices: Loaded<api.Choice[]> | undefined;
+      const fixed = fixedChoices(d.name);
+      if (fixed) choices = { is: "ready", value: fixed, old: false };
+      if (d.kind === "condition") choices = { is: "ready", value: conditionChoices(currentPipeline, picked), old: false };
+      if (d.name === "agent") choices = agentChoices;
+      if (d.name === "model") choices = modelChoices;
+      if (d.name === "effort") {
+        const model = atPath(target, "model");
+        const models = modelChoices.is === "ready" ? modelChoices.value : [];
+        const match = models.find((choice) => choice.id === model);
+        choices = modelChoices.is === "ready" ? { is: "ready", value: (match?.efforts ?? []).map((effort) => ({ id: effort, name: effort })), old: false } : modelChoices;
+      }
+      const problem =
+        problems().find((p) => p.at?.step === picked && (p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`))) ??
+        (target === pipeline ? problems().find((p) => p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`)) : undefined);
+      const value = d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : atPath(target, d.name);
+      const base = { name: d.name, label: d.label, help: d.help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
+      if (d.kind === "condition") {
+        const conditionValue: Record<string, unknown> | undefined = typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
+        return { ...base, kind: d.kind, value: conditionValue, choices: choices ?? { is: "ready", value: [], old: false } };
+      }
+      if (d.kind === "choice") return { ...base, kind: d.kind, value: typeof value === "string" ? value : undefined, choices: choices ?? { is: "ready", value: [], old: false } };
+      if (d.kind === "inputs")
+        return {
+          ...base,
+          kind: d.kind,
+          value: typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined,
+          choices: choices ?? { is: "ready", value: [], old: false },
+        };
+      if (d.kind === "pairs") return { ...base, kind: d.kind, value: typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined };
+      if (d.kind === "list") return { ...base, kind: d.kind, value: Array.isArray(value) ? [...value] : undefined };
+      if (d.kind === "switch") return { ...base, kind: d.kind, value: typeof value === "boolean" ? value : undefined };
+      return { ...base, kind: d.kind, value };
+    });
+  };
+  const readState = () => ({
+    drawing,
+    ...(picked && { picked }),
+    fields: fields(),
+    yaml,
+    ...(yamlBroken && { yamlBroken }),
+    canUndo: history.length > 0,
+    canRedo: future.length > 0,
+    canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && problems().length === 0 && yaml !== savedYaml,
+    saving,
+    changedMeanwhile,
+    problems: problems(),
+    lostComments,
+    commentsAtRisk,
+    ...(draft && { draft: draft.yaml }),
+    loading,
+  });
+  const state = box(readState());
+  const update = () => {
+    if (!closed) state.set(readState());
+  };
+  const rememberDraft = () => {
+    const untouchedNew = !id && !input.copy && !input.yaml && yaml === initialYaml;
+    device.remember.set(draftKey(input, id), yaml === savedYaml || untouchedNew ? "" : JSON.stringify({ yaml, ...(version !== undefined && { basedOn: version }) }));
+  };
+
+  const renderPipeline = (next: c.Pipeline) => {
+    pipeline = next;
+    yamlBroken = undefined;
+    const checked = pipelineText.compile(next);
+    localProblems = checked.ok ? [] : checked.problems;
+    const changed =
+      proposalBase && input.proposal
+        ? new Set(
+            pipelineEdit
+              .difference(proposalBase, next)
+              .map((d) => d.step)
+              .filter((s) => s !== undefined),
+          )
+        : undefined;
+    const rows: Drawing["rows"] = [];
+    for (const item of next.steps) {
+      const steps = "parallel" in item ? item.parallel : [item];
+      rows.push({
+        ...("parallel" in item && { group: item.id }),
+        steps: steps.map((step) => ({
+          name: step.id,
+          type: step.type,
+          title: step.id,
+          problems: localProblems.filter((p) => p.at?.step === step.id || ("parallel" in item && p.at?.step === item.id)),
+          ...(changed?.has(step.id) && { changed: true }),
+        })),
+      });
+    }
+    drawing = { rows };
+    if (picked && selected(next, picked) === next) picked = undefined;
+  };
+
+  const inspect = (keepLast = true) => {
+    const read = pipelineText.read(yaml);
+    if (!read.ok) {
+      yamlBroken = read.problems[0];
+      localProblems = read.problems;
+      if (!keepLast) {
+        pipeline = undefined;
+        drawing = { rows: [] };
+      }
+      return;
+    }
+    renderPipeline(read.value);
+  };
+
+  // Core's read checks references too. A form edit may temporarily have a broken reference,
+  // so keep its structurally valid pipeline and show compile problems on its cards.
+  const commitPipeline = (next: c.Pipeline, key?: string, confirmed = false): boolean => {
+    const written = pipelineText.write(next, yaml);
+    if (written.yaml === yaml) return true;
+    if (written.lostComments.length > 0 && !confirmed) {
+      pendingCommentChange = { next, ...(key && { key }), ...(picked && { picked }) };
+      commentsAtRisk = written.lostComments;
+      update();
+      return false;
+    }
+    pendingCommentChange = undefined;
+    commentsAtRisk = [];
+    if (coalescing !== key || key === undefined) history.push(snapshot());
+    future = [];
+    coalescing = key;
+    yaml = written.yaml;
+    lostComments = written.lostComments;
+    renderPipeline(next);
+    actionProblems = [];
+    rememberDraft();
+    update();
+    return true;
+  };
+
+  const loadChoices = (again: boolean) => {
+    const target = pipeline ? selected(pipeline, picked) : undefined;
+    if (!target || !("type" in target) || target.type !== "agent") return;
+    if (agentsPending && !again) return;
+    const seq = ++choicesSeq;
+    const loadModel = () => {
+      const current = pipeline ? selected(pipeline, picked) : undefined;
+      const agent = current && "type" in current && current.type === "agent" ? current.agent : undefined;
+      const login = agents.find((a) => a.agent === agent && a.state === "ready")?.login;
+      if (!login) {
+        modelChoices = { is: "ready", value: [], old: false };
+        loadedLogin = undefined;
+        update();
+        return;
+      }
+      if (!again && loadedLogin === login && modelChoices.is !== "loading") return;
+      loadedLogin = login;
+      modelChoices = { is: "loading" };
+      update();
+      void client.call("agent.choices", { login, askAgain: again }).then((choices) => {
+        if (closed || seq !== choicesSeq) return;
+        modelChoices = choices.ok ? { is: "ready", value: choices.value.models, old: false } : { is: "failed", problems: choices.problems };
+        update();
+      });
+    };
+    if (agentsLoaded && !again) {
+      loadModel();
+      return;
+    }
+    agentsPending = true;
+    if (agentChoices.is !== "ready") agentChoices = { is: "loading" };
+    update();
+    void client.call("agent.list", {}).then((result) => {
+      if (closed || seq !== choicesSeq) return;
+      agentsPending = false;
+      if (!result.ok) {
+        agentChoices = { is: "failed", problems: result.problems };
+        modelChoices = agentChoices;
+        update();
+        return;
+      }
+      agents = result.value;
+      agentsLoaded = true;
+      agentChoices = { is: "ready", value: agents.map((a) => ({ id: a.agent, name: a.agent })), old: false };
+      loadModel();
+      update();
+    });
+  };
+
+  if (!loading) {
+    inspect(false);
+    const remembered = readDraft(device.remember.get(draftKey(input)));
+    if (remembered && remembered.yaml !== yaml) draft = remembered;
+    update();
+  } else {
+    const source = input.pipeline ?? input.copy;
+    if (source)
+      void client.call("pipeline.get", { id: source }).then((result) => {
+        if (closed) return;
+        loading = false;
+        if (result.ok) {
+          yaml = result.value.yaml;
+          savedYaml = input.copy ? "" : yaml;
+          if (!input.copy) {
+            id = result.value.id;
+            version = result.value.version;
+          }
+          inspect(false);
+          if (input.proposal) {
+            proposalBase = pipeline;
+            if (input.yaml) {
+              yaml = input.yaml;
+              inspect();
+            }
+          }
+          const remembered = readDraft(device.remember.get(draftKey(input, id)));
+          if (remembered && remembered.yaml !== yaml && (!id || remembered.basedOn !== undefined)) draft = remembered;
+        } else actionProblems = result.problems;
+        update();
+      });
+  }
+
+  const changeYaml = (next: string, key?: string) => {
+    if (next === yaml) return;
+    pendingCommentChange = undefined;
+    commentsAtRisk = [];
+    if (coalescing !== key || key === undefined) history.push(snapshot());
+    future = [];
+    coalescing = key;
+    yaml = next;
+    lostComments = [];
+    actionProblems = [];
+    inspect();
+    rememberDraft();
+    update();
+  };
+
+  const performSave = async (): Promise<c.Result<c.PipelineId>> => {
+    if (saving) return refuse("invalid", "A save is already in progress.");
+    if (!readState().canSave) return refuse("invalid", changedMeanwhile ? "Choose how to handle the newer version first." : "Fix the problems before saving.");
+    saving = true;
+    actionProblems = [];
+    const sentYaml = yaml;
+    update();
+    try {
+      const result = await client.call("pipeline.save", { project: input.project, ...(id && { id }), ...(version !== undefined && { basedOn: version }), yaml: sentYaml });
+      if (!result.ok) {
+        actionProblems = result.problems;
+        changedMeanwhile = result.problems.some((p) => p.code === "changed_meanwhile");
+        return result;
+      }
+      const oldDraftKey = draftKey(input, id);
+      id = result.value.id;
+      version = result.value.version;
+      savedYaml = sentYaml;
+      changedMeanwhile = false;
+      device.remember.set(oldDraftKey, "");
+      rememberDraft();
+      return ok(id);
+    } finally {
+      saving = false;
+      update();
+    }
+  };
+
+  return {
+    now: state.now,
+    changed: state.changed,
+    edit(edit) {
+      if (!pipeline || yamlBroken) return;
+      const result = pipelineEdit.apply(pipeline, edit);
+      if (!result.ok) {
+        actionProblems = result.problems;
+        update();
+        return;
+      }
+      const previousPicked = picked;
+      if (edit.do === "rename" && picked === edit.step) picked = edit.to;
+      if (edit.do === "remove" && picked === edit.step) picked = undefined;
+      if (!commitPipeline(result.value)) {
+        picked = previousPicked;
+        update();
+      }
+    },
+    pick(step) {
+      picked = step;
+      coalescing = undefined;
+      update();
+      loadChoices(false);
+    },
+    set(field, raw) {
+      if (!pipeline || yamlBroken) return;
+      const value = field === "workspace" && typeof raw === "boolean" ? (raw ? "none" : undefined) : normalize(raw);
+      if (picked) {
+        const target = selected(pipeline, picked);
+        if (target === pipeline) return;
+        if ("parallel" in target) {
+          if (field === "id") {
+            actionProblems = [{ code: "invalid", text: "Group names cannot be changed here.", at: { step: picked, field } }];
+            update();
+            return;
+          }
+          const steps = pipeline.steps.map((item) => (item.id === picked ? { ...item } : item));
+          const group = steps.find((item) => item.id === picked);
+          if (!group || !("parallel" in group)) return;
+          setPath(group, field, value);
+          commitPipeline({ ...pipeline, steps }, `group:${picked}:${field}`);
+          return;
+        }
+        const result =
+          field === "id"
+            ? pipelineEdit.apply(pipeline, { do: "rename", step: picked, to: String(value ?? "") })
+            : pipelineEdit.apply(pipeline, { do: "change", step: picked, fields: { [field]: value } });
+        if (!result.ok) {
+          if (field !== "id" && field !== "type") {
+            const incomplete = {
+              ...pipeline,
+              steps: pipeline.steps.map((item) =>
+                "parallel" in item ? { ...item, parallel: item.parallel.map((member) => (member.id === picked ? { ...member } : member)) } : item.id === picked ? { ...item } : item,
+              ),
+            };
+            const step = selected(incomplete, picked);
+            if (step !== incomplete && !("parallel" in step)) {
+              setPath(step, field, value);
+              commitPipeline(incomplete, `field:${picked}:${field}`);
+              return;
+            }
+          }
+          actionProblems = result.problems;
+          update();
+          return;
+        }
+        const previousPicked = picked;
+        if (field === "id") picked = String(value);
+        if (!commitPipeline(result.value, field === "id" ? "field:id" : `field:${picked}:${field}`)) {
+          picked = previousPicked;
+          update();
+        }
+        if (field === "agent") loadChoices(false);
+      } else {
+        const settings: Record<string, unknown> = {};
+        settings[field] = value;
+        const root = field.split(".")[0];
+        if (!root) return;
+        if (field.includes(".")) {
+          const original = atPath(pipeline, root);
+          const merged: Record<string, unknown> = typeof original === "object" && original !== null && !Array.isArray(original) ? { ...original } : {};
+          setPath(merged, field.slice(root.length + 1), value);
+          settings[root] = Object.keys(merged).length > 0 ? merged : undefined;
+        }
+        const result = pipelineEdit.apply(pipeline, { do: "settings", fields: settings });
+        if (!result.ok) {
+          if (field !== "steps" && field !== "version") {
+            const incomplete = { ...pipeline };
+            setPath(incomplete, field, value);
+            commitPipeline(incomplete, `pipeline:${field}`);
+            return;
+          }
+          actionProblems = result.problems;
+          update();
+          return;
+        }
+        commitPipeline(result.value, `pipeline:${field}`);
+      }
+    },
+    typeYaml(next) {
+      changeYaml(next, "yaml");
+    },
+    undo() {
+      pendingCommentChange = undefined;
+      commentsAtRisk = [];
+      const previous = history.pop();
+      if (previous === undefined) return;
+      future.push(snapshot());
+      yaml = previous.yaml;
+      coalescing = undefined;
+      if (previous.pipeline && !previous.yamlBroken) renderPipeline(previous.pipeline);
+      else inspect();
+      actionProblems = [];
+      lostComments = previous.lostComments;
+      rememberDraft();
+      update();
+    },
+    redo() {
+      pendingCommentChange = undefined;
+      commentsAtRisk = [];
+      const next = future.pop();
+      if (next === undefined) return;
+      history.push(snapshot());
+      yaml = next.yaml;
+      coalescing = undefined;
+      if (next.pipeline && !next.yamlBroken) renderPipeline(next.pipeline);
+      else inspect();
+      actionProblems = [];
+      lostComments = next.lostComments;
+      rememberDraft();
+      update();
+    },
+    places(step) {
+      return pipeline && !yamlBroken ? pipelineEdit.places(pipeline, step) : [];
+    },
+    insertResultOf(step, field) {
+      if (!pipeline || !picked || yamlBroken) return;
+      const before = pipeline.steps.findIndex((item) => item.id === picked || ("parallel" in item && item.parallel.some((member) => member.id === picked)));
+      const source = pipeline.steps.findIndex((item) => item.id === step || ("parallel" in item && item.parallel.some((member) => member.id === step)));
+      if (source < 0 || source >= before) return;
+      const target = selected(pipeline, picked);
+      const existing = atPath(target, field);
+      if (typeof existing !== "string" && existing !== undefined) return;
+      this.set(field, `${existing ?? ""}\${{ steps.${step}.output }}`);
+    },
+    askChoicesAgain() {
+      loadChoices(true);
+    },
+    restoreDraft() {
+      if (!draft) return;
+      const remembered = draft;
+      draft = undefined;
+      if (id && version !== undefined && remembered.basedOn !== undefined) {
+        changedMeanwhile = version > remembered.basedOn;
+        version = remembered.basedOn;
+      }
+      coalescing = undefined;
+      changeYaml(remembered.yaml);
+    },
+    discardDraft() {
+      draft = undefined;
+      device.remember.set(draftKey(input, id), "");
+      update();
+    },
+    confirmCommentLoss(yes) {
+      const pending = pendingCommentChange;
+      pendingCommentChange = undefined;
+      commentsAtRisk = [];
+      if (yes && pending) {
+        picked = pending.picked;
+        commitPipeline(pending.next, pending.key, true);
+      } else update();
+    },
+    async takeNewerVersion() {
+      if (!id) return refuse("invalid", "There is no saved pipeline to load.");
+      if (saving) return refuse("invalid", "A save is already in progress.");
+      const result = await client.call("pipeline.get", { id });
+      if (!result.ok) {
+        actionProblems = result.problems;
+        update();
+        return result;
+      }
+      version = result.value.version;
+      savedYaml = result.value.yaml;
+      changedMeanwhile = false;
+      actionProblems = [];
+      coalescing = undefined;
+      changeYaml(result.value.yaml);
+      rememberDraft();
+      update();
+      return ok(null);
+    },
+    async saveAnyway() {
+      if (!changedMeanwhile || !id) return refuse("invalid", "There is no newer version to save over.");
+      if (saving) return refuse("invalid", "A save is already in progress.");
+      saving = true;
+      update();
+      let latest: c.Result<api.PipelineView & { yaml: string }>;
+      try {
+        latest = await client.call("pipeline.get", { id });
+      } finally {
+        saving = false;
+      }
+      if (!latest.ok) {
+        actionProblems = latest.problems;
+        update();
+        return latest;
+      }
+      version = latest.value.version;
+      changedMeanwhile = false;
+      actionProblems = [];
+      update();
+      return performSave();
+    },
+    save: performSave,
+    close() {
+      closed = true;
+    },
+  };
+}

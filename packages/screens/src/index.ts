@@ -13,6 +13,7 @@ export {
   MAX_TEXT_PREVIEW_BYTES,
   summarizeGroup,
 } from "./drawing";
+export { type EditorInput, openEditor } from "./editor";
 export { openHome } from "./home";
 export * from "./interfaces";
 export { openLog } from "./log";

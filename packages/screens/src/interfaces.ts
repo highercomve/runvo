@@ -32,16 +32,26 @@ export interface HomeScreen
 }
 /** One row per item, a group's steps side by side. The same drawing for the editor and the run page. */
 export type Drawing = { rows: { steps: { name: c.StepName; type: c.Step["type"]; title: string; problems: c.Problem[]; state?: api.StepView["state"]; changed?: boolean }[]; group?: c.StepName }[] };
-export type Field = {
+type FieldBase = {
   name: string;
   label: string;
   help: string;
-  kind: "text" | "code" | "number" | "switch" | "list" | "condition";
-  value: unknown;
-  choices?: Loaded<api.Choice[]>;
   problem?: string;
   inGroup: string;
 };
+/** A condition value is c.Condition: keys are inputs or earlier results, and
+ * values are fixed values, nonempty lists, or { not: value }. While editing,
+ * incomplete entries may also be present. Pass the map back to set(). */
+export type Field = FieldBase &
+  (
+    | { kind: "condition"; value: c.Condition | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
+    | { kind: "choice"; value: string | undefined; choices: Loaded<api.Choice[]> }
+    | { kind: "inputs"; value: c.Pipeline["inputs"] | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
+    | { kind: "pairs"; value: Record<string, string> | Record<string, unknown> | undefined; choices?: never }
+    | { kind: "list"; value: string[] | unknown[] | undefined; choices?: never }
+    | { kind: "switch"; value: boolean | undefined; choices?: never }
+    | { kind: "text" | "code" | "number"; value: unknown; choices?: never }
+  );
 /** New, edit, copy, from an example and "apply a proposal" are this one screen. */
 export interface EditorScreen
   extends Screen<{
@@ -55,9 +65,15 @@ export interface EditorScreen
     canSave: boolean;
     saving: boolean;
     changedMeanwhile: boolean;
+    problems: c.Problem[];
+    lostComments: string[];
+    commentsAtRisk: string[];
+    draft?: string;
+    loading: boolean;
   }> {
   edit(edit: c.Edit): void;
   pick(step?: c.StepName): void;
+  /** Pass a condition map, input rules, text pairs, or a text array back as the field's kind describes. */
   set(field: string, value: unknown): void;
   typeYaml(yaml: string): void;
   undo(): void;
@@ -66,6 +82,11 @@ export interface EditorScreen
   places(step: c.StepName | "new"): c.Place[];
   insertResultOf(step: c.StepName, field: string): void;
   askChoicesAgain(): void;
+  restoreDraft(): void;
+  discardDraft(): void;
+  confirmCommentLoss(yes: boolean): void;
+  takeNewerVersion(): Promise<c.Result<null>>;
+  saveAnyway(): Promise<c.Result<c.PipelineId>>;
   save(): Promise<c.Result<c.PipelineId>>;
 }
 export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
