@@ -1,14 +1,19 @@
-import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PACKAGES, type Package } from "../../plan/interfaces/layers";
 import { problems } from "./layers";
 
 const entry = (may: string[], modules: Package["modules"] = []): Package => ({ layer: "", may, runs: "", about: "", modules });
+const made: string[] = [];
+afterEach(() => {
+  for (const root of made.splice(0)) rmSync(root, { recursive: true });
+});
 /** A small repository with one file for each package. */
 function small(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "runvo-layers-"));
+  made.push(root);
   mkdirSync(join(root, "apps"));
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(join(root, "packages", name, "src"), { recursive: true });
