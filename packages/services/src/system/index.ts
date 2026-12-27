@@ -7,8 +7,78 @@ import { stopCheckingStarts } from "../starts/check";
 
 const VERSION = "0.1.0";
 const PAGE = 50;
-type Pause = { until?: Time; note?: string };
+const MAX_PAUSE_HISTORY = 200;
+const STOP_ALL_KEY = "stop_all";
+type Pause = { since?: Time; until?: Time; note?: string };
+type PauseEntry = Pause & { endedAt?: Time };
+type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[] };
 const pauseId = (project?: ProjectId): string => (project ? `pause:${project}` : "pause");
+const pauseHistoryId = (project?: ProjectId): string => (project ? `pause_history:${project}` : "pause_history");
+
+const isPauseActive = (entry: PauseEntry, at: Time): boolean =>
+  (entry.since === undefined || at >= entry.since) && (entry.until === undefined || at < entry.until) && (entry.endedAt === undefined || at < entry.endedAt);
+
+const isPauseClosed = (entry: PauseEntry, now: Time): boolean => entry.endedAt !== undefined || (entry.until !== undefined && entry.until <= now);
+
+function liveAttemptsSnapshot(tx: ReadTx): { run: string; attempt: string }[] {
+  const tracked: { run: string; attempt: string }[] = [];
+  for (const run of tx.table("runs").find()) {
+    for (const attempt of run.facts?.attempts ?? []) {
+      if (!attempt.quiet && (attempt.stopRequested || attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting" || attempt.state === "lost")) {
+        tracked.push({ run: run.id, attempt: attempt.id });
+      } else if (attempt.epochConfirmed === false) {
+        tracked.push({ run: run.id, attempt: attempt.id });
+      }
+    }
+  }
+  return tracked;
+}
+
+function liveChecksSnapshot(tx: ReadTx): string[] {
+  const checks: string[] = [];
+  for (const req of tx.table("start_requests").find()) {
+    if (req.state === "checking") checks.push(req.id);
+  }
+  return checks;
+}
+
+function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number; done: boolean; unclear: number } {
+  let left = 0;
+  let unclear = 0;
+  const attempts = record.attempts;
+  if (attempts) {
+    for (const item of attempts) {
+      const run = tx.table("runs").get(item.run as never);
+      const attempt = run?.facts?.attempts?.find((a) => a.id === item.attempt);
+      if (!attempt) continue;
+      if (attempt.state === "lost") unclear++;
+      if (!attempt.quiet || attempt.epochConfirmed === false) left++;
+    }
+  } else {
+    for (const run of tx.table("runs").find()) {
+      if (run.begin > record.at) continue;
+      for (const attempt of run.facts?.attempts ?? []) {
+        if (attempt.state === "lost") unclear++;
+        if (!attempt.quiet && (attempt.stopRequested || attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting" || attempt.state === "lost")) {
+          left++;
+        } else if (attempt.epochConfirmed === false) {
+          left++;
+        }
+      }
+    }
+  }
+  const checks = record.checks;
+  if (checks) {
+    for (const id of checks) {
+      if (tx.table("start_requests").get(id)?.state === "checking") left++;
+    }
+  } else {
+    for (const req of tx.table("start_requests").find()) {
+      if (req.at <= record.at && req.state === "checking") left++;
+    }
+  }
+  return { left, done: left === 0, unclear };
+}
 
 /** Tells open pages that a list has changed. */
 export function changed(tx: Tx, at: Time, what: "projects" | "pipelines" | "system", by?: Actor) {
@@ -43,13 +113,48 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
 
   const pause = (id: string, at: Time): Pause | undefined => {
     const found = saved.get(id) as Pause | undefined;
-    return found && (found.until === undefined || at < found.until) ? found : undefined;
+    return found && isPauseActive(found, at) ? found : undefined;
+  };
+  const scopePausedAt = (project: ProjectId | undefined, at: Time): boolean => {
+    const active = saved.get(pauseId(project)) as Pause | undefined;
+    if (active && isPauseActive(active, at)) return true;
+    const history = saved.get(pauseHistoryId(project)) as PauseEntry[] | undefined;
+    return Boolean(history?.some((entry) => isPauseActive(entry, at)));
+  };
+  const readHistory = (tx: Tx, project?: ProjectId): PauseEntry[] => {
+    const raw = tx.table("settings").get(pauseHistoryId(project))?.value;
+    return Array.isArray(raw) ? (raw as PauseEntry[]) : [];
+  };
+  const trimHistory = (entries: PauseEntry[], now: Time): PauseEntry[] => {
+    if (entries.length <= MAX_PAUSE_HISTORY) return entries;
+    const open = entries.filter((entry) => !isPauseClosed(entry, now));
+    const closed = entries.filter((entry) => isPauseClosed(entry, now));
+    const keepClosed = Math.max(0, MAX_PAUSE_HISTORY - open.length);
+    return [...closed.slice(-keepClosed), ...open];
+  };
+  const recordPauseOn = (tx: Tx, project: ProjectId | undefined, now: Time, until?: Time, note?: string) => {
+    const history = readHistory(tx, project).map((entry) =>
+      entry.endedAt === undefined && (entry.until === undefined || entry.until > now) && (entry.since === undefined || entry.since <= now) ? { ...entry, endedAt: now } : entry,
+    );
+    const next: Pause = { since: now, ...(until !== undefined && { until }), ...(note && { note }) };
+    history.push(next);
+    put(tx, pauseHistoryId(project), trimHistory(history, now));
+    put(tx, pauseId(project), next);
+  };
+  const recordPauseOff = (tx: Tx, project: ProjectId | undefined, now: Time) => {
+    const existing = readHistory(tx, project);
+    if (existing.length > 0) {
+      const updated = existing.map((entry) => (entry.endedAt === undefined && (entry.until === undefined || entry.until > now) ? { ...entry, endedAt: now } : entry));
+      put(tx, pauseHistoryId(project), trimHistory(updated, now));
+    }
+    tx.table("settings").remove(pauseId(project));
+    if (!project) tx.table("settings").remove(STOP_ALL_KEY);
   };
   const locked = () => saved.get("locked") as string | undefined;
   const notYet = async () => refuse("unavailable", "This isn't available yet.");
 
   return {
-    pausedAt: (project, at) => Boolean(pause(pauseId(), at) ?? pause(pauseId(project), at)),
+    pausedAt: (project, at) => scopePausedAt(undefined, at) || scopePausedAt(project, at),
     locked,
     problem(key, text) {
       if (problems.get(key) === text) return;
@@ -78,28 +183,38 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
       const paused = pause(pauseId(), clock.now());
       const why = locked();
       const currentProblems = [...problems.values()].map((text) => ({ code: "unavailable" as const, text }));
-      return ok({ ...status, problems: currentProblems, ...(paused && { paused }), ...(why !== undefined && { locked: why }) });
+      const stopping = store.read((tx) => {
+        const record = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
+        if (!record) return undefined;
+        return countStoppingStatus(tx, record);
+      });
+      return ok({ ...status, problems: currentProblems, ...(paused && { paused }), ...(stopping && { stopping }), ...(why !== undefined && { locked: why }) });
     },
     async "system.pause"(who, { project, on, until, note }) {
       if (project) {
         const found = store.read((tx) => tx.table("projects").get(project));
         if (!found || found.removedAt !== undefined) return refuse("not_found", "There is no such project.");
       }
+      const now = clock.now();
+      if (on && until !== undefined && until <= now) return refuse("invalid", "The end time must be in the future.");
       change((tx) => {
-        if (on) put(tx, pauseId(project), { ...(until !== undefined && { until }), ...(note && { note }) } satisfies Pause);
-        else tx.table("settings").remove(pauseId(project));
-        changed(tx, clock.now(), "system", who.actor);
-        changed(tx, clock.now(), "projects", who.actor);
+        if (on) recordPauseOn(tx, project, now, until, note);
+        else recordPauseOff(tx, project, now);
+        changed(tx, now, "system", who.actor);
+        changed(tx, now, "projects", who.actor);
       });
       return ok(null);
     },
     async "system.stop_everything"(who) {
+      const now = clock.now();
       change((tx) => {
-        put(tx, pauseId(), {} satisfies Pause);
+        recordPauseOn(tx, undefined, now);
         all().runs.stopAll(tx);
         stopCheckingStarts(tx, clock);
-        changed(tx, clock.now(), "system", who.actor);
-        changed(tx, clock.now(), "projects", who.actor);
+        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx) };
+        put(tx, STOP_ALL_KEY, record);
+        changed(tx, now, "system", who.actor);
+        changed(tx, now, "projects", who.actor);
       });
       return ok(null);
     },

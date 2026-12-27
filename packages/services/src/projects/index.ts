@@ -1,6 +1,7 @@
 import { ok, type ProjectId, parseRepoUrl, type RunState, refuse } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import type { Make, Projects } from "../interfaces";
+import { savedInputsKey } from "../pipelines";
 import { trustedReposKey } from "../starts/check";
 import { changed } from "../system";
 
@@ -13,13 +14,19 @@ export function projectOf(tx: ReadTx, id: ProjectId): Row<"projects"> | undefine
 export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
   const missing = () => refuse("not_found", "There is no such project.");
   // `asks` stays 0 until the Inbox is built.
-  const view = (tx: ReadTx, { id, name }: Row<"projects">) => ({
-    id,
-    name,
-    paused: all().system.pausedAt(id, clock.now()),
-    running: tx.table("runs").find({ project: id, state: "running" }).length,
-    asks: 0,
-  });
+  const view = (tx: ReadTx, { id, name }: Row<"projects">) => {
+    const now = clock.now();
+    const raw = tx.table("settings").get(`pause:${id}`)?.value as { since?: number; until?: number; note?: string } | undefined;
+    const pause = raw && (raw.since === undefined || now >= raw.since) && (raw.until === undefined || now < raw.until) ? raw : undefined;
+    return {
+      id,
+      name,
+      paused: all().system.pausedAt(id, now),
+      ...(pause && { pause }),
+      running: tx.table("runs").find({ project: id, state: "running" }).length,
+      asks: 0,
+    };
+  };
 
   return {
     async "project.list"() {
@@ -57,7 +64,12 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
           return refuse("changed_meanwhile", "A run of this project isn't over. Stop it first.");
         const now = clock.now();
         tx.table("projects").replace(row, { ...row, removedAt: now });
-        for (const pipeline of tx.table("pipelines").find({ project: id })) if (pipeline.removedAt === undefined) tx.table("pipelines").replace(pipeline, { ...pipeline, removedAt: now });
+        for (const pipeline of tx.table("pipelines").find({ project: id })) {
+          if (pipeline.removedAt === undefined) {
+            tx.table("pipelines").replace(pipeline, { ...pipeline, removedAt: now });
+            tx.table("settings").remove(savedInputsKey(pipeline.id));
+          }
+        }
         changed(tx, now, "projects", who.actor);
         changed(tx, now, "pipelines", who.actor);
         return ok(null);

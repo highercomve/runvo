@@ -210,6 +210,7 @@ steps:
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const server = Bun.serve({
     port: 0,
+    idleTimeout: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
@@ -362,6 +363,7 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
 
   const server = Bun.serve({
     port: 0,
+    idleTimeout: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
@@ -443,12 +445,12 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     const page = await ctx.newPage();
     const base = `http://127.0.0.1:${server.port}`;
 
-    // Item 6: Home has paused banner with exactly ONE Resume button
+    // Item 6: Home has paused banner with exactly ONE Go on button
     await page.goto(base, { waitUntil: "domcontentloaded" });
     await page.getByText("Paused: Holiday").waitFor();
     await page.getByText("Locked: The runner database needs repair. Restore a backup.").waitFor();
     await page.getByText("The disk is nearly full. No new steps start until there is room.").waitFor();
-    expect(await page.getByRole("button", { name: /^Resume/ }).count()).toBe(1);
+    expect(await page.getByRole("button", { name: /^Go on/ }).count()).toBe(1);
 
     // Item 7 & 11: Save on /pipelines/new goes to /pipelines/<id> with saved note
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
@@ -531,6 +533,7 @@ test("review additions at 390 px: start version conflict reload, checkout checki
 
   const server = Bun.serve({
     port: 0,
+    idleTimeout: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
@@ -617,6 +620,7 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
 
   const server = Bun.serve({
     port: 0,
+    idleTimeout: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
@@ -689,8 +693,8 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
     await page.getByText("Waiting to start.").waitFor();
     expect(await page.getByText("same key").count()).toBe(0);
 
-    // 2. Failed Resume on pause banner shows the error
-    await page.getByRole("button", { name: "Resume" }).click();
+    // 2. Failed Go on on pause banner shows the error
+    await page.getByRole("button", { name: "Go on" }).click();
     await page.getByText("Cannot resume right now.").waitFor();
 
     // 3. Stale preview A arriving late does NOT overwrite B
@@ -743,6 +747,7 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
 
   const server = Bun.serve({
     port: 0,
+    idleTimeout: 0,
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
@@ -816,6 +821,255 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
     expect(overflow).toBe(false);
 
     await ctx.close();
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 25_000);
+
+test("saved inputs, pause everything, project pause, and stop everything at 1200 px and 390 px", async () => {
+  const screenshotDir =
+    "/home/sergiom/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/e339ccb9-44e2-497c-815d-1b55f35a9cc4/scratch/screenshots";
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(screenshotDir, { recursive: true });
+
+  const deployYaml = `version: 1
+name: Deploy site
+inputs:
+  target:
+    type: string
+    required: true
+steps:
+  - id: ship
+    type: script
+    image: alpine:3
+    run: echo ship
+`;
+
+  const now = Date.now();
+  let globalPause: { since?: number; until?: number; note?: string } | undefined;
+  let stopping: { left: number; done: boolean; unclear?: number } | undefined;
+  let projectPause: { since?: number; until?: number; note?: string } | undefined;
+  let savedInputs: { name: string; values: Record<string, string | number | boolean>; complete: boolean }[] = [{ name: "old-api", values: { target: "api" }, complete: false }];
+  const liveClients = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const encoder = new TextEncoder();
+  let eventNum = 1;
+  const emitSystem = () => {
+    const num = eventNum++;
+    const payload = encoder.encode(`id: ${num}\ndata: ${JSON.stringify({ number: num, is: "changed", what: "system" })}\n\n`);
+    for (const ctrl of liveClients) {
+      try {
+        ctrl.enqueue(payload);
+      } catch {
+        liveClients.delete(ctrl);
+      }
+    }
+  };
+  const emitProjects = () => {
+    const num = eventNum++;
+    const payload = encoder.encode(`id: ${num}\ndata: ${JSON.stringify({ number: num, is: "changed", what: "projects" })}\n\n`);
+    for (const ctrl of liveClients) {
+      try {
+        ctrl.enqueue(payload);
+      } catch {
+        liveClients.delete(ctrl);
+      }
+    }
+  };
+
+  const ok = (value: unknown) => Response.json({ ok: true, value });
+  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/api/live") {
+        let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) {
+            controller = c;
+            liveClients.add(c);
+            c.enqueue(encoder.encode(": ok\n\n"));
+          },
+          cancel() {
+            if (controller) liveClients.delete(controller);
+          },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      }
+      if (url.pathname.startsWith("/api/")) {
+        const action = url.pathname.slice(5);
+        const raw = req.method === "POST" ? ((await req.json().catch(() => ({}))) as { input?: Record<string, unknown> }) : {};
+        const input = raw.input ?? {};
+        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Owner", entry: "app", csrf: "csrf-1" });
+        if (action === "system.status") {
+          return ok({
+            version: "0.1.0",
+            api: 1,
+            needsSetUp: false,
+            signedIn: true,
+            ...(globalPause && { paused: globalPause }),
+            ...(stopping && { stopping }),
+            problems: [],
+          });
+        }
+        if (action === "system.pause") {
+          if (input.project) {
+            projectPause = input.on ? { since: now, ...(typeof input.until === "number" && { until: input.until }), ...(typeof input.note === "string" && { note: input.note }) } : undefined;
+            emitProjects();
+          } else {
+            if (input.on) {
+              globalPause = {
+                since: now,
+                ...(typeof input.until === "number" && { until: input.until }),
+                ...(typeof input.note === "string" && { note: input.note }),
+              };
+            } else {
+              globalPause = undefined;
+              stopping = undefined;
+            }
+            emitSystem();
+            emitProjects();
+          }
+          return ok(null);
+        }
+        if (action === "system.stop_everything") {
+          globalPause = { since: now };
+          stopping = { left: 2, done: false };
+          emitSystem();
+          emitProjects();
+          return ok(null);
+        }
+        if (action === "project.list") {
+          return ok([{ id: p1, name: "Website", paused: Boolean(globalPause || projectPause), ...(projectPause && { pause: projectPause }), running: 2, asks: 0 }]);
+        }
+        if (action === "project.trusted_repos.get") return ok({ repos: [] });
+        if (action === "pipeline.list") {
+          return ok({ items: [{ id: pipe1, project: p1, name: "Deploy site", on: true, version: 1, images: [], savedInputs }] });
+        }
+        if (action === "pipeline.get") {
+          return ok({ id: pipe1, project: p1, name: "Deploy site", on: true, version: 1, yaml: deployYaml, images: [], savedInputs });
+        }
+        if (action === "pipeline.check") return ok({ problems: [] });
+        if (action === "pipeline.save_inputs") {
+          const name = String(input.name);
+          if (input.values === null) savedInputs = savedInputs.filter((s) => s.name !== name);
+          else savedInputs = [...savedInputs.filter((s) => s.name !== name), { name, values: input.values as Record<string, string>, complete: true }];
+          return ok({ id: pipe1, project: p1, name: "Deploy site", on: true, version: 1, images: [], savedInputs });
+        }
+        if (action === "run.list") return ok({ items: [] });
+        if (action === "run.files") return ok([]);
+        if (action === "run.get") {
+          return ok({
+            id: run1,
+            pipeline: pipe1,
+            name: "Deploy site",
+            state: "stopped",
+            startedBy: "Owner",
+            begin: now - 1000,
+            end: now,
+            trust: "trusted",
+            version: 1,
+            compiled: { pipeline: { version: 1, name: "Deploy site", steps: [] }, steps: [], groups: [] },
+            inputs: {},
+            steps: [],
+            buttons: [],
+            basis: "1",
+          });
+        }
+        return refuse("not_found", `Unhandled ${action}`, 404);
+      }
+      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const file = Bun.file(filePath);
+      if (await file.exists()) return new Response(file);
+      return new Response("Not found", { status: 404 });
+    },
+  });
+
+  const browser = await chromium.launch();
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+
+    // 1200 px: home pause/stop + live Stopping… -> Stopped + project pause + saved inputs
+    const ctx1200 = await browser.newContext({ viewport: { width: 1200, height: 800 }, colorScheme: "light" });
+    const page = await ctx1200.newPage();
+
+    await page.goto(base, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Stop everything" }).click();
+    const stopDialog = page.getByRole("alertdialog", { name: "Confirm stop everything" });
+    await stopDialog.waitFor();
+    await stopDialog.getByText(/Stop 2 running runs/).waitFor();
+    await stopDialog.getByRole("button", { name: "Yes, stop everything" }).click();
+    await page.getByText(/Stopping… 2 left/).waitFor();
+    await page.screenshot({ path: `${screenshotDir}/home-stopping-1200.png` });
+
+    // Live update to Stopping with unclear step, then Stopped without reload
+    stopping = { left: 1, done: false, unclear: 1 };
+    emitSystem();
+    await page.getByText(/Stopping… 1 left \(1 step is unclear, see the run\)/).waitFor({ timeout: 5000 });
+
+    stopping = { left: 0, done: true, unclear: 0 };
+    emitSystem();
+    await page.getByText(/Stopped \(since/).waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Go on" }).click();
+    await page.waitForFunction(() => !document.body.textContent?.includes("Stopped (since"), undefined, { timeout: 5000 });
+
+    // Pause everything with a short end time expires automatically without reload
+    globalPause = { since: Date.now(), until: Date.now() + 800, note: "Brief pause" };
+    emitSystem();
+    await page.getByText(/Brief pause/).waitFor({ timeout: 5000 });
+    globalPause = undefined;
+    await page.waitForFunction(() => !document.body.textContent?.includes("Brief pause"), undefined, { timeout: 5000 });
+
+    // Pause everything with note
+    await page.getByRole("button", { name: "Pause everything" }).click();
+    await page.getByLabel("Note (optional)").fill("Holiday break");
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByText(/Holiday break/).waitFor();
+
+    // Project page pause independently
+    await page.goto(`${base}/projects/${p1}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Pause this project" }).click();
+    await page.getByLabel("Note (optional)").fill("Release freeze");
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByText(/This project is paused.*Release freeze/).waitFor();
+    await page.screenshot({ path: `${screenshotDir}/project-paused-1200.png` });
+
+    // Pipeline page shows project pause banner AND saved inputs: incomplete badge, save as, delete with confirmation
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
+    await page.getByText(/This project is paused.*Release freeze/).waitFor();
+    await page.getByText("old-api").waitFor();
+    await page.getByText("Incomplete").waitFor();
+    await page.getByRole("button", { name: "Save these inputs as…" }).click();
+    await page.locator("#input-target").fill("website");
+    await page.getByLabel("Name for these inputs").fill("website");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Use saved inputs website" }).waitFor();
+    await page.screenshot({ path: `${screenshotDir}/pipeline-saved-inputs-1200.png` });
+
+    await page.getByRole("button", { name: "Delete saved inputs old-api" }).click();
+    const deleteDialog = page.getByRole("alertdialog", { name: "Confirm delete saved inputs" });
+    await deleteDialog.waitFor();
+    await deleteDialog.getByRole("button", { name: "Delete" }).click();
+    await page.waitForFunction(() => !document.body.textContent?.includes("old-api"));
+
+    // Run page also shows the shared project pause banner
+    await page.goto(`${base}/runs/${run1}`, { waitUntil: "domcontentloaded" });
+    await page.getByText(/This project is paused.*Release freeze/).waitFor();
+
+    await ctx1200.close();
+
+    // 390 px dark mode: verify no horizontal overflow and capture screenshot
+    const ctx390 = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+    const phone = await ctx390.newPage();
+    await phone.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
+    await phone.getByRole("button", { name: "Use saved inputs website" }).waitFor();
+    const overflow = await phone.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(overflow).toBe(false);
+    await phone.screenshot({ path: `${screenshotDir}/pipeline-saved-inputs-390-dark.png` });
+    await ctx390.close();
   } finally {
     await browser.close();
     server.stop(true);

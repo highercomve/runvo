@@ -2,7 +2,7 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { formatDuration, openTrustedRepos, showHiddenChars, words } from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { PageShell, ProblemsList, ProjectName, StateBadge } from "./components";
+import { PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge } from "./components";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
@@ -116,10 +116,49 @@ export function ProjectPage({
   onNewPipeline: () => void;
   onOpenRun: (id: c.RunId) => void;
 }) {
+  const projectsView = useWatch(() => client.watch("project.list", {}), [client]);
   const pipelinesView = useWatch(() => client.watch("pipeline.list", { project: projectId }), [client, projectId]);
   const runsView = useWatch(() => client.watch("run.list", { project: projectId }), [client, projectId]);
   const liveState = useWatched(client.live.state);
   const offline = liveState !== "connected" || (pipelinesView.is === "ready" && pipelinesView.old) || (runsView.is === "ready" && runsView.old);
+  const project = projectsView.is === "ready" ? projectsView.value.find((entry) => entry.id === projectId) : undefined;
+  const projectPause = project?.pause && (project.pause.until === undefined || Date.now() < project.pause.until) ? project.pause : undefined;
+
+  const [showPauseForm, setShowPauseForm] = useState(false);
+  const [pauseNote, setPauseNote] = useState("");
+  const [pauseUntil, setPauseUntil] = useState("");
+  const [pauseProblems, setPauseProblems] = useState<c.Problem[]>([]);
+  const [pausing, setPausing] = useState(false);
+
+  const submitProjectPause = async (event: FormEvent) => {
+    event.preventDefault();
+    if (pausing) return;
+    setPauseProblems([]);
+    const trimmedNote = pauseNote.trim();
+    const until = pauseUntil ? new Date(pauseUntil).getTime() : undefined;
+    if (until !== undefined && Number.isNaN(until)) {
+      setPauseProblems([{ code: "invalid", text: "Choose a valid end time." }]);
+      return;
+    }
+    setPausing(true);
+    try {
+      const result = await client.call("system.pause", {
+        project: projectId,
+        on: true,
+        ...(trimmedNote && { note: trimmedNote }),
+        ...(until !== undefined && { until }),
+      });
+      if (!result.ok) {
+        setPauseProblems(result.problems);
+        return;
+      }
+      setShowPauseForm(false);
+      setPauseNote("");
+      setPauseUntil("");
+    } finally {
+      setPausing(false);
+    }
+  };
 
   return (
     <PageShell
@@ -140,12 +179,54 @@ export function ProjectPage({
       }
     >
       <div className="space-y-8">
+        <ProjectPauseBanner client={client} projectId={projectId} />
+
+        {showPauseForm && !projectPause ? (
+          <form onSubmit={(e) => void submitProjectPause(e)} className="card p-4 space-y-3" aria-label="Pause this project">
+            <p className="text-sm font-semibold m-0">Pause this project</p>
+            <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+              Starts you tap yourself still work. Automatic starts in this project wait until you go on or the end time passes.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="pause-project-note" className="block text-xs font-semibold">
+                  Note (optional)
+                </label>
+                <input id="pause-project-note" type="text" className="input text-sm" placeholder="Release freeze…" value={pauseNote} onChange={(e) => setPauseNote(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="pause-project-until" className="block text-xs font-semibold">
+                  Until (optional)
+                </label>
+                <input id="pause-project-until" type="datetime-local" className="input text-sm" value={pauseUntil} onChange={(e) => setPauseUntil(e.target.value)} />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className="btn btn-primary min-h-[44px] sm:min-h-[36px]" disabled={pausing}>
+                Pause
+              </button>
+              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : null}
+
+        <ProblemsList problems={pauseProblems} />
+
         <section className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-2xl font-bold tracking-tight m-0">Pipelines</h1>
-            <button type="button" className="btn text-sm" onClick={onHome}>
-              All projects
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {!projectPause ? (
+                <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)}>
+                  Pause this project
+                </button>
+              ) : null}
+              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onHome}>
+                All projects
+              </button>
+            </div>
           </div>
           {pipelinesView.is === "loading" ? (
             <p className="text-sm" style={{ color: "var(--muted)" }}>

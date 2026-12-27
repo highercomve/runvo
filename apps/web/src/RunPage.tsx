@@ -16,7 +16,7 @@ import {
   words,
 } from "@runvo/screens";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AskPill, breakableName, CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, StateBadge, useStartChecking } from "./components";
+import { AskPill, breakableName, CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 const ROW_HEIGHT = 20;
@@ -554,6 +554,7 @@ export function RunPage({
       }
     >
       <div className="space-y-6">
+        {projectId ? <ProjectPauseBanner client={client} projectId={projectId} /> : null}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">

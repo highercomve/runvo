@@ -39,6 +39,45 @@ function buildInitialValues(rules: Record<string, c.InputRule>, preset?: Record<
   return out;
 }
 
+function collectInputValues(rules: Record<string, c.InputRule>, inputValues: Record<string, string | boolean>): c.Result<Record<string, c.Value>> {
+  const inputs: Record<string, c.Value> = {};
+  const validationProblems: c.Problem[] = [];
+
+  for (const [key, rule] of Object.entries(rules)) {
+    const raw = inputValues[key] ?? (rule.type === "boolean" ? Boolean(rule.default) : rule.default !== undefined ? String(rule.default) : "");
+    if (rule.type === "boolean") {
+      inputs[key] = Boolean(raw);
+    } else if (rule.type === "number") {
+      const text = String(raw).trim();
+      if (text === "") {
+        if (rule.required && rule.default === undefined) {
+          validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
+        }
+      } else {
+        const num = Number(text);
+        if (Number.isNaN(num)) {
+          validationProblems.push({ code: "invalid", text: "Must be a number.", at: { field: key } });
+        } else {
+          inputs[key] = num;
+        }
+      }
+    } else {
+      const text = String(raw);
+      if (text === "") {
+        if (rule.required && rule.default === undefined) {
+          validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
+        } else if (rule.default !== undefined) {
+          inputs[key] = rule.default;
+        }
+      } else {
+        inputs[key] = text;
+      }
+    }
+  }
+
+  return validationProblems.length > 0 ? { ok: false, problems: validationProblems } : ok(inputs);
+}
+
 function checkLocal(yaml: string): { parsed?: c.Pipeline; problems: c.Problem[] } {
   if (!yaml) return { problems: [] };
   const read = pipelineText.read(yaml);
@@ -71,6 +110,7 @@ export function openPipelineView(
   let serverProblems: c.Problem[] = [];
   let changedMeanwhile = false;
   let saving = false;
+  let savingInputs = false;
   let starting = false;
   let savedNote: string | undefined;
   let waitsFor: c.AskId | undefined;
@@ -98,6 +138,7 @@ export function openPipelineView(
       inputValues,
       savedInputs,
       saving,
+      savingInputs,
       starting,
       ...(savedNote !== undefined && { savedNote }),
       ...(waitsFor !== undefined && { waitsFor }),
@@ -178,6 +219,56 @@ export function openPipelineView(
       problems = [];
       update();
     },
+    async saveInputs(presetName) {
+      if (!pipelineId) {
+        return { ok: false, problems: [{ code: "invalid", text: "Save this pipeline first." }] };
+      }
+      const trimmed = presetName.trim();
+      if (!trimmed) {
+        return { ok: false, problems: [{ code: "invalid", text: "Give this set a name." }] };
+      }
+      const built = collectInputValues(savedInputRules, inputValues);
+      if (!built.ok) {
+        problems = built.problems;
+        update();
+        return built;
+      }
+      savingInputs = true;
+      problems = [];
+      update();
+      try {
+        const result = await client.call("pipeline.save_inputs", { id: pipelineId, name: trimmed, values: built.value });
+        if (!result.ok) {
+          problems = result.problems;
+          return result;
+        }
+        savedInputs = result.value.savedInputs;
+        return ok(null);
+      } finally {
+        savingInputs = false;
+        update();
+      }
+    },
+    async deleteInputs(presetName) {
+      if (!pipelineId) {
+        return { ok: false, problems: [{ code: "invalid", text: "Save this pipeline first." }] };
+      }
+      savingInputs = true;
+      problems = [];
+      update();
+      try {
+        const result = await client.call("pipeline.save_inputs", { id: pipelineId, name: presetName, values: null });
+        if (!result.ok) {
+          problems = result.problems;
+          return result;
+        }
+        savedInputs = result.value.savedInputs;
+        return ok(null);
+      } finally {
+        savingInputs = false;
+        update();
+      }
+    },
     async save() {
       saving = true;
       problems = [];
@@ -221,50 +312,16 @@ export function openPipelineView(
       waitsFor = undefined;
       update();
       try {
-        const inputs: Record<string, c.Value> = {};
-        const validationProblems: c.Problem[] = [];
-
-        for (const [key, rule] of Object.entries(savedInputRules)) {
-          const raw = inputValues[key] ?? (rule.type === "boolean" ? Boolean(rule.default) : rule.default !== undefined ? String(rule.default) : "");
-          if (rule.type === "boolean") {
-            inputs[key] = Boolean(raw);
-          } else if (rule.type === "number") {
-            const text = String(raw).trim();
-            if (text === "") {
-              if (rule.required && rule.default === undefined) {
-                validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
-              }
-            } else {
-              const num = Number(text);
-              if (Number.isNaN(num)) {
-                validationProblems.push({ code: "invalid", text: "Must be a number.", at: { field: key } });
-              } else {
-                inputs[key] = num;
-              }
-            }
-          } else {
-            const text = String(raw);
-            if (text === "") {
-              if (rule.required && rule.default === undefined) {
-                validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
-              } else if (rule.default !== undefined) {
-                inputs[key] = rule.default;
-              }
-            } else {
-              inputs[key] = text;
-            }
-          }
-        }
-
-        if (validationProblems.length > 0) {
-          problems = validationProblems;
-          return { ok: false, problems: validationProblems };
+        const built = collectInputValues(savedInputRules, inputValues);
+        if (!built.ok) {
+          problems = built.problems;
+          return built;
         }
 
         const result = await client.call("start.now", {
           pipeline: pipelineId,
           ...(version !== undefined && { version }),
-          inputs,
+          inputs: built.value,
         });
         if (!result.ok) {
           problems = result.problems;

@@ -2,14 +2,17 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Device, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
-import { PageShell, ProblemsList } from "./components";
+import { browserTimers, PageShell, ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
 
 export function HomePage({ client, device, onOpenProject }: { client: Client; device: Device; onOpenProject: (id: c.ProjectId) => void }) {
-  const { screen, state } = useScreen(() => openHome(client, device, null), [client, device]);
+  const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [showPauseForm, setShowPauseForm] = useState(false);
+  const [pauseNote, setPauseNote] = useState("");
+  const [pauseUntil, setPauseUntil] = useState("");
   const [problems, setProblems] = useState<c.Problem[]>([]);
 
   const addProject = async (event: FormEvent) => {
@@ -40,7 +43,24 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
   const connection = state?.connection ?? "connecting";
   const paused = state?.paused;
   const openAsks = state?.openAsks ?? 0;
+  const runningCount = state?.runningCount ?? 0;
   const isOffline = connection !== "connected" || (state?.projects.is === "ready" && state.projects.old);
+
+  const submitPause = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!screen) return;
+    setProblems([]);
+    const trimmedNote = pauseNote.trim();
+    const until = pauseUntil ? new Date(pauseUntil).getTime() : undefined;
+    if (until !== undefined && Number.isNaN(until)) {
+      setProblems([{ code: "invalid", text: "Choose a valid end time." }]);
+      return;
+    }
+    await screen.pause(true, undefined, { ...(trimmedNote && { note: trimmedNote }), ...(until !== undefined && { until }) });
+    setShowPauseForm(false);
+    setPauseNote("");
+    setPauseUntil("");
+  };
 
   return (
     <PageShell
@@ -79,25 +99,58 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {!paused ? (
-              <button type="button" className="btn" onClick={() => void screen?.pause(true)} disabled={!screen}>
-                Pause all
+              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)} disabled={!screen}>
+                Pause everything
               </button>
             ) : null}
-            <button type="button" className="btn btn-danger" onClick={() => setConfirmStop(true)} disabled={!screen}>
+            <button type="button" className="btn btn-danger min-h-[44px] sm:min-h-[36px]" onClick={() => setConfirmStop(true)} disabled={!screen}>
               Stop everything
             </button>
           </div>
         </div>
 
+        {showPauseForm && !paused ? (
+          <form onSubmit={(e) => void submitPause(e)} className="card p-4 space-y-3" aria-label="Pause everything">
+            <p className="text-sm font-semibold m-0">Pause everything</p>
+            <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+              Starts you tap yourself still work. Everything else waits until you go on or the end time passes.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="pause-all-note" className="block text-xs font-semibold">
+                  Note (optional)
+                </label>
+                <input id="pause-all-note" type="text" className="input text-sm" placeholder="Holiday, maintenance…" value={pauseNote} onChange={(e) => setPauseNote(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="pause-all-until" className="block text-xs font-semibold">
+                  Until (optional)
+                </label>
+                <input id="pause-all-until" type="datetime-local" className="input text-sm" value={pauseUntil} onChange={(e) => setPauseUntil(e.target.value)} />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className="btn btn-primary min-h-[44px] sm:min-h-[36px]" disabled={!screen}>
+                Pause
+              </button>
+              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : null}
+
         {confirmStop ? (
           <div role="alertdialog" aria-label="Confirm stop everything" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>
             <p className="text-sm font-semibold m-0" style={{ color: "var(--bad)" }}>
-              Stop all running steps right now? This also pauses everything until you resume.
+              {runningCount > 0
+                ? `Stop ${runningCount} running ${runningCount === 1 ? "run" : "runs"} and all checks right now? This also pauses everything until you go on.`
+                : "Stop all live work right now? No runs are running, and everything will be paused until you go on."}
             </p>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                className="btn btn-danger"
+                className="btn btn-danger min-h-[44px] sm:min-h-[36px]"
                 onClick={() => {
                   setConfirmStop(false);
                   void screen?.stopEverything();
@@ -105,7 +158,7 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
               >
                 Yes, stop everything
               </button>
-              <button type="button" className="btn" onClick={() => setConfirmStop(false)}>
+              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setConfirmStop(false)}>
                 Cancel
               </button>
             </div>

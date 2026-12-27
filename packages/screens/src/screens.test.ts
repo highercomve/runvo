@@ -21,6 +21,7 @@ import {
   openRun,
   openRunView,
   openTrustedRepos,
+  scheduleAt,
   showHiddenChars,
   summarizeGroup,
   words,
@@ -112,7 +113,9 @@ test("openHome loads projects, tracks live asks, pauses, stops everything, and s
 
   expect(home.now().projects).toEqual({ is: "ready", value: [{ id: p1, name: "Website", paused: false, running: 1, asks: 2 }], old: false });
   expect(home.now().openAsks).toBe(2);
+  expect(home.now().runningCount).toBe(1);
   expect(home.now().paused).toBe("Maintenance");
+  expect(home.now().pauseInfo).toEqual({ note: "Maintenance" });
   expect(home.now().locked).toBe("Restore the runner database.");
   expect(home.now().statusProblems).toEqual([{ code: "unavailable", text: "The disk is nearly full." }]);
   expect(home.now().connection).toBe("connected");
@@ -831,4 +834,70 @@ test("openTrustedRepos loads, adds, removes, rejects duplicates, shows server er
   expect(screen.now().repos).toEqual([]);
 
   screen.close();
+});
+
+test("openPipeline saves and deletes named input sets without making the YAML dirty", async () => {
+  const id = "01890000-0000-7000-8000-000000000088" as PipelineId;
+  const project = "01890000-0000-7000-8000-000000000010" as ProjectId;
+  const yaml = "version: 1\nname: Deploy\ninputs:\n  env:\n    type: string\n    required: true\nsteps:\n  - id: run\n    type: script\n    image: alpine:3\n    run: echo hi\n";
+  let saved: { name: string; values: Record<string, string | number | boolean>; complete: boolean }[] = [];
+  const client = fakeClient({
+    "pipeline.get": () => ok({ id, project, name: "Deploy", on: true, version: 1, yaml, images: [], savedInputs: saved }),
+    "pipeline.check": () => ok({ problems: [] }),
+    "pipeline.save_inputs": (input) => {
+      if (input.values === null) saved = saved.filter((s) => s.name !== input.name);
+      else saved = [...saved.filter((s) => s.name !== input.name), { name: input.name, values: input.values, complete: true }];
+      return ok({ id, project, name: "Deploy", on: true, version: 1, images: [], savedInputs: saved });
+    },
+  });
+
+  const screen = openPipeline(client, fakeDevice(), { project, pipeline: id });
+  await flush();
+  screen.setInput("env", "staging");
+  expect((await screen.saveInputs("stage")).ok).toBe(true);
+  expect(screen.now().savedInputs).toEqual([{ name: "stage", values: { env: "staging" }, complete: true }]);
+  expect(screen.now().dirty).toBe(false);
+  expect(screen.now().version).toBe(1);
+
+  expect((await screen.deleteInputs("stage")).ok).toBe(true);
+  expect(screen.now().savedInputs).toEqual([]);
+  screen.close();
+});
+
+test("scheduleAt steps long timers past 24.8 days without overflowing setTimeout", () => {
+  let current = 1_000;
+  let fired = 0;
+  const scheduled: { delay: number; fn: () => void }[] = [];
+  const cancel = scheduleAt(
+    current + 5_000_000_000,
+    () => {
+      fired++;
+    },
+    {
+      now: () => current,
+      later: (ms, fn) => {
+        scheduled.push({ delay: ms, fn });
+        return () => {};
+      },
+    },
+  );
+
+  expect(scheduled.length).toBe(1);
+  expect(scheduled[0]?.delay).toBe(2_000_000_000);
+  expect(fired).toBe(0);
+
+  current += 2_000_000_000;
+  scheduled[0]?.fn();
+  expect(scheduled[1]?.delay).toBe(2_000_000_000);
+  expect(fired).toBe(0);
+
+  current += 2_000_000_000;
+  scheduled[1]?.fn();
+  expect(scheduled[2]?.delay).toBe(1_000_000_000);
+  expect(fired).toBe(0);
+
+  current += 1_000_000_000;
+  scheduled[2]?.fn();
+  expect(fired).toBe(1);
+  cancel();
 });

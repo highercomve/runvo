@@ -19,6 +19,9 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   tx.table("runs").replace(was, next);
   syncPins(tx, next);
   tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
+  if (tx.table("settings").get("stop_all")) {
+    tx.events.add({ at: now, about: {}, is: "changed", data: { what: "system" } });
+  }
   addJobs(tx, clock, facts, jobs);
   if (was.queueKey) advanceQueue(tx, clock, was.queueKey);
 }

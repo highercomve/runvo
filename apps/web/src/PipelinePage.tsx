@@ -3,7 +3,7 @@ import type * as c from "@runvo/core";
 import { type Device, drawPipelineYaml, isRepoListedError, openPipelineView, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, useStartChecking } from "./components";
+import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, useStartChecking } from "./components";
 import { useScreen, useWatched } from "./useScreen";
 
 export function PipelinePage({
@@ -35,6 +35,9 @@ export function PipelinePage({
 }) {
   const [reloadKey, setReloadKey] = useState(0);
   const [carriedSavedNote, setCarriedSavedNote] = useState<string | undefined>(initialSavedNote);
+  const [showSaveAs, setShowSaveAs] = useState(false);
+  const [saveAsName, setSaveAsName] = useState("");
+  const [confirmDeletePreset, setConfirmDeletePreset] = useState<string | undefined>(undefined);
   const startProblemRef = useRef<HTMLDivElement>(null);
   const onStartedRunRef = useRef(onStartedRun);
   onStartedRunRef.current = onStartedRun;
@@ -191,6 +194,7 @@ export function PipelinePage({
       }
     >
       <div className="space-y-6">
+        <ProjectPauseBanner client={client} projectId={projectId} />
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
             <h1 className="text-2xl font-bold tracking-tight m-0">{showHiddenChars(state.name)}</h1>
@@ -284,14 +288,69 @@ export function PipelinePage({
               </p>
             </div>
 
-            {state.savedInputs.length > 0 && inputEntries.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {state.savedInputs.map((preset) => (
-                  <button key={preset.name} type="button" className="btn text-xs py-1 px-2.5" onClick={() => screen?.pickPreset(preset.name)}>
-                    {preset.name}
-                  </button>
-                ))}
-              </div>
+            {state.savedInputs.length > 0 ? (
+              <fieldset className="space-y-2 border-0 p-0 m-0 min-w-0" aria-label="Saved inputs">
+                <div className="flex flex-wrap gap-1.5">
+                  {state.savedInputs.map((preset) => (
+                    <div key={preset.name} className="inline-flex items-center rounded-lg border overflow-hidden" style={{ borderColor: preset.complete ? "var(--line)" : "var(--asks)" }}>
+                      <button
+                        type="button"
+                        className="px-2.5 py-1 text-xs font-medium min-h-[44px] sm:min-h-[32px] cursor-pointer hover:opacity-85 flex items-center gap-1.5"
+                        style={{ backgroundColor: "var(--surface)", color: "var(--ink)" }}
+                        onClick={() => screen?.pickPreset(preset.name)}
+                        aria-label={preset.complete ? `Use saved inputs ${preset.name}` : `Use saved inputs ${preset.name} (incomplete)`}
+                      >
+                        <span>{showHiddenChars(preset.name)}</span>
+                        {!preset.complete ? (
+                          <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded" style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)" }}>
+                            Incomplete
+                          </span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        className="px-2 py-1 text-xs min-h-[44px] sm:min-h-[32px] border-l cursor-pointer hover:opacity-85"
+                        style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)", color: "var(--muted)" }}
+                        disabled={state.savingInputs}
+                        aria-label={`Delete saved inputs ${preset.name}`}
+                        onClick={() => setConfirmDeletePreset(preset.name)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                {confirmDeletePreset !== undefined ? (
+                  <div
+                    role="alertdialog"
+                    aria-label="Confirm delete saved inputs"
+                    className="rounded-lg border p-3 space-y-2 text-xs"
+                    style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}
+                  >
+                    <p className="font-semibold m-0" style={{ color: "var(--bad)" }}>
+                      Delete saved inputs "{showHiddenChars(confirmDeletePreset)}"?
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-danger text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]"
+                        disabled={state.savingInputs}
+                        onClick={() => {
+                          const targetName = confirmDeletePreset;
+                          setConfirmDeletePreset(undefined);
+                          void screen?.deleteInputs(targetName);
+                        }}
+                      >
+                        Delete
+                      </button>
+                      <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]" onClick={() => setConfirmDeletePreset(undefined)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </fieldset>
             ) : null}
 
             {inputEntries.length === 0 ? (
@@ -339,6 +398,57 @@ export function PipelinePage({
                 })}
               </div>
             )}
+
+            {state.pipelineId && inputEntries.length > 0 ? (
+              showSaveAs ? (
+                <form
+                  className="rounded-lg border p-3 space-y-2"
+                  style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!screen) return;
+                    void screen.saveInputs(saveAsName).then((res) => {
+                      if (res.ok) {
+                        setSaveAsName("");
+                        setShowSaveAs(false);
+                      }
+                    });
+                  }}
+                >
+                  <label htmlFor="save-inputs-name" className="block text-xs font-semibold">
+                    Name for these inputs
+                  </label>
+                  <input
+                    id="save-inputs-name"
+                    type="text"
+                    className="input text-sm"
+                    placeholder="website, api…"
+                    value={saveAsName}
+                    onChange={(e) => setSaveAsName(e.target.value)}
+                    disabled={state.savingInputs}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button type="submit" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]" disabled={state.savingInputs || !saveAsName.trim()}>
+                      {state.savingInputs ? "Saving..." : "Save"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]"
+                      onClick={() => {
+                        setShowSaveAs(false);
+                        setSaveAsName("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]" onClick={() => setShowSaveAs(true)} disabled={state.savingInputs}>
+                  Save these inputs as…
+                </button>
+              )
+            ) : null}
 
             {!state.changedMeanwhile && state.problems.length > 0 ? (
               <div ref={startProblemRef} tabIndex={-1}>

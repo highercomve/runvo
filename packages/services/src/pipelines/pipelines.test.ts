@@ -94,3 +94,101 @@ test("every example is a good pipeline", () => {
     expect(read.ok && pipelineText.compile(read.value).ok).toBe(true);
   }
 });
+
+test("saved inputs persist outside YAML, mark incomplete on newer versions, start runs, and delete with the pipeline", async () => {
+  const { services, store, project } = await start();
+  const yamlWithInputs = (inputs: string, name = "Deploy") => `version: 1\nname: ${name}\ninputs:\n${inputs}\nsteps:\n  - id: one\n    type: script\n    image: alpine:3\n    run: echo ok\n`;
+
+  const created = await services.pipelines["pipeline.save"](who, { project, yaml: yamlWithInputs("  target:\n    type: string\n    required: true") }, request);
+  if (!created.ok) throw new Error("not saved");
+  const other = await services.pipelines["pipeline.save"](who, { project, yaml: yamlWithInputs("  target:\n    type: string\n    required: true", "Other") }, request);
+  if (!other.ok) throw new Error("not saved");
+
+  // Save a named set without changing version.
+  const savedSet = await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: "website", values: { target: "web" } }, request);
+  expect(savedSet).toMatchObject({
+    ok: true,
+    value: { version: 1, savedInputs: [{ name: "website", values: { target: "web" }, complete: true }] },
+  });
+  // Scoped per pipeline.
+  const otherView = await services.pipelines["pipeline.get"](who, { id: other.value.id }, request);
+  expect(otherView).toMatchObject({ ok: true, value: { savedInputs: [] } });
+
+  // Bad input type or unknown field is refused.
+  expect(await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: "bad", values: { extra: "x" } }, request)).toMatchObject({ ok: false });
+
+  // Start with saved set works and merges overrides.
+  const started = await services.starts["start.now"](who, { pipeline: created.value.id, inputs: {}, saved: "website" }, "req-saved-1" as RequestId);
+  expect(started.ok && Boolean(started.value.run)).toBe(true);
+  const runId = started.ok ? started.value.run : undefined;
+  expect(store.read((tx) => (runId ? tx.table("runs").get(runId)?.facts.inputs : undefined))).toEqual({ target: "web" });
+
+  // Unknown saved set name is refused.
+  expect(await services.starts["start.now"](who, { pipeline: created.value.id, inputs: {}, saved: "missing" }, "req-saved-2" as RequestId)).toMatchObject({
+    ok: false,
+    problems: [{ code: "not_found" }],
+  });
+
+  // Newer version adds a required input -> saved set becomes incomplete and cannot start alone.
+  await services.pipelines["pipeline.save"](
+    who,
+    { project, id: created.value.id, basedOn: 1, yaml: yamlWithInputs("  target:\n    type: string\n    required: true\n  region:\n    type: string\n    required: true") },
+    request,
+  );
+  const updatedView = await services.pipelines["pipeline.get"](who, { id: created.value.id }, request);
+  expect(updatedView).toMatchObject({
+    ok: true,
+    value: { version: 2, savedInputs: [{ name: "website", values: { target: "web" }, complete: false }] },
+  });
+  expect(await services.starts["start.now"](who, { pipeline: created.value.id, inputs: {}, saved: "website" }, "req-saved-3" as RequestId)).toMatchObject({ ok: false });
+  // Filling in the missing input lets it start.
+  const filled = await services.starts["start.now"](who, { pipeline: created.value.id, inputs: { region: "eu" }, saved: "website" }, "req-saved-4" as RequestId);
+  expect(filled.ok && Boolean(filled.value.run)).toBe(true);
+
+  // Deleting with null is idempotent.
+  const deleted = await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: "website", values: null }, request);
+  expect(deleted).toMatchObject({ ok: true, value: { savedInputs: [] } });
+  const deletedAgain = await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: "website", values: null }, request);
+  expect(deletedAgain).toMatchObject({ ok: true, value: { savedInputs: [] } });
+
+  // Saved inputs are deleted with the pipeline.
+  await services.pipelines["pipeline.save_inputs"](who, { id: other.value.id, name: "api", values: { target: "api" } }, request);
+  await services.pipelines["pipeline.delete"](who, { id: other.value.id }, request);
+  expect(store.read((tx) => tx.table("settings").get(`saved_inputs:${other.value.id}`))).toBeUndefined();
+});
+
+test("repeated start.now with saved returns original run even after saved set is deleted", async () => {
+  const { services, project } = await start();
+  const yaml = "version: 1\nname: Deploy\ninputs:\n  target:\n    type: string\n    required: true\nsteps:\n  - id: one\n    type: script\n    image: alpine:3\n    run: echo ok\n";
+  const created = await services.pipelines["pipeline.save"](who, { project, yaml }, request);
+  if (!created.ok) throw new Error("not saved");
+
+  await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: "web", values: { target: "web" } }, request);
+  const first = await services.starts["start.now"](who, { pipeline: created.value.id, inputs: {}, saved: "web" }, "req-repeat" as RequestId);
+  expect(first.ok && Boolean(first.value.run)).toBe(true);
+  const runId = first.ok ? first.value.run : undefined;
+
+  await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: "web", values: null }, request);
+  const repeated = await services.starts["start.now"](who, { pipeline: created.value.id, inputs: {}, saved: "web" }, "req-repeat" as RequestId);
+  expect(repeated).toEqual({ ok: true, value: { run: runId } });
+});
+
+test("saved sets named __proto__, constructor, or toString save, start, and delete properly", async () => {
+  const { services, project } = await start();
+  const yaml = "version: 1\nname: Deploy\ninputs:\n  target:\n    type: string\n    required: true\nsteps:\n  - id: one\n    type: script\n    image: alpine:3\n    run: echo ok\n";
+  const created = await services.pipelines["pipeline.save"](who, { project, yaml }, request);
+  if (!created.ok) throw new Error("not saved");
+
+  for (const dangerous of ["__proto__", "constructor", "toString"]) {
+    const saved = await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: dangerous, values: { target: dangerous } }, request);
+    expect(saved.ok).toBe(true);
+    const list = await services.pipelines["pipeline.get"](who, { id: created.value.id }, request);
+    expect(list.ok && list.value.savedInputs.some((s) => s.name === dangerous && s.values.target === dangerous)).toBe(true);
+
+    const started = await services.starts["start.now"](who, { pipeline: created.value.id, inputs: {}, saved: dangerous }, `req-${dangerous}` as RequestId);
+    expect(started.ok && Boolean(started.value.run)).toBe(true);
+
+    const deleted = await services.pipelines["pipeline.save_inputs"](who, { id: created.value.id, name: dangerous, values: null }, request);
+    expect(deleted.ok && !deleted.value.savedInputs.some((s) => s.name === dangerous)).toBe(true);
+  }
+});

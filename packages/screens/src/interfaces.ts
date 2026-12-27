@@ -21,13 +21,16 @@ export interface HomeScreen
   extends Screen<{
     projects: Loaded<api.ProjectView[]>;
     openAsks: number;
+    runningCount: number;
     paused?: string;
+    pauseInfo?: { since?: c.Time; until?: c.Time; note?: string };
+    stopping?: { left: number; done: boolean; unclear?: number };
     locked?: string;
     statusProblems: c.Problem[];
     connection: "connected" | "connecting" | "offline";
     problems: c.Problem[];
   }> {
-  pause(on: boolean, project?: c.ProjectId): Promise<void>;
+  pause(on: boolean, project?: c.ProjectId, options?: { until?: c.Time; note?: string }): Promise<void>;
   stopEverything(): Promise<void>;
 }
 /** One row per item, a group's steps side by side. The same drawing for the editor and the run page. */
@@ -117,6 +120,7 @@ export interface PipelineScreen
     inputValues: Record<string, string | boolean>;
     savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
     saving: boolean;
+    savingInputs: boolean;
     starting: boolean;
     savedNote?: string;
     waitsFor?: c.AskId;
@@ -127,6 +131,8 @@ export interface PipelineScreen
   typeYaml(yaml: string): void;
   setInput(name: string, value: string | boolean): void;
   pickPreset(name: string): void;
+  saveInputs(name: string): Promise<c.Result<null>>;
+  deleteInputs(name: string): Promise<c.Result<null>>;
   save(): Promise<c.Result<c.PipelineId>>;
   start(): Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId }>>;
 }

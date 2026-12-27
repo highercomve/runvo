@@ -20,5 +20,6 @@ export { openLog } from "./log";
 export { openPipeline, openPipelineView, type PipelineHooks } from "./pipeline";
 export { openRun, openRunView, type RunHooks } from "./run";
 export { findHiddenChars, showHiddenChars } from "./text";
+export { scheduleAt, type TimerApi } from "./time";
 export { isRepoListedError, openTrustedRepos, type TrustedReposScreen, type TrustedReposState } from "./trustedRepos";
 export { words } from "./words";

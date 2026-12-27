@@ -1,9 +1,9 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import type { Device } from "@runvo/screens";
+import { type Device, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { BrandLogo, PauseContext } from "./components";
+import { BrandLogo, browserTimers, PauseContext } from "./components";
 import { EditorPage } from "./EditorPage";
 import { HomePage } from "./HomePage";
 import { PipelinePage } from "./PipelinePage";
@@ -170,22 +170,33 @@ function buildRouter(client: Client, device: Device) {
 }
 
 function SignedInApp({ client, device }: { client: Client; device: Device }) {
-  const status = useWatch(() => client.watch("system.status", {}), [client]);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const status = useWatch(() => client.watch("system.status", {}), [client, refreshKey]);
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
-  const paused = status.is === "ready" && status.value.paused ? status.value.paused.note || "Paused" : undefined;
+  const rawPaused = status.is === "ready" ? status.value.paused : undefined;
+  const pausedUntil = rawPaused?.until;
+  const expired = pausedUntil !== undefined && Date.now() >= pausedUntil;
+  const paused = rawPaused && !expired ? rawPaused : undefined;
+  const stopping = status.is === "ready" ? status.value.stopping : undefined;
   const locked = status.is === "ready" ? status.value.locked : undefined;
   const problems = status.is === "ready" ? status.value.problems.map((problem) => problem.text) : [];
 
+  useEffect(() => {
+    if (pausedUntil === undefined || expired) return;
+    return scheduleAt(pausedUntil, () => setRefreshKey((k) => k + 1), browserTimers);
+  }, [pausedUntil, expired]);
+
   const pauseValue = {
     ...(paused !== undefined && { paused }),
+    ...(stopping !== undefined && { stopping }),
     ...(locked !== undefined && { locked }),
     problems,
     ...(pauseError !== undefined && { pauseError }),
     onResume: () => {
       setPauseError(undefined);
       void client.call("system.pause", { on: false }).then((result) => {
-        if (!result.ok) setPauseError(result.problems[0]?.text ?? "Could not resume.");
+        if (!result.ok) setPauseError(result.problems[0]?.text ?? "Could not go on.");
       });
     },
     onDismissPauseError: () => setPauseError(undefined),

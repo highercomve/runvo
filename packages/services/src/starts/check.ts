@@ -97,6 +97,9 @@ function refuseStart(
     tx.table("start_requests").replace(current, { ...current, ...extra, state: "refused", problem });
     if (cleanup) enqueueCleanup(tx, cleanup.execution, cleanup.disposition);
     if (deleteFile) enqueueDeleteFile(tx, deleteFile.file, deleteFile.execution, deleteFile.owner, deleteFile.epoch);
+    if (tx.table("settings").get("stop_all")) {
+      tx.events.add({ at: ports.clock.now(), about: {}, is: "changed", data: { what: "system" } });
+    }
   });
 }
 
@@ -128,6 +131,10 @@ export async function deleteCheckFile({ backend }: Pick<Ports, "backend">, job: 
 export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId): void {
   const rows = pipeline ? tx.table("start_requests").find({ pipeline }) : tx.table("start_requests").find();
   for (const row of rows) {
+    if (row.state === "held" && !pipeline) {
+      tx.table("start_requests").replace(row, { ...row, state: "refused", problem: "Stopped." });
+      continue;
+    }
     if (row.state !== "checking") continue;
     if (!row.checkExecution) {
       tx.table("start_requests").replace(row, {

@@ -1,5 +1,5 @@
 import type { PipelineView, RunLine } from "@runvo/api";
-import { type Actor, type Compiled, ok, type PipelineId, type ProjectId, pipelineText, type Result, refuse } from "@runvo/core";
+import { type Actor, type Compiled, ok, type PipelineId, type ProjectId, pipelineText, type Result, refuse, type Value } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Make, Pipelines } from "../interfaces";
 import { projectOf, unfinished } from "../projects";
@@ -10,6 +10,14 @@ import { examples } from "./examples";
 const PAGE = 50;
 type Images = Row<"pipeline_versions">["images"];
 const versionId = (pipeline: PipelineId, version: number): string => `${pipeline}/${version}`;
+export const savedInputsKey = (pipeline: PipelineId): string => `saved_inputs:${pipeline}`;
+export type SavedInputEntry = { name: string; values: Record<string, Value> };
+
+export function savedInputsOf(tx: ReadTx, pipeline: PipelineId): SavedInputEntry[] {
+  const raw = tx.table("settings").get(savedInputsKey(pipeline))?.value;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((entry): entry is SavedInputEntry => Boolean(entry && typeof entry === "object" && typeof entry.name === "string" && entry.values && typeof entry.values === "object"));
+}
 
 function compile(yaml: string): Result<Compiled> {
   const read = pipelineText.read(yaml);
@@ -30,8 +38,14 @@ function lastRunOf(tx: ReadTx, { id, name }: Row<"pipelines">): RunLine | undefi
 
 /** `shown`: an older version, with its own name and images. */
 function view(tx: ReadTx, row: Row<"pipelines">, shown?: Row<"pipeline_versions">): PipelineView {
-  const { version, images } = shown ?? { version: row.version, images: tx.table("pipeline_versions").get(versionId(row.id, row.version))?.images ?? {} };
+  const newest = tx.table("pipeline_versions").get(versionId(row.id, row.version));
+  const { version, images } = shown ?? { version: row.version, images: newest?.images ?? {} };
   const lastRun = lastRunOf(tx, row);
+  const savedInputs = savedInputsOf(tx, row.id).map(({ name, values }) => ({
+    name,
+    values,
+    complete: newest ? pipelineText.inputs(newest.compiled.pipeline, values).ok : false,
+  }));
   return {
     id: row.id,
     project: row.project,
@@ -40,7 +54,7 @@ function view(tx: ReadTx, row: Row<"pipelines">, shown?: Row<"pipeline_versions"
     version,
     ...(lastRun && { lastRun }),
     images: Object.entries(images).map(([name, { digest, problem }]) => ({ name, state: digest ? "ready" : problem ? "failed" : "fetching", ...(problem && { problem }) })),
-    savedInputs: [],
+    savedInputs,
   };
 }
 
@@ -163,6 +177,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
         )
           return refuse("changed_meanwhile", "A run of this pipeline isn't over. Stop it first.");
         tx.table("pipelines").replace(row, { ...row, removedAt: clock.now() });
+        tx.table("settings").remove(savedInputsKey(id));
         stopCheckingStarts(tx, clock, id);
         changed(tx, clock.now(), "pipelines", who.actor);
         return ok(null);
@@ -171,7 +186,25 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
     async "pipeline.examples"() {
       return ok(examples);
     },
-    // There is no table for saved inputs yet.
-    "pipeline.save_inputs": async () => refuse("unavailable", "Saved inputs aren't available yet."),
+    async "pipeline.save_inputs"(who, { id, name, values }) {
+      return store.change((tx) => {
+        const row = pipelineOf(tx, id);
+        if (!row) return missing();
+        const key = savedInputsKey(id);
+        const current = savedInputsOf(tx, id).filter((entry) => entry.name !== name);
+        if (values !== null) {
+          const newest = tx.table("pipeline_versions").get(versionId(id, row.version));
+          if (!newest) return missing();
+          const checked = pipelineText.inputs(newest.compiled.pipeline, values);
+          if (!checked.ok) return checked;
+          current.push({ name, values: checked.value });
+          current.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        }
+        tx.table("settings").remove(key);
+        if (current.length > 0) tx.table("settings").add({ id: key, value: current });
+        changed(tx, clock.now(), "pipelines", who.actor);
+        return ok(view(tx, row));
+      });
+    },
   };
 };

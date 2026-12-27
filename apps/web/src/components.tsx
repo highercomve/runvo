@@ -1,11 +1,101 @@
 import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Drawing, showHiddenChars, summarizeGroup, words } from "@runvo/screens";
+import { type Drawing, scheduleAt, showHiddenChars, summarizeGroup, type TimerApi, words } from "@runvo/screens";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useState } from "react";
 import { useWatch } from "./useScreen";
 
-export const PauseContext = createContext<{ paused?: string; locked?: string; problems?: string[]; pauseError?: string; onResume?: () => void; onDismissPauseError?: () => void }>({});
+export const browserTimers: TimerApi = {
+  now: () => Date.now(),
+  later: (ms, work) => {
+    const id = setTimeout(work, ms);
+    return () => clearTimeout(id);
+  },
+};
+
+export type PauseBannerInfo = { since?: c.Time; until?: c.Time; note?: string };
+export type StoppingInfo = { left: number; done: boolean; unclear?: number };
+
+export const PauseContext = createContext<{
+  paused?: PauseBannerInfo;
+  stopping?: StoppingInfo;
+  locked?: string;
+  problems?: string[];
+  pauseError?: string;
+  onResume?: () => void;
+  onDismissPauseError?: () => void;
+}>({});
+
+export function formatPauseTime(ms: c.Time): string {
+  const date = new Date(ms);
+  const now = new Date();
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  if (sameDay) return time;
+  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+
+export function formatPauseText(paused?: PauseBannerInfo, stopping?: StoppingInfo, label = "Paused"): string | undefined {
+  if (!paused && !stopping) return undefined;
+  const unclear = stopping?.unclear ?? 0;
+  const unclearText = unclear > 0 ? `${unclear} ${unclear === 1 ? "step is" : "steps are"} unclear, see the run` : undefined;
+  let head = stopping ? (stopping.done ? "Stopped" : `Stopping… ${stopping.left} left`) : label;
+  if (unclearText) head = `${head} (${unclearText})`;
+  const details: string[] = [];
+  if (paused?.since !== undefined) details.push(`since ${formatPauseTime(paused.since)}`);
+  if (paused?.until !== undefined) details.push(`until ${formatPauseTime(paused.until)}`);
+  const base = details.length > 0 ? `${head} (${details.join(", ")})` : head;
+  return paused?.note ? `${base}: ${showHiddenChars(paused.note)}` : base;
+}
+
+/** Shared banner shown on a project's pages (project, pipeline, run) while that project itself is paused. */
+export function ProjectPauseBanner({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [resuming, setResuming] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const projects = useWatch(() => client.watch("project.list", {}), [client, refreshKey]);
+  const project = projects.is === "ready" ? projects.value.find((entry) => entry.id === projectId) : undefined;
+  const rawPause = project?.pause;
+  const until = rawPause?.until;
+  const expired = until !== undefined && Date.now() >= until;
+  const projectPause = rawPause && !expired ? rawPause : undefined;
+
+  useEffect(() => {
+    if (until === undefined || expired) return;
+    return scheduleAt(until, () => setRefreshKey((k) => k + 1), browserTimers);
+  }, [until, expired]);
+
+  const text = projectPause ? formatPauseText(projectPause, undefined, "This project is paused") : undefined;
+  if (!text) return null;
+
+  const onGoOn = async () => {
+    if (resuming) return;
+    setError(undefined);
+    setResuming(true);
+    try {
+      const result = await client.call("system.pause", { project: projectId, on: false });
+      if (!result.ok) setError(result.problems[0]?.text ?? "Could not go on.");
+    } finally {
+      setResuming(false);
+    }
+  };
+
+  return (
+    <div role="status" className="rounded-lg border px-4 py-3 text-sm font-medium space-y-1.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 break-words">{text}</span>
+        <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" disabled={resuming} onClick={() => void onGoOn()}>
+          Go on
+        </button>
+      </div>
+      {error ? (
+        <div role="alert" className="text-xs font-semibold" style={{ color: "var(--bad)" }}>
+          {showHiddenChars(error)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
   quiet: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
@@ -77,7 +167,7 @@ export function ProjectName({ client, id }: { client: Client; id: c.ProjectId })
 export function PageShell({ onHome, right, breadcrumbs, offline = false, children }: { onHome: () => void; right?: ReactNode; breadcrumbs?: ReactNode; offline?: boolean; children: ReactNode }) {
   const showOffline = useLasting(offline);
   const pause = useContext(PauseContext);
-  const pauseText = pause.paused ? (pause.paused === "Paused" ? "Paused" : `Paused: ${showHiddenChars(pause.paused)}`) : undefined;
+  const pauseText = formatPauseText(pause.paused, pause.stopping);
   return (
     <div className="min-h-screen flex flex-col">
       <header className="sticky top-0 z-10 border-b" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
@@ -119,8 +209,8 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
             <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
               <span className="min-w-0 break-words">{pauseText}</span>
               {pause.onResume ? (
-                <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" onClick={pause.onResume}>
-                  Resume
+                <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" onClick={pause.onResume}>
+                  Go on
                 </button>
               ) : null}
             </div>
