@@ -138,6 +138,10 @@ Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` 
 
 The exit code is 0 only if the command worked, and with `watch` or `--watch` only if the run succeeded. While Runvo or the project is paused, a key can stop runs, but not start, resume or restart them. Without `https://`, only `http://localhost` is accepted, so that nobody can read your key on the way.
 
+## Run on a cloud machine
+
+To run Runvo on a single cloud VM (private through Tailscale), or to move your installation there from your computer, follow [docs/cloud.md](docs/cloud.md).
+
 ## Update
 
 Get the new version, build it, and start it. Your projects and runs stay.
