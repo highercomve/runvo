@@ -19,9 +19,9 @@ COPY --from=prod-deps /app/packages/runner ./packages/runner
 COPY --from=prod-deps /app/packages/installation ./packages/installation
 COPY --from=prod-deps /app/apps/runner ./apps/runner
 
-# Healthcheck: verify the runner's Unix socket exists and is a socket (the runner rejects unauthorized uid 0 callers).
+# Healthcheck: ask the runner's internal HTTP socket for `usage` (runner.sock rejects unauthorized uid 0 callers).
 HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=10 \
-  CMD ["bun", "-e", "import { statSync } from 'node:fs'; const s = process.env.RUNVO_RUNNER_SOCKET ?? '/run/runvo/runner.sock'; process.exit(statSync(s).isSocket() ? 0 : 1);"]
+  CMD ["bun", "-e", "const s = (process.env.RUNVO_RUNNER_SOCKET ?? '/run/runvo/runner.sock') + '.inside/http.sock'; const r = await fetch('http://runner/usage', { unix: s, method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]', signal: AbortSignal.timeout(4000) }); process.exit(r.ok ? 0 : 1);"]
 
 # No network port is exposed; communication is over Unix sockets.
 CMD ["bun", "apps/runner/src/index.ts"]

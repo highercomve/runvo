@@ -20,7 +20,7 @@ afterEach(() => {
 
 storeContract("SQLite", () => {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   return openStore(file, small);
 });
 
@@ -37,7 +37,7 @@ test("only setup creates the database and keeps its reserved space", () => {
 test("a snapshot contains committed data and stays independent of later writes", async () => {
   const file = fresh();
   const backup = `${file}.backup`;
-  createStore(file, small);
+  createStore(file, undefined, small);
   const store = openStore(file, small);
   try {
     store.change((tx) => tx.table("settings").add({ id: "one", value: 1 }));
@@ -63,7 +63,7 @@ const runChild = (body: string, ...args: string[]) =>
 
 test("a second process cannot open the database until the owner closes", async () => {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   const store = openStore(file, small);
   const probe = `
     try {
@@ -87,7 +87,7 @@ test("a second process cannot open the database until the owner closes", async (
 
 async function killWriters(rounds: number): Promise<number> {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   let committed = 0;
   for (let index = 0; index < rounds; index++) {
     const child = runChild(
@@ -152,7 +152,7 @@ test("200 random process kills preserve whole transactions and their jobs", asyn
 
 test("a caught SQLite rollback cannot save more work", () => {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   const raw = new Database(file);
   raw.run("CREATE TRIGGER stop BEFORE INSERT ON settings WHEN NEW.id = 'stop' BEGIN SELECT RAISE(ROLLBACK, 'rolled back'); END");
   raw.close(true);
@@ -175,7 +175,7 @@ test("a caught SQLite rollback cannot save more work", () => {
 
 test("a snapshot refuses an existing destination or SQLite sidecar", async () => {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   const store = openStore(file, small);
   try {
     for (const ending of ["", "-wal", "-shm", "-journal"]) {
@@ -192,7 +192,7 @@ test("a snapshot refuses an existing destination or SQLite sidecar", async () =>
 
 test.each(["PRAGMA wal_checkpoint(PASSIVE)", "DELETE FROM reserve"])("a reserve failure at %s leaves no padding and the write still fits", (fault) => {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   const store = openStore(file, small);
   try {
     store.change((tx) => tx.table("settings").add({ id: "consume", value: "x".repeat(2 * small) }));
@@ -225,7 +225,7 @@ test.each(["PRAGMA wal_checkpoint(PASSIVE)", "DELETE FROM reserve"])("a reserve 
 
 test("opening releases padding left by a process killed after the padding commit", async () => {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   const child = runChild(
     `
       const { Database } = await import("bun:sqlite");
@@ -273,7 +273,7 @@ test("opening releases padding left by a process killed after the padding commit
 
 test("executions by attempt and open logs are found with an index", () => {
   const file = fresh();
-  createStore(file, small);
+  createStore(file, undefined, small);
   const store = openStore(file, small);
   const asked: string[] = [];
   const prepare = Database.prototype.prepare;
@@ -295,4 +295,13 @@ test("executions by attempt and open logs are found with an index", () => {
   } finally {
     raw.close(true);
   }
+});
+
+test("item 2b: app.db stores the installation id and rejects a foreign one without writing", async () => {
+  const { storeProblem } = await import("./store");
+  const file = fresh();
+  createStore(file, "install-a", small);
+  expect(storeProblem(file, "install-a")).toBeUndefined();
+  expect(storeProblem(file, "install-b")).toContain("installation");
+  expect(storeProblem(`${file}-missing`, "install-a")).toContain("missing");
 });

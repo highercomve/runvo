@@ -18,7 +18,7 @@ export type SetupOptions = {
   id: string;
   stateDir: string;
   volumes: Record<VolumeName, string>;
-  createStore?: (file: string) => void;
+  createStore?: (file: string, installation: string) => void;
   createJournal?: (file: string, installation: string) => void;
 };
 
@@ -141,7 +141,7 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   const createJournal = options.createJournal ?? defaultCreateJournal;
 
   // Always call both creators while setup is not ready so a half-made database is finished.
-  createStore(appDb);
+  createStore(appDb, id);
   reached("setup.first_database");
 
   createJournal(runnerDb, id);

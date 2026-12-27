@@ -48,6 +48,10 @@ export type ExecutionFacts = {
   spool: "complete" | "lost" | number;
   /** Over and cleaned up: nothing of it is left but this answer. */
   cleaned?: true;
+  /** Set when `never_started` came from a final refusal (Docker refused it, unusable image). */
+  final?: true;
+  /** True when the step's files couldn't be synced safely to disk. */
+  filesUnsafe?: true;
   /** Why lines of the log may be missing, in words for a person. The lines that are left can still be read. */
   logGap?: string;
 };
@@ -69,7 +73,7 @@ export interface RunnerRequests {
   inspect(execution: c.ExecutionId): Promise<ExecutionFacts | null>;
   list(): Promise<ExecutionFacts[]>;
   list_installations(): Promise<{ id: string; roles: string[] }[]>;
-  usage(): Promise<{ diskFreeMb: number; memoryFreeMb: number }>;
+  usage(): Promise<{ diskFreeMb: number; memoryFreeMb: number; protocolVersion: number; locked?: string }>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   /** Files are safely on disk before this answers. */
   publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch): Promise<c.Result<{ hash: string }>>;
@@ -80,7 +84,7 @@ export interface RunnerRequests {
   /** Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
   prepare_image(name: string): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
-  set_allowed_images(digests: string[]): Promise<null>;
+  set_allowed_images(digests: string[], version: number): Promise<null>;
   auth_session(login: c.LoginId, agent: c.AgentName): Promise<{ execution: c.ExecutionId; folder: string }>;
   clean_login(login: c.LoginId, folder: string): Promise<null>;
   use_login(login: c.LoginId, folder: string): Promise<null>;
@@ -117,7 +121,7 @@ export const runnerInputs = {
   delete_files: z.tuple([z.array(file)]),
   cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
   prepare_image: z.tuple([z.string()]),
-  set_allowed_images: z.tuple([z.array(z.string())]),
+  set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0)]),
   auth_session: z.tuple([login, z.string()]),
   clean_login: z.tuple([login, z.string()]),
   use_login: z.tuple([login, z.string()]),
@@ -131,4 +135,6 @@ export const runnerInputs = {
 /** HTTP over the runner's unix socket: `POST /<request>` with the parameters as a JSON array.
  *  An answer is JSON. `STREAMS` answer with one JSON value per line until they end. A refused parameter is status 400, anything unexpected 500 with `{ error }`. */
 export const RUNNER_SOCKET = "/run/runvo/runner.sock";
+export const RUNNER_PROTOCOL_VERSION = 1;
+export const RUNNER_PROTOCOL_HEADER = "x-runvo-protocol";
 export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_spool"];

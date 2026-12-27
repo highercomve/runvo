@@ -4,7 +4,7 @@ import type { Ending, ExecutionId, Time } from "@runvo/core";
 import type { Journal, JournalRow, RunnerSettings } from "../interfaces";
 
 /** How an execution ended, as it is kept in `outcome`. */
-export type Outcome = { ending?: Ending; why?: string; log: "complete" | "lost"; result: "complete" | "lost" | "none" };
+export type Outcome = { ending?: Ending; why?: string; log: "complete" | "lost"; result: "complete" | "lost" | "none"; filesUnsafe?: true };
 /** A row with what the runner must still know after a crash. Never a secret's value. */
 export type Entry = JournalRow & {
   owner?: string;

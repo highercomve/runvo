@@ -294,14 +294,14 @@ export class Lab {
         id: this.installation,
         stateDir: this.env.RUNVO_STATE_DIR,
         volumes: { app: this.env.RUNVO_APP_DIR, runner: this.env.RUNVO_RUNNER_DIR, files: this.env.RUNVO_FILES_DIR, run: this.env.RUNVO_RUN_DIR },
-        createStore: (file) => createStore(file, 0),
+        createStore: (file, id) => createStore(file, id, 0),
         createJournal: (file) => createJournal(file, this.installation, 4),
       }),
     );
     await this.openDocker();
     await this.createProxy();
     await this.runner();
-    await this.ask("set_allowed_images", [this.image]);
+    await this.ask("set_allowed_images", [this.image], 1);
   }
   spec(script = ":", seconds = 90): LaunchSpec {
     const owner = Bun.randomUUIDv7();

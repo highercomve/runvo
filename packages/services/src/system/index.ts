@@ -34,6 +34,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
   // Only this module writes these settings. Kept in memory, because others ask in the middle of their own transaction.
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
+  const problems = new Map<string, string>();
   const change = (work: (tx: Tx) => void) => {
     store.change(work);
     saved = read();
@@ -49,6 +50,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
   return {
     pausedAt: (project, at) => Boolean(pause(pauseId(), at) ?? pause(pauseId(project), at)),
     locked,
+    problem(key, text) {
+      if (text === undefined) problems.delete(key);
+      else problems.set(key, text);
+    },
     async lock(reason) {
       change((tx) => {
         tx.jobs.add({ key: "lock_runner", job: { do: "lock_runner" } });
@@ -69,7 +74,8 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
       if (!signedIn) return ok(status);
       const paused = pause(pauseId(), clock.now());
       const why = locked();
-      return ok({ ...status, ...(paused && { paused }), ...(why !== undefined && { locked: why }) });
+      const currentProblems = [...problems.values()].map((text) => ({ code: "unavailable" as const, text }));
+      return ok({ ...status, problems: currentProblems, ...(paused && { paused }), ...(why !== undefined && { locked: why }) });
     },
     async "system.pause"(who, { project, on, until, note }) {
       if (project) {

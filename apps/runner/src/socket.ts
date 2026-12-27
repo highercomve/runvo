@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { createServer as createWeb, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import { type RunnerRequests, runnerInputs, STREAMS } from "@runvo/protocol";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS } from "@runvo/protocol";
 import { callerOf } from "./caller";
 
 const LARGEST = 4 * 1024 * 1024;
@@ -26,6 +26,10 @@ async function answer(request: IncomingMessage, response: ServerResponse, runner
   const reply = (status: number, value: unknown) => void response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value ?? null));
   const name = (request.url ?? "").slice(1);
   if (request.method !== "POST" || !isRequest(name)) return reply(404, { error: "There is no such request." });
+  const callerVersion = request.headers[RUNNER_PROTOCOL_HEADER];
+  if (typeof callerVersion === "string" && callerVersion !== String(RUNNER_PROTOCOL_VERSION) && name === "launch") {
+    return reply(409, { error: "The parts of Runvo have different versions. Run ./start again." });
+  }
   const input = runnerInputs[name].safeParse(await bodyOf(request));
   if (!input.success) return reply(400, { error: `Wrong parameters: ${input.error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join(", ")}` });
   try {

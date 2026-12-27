@@ -1,7 +1,7 @@
 import type { ExecutionId, FileId, LogLine } from "@runvo/core";
 import { notBuilt, ok, refuse } from "@runvo/core";
 import type { Backend } from "@runvo/ports";
-import type { ExecutionFacts, LaunchSpec, RunnerRequests } from "@runvo/protocol";
+import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
 
 type Execution = { spec: LaunchSpec; facts: ExecutionFacts; log: LogLine[]; output: string; fenced: boolean; files: "none" | "copy" | FileId };
 /** A runner without Docker. A launched script runs until the test calls `end`. It keeps the promises of CONTRACTS 1: one start per launch, Stop is a fence. */
@@ -69,7 +69,7 @@ export function fakeBackend(): Backend & {
     },
     inspect: async (id) => executions.get(id)?.facts ?? (fencedBefore.has(id) ? { execution: id, state: "never_started", log: "complete", result: "none", spool: "complete" } : null),
     list: async () => [...executions.values()].map((e) => e.facts),
-    usage: async () => ({ diskFreeMb: 100_000, memoryFreeMb: 10_000 }),
+    usage: async () => ({ diskFreeMb: 100_000, memoryFreeMb: 10_000, protocolVersion: RUNNER_PROTOCOL_VERSION, ...(lockedBy !== undefined && { locked: lockedBy }) }),
     collect: async (id) => (find(id).facts.state === "over" ? ok({ output: find(id).output, artifacts: [] }) : refuse("unavailable", "It is still running.")),
     async publish(id, as, epoch) {
       const e = find(id);

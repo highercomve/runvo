@@ -50,7 +50,7 @@ const proxy = (
 ).Id;
 await docker.ask("POST", `/containers/${proxy}/start`);
 const runner = makeRunner({ journal, gate, containers, images, networks: fakeNetworks(), files: fakeStepFiles(), disk }, 1);
-await runner.set_allowed_images([IMAGE]);
+await runner.set_allowed_images([IMAGE], 1);
 
 afterAll(async () => {
   for (const { id } of await containers.list()) await containers.remove(id);
@@ -248,23 +248,28 @@ test.concurrent("a container of somebody else under our name stays, also in the 
 });
 test.concurrent("only a Docker without live-restore and a running service of ours prove anything", async () => {
   const path = join(folder, "witness.sock");
-  const now = { live: false, started: "2026-12-27T10:00:00Z", running: true };
+  const now = { live: false, started: "2026-12-27T10:00:00Z", running: true, services: ["proxy"] };
   const server = Bun.serve({
     unix: path,
     fetch(request) {
       const { pathname } = new URL(request.url);
       if (pathname.endsWith("/info")) return Response.json({ LiveRestoreEnabled: now.live });
+      if (pathname.endsWith("/containers/json")) return Response.json(now.services.map((id) => ({ Id: id, Names: [`/${id}`], Labels: {} })));
       if (pathname.endsWith("/none/json")) return Response.json({ message: "no such container" }, { status: 404 });
-      return Response.json({ Id: "p", State: { Running: now.running, StartedAt: now.started }, Config: { Labels: {} } });
+      return Response.json({ Id: pathname.split("/")[3] ?? "proxy", State: { Running: now.running, StartedAt: now.started }, Config: { Labels: {} } });
     },
   });
-  const witness = (proxyContainer = "proxy") => makeContainers({ ...settings, dockerSocket: path, proxyContainer }).witness();
+  const witness = () => makeContainers({ ...settings, dockerSocket: path, proxyContainer: "proxy" }).witness();
+  const proxy = (proxyContainer = "proxy") => makeContainers({ ...settings, dockerSocket: path, proxyContainer }).proxy();
   const first = await witness();
   expect(first).toContain(now.started);
-  expect(await witness("none")).toBeUndefined();
-  expect(await witness("")).toBeUndefined();
+  now.services = [];
+  expect(await witness()).toBeUndefined();
+  now.services = ["proxy"];
   now.live = true;
   expect(await witness()).toBeUndefined();
+  // With live-restore on, the proxy process is still identified for restoring rules.
+  expect(await proxy()).toContain(now.started);
   now.live = false;
   now.started = "0001-01-01T00:00:00Z";
   expect(await witness()).toBeUndefined();

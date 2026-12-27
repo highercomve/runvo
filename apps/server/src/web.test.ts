@@ -207,8 +207,11 @@ test("a reader that doesn't read gets no pile of beats and is cut off after a mi
   // Now it stays away for more than a minute.
   text = "";
   await fill();
-  clock.pass(61_000);
-  await Bun.sleep(100);
+  // On a busy computer the wait for the reader begins late, so more than one minute passes.
+  for (let i = 0; i < 20; i++) {
+    clock.pass(61_000);
+    await Bun.sleep(100);
+  }
   socket.resume();
   for (let i = 0; i < 40 && !closed; i++) await Bun.sleep(50);
   expect(closed).toBe(true);

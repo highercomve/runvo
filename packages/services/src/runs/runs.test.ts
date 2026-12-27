@@ -72,8 +72,8 @@ test("while the runner is away nothing changes, and then it goes on", async () =
   const before = world.runner.asked.length;
   world.runner.power(true);
   await until("stopped");
-  // Every open Stop is sent before anything else that could start something.
-  expect(world.runner.asked[before]?.request).toBe("stop");
+  // Every open Stop is sent before anything else that could start something (after the read-only version/lock check).
+  expect(world.runner.asked.slice(before).find((one) => one.request !== "usage")?.request).toBe("stop");
   expect(world.broken()).toEqual([]);
 });
 
@@ -501,4 +501,63 @@ test("a gap in a log is shown in the runner's words, and the lines that are left
       value: { lines: [{ text: "one 1" }, { text: "one 2" }, { text: "one 3" }], over: true, missing: "The first lines were too many." },
     });
   }
+});
+
+test("item 2c: a locked runner reported via usage locks the app with its reason", async () => {
+  const world = makeWorld(undefined, () => ({
+    usage: async () => ({ diskFreeMb: 0, memoryFreeMb: 0, protocolVersion: 1, locked: "runner db mismatch" }),
+  }));
+  const program = world.live();
+  await program.services.runs.reconcile();
+  expect(program.services.system.locked()).toBe("runner db mismatch");
+});
+
+test("item 4: a log that keeps failing after the step ended finishes with saved lines and gap shown", async () => {
+  let reads = 0;
+  const { world, services, until } = await start(pipeline(script("one")), undefined, () => ({
+    async *read_log(_id, from) {
+      if (from === 0 && reads++ === 0) {
+        yield { at: 0, stream: "out" as const, text: "saved line", position: 0 };
+      }
+      throw new Error('The runner answered "read_log" with 500: damaged');
+    },
+  }));
+  await until("succeeded");
+  const log = await services.runs["run.log"](who, { execution: execution(world, "one"), from: 0 }, request("log"));
+  expect(log).toMatchObject({ ok: true, value: { lines: [{ text: "saved line" }], over: true, missing: expect.any(String) } });
+});
+
+test("item 6: a final preparation refusal fails the step with the runner reason", async () => {
+  const { world, view, until } = await start(pipeline(script("one")), undefined, (runner) => ({
+    async inspect(id) {
+      const facts = await runner.inspect(id);
+      return facts ? { ...facts, state: "never_started" as const, final: true as const, why: "No such image", log: "complete" as const, result: "none" as const, spool: "complete" as const } : null;
+    },
+  }));
+  await until("failed");
+  expect((await view()).steps[0]?.reason).toBe("No such image");
+  expect(world.runner.executions.size).toBe(1);
+});
+
+test("item 7: a script that succeeded is unclear when its files couldn't be saved safely", async () => {
+  const { world, view, until } = await start(pipeline(script("one")), undefined, (runner) => ({
+    async inspect(id) {
+      const facts = await runner.inspect(id);
+      if (facts?.state === "over") return { ...facts, filesUnsafe: true as const };
+      return facts;
+    },
+  }));
+  await until("failed");
+  expect((await view()).steps[0]?.state).toBe("lost");
+  expect(world.rows()[0]?.facts?.filesUnsafe).toBe(true);
+});
+
+test("item 9: a runner protocol version mismatch prevents starting and shows the problem", async () => {
+  const world = makeWorld(undefined, () => ({
+    usage: async () => ({ diskFreeMb: 1000, memoryFreeMb: 1000, protocolVersion: 999 }),
+  }));
+  const program = world.live();
+  await program.services.runs.reconcile();
+  const status = await program.services.system["system.status"](who, {}, request("status"));
+  expect(status.ok && status.value.problems.map((p) => p.text)).toContain("The parts of Runvo have different versions. Run ./start again.");
 });

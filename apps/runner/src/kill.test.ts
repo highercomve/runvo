@@ -201,7 +201,7 @@ async function lab(image: string, kills: number, cleanUps: (() => Promise<unknow
     }
   }
   boot();
-  await ask("set_allowed_images", [image]);
+  await ask("set_allowed_images", [image], 1);
   const workers = [work(), work(), work()];
   for (let kill = 0; kill < kills; kill++) {
     // Once it answers: just before or just after Docker does what the runner asked for, or at any other moment.

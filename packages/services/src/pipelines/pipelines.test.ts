@@ -30,7 +30,7 @@ test("saving makes a version and asks for each new image once", async () => {
 
   await prepareImage({ store, backend, clock }, `${first.value.id}/1`, "alpine:3");
   expect(services.pipelines.compiled(first.value.id)).toMatchObject({ ok: true, value: { version: 1, images: ["alpine:3"] } });
-  expect(backend.asked.at(-1)).toEqual({ request: "set_allowed_images", what: [[`alpine@sha256:${"a".repeat(64)}`]] });
+  expect(backend.asked.at(-1)).toEqual({ request: "set_allowed_images", what: [[`alpine@sha256:${"a".repeat(64)}`], 1] });
 
   const second = await save("alpine:3", first.value as never);
   expect(second).toMatchObject({ ok: true, value: { version: 2, images: [{ state: "ready" }] } });

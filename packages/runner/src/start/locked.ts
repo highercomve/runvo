@@ -1,4 +1,4 @@
-import type { RunnerRequests } from "@runvo/protocol";
+import { RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
 import type { RunnerContainers } from "./containers";
 
 /** Stands in for the runner when its database is missing or belongs to another installation: it stops everything of ours, starts nothing and writes nothing. */
@@ -39,7 +39,7 @@ export function makeLockedRunner(containers: Pick<RunnerContainers, "list" | "lo
     inspect: async () => null,
     list: async () => [],
     list_installations: () => containers.installations(),
-    usage: no,
+    usage: async () => ({ diskFreeMb: 0, memoryFreeMb: 0, protocolVersion: RUNNER_PROTOCOL_VERSION, locked: why }),
     collect: no,
     publish: no,
     take_back: no,

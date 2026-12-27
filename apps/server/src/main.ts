@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { connectRunner } from "@runvo/backend";
-import { openFiles, openLogs, openStore } from "@runvo/db";
+import { openFiles, openLogs, openStore, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
 import { makeServices } from "@runvo/services";
@@ -27,24 +27,41 @@ if (privateAddress) listeners.push({ listener: "private", address: privateAddres
 const pages = join(import.meta.dir, "../../web/dist");
 const socket = env("RUNVO_RUNNER_SOCKET", RUNNER_SOCKET);
 
+const installationId = env("RUNVO_INSTALLATION", "");
 /** What is wrong with the volumes, if anything. Into one of another installation nothing is written. */
-async function wrongVolumes(): Promise<string | undefined> {
-  const installation = openInstallation(env("RUNVO_INSTALLATION", ""));
+async function wrongVolumes(): Promise<{ reason: string; runOk: boolean } | undefined> {
+  const installation = openInstallation(installationId);
   const run = await installation.check("run", dirname(socket));
-  if (!run.ok) return run.problems[0]?.text;
+  if (!run.ok) return { reason: run.problems[0]?.text ?? "The run volume does not fit this installation.", runOk: false };
   const held = await installation.hold("app", data);
-  if (!held.ok) return held.problems[0]?.text;
-  return existsSync(join(data, "app.db")) ? undefined : "The app's database is missing.";
+  if (!held.ok) return { reason: held.problems[0]?.text ?? "The app volume does not fit this installation.", runOk: true };
+  if (!existsSync(join(data, "app.db"))) return { reason: "The app's database is missing.", runOk: true };
+  const dbProblem = storeProblem(join(data, "app.db"), installationId);
+  return dbProblem ? { reason: dbProblem, runOk: true } : undefined;
 }
 const wrong = await wrongVolumes();
 if (wrong !== undefined) {
-  console.error(`Locked: ${wrong}`);
-  for (const at of listeners) serveLocked(wrong, at);
+  console.error(`Locked: ${wrong.reason}`);
+  for (const at of listeners) serveLocked(wrong.reason, at);
+  // Tell the runner to lock too so running steps stop (never talk to a foreign run volume).
+  if (wrong.runOk) {
+    const backend = connectRunner(socket);
+    void (async () => {
+      for (;;) {
+        try {
+          await backend.lock(wrong.reason);
+          return;
+        } catch {
+          await Bun.sleep(1000);
+        }
+      }
+    })();
+  }
   // Nothing else may run. It stays up to say what is wrong.
   await new Promise(() => {});
 }
 
-const store = openStore(join(data, "app.db"));
+const store = openStore(join(data, "app.db"), installationId);
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
 const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock });

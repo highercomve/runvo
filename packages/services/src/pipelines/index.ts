@@ -55,6 +55,22 @@ function imagesOf(tx: Tx, version: string, compiled: Compiled, before: Images): 
   return images;
 }
 
+/** Sends the full list of approved image digests with a version that only grows, saved in `settings`. */
+export async function sendAllowedImages({ store, backend }: Pick<Ports, "store" | "backend">): Promise<void> {
+  const { digests, version } = store.change((tx) => {
+    const current = Number((tx.table("settings").get("images_version")?.value as number | undefined) ?? 0);
+    const next = current + 1;
+    tx.table("settings").remove("images_version");
+    tx.table("settings").add({ id: "images_version", value: next });
+    const found = tx
+      .table("pipeline_versions")
+      .find()
+      .flatMap((row) => Object.values(row.images).flatMap(({ digest }) => digest ?? []));
+    return { digests: [...new Set(found)], version: next };
+  });
+  await backend.set_allowed_images(digests, version);
+}
+
 /** Works on the job `prepare_image`. Throws if the runner can't be reached, so that the job is tried again. */
 export async function prepareImage({ store, backend, clock }: Pick<Ports, "store" | "backend" | "clock">, version: string, image: string): Promise<void> {
   if (!store.read((tx) => tx.table("pipeline_versions").get(version)?.images[image]?.digest)) {
@@ -67,13 +83,7 @@ export async function prepareImage({ store, backend, clock }: Pick<Ports, "store
       changed(tx, clock.now(), "pipelines");
     });
   }
-  const digests = store.read((tx) =>
-    tx
-      .table("pipeline_versions")
-      .find()
-      .flatMap((row) => Object.values(row.images).flatMap(({ digest }) => digest ?? [])),
-  );
-  await backend.set_allowed_images([...new Set(digests)]);
+  await sendAllowedImages({ store, backend });
 }
 
 export const makePipelines: Make<Pipelines> = ({ store, clock }) => {

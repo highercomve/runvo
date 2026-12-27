@@ -13,6 +13,15 @@ export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation
 });
 /** Known before Docker answers, so that a container whose `create` had no reply is found. */
 export const nameOf = (execution: ExecutionId): string => `runvo-${execution}`;
+/** Two witnesses prove Docker ran on if the boot id matches and at least one service container kept its id and start time. */
+export function sameWitness(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return false;
+  const [bootA, servicesA = ""] = a.split(" ", 2);
+  const [bootB, servicesB = ""] = b.split(" ", 2);
+  if (!bootA || bootA !== bootB || !servicesA || !servicesB) return false;
+  const setA = new Set(servicesA.split(","));
+  return servicesB.split(",").some((entry) => setA.has(entry));
+}
 
 /** Docker itself reports a problem with the log. */
 export class LogProblem extends Error {}
@@ -32,6 +41,8 @@ export interface RunnerContainers extends Omit<Containers, "signal"> {
   installations(): Promise<{ id: string; roles: string[] }[]>;
   /** Changes when the machine or Docker was restarted: then an exit code proves nothing. Undefined: nothing can prove that Docker ran on. */
   witness(): Promise<string | undefined>;
+  /** Identifies the running proxy container/process, only for restoring network rules after a proxy restart. */
+  proxy(): Promise<string | undefined>;
 }
 
 type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
@@ -170,12 +181,22 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
       }
       return [...roles].map(([id, found]) => ({ id, roles: [...found].sort() }));
     },
-    async witness() {
+    async proxy() {
       if (!settings.proxyContainer) return undefined;
-      const [boot, info, proxy] = await Promise.all([readFile("/proc/sys/kernel/random/boot_id", "utf8"), docker.ask<{ LiveRestoreEnabled: boolean }>("GET", "/info"), look(settings.proxyContainer)]);
+      const found = await look(settings.proxyContainer);
+      return found.state === "running" && found.startedAt ? `${found.id} ${found.startedAt}` : undefined;
+    },
+    async witness() {
+      const [boot, info, services] = await Promise.all([
+        readFile("/proc/sys/kernel/random/boot_id", "utf8"),
+        docker.ask<{ LiveRestoreEnabled: boolean }>("GET", "/info"),
+        docker.ask<Listed>("GET", `/containers/json?all=0&filters=${filter([`${LABEL.installation}=${settings.installation}`, `${LABEL.role}=service`])}`),
+      ]);
       // With live-restore our services run on while Docker is away.
-      if (info.LiveRestoreEnabled || proxy.state !== "running" || !proxy.startedAt) return undefined;
-      return `${boot.trim()} ${proxy.startedAt}`;
+      if (info.LiveRestoreEnabled || !services.length) return undefined;
+      const facts = await Promise.all(services.map((one) => look(one.Id)));
+      const alive = facts.flatMap((one) => (one.state === "running" && one.startedAt ? [`${one.id}@${one.startedAt}`] : [])).sort();
+      return alive.length ? `${boot.trim()} ${alive.join(",")}` : undefined;
     },
     helper: async ({ command, mounts, seconds }) => {
       if (!helperImage) throw new Error("No image for helper containers is set.");

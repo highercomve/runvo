@@ -10,7 +10,7 @@ const mutations: Record<string, [file: RegExp, before: string, after: string]> =
     'export function fenced(row: Entry, reason: string): Entry { if (reason === "The runner was restarted before it could start." || reason === "The runner gave up on it before it could start.") return row;',
   ],
   "start-once": [/runner\/src\/start\/runner\.ts$/, 'reached("runner.started");', 'await Bun.sleep(300); await containers.start(id); reached("runner.started");'],
-  "restart-witness": [/runner\/src\/start\/follow\.ts$/, "const proven = witness !== undefined && witness === row.witness;", "const proven = true;"],
+  "restart-witness": [/runner\/src\/start\/follow\.ts$/, "const proven = sameWitness(row.witness, witness);", "const proven = true;"],
   "network-cleanup": [
     /runner\/src\/networks\/index\.ts$/,
     "async function removeNetwork(network: DockerNetwork, orphan = false): Promise<boolean> {",

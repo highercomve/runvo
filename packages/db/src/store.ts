@@ -1,5 +1,5 @@
 import { constants, Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
-import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type RunId, reached } from "@runvo/core";
@@ -54,7 +54,21 @@ function decode<T>(body: string): T {
   return JSON.parse(body);
 }
 
-function migrate(db: Database, setup: boolean): void {
+const markOf = (installation: string): number => Bun.hash.crc32(installation) | 0;
+
+/** Why this isn't the app database of this installation, if so. Writes nothing. */
+export function storeProblem(database: string, installation: string): string | undefined {
+  if (!existsSync(database)) return "The app's database is missing.";
+  const header = Buffer.alloc(100);
+  const file = openSync(database, "r");
+  const length = readSync(file, header);
+  closeSync(file);
+  // SQLite keeps `application_id` at byte 68.
+  const fits = length === header.length && header.toString("latin1", 0, 15) === "SQLite format 3" && header.readInt32BE(68) === markOf(installation);
+  return fits ? undefined : "The app's database has no installation id or belongs to another installation.";
+}
+
+function migrate(db: Database, setup: boolean, installation?: string): void {
   const query = queries(db);
   const version = query<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
   if (version > migrations.length) throw new Error("This database needs a newer version of Runvo.");
@@ -67,6 +81,7 @@ function migrate(db: Database, setup: boolean): void {
         db.run(readFileSync(`${import.meta.dir}/migrations/${file}`, "utf8"));
         db.run(`PRAGMA user_version = ${index + 1}`);
       }
+      if (setup && installation !== undefined) db.run(`PRAGMA application_id = ${markOf(installation)}`);
     },
     true,
   );
@@ -116,12 +131,12 @@ function reserve(db: Database, file: string, target: number, startup: boolean, s
   }
 }
 
-function connect(file: string, setup: boolean, target: number): Database {
+function connect(file: string, setup: boolean, target: number, installation?: string): Database {
   const db = new Database(file, { readwrite: true, create: false, strict: true });
   try {
     db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1");
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1]));
-    migrate(db, setup);
+    migrate(db, setup, installation);
     reserve(db, file, target, true, setup);
     return db;
   } catch (error) {
@@ -130,13 +145,13 @@ function connect(file: string, setup: boolean, target: number): Database {
   }
 }
 
-export function createStore(file: string, target = 256 * mib): void {
+export function createStore(file: string, installation?: string, target = 256 * mib): void {
   try {
     closeSync(openSync(file, "wx", 0o600));
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
   }
-  connect(file, true, target).close(true);
+  connect(file, true, target, installation).close(true);
   const directory = openSync(dirname(file), "r");
   try {
     fsyncSync(directory);
@@ -261,7 +276,11 @@ function changeTx(query: Query, check: () => void): Tx {
   };
 }
 
-export function openStore(database: string, target = 256 * mib): Store {
+export function openStore(database: string, target = 256 * mib, installation?: string): Store {
+  if (installation !== undefined) {
+    const problem = storeProblem(database, installation);
+    if (problem) throw new Error(problem);
+  }
   const file = realpathSync(database);
   const db = connect(file, false, target);
   const listeners = new Set<(upTo: number) => void>();

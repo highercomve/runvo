@@ -2,6 +2,7 @@
 import type { Backend, Vault } from "./outside";
 import type { Clock, Files, LogStore, Store } from "./store";
 
+export { RUNNER_PROTOCOL_VERSION } from "@runvo/protocol";
 export * from "./outside";
 export * from "./rows";
 export * from "./store";

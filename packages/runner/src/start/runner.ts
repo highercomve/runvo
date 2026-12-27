@@ -1,7 +1,7 @@
 import { freemem } from "node:os";
 import type { ExecutionId } from "@runvo/core";
 import { notBuilt, reached, refuse } from "@runvo/core";
-import type { ExecutionFacts, LaunchSpec, RunnerRequests } from "@runvo/protocol";
+import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
 import type { RunnerParts } from "../interfaces";
 import { nameOf, type RunnerContainers } from "./containers";
 import { isGone, Refused } from "./docker";
@@ -26,7 +26,7 @@ export function factsOf(row: Entry): ExecutionFacts {
   const { execution, logGap } = row;
   const outcome = outcomeOf(row);
   if (!outcome) return { execution, state: row.ran ? "running" : "possibly_started", log: row.logLost ? "lost" : 0, result: "none", spool: 0, logGap };
-  if (row.state === "fenced_never") return { execution, state: "never_started", why: outcome.why, log: "complete", result: "none", spool: "complete" };
+  if (row.state === "fenced_never") return { execution, state: "never_started", why: outcome.why, ...(row.refused && { final: true as const }), log: "complete", result: "none", spool: "complete" };
   if (row.cleaned) return { execution, state: "over", ending: outcome.ending, why: "cleaned up", log: "lost", result: "lost", spool: "lost", cleaned: true, logGap };
   return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: "complete", logGap };
 }
@@ -134,7 +134,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       }
     } catch (error) {
       const row = journal.row(execution);
-      if (row && row.state !== "start_sent") journal.write(fenced(row, wordsOf(error, spec)));
+      const final = error instanceof Refused && error.status !== 409 && error.status !== 429 && (error.status < 500 || error.status === 501);
+      if (row && row.state !== "start_sent") journal.write({ ...fenced(row, wordsOf(error, spec)), ...(final && { refused: true }) });
     }
     const row = journal.row(execution);
     if (row?.state === "fenced_never") await tidy(row).catch(() => {});
@@ -183,7 +184,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     await restored;
     let seen: string | undefined;
     for (;;) {
-      const now = await containers.witness().catch(() => undefined);
+      const now = await containers.proxy().catch(() => undefined);
       if (now !== undefined && seen !== undefined && now !== seen) await restore();
       seen = now ?? seen;
       await pause(PROXY);
@@ -268,7 +269,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     },
     list: async () => journal.uncleaned().map(factsOf),
     list_installations: () => containers.installations(),
-    usage: async () => ({ diskFreeMb: (await disk.free()).mb, memoryFreeMb: Math.floor(freemem() / 1024 / 1024) }),
+    usage: async () => {
+      const locked = journal.noted("lock");
+      return { diskFreeMb: (await disk.free()).mb, memoryFreeMb: Math.floor(freemem() / 1024 / 1024), protocolVersion: RUNNER_PROTOCOL_VERSION, ...(locked !== undefined && { locked }) };
+    },
 
     collect: async (execution) => (isOver(execution) ? files.collect(execution) : refuse("unavailable", "It is still running.")),
     async publish(from, as, { owner, epoch }) {
@@ -305,8 +309,13 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         throw error;
       }
     },
-    async set_allowed_images(digests) {
-      journal.note("images", JSON.stringify(digests));
+    async set_allowed_images(digests, version) {
+      const current = Number(journal.noted("images_version") ?? 0);
+      if (version < current) return null;
+      journal.together(() => {
+        journal.note("images", JSON.stringify(digests));
+        journal.note("images_version", String(version));
+      });
       images.allow(digests);
       return null;
     },

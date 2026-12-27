@@ -1,7 +1,8 @@
 import { type Attempt, type AttemptId, type ExecutionId, type FileId, type RunJob, reached } from "@runvo/core";
-import type { Ports, Row, Taken, Tx } from "@runvo/ports";
+import { type Ports, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
+import { sendAllowedImages } from "../pipelines";
 import { apply, type ExecutionFacts, executionOf, mark, unfinishedRuns } from "./change";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
@@ -272,15 +273,23 @@ export function makeWork(ports: Ports, all: () => Services) {
     const open: ExecutionId[] = [];
     try {
       await compareAllLogs();
+      const usage = await backend.usage();
+      if (usage.locked !== undefined) {
+        await all().system.lock(usage.locked);
+        return;
+      }
+      if (usage.protocolVersion !== RUNNER_PROTOCOL_VERSION) {
+        all().system.problem("runner_version", "The parts of Runvo have different versions. Run ./start again.");
+        if (life.connection === connection) life.ready = false;
+        return;
+      }
+      all().system.problem("runner_version", undefined);
       const rows = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => row.facts || row.stopReason);
       for (const row of rows) if (follows(row.id) || (await openLog(row))) open.push(row.id);
       const locked = all().system.locked();
       if (locked !== undefined) await backend.lock(locked);
       await sendFences();
-      if (!life.ready) {
-        const versions = store.read((tx) => tx.table("pipeline_versions").find());
-        await backend.set_allowed_images([...new Set(versions.flatMap(({ images }) => Object.values(images).flatMap(({ digest }) => digest ?? [])))]);
-      }
+      if (!life.ready) await sendAllowedImages({ store, backend });
       // What was told on an earlier connection says nothing about this one.
       if (life.connection === connection) life.ready = true;
     } catch {

@@ -1,6 +1,6 @@
 import { notBuilt } from "@runvo/core";
 import type { Backend } from "@runvo/ports";
-import { type RunnerRequests, runnerInputs, STREAMS } from "@runvo/protocol";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS } from "@runvo/protocol";
 
 const LOOK = 3000;
 
@@ -20,7 +20,13 @@ export function connectRunner(socket: string): Backend {
     let response: Response;
     try {
       // Some answers take long: an image is fetched, a script is silent for hours. The runner has its own limits.
-      response = await fetch(`http://runner/${name}`, { unix: socket, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(what), timeout: false } as RequestInit);
+      response = await fetch(`http://runner/${name}`, {
+        unix: socket,
+        method: "POST",
+        headers: { "content-type": "application/json", [RUNNER_PROTOCOL_HEADER]: String(RUNNER_PROTOCOL_VERSION) },
+        body: JSON.stringify(what),
+        timeout: false,
+      } as RequestInit);
     } catch {
       seen(false);
       throw new Error("The runner can't be reached.");

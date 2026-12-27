@@ -73,6 +73,7 @@ export interface System extends Handles<"system"> {
   pausedAt(project: c.ProjectId, at: c.Time): boolean /** Why the app is locked (CONTRACTS 11.2). */;
   locked(): string | undefined;
   lock(reason: string): Promise<void>;
+  problem(key: string, text: string | undefined): void;
 }
 /** Tells people through their channels, once each, and updates copies that are answered. */
 export interface Notifier {

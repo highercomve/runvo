@@ -41,12 +41,13 @@ function specOf(change: object = {}): LaunchSpec {
 }
 
 function setUp() {
-  type Box = { state: ContainerFacts["state"]; exit?: number; endedAt?: number; wrote?: number; begins?: number | "gone" | "unreadable" };
+  type Box = { state: ContainerFacts["state"]; exit?: number; endedAt?: number; wrote?: number; begins?: number | "gone" | "unreadable" | "empty" };
   const boxes = new Map<string, Box>();
   const asked: string[] = [];
   const docker: {
     looked?: () => void;
     witness?: string;
+    proxy?: string;
     freeMb: number;
     up: boolean;
     create(): Promise<void>;
@@ -56,6 +57,7 @@ function setUp() {
   } = {
     signal: async () => undefined,
     witness: "boot 1",
+    proxy: "proxy 1",
     freeMb: 1000,
     up: true,
     create: async () => {},
@@ -105,6 +107,7 @@ function setUp() {
     async beginning(id) {
       reach();
       if (boxes.get(id)?.begins === "unreadable") throw new LogProblem("unexpected EOF");
+      if (boxes.get(id)?.begins === "empty") return undefined;
       const begins = boxes.get(id)?.begins ?? 1;
       return typeof begins === "number" ? { at: begins } : {};
     },
@@ -114,6 +117,7 @@ function setUp() {
     },
     installations: async () => [],
     witness: async () => docker.witness,
+    proxy: async () => docker.proxy,
   };
   let approved: string[] = [IMAGE];
   const images: Images = {
@@ -355,7 +359,7 @@ test.concurrent("a blocked secret, a login that moved on and the start key of an
 });
 test.concurrent("an image that isn't approved never runs, and approvals outlive the runner", async () => {
   const t = setUp();
-  await (await t.boot()).set_allowed_images([]);
+  await (await t.boot()).set_allowed_images([], 1);
   const runner = await t.boot();
   const spec = specOf();
   await runner.launch(spec);
@@ -545,7 +549,105 @@ test("after a restart of the proxy every running step gets its rules back", asyn
   await until(() => t.journal.row(over)?.outcome !== undefined);
   await Bun.sleep(1100);
   const before = t.networks.restored.length;
-  t.docker.witness = "boot 1, another proxy";
+  t.docker.proxy = "proxy 2";
   await until(() => t.networks.restored.length > before);
   expect(t.networks.restored.at(-1)).toEqual([running]);
+});
+
+test("item 1: a saved Stop still sends TERM and KILL when noting signalled fails", async () => {
+  const t = setUp();
+  const execution = t.left("fenced_started", "running", { ran: true, reason: "stopped" });
+  const originalWrite = t.journal.write.bind(t.journal);
+  t.journal.write = (row) => {
+    if (row.signalled) throw new Error("SQLITE_FULL");
+    originalWrite(row);
+  };
+  t.docker.term = false;
+  const runner = await t.boot();
+  await until(() => t.asked.includes("term"));
+  await until(() => t.asked.includes("kill"));
+  expect(t.asked).toContain("term");
+  expect(t.asked).toContain("kill");
+  const facts = await over(runner, execution);
+  expect(facts?.ending).toEqual({ known: true, success: false, endedBeforeSignal: false, reason: "stopped" });
+});
+
+test("item 3: proxy restart with live-restore on still restores rules", async () => {
+  const t = setUp();
+  t.docker.witness = undefined;
+  const running = t.left("start_sent", "running", { ran: true, witness: undefined });
+  await t.boot();
+  await Bun.sleep(1100);
+  const before = t.networks.restored.length;
+  t.docker.proxy = "proxy 2";
+  await until(() => t.networks.restored.length > before);
+  expect(t.networks.restored.at(-1)).toEqual([running]);
+});
+
+test("item 5: an empty log of a script that started is not complete and shows a gap", async () => {
+  const t = setUp();
+  const execution = t.left("start_sent", "exited", { ran: true }, 0, { begins: "empty" });
+  const facts = await over(await t.boot(), execution);
+  expect(facts).toMatchObject({ log: "lost", ending: { known: true, success: true }, logGap: expect.any(String) });
+});
+
+test("item 6: a final preparation refusal reports final: true", async () => {
+  const t = setUp();
+  t.docker.create = async () => {
+    throw new Refused(404, "No such image");
+  };
+  const runner = await t.boot();
+  const spec = specOf();
+  await runner.launch(spec);
+  await until(async () => (await runner.inspect(spec.execution))?.state === "never_started");
+  expect(await runner.inspect(spec.execution)).toMatchObject({ state: "never_started", final: true, why: "No such image" });
+});
+
+test("item 7: files.sync failing three times sets filesUnsafe on stopped and failed scripts too", async () => {
+  const t = setUp();
+  const failed = t.left("start_sent", "exited", { ran: true }, 2);
+  const stopped = t.left("fenced_started", "exited", { ran: true, signalled: true, reason: "stopped" }, 137);
+  t.files.sync = async () => {
+    throw new Error("EIO");
+  };
+  const runner = await t.boot();
+  expect(await over(runner, failed)).toMatchObject({ ending: { known: true, success: false }, filesUnsafe: true });
+  expect(await over(runner, stopped)).toMatchObject({ ending: { known: true, success: false }, filesUnsafe: true });
+});
+
+test("item 8: a late set_allowed_images with an older version does not replace a newer list", async () => {
+  const t = setUp();
+  const runner = await t.boot();
+  const imgA = `debian@sha256:${"b".repeat(64)}`;
+  const imgB = `debian@sha256:${"c".repeat(64)}`;
+  await runner.set_allowed_images([imgA, imgB], 2);
+  await runner.set_allowed_images([imgA], 1);
+  const spec = specOf({ image: imgB });
+  await runner.launch(spec);
+  await until(() => t.asked.includes("start") || t.journal.row(spec.execution)?.outcome !== undefined);
+  expect(t.asked).toContain("start");
+});
+
+test("item 2c & 9: usage reports protocolVersion and locked reason", async () => {
+  const t = setUp();
+  const runner = await t.boot();
+  expect((await runner.usage()).protocolVersion).toBeGreaterThan(0);
+  await runner.lock("database mismatch");
+  expect(await runner.usage()).toMatchObject({ locked: "database mismatch" });
+});
+
+test("item 3 witness: runner or proxy restart keeps result when another service stayed up; all restarted or new boot id is unclear", async () => {
+  const cases = [
+    { name: "(a) runner restarted, proxy unchanged", start: "bootA runner@t1,proxy@p1", end: "bootA runner@t2,proxy@p1", known: true },
+    { name: "(b) proxy restarted, server unchanged", start: "bootA server@s1,proxy@p1", end: "bootA server@s1,proxy@p2", known: true },
+    { name: "(c) all services restarted", start: "bootA runner@t1,proxy@p1", end: "bootA runner@t2,proxy@p2", known: false },
+    { name: "(d) another boot id", start: "bootA runner@t1,proxy@p1", end: "bootB runner@t1,proxy@p1", known: false },
+  ];
+  for (const { start, end, known } of cases) {
+    const t = setUp();
+    t.docker.witness = end;
+    const execution = t.left("start_sent", "exited", { ran: true, witness: start }, 0);
+    const facts = await over(await t.boot(), execution);
+    expect(facts?.ending?.known).toBe(known);
+  }
 });
