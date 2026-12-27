@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, drawPipelineYaml, findHiddenChars, openPipelineView, showHiddenChars } from "@runvo/screens";
+import { type Device, drawPipelineYaml, findHiddenChars, isRepoListedError, openPipelineView, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckingBanner, DrawingView, PageShell, ProblemsList, useStartChecking } from "./components";
@@ -14,6 +14,7 @@ export function PipelinePage({
   initialSavedNote,
   onHome,
   onBackToProject,
+  onOpenTrustedRepos,
   onSaved,
   onStartedRun,
 }: {
@@ -24,6 +25,7 @@ export function PipelinePage({
   initialSavedNote?: string;
   onHome: () => void;
   onBackToProject: () => void;
+  onOpenTrustedRepos?: () => void;
   onSaved: (id: c.PipelineId, note?: string) => void;
   onStartedRun: (id: c.RunId) => void;
 }) {
@@ -222,7 +224,20 @@ export function PipelinePage({
           </div>
         ) : null}
 
-        <CheckingBanner checking={checking} offline={startCheck.offline} error={startCheck.error} onStop={() => startCheck.stop()} onRetry={() => startCheck.clearError()} />
+        <CheckingBanner
+          checking={checking}
+          offline={startCheck.offline}
+          error={startCheck.error}
+          action={
+            startCheck.error && isRepoListedError(startCheck.error) && onOpenTrustedRepos ? (
+              <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" onClick={() => confirmLeave(onOpenTrustedRepos)}>
+                Manage trusted repositories
+              </button>
+            ) : undefined
+          }
+          onStop={() => startCheck.stop()}
+          onRetry={() => startCheck.clearError()}
+        />
 
         {state.changedMeanwhile ? (
           <div

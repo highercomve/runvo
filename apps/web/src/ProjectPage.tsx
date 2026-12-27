@@ -1,8 +1,105 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { formatDuration, showHiddenChars, words } from "@runvo/screens";
+import { formatDuration, openTrustedRepos, showHiddenChars, words } from "@runvo/screens";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList, StateBadge } from "./components";
-import { useWatch, useWatched } from "./useScreen";
+import { useScreen, useWatch, useWatched } from "./useScreen";
+
+function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
+  const { screen, state } = useScreen(() => openTrustedRepos(client, projectId), [client, projectId]);
+  const [draft, setDraft] = useState("");
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#trusted-repos") {
+      sectionRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, []);
+
+  const handleAdd = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!screen) return;
+    const ok = await screen.add(draft);
+    if (ok) setDraft("");
+  };
+
+  const repos = state?.repos ?? [];
+
+  return (
+    <section ref={sectionRef} id="trusted-repos" aria-labelledby="trusted-repos-heading" className="space-y-3 scroll-mt-16">
+      <div className="space-y-1">
+        <h2 id="trusted-repos-heading" className="text-lg font-bold tracking-tight m-0">
+          Repositories Runvo may use
+        </h2>
+        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          Pipelines of this project may only get code from these. Public repositories only for now.
+        </p>
+      </div>
+
+      <div className="card p-4 space-y-4">
+        {state?.note ? (
+          <div role="status" className="rounded-lg border px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+            {state.note}
+          </div>
+        ) : null}
+
+        {state?.loadProblem ? (
+          <p role="alert" className="text-sm m-0 font-medium" style={{ color: "var(--bad)" }}>
+            {showHiddenChars(state.loadProblem)}
+          </p>
+        ) : null}
+
+        {!state || state.loading ? (
+          <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+            Loading repositories...
+          </p>
+        ) : repos.length === 0 ? (
+          <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+            No repositories listed yet.
+          </p>
+        ) : (
+          <ul className="m-0 p-0 list-none divide-y" style={{ borderColor: "var(--line)" }}>
+            {repos.map((repo) => (
+              <li key={repo} className="py-2.5 flex items-center justify-between gap-2" style={{ borderColor: "var(--line)" }}>
+                <span className="font-mono text-sm break-all min-w-0">{showHiddenChars(repo)}</span>
+                <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" disabled={state.saving} aria-label={`Remove ${repo}`} onClick={() => void screen?.remove(repo)}>
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <form onSubmit={(e) => void handleAdd(e)} className="space-y-2">
+          <label htmlFor="trusted-repo-input" className="block text-sm font-semibold">
+            Repository address
+          </label>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              id="trusted-repo-input"
+              type="url"
+              className="input flex-1 text-sm"
+              placeholder="https://github.com/owner/name"
+              value={draft}
+              aria-invalid={Boolean(state?.problem)}
+              aria-describedby={state?.problem ? "trusted-repo-problem" : undefined}
+              disabled={state?.saving}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary shrink-0" disabled={!screen || state?.saving}>
+              Add
+            </button>
+          </div>
+          {state?.problem ? (
+            <p id="trusted-repo-problem" role="alert" className="text-xs m-0 font-medium break-words" style={{ color: "var(--bad)" }}>
+              {showHiddenChars(state.problem)}
+            </p>
+          ) : null}
+        </form>
+      </div>
+    </section>
+  );
+}
 
 export function ProjectPage({
   client,
@@ -135,6 +232,8 @@ export function ProjectPage({
             </div>
           )}
         </section>
+
+        <TrustedReposSection client={client} projectId={projectId} />
       </div>
     </PageShell>
   );

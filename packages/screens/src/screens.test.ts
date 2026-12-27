@@ -12,6 +12,7 @@ import {
   findHiddenChars,
   formatBytes,
   formatDuration,
+  isRepoListedError,
   MAX_TEXT_PREVIEW_BYTES,
   openHome,
   openLog,
@@ -19,6 +20,7 @@ import {
   openPipelineView,
   openRun,
   openRunView,
+  openTrustedRepos,
   showHiddenChars,
   summarizeGroup,
   words,
@@ -767,5 +769,55 @@ test("openRunView gives Stop its own double-tap guard and forwards checking id f
 
   expect(calls).toEqual(["restart_run", "stop_run"]);
   expect(checkingIds).toEqual(["chk-restart"]);
+  screen.close();
+});
+
+test("openTrustedRepos loads, adds, removes, rejects duplicates, shows server errors, and reloads on projects changed event", async () => {
+  const project = sampleId<"project">(1) as ProjectId;
+  let stored = ["https://github.com/runvo/demo"];
+  let rejectNext: string | undefined;
+
+  const client = fakeClient({
+    "project.trusted_repos.get": () => ok({ repos: stored }),
+    "project.trusted_repos.set": (input) => {
+      if (rejectNext) return refuse("invalid", rejectNext);
+      stored = input.repos;
+      return ok({ repos: stored });
+    },
+  });
+
+  expect(isRepoListedError("The repository isn't on the project's trusted list.")).toBe(true);
+  expect(isRepoListedError("Image alpine:missing could not be pulled.")).toBe(false);
+
+  const screen = openTrustedRepos(client, project);
+  await flush();
+  expect(screen.now().loading).toBe(false);
+  expect(screen.now().repos).toEqual(["https://github.com/runvo/demo"]);
+
+  expect(await screen.add("   ")).toBe(false);
+  expect(screen.now().problem).toBe("Enter a repository address.");
+
+  expect(await screen.add("https://github.com/runvo/demo")).toBe(false);
+  expect(screen.now().problem).toBe("That repository is already in the list.");
+
+  rejectNext = "Use an https://host/owner/name address.";
+  expect(await screen.add("http://example.com/a/b")).toBe(false);
+  expect(screen.now().problem).toBe("Use an https://host/owner/name address.");
+  expect(screen.now().repos).toEqual(["https://github.com/runvo/demo"]);
+
+  rejectNext = undefined;
+  expect(await screen.add("https://github.com/runvo/other")).toBe(true);
+  expect(screen.now().repos).toEqual(["https://github.com/runvo/demo", "https://github.com/runvo/other"]);
+
+  // Another tab changes the list -> live "projects" event reloads it cleanly
+  stored = ["https://github.com/runvo/from-other-tab"];
+  client.tell({ number: 1, is: "changed", what: "projects" });
+  await flush();
+  expect(screen.now().repos).toEqual(["https://github.com/runvo/from-other-tab"]);
+  expect(screen.now().note).toBe("Updated from another tab.");
+
+  expect(await screen.remove("https://github.com/runvo/from-other-tab")).toBe(true);
+  expect(screen.now().repos).toEqual([]);
+
   screen.close();
 });

@@ -57,6 +57,7 @@ function buildRouter(client: Client, device: Device) {
           projectId={projectId as c.ProjectId}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
+          onOpenTrustedRepos={() => void navigate({ to: "/projects/$projectId", params: { projectId }, hash: "trusted-repos" })}
           onSaved={(id, note) => {
             if (note) savedNotes.set(id, note);
             void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
@@ -88,6 +89,7 @@ function buildRouter(client: Client, device: Device) {
           initialSavedNote={initialSavedNote}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
+          onOpenTrustedRepos={() => void navigate({ to: "/projects/$projectId", params: { projectId }, hash: "trusted-repos" })}
           onSaved={() => {}}
           onStartedRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
         />

@@ -208,7 +208,21 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
   };
 }
 
-export function CheckingBanner({ checking, offline, error, onStop, onRetry }: { checking: boolean; offline: boolean; error?: string; onStop: () => void; onRetry: () => void }) {
+export function CheckingBanner({
+  checking,
+  offline,
+  error,
+  action,
+  onStop,
+  onRetry,
+}: {
+  checking: boolean;
+  offline: boolean;
+  error?: string;
+  action?: ReactNode;
+  onStop: () => void;
+  onRetry: () => void;
+}) {
   return (
     <>
       {checking ? (
@@ -234,9 +248,12 @@ export function CheckingBanner({ checking, offline, error, onStop, onRetry }: { 
           style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}
         >
           <span className="font-medium break-words min-w-0">{showHiddenChars(error)}</span>
-          <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" onClick={onRetry}>
-            Try again
-          </button>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            {action}
+            <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" onClick={onRetry}>
+              Try again
+            </button>
+          </div>
         </div>
       ) : null}
     </>

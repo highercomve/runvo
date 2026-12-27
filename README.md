@@ -41,6 +41,24 @@ You can run more than one Runvo installation on the same Docker host. Each gets 
 
 Steps can only reach allowed hosts over **HTTPS on port 443**. Plain `http://` requests through the proxy are refused with `405 Method Not Allowed`.
 
+## Use code from a repository
+
+To let a pipeline check out code, add the repository address (`https://host/owner/name`) under **Repositories Runvo may use** on the project page. Only listed public repositories are allowed for now. Then set `workspace` in your pipeline YAML:
+
+```yaml
+version: 1
+name: Test a repository
+workspace:
+  connection: public
+  repo: "https://github.com/owner/repo"
+  ref: main
+steps:
+  - id: check
+    type: script
+    image: alpine:3
+    run: ls -la
+```
+
 ## Private address with Tailscale
 
 You need a free Tailscale account. Nothing has to be installed on the computer, because Tailscale runs in Runvo's own container. It works beside a Tailscale already installed there, even with another account.

@@ -710,3 +710,90 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
     server.stop(true);
   }
 }, 25_000);
+
+test("trusted repositories section at 390 px: link from refused start, keyboard Add, server error, hidden chars, Remove, no overflow", async () => {
+  let repos = ["https://github.com/runvo/one\u202E"];
+  let rejectNext = true;
+  const ok = (value: unknown) => Response.json({ ok: true, value });
+  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/api/live") {
+        const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
+        return new Response(line, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      }
+      if (url.pathname.startsWith("/api/")) {
+        const action = url.pathname.slice(5);
+        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
+        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Repo job", on: true, version: 1, images: [], savedInputs: [] }] });
+        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Repo job", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] });
+        if (action === "pipeline.check") return ok({ problems: [] });
+        if (action === "run.list") return ok({ items: [] });
+        if (action === "start.now") return ok({ checking: "chk-repo" });
+        if (action === "start.get") return ok({ state: "refused", problem: "The repository isn't on the project's trusted list." });
+        if (action === "project.trusted_repos.get") return ok({ repos });
+        if (action === "project.trusted_repos.set") {
+          if (rejectNext) {
+            rejectNext = false;
+            return refuse("invalid", "Only public https://host/owner/name addresses are allowed.");
+          }
+          const body = (await req.json()) as { input: { repos: string[] } };
+          repos = body.input.repos;
+          return ok({ repos });
+        }
+        return refuse("unavailable", `${action} not mocked`, 503);
+      }
+      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const file = Bun.file(filePath);
+      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+    },
+  });
+
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+    const page = await ctx.newPage();
+    const base = `http://127.0.0.1:${server.port}`;
+
+    // Start refused because repository isn't listed -> link goes to #trusted-repos
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Start run" }).click();
+    await page.getByText("The repository isn't on the project's trusted list.").waitFor();
+    await page.getByRole("button", { name: "Manage trusted repositories" }).click();
+    await page.waitForURL(`**/projects/${p1}#trusted-repos`);
+
+    // Section heading, helper text, and hidden chars rendered visibly
+    await page.getByRole("heading", { name: "Repositories Runvo may use" }).waitFor();
+    await page.getByText("Pipelines of this project may only get code from these. Public repositories only for now.").waitFor();
+    await page.getByText("https://github.com/runvo/one[U+202E]").waitFor();
+
+    // Keyboard Add -> server error beside input -> second Enter succeeds and clears input
+    const input = page.getByLabel("Repository address");
+    await input.fill("https://github.com/runvo/two");
+    await input.press("Enter");
+    await page.getByText("Only public https://host/owner/name addresses are allowed.").waitFor();
+
+    await input.press("Enter");
+    await page.getByText("https://github.com/runvo/two").waitFor();
+    expect(await input.inputValue()).toBe("");
+
+    // Remove works
+    await page.getByRole("button", { name: "Remove https://github.com/runvo/two" }).click();
+    await page.waitForFunction(() => !document.body.textContent?.includes("https://github.com/runvo/two"));
+
+    // No horizontal overflow at 390 px
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    expect(overflow).toBe(false);
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 25_000);
