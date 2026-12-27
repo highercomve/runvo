@@ -127,21 +127,22 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
   const paused = status.is === "ready" && status.value.paused ? status.value.paused.note || "Paused" : undefined;
+  const locked = status.is === "ready" ? status.value.locked : undefined;
+  const problems = status.is === "ready" ? status.value.problems.map((problem) => problem.text) : [];
 
-  const pauseValue = useMemo(
-    () => ({
-      ...(paused !== undefined && { paused }),
-      ...(pauseError !== undefined && { pauseError }),
-      onResume: () => {
-        setPauseError(undefined);
-        void client.call("system.pause", { on: false }).then((result) => {
-          if (!result.ok) setPauseError(result.problems[0]?.text ?? "Could not resume.");
-        });
-      },
-      onDismissPauseError: () => setPauseError(undefined),
-    }),
-    [paused, pauseError, client],
-  );
+  const pauseValue = {
+    ...(paused !== undefined && { paused }),
+    ...(locked !== undefined && { locked }),
+    problems,
+    ...(pauseError !== undefined && { pauseError }),
+    onResume: () => {
+      setPauseError(undefined);
+      void client.call("system.pause", { on: false }).then((result) => {
+        if (!result.ok) setPauseError(result.problems[0]?.text ?? "Could not resume.");
+      });
+    },
+    onDismissPauseError: () => setPauseError(undefined),
+  };
 
   return (
     <PauseContext.Provider value={pauseValue}>

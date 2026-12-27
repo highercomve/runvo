@@ -155,6 +155,38 @@ test("a refusal that isn't final is tried again and uses up no try", async () =>
   expect(world.runner.executions.size).toBe(1);
 });
 
+test("a step tells why it cannot start until its next try succeeds", async () => {
+  let full = true;
+  const { world, run, view, until } = await start(pipeline(script("one")), undefined, (runner) => ({
+    async launch(spec) {
+      return full ? { admitted: false, why: "disk_full", again: true } : runner.launch(spec);
+    },
+  }));
+  await world.pass(40, () => false);
+  expect((await view()).steps[0]).toMatchObject({ state: "waiting", reason: "The disk is full." });
+  expect(world.rows().filter((row) => row.run === run)).toHaveLength(1);
+  full = false;
+  await until("succeeded");
+  expect((await view()).steps[0]?.reason).toBeUndefined();
+});
+
+test("a step that the runner couldn't start tells why, also while it waits for its next try", async () => {
+  const why = "Runvo doesn't know this computer's outside address yet.";
+  let unknown = true;
+  const { world, view, until } = await start(pipeline(script("one")), undefined, (runner) => ({
+    async launch(spec) {
+      if (!unknown) return runner.launch(spec);
+      return { admitted: true, facts: { execution: spec.execution, state: "never_started", why, log: "complete", result: "none", spool: "complete" } };
+    },
+    inspect: async (id) => (await runner.inspect(id)) ?? ({ execution: id, state: "never_started", why, log: "complete", result: "none", spool: "complete" } as const),
+  }));
+  await world.pass(40, () => false);
+  expect((await view()).steps[0]).toMatchObject({ state: "waiting", reason: why });
+  unknown = false;
+  await until("succeeded");
+  expect((await view()).steps[0]?.reason).toBeUndefined();
+});
+
 test("a step waits for its image, and one that can't be fetched is refused with its reason", async () => {
   let arrived = () => {};
   const fetched = new Promise<void>((done) => (arrived = done));
@@ -559,5 +591,19 @@ test("item 9: a runner protocol version mismatch prevents starting and shows the
   const program = world.live();
   await program.services.runs.reconcile();
   const status = await program.services.system["system.status"](who, {}, request("status"));
-  expect(status.ok && status.value.problems.map((p) => p.text)).toContain("The parts of Runvo have different versions. Run ./start again.");
+  expect(status.ok && status.value.problems.map((p) => p.text)).toContain("The parts of Runvo have different versions. Run ./setup, then ./start.");
+});
+
+test("system status explains a low disk and clears the warning after recovery", async () => {
+  let disk: "low" | undefined = "low";
+  const world = makeWorld(undefined, () => ({
+    usage: async () => ({ diskFreeMb: 1000, disk, memoryFreeMb: 1000, protocolVersion: 1 }),
+  }));
+  const program = world.live();
+  await program.services.runs.reconcile();
+  const status = () => program.services.system["system.status"](who, {}, request("disk-status"));
+  expect(await status()).toMatchObject({ ok: true, value: { problems: [{ text: "The disk is nearly full. No new steps start until there is room." }] } });
+  disk = undefined;
+  await program.services.runs.reconcile();
+  expect(await status()).toMatchObject({ ok: true, value: { problems: [] } });
 });

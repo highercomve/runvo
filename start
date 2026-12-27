@@ -216,7 +216,11 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
     if [ "$RUNVO_PRIVATE_ADDRESS" != "$ready_url" ]; then
       set_env_var RUNVO_PRIVATE_ADDRESS "$ready_url"
       RUNVO_PRIVATE_ADDRESS="$ready_url"
-      compose up -d --wait --wait-timeout 60 server
+      if [ -n "$needs_setup" ]; then
+        echo "The private address is saved. Run ./start after setup to enable it; your setup code stays the same."
+      else
+        compose up -d --wait --wait-timeout 60 server
+      fi
     fi
     echo "Private Tailscale address: ${ready_url}"
     exit 0

@@ -17,7 +17,16 @@ export interface Device {
   remember: { get(name: string): string | undefined; set(name: string, value: string): void };
 }
 
-export interface HomeScreen extends Screen<{ projects: Loaded<api.ProjectView[]>; openAsks: number; paused?: string; connection: "connected" | "connecting" | "offline"; problems: c.Problem[] }> {
+export interface HomeScreen
+  extends Screen<{
+    projects: Loaded<api.ProjectView[]>;
+    openAsks: number;
+    paused?: string;
+    locked?: string;
+    statusProblems: c.Problem[];
+    connection: "connected" | "connecting" | "offline";
+    problems: c.Problem[];
+  }> {
   pause(on: boolean, project?: c.ProjectId): Promise<void>;
   stopEverything(): Promise<void>;
 }

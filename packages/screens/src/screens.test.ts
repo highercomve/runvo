@@ -93,7 +93,16 @@ test("openHome loads projects, tracks live asks, pauses, stops everything, and s
   let failStop = false;
   const client = fakeClient({
     "project.list": () => ok([{ id: p1, name: "Website", paused: false, running: 1, asks: 2 }]),
-    "system.status": () => ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, paused: { note: "Maintenance" }, problems: [] }),
+    "system.status": () =>
+      ok({
+        version: "0.1.0",
+        api: 1,
+        needsSetUp: false,
+        signedIn: true,
+        paused: { note: "Maintenance" },
+        locked: "Restore the runner database.",
+        problems: [{ code: "unavailable", text: "The disk is nearly full." }],
+      }),
     "system.pause": () => (failPause ? refuse("not_allowed", "Cannot pause right now.") : ok(null)),
     "system.stop_everything": () => (failStop ? refuse("unavailable", "Runner offline.") : ok(null)),
   });
@@ -104,6 +113,8 @@ test("openHome loads projects, tracks live asks, pauses, stops everything, and s
   expect(home.now().projects).toEqual({ is: "ready", value: [{ id: p1, name: "Website", paused: false, running: 1, asks: 2 }], old: false });
   expect(home.now().openAsks).toBe(2);
   expect(home.now().paused).toBe("Maintenance");
+  expect(home.now().locked).toBe("Restore the runner database.");
+  expect(home.now().statusProblems).toEqual([{ code: "unavailable", text: "The disk is nearly full." }]);
   expect(home.now().connection).toBe("connected");
   expect(home.now().problems).toEqual([]);
 

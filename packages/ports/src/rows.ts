@@ -21,6 +21,7 @@ export interface Tables {
     state: "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
     problem?: string;
+    reason?: string;
     repo?: string;
     ref?: string;
     commit?: string;
@@ -77,6 +78,8 @@ export interface Tables {
     slotAt?: Time;
     /** Shown while this execution waits for a free script slot. */
     waitReason?: string;
+    /** Why this execution has not started, apart from a script slot. */
+    notStarted?: string;
     begin: Time;
     end?: Time;
   };

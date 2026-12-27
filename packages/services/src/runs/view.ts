@@ -18,7 +18,7 @@ function stepView({ step }: Compiled["steps"][number], { facts }: Run, execution
   const own = executions.filter((entry) => entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
   const state = !attempt || attempt.state === "pending" ? "waiting" : attempt.state;
-  const reason = attempt?.reason ?? (state === "starting" || state === "waiting" ? current?.waitReason : undefined);
+  const reason = attempt?.reason ?? (state === "starting" || state === "waiting" ? (current?.waitReason ?? (current ?? own.at(-1))?.notStarted) : undefined);
   return {
     name: step.id,
     ...(attempt && { attempt: attempt.id }),

@@ -20,6 +20,8 @@ import { syncPins } from "../retention";
 const CHECK_TIMEOUT_SECONDS = 15 * 60;
 const MAX_CHECK_ATTEMPTS = 3;
 const CHECK_POLL_MS = 1000;
+const OUTSIDE_UNKNOWN = "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.";
+const DISK_LOW = "The disk is nearly full. No new steps start until there is room.";
 
 /** Setting key holding a project's list of trusted repository URLs. */
 export const trustedReposKey = (project: ProjectId): string => `trusted_repos:${project}`;
@@ -28,6 +30,24 @@ type LaunchSpec = Parameters<Ports["backend"]["launch"]>[0];
 
 function isTrustedRepo(value: unknown, repoUrl: string): boolean {
   return Array.isArray(value) && value.some((entry) => typeof entry === "string" && entry === repoUrl);
+}
+
+function sourceCheckProblem(output: string | undefined): string {
+  const line = output
+    ?.split(/\r?\n/)
+    .filter(Boolean)
+    .at(-1)
+    ?.replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .replace(/https?:\/\/\S+/gi, "the repository address")
+    .trim()
+    .slice(0, 180);
+  if (!line) return "The repository ref could not be checked.";
+  if (/outside address/i.test(line)) return OUTSIDE_UNKNOWN;
+  if (/remote ref|pathspec|unknown revision|couldn't find.*ref|not a valid ref/i.test(line)) return "There is no such branch or tag in the repository.";
+  if (/repository not found|authentication failed|not found|permission denied|password|username|token/i.test(line)) return "The repository was not found or is private.";
+  if (/could not resolve|network is unreachable|no route to host|failed to connect|couldn't connect|connection timed out/i.test(line))
+    return "Runvo could not reach the repository. Check the internet connection.";
+  return `The repository ref could not be checked: ${line}`;
 }
 
 function scheduleCheck(tx: Tx, clock: Clock, startId: string, delayMs = CHECK_POLL_MS): void {
@@ -239,10 +259,23 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   const spec = buildSpec(req, step, execution, attempt, parsed.value.host, env);
 
   if (!admitted) {
-    const launched = await backend.launch(spec);
+    let launched: Awaited<ReturnType<typeof backend.launch>>;
+    try {
+      launched = await backend.launch(spec);
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("outside address yet")) throw error;
+      store.change((tx) => {
+        updateRequest(tx, startId, { reason: OUTSIDE_UNKNOWN });
+        scheduleCheck(tx, clock, startId);
+      });
+      return;
+    }
     if (!launched.admitted) {
       if (launched.again) {
-        store.change((tx) => scheduleCheck(tx, clock, startId));
+        store.change((tx) => {
+          updateRequest(tx, startId, { reason: launched.why === "disk_full" ? DISK_LOW : `The ${step === "source_check" ? "source check" : "checkout"} is waiting for the runner.` });
+          scheduleCheck(tx, clock, startId);
+        });
         return;
       }
       return refuseStart(ports, startId, `The ${step === "source_check" ? "source check" : "checkout"} could not start: ${launched.why}.`);
@@ -259,7 +292,7 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       return refuseStart(ports, startId, why, { checkExecution: undefined, checkAdmitted: false });
     }
     store.change((tx) => {
-      updateRequest(tx, startId, { checkAdmitted: true });
+      updateRequest(tx, startId, { checkAdmitted: true, reason: undefined });
       scheduleCheck(tx, clock, startId, launched.facts && (launched.facts.state === "over" || launched.facts.state === "never_started") ? 0 : CHECK_POLL_MS);
     });
     return;
@@ -297,7 +330,10 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
         });
         return;
       }
-      return refuseStart(ports, startId, "The repository ref could not be checked.", { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "dropped" });
+      const lines: string[] = [];
+      if (facts.state === "over") for await (const line of backend.read_log(execution, 0)) if (line.stream === "err") lines.push(line.text);
+      const raw = lines.at(-1) ?? (facts.state === "over" && facts.ending?.known && !facts.ending.success ? facts.ending.reason : undefined) ?? facts.why;
+      return refuseStart(ports, startId, sourceCheckProblem(raw), { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "dropped" });
     }
 
     // Item 3: read log BEFORE any cleanup, then save verdict AND cleanup_check job in ONE transaction.

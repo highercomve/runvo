@@ -58,7 +58,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (spec === "wait") return task.again(SOON);
     const refused = (reason: string, again: boolean) =>
       task.done((tx) => {
-        mark(tx, execution.id, { logOver: true, end: clock.now(), slotAt: undefined, waitReason: undefined, ...(!again && { disposition: "dropped" }) });
+        mark(tx, execution.id, { logOver: true, end: clock.now(), slotAt: undefined, waitReason: undefined, notStarted: again ? reason : undefined, ...(!again && { disposition: "dropped" }) });
         apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
       });
     /** Read again: a Stop or a new round may have come while the runner answered. */
@@ -76,7 +76,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (!current || now?.state !== "starting" || now.stopRequested || now.launchVersion !== attempt.launchVersion) return "skip" as const;
       if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
       if (!hasSlot(tx, current)) return "wait" as const;
-      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined });
+      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined, notStarted: undefined });
       return "proceed" as const;
     });
     if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
@@ -108,7 +108,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     const facts: ExecutionFacts = answer.facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 };
     task.done((tx) => {
       // Only noted as accepted. `follow` looks for itself.
-      mark(tx, execution.id, { facts: { ...facts, state: "possibly_started" } });
+      mark(tx, execution.id, { facts: { ...facts, state: "possibly_started" }, notStarted: undefined });
       apply(tx, clock, run.id, { is: "admitted", attempt: attempt.id });
     });
     void follow(execution.id);
@@ -314,12 +314,13 @@ export function makeWork(ports: Ports, all: () => Services) {
     try {
       await compareAllLogs();
       const usage = await backend.usage();
+      all().system.problem("disk", usage.disk ? "The disk is nearly full. No new steps start until there is room." : undefined);
       if (usage.locked !== undefined) {
         await all().system.lock(usage.locked);
         return;
       }
       if (usage.protocolVersion !== RUNNER_PROTOCOL_VERSION) {
-        all().system.problem("runner_version", "The parts of Runvo have different versions. Run ./start again.");
+        all().system.problem("runner_version", "The parts of Runvo have different versions. Run ./setup, then ./start.");
         if (life.connection === connection) life.ready = false;
         return;
       }

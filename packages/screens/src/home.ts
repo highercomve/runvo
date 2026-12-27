@@ -14,10 +14,13 @@ export const openHome: OpenScreen<null, HomeScreen> = (client) => {
     const status = statusView.now();
     const openAsks = liveAsks ?? (projects.is === "ready" ? projects.value.reduce((sum, p) => sum + p.asks, 0) : 0);
     const paused = status.is === "ready" && status.value.paused ? (status.value.paused.note ?? "Paused") : undefined;
+    const locked = status.is === "ready" ? status.value.locked : undefined;
     return {
       projects,
       openAsks,
       ...(paused !== undefined && { paused }),
+      ...(locked !== undefined && { locked }),
+      statusProblems: status.is === "ready" ? status.value.problems : [],
       connection: client.live.state.now(),
       problems,
     };

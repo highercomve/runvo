@@ -19,6 +19,37 @@ function parseEnv(file: string): Record<string, string> {
 }
 
 describe("setup and start guards", () => {
+  test("first setup keeps the server running when the private address appears", () => {
+    const base = mkdtempSync(join(tmpdir(), "runvo first setup "));
+    try {
+      cpSync(join(REPO, "start"), join(base, "start"));
+      cpSync(join(REPO, "setup"), join(base, "setup"));
+      chmodSync(join(base, "start"), 0o755);
+      chmodSync(join(base, "setup"), 0o755);
+      expect(Bun.spawnSync([join(base, "setup")], { env: { ...process.env, RUNVO_SKIP_DOCKER: "1" } }).exitCode).toBe(0);
+      mkdirSync(join(base, ".runvo"), { recursive: true });
+      writeFileSync(join(base, ".runvo/installation.json"), '{"ready":true}');
+      const bin = join(base, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "docker"),
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNVO_TEST_CALLS"\ncase "$*" in *"logs --no-color tailscale"*) echo "Tailscale ready: https://runvo.example.ts.net";; esac\n',
+      );
+      writeFileSync(join(bin, "curl"), "#!/bin/sh\necho '{\"needsSetUp\":true}'\n");
+      chmodSync(join(bin, "docker"), 0o755);
+      chmodSync(join(bin, "curl"), 0o755);
+      const calls = join(base, "calls");
+      const result = Bun.spawnSync([join(base, "start")], { cwd: base, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNVO_TEST_CALLS: calls, RUNVO_TS_WAIT_SECONDS: "2" } });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout.toString()).toContain("your setup code stays the same");
+      expect(readFileSync(calls, "utf8")).not.toContain("up -d --wait --wait-timeout 60 server");
+      expect(parseEnv(join(base, ".runvo.env")).RUNVO_PRIVATE_ADDRESS).toBe("https://runvo.example.ts.net");
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   test("server refuses to start as user 1000", async () => {
     // Only asserts uid refusal when invoked as uid 0 or 1000.
     const uid = process.getuid?.();

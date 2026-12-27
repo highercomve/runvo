@@ -20,6 +20,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
     return ok({
       state,
       ...(row.problem && { problem: row.problem }),
+      ...(state === "checking" && row.reason && { reason: row.reason }),
       ...(row.run && { run: row.run }),
     });
   },

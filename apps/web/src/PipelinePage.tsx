@@ -155,6 +155,7 @@ export function PipelinePage({
   };
 
   const handleStart = async () => {
+    if (startCheck.waitingStopped) return startCheck.lookAgain();
     if (!screen || checking) return;
     startCheck.clearError();
     setCarriedSavedNote(undefined);
@@ -227,6 +228,8 @@ export function PipelinePage({
         <CheckingBanner
           checking={checking}
           offline={startCheck.offline}
+          reason={startCheck.reason}
+          waitingStopped={startCheck.waitingStopped}
           error={startCheck.error}
           action={
             startCheck.error && isRepoListedError(startCheck.error) && onOpenTrustedRepos ? (
@@ -370,8 +373,8 @@ export function PipelinePage({
               </div>
             ) : null}
 
-            <button type="button" className="btn btn-primary w-full" onClick={() => void handleStart()} disabled={!state.canStart || checking}>
-              {checking ? "Checking the code…" : state.starting ? "Starting..." : state.dirty ? "Save first" : "Start run"}
+            <button type="button" className="btn btn-primary w-full" onClick={() => void handleStart()} disabled={checking || (!startCheck.waitingStopped && !state.canStart)}>
+              {checking ? "Checking the code…" : startCheck.waitingStopped ? "Look again" : state.starting ? "Starting..." : state.dirty ? "Save first" : "Start run"}
             </button>
           </section>
         </div>

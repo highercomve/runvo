@@ -25,7 +25,7 @@ Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
    ./start
    ```
 
-   `./start` prints the local address (for example `http://localhost:8080`), which works right away, and waits up to a minute for Tailscale to print its sign-in link or private address. When the private address is ready, it saves `RUNVO_PRIVATE_ADDRESS` in `.runvo.env` and restarts only the server.
+   `./start` prints the local address (for example `http://localhost:8080`), which works right away, and waits up to a minute for Tailscale to print its sign-in link or private address. When the private address is ready, it saves `RUNVO_PRIVATE_ADDRESS` in `.runvo.env`. After an owner account exists, it restarts the server. During first-time setup, run `./start` again after entering the code to enable the private address.
 
 3. On first start (before an owner account exists), view the setup code with:
 
@@ -34,6 +34,7 @@ Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
    ```
 
    Open the local address and enter the setup code shown in the log (valid for 15 minutes).
+   If it expires, run `./start stop`, then `./start` to get a new code.
 
 You can run more than one Runvo installation on the same Docker host. Each gets its own id, volumes, local port, and Tailscale name (`runvo`, `runvo-2`, and so on). Copying an installation folder and starting the copy is refused so two instances never share the same volumes.
 
@@ -71,6 +72,16 @@ The app starts even before you sign in to Tailscale. Until then, it listens on l
 4. **On your phone,** install Tailscale, sign in with the same account, and switch it on.
 5. **Open the private address:** `https://runvo.<your network>.ts.net` (or `runvo-2` for a second installation). The first time can take a few seconds while the certificate is created.
    - If you see `DNS_PROBE_FINISHED_NXDOMAIN`, check that MagicDNS is on and Tailscale is turned on for your phone. Toggle Tailscale off and on, or set Android's *Private DNS* to Automatic.
+
+## Update
+
+Get the new version, build it, and start it. Your projects and runs stay.
+
+```sh
+git pull
+./setup
+./start
+```
 
 ## Logs and stop
 

@@ -89,7 +89,7 @@ export type Conversation = { id: c.ConversationId; title: string; kind: "normal"
 export type KeyView = { id: string; name: string; may: "read" | "read_and_run"; projects: c.ProjectId[] | "all"; lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
 
-export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; run?: c.RunId };
+export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId };
 
 /** The answer of every operation. The questions are in `inputs.ts`. */
 export interface Outputs {

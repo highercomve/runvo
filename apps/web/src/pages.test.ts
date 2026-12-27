@@ -357,6 +357,7 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
   let savedYaml = sampleYaml;
   let startFailsWithImage = true;
   let checkingOffline = false;
+  let startCalls = 0;
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const refuse = (code: string, text: string, status = 503) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
@@ -370,7 +371,16 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, paused: { note: "Holiday" }, problems: [] });
+        if (action === "system.status")
+          return ok({
+            version: "0.1.0",
+            api: 1,
+            needsSetUp: false,
+            signedIn: true,
+            paused: { note: "Holiday" },
+            locked: "The runner database needs repair. Restore a backup.",
+            problems: [{ code: "unavailable", text: "The disk is nearly full. No new steps start until there is room." }],
+          });
         if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
         if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
         if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Hello Runvo", on: true, version: 1, images: [], savedInputs: [] }] });
@@ -382,6 +392,7 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
           return ok({ id: pipe1, project: p1, name: "Hello Runvo", on: true, version: 1, images: [], savedInputs: [] });
         }
         if (action === "start.now") {
+          startCalls++;
           if (startFailsWithImage) {
             startFailsWithImage = false;
             return refuse("unavailable", "Image alpine:does-not-exist could not be pulled.", 503);
@@ -436,6 +447,8 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     // Item 6: Home has paused banner with exactly ONE Resume button
     await page.goto(base, { waitUntil: "domcontentloaded" });
     await page.getByText("Paused: Holiday").waitFor();
+    await page.getByText("Locked: The runner database needs repair. Restore a backup.").waitFor();
+    await page.getByText("The disk is nearly full. No new steps start until there is room.").waitFor();
     expect(await page.getByRole("button", { name: /^Resume/ }).count()).toBe(1);
 
     // Item 7 & 11: Save on /pipelines/new keeps "Saved version 1." on /pipelines/<id>, then Save is disabled
@@ -461,11 +474,16 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     await page.getByRole("button", { name: "Start run" }).click();
     await page.getByText("Checking the code… Offline, still trying.").waitFor();
     await page.getByRole("button", { name: "Stop waiting" }).click();
-    await page.getByRole("button", { name: "Start run" }).waitFor();
+    await page.getByText("Runvo keeps checking. The run may still start.").waitFor();
+    await page.getByRole("button", { name: "Look again" }).click();
+    expect(startCalls).toBe(2);
+    await page.getByRole("button", { name: "Stop waiting" }).click();
 
     // Items 3, 6, 9 on RunPage: paused banner, hidden chars visible, Following hidden, step name not uppercase, Project link
     await page.goto(`${base}/runs/${run1}`, { waitUntil: "domcontentloaded" });
     await page.getByText("Paused: Holiday").waitFor();
+    await page.getByText("Locked: The runner database needs repair. Restore a backup.").waitFor();
+    await page.getByText("The disk is nearly full. No new steps start until there is room.").waitFor();
     await page.getByText("red [U+202E]log").waitFor();
     await page.getByRole("heading", { name: "Hidden[U+202E]name" }).waitFor();
     expect(await page.getByRole("button", { name: /^Follow/ }).count()).toBe(0);
@@ -532,7 +550,8 @@ test("review additions at 390 px: start version conflict reload, checkout checki
         }
         if (action === "start.get") {
           getAttempt++;
-          if (getAttempt === 1) return ok({ state: "refused", problem: "Checkout failed: branch not found." });
+          if (getAttempt === 1) return ok({ state: "checking", reason: "The disk is nearly full. No new steps start until there is room." });
+          if (getAttempt === 2) return ok({ state: "refused", problem: "Checkout failed: branch not found." });
           return ok({ state: "started", run: run1 });
         }
         if (action === "run.get") {
@@ -568,6 +587,7 @@ test("review additions at 390 px: start version conflict reload, checkout checki
 
     // 2. Start returns checking -> refused with Try again -> retry succeeds and navigates to run1
     await page.getByRole("button", { name: "Start run" }).click();
+    await page.getByText("Checking the code… The disk is nearly full. No new steps start until there is room.").waitFor();
     await page.getByText("Checkout failed: branch not found.").waitFor();
     await page.getByRole("button", { name: "Try again" }).click();
     await page.getByRole("button", { name: "Start run" }).click();

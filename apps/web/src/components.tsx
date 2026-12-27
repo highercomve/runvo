@@ -5,7 +5,7 @@ import { type Drawing, showHiddenChars, summarizeGroup, words } from "@runvo/scr
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useState } from "react";
 import { useWatch } from "./useScreen";
 
-export const PauseContext = createContext<{ paused?: string; pauseError?: string; onResume?: () => void; onDismissPauseError?: () => void }>({});
+export const PauseContext = createContext<{ paused?: string; locked?: string; problems?: string[]; pauseError?: string; onResume?: () => void; onDismissPauseError?: () => void }>({});
 
 const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
   quiet: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
@@ -99,6 +99,21 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
             Offline. This may be out of date.
           </div>
         ) : null}
+        {pause.locked ? (
+          <div role="alert" className="border-t px-4 py-2 text-sm font-medium text-center" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}>
+            Locked: {showHiddenChars(pause.locked)}
+          </div>
+        ) : null}
+        {pause.problems?.map((problem) => (
+          <div
+            key={problem}
+            role="alert"
+            className="border-t px-4 py-2 text-sm font-medium text-center"
+            style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+          >
+            {showHiddenChars(problem)}
+          </div>
+        ))}
         {pauseText ? (
           <div role="status" className="border-t px-4 py-2 text-sm font-medium space-y-1.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
             <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
@@ -169,7 +184,9 @@ export function breakableName(text: string): ReactNode {
 /** Asks until the check of the code is over. Offline it goes on asking. */
 export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => void) {
   const [checkingId, setCheckingId] = useState<string | undefined>(undefined);
+  const [pendingId, setPendingId] = useState<string | undefined>(undefined);
   const [offline, setOffline] = useState(false);
+  const [reason, setReason] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
   useEffect(() => {
@@ -182,10 +199,13 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
       const lost = !answer.ok && answer.problems[0]?.code === "unavailable";
       setOffline(lost);
       if (lost || (answer.ok && answer.value.state === "checking")) {
+        setReason(answer.ok ? answer.value.reason : undefined);
         timer = setTimeout(() => void poll(), 1000);
         return;
       }
       setCheckingId(undefined);
+      setPendingId(undefined);
+      setReason(undefined);
       if (!answer.ok) setError(answer.problems[0]?.text ?? "Could not check the code.");
       else if (answer.value.run) onStarted(answer.value.run);
       else setError(answer.value.problem ?? "Could not start this run.");
@@ -199,16 +219,22 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
 
   return {
     checking: checkingId !== undefined,
+    waitingStopped: pendingId !== undefined && checkingId === undefined,
     offline,
+    reason,
     error,
     start(id: string) {
       setError(undefined);
       setOffline(false);
+      setPendingId(id);
       setCheckingId(id);
     },
     stop() {
       setCheckingId(undefined);
       setOffline(false);
+    },
+    lookAgain() {
+      if (pendingId) setCheckingId(pendingId);
     },
     clearError() {
       setError(undefined);
@@ -219,6 +245,8 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
 export function CheckingBanner({
   checking,
   offline,
+  reason,
+  waitingStopped,
   error,
   action,
   onStop,
@@ -226,6 +254,8 @@ export function CheckingBanner({
 }: {
   checking: boolean;
   offline: boolean;
+  reason?: string;
+  waitingStopped?: boolean;
   error?: string;
   action?: ReactNode;
   onStop: () => void;
@@ -243,10 +273,15 @@ export function CheckingBanner({
             color: offline ? "var(--asks-ink)" : "var(--busy)",
           }}
         >
-          <span>{offline ? "Checking the code… Offline, still trying." : "Checking the code…"}</span>
+          <span>{offline ? "Checking the code… Offline, still trying." : reason ? `Checking the code… ${showHiddenChars(reason)}` : "Checking the code…"}</span>
           <button type="button" className="btn text-xs py-1 px-2.5" onClick={onStop}>
             Stop waiting
           </button>
+        </div>
+      ) : null}
+      {waitingStopped ? (
+        <div role="status" className="rounded-lg border px-3 py-2 text-sm" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)" }}>
+          Runvo keeps checking. The run may still start.
         </div>
       ) : null}
       {error ? (

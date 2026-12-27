@@ -100,7 +100,7 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
     if (facts.cleaned) await system().lock(CLEANED);
     if (facts.state === "never_started") {
       if (facts.final) tell({ is: "refused", attempt, reason: facts.why ?? "This step can't start.", again: false }, { logOver: true, end: clock.now() });
-      else tell({ is: "never_started", attempt }, { logOver: true, end: clock.now() });
+      else tell({ is: "never_started", attempt }, { logOver: true, end: clock.now(), notStarted: facts.why });
       return true;
     }
     if (facts.state === "possibly_started") return false;

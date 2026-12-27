@@ -244,6 +244,55 @@ test("source_check retries up to 3 times and refuses mismatched commit for exact
   expect(await world.get("page:mismatch")).toMatchObject({ ok: true, value: { state: "refused", problem: expect.stringContaining("does not match") } });
 });
 
+test("a failed source check explains the missing branch", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: missing }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+  const launch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await launch(spec);
+    if (spec.kind === "source_check") {
+      world.runner.say(spec.execution, "fatal: couldn't find remote ref missing", "err");
+      world.runner.end(spec.execution, { success: false });
+    }
+    return answer;
+  };
+  expect(await world.now("missing-ref")).toMatchObject({ ok: true, value: { checking: "page:missing-ref" } });
+  await drainChecks(world, world.services, "page:missing-ref");
+  const result = await world.get("page:missing-ref");
+  expect(result).toMatchObject({ ok: true, value: { state: "refused", problem: "There is no such branch or tag in the repository." } });
+});
+
+test("a check waiting for disk space says why and clears it when it starts", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+  let low = true;
+  const launch = world.runner.launch;
+  world.runner.launch = async (spec) => (low ? { admitted: false, why: "disk_full", again: true } : launch(spec));
+  expect(await world.now("low-disk")).toMatchObject({ ok: true, value: { checking: "page:low-disk" } });
+  await world.services.starts.check("page:low-disk");
+  expect(await world.get("page:low-disk")).toMatchObject({ ok: true, value: { state: "checking", reason: "The disk is nearly full. No new steps start until there is room." } });
+  low = false;
+  await world.services.starts.check("page:low-disk");
+  expect(await world.get("page:low-disk")).toEqual({ ok: true, value: { state: "checking" } });
+});
+
+test("a check waiting for the outside address says what to do", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+  world.runner.launch = async () => {
+    throw new Error("Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.");
+  };
+  expect(await world.now("no-address")).toMatchObject({ ok: true, value: { checking: "page:no-address" } });
+  await world.services.starts.check("page:no-address");
+  expect(await world.get("page:no-address")).toMatchObject({
+    ok: true,
+    value: { state: "checking", reason: "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it." },
+  });
+});
+
 test("mismatching execution id returned by runner locks the app and refuses start", async () => {
   const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
   const world = await start(yaml);

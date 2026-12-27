@@ -17,10 +17,10 @@ OUTSIDE_INTERVAL="${TS_OUTSIDE_INTERVAL:-600}"
 update_outside_file() {
   local json ip now_ms tmp dir
   dir="$(dirname "$OUTSIDE_FILE")"
-  [ -d "$dir" ] || return 0
+  [ -d "$dir" ] || return 1
   json="$("$TS_BIN" --socket="$SOCK" netcheck --format=json 2>/dev/null || true)"
   ip="$(printf '%s\n' "$json" | sed -n 's/.*"GlobalV4"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | cut -d: -f1 || true)"
-  [ -n "$ip" ] || return 0
+  [ -n "$ip" ] || return 1
   now_ms="$(( $(date +%s) * 1000 ))"
   tmp="${OUTSIDE_FILE}.tmp.$$"
   printf '{"addresses":["%s"],"readAt":%s}\n' "$ip" "$now_ms" > "$tmp"
@@ -72,11 +72,12 @@ SIGNED_IN_LOGGED=0
 LAST_SERVE_MSG=""
 UP_STARTED=0
 LAST_OUTSIDE_CHECK=0
+NEXT_OUTSIDE_INTERVAL=10
 
 while kill -0 "$TSD_PID" 2>/dev/null; do
   NOW_SEC="$(date +%s)"
-  if [ "$((NOW_SEC - LAST_OUTSIDE_CHECK))" -ge "$OUTSIDE_INTERVAL" ]; then
-    update_outside_file
+  if [ "$((NOW_SEC - LAST_OUTSIDE_CHECK))" -ge "$NEXT_OUTSIDE_INTERVAL" ]; then
+    if update_outside_file; then NEXT_OUTSIDE_INTERVAL="$OUTSIDE_INTERVAL"; fi
     LAST_OUTSIDE_CHECK="$NOW_SEC"
   fi
   STATE="$(get_state)"

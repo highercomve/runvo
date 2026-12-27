@@ -52,8 +52,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
     pausedAt: (project, at) => Boolean(pause(pauseId(), at) ?? pause(pauseId(project), at)),
     locked,
     problem(key, text) {
+      if (problems.get(key) === text) return;
       if (text === undefined) problems.delete(key);
       else problems.set(key, text);
+      store.change((tx) => changed(tx, clock.now(), "system"));
     },
     async lock(reason) {
       change((tx) => {
