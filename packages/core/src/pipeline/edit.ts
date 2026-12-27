@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import {
   type Group,
   ok,
@@ -13,6 +14,7 @@ import {
   stepName,
   step as stepSchema,
 } from "../types";
+import { explain } from "./explain";
 
 function isGroup(item: Step | Group): item is Group {
   return "parallel" in item;
@@ -105,10 +107,9 @@ function makeGroupId(members: StepName[], used: Set<StepName>): StepName {
   }
 }
 
-function formatZodProblems(issues: { code: string; message: string; path: PropertyKey[]; keys?: string[] }[], step?: StepName): Problem[] {
-  return issues.map((issue) => {
-    const field = issue.path.map(String).join(".") || undefined;
-    const text = issue.code === "unrecognized_keys" && issue.keys?.length ? `Unknown field${issue.keys.length > 1 ? "s" : ""}: ${issue.keys.join(", ")}` : issue.message;
+function problemsOf(error: z.ZodError, step?: StepName): Problem[] {
+  return explain(error.issues).map(({ text, path }) => {
+    const field = path.map(String).join(".") || undefined;
     const at = step || field ? { ...(step ? { step } : {}), ...(field ? { field } : {}) } : undefined;
     return { code: "invalid", text, ...(at ? { at } : {}) };
   });
@@ -339,7 +340,7 @@ function validatePipeline(candidate: Pipeline): Result<Pipeline> {
   if (!parsed.success) {
     return {
       ok: false,
-      problems: formatZodProblems(parsed.error.issues as { code: string; message: string; path: PropertyKey[]; keys?: string[] }[]),
+      problems: problemsOf(parsed.error),
     };
   }
   return ok(candidate);
@@ -358,7 +359,7 @@ function applyEdit(pipeline: Pipeline, edit: Parameters<PipelineEdit["apply"]>[1
       if (!parsedStep.success) {
         return {
           ok: false,
-          problems: formatZodProblems(parsedStep.error.issues as { code: string; message: string; path: PropertyKey[]; keys?: string[] }[], edit.step.id),
+          problems: problemsOf(parsedStep.error, edit.step.id),
         };
       }
       if (allIds(next).has(edit.step.id)) {
@@ -456,7 +457,7 @@ function applyEdit(pipeline: Pipeline, edit: Parameters<PipelineEdit["apply"]>[1
       if (!parsedStep.success) {
         return {
           ok: false,
-          problems: formatZodProblems(parsedStep.error.issues as { code: string; message: string; path: PropertyKey[]; keys?: string[] }[], edit.step),
+          problems: problemsOf(parsedStep.error, edit.step),
         };
       }
       if (found.inGroup) {

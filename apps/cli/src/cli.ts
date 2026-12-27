@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import type { Operations } from "@runvo/api";
 import { type Client, makeClient } from "@runvo/client";
 import { bunPlatform } from "@runvo/client/bun";
-import { type ButtonName, ok, type PipelineId, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
+import { type ButtonName, ok, type PipelineId, type Problem, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
 import { configDir, connectionFile, readConnection, saveConnection } from "./config";
 import { followRun } from "./follow";
 import { safeTerminalText as safe, safeJson } from "./safe";
@@ -142,8 +142,8 @@ async function watchRun(client: Client, run: RunId, io: CliIo, json: boolean): P
       const event = next.value;
       if (event.is === "failed") return fail(io, event.problems, json);
       if (event.is === "lines") {
-        const { execution, lines } = event;
-        await io.stdout(lines.map((line) => (json ? safeJson({ is: "log", execution, ...line }) : `${safe(line.text)}\n`)).join(""));
+        const { execution, lines, step } = event;
+        await io.stdout(lines.map((line) => (json ? safeJson({ is: "log", execution, ...(step && { step }), ...line }) : `${step ? `${safe(step)} | ` : ""}${safe(line.text)}\n`)).join(""));
       } else if (json) await io.stdout(safeJson({ run, ...event }));
       else if (event.is === "step") await io.stdout(`[step] ${safe(event.step)}: ${event.state === "lost" ? "unclear" : event.state}${event.reason ? ` (${safe(event.reason)})` : ""}\n`);
       else if (event.is === "waiting") await io.stdout("[run] waiting for your decision in the app\n");
@@ -157,9 +157,11 @@ async function watchRun(client: Client, run: RunId, io: CliIo, json: boolean): P
   }
 }
 
-async function fail(io: CliIo, problems: { text: string }[], json: boolean): Promise<number> {
+const placeOf = ({ at }: Partial<Problem>): string => [at?.line && `line ${at.line}`, at?.step && `step ${safe(at.step)}`].filter(Boolean).join(", ");
+
+async function fail(io: CliIo, problems: (Partial<Problem> & { text: string })[], json: boolean): Promise<number> {
   if (json) await io.stdout(safeJson({ ok: false, problems }));
-  else await io.stderr(problems.map((problem) => `${safe(problem.text)}\n`).join(""));
+  else await io.stderr(problems.map((problem) => `${placeOf(problem) && `${placeOf(problem)}: `}${safe(problem.text)}\n`).join(""));
   return 1;
 }
 

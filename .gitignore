@@ -11,3 +11,4 @@ apps/web/screenshots/
 # Made by ./setup
 .runvo.env
 .runvo/
+/runvo

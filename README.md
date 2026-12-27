@@ -75,6 +75,14 @@ The app starts even before you sign in to Tailscale. Until then, it listens on l
 
 ## Use the command line
 
+To build the program (needs [Bun](https://bun.sh)), run this in the project folder and then move the file to where your programs are. Don't name another folder in `--outfile`: Bun 1.3.5 then writes a broken file.
+
+```sh
+bun install
+bun build --compile apps/cli/src/main.ts --outfile runvo
+mv runvo ~/.local/bin/
+```
+
 Create a limited key in the web app under **Keys**, then connect once (the key is stored in `~/.config/runvo/` with mode `600`):
 
 ```sh
@@ -104,12 +112,6 @@ runvo restart <run>
 Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` only stops watching; the run keeps going on the server.
 
 The exit code is 0 only if the command worked, and with `watch` or `--watch` only if the run succeeded. While Runvo or the project is paused, a key can stop runs, but not start, resume or restart them. Without `https://`, only `http://localhost` is accepted, so that nobody can read your key on the way.
-
-To build a single binary:
-
-```sh
-bun build --compile apps/cli/src/main.ts --outfile runvo
-```
 
 ## Update
 

@@ -6,12 +6,13 @@ export type Followed =
   | { is: "step"; step: string; state: StepView["state"]; reason?: string }
   /** The run goes on only after a decision in the app. */
   | { is: "waiting" }
-  | { is: "lines"; execution: ExecutionId; lines: LogLine[] }
+  /** `step`: whose lines these are, when the run has more than one. */
+  | { is: "lines"; execution: ExecutionId; step?: string; lines: LogLine[] }
   | { is: "gap"; execution: ExecutionId; why: string }
   | { is: "over"; state: RunState }
   | { is: "failed"; problems: Problem[] };
 
-type Log = { next: number; over: boolean; failures: number; gap?: string };
+type Log = { step?: string; next: number; over: boolean; failures: number; gap?: string };
 
 const OVER: readonly RunState[] = ["succeeded", "failed", "stopped", "interrupted"];
 const STEP_OVER: readonly StepView["state"][] = ["succeeded", "failed", "stopped", "lost", "skipped", "replaced"];
@@ -32,14 +33,14 @@ function* newOf(execution: ExecutionId, log: Log, page: Operations["run.log"]["o
   let lines: LogLine[] = [];
   for (const line of page.lines) {
     if (line.position > log.next) {
-      if (lines.length) yield { is: "lines", execution, lines };
+      if (lines.length) yield { is: "lines", execution, ...(log.step && { step: log.step }), lines };
       lines = [];
       yield* upTo(line.position);
     }
     lines.push(line);
     log.next = line.position + 1;
   }
-  if (lines.length) yield { is: "lines", execution, lines };
+  if (lines.length) yield { is: "lines", execution, ...(log.step && { step: log.step }), lines };
   yield* upTo(page.next);
   log.over = page.over;
   if (page.over && page.missing && log.gap !== page.missing) yield { is: "gap", execution, why: page.missing };
@@ -85,7 +86,8 @@ export async function* followRun(client: Client, id: RunId, signal: AbortSignal,
         continue;
       }
       const run = asked.value;
-      for (const execution of run.steps.flatMap((step) => step.executions)) if (!logs.has(execution)) logs.set(execution, { next: 0, over: false, failures: 0 });
+      for (const { name, executions } of run.steps)
+        for (const execution of executions) if (!logs.has(execution)) logs.set(execution, { ...(run.steps.length > 1 && { step: name }), next: 0, over: false, failures: 0 });
 
       const changed = run.steps.filter((step) => shown.get(step.name) !== step.state);
       const tell = function* (steps: StepView[]): Generator<Followed> {

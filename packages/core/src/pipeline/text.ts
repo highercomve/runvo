@@ -1,4 +1,5 @@
 import { Document, isMap, isPair, isScalar, isSeq, LineCounter, type Node, parseDocument, Scalar } from "yaml";
+import type { z } from "zod";
 import {
   type Compiled,
   type Condition,
@@ -15,6 +16,7 @@ import {
   type Value,
 } from "../types";
 import { envFits, MAX_RUN_BYTES, parseDuration, utf8Length } from "./duration";
+import { explain } from "./explain";
 import { extractRefs, fillTemplate, matchesCondition, parseRef, type Ref } from "./expr";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -127,11 +129,8 @@ function checkJsonSafe(value: unknown, ancestors: Set<object> = new Set()): stri
   return undefined;
 }
 
-function formatZodIssue(issue: { code: string; message: string; keys?: string[] }): string {
-  if (issue.code === "unrecognized_keys" && issue.keys?.length) {
-    return `Unknown field${issue.keys.length > 1 ? "s" : ""}: ${issue.keys.join(", ")}`;
-  }
-  return issue.message;
+function problemsAt(error: z.ZodError, locate: ReturnType<typeof createLocator>): Problem[] {
+  return explain(error.issues).map(({ text, path }) => ({ code: "invalid", text, at: locate(path.map((part) => (typeof part === "number" ? part : String(part)))) }));
 }
 
 function checkRefs(ctx: CheckContext, refs: Ref[], at: Problem["at"], checkOutputField: boolean): void {
@@ -565,11 +564,7 @@ export const pipelineText: PipelineText = {
     if (!parsed.success) {
       return {
         ok: false,
-        problems: parsed.error.issues.map((issue) => ({
-          code: "invalid",
-          text: formatZodIssue(issue as { code: string; message: string; keys?: string[] }),
-          at: locate(issue.path.map((p) => (typeof p === "number" ? p : String(p)))),
-        })),
+        problems: problemsAt(parsed.error, locate),
       };
     }
 
@@ -638,11 +633,7 @@ export const pipelineText: PipelineText = {
     if (!parsed.success) {
       return {
         ok: false,
-        problems: parsed.error.issues.map((issue) => ({
-          code: "invalid",
-          text: formatZodIssue(issue as { code: string; message: string; keys?: string[] }),
-          at: locate(issue.path.map((p) => (typeof p === "number" ? p : String(p)))),
-        })),
+        problems: problemsAt(parsed.error, locate),
       };
     }
 

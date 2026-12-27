@@ -58,8 +58,8 @@ test("help and check work without a server", async () => {
   const checked = await runvo(["check", good, "--json"]);
   expect([checked.code, JSON.parse(checked.out)]).toEqual([0, { ok: true, name: "Demo" }]);
   const bad = join(temp, "bad.yaml");
-  writeFileSync(bad, "version: 1\nsteps: []\n");
-  expect((await runvo(["check", bad])).code).toBe(1);
+  writeFileSync(bad, "version: 1\nname: Demo\nsteps:\n  - id: a\n    type: scrpt\n");
+  expect(await runvo(["check", bad])).toEqual({ code: 1, out: "", err: 'line 5, step a: "type" must be script, agent or approval\n' });
   expect((await runvo(["check", join(temp, "none.yaml")])).code).toBe(1);
 });
 
@@ -151,6 +151,15 @@ test("the exit code of a watched run says whether it succeeded", async () => {
   server.step("one", "lost");
   server.end("failed");
   expect(await runvo(["watch", RUN])).toMatchObject({ code: 1, out: expect.stringContaining("[step] one: unclear\n[run] failed\n") });
+});
+
+test("with more than one step, each line says whose it is", async () => {
+  server.step("build", "succeeded", 1);
+  server.step("check", "succeeded", 2);
+  server.say(1, "one");
+  server.say(2, "two");
+  server.end("succeeded");
+  expect((await runvo(["watch", RUN])).out).toStartWith("build | one\ncheck | two\n");
 });
 
 test("Ctrl+C stops only the watching, at once, and is no success", async () => {
