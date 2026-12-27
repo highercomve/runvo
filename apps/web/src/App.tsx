@@ -4,6 +4,7 @@ import type { Device } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { BrandLogo, PauseContext } from "./components";
+import { EditorPage } from "./EditorPage";
 import { HomePage } from "./HomePage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
@@ -51,18 +52,62 @@ function buildRouter(client: Client, device: Device) {
       const navigate = useNavigate();
       const { projectId } = newPipelineRoute.useParams();
       return (
-        <PipelinePage
+        <EditorPage
           client={client}
           device={device}
           projectId={projectId as c.ProjectId}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
-          onOpenTrustedRepos={() => void navigate({ to: "/projects/$projectId", params: { projectId }, hash: "trusted-repos" })}
-          onSaved={(id, note) => {
-            if (note) savedNotes.set(id, note);
+          onSaved={(id) => {
+            savedNotes.set(id, "Saved.");
             void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
           }}
-          onStartedRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+        />
+      );
+    },
+  });
+
+  const editPipelineRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/projects/$projectId/pipelines/$pipelineId/edit",
+    component: function EditPipelineRoute() {
+      const navigate = useNavigate();
+      const { projectId, pipelineId } = editPipelineRoute.useParams();
+      return (
+        <EditorPage
+          client={client}
+          device={device}
+          projectId={projectId as c.ProjectId}
+          pipelineId={pipelineId as c.PipelineId}
+          onHome={() => void navigate({ to: "/" })}
+          onBackToProject={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+          onSaved={(id) => {
+            savedNotes.set(id, "Saved.");
+            void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
+          }}
+        />
+      );
+    },
+  });
+
+  const copyPipelineRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/projects/$projectId/pipelines/$pipelineId/copy",
+    component: function CopyPipelineRoute() {
+      const navigate = useNavigate();
+      const { projectId, pipelineId } = copyPipelineRoute.useParams();
+      return (
+        <EditorPage
+          client={client}
+          device={device}
+          projectId={projectId as c.ProjectId}
+          copyId={pipelineId as c.PipelineId}
+          onHome={() => void navigate({ to: "/" })}
+          onBackToProject={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+          onSaved={(id) => {
+            savedNotes.set(id, "Saved copy.");
+            void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
+          }}
         />
       );
     },
@@ -89,6 +134,8 @@ function buildRouter(client: Client, device: Device) {
           initialSavedNote={initialSavedNote}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
+          onEdit={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId/edit", params: { projectId, pipelineId } })}
+          onCopy={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId/copy", params: { projectId, pipelineId } })}
           onOpenTrustedRepos={() => void navigate({ to: "/projects/$projectId", params: { projectId }, hash: "trusted-repos" })}
           onSaved={() => {}}
           onStartedRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
@@ -118,7 +165,7 @@ function buildRouter(client: Client, device: Device) {
   });
 
   return createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, projectRoute, newPipelineRoute, pipelineRoute, runRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
   });
 }
 

@@ -1,0 +1,526 @@
+import type * as api from "@runvo/api";
+import type * as c from "@runvo/core";
+import type { EditorScreen, Field } from "@runvo/screens";
+import { showHiddenChars } from "@runvo/screens";
+import { useState } from "react";
+
+const RESULT_FIELDS = new Set(["prompt", "run", "message"]);
+
+function hasValue(field: Field): boolean {
+  const v = field.value;
+  if (v === undefined || v === null || v === "" || v === false) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "object") return Object.keys(v).length > 0;
+  return true;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) return { ...value };
+  return {};
+}
+
+function ChoiceField({ field, id, onSet, onAskAgain }: { field: Extract<Field, { kind: "choice" }>; id: string; onSet: (value: unknown) => void; onAskAgain: () => void }) {
+  if (field.choices.is === "loading") {
+    return (
+      <select id={id} className="input ed-input" disabled value="">
+        <option value="">Loading choices…</option>
+      </select>
+    );
+  }
+  if (field.choices.is === "failed") {
+    const reason = field.choices.problems[0]?.text ?? "Could not load choices.";
+    return (
+      <div className="space-y-1.5">
+        <p className="text-xs m-0" style={{ color: "var(--bad)" }}>
+          {showHiddenChars(reason)}
+        </p>
+        <button type="button" className="btn ed-btn-sm" onClick={onAskAgain}>
+          Ask again
+        </button>
+      </div>
+    );
+  }
+  const options: api.Choice[] = field.choices.value;
+  const current = field.value ?? "";
+  const missing = current !== "" && !options.some((o) => o.id === current);
+  return (
+    <select id={id} className="input ed-input" value={current} aria-invalid={Boolean(field.problem)} onChange={(e) => onSet(e.target.value || undefined)}>
+      <option value="">Default</option>
+      {missing ? <option value={current}>{showHiddenChars(current)} (not in list)</option> : null}
+      {options.map((opt) => (
+        <option key={opt.id} value={opt.id}>
+          {showHiddenChars(opt.name)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function ListField({ field, id, onSet }: { field: Extract<Field, { kind: "list" }>; id: string; onSet: (value: unknown) => void }) {
+  const [draft, setDraft] = useState("");
+  const items = Array.isArray(field.value) ? field.value.map((v) => String(v)) : [];
+  const add = () => {
+    const next = draft.trim();
+    if (!next || items.includes(next)) return;
+    onSet([...items, next]);
+    setDraft("");
+  };
+  return (
+    <div className="space-y-1.5">
+      {items.length > 0 ? (
+        <div className="ed-chips">
+          {items.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className="ed-chip"
+              aria-pressed="true"
+              aria-label={`Remove ${item}`}
+              onClick={() => onSet(items.filter((x) => x !== item).length ? items.filter((x) => x !== item) : undefined)}
+            >
+              {showHiddenChars(item)} ×
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="flex gap-1.5">
+        <input
+          id={id}
+          type="text"
+          className="input ed-input flex-1"
+          value={draft}
+          aria-invalid={Boolean(field.problem)}
+          placeholder="Add item"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="btn ed-btn-sm shrink-0" onClick={add}>
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PairsField({ field, id, onSet }: { field: Extract<Field, { kind: "pairs" }>; id: string; onSet: (value: unknown) => void }) {
+  const [newKey, setNewKey] = useState("");
+  const [newVal, setNewVal] = useState("");
+  const pairs = Object.entries(asRecord(field.value)).map(([k, v]) => [k, v === undefined ? "" : String(v)] as const);
+  const update = (next: Record<string, string>) => {
+    onSet(Object.keys(next).length > 0 ? next : undefined);
+  };
+  const add = () => {
+    const key = newKey.trim();
+    if (!key) return;
+    const next = Object.fromEntries(pairs);
+    next[key] = newVal;
+    update(next);
+    setNewKey("");
+    setNewVal("");
+  };
+  return (
+    <div className="space-y-2">
+      {pairs.map(([k, v]) => (
+        <div key={k} className="flex gap-1.5 items-center">
+          <span className="font-mono text-xs shrink-0 max-w-[90px] truncate" title={k}>
+            {showHiddenChars(k)}
+          </span>
+          <input
+            type="text"
+            className="input ed-input flex-1"
+            aria-label={`${field.label} ${k}`}
+            value={v}
+            onChange={(e) => {
+              const next = Object.fromEntries(pairs);
+              next[k] = e.target.value;
+              update(next);
+            }}
+          />
+          <button
+            type="button"
+            className="btn ed-btn-sm shrink-0"
+            aria-label={`Remove ${k}`}
+            onClick={() => {
+              const next = Object.fromEntries(pairs.filter(([key]) => key !== k));
+              update(next);
+            }}
+          >
+            −
+          </button>
+        </div>
+      ))}
+      <div className="flex gap-1.5">
+        <input id={id} type="text" className="input ed-input flex-1" placeholder="NAME" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
+        <input type="text" className="input ed-input flex-1" placeholder="Value" aria-label={`${field.label} new value`} value={newVal} onChange={(e) => setNewVal(e.target.value)} />
+        <button type="button" className="btn ed-btn-sm shrink-0" onClick={add}>
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function InputsField({ field, id, onSet }: { field: Extract<Field, { kind: "inputs" }>; id: string; onSet: (value: unknown) => void }) {
+  const [newName, setNewName] = useState("");
+  const current = asRecord(field.value);
+  const typeChoices = field.choices.is === "ready" ? field.choices.value : [];
+  const entries = Object.entries(current).map(([name, raw]) => {
+    const rule = asRecord(raw);
+    const type = typeof rule.type === "string" ? rule.type : "string";
+    const required = Boolean(rule.required);
+    const def = rule.default !== undefined ? String(rule.default) : "";
+    return { name, type, required, def };
+  });
+  const saveEntries = (next: Record<string, unknown>) => {
+    onSet(Object.keys(next).length > 0 ? next : undefined);
+  };
+  const add = () => {
+    const name = newName.trim();
+    if (!name || name in current) return;
+    saveEntries({ ...current, [name]: { type: "string" } });
+    setNewName("");
+  };
+  return (
+    <div className="space-y-2">
+      {entries.map((entry) => (
+        <div key={entry.name} className="rounded-lg border p-2 space-y-1.5" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-xs font-semibold">{showHiddenChars(entry.name)}</span>
+            <button
+              type="button"
+              className="btn ed-btn-sm"
+              aria-label={`Remove input ${entry.name}`}
+              onClick={() => {
+                const copy = { ...current };
+                delete copy[entry.name];
+                saveEntries(copy);
+              }}
+            >
+              Remove
+            </button>
+          </div>
+          <div className="flex gap-2 items-center">
+            <select
+              className="input ed-input flex-1"
+              aria-label={`Type of ${entry.name}`}
+              value={entry.type}
+              onChange={(e) => {
+                const rule = { ...asRecord(current[entry.name]), type: e.target.value };
+                saveEntries({ ...current, [entry.name]: rule });
+              }}
+            >
+              {typeChoices.map((ch) => (
+                <option key={ch.id} value={ch.id}>
+                  {ch.name}
+                </option>
+              ))}
+            </select>
+            <label className="flex items-center gap-1.5 text-xs shrink-0">
+              <input
+                type="checkbox"
+                checked={entry.required}
+                onChange={(e) => {
+                  const rule: Record<string, unknown> = { ...asRecord(current[entry.name]) };
+                  if (e.target.checked) rule.required = true;
+                  else delete rule.required;
+                  saveEntries({ ...current, [entry.name]: rule });
+                }}
+              />
+              Required
+            </label>
+          </div>
+          <input
+            type="text"
+            className="input ed-input"
+            aria-label={`Default for ${entry.name}`}
+            placeholder="Default (optional)"
+            value={entry.def}
+            onChange={(e) => {
+              const rule: Record<string, unknown> = { ...asRecord(current[entry.name]) };
+              if (e.target.value === "") delete rule.default;
+              else rule.default = e.target.value;
+              saveEntries({ ...current, [entry.name]: rule });
+            }}
+          />
+        </div>
+      ))}
+      <div className="flex gap-1.5">
+        <input
+          id={id}
+          type="text"
+          className="input ed-input flex-1"
+          placeholder="Input name"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="btn ed-btn-sm shrink-0" onClick={add}>
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ConditionField({ field, id, onSet }: { field: Extract<Field, { kind: "condition" }>; id: string; onSet: (value: unknown) => void }) {
+  const [newKey, setNewKey] = useState("");
+  const [newVal, setNewVal] = useState("");
+  const map = asRecord(field.value);
+  const choices = field.choices.is === "ready" ? field.choices.value : [];
+  const entries = Object.entries(map).map(([k, raw]) => {
+    const obj = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? asRecord(raw) : undefined;
+    const negated = obj !== undefined && "not" in obj;
+    const val = negated ? obj.not : raw;
+    const text = Array.isArray(val) ? val.join(", ") : val === undefined ? "" : String(val);
+    return { key: k, negated, text };
+  });
+  const save = (next: Record<string, unknown>) => onSet(Object.keys(next).length > 0 ? next : undefined);
+  const add = () => {
+    const key = newKey.trim() || choices[0]?.id || "";
+    if (!key) return;
+    save({ ...map, [key]: newVal });
+    setNewKey("");
+    setNewVal("");
+  };
+  return (
+    <div className="space-y-2">
+      {entries.map((entry) => (
+        <div key={entry.key} className="rounded-lg border p-2 space-y-1.5" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-xs truncate">{showHiddenChars(entry.key)}</span>
+            <button
+              type="button"
+              className="btn ed-btn-sm"
+              aria-label={`Remove condition ${entry.key}`}
+              onClick={() => {
+                const copy = { ...map };
+                delete copy[entry.key];
+                save(copy);
+              }}
+            >
+              −
+            </button>
+          </div>
+          <div className="flex gap-1.5 items-center">
+            <label className="flex items-center gap-1 text-xs shrink-0">
+              <input
+                type="checkbox"
+                checked={entry.negated}
+                onChange={(e) => {
+                  save({ ...map, [entry.key]: e.target.checked ? { not: entry.text } : entry.text });
+                }}
+              />
+              not
+            </label>
+            <input
+              type="text"
+              className="input ed-input flex-1"
+              aria-label={`Condition value for ${entry.key}`}
+              value={entry.text}
+              onChange={(e) => {
+                save({ ...map, [entry.key]: entry.negated ? { not: e.target.value } : e.target.value });
+              }}
+            />
+          </div>
+        </div>
+      ))}
+      <div className="flex gap-1.5">
+        {choices.length > 0 ? (
+          <select id={id} className="input ed-input flex-1" value={newKey || choices[0]?.id || ""} onChange={(e) => setNewKey(e.target.value)}>
+            {choices.map((ch) => (
+              <option key={ch.id} value={ch.id}>
+                {showHiddenChars(ch.name)}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input id={id} type="text" className="input ed-input flex-1" placeholder="Field" value={newKey} onChange={(e) => setNewKey(e.target.value)} />
+        )}
+        <input type="text" className="input ed-input flex-1" placeholder="Value" aria-label={`${field.label} value`} value={newVal} onChange={(e) => setNewVal(e.target.value)} />
+        <button type="button" className="btn ed-btn-sm shrink-0" onClick={add}>
+          Add
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FieldRow({ field, earlierSteps, screen, onMutate }: { field: Field; earlierSteps: c.StepName[]; screen: EditorScreen; onMutate: () => void }) {
+  const id = `ed-field-${field.name.replace(/\./g, "-")}`;
+  const set = (value: unknown) => {
+    onMutate();
+    screen.set(field.name, value);
+  };
+  const showInsert = earlierSteps.length > 0 && RESULT_FIELDS.has(field.name);
+
+  if (field.kind === "switch") {
+    return (
+      <div className="ed-field">
+        <label className="flex items-center gap-2 text-sm cursor-pointer min-h-[44px] sm:min-h-[32px]">
+          <input id={id} type="checkbox" className="w-4 h-4" checked={Boolean(field.value)} aria-invalid={Boolean(field.problem)} onChange={(e) => set(e.target.checked)} />
+          <span>{field.label}</span>
+        </label>
+        {field.help ? <p className="ed-help">{field.help}</p> : null}
+        {field.problem ? (
+          <p role="alert" className="ed-field-err">
+            {showHiddenChars(field.problem)}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="ed-field">
+      <label htmlFor={id} className="ed-label">
+        {field.label}
+      </label>
+      {field.kind === "text" ? (
+        <input
+          id={id}
+          type="text"
+          className="input ed-input"
+          value={field.value === undefined || field.value === null ? "" : String(field.value)}
+          aria-invalid={Boolean(field.problem)}
+          onChange={(e) => set(e.target.value)}
+        />
+      ) : field.kind === "code" ? (
+        <textarea
+          id={id}
+          className="textarea ed-textarea"
+          rows={field.name === "run" || field.name === "prompt" ? 4 : 2}
+          spellCheck={false}
+          value={field.value === undefined || field.value === null ? "" : String(field.value)}
+          aria-invalid={Boolean(field.problem)}
+          onChange={(e) => set(e.target.value)}
+        />
+      ) : field.kind === "number" ? (
+        <input
+          id={id}
+          type="number"
+          className="input ed-input"
+          value={field.value === undefined || field.value === null ? "" : String(field.value)}
+          aria-invalid={Boolean(field.problem)}
+          onChange={(e) => set(e.target.value === "" ? undefined : Number(e.target.value))}
+        />
+      ) : field.kind === "choice" ? (
+        <ChoiceField field={field} id={id} onSet={set} onAskAgain={() => screen.askChoicesAgain()} />
+      ) : field.kind === "list" ? (
+        <ListField field={field} id={id} onSet={set} />
+      ) : field.kind === "pairs" ? (
+        <PairsField field={field} id={id} onSet={set} />
+      ) : field.kind === "inputs" ? (
+        <InputsField field={field} id={id} onSet={set} />
+      ) : field.kind === "condition" ? (
+        <ConditionField field={field} id={id} onSet={set} />
+      ) : null}
+      {showInsert ? (
+        <div className="mt-1.5 space-y-1">
+          <span className="text-xs block" style={{ color: "var(--muted)" }}>
+            Insert a result
+          </span>
+          <div className="ed-chips">
+            {earlierSteps.map((step) => (
+              <button
+                key={step}
+                type="button"
+                className="ed-chip"
+                onClick={() => {
+                  onMutate();
+                  screen.insertResultOf(step, field.name);
+                }}
+              >
+                {showHiddenChars(step)}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {field.help ? <p className="ed-help">{field.help}</p> : null}
+      {field.problem ? (
+        <p role="alert" className="ed-field-err">
+          {showHiddenChars(field.problem)}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function EditorFields({
+  title,
+  subtitle,
+  fields,
+  earlierSteps,
+  screen,
+  stepProblems,
+  onMutate,
+}: {
+  title: string;
+  subtitle?: string;
+  fields: Field[];
+  earlierSteps: c.StepName[];
+  screen: EditorScreen;
+  stepProblems: c.Problem[];
+  onMutate: () => void;
+}) {
+  const groups: { name: string; items: Field[] }[] = [];
+  for (const field of fields) {
+    const existing = groups.find((g) => g.name === field.inGroup);
+    if (existing) existing.items.push(field);
+    else groups.push({ name: field.inGroup, items: [field] });
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-baseline justify-between gap-2 pb-1">
+        <h2 className="text-base font-bold m-0 break-words min-w-0">{showHiddenChars(title)}</h2>
+        {subtitle ? (
+          <span className="text-xs shrink-0" style={{ color: "var(--muted)" }}>
+            {subtitle}
+          </span>
+        ) : null}
+      </div>
+
+      {stepProblems.length > 0 ? (
+        <div role="alert" className="space-y-1 pb-1">
+          {stepProblems.map((p) => (
+            <p key={`${p.code}-${p.at?.field ?? ""}-${p.text}`} className="ed-field-err">
+              {showHiddenChars(p.text)}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
+      {groups.map((group, idx) => {
+        const setCount = group.items.filter(hasValue).length;
+        return (
+          <details key={group.name} className="ed-details" open={idx === 0}>
+            <summary className="ed-summary">
+              <span>{group.name}</span>
+              {idx > 0 && setCount > 0 ? (
+                <span className="text-xs font-normal" style={{ color: "var(--muted)" }}>
+                  {setCount} set
+                </span>
+              ) : null}
+            </summary>
+            <div className="ed-fields-list">
+              {group.items.map((field) => (
+                <FieldRow key={field.name} field={field} earlierSteps={earlierSteps} screen={screen} onMutate={onMutate} />
+              ))}
+            </div>
+          </details>
+        );
+      })}
+    </div>
+  );
+}

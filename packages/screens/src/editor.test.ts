@@ -257,6 +257,26 @@ test("a refused save keeps YAML, reports a changed version, and a second save ca
   screen.close();
 });
 
+test("a refused removal or a failed save can be followed by saving; a refused name can't", async () => {
+  let answers = 0;
+  const api = fakeClient({
+    "pipeline.save": () => (++answers === 1 ? refuse("unavailable", "The server is busy.") : ok({ id, project, name: "New pipeline", on: true, version: 2, images: [], savedInputs: [] })),
+    "agent.list": () => ok([]),
+  });
+  const screen = openEditor(api, device(), { project });
+  screen.edit({ do: "remove", step: "first" });
+  expect(screen.now().problems).toHaveLength(1);
+  expect(screen.now().canSave).toBe(true);
+  screen.pick("first");
+  screen.set("id", "not a name");
+  expect(screen.now().canSave).toBe(false);
+  screen.set("run", "echo Hi");
+  expect((await screen.save()).ok).toBe(false);
+  expect(screen.now().problems[0]?.text).toBe("The server is busy.");
+  expect((await screen.save()).ok).toBe(true);
+  screen.close();
+});
+
 test("hundreds of fixed-seed edits keep YAML and drawing aligned, with exact first YAML after undo", () => {
   const screen = openEditor(client(), device(), { project, yaml });
   const first = screen.now().yaml;

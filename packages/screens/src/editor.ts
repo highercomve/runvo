@@ -160,6 +160,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       return { ...base, kind: d.kind, value };
     });
   };
+  // A refused move, removal or save changes nothing, so it can be tried again; a refused field value must be corrected first.
+  const blocked = () => localProblems.length > 0 || actionProblems.some((p) => p.at?.field !== undefined);
   const readState = () => ({
     drawing,
     ...(picked && { picked }),
@@ -168,7 +170,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     ...(yamlBroken && { yamlBroken }),
     canUndo: history.length > 0,
     canRedo: future.length > 0,
-    canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && problems().length === 0 && yaml !== savedYaml,
+    canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && !blocked() && yaml !== savedYaml,
     saving,
     changedMeanwhile,
     problems: problems(),

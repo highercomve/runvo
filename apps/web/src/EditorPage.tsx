@@ -1,0 +1,470 @@
+import type { Client } from "@runvo/client";
+import type * as c from "@runvo/core";
+import { type Device, findHiddenChars, openEditor, showHiddenChars } from "@runvo/screens";
+import { useBlocker } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PageShell, ProblemsList, ProjectName } from "./components";
+import { type DragSource, EditorCanvas, makeScriptStep } from "./EditorCanvas";
+import { EditorFields } from "./EditorFields";
+import { useScreen, useWatched } from "./useScreen";
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return target.isContentEditable;
+}
+
+function readPipelineNameFromYaml(yaml: string): string | undefined {
+  const match = yaml.match(/^name:\s*(.+)$/m);
+  if (!match?.[1]) return undefined;
+  return match[1].trim().replace(/^["']|["']$/g, "");
+}
+
+function findEarlierSteps(drawing: { rows: { steps: { name: c.StepName }[] }[] }, picked?: c.StepName): c.StepName[] {
+  if (!picked) return [];
+  const rowIndex = drawing.rows.findIndex((r) => r.steps.some((s) => s.name === picked));
+  if (rowIndex <= 0) return [];
+  return drawing.rows.slice(0, rowIndex).flatMap((r) => r.steps.map((s) => s.name));
+}
+
+export function EditorPage({
+  client,
+  device,
+  projectId,
+  pipelineId,
+  copyId,
+  onHome,
+  onBackToProject,
+  onSaved,
+}: {
+  client: Client;
+  device: Device;
+  projectId: c.ProjectId;
+  pipelineId?: c.PipelineId;
+  copyId?: c.PipelineId;
+  onHome: () => void;
+  onBackToProject: () => void;
+  onSaved: (id: c.PipelineId) => void;
+}) {
+  const { screen, state } = useScreen(
+    () => openEditor(client, device, { project: projectId, ...(pipelineId && { pipeline: pipelineId }), ...(copyId && { copy: copyId }) }),
+    [client, device, projectId, pipelineId, copyId],
+  );
+  const liveState = useWatched(client.live.state);
+  const offline = liveState !== "connected";
+  const [view, setView] = useState<"drawing" | "yaml">("drawing");
+  const [drag, setDrag] = useState<DragSource | undefined>(undefined);
+  const [liveMessage, setLiveMessage] = useState("");
+  const [removedNotice, setRemovedNotice] = useState<string | undefined>(undefined);
+  const [savedYaml, setSavedYaml] = useState<string | undefined>(undefined);
+  const [saveError, setSaveError] = useState<string | undefined>(undefined);
+  const allowNextNavigateRef = useRef(false);
+  const justDraggedRef = useRef(false);
+
+  const loaded = state !== undefined && !state.loading;
+  useEffect(() => {
+    if (loaded && savedYaml === undefined && state) {
+      setSavedYaml(state.yaml);
+    }
+  }, [loaded, savedYaml, state]);
+
+  const dirty = loaded && savedYaml !== undefined && state.yaml !== savedYaml;
+
+  useBlocker({
+    shouldBlockFn: () => {
+      if (!dirty || allowNextNavigateRef.current) {
+        allowNextNavigateRef.current = false;
+        return false;
+      }
+      return !window.confirm("You have unsaved changes. Leave without saving?");
+    },
+    enableBeforeUnload: dirty,
+  });
+
+  // Global Ctrl+Z / Ctrl+Shift+Z outside text inputs.
+  useEffect(() => {
+    if (!screen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableElement(e.target)) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && e.shiftKey) {
+        e.preventDefault();
+        setRemovedNotice(undefined);
+        screen.redo();
+      } else if (key === "z") {
+        e.preventDefault();
+        setRemovedNotice(undefined);
+        screen.undo();
+      } else if (key === "y") {
+        e.preventDefault();
+        setRemovedNotice(undefined);
+        screen.redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [screen]);
+
+  const confirmLeave = (next: () => void) => {
+    if (dirty && !window.confirm("You have unsaved changes. Leave without saving?")) return;
+    allowNextNavigateRef.current = true;
+    next();
+  };
+
+  const hiddenYamlLines = useMemo(() => findHiddenChars(state?.yaml ?? ""), [state?.yaml]);
+
+  if (!state || !screen || state.loading) {
+    return (
+      <PageShell
+        onHome={() => confirmLeave(onHome)}
+        offline={offline}
+        breadcrumbs={
+          <>
+            <span>/</span>
+            <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
+              <ProjectName client={client} id={projectId} />
+            </button>
+          </>
+        }
+        right={
+          <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBackToProject)}>
+            Back
+          </button>
+        }
+      >
+        <div className="space-y-4" role="status" aria-busy="true" aria-label="Loading editor">
+          <div className="h-10 w-64 rounded-md animate-pulse" style={{ backgroundColor: "var(--surface-alt)" }} />
+          <div className="h-[420px] w-full rounded-xl animate-pulse" style={{ backgroundColor: "var(--surface-alt)" }} />
+        </div>
+      </PageShell>
+    );
+  }
+
+  const nameField = !state.picked ? state.fields.find((f) => f.name === "name")?.value : undefined;
+  const pipelineName = typeof nameField === "string" && nameField.trim() ? nameField : readPipelineNameFromYaml(state.yaml) || "New pipeline";
+  const pickedRow = state.picked ? state.drawing.rows.find((r) => r.group === state.picked || r.steps.some((s) => s.name === state.picked)) : undefined;
+  const pickedStep = state.picked ? pickedRow?.steps.find((s) => s.name === state.picked) : undefined;
+  const isGroupPicked = Boolean(state.picked && pickedRow?.group === state.picked);
+  const earlierSteps = findEarlierSteps(state.drawing, state.picked);
+  const panelTitle = isGroupPicked ? "At the same time" : pickedStep ? pickedStep.title : "Pipeline";
+  const panelSubtitle = isGroupPicked ? "Group" : pickedStep ? pickedStep.type : undefined;
+  const stepProblems = state.picked ? state.problems.filter((p) => p.at?.step === state.picked) : [];
+
+  const saveReason = state.saving
+    ? "Saving…"
+    : state.changedMeanwhile
+      ? "Changed elsewhere"
+      : state.yamlBroken
+        ? "Fix YAML first"
+        : state.commentsAtRisk.length > 0
+          ? "Confirm comments first"
+          : state.problems.length > 0
+            ? state.problems.length > 1
+              ? `${state.problems.length} problems`
+              : "1 problem"
+            : !dirty
+              ? "No changes"
+              : undefined;
+
+  const handleSave = async () => {
+    setSaveError(undefined);
+    const sentYaml = screen.now().yaml;
+    const result = await screen.save();
+    if (result.ok) {
+      setSavedYaml(sentYaml);
+      if (screen.now().yaml === sentYaml) {
+        allowNextNavigateRef.current = true;
+        onSaved(result.value);
+      } else {
+        setLiveMessage("Saved earlier changes. Newer edits are still unsaved.");
+      }
+    } else if (!screen.now().changedMeanwhile) {
+      setSaveError(result.problems[0]?.text ?? "Could not save.");
+    }
+  };
+
+  const handleTakeNewer = async () => {
+    setSaveError(undefined);
+    setRemovedNotice(undefined);
+    const result = await screen.takeNewerVersion();
+    if (result.ok) {
+      setSavedYaml(screen.now().yaml);
+      setLiveMessage("Loaded the newer version.");
+    }
+  };
+
+  const handleSaveAnyway = async () => {
+    setSaveError(undefined);
+    const sentYaml = screen.now().yaml;
+    const result = await screen.saveAnyway();
+    if (result.ok) {
+      setSavedYaml(sentYaml);
+      if (screen.now().yaml === sentYaml) {
+        allowNextNavigateRef.current = true;
+        onSaved(result.value);
+      } else {
+        setLiveMessage("Saved earlier changes. Newer edits are still unsaved.");
+      }
+    } else {
+      setSaveError(result.problems[0]?.text ?? "Could not save.");
+    }
+  };
+
+  return (
+    <PageShell
+      onHome={() => confirmLeave(onHome)}
+      offline={offline}
+      breadcrumbs={
+        <>
+          <span>/</span>
+          <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
+            <ProjectName client={client} id={projectId} />
+          </button>
+          <span>/</span>
+          <span className="font-semibold truncate" style={{ color: "var(--ink)" }}>
+            {showHiddenChars(pipelineName)}
+          </span>
+        </>
+      }
+      right={
+        <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBackToProject)}>
+          Back
+        </button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          {liveMessage}
+        </div>
+
+        {state.draft ? (
+          <div role="status" className="ed-banner ed-banner-asks">
+            <span>You have unsaved changes from before.</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="btn ed-btn-sm btn-primary"
+                onClick={() => {
+                  setRemovedNotice(undefined);
+                  screen.restoreDraft();
+                  setLiveMessage("Draft restored.");
+                }}
+              >
+                Restore
+              </button>
+              <button
+                type="button"
+                className="btn ed-btn-sm"
+                onClick={() => {
+                  screen.discardDraft();
+                  setLiveMessage("Draft discarded.");
+                }}
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {state.commentsAtRisk.length > 0 ? (
+          <div role="alert" className="ed-banner ed-banner-asks">
+            <div className="min-w-0">
+              <p className="font-semibold m-0">This change would remove {state.commentsAtRisk.length === 1 ? "a comment" : `${state.commentsAtRisk.length} comments`} from the YAML.</p>
+              <p className="text-xs font-mono m-0 mt-1 truncate">{state.commentsAtRisk.join(" · ")}</p>
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button type="button" className="btn ed-btn-sm btn-danger" onClick={() => screen.confirmCommentLoss(true)}>
+                Remove comments
+              </button>
+              <button type="button" className="btn ed-btn-sm" onClick={() => screen.confirmCommentLoss(false)}>
+                Keep them
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {state.changedMeanwhile ? (
+          <div role="alert" className="ed-banner ed-banner-asks">
+            <span className="font-semibold">Someone else saved a newer version of this pipeline.</span>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn ed-btn-sm" onClick={() => void handleTakeNewer()}>
+                Take the newer version
+              </button>
+              <button type="button" className="btn ed-btn-sm btn-primary" onClick={() => void handleSaveAnyway()}>
+                Save mine anyway
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {saveError && !state.problems.some((p) => p.text === saveError) ? (
+          <div role="alert" className="ed-banner ed-banner-bad">
+            <span>{showHiddenChars(saveError)}</span>
+          </div>
+        ) : null}
+
+        {!state.changedMeanwhile && state.problems.length > 0 && view === "drawing" ? <ProblemsList problems={state.problems} title="Problems" /> : null}
+
+        <div className="ed">
+          <div className="ed-bar">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-ed-palette="script"
+                className="ed-pal ed-script"
+                title="Drag into the pipeline, or press to add at the end"
+                disabled={Boolean(state.yamlBroken)}
+                onClick={() => {
+                  if (justDraggedRef.current) return;
+                  setRemovedNotice(undefined);
+                  const step = makeScriptStep(state.drawing);
+                  screen.edit({ do: "add", step, at: "last" });
+                  if (screen.now().drawing.rows.some((r) => r.steps.some((s) => s.name === step.id))) {
+                    screen.pick(step.id);
+                    setLiveMessage(`Added ${step.id} last.`);
+                  } else {
+                    setLiveMessage(screen.now().problems[0]?.text ?? "Could not add step.");
+                  }
+                }}
+              >
+                + Script
+              </button>
+              <button type="button" className="ed-pal ed-agent" disabled title="Comes later" aria-label="Agent — Comes later">
+                Agent <small className="ed-later">Comes later</small>
+              </button>
+              <button type="button" className="ed-pal ed-approval" disabled title="Comes later" aria-label="Approval — Comes later">
+                Approval <small className="ed-later">Comes later</small>
+              </button>
+            </div>
+
+            <div className="flex-1" />
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                className="btn ed-btn-sm"
+                aria-label="Undo"
+                title="Undo (Ctrl+Z)"
+                disabled={!state.canUndo}
+                onClick={() => {
+                  setRemovedNotice(undefined);
+                  screen.undo();
+                  setLiveMessage("Undone.");
+                }}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                className="btn ed-btn-sm"
+                aria-label="Redo"
+                title="Redo (Ctrl+Shift+Z)"
+                disabled={!state.canRedo}
+                onClick={() => {
+                  setRemovedNotice(undefined);
+                  screen.redo();
+                  setLiveMessage("Redone.");
+                }}
+              >
+                Redo
+              </button>
+              <fieldset className="ed-seg m-0 p-0" aria-label="Editor view">
+                <button type="button" aria-pressed={view === "drawing"} onClick={() => setView("drawing")}>
+                  Drawing
+                </button>
+                <button type="button" aria-pressed={view === "yaml"} onClick={() => setView("yaml")}>
+                  YAML
+                </button>
+              </fieldset>
+              <button type="button" className="btn btn-primary ed-btn-sm" disabled={!state.canSave} title={saveReason} onClick={() => void handleSave()}>
+                {state.saving ? "Saving…" : "Save"}
+              </button>
+              {!state.canSave && saveReason ? (
+                <span className="text-xs" style={{ color: "var(--muted)" }}>
+                  {saveReason}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="ed-split">
+            <EditorCanvas
+              pipelineName={pipelineName}
+              drawing={state.drawing}
+              {...(state.picked && { picked: state.picked })}
+              disabled={Boolean(state.yamlBroken)}
+              drag={drag}
+              setDrag={setDrag}
+              justDraggedRef={justDraggedRef}
+              screen={screen}
+              onPick={(step) => {
+                screen.pick(step);
+                if (view === "yaml" && window.innerWidth > 700) setView("drawing");
+              }}
+              onAnnounce={setLiveMessage}
+              onClearNotice={() => setRemovedNotice(undefined)}
+              onRemoved={(name) => setRemovedNotice(name)}
+              {...(removedNotice !== undefined && { removedNotice })}
+              onUndoRemove={() => {
+                setRemovedNotice(undefined);
+                screen.undo();
+                setLiveMessage("Restored removed step.");
+              }}
+            />
+
+            <aside className="ed-pn" aria-label={view === "yaml" ? "YAML editor" : "Details"}>
+              {view === "yaml" ? (
+                <div className="space-y-2">
+                  <label htmlFor="editor-yaml" className="block text-sm font-semibold">
+                    Pipeline YAML
+                  </label>
+                  <textarea
+                    id="editor-yaml"
+                    className="textarea textarea-code"
+                    rows={Math.min(34, Math.max(18, state.yaml.split("\n").length + 2))}
+                    spellCheck={false}
+                    aria-invalid={Boolean(state.yamlBroken)}
+                    value={state.yaml}
+                    onChange={(e) => {
+                      setRemovedNotice(undefined);
+                      screen.typeYaml(e.target.value);
+                    }}
+                  />
+                  {hiddenYamlLines.length > 0 ? (
+                    <div role="alert" className="ed-banner ed-banner-asks text-xs">
+                      Hidden or direction-changing characters found on {hiddenYamlLines.map((h) => `line ${h.line} (${h.codes.join(", ")})`).join("; ")}.
+                    </div>
+                  ) : null}
+                  {state.yamlBroken ? (
+                    <div role="alert" className="ed-banner ed-banner-bad text-xs">
+                      <span>
+                        {state.yamlBroken.at?.line !== undefined ? `Line ${state.yamlBroken.at.line}: ` : ""}
+                        {showHiddenChars(state.yamlBroken.text)}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-xs m-0 font-medium" style={{ color: "var(--good)" }}>
+                      Valid YAML
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <EditorFields
+                  title={panelTitle}
+                  {...(panelSubtitle !== undefined && { subtitle: panelSubtitle })}
+                  fields={state.fields}
+                  earlierSteps={earlierSteps}
+                  screen={screen}
+                  stepProblems={stepProblems}
+                  onMutate={() => setRemovedNotice(undefined)}
+                />
+              )}
+            </aside>
+          </div>
+        </div>
+      </div>
+    </PageShell>
+  );
+}

@@ -1,0 +1,383 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { type CDPSession, chromium, type Page } from "@playwright/test";
+
+const distDir = join(import.meta.dir, "../dist");
+const p1 = "01900000-0000-7000-8000-000000000001";
+const pipe1 = "01900000-0000-7000-8000-000000000010";
+const pipeNew = "01900000-0000-7000-8000-000000000020";
+
+const baseYaml = `version: 1
+name: Build the site
+inputs:
+  branch:
+    type: string
+    default: main
+steps:
+  - id: prepare
+    type: script
+    image: oven/bun:1
+    run: bun install
+`;
+
+const mime = (path: string) => {
+  if (path.endsWith(".html")) return "text/html; charset=utf-8";
+  if (path.endsWith(".js")) return "application/javascript; charset=utf-8";
+  if (path.endsWith(".css")) return "text/css; charset=utf-8";
+  if (path.endsWith(".svg")) return "image/svg+xml";
+  if (path.endsWith(".png")) return "image/png";
+  if (path.endsWith(".ico")) return "image/x-icon";
+  if (path.endsWith(".webmanifest")) return "application/manifest+json";
+  return "application/octet-stream";
+};
+
+type SaveInput = { project?: string; id?: string; basedOn?: number; yaml?: string };
+
+function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, index: number) => Response | Promise<Response> }) {
+  let savedYaml = opts?.yaml ?? baseYaml;
+  let version = 1;
+  const savedInputs: SaveInput[] = [];
+  const ok = (value: unknown) => Response.json({ ok: true, value });
+  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/api/live") {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(": keepalive\n\n"));
+          },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      }
+      if (url.pathname.startsWith("/api/")) {
+        const action = url.pathname.slice(5);
+        const raw = req.method === "POST" ? await req.text() : "";
+        const parsed = raw ? (JSON.parse(raw) as { input?: Record<string, unknown> }) : {};
+        const input = (parsed.input ?? {}) as SaveInput;
+        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
+        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version, images: [], savedInputs: [] }] });
+        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version, yaml: savedYaml, images: [], savedInputs: [] });
+        if (action === "pipeline.check") return ok({ problems: [] });
+        if (action === "pipeline.save") {
+          savedInputs.push(input);
+          if (opts?.saveHandler) return opts.saveHandler(input, savedInputs.length);
+          if (typeof input.yaml === "string") savedYaml = input.yaml;
+          version++;
+          const id = input.id ?? pipeNew;
+          return ok({ id, project: p1, name: "Build the site", on: true, version, images: [], savedInputs: [] });
+        }
+        if (action === "run.list") return ok({ items: [] });
+        return refuse("unavailable", `${action} not mocked`, 503);
+      }
+      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const file = Bun.file(filePath);
+      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+    },
+  });
+
+  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs };
+}
+
+async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 12 });
+  await page.mouse.up();
+}
+
+async function touchDrag(cdp: CDPSession, from: { x: number; y: number }, to: { x: number; y: number }, id = 1) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: from.x, y: from.y, id }],
+  });
+  const steps = 10;
+  for (let i = 1; i <= steps; i++) {
+    const x = from.x + ((to.x - from.x) * i) / steps;
+    const y = from.y + ((to.y - from.y) * i) / steps;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x, y, id }],
+    });
+  }
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+
+test("1200 px mouse drag builds two steps and parallel group, checks saved YAML, remove/undo banner hides on edit", async () => {
+  const { server, base, savedInputs } = startServer();
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: "light" });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-step-card="first"]').waitFor();
+
+    // untouched new pipeline can be saved, and leaving does NOT ask
+    expect(await page.getByRole("button", { name: "Save", exact: true }).isEnabled()).toBe(true);
+    let dialogs = 0;
+    page.once("dialog", async (d) => {
+      dialogs++;
+      await d.dismiss();
+    });
+    await page.getByRole("button", { name: "Back" }).click();
+    expect(dialogs).toBe(0);
+    await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-step-card="first"]').waitFor();
+
+    // Drag Script palette to bottom gap (2nd step)
+    const palBox = await page.locator('[data-ed-palette="script"]').boundingBox();
+    const firstBox = await page.locator('[data-step-card="first"]').boundingBox();
+    if (!palBox || !firstBox) throw new Error("Missing boxes");
+    await mouseDrag(page, { x: palBox.x + palBox.width / 2, y: palBox.y + palBox.height / 2 }, { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height + 16 });
+    await page.locator('[data-step-card="script"]').waitFor();
+
+    // Drag Script palette beside "first" (parallel step)
+    const palBox2 = await page.locator('[data-ed-palette="script"]').boundingBox();
+    const firstBox2 = await page.locator('[data-step-card="first"]').boundingBox();
+    if (!palBox2 || !firstBox2) throw new Error("Missing boxes");
+    await mouseDrag(page, { x: palBox2.x + palBox2.width / 2, y: palBox2.y + palBox2.height / 2 }, { x: firstBox2.x + firstBox2.width + 20, y: firstBox2.y + firstBox2.height / 2 });
+    await page.locator(".ed-grp").waitFor();
+    // The new step lands where it was dropped: right of "first", also between two members.
+    const order = () => page.locator("[data-step-card]").evaluateAll((cards) => cards.map((card) => card.getAttribute("data-step-card")));
+    expect(await order()).toEqual(["first", "script-2", "script"]);
+    const between = await page.locator('[data-step-card="first"]').boundingBox();
+    if (!between) throw new Error("Missing boxes");
+    await mouseDrag(page, { x: palBox2.x + palBox2.width / 2, y: palBox2.y + palBox2.height / 2 }, { x: between.x + between.width + 20, y: between.y + between.height / 2 });
+    await page.locator('[data-step-card="script-3"]').waitFor();
+    expect(await order()).toEqual(["first", "script-3", "script-2", "script"]);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+
+    // Every member of a group has its own place
+    await page.mouse.move(palBox2.x + palBox2.width / 2, palBox2.y + palBox2.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(palBox2.x + palBox2.width / 2 + 12, palBox2.y + palBox2.height / 2 + 24, { steps: 4 });
+    const besideTargets = await page.locator('[data-place-kind="beside"]').count();
+    expect(besideTargets).toBe(3);
+    // Escape cancels drag without changing steps
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    expect(await page.locator("[data-step-card]").count()).toBe(3);
+
+    // Remove shows notice, and editing hides the notice immediately
+    await page.getByRole("button", { name: "Remove script", exact: true }).click();
+    await page.locator(".ed-msg").getByText("Removed script.").waitFor();
+    await page.getByLabel("Name").fill("Changed pipeline");
+    expect(await page.locator(".ed-msg").count()).toBe(0);
+
+    // Removing the only step does NOT say "Removed"
+    await page.getByRole("button", { name: "Remove script-2", exact: true }).click();
+    await page.locator(".ed-msg").waitFor();
+    await page.getByRole("button", { name: "Remove first", exact: true }).click();
+    expect(await page.locator(".ed-msg").getByText("Removed first.").count()).toBe(0);
+    await page.locator('[data-step-card="first"]').waitFor();
+    // Next edit clears the refused-removal action problem
+    await page.getByLabel("Name").fill("Changed pipeline");
+
+    // Save and check body.input.yaml sent to server
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForURL(`**/pipelines/${pipeNew}`);
+    expect(savedInputs[0]?.yaml).toContain("name: Changed pipeline");
+    expect(savedInputs[0]?.yaml).toContain("id: first");
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 30_000);
+
+test("390 px real touch drag by handle, second finger ignored, no sideways scroll", async () => {
+  const { server, base, savedInputs } = startServer();
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "light" });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    const cdp = await ctx.newCDPSession(page);
+    await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-step-card="first"]').waitFor();
+
+    // Real touch drag Script palette to bottom gap
+    const palBox = await page.locator('[data-ed-palette="script"]').boundingBox();
+    const firstBox = await page.locator('[data-step-card="first"]').boundingBox();
+    if (!palBox || !firstBox) throw new Error("Missing boxes");
+    await touchDrag(cdp, { x: palBox.x + palBox.width / 2, y: palBox.y + palBox.height / 2 }, { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height + 24 }, 1);
+    await page.locator('[data-step-card="script"]').waitFor();
+
+    // Real touch drag of handle with a stray second finger (id=2) that must not end or move the drag
+    const handleBox = await page.locator('[data-step-card="script"] .ed-handle').boundingBox();
+    const targetBox = await page.locator('[data-step-card="first"]').boundingBox();
+    if (!handleBox || !targetBox) throw new Error("Missing handle or target box");
+    const sx = handleBox.x + handleBox.width / 2;
+    const sy = handleBox.y + handleBox.height / 2;
+    const tx = targetBox.x + targetBox.width + 18;
+    const ty = targetBox.y + targetBox.height / 2;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: sx, y: sy, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: sx, y: sy - 20, id: 1 },
+        { x: 200, y: 400, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ x: 200, y: 400, id: 2 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: tx, y: ty, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.locator(".ed-grp").waitFor();
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow).toBe(false);
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForURL(`**/pipelines/${pipeNew}`);
+    expect(savedInputs[0]?.yaml).toContain("parallel:");
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 30_000);
+
+test("typing during in-flight save keeps user in editor and next save updates the same pipeline", async () => {
+  let releaseFirstSave = () => {};
+  const firstSaveGate = new Promise<void>((resolve) => {
+    releaseFirstSave = resolve;
+  });
+  let firstSaveArrived = () => {};
+  const firstSaveStarted = new Promise<void>((resolve) => {
+    firstSaveArrived = resolve;
+  });
+  const { server, base, savedInputs } = startServer({
+    saveHandler: async (input, index) => {
+      if (index === 1) {
+        firstSaveArrived();
+        await firstSaveGate;
+      }
+      return Response.json({
+        ok: true,
+        value: { id: input.id ?? pipeNew, project: p1, name: "Build", on: true, version: index, images: [], savedInputs: [] },
+      });
+    },
+  });
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: "light" });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-step-card="first"]').waitFor();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await firstSaveStarted;
+
+    // Edit while save is running
+    await page.getByLabel("Name").fill("Typed during save");
+    releaseFirstSave();
+    await page.waitForTimeout(150);
+
+    // Must stay in editor (not navigate away), still dirty
+    expect(page.url()).toContain("/pipelines/new");
+    expect(await page.getByRole("button", { name: "Save", exact: true }).isEnabled()).toBe(true);
+
+    // Second save must update the same pipeline id
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForURL(`**/pipelines/${pipeNew}`);
+    expect(savedInputs.length).toBe(2);
+    expect(savedInputs[1]?.id).toBe(pipeNew);
+    expect(savedInputs[1]?.yaml).toContain("Typed during save");
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 30_000);
+
+test("keyboard-only edit, focus after Delete, edit and empty every field kind, check sent YAML", async () => {
+  const { server, base, savedInputs } = startServer();
+  const browser = await chromium.launch();
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: "light" });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-step-card="prepare"]').waitFor();
+
+    // Add a step via keyboard and move it beside prepare
+    await page.getByRole("button", { name: "Add a step at the end" }).focus();
+    await page.keyboard.press("Enter");
+    await page.locator('[data-step-card="script"]').waitFor();
+    await page.getByRole("button", { name: "Move script to" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Beside prepare (at the same time)" }).focus();
+    await page.keyboard.press("Enter");
+    await page.locator(".ed-grp").waitFor();
+
+    // Delete by keyboard focuses remaining step
+    await page.locator('[data-step-card="script"] .ed-card-main').focus();
+    await page.keyboard.press("Delete");
+    await page.locator(".ed-msg").getByText("Removed script.").waitFor();
+    const focusedCard = await page.evaluate(() => document.activeElement?.closest("[data-step-card]")?.getAttribute("data-step-card") ?? "");
+    expect(focusedCard).toBe("prepare");
+
+    // Undo brings script back
+    await page.keyboard.press("Control+z");
+    await page.locator('[data-step-card="script"]').waitFor();
+
+    // Edit fields of each kind, then empty one
+    await page.getByRole("button", { name: /Build the site/ }).click();
+    await page.getByLabel("Name").fill("Renamed");
+    await page.getByLabel("Inputs").fill("topic");
+    await page.locator(".ed-pn").getByRole("button", { name: "Add" }).first().click();
+    await page.getByText("Concurrency").click();
+    await page.getByLabel("Only one at a time for").fill("branch");
+    await page.getByLabel("If already running").selectOption("skip");
+
+    await page.locator('[data-step-card="script"] .ed-card-main').click();
+    await page.getByLabel("Commands").fill("echo edited");
+    await page.getByText("When it runs").click();
+    await page.getByLabel("Try again").fill("2");
+    await page.getByLabel("Try again").fill("");
+    await page.getByLabel("Go on if this fails").check();
+    await page.getByText("Tools and secrets").click();
+    await page.getByLabel("Secrets").fill("API_KEY");
+    await page
+      .locator(".ed-field")
+      .filter({ has: page.getByLabel("Secrets") })
+      .getByRole("button", { name: "Add" })
+      .click();
+    await page.getByLabel("Values", { exact: true }).fill("FOO");
+    await page.getByLabel("Values new value").fill("bar");
+    await page
+      .locator(".ed-field")
+      .filter({ has: page.getByLabel("Values", { exact: true }) })
+      .getByRole("button", { name: "Add" })
+      .click();
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForURL(`**/pipelines/${pipe1}`);
+    const sentYaml = savedInputs[0]?.yaml ?? "";
+    expect(sentYaml).toContain("name: Renamed");
+    expect(sentYaml).toContain("on_conflict: skip");
+    expect(sentYaml).toContain("echo edited");
+    expect(sentYaml).toContain("continue_on_error: true");
+    expect(sentYaml).toContain("API_KEY");
+    expect(sentYaml).toContain("FOO: bar");
+    expect(sentYaml).not.toContain("retry:");
+
+    await ctx.close();
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 30_000);

@@ -125,14 +125,14 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
     await page.getByText("Can't sign out right now.").waitFor();
     failSignOut = false;
 
-    // Points 1 & 6: unsaved YAML disables Start ("Save first") and asks before leaving
+    // Points 1 & 6: Edit opens the editor, unsaved change asks before leaving
     await page.getByText("Website").click();
     await page.getByText("Build the site").first().click();
     await page.getByRole("heading", { name: "Build the site" }).waitFor();
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "YAML" }).click();
     const yamlBox = page.getByLabel("Pipeline YAML");
     await yamlBox.fill(`${sampleYaml}\n# unsaved`);
-    const startBtn = page.getByRole("button", { name: "Save first" });
-    expect(await startBtn.isDisabled()).toBe(true);
 
     let dialogCount = 0;
     page.once("dialog", async (dialog) => {
@@ -141,7 +141,6 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
     });
     await page.getByRole("button", { name: "Back" }).click();
     expect(dialogCount).toBe(1);
-    expect(await page.getByRole("heading", { name: "Build the site" }).isVisible()).toBe(true);
 
     // Points 4 & 5: 12 steps at 390 px, picked step stays picked on live advance, confirm + refusal focused near button
     page.once("dialog", (d) => d.accept());
@@ -451,20 +450,23 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     await page.getByText("The disk is nearly full. No new steps start until there is room.").waitFor();
     expect(await page.getByRole("button", { name: /^Resume/ }).count()).toBe(1);
 
-    // Item 7 & 11: Save on /pipelines/new keeps "Saved version 1." on /pipelines/<id>, then Save is disabled
+    // Item 7 & 11: Save on /pipelines/new goes to /pipelines/<id> with saved note
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.waitForURL(`**/pipelines/${pipe1}`);
-    await page.getByText("Saved version 1.").waitFor();
-    expect(await page.getByRole("button", { name: "Save", exact: true }).isDisabled()).toBe(true);
+    await page.getByText("Saved.").waitFor();
 
-    // Item 9: aria-invalid on invalid YAML
+    // Item 9: aria-invalid on invalid YAML in editor
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "YAML" }).click();
     const yamlBox = page.getByLabel("Pipeline YAML");
     const prevYaml = await yamlBox.inputValue();
     await yamlBox.fill("not: [valid");
     expect(await yamlBox.getAttribute("aria-invalid")).toBe("true");
     await yamlBox.fill(prevYaml);
     expect(await yamlBox.getAttribute("aria-invalid")).toBe("false");
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("button", { name: "Start run" }).waitFor();
 
     // Item 5: Start run 503 failure naming image is visible near Start run
     await page.getByRole("button", { name: "Start run" }).click();
@@ -712,10 +714,9 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
     const focusedText = await page.evaluate(() => document.activeElement?.textContent ?? "");
     expect(focusedText).toContain("Restart prepare");
 
-    // 5. PipelinePage: hidden char warning with line number + Load new version asks when dirty + Back button blocked
-    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Start run" }).click();
-    await page.getByText("This pipeline was changed elsewhere.").waitFor();
+    // 5. Editor: hidden char warning with line number + PipelinePage changed elsewhere
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "YAML" }).click();
     await page.getByLabel("Pipeline YAML").fill(`${sampleYaml}\n# bad \u202E line`);
     await page.getByText(/line \d+ \(\[U\+202E\]\)/).waitFor();
 
@@ -724,7 +725,7 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
       dialogs++;
       await d.dismiss();
     });
-    await page.getByRole("button", { name: "Load new version" }).click();
+    await page.getByRole("button", { name: "Back" }).click();
     expect(dialogs).toBe(1);
 
     await ctx.close();

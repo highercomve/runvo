@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, drawPipelineYaml, findHiddenChars, isRepoListedError, openPipelineView, showHiddenChars } from "@runvo/screens";
+import { type Device, drawPipelineYaml, isRepoListedError, openPipelineView, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, useStartChecking } from "./components";
@@ -14,8 +14,10 @@ export function PipelinePage({
   initialSavedNote,
   onHome,
   onBackToProject,
+  onEdit,
+  onCopy,
   onOpenTrustedRepos,
-  onSaved,
+  onSaved: _onSaved,
   onStartedRun,
 }: {
   client: Client;
@@ -25,6 +27,8 @@ export function PipelinePage({
   initialSavedNote?: string;
   onHome: () => void;
   onBackToProject: () => void;
+  onEdit?: () => void;
+  onCopy?: () => void;
   onOpenTrustedRepos?: () => void;
   onSaved: (id: c.PipelineId, note?: string) => void;
   onStartedRun: (id: c.RunId) => void;
@@ -58,7 +62,6 @@ export function PipelinePage({
   const offline = liveState !== "connected";
   const dirty = state?.dirty ?? false;
   const checking = startCheck.checking;
-  const hiddenYamlLines = useMemo(() => findHiddenChars(state?.yaml ?? ""), [state?.yaml]);
 
   useBlocker({
     shouldBlockFn: () => {
@@ -144,16 +147,6 @@ export function PipelinePage({
 
   const inputEntries = Object.entries(state.inputRules);
 
-  const handleSave = async () => {
-    if (!screen) return;
-    const result = await screen.save();
-    if (result.ok && !pipelineId) {
-      allowNextNavigateRef.current = true;
-      const note = screen.now().savedNote;
-      onSaved(result.value, note);
-    }
-  };
-
   const handleStart = async () => {
     if (startCheck.waitingStopped) return startCheck.lookAgain();
     if (!screen || checking) return;
@@ -206,10 +199,17 @@ export function PipelinePage({
               {state.dirty ? " · Unsaved changes" : ""}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" className="btn btn-primary" onClick={() => void handleSave()} disabled={!state.canSave}>
-              {state.saving ? "Saving..." : "Save"}
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onEdit ? (
+              <button type="button" className="btn" onClick={() => confirmLeave(onEdit)}>
+                Edit
+              </button>
+            ) : null}
+            {onCopy ? (
+              <button type="button" className="btn" onClick={() => confirmLeave(onCopy)}>
+                Copy
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -256,50 +256,23 @@ export function PipelinePage({
         ) : null}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <section className="lg:col-span-5 space-y-2">
-            <label htmlFor="pipeline-yaml" className="block text-sm font-semibold">
-              Pipeline YAML
-            </label>
-            <textarea
-              id="pipeline-yaml"
-              className="textarea textarea-code"
-              rows={Math.min(30, Math.max(12, state.yaml.split("\n").length + 2))}
-              spellCheck={false}
-              aria-invalid={state.checkProblems.length > 0}
-              value={state.yaml}
-              onChange={(e) => screen?.typeYaml(e.target.value)}
-            />
-            {hiddenYamlLines.length > 0 ? (
-              <div role="alert" className="rounded-lg border px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
-                Hidden or direction-changing characters found on {hiddenYamlLines.map((h) => `line ${h.line} (${h.codes.join(", ")})`).join("; ")}.
-              </div>
-            ) : null}
-            {state.checkProblems.length > 0 ? (
-              <ProblemsList problems={state.checkProblems} title="YAML errors" />
-            ) : (
-              <p className="text-xs m-0 font-medium" style={{ color: "var(--good)" }}>
-                Valid YAML
-              </p>
-            )}
-          </section>
-
-          <section className="lg:col-span-4 space-y-2" aria-label="Pipeline drawing">
+          <section className="lg:col-span-7 space-y-2" aria-label="Pipeline drawing">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold m-0">Drawing</h2>
               <span className="text-xs" style={{ color: "var(--muted)" }}>
-                {yamlDrawing.drawing ? "Read-only preview" : "Last valid"}
+                Read-only preview
               </span>
             </div>
             {shownDrawing && shownDrawing.rows.length > 0 ? (
               <DrawingView drawing={shownDrawing} />
             ) : (
               <div className="card p-4 text-sm text-center" style={{ color: "var(--muted)" }}>
-                Write valid YAML to see the pipeline drawing.
+                No steps in this pipeline yet.
               </div>
             )}
           </section>
 
-          <section className="lg:col-span-3 card p-4 space-y-4 h-fit">
+          <section className="lg:col-span-5 card p-4 space-y-4 h-fit">
             <div>
               <h2 className="text-base font-bold m-0">Start with inputs</h2>
               <p className="text-xs m-0 mt-0.5" style={{ color: "var(--muted)" }}>
