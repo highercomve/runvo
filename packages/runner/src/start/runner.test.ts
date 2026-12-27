@@ -536,3 +536,16 @@ test.concurrent("a log that may have gaps says why: after a restart, on a full d
   t.boxes.set(nameOf(full.execution), { state: "exited", exit: 0 });
   expect(await over(runner, full.execution)).toMatchObject({ ending: { success: true }, logGap: expect.stringContaining("disk was full") });
 });
+
+test("after a restart of the proxy every running step gets its rules back", async () => {
+  const t = setUp();
+  const running = t.left("start_sent", "running", { ran: true });
+  const over = t.left("start_sent", "exited", { ran: true }, 0);
+  await t.boot();
+  await until(() => t.journal.row(over)?.outcome !== undefined);
+  await Bun.sleep(1100);
+  const before = t.networks.restored.length;
+  t.docker.witness = "boot 1, another proxy";
+  await until(() => t.networks.restored.length > before);
+  expect(t.networks.restored.at(-1)).toEqual([running]);
+});

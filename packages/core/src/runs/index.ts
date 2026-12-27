@@ -49,12 +49,14 @@ function buttons(facts: RunFacts): Button[] {
     if ((!attempt.held || facts.restart?.step === attempt.step) && stoppable(attempt)) add("stop_step", attempt);
     if (failed(attempt) && attempt.when?.run !== false && !attempt.toleratedBy && !attempt.held && !facts.wantStop && !facts.restart && !facts.restarting) add("continue_anyway", attempt);
     if (!facts.restart && attempt.state !== "pending" && ready(steps, attempt)) add("restart_step", attempt, runningAgain(facts, steps, attempt.step));
-    if (!facts.restart && !facts.restarting && (blocked(attempt) || (good(attempt) && attempt.held)) && ready(steps, attempt) && (good(attempt) || canResume(attempt))) {
+    const reruns = failed(attempt) || attempt.state === "stopped";
+    const resumable = reruns ? (attempt.toleratedBy ? attempt.resumeUntil !== undefined : canResume(attempt)) : good(attempt) && attempt.held;
+    if (!facts.restart && !facts.restarting && resumable && ready(steps, attempt)) {
       add(
         "resume_step",
         attempt,
-        blocked(attempt) ? runningAgain(facts, steps, attempt.step) : [],
-        attempt.mayHaveRun && blocked(attempt) ? "Runs again from the beginning on its saved files." : undefined,
+        reruns ? runningAgain(facts, steps, attempt.step) : [],
+        reruns && (attempt.mayHaveRun || attempt.resumeUntil !== undefined) ? "Runs again from the beginning on its saved files." : undefined,
       );
     }
   }
@@ -103,11 +105,10 @@ function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | 
     next.when = attempt.when;
     delete attempt.resumeFrom;
     facts.attempts.push(next);
-  } else if (outcome === "failed" && step?.type === "script" && step.continue_on_error && !attempt.held && !attempt.stopRequested && !facts.wantStop && !facts.restart) {
-    attempt.toleratedBy = { service: "app", id: "continue_on_error" };
-    release(attempt, jobs);
-    releaseSource(facts, attempt, jobs);
   } else {
+    if (outcome === "failed" && step?.type === "script" && step.continue_on_error && !attempt.held && !attempt.stopRequested && !facts.wantStop && !facts.restart) {
+      attempt.toleratedBy = { service: "app", id: "continue_on_error" };
+    }
     if (attempt.mayHaveRun && outcome !== "lost") releaseSource(facts, attempt, jobs);
     if (attempt.mayHaveRun || attempt.resumeFrom) keep(attempt, given.now, jobs);
   }
@@ -163,7 +164,7 @@ function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, now: numb
   if (event.button === "resume_run" || event.button === "resume_step") {
     const blocker = target ?? firstBlocked(steps);
     facts.wantStop = false;
-    if (blocker && !good(blocker)) facts.restart = { step: blocker.step, resume: true };
+    if (blocker && (failed(blocker) || blocker.state === "stopped")) facts.restart = { step: blocker.step, resume: true };
     else for (const attempt of target ? [target] : steps) attempt.held = false;
   }
   return ok(null);

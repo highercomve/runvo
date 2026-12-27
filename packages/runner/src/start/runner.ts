@@ -19,6 +19,7 @@ const wordsOf = (error: unknown, spec: LaunchSpec): string =>
 /** For these the shim counts the time, since only turns count. */
 const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent", "explainer", "learner"];
 const SWEEP = 5000;
+const PROXY = 1000;
 async function* nothing() {}
 
 export function factsOf(row: Entry): ExecutionFacts {
@@ -168,13 +169,24 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   }
   /** Networks come back before anything new gets one, however long the proxy is away. Until then a Stop works. */
   async function restore(): Promise<void> {
-    const alive = journal.open().map((row) => row.execution);
     for (;;) {
       try {
-        return await networks.restore(alive);
+        // Asked each time: what is over meanwhile needs no network, and must not hold up the others.
+        return await networks.restore(journal.open().map((row) => row.execution));
       } catch {
         await pause(1000);
       }
+    }
+  }
+  /** A proxy that was restarted knows no rules any more, so every running step gets its own back. */
+  async function watchProxy(): Promise<void> {
+    await restored;
+    let seen: string | undefined;
+    for (;;) {
+      const now = await containers.witness().catch(() => undefined);
+      if (now !== undefined && seen !== undefined && now !== seen) await restore();
+      seen = now ?? seen;
+      await pause(PROXY);
     }
   }
 
@@ -189,6 +201,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   const restored = restore();
   for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
   void keepSweeping();
+  void watchProxy();
 
   const later = notBuilt<Pick<RunnerRequests, "auth_session" | "clean_login" | "read_spool" | "connect_shim" | "open_terminal">>("Runner");
   return {

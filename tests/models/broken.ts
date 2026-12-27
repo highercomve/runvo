@@ -85,4 +85,11 @@ export const brokenRules: Broken[] = [
     test: "random",
     matches: "random runner preserves the run laws",
   },
+  {
+    law: "tolerated step Resume omits followers",
+    before: "reruns ? runningAgain(facts, steps, attempt.step) : [],",
+    after: "reruns ? runningAgain(facts, steps, attempt.step).slice(0, 1) : [],",
+    test: "random",
+    matches: "seeded resumes of tolerated steps",
+  },
 ];

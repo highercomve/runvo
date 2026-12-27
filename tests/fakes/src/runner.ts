@@ -4,16 +4,19 @@ import type { ProxyRule, ProxyRules } from "@runvo/protocol";
 import type { Networks, StepFiles } from "@runvo/runner";
 
 /** For the start part of the runner: networks without Docker. */
-export function fakeNetworks(): Networks & { made: Set<ExecutionId> } {
+export function fakeNetworks(): Networks & { made: Set<ExecutionId>; restored: ExecutionId[][] } {
   const made = new Set<ExecutionId>();
+  const restored: ExecutionId[][] = [];
   return {
     made,
+    /** Each time the rules were given back, and to whom. */
+    restored,
     async make(execution) {
       made.add(execution);
       return { name: "none" };
     },
     remove: async (execution) => void made.delete(execution),
-    restore: async () => {},
+    restore: async (alive) => void restored.push(alive),
   };
 }
 /** Step files without a disk: no mounts, an empty output. */

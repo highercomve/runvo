@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import type { Attempt, AttemptId, Button, RunEvent, RunFacts, RunJob, ScriptStep } from "../../packages/core/src";
-import { entry, fixture, latest, owner, runRules } from "./replay";
+import { driver, entry, fixture, latest, owner, runRules } from "./replay";
 
 type Cell = { attempt: Attempt; phase: "queued" | "live" | "done"; stopped: boolean; reads: AttemptId[] };
 type Delivery = { event: RunEvent; at: number };
@@ -63,7 +63,7 @@ function buttonsNameAllReruns(facts: RunFacts, steps: Attempt[], button: Button)
   if (!["restart_step", "resume_step", "resume_run"].includes(button.name)) return;
   const start = button.step ? steps.findIndex((a) => a.step === button.step) : steps.findIndex(terminalFailure);
   const expected =
-    start < 0 || (button.name === "resume_step" && !terminalFailure(entry(steps, start)))
+    start < 0 || (button.name === "resume_step" && !["failed", "lost", "stopped"].includes(entry(steps, start).state))
       ? []
       : steps
           .slice(start)
@@ -308,3 +308,55 @@ test("random runner preserves the run laws", () => {
   const rounds = Number(process.env.RUNVO_RANDOM_ROUNDS ?? 2000);
   for (const [i, seed] of [13, 29, 1927, 9041, 19403, 28411].entries()) simulate(seed, rounds, 3 + (i % 3));
 }, 20_000);
+
+test("seeded resumes of tolerated steps name and reset every follower twice", () => {
+  for (const [index, seed] of [13, 29, 1927, 9041, 19403, 28411].entries()) {
+    const automatic = index % 2 === 0;
+    const f = fixture(0, 3 + (index % 3), (step, i) => ({ ...step, continue_on_error: automatic && i === 0 }));
+    const first = entry(f.names, 0);
+    const d = driver(f.begin().facts, f.given);
+    d.time();
+    for (let round = 0; round < 2; round++) {
+      const failed = latest(d.facts, first);
+      d.ended(failed, !automatic && round === 0 ? "unknown" : "bad");
+      if (!automatic) d.tap("continue_anyway", first);
+      ok(latest(d.facts, first).toleratedBy);
+      for (const [i, follower] of f.names.slice(1).entries()) {
+        d.time();
+        const attempt = latest(d.facts, follower);
+        equal(attempt.state, "starting");
+        if (round === 1 && i === f.names.length - 2) d.tap("stop_run");
+        d.ended(attempt, "ok");
+        d.publish(follower);
+        d.save(follower);
+      }
+      const buttons = runRules.buttons(d.facts);
+      if (round === 1) deepStrictEqual(buttons.find((b) => b.name === "resume_run")?.runsAgain, []);
+      const resume = buttons.find((b) => b.name === "resume_step" && b.step === first);
+      deepStrictEqual(resume?.runsAgain, f.names);
+      ok(resume?.warning);
+      d.tap("resume_step", first);
+      d.time();
+      const offset = (seed + round) % f.names.length;
+      const order = [...f.names.slice(offset), ...f.names.slice(0, offset)];
+      const last = order.pop();
+      ok(last);
+      d.confirm(order);
+      d.jobs.length = 0;
+      d.time();
+      d.work("launch", []);
+      d.confirm([last, last]);
+      d.time();
+      d.time();
+      const restarted = latest(d.facts, first);
+      equal(restarted.resumeFrom, failed.id);
+      equal(restarted.toleratedBy, undefined);
+      d.work("launch", [restarted]);
+      for (const follower of f.names.slice(1)) {
+        const reset = latest(d.facts, follower);
+        equal(reset.epoch, restarted.epoch);
+        equal(reset.state, "pending");
+      }
+    }
+  }
+});

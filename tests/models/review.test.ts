@@ -163,7 +163,7 @@ test("stopping a resumed attempt before launch gives the source an expiry", () =
   d.work("release_files", [source]);
 });
 
-test("a tolerated script failure releases its files", () => {
+test("a tolerated script failure retains its files until expiry", () => {
   const f = fixture(0, 2, (step) => ({ ...step, continue_on_error: true }));
   const first = entry(f.names, 0);
   const d = driver(f.begin().facts, f.given);
@@ -171,7 +171,11 @@ test("a tolerated script failure releases its files", () => {
   const attempt = latest(d.facts, first);
   d.ended(attempt, "bad");
   expect(latest(d.facts, first).toleratedBy).toBeDefined();
+  d.work("release_files", []);
+  expect(runRules.buttons(d.facts).some((button) => button.name === "resume_step" && button.step === first)).toBe(true);
+  d.event({ is: "resume_expired", attempt: attempt.id }, f.given.now + days14);
   d.work("release_files", [attempt]);
+  expect(runRules.buttons(d.facts).some((button) => button.name === "resume_step" && button.step === first)).toBe(false);
 });
 
 test("Stop suppresses retry when an error was already recorded before the signal", () => {
