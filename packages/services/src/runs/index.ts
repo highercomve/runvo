@@ -43,7 +43,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             apply(tx, clock, holder.id, { is: "tap", button: "stop_run", by: { service: "app", id: "concurrency" }, basis: holder.facts.basis });
           },
           (waited) => {
-            apply(tx, clock, waited.id, { is: "tap", button: "stop_run", by: { service: "app", id: "concurrency" }, basis: waited.facts.basis }, { holdJobs: true });
+            apply(tx, clock, waited.id, { is: "tap", button: "stop_run", by: { service: "app", id: "concurrency" }, basis: waited.facts.basis });
           },
         );
         hold = arrived.hold;
@@ -67,6 +67,8 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       });
       tx.events.add({ at: begin, about: { run: id, project }, is: "run", data: null, by });
       if (hold) addJobs(tx, clock, facts, jobs);
+      // The holder that this run cancelled may have been quiet at once.
+      else advanceQueue(tx, clock, queueKey);
       return id;
     },
     stopAll(tx) {
@@ -74,7 +76,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         if (row.queueState === "waiting") {
           const { queueState: _, ...rest } = row;
           tx.table("runs").replace(row, { ...rest, state: "stopped", end: clock.now() });
-          apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis }, { holdJobs: true });
+          apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis });
         } else {
           apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis });
         }
@@ -112,15 +114,17 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           else shown = started.value.run;
         } else {
           const event = { is: "tap" as const, button, by: who.actor, basis: basis === String(row.facts.basis) ? row.facts.basis : -1, ...(step && { step }) };
-          const takesKey = (button === "resume_run" || button === "resume_step" || button === "restart_step") && row.queueKey !== undefined && row.queueState !== "holder";
+          // Every button that lets steps begin needs the key. Who already stands in line keeps the place.
+          const begins = button === "resume_run" || button === "resume_step" || button === "restart_step" || button === "continue_anyway";
+          const takesKey = begins && row.queueState !== "holder" && row.queueState !== "waiting";
           if (button === "stop_run" && row.queueState === "waiting") {
             const { queueState: _, ...rest } = row;
             tx.table("runs").replace(row, { ...rest, state: "stopped", end: clock.now() });
-            const done = apply(tx, clock, id, event, { holdJobs: true });
+            const done = apply(tx, clock, id, event);
             if (!done.ok) return done;
             advanceQueue(tx, clock, row.queueKey);
           } else if (takesKey && row.queueKey !== undefined) {
-            const done = apply(tx, clock, id, event, { holdJobs: true });
+            const done = apply(tx, clock, id, event);
             if (!done.ok) return done;
             // Resume always queues and never replaces a newer run.
             const arrived = arriveQueue(

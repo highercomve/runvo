@@ -69,8 +69,10 @@ function buttons(facts: RunFacts): Button[] {
   if (!facts.wantStop && (facts.restart || steps.some(stoppable))) add("stop_run", undefined);
 
   const blockers = resumeTargets(facts, steps);
+  // The files that a step needs to begin go together with these buttons.
+  const mayBegin = !facts.restart && !facts.restartsExpired;
   if (
-    !facts.restart &&
+    mayBegin &&
     !facts.restarting &&
     !steps.some(active) &&
     !hasReadyPending(facts, steps) &&
@@ -92,11 +94,11 @@ function buttons(facts: RunFacts): Button[] {
   }
   for (const attempt of steps) {
     if ((!attempt.held || restartList.includes(attempt.step)) && stoppable(attempt)) add("stop_step", attempt);
-    if (failed(attempt) && attempt.when?.run !== false && !attempt.toleratedBy && !attempt.held && !facts.wantStop && !facts.restart && !facts.restarting) add("continue_anyway", attempt);
-    if (!facts.restart && !facts.restartsExpired && attempt.state !== "pending" && ready(facts, steps, attempt)) add("restart_step", attempt, runningAgain(facts, steps, attempt.step));
+    if (failed(attempt) && attempt.when?.run !== false && !attempt.toleratedBy && !attempt.held && !facts.wantStop && mayBegin && !facts.restarting) add("continue_anyway", attempt);
+    if (mayBegin && attempt.state !== "pending" && ready(facts, steps, attempt)) add("restart_step", attempt, runningAgain(facts, steps, attempt.step));
     const reruns = failed(attempt) || attempt.state === "stopped";
     const resumable = reruns ? (attempt.toleratedBy ? attempt.resumeUntil !== undefined : canResume(attempt)) : good(attempt) && attempt.held;
-    if (!facts.restart && !facts.restarting && resumable && ready(facts, steps, attempt)) {
+    if (mayBegin && !facts.restarting && resumable && ready(facts, steps, attempt)) {
       add(
         "resume_step",
         attempt,

@@ -71,6 +71,9 @@ export function makeWorld(play: Play = (step) => ({ success: true, output: `from
   function scriptsGoOn() {
     const alive = [...runner.executions.values()].filter(({ facts }) => facts.state === "running");
     if (new Set(alive.map(({ spec }) => spec.owner)).size < alive.length) problems.push("two of the same step at once");
+    const runs = new Set(alive.map(({ spec }) => spec.run));
+    const keys = disk.store.read((tx) => [...runs].flatMap((run) => (run && tx.table("runs").get(run)?.queueKey) || []));
+    if (new Set(keys).size < keys.length) problems.push("two runs of one key at once");
     for (const { spec } of alive) {
       const step = spec.script?.slice(2, -3) ?? "";
       const seen = (age.get(spec.execution) ?? 0) + 1;

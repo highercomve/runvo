@@ -280,6 +280,38 @@ test("a finished run offers Restart for 14 days, then its input goes too", async
   expect(restarts()).toBe(0);
 });
 
+test("after 14 days no button is left that needs the files, and Restart run stays possible", async () => {
+  const ports = makePorts();
+  const { store, clock } = ports;
+  const build: Attempt = { id: "01890000-0000-7000-8000-000000000101" as AttemptId, step: "build" as StepName, epoch: 1, tries: 0, state: "succeeded", quiet: true, held: false, files: FILE_1 };
+  const next: Attempt = { ...build, id: "01890000-0000-7000-8000-000000000102" as AttemptId, step: "test" as StepName, files: undefined };
+  const buttons = () =>
+    store.read((tx) =>
+      tx
+        .table("runs")
+        .find({})
+        .map((run) => runRules.buttons(run.facts).map((button) => button.name)),
+    );
+  store.change((tx) => {
+    const failed = twoStepRun(
+      [
+        { ...build, state: "failed", files: undefined, mayHaveRun: true },
+        { ...next, state: "pending" },
+      ],
+      "failed",
+    );
+    const stopped = twoStepRun([build, { ...next, state: "pending" }], "stopped");
+    tx.table("runs").add({ ...failed, end: clock.now() });
+    const other = "01890000-0000-7000-8000-000000000002" as typeof RUN;
+    tx.table("runs").add({ ...stopped, id: other, startKey: "other", facts: { ...stopped.facts, id: other, wantStop: true }, end: clock.now() });
+  });
+  expect(buttons().flat()).toContain("continue_anyway");
+  expect(buttons().flat()).toContain("resume_run");
+  clock.pass(15 * DAY_MS);
+  await tidyUp(ports);
+  expect(buttons()).toEqual([[], []]);
+});
+
 test("only the latest 3 failed tries keep their files; an emergency takes the oldest one more", async () => {
   const ports = makePorts();
   const { store, clock } = ports;

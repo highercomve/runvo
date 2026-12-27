@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
-import type { ExecutionId, RunId } from "@runvo/core";
+import { afterEach, expect, test } from "bun:test";
+import type { ButtonName, ExecutionId, RunId } from "@runvo/core";
+import type { Backend } from "@runvo/ports";
 import { makeWorld, type Play, pipeline, request, savePipeline, script, who } from "../runs/world.test";
 
 const must = <T>(value: T | undefined, label: string): T => {
@@ -8,9 +9,14 @@ const must = <T>(value: T | undefined, label: string): T => {
 };
 const execOf = (world: ReturnType<typeof makeWorld>, run: RunId): ExecutionId => must(world.rows().find((r) => r.run === run)?.id, `execution for ${run}`);
 
-async function setup(mode: "queue" | "cancel_previous" | "skip", play: Play = () => "never") {
-  const yaml = `${pipeline(script("one"))}inputs:\n  pr: { type: string }\nconcurrency: { key: "\${{ inputs.pr }}", on_conflict: ${mode} }\n`;
-  const world = makeWorld(play);
+const worlds: ReturnType<typeof makeWorld>[] = [];
+afterEach(() => {
+  for (const world of worlds.splice(0)) expect(world.broken().filter((problem) => problem.includes("at once"))).toEqual([]);
+});
+
+async function setup(mode: "queue" | "cancel_previous" | "skip", play: Play = () => "never", steps = script("one"), change?: (backend: Backend) => Partial<Backend>) {
+  const yaml = `${pipeline(steps)}inputs:\n  pr: { type: string }\nconcurrency: { key: "\${{ inputs.pr }}", on_conflict: ${mode} }\n`;
+  const world = makeWorld(play, change);
   const program = world.live();
   const id = await savePipeline(program, yaml);
   world.boot(program);
@@ -20,7 +26,22 @@ async function setup(mode: "queue" | "cancel_previous" | "skip", play: Play = ()
     if (!answer.ok) throw new Error("no view");
     return answer.value;
   };
-  return { world, program, services: program.services, id, start, view };
+  const run = async (name: string) => {
+    const started = await start(name);
+    return must(started.ok ? started.value.run : undefined, name);
+  };
+  const press = async (id: RunId, button: ButtonName, step?: string) => {
+    const answer = await program.services.runs["run.press"](who, { id, button, basis: String(world.facts(id).basis), ...(step && { step }) }, request(`${button}-${id}`));
+    expect(answer.ok).toBe(true);
+  };
+  /** The steps of a run that are live now. */
+  const live = (id: RunId) =>
+    world
+      .rows()
+      .filter((row) => row.run === id && row.facts?.state === "running")
+      .map((row) => row.step);
+  worlds.push(world);
+  return { world, program, services: program.services, id, start, view, run, press, live };
 }
 
 test("queue mode runs first-come first-served and reports waitingFor", async () => {
@@ -176,4 +197,47 @@ test("item 8: queueSeq is tracked in settings without scanning history", async (
   const s2 = await start("r2", "k1");
   if (!s1.ok || !s1.value.run || !s2.ok || !s2.value.run) throw new Error("start failed");
   expect(world.store.read((tx) => tx.table("settings").get(`queue_seq:${id}:k1`)?.value)).toBe(2);
+});
+
+test("Continue anyway on a finished run waits for the run that has the key now", async () => {
+  const { world, run, press, live, view } = await setup("queue", (step, time) => (step === "one" && time === 1 ? { success: false } : "never"), script("one") + script("two"));
+  const a = await run("a");
+  expect(await world.pass(100, () => world.facts(a).state === "failed")).toBe(true);
+  const b = await run("b");
+  expect(await world.pass(100, () => live(b).length === 1)).toBe(true);
+  await press(a, "continue_anyway", "one");
+  expect((await view(a)).waitingFor?.id).toBe(b);
+  await world.pass(100, () => false);
+  expect(live(a)).toEqual([]);
+  await press(b, "stop_run");
+  expect(await world.pass(100, () => live(a).length === 1)).toBe(true);
+  expect(live(b)).toEqual([]);
+});
+
+test("stopping a step of a waiting run starts nothing of that run", async () => {
+  const group = `  - id: pair\n    parallel:\n${(script("one") + script("two")).replace(/^ {2}/gm, "      ")}`;
+  const { world, run, press, live, view } = await setup("queue", undefined, group);
+  const a = await run("a");
+  expect(await world.pass(100, () => live(a).length === 2)).toBe(true);
+  const b = await run("b");
+  await press(b, "stop_step", "one");
+  await world.pass(100, () => false);
+  expect(live(b)).toEqual([]);
+  expect((await view(b)).waitingFor?.id).toBe(a);
+});
+
+test("a try that was due earlier doesn't start a run that waits in line, and a run that is quiet at once gives the key away", async () => {
+  let refuse = true;
+  const { world, run, press, live } = await setup("cancel_previous", undefined, undefined, (backend) => ({
+    launch: async (spec) => (refuse ? { admitted: false, why: "disk_full", again: true } : backend.launch(spec)),
+  }));
+  const a = await run("a");
+  expect(await world.pass(100, () => world.facts(a).attempts[0]?.nextTryAt !== undefined)).toBe(true);
+  refuse = false;
+  const b = await run("b");
+  // Long before the next try of `a` would be due.
+  expect(await world.pass(20, () => live(b).length === 1)).toBe(true);
+  await press(a, "resume_run");
+  await world.pass(300, () => false);
+  expect(live(a)).toEqual([]);
 });

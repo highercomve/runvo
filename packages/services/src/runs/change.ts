@@ -9,7 +9,7 @@ export type ExecutionFacts = NonNullable<Row<"executions">["facts"]>;
 const AFTER_LOG: RunJob["do"][] = ["collect", "cleanup", "release_files"];
 
 /** Saves new facts together with everything that follows from them. */
-export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jobs: RunJob[], event?: RunEvent, holdJobs = false) {
+export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jobs: RunJob[], event?: RunEvent) {
   const now = clock.now();
   const { end = now, ...rest } = was;
   const waiting = was.queueState === "waiting";
@@ -19,7 +19,7 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   tx.table("runs").replace(was, next);
   syncPins(tx, next);
   tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
-  if (!holdJobs) addJobs(tx, clock, facts, jobs);
+  addJobs(tx, clock, facts, jobs);
   if (was.queueKey) advanceQueue(tx, clock, was.queueKey);
 }
 
@@ -63,12 +63,14 @@ export function logEnded(tx: Tx, clock: Clock, { run, attempt: id }: Row<"execut
 }
 
 /** The only way in which a run changes: the rules decide, this saves. */
-export function apply(tx: Tx, clock: Clock, run: RunId, event: RunEvent, options?: { holdJobs?: boolean }): Result<null> {
+export function apply(tx: Tx, clock: Clock, run: RunId, event: RunEvent): Result<null> {
   const row = tx.table("runs").get(run);
   if (!row) return refuse("not_found", "There is no such run.");
+  // Only time starts steps, so a run that waits in line stands still. Whoever gets the key is looked at again.
+  if (event.is === "time" && row.queueState === "waiting") return ok(null);
   const next = runRules.next(row.facts, event, given(clock));
   if (!next.ok) return next;
-  if (next.value.facts !== row.facts) save(tx, clock, row, next.value.facts, next.value.jobs, event, options?.holdJobs);
+  if (next.value.facts !== row.facts) save(tx, clock, row, next.value.facts, next.value.jobs, event);
   else if (row.queueKey) advanceQueue(tx, clock, row.queueKey);
   return ok(null);
 }
