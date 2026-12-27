@@ -1,5 +1,5 @@
 // CLI entrypoint for `apps/setup`. Invoked by `./setup` (or inside the setup container).
-import { chmodSync, chownSync, existsSync, readdirSync } from "node:fs";
+import { chownSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { runSetup } from "./index";
 
@@ -36,12 +36,21 @@ if (typeof process.getuid === "function" && process.getuid() === 0 && Number.isI
     chownSync(join(volumes.app, name), serverUid, serverUid);
   }
   chownSync(volumes.run, 0, serverUid);
-  chmodSync(volumes.run, 0o2770);
+  // Bun's chmodSync drops the setgid bit (0o2000), so use coreutils chmod.
+  const chmodRun = Bun.spawnSync(["chmod", "2770", volumes.run]);
+  if (chmodRun.exitCode !== 0) {
+    console.error(`Failed to set permissions on ${volumes.run}: ${chmodRun.stderr.toString()}`);
+    process.exit(1);
+  }
   // The proxy makes its socket here itself. Only it and the runner (root) can use the folder.
   const proxyRun = process.env.RUNVO_PROXY_RUN_DIR ?? "/volumes/proxy-run";
   if (existsSync(proxyRun)) {
     chownSync(proxyRun, 2001, 2001);
-    chmodSync(proxyRun, 0o700);
+    const chmodProxy = Bun.spawnSync(["chmod", "0700", proxyRun]);
+    if (chmodProxy.exitCode !== 0) {
+      console.error(`Failed to set permissions on ${proxyRun}: ${chmodProxy.stderr.toString()}`);
+      process.exit(1);
+    }
   }
 }
 

@@ -14,23 +14,117 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
-# shellcheck disable=SC1090
-source "$ENV_FILE"
+RUNVO_INSTALLATION=""
+RUNVO_PROJECT=""
+RUNVO_PORT=""
+RUNVO_TS_NAME=""
+RUNVO_HOME=""
+RUNVO_HELPER_IMAGE=""
+RUNVO_SETUP_IMAGE=""
+RUNVO_RUNNER_IMAGE=""
+RUNVO_PROXY_IMAGE=""
+RUNVO_SERVER_IMAGE=""
+RUNVO_TAILSCALE_IMAGE=""
+RUNVO_PRIVATE_ADDRESS=""
+RUNVO_DETECTED_OUTSIDE_ADDRESSES=""
+RUNVO_OUTSIDE_ADDRESSES=""
+OUTSIDE_SET=0
 
-compose() {
-  docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+read_env_file() {
+  local file="$1"
+  local line key val
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ""|\#*) continue ;;
+    esac
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    case "$key" in
+      RUNVO_INSTALLATION) RUNVO_INSTALLATION="$val" ;;
+      RUNVO_PROJECT) RUNVO_PROJECT="$val" ;;
+      RUNVO_PORT) RUNVO_PORT="$val" ;;
+      RUNVO_TS_NAME) RUNVO_TS_NAME="$val" ;;
+      RUNVO_HOME) RUNVO_HOME="$val" ;;
+      RUNVO_HELPER_IMAGE) RUNVO_HELPER_IMAGE="$val" ;;
+      RUNVO_SETUP_IMAGE) RUNVO_SETUP_IMAGE="$val" ;;
+      RUNVO_RUNNER_IMAGE) RUNVO_RUNNER_IMAGE="$val" ;;
+      RUNVO_PROXY_IMAGE) RUNVO_PROXY_IMAGE="$val" ;;
+      RUNVO_SERVER_IMAGE) RUNVO_SERVER_IMAGE="$val" ;;
+      RUNVO_TAILSCALE_IMAGE) RUNVO_TAILSCALE_IMAGE="$val" ;;
+      RUNVO_PRIVATE_ADDRESS) RUNVO_PRIVATE_ADDRESS="$val" ;;
+      RUNVO_DETECTED_OUTSIDE_ADDRESSES) RUNVO_DETECTED_OUTSIDE_ADDRESSES="$val" ;;
+      RUNVO_OUTSIDE_ADDRESSES) RUNVO_OUTSIDE_ADDRESSES="$val"; OUTSIDE_SET=1 ;;
+    esac
+  done < "$file"
 }
+
+read_env_file "$ENV_FILE"
+
+if [ -n "$RUNVO_HOME" ] && [ "$RUNVO_HOME" != "$ROOT" ]; then
+  echo "Refusing: this folder (${ROOT}) does not match RUNVO_HOME (${RUNVO_HOME}) in ${ENV_FILE}. If you moved the folder on purpose, update the RUNVO_HOME line in ${ENV_FILE}." >&2
+  exit 1
+fi
 
 set_env_var() {
   local key="$1"
   local val="$2"
   local tmp="${ENV_FILE}.tmp.$$"
-  if [ -f "$ENV_FILE" ] && grep -q "^${key}=" "$ENV_FILE"; then
-    awk -v k="$key" -v v="$val" 'BEGIN{FS=OFS="="} $1==k {$0=k"="v} {print}' "$ENV_FILE" > "$tmp"
-  else
-    { [ -f "$ENV_FILE" ] && cat "$ENV_FILE"; echo "${key}=${val}"; } > "$tmp"
+  local found=0 line cur_key
+  if [ -f "$ENV_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [[ "$line" == *=* ]]; then
+        cur_key="${line%%=*}"
+        if [ "$cur_key" = "$key" ]; then
+          printf '%s=%s\n' "$key" "$val"
+          found=1
+          continue
+        fi
+      fi
+      printf '%s\n' "$line"
+    done < "$ENV_FILE" > "$tmp"
+  fi
+  if [ "$found" -eq 0 ]; then
+    printf '%s=%s\n' "$key" "$val" >> "$tmp"
   fi
   mv "$tmp" "$ENV_FILE"
+}
+
+merged_outside() {
+  local out=""
+  if [ -n "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" ] && [ "$OUTSIDE_SET" -eq 1 ] && [ -n "$RUNVO_OUTSIDE_ADDRESSES" ]; then
+    out="${RUNVO_DETECTED_OUTSIDE_ADDRESSES},${RUNVO_OUTSIDE_ADDRESSES}"
+  elif [ -n "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" ]; then
+    out="$RUNVO_DETECTED_OUTSIDE_ADDRESSES"
+  elif [ "$OUTSIDE_SET" -eq 1 ]; then
+    out="$RUNVO_OUTSIDE_ADDRESSES"
+  else
+    out="unknown"
+  fi
+  printf '%s' "$out"
+}
+
+compose() {
+  local combined
+  combined="$(merged_outside)"
+  RUNVO_OUTSIDE_ADDRESSES="$combined" \
+  RUNVO_DETECTED_OUTSIDE_ADDRESSES="$RUNVO_DETECTED_OUTSIDE_ADDRESSES" \
+    docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+}
+
+port_in_use_by_other() {
+  local port="$1"
+  # If our own server container is already running, the port is expected to be bound.
+  if [ -n "$(compose ps -q --status running server 2>/dev/null || true)" ]; then
+    return 1
+  fi
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1])))==0 else 1)" "$port"
+  else
+    return 1
+  fi
 }
 
 case "${1:-}" in
@@ -71,43 +165,80 @@ if [ -n "$homes" ]; then
   done <<< "$homes"
 fi
 
-compose up -d
+if port_in_use_by_other "$RUNVO_PORT"; then
+  echo "Port ${RUNVO_PORT} is already in use. Change RUNVO_PORT in ${ENV_FILE} to a free port and run ./start again." >&2
+  exit 1
+fi
+
+if ! compose up -d --wait --wait-timeout 90; then
+  echo "Runvo failed to start. Checking services:" >&2
+  for svc in server runner proxy; do
+    cid="$(compose ps -q "$svc" 2>/dev/null || true)"
+    status="missing"
+    if [ -n "$cid" ]; then
+      status="$(docker inspect --format '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || echo "unknown")"
+    fi
+    if [ "$status" != "running/healthy" ]; then
+      echo "--- ${svc} (${status}) ---" >&2
+      if [ -n "$cid" ]; then
+        docker inspect --format '{{range .State.Health.Log}}health: exit={{.ExitCode}} {{.Output}}{{end}}' "$cid" 2>/dev/null | tail -n 5 >&2 || true
+      fi
+      compose logs --no-color --tail=20 "$svc" >&2 || true
+    fi
+  done
+  exit 1
+fi
 
 # Detect this computer's public address using tailscale netcheck (works without sign-in).
-# Strip any :port from GlobalV4; leave RUNVO_OUTSIDE_ADDRESSES unset if unavailable.
+# Strip any :port from GlobalV4; keep detected and manually entered addresses in separate variables.
 netcheck_json="$(compose exec -T tailscale tailscale netcheck --format=json 2>/dev/null || true)"
 global_v4="$(printf '%s\n' "$netcheck_json" | sed -n 's/.*"GlobalV4"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | cut -d: -f1 || true)"
 if [ -n "$global_v4" ]; then
-  # An address that was entered by hand beside others stays.
-  if ! printf '%s' ",${RUNVO_OUTSIDE_ADDRESSES:-}," | tr -d ' ' | grep -qF ",${global_v4},"; then
-    set_env_var RUNVO_OUTSIDE_ADDRESSES "$global_v4"
-    RUNVO_OUTSIDE_ADDRESSES="$global_v4"
-    compose up -d runner
+  if [ "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" != "$global_v4" ]; then
+    set_env_var RUNVO_DETECTED_OUTSIDE_ADDRESSES "$global_v4"
+    RUNVO_DETECTED_OUTSIDE_ADDRESSES="$global_v4"
+    compose up -d --wait --wait-timeout 60 runner
   fi
-elif [ -z "${RUNVO_OUTSIDE_ADDRESSES+set}" ]; then
-  echo "Could not find this computer's public address. To allow steps that need the internet, add RUNVO_OUTSIDE_ADDRESSES=<address> to .runvo.env and run ./start again."
+elif [ -z "$RUNVO_DETECTED_OUTSIDE_ADDRESSES" ] && [ "$OUTSIDE_SET" -eq 0 ]; then
+  echo "Could not find this computer's public address. To allow steps that need the internet, add RUNVO_OUTSIDE_ADDRESSES=<address> to ${ENV_FILE} and run ./start again."
 fi
 
 echo "Runvo is running at http://localhost:${RUNVO_PORT} (localhost works already)."
+if [ "${WAIT_SECONDS}" -le 0 ]; then
+  exit 0
+fi
 echo "Waiting up to ${WAIT_SECONDS}s for the private Tailscale address..."
 
-shown_link=""
+shown_login=""
+shown_serve=""
 deadline=$(( $(date +%s) + WAIT_SECONDS ))
 while [ "$(date +%s)" -lt "$deadline" ]; do
   logs="$(compose logs --no-color tailscale 2>/dev/null || true)"
+  signed_in=0
+  if printf '%s\n' "$logs" | grep -qE 'Tailscale is signed in\.|Tailscale ready:'; then
+    signed_in=1
+  fi
 
-  link="$(printf '%s\n' "$logs" | grep -oE 'https://login\.tailscale\.com/[^[:space:]]+' | tail -n 1 || true)"
-  if [ -n "$link" ] && [ "$link" != "$shown_link" ]; then
-    echo "Sign in to Tailscale: ${link}"
-    shown_link="$link"
+  if [ "$signed_in" -eq 0 ]; then
+    login_link="$(printf '%s\n' "$logs" | grep -oE 'https://login\.tailscale\.com/a/[^[:space:]]+' | tail -n 1 || true)"
+    if [ -n "$login_link" ] && [ "$login_link" != "$shown_login" ]; then
+      echo "Sign in: ${login_link}"
+      shown_login="$login_link"
+    fi
+  fi
+
+  serve_link="$(printf '%s\n' "$logs" | grep -oE 'https://login\.tailscale\.com/f/serve[^[:space:]]*' | tail -n 1 || true)"
+  if [ -n "$serve_link" ] && [ "$serve_link" != "$shown_serve" ]; then
+    echo "Enable Serve: ${serve_link}"
+    shown_serve="$serve_link"
   fi
 
   ready_url="$(printf '%s\n' "$logs" | sed -n 's/.*Tailscale ready: \(https:\/\/[^[:space:]]*\).*/\1/p' | tail -n 1 || true)"
   if [ -n "$ready_url" ]; then
-    if [ "${RUNVO_PRIVATE_ADDRESS:-}" != "$ready_url" ]; then
+    if [ "$RUNVO_PRIVATE_ADDRESS" != "$ready_url" ]; then
       set_env_var RUNVO_PRIVATE_ADDRESS "$ready_url"
       RUNVO_PRIVATE_ADDRESS="$ready_url"
-      compose up -d server
+      compose up -d --wait --wait-timeout 60 server
     fi
     echo "Private Tailscale address: ${ready_url}"
     exit 0

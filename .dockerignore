@@ -1,9 +1,8 @@
-node_modules
+**/node_modules
 .git
 m0/bin
-*.db
-*.db-wal
-*.db-shm
+**/.env*
+**/*.db*
 .runvo
 .runvo.*
 .runvo*

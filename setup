@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# ./setup: prepares a Runvo installation (id, free port, Tailscale name, images, volumes, markers and databases).
-# Safe to run again after being killed at any point.
+# ./setup: prepares a Runvo installation (id, free port, Tailscale name, per-installation images,
+# labeled external volumes, markers and databases). Safe to run again after being killed at any point.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -16,8 +16,77 @@ new_id() {
   fi
 }
 
+read_env_file() {
+  local file="$1"
+  local line key val
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ""|\#*) continue ;;
+    esac
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    case "$key" in
+      RUNVO_INSTALLATION) RUNVO_INSTALLATION="$val" ;;
+      RUNVO_PROJECT) RUNVO_PROJECT="$val" ;;
+      RUNVO_PORT) RUNVO_PORT="$val" ;;
+      RUNVO_TS_NAME) RUNVO_TS_NAME="$val" ;;
+      RUNVO_HOME) RUNVO_HOME="$val" ;;
+      RUNVO_HELPER_IMAGE) RUNVO_HELPER_IMAGE="$val" ;;
+      RUNVO_SETUP_IMAGE) RUNVO_SETUP_IMAGE="$val" ;;
+      RUNVO_RUNNER_IMAGE) RUNVO_RUNNER_IMAGE="$val" ;;
+      RUNVO_PROXY_IMAGE) RUNVO_PROXY_IMAGE="$val" ;;
+      RUNVO_SERVER_IMAGE) RUNVO_SERVER_IMAGE="$val" ;;
+      RUNVO_TAILSCALE_IMAGE) RUNVO_TAILSCALE_IMAGE="$val" ;;
+      RUNVO_PRIVATE_ADDRESS) RUNVO_PRIVATE_ADDRESS="$val" ;;
+      RUNVO_DETECTED_OUTSIDE_ADDRESSES) RUNVO_DETECTED_OUTSIDE_ADDRESSES="$val" ;;
+      RUNVO_OUTSIDE_ADDRESSES) RUNVO_OUTSIDE_ADDRESSES="$val" ;;
+    esac
+  done < "$file"
+}
+
+set_env_var() {
+  local key="$1"
+  local val="$2"
+  local tmp="${ENV_FILE}.tmp.$$"
+  local found=0 line cur_key
+  if [ -f "$ENV_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [[ "$line" == *=* ]]; then
+        cur_key="${line%%=*}"
+        if [ "$cur_key" = "$key" ]; then
+          printf '%s=%s\n' "$key" "$val"
+          found=1
+          continue
+        fi
+      fi
+      printf '%s\n' "$line"
+    done < "$ENV_FILE" > "$tmp"
+  fi
+  if [ "$found" -eq 0 ]; then
+    printf '%s=%s\n' "$key" "$val" >> "$tmp"
+  fi
+  mv "$tmp" "$ENV_FILE"
+}
+
+used_volume_labels() {
+  local label="$1"
+  command -v docker >/dev/null 2>&1 || return 0
+  local vols
+  vols="$(docker volume ls -q --filter "label=${label}" 2>/dev/null || true)"
+  [ -z "$vols" ] && return 0
+  while IFS= read -r vol; do
+    [ -z "$vol" ] && continue
+    docker volume inspect --format "{{index .Labels \"${label}\"}}" "$vol" 2>/dev/null || true
+  done <<< "$vols"
+}
+
 port_in_use() {
   local port="$1"
+  local used_ports="$2"
+  if printf '%s\n' "$used_ports" | grep -qx "$port"; then
+    return 0
+  fi
   if command -v ss >/dev/null 2>&1; then
     ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"
   elif command -v python3 >/dev/null 2>&1; then
@@ -29,7 +98,9 @@ port_in_use() {
 
 find_free_port() {
   local port="$1"
-  while port_in_use "$port"; do
+  local used_ports
+  used_ports="$(used_volume_labels runvo.port)"
+  while port_in_use "$port" "$used_ports"; do
     port=$((port + 1))
   done
   echo "$port"
@@ -39,6 +110,7 @@ find_tailscale_name() {
   local used=""
   if command -v docker >/dev/null 2>&1; then
     used="$(docker ps -a --filter 'label=runvo.tailscale.name' --format '{{.Label "runvo.tailscale.name"}}' 2>/dev/null || true)"
+    used="$(printf '%s\n%s\n' "$used" "$(used_volume_labels runvo.tailscale.name)")"
   fi
   local candidate="runvo"
   local n=2
@@ -47,18 +119,6 @@ find_tailscale_name() {
     n=$((n + 1))
   done
   echo "$candidate"
-}
-
-set_env_var() {
-  local key="$1"
-  local val="$2"
-  local tmp="${ENV_FILE}.tmp.$$"
-  if [ -f "$ENV_FILE" ] && grep -q "^${key}=" "$ENV_FILE"; then
-    awk -v k="$key" -v v="$val" 'BEGIN{FS=OFS="="} $1==k {$0=k"="v} {print}' "$ENV_FILE" > "$tmp"
-  else
-    { [ -f "$ENV_FILE" ] && cat "$ENV_FILE"; echo "${key}=${val}"; } > "$tmp"
-  fi
-  mv "$tmp" "$ENV_FILE"
 }
 
 check_not_running_elsewhere() {
@@ -79,28 +139,58 @@ check_not_running_elsewhere() {
 
 mkdir -p "$STATE_DIR"
 
+RUNVO_INSTALLATION=""
+RUNVO_PROJECT=""
+RUNVO_PORT=""
+RUNVO_TS_NAME=""
+RUNVO_HOME=""
+RUNVO_HELPER_IMAGE=""
+RUNVO_SETUP_IMAGE=""
+RUNVO_RUNNER_IMAGE=""
+RUNVO_PROXY_IMAGE=""
+RUNVO_SERVER_IMAGE=""
+RUNVO_TAILSCALE_IMAGE="${RUNVO_TAILSCALE_IMAGE:-}"
+
 if [ -f "$ENV_FILE" ]; then
-  # shellcheck disable=SC1090
-  source "$ENV_FILE"
+  read_env_file "$ENV_FILE"
+  if [ -n "$RUNVO_HOME" ] && [ "$RUNVO_HOME" != "$ROOT" ]; then
+    echo "Refusing: this folder (${ROOT}) does not match RUNVO_HOME (${RUNVO_HOME}) in ${ENV_FILE}. If you moved the folder on purpose, update the RUNVO_HOME line in ${ENV_FILE}." >&2
+    exit 1
+  fi
 else
   RUNVO_INSTALLATION="$(new_id)"
-  RUNVO_PROJECT="runvo-${RUNVO_INSTALLATION:0:12}"
+  SHORT="${RUNVO_INSTALLATION:0:12}"
+  RUNVO_PROJECT="runvo-${SHORT}"
   RUNVO_PORT="$(find_free_port 8080)"
-  RUNVO_PRIVATE_PORT="$(find_free_port $((RUNVO_PORT + 1)))"
   RUNVO_TS_NAME="$(find_tailscale_name)"
-  RUNVO_HELPER_IMAGE="${RUNVO_HELPER_IMAGE:-runvo-helper:local}"
+  RUNVO_HOME="$ROOT"
+  RUNVO_SETUP_IMAGE="runvo-${SHORT}-setup:local"
+  RUNVO_RUNNER_IMAGE="runvo-${SHORT}-runner:local"
+  RUNVO_PROXY_IMAGE="runvo-${SHORT}-proxy:local"
+  RUNVO_SERVER_IMAGE="runvo-${SHORT}-server:local"
+  RUNVO_HELPER_IMAGE="runvo-${SHORT}-helper:local"
   TMP_ENV="${ENV_FILE}.tmp.$$"
-  cat > "$TMP_ENV" <<EOF
-RUNVO_INSTALLATION=${RUNVO_INSTALLATION}
-RUNVO_PROJECT=${RUNVO_PROJECT}
-RUNVO_PORT=${RUNVO_PORT}
-RUNVO_PRIVATE_PORT=${RUNVO_PRIVATE_PORT}
-RUNVO_TS_NAME=${RUNVO_TS_NAME}
-RUNVO_HOME=${ROOT}
-RUNVO_HELPER_IMAGE=${RUNVO_HELPER_IMAGE}
-EOF
+  {
+    printf 'RUNVO_INSTALLATION=%s\n' "$RUNVO_INSTALLATION"
+    printf 'RUNVO_PROJECT=%s\n' "$RUNVO_PROJECT"
+    printf 'RUNVO_PORT=%s\n' "$RUNVO_PORT"
+    printf 'RUNVO_TS_NAME=%s\n' "$RUNVO_TS_NAME"
+    printf 'RUNVO_HOME=%s\n' "$RUNVO_HOME"
+    printf 'RUNVO_HELPER_IMAGE=%s\n' "$RUNVO_HELPER_IMAGE"
+    printf 'RUNVO_SETUP_IMAGE=%s\n' "$RUNVO_SETUP_IMAGE"
+    printf 'RUNVO_RUNNER_IMAGE=%s\n' "$RUNVO_RUNNER_IMAGE"
+    printf 'RUNVO_PROXY_IMAGE=%s\n' "$RUNVO_PROXY_IMAGE"
+    printf 'RUNVO_SERVER_IMAGE=%s\n' "$RUNVO_SERVER_IMAGE"
+  } > "$TMP_ENV"
   mv "$TMP_ENV" "$ENV_FILE"
 fi
+
+SHORT="${RUNVO_INSTALLATION:0:12}"
+: "${RUNVO_SETUP_IMAGE:=runvo-${SHORT}-setup:local}"
+: "${RUNVO_RUNNER_IMAGE:=runvo-${SHORT}-runner:local}"
+: "${RUNVO_PROXY_IMAGE:=runvo-${SHORT}-proxy:local}"
+: "${RUNVO_SERVER_IMAGE:=runvo-${SHORT}-server:local}"
+HELPER_TAG="runvo-${SHORT}-helper:local"
 
 check_not_running_elsewhere "$RUNVO_INSTALLATION"
 
@@ -109,37 +199,40 @@ if [ "${RUNVO_SKIP_DOCKER:-0}" = "1" ]; then
   exit 0
 fi
 
-# Build options (optional extra label for test runs).
 BUILD_ARGS=()
+RUN_ARGS=()
+VOL_ARGS=()
 if [ -n "$EXTRA_LABEL" ]; then
   BUILD_ARGS+=(--label "$EXTRA_LABEL")
-fi
-RUN_ARGS=()
-if [ -n "$EXTRA_LABEL" ]; then
   RUN_ARGS+=(--label "$EXTRA_LABEL")
+  VOL_ARGS+=(--label "$EXTRA_LABEL")
 fi
 
 # Build helper image and record its exact image id (sha256:...) in the env file.
-HELPER_TAG="${RUNVO_HELPER_TAG:-runvo-helper:local}"
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.helper" -t "$HELPER_TAG" "$ROOT/docker"
 HELPER_ID="$(docker image inspect --format '{{.Id}}' "$HELPER_TAG")"
 set_env_var RUNVO_HELPER_IMAGE "$HELPER_ID"
 
-# Build the service and setup images.
-SETUP_IMAGE="${RUNVO_SETUP_IMAGE:-runvo-setup:local}"
-docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$SETUP_IMAGE" "$ROOT"
-docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.runner" -t "${RUNVO_RUNNER_IMAGE:-runvo-runner:local}" "$ROOT"
-docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.proxy" -t "${RUNVO_PROXY_IMAGE:-runvo-proxy:local}" "$ROOT"
-docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.server" -t "${RUNVO_SERVER_IMAGE:-runvo-server:local}" "$ROOT"
+# Build per-installation service and setup images and record their tags.
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$RUNVO_SETUP_IMAGE" "$ROOT"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.runner" -t "$RUNVO_RUNNER_IMAGE" "$ROOT"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.proxy" -t "$RUNVO_PROXY_IMAGE" "$ROOT"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.server" -t "$RUNVO_SERVER_IMAGE" "$ROOT"
+set_env_var RUNVO_SETUP_IMAGE "$RUNVO_SETUP_IMAGE"
+set_env_var RUNVO_RUNNER_IMAGE "$RUNVO_RUNNER_IMAGE"
+set_env_var RUNVO_PROXY_IMAGE "$RUNVO_PROXY_IMAGE"
+set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
 
-# Create the installation's labeled volumes (idempotent).
-VOL_ARGS=()
-if [ -n "$EXTRA_LABEL" ]; then
-  VOL_ARGS+=(--label "$EXTRA_LABEL")
-fi
+# Create the installation's labeled external volumes (idempotent).
+# Port and Tailscale name are stored as labels on the app volume so stopped installations are seen.
 for vol in app runner files run proxy-run tailscale; do
+  extra_vol_labels=()
+  if [ "$vol" = "app" ]; then
+    extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")
+  fi
   docker volume create \
     "${VOL_ARGS[@]}" \
+    "${extra_vol_labels[@]}" \
     --label "runvo.installation=${RUNVO_INSTALLATION}" \
     --label "runvo.role=service" \
     --label "runvo.volume=${vol}" \
@@ -158,13 +251,14 @@ docker run --rm \
   -e "RUNVO_RUNNER_DIR=/volumes/runner" \
   -e "RUNVO_FILES_DIR=/volumes/files" \
   -e "RUNVO_RUN_DIR=/volumes/run" \
+  -e "RUNVO_PROXY_RUN_DIR=/volumes/proxy-run" \
   -v "${STATE_DIR}:/state" \
   -v "${RUNVO_INSTALLATION}-app:/volumes/app" \
   -v "${RUNVO_INSTALLATION}-runner:/volumes/runner" \
   -v "${RUNVO_INSTALLATION}-files:/volumes/files" \
   -v "${RUNVO_INSTALLATION}-run:/volumes/run" \
   -v "${RUNVO_INSTALLATION}-proxy-run:/volumes/proxy-run" \
-  "$SETUP_IMAGE"
+  "$RUNVO_SETUP_IMAGE"
 
 echo "Setup complete: id=${RUNVO_INSTALLATION} port=${RUNVO_PORT} tailscale=${RUNVO_TS_NAME} helper=${HELPER_ID}"
 echo "Next: run ./start"

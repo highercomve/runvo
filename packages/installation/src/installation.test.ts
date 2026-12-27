@@ -25,6 +25,15 @@ describe("openInstallation", () => {
     expect((await inst.mark("app", dir)).ok).toBe(true);
   });
 
+  test("ignores and removes leftover temp marker files when marking an empty volume", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, `${MARKER_FILE}.tmp.99999`), "partial");
+    const inst = openInstallation("inst-one");
+    expect((await inst.mark("app", dir)).ok).toBe(true);
+    expect(readdirSync(dir)).toEqual([MARKER_FILE]);
+    expect((await inst.check("app", dir)).ok).toBe(true);
+  });
+
   test("refuses to mark a non-empty volume without writing a marker", async () => {
     const dir = tempDir();
     writeFileSync(join(dir, "existing.txt"), "data");

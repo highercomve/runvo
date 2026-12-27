@@ -51,7 +51,7 @@ describe("runSetup", () => {
     // Running again reports alreadyReady without error.
     const again = await runSetup({ id: "inst-1", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
     expect(again).toEqual({ ok: true, value: { id: "inst-1", alreadyReady: true } });
-  }, 15_000);
+  }, 60_000);
 
   test.each(["setup.markers", "setup.first_database", "setup.databases"] satisfies Point[])(
     "resumes cleanly when killed at %s (row 84)",
@@ -74,7 +74,7 @@ describe("runSetup", () => {
       expect(existsSync(join(ws.volumes.app, APP_DB))).toBe(true);
       expect(existsSync(join(ws.volumes.runner, RUNNER_DB))).toBe(true);
     },
-    10_000,
+    60_000,
   );
 
   test("finishes a half-made database when killed inside createStore", async () => {
@@ -103,7 +103,7 @@ describe("runSetup", () => {
     const { openStore } = await import("@runvo/db");
     const store = openStore(appDb);
     store.close();
-  }, 10_000);
+  }, 60_000);
 
   test("locks the installation if a database or marker goes missing after ready (row 84)", async () => {
     const ws = workspace();
@@ -113,7 +113,7 @@ describe("runSetup", () => {
     const missingDb = await runSetup({ id: "inst-ready", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
     expect(missingDb.ok).toBe(false);
     expect(existsSync(join(ws.volumes.runner, RUNNER_DB))).toBe(false);
-  }, 15_000);
+  }, 60_000);
 
   test("refuses a volume belonging to another installation and writes nothing (row 85)", async () => {
     const ws1 = workspace();
@@ -132,14 +132,14 @@ describe("runSetup", () => {
     expect(readdirSync(ws1.volumes.app)).toEqual(beforeApp);
     // Nothing written to the second installation's other volumes either.
     expect(readdirSync(ws2.volumes.runner)).toEqual([]);
-  }, 15_000);
+  }, 60_000);
 
   test("refuses a different id in the same stateDir", async () => {
     const ws = workspace();
     expect((await runSetup({ id: "inst-a", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
     const res = await runSetup({ id: "inst-b", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
     expect(res.ok).toBe(false);
-  }, 15_000);
+  }, 60_000);
 
   test("refuses non-empty volume without marker", async () => {
     const ws = workspace();

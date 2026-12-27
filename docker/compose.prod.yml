@@ -55,13 +55,17 @@ services:
       RUNVO_DOCKER_SOCKET: /var/run/docker.sock
       RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
       RUNVO_PROXY_SOCKET: /run/runvo-proxy/proxy.sock
-      RUNVO_OUTSIDE_ADDRESSES: ${RUNVO_OUTSIDE_ADDRESSES-unknown}
+      RUNVO_DETECTED_OUTSIDE_ADDRESSES: ${RUNVO_DETECTED_OUTSIDE_ADDRESSES:-}
+      RUNVO_OUTSIDE_ADDRESSES: ${RUNVO_OUTSIDE_ADDRESSES:-unknown}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runner:/var/lib/runvo-runner
       - files:/var/lib/runvo-files
       - run:/run/runvo
       - proxy-run:/run/runvo-proxy
+    depends_on:
+      proxy:
+        condition: service_healthy
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
@@ -94,7 +98,7 @@ services:
       - outside
 
   tailscale:
-    image: tailscale/tailscale:v1.104.7
+    image: ${RUNVO_TAILSCALE_IMAGE:-tailscale/tailscale:v1.104.7}
     restart: unless-stopped
     entrypoint: ["/bin/sh", "/tailscale-entry.sh"]
     cap_drop:
@@ -133,38 +137,20 @@ networks:
 
 volumes:
   app:
+    external: true
     name: ${RUNVO_INSTALLATION}-app
-    labels:
-      runvo.installation: ${RUNVO_INSTALLATION}
-      runvo.role: service
-      runvo.volume: app
   runner:
+    external: true
     name: ${RUNVO_INSTALLATION}-runner
-    labels:
-      runvo.installation: ${RUNVO_INSTALLATION}
-      runvo.role: service
-      runvo.volume: runner
   files:
+    external: true
     name: ${RUNVO_INSTALLATION}-files
-    labels:
-      runvo.installation: ${RUNVO_INSTALLATION}
-      runvo.role: service
-      runvo.volume: files
   run:
+    external: true
     name: ${RUNVO_INSTALLATION}-run
-    labels:
-      runvo.installation: ${RUNVO_INSTALLATION}
-      runvo.role: service
-      runvo.volume: run
   proxy-run:
+    external: true
     name: ${RUNVO_INSTALLATION}-proxy-run
-    labels:
-      runvo.installation: ${RUNVO_INSTALLATION}
-      runvo.role: service
-      runvo.volume: proxy-run
   tailscale:
+    external: true
     name: ${RUNVO_INSTALLATION}-tailscale
-    labels:
-      runvo.installation: ${RUNVO_INSTALLATION}
-      runvo.role: service
-      runvo.volume: tailscale

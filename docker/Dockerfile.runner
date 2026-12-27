@@ -1,23 +1,27 @@
-# Production runner image. Runs as root because it holds the Docker socket and prepares step folders.
-FROM oven/bun:1.3.5-slim AS deps
+# Production runner image (prod deps only). Runs as root because it holds the Docker socket and prepares step folders.
+FROM oven/bun:1.3.5-slim AS prod-deps
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY packages ./packages
 COPY apps ./apps
 COPY tests/fakes ./tests/fakes
-RUN bun install --frozen-lockfile --ignore-scripts
+RUN bun install --frozen-lockfile --ignore-scripts --production
 
 FROM oven/bun:1.3.5-slim AS prod
 ENV NODE_ENV=production
 WORKDIR /app
 
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/package.json ./package.json
-COPY --from=deps /app/packages/core ./packages/core
-COPY --from=deps /app/packages/protocol ./packages/protocol
-COPY --from=deps /app/packages/runner ./packages/runner
-COPY --from=deps /app/packages/installation ./packages/installation
-COPY --from=deps /app/apps/runner ./apps/runner
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=prod-deps /app/package.json ./package.json
+COPY --from=prod-deps /app/packages/core ./packages/core
+COPY --from=prod-deps /app/packages/protocol ./packages/protocol
+COPY --from=prod-deps /app/packages/runner ./packages/runner
+COPY --from=prod-deps /app/packages/installation ./packages/installation
+COPY --from=prod-deps /app/apps/runner ./apps/runner
+
+# Healthcheck: verify the runner's Unix socket exists and is a socket (the runner rejects unauthorized uid 0 callers).
+HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=10 \
+  CMD ["bun", "-e", "import { statSync } from 'node:fs'; const s = process.env.RUNVO_RUNNER_SOCKET ?? '/run/runvo/runner.sock'; process.exit(statSync(s).isSocket() ? 0 : 1);"]
 
 # No network port is exposed; communication is over Unix sockets.
 CMD ["bun", "apps/runner/src/index.ts"]

@@ -88,8 +88,23 @@ function writeMarker(folder: string, id: string, volume: VolumeName): void {
   }
 }
 
+function isTempMarker(name: string): boolean {
+  return name.startsWith(`${MARKER_FILE}.tmp.`);
+}
+
+function removeTempMarkers(folder: string): void {
+  for (const name of readdirSync(folder)) {
+    if (!isTempMarker(name)) continue;
+    try {
+      unlinkSync(join(folder, name));
+    } catch {
+      // ignore already removed temp file
+    }
+  }
+}
+
 function isVolumeEmpty(folder: string): boolean {
-  const entries = readdirSync(folder).filter((name) => name !== "lost+found");
+  const entries = readdirSync(folder).filter((name) => name !== "lost+found" && !isTempMarker(name));
   return entries.length === 0;
 }
 
@@ -128,6 +143,7 @@ export const openInstallation: OpenInstallation = (id: string): Installation => 
     if (!isVolumeEmpty(folder)) {
       return refuse("locked", `Volume "${volume}" is not empty; refusing to write marker.`);
     }
+    removeTempMarkers(folder);
     writeMarker(folder, id, volume);
     return ok(null);
   };

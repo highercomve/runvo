@@ -118,7 +118,7 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   for (const volume of VOLUME_NAMES) {
     const folder = volumes[volume];
     if (!existsSync(folder)) return refuse("locked", `Volume folder for "${volume}" does not exist.`);
-    const entries = readdirSync(folder).filter((name) => name !== "lost+found");
+    const entries = readdirSync(folder).filter((name) => name !== "lost+found" && !name.startsWith(".runvo-installation.tmp."));
     if (entries.length > 0) {
       const checked = await inst.check(volume, folder);
       if (!checked.ok) return checked;

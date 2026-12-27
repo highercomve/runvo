@@ -10,6 +10,12 @@ import { realClock } from "./clock";
 import { serveLocked } from "./locked";
 import { type At, serve } from "./web";
 
+const uid = process.getuid?.();
+if (uid === 0 || uid === 1000) {
+  console.error(`Refusing to start the server as user ${uid}. Run it as user 2000.`);
+  process.exit(1);
+}
+
 const env = (name: string, fallback: string): string => process.env[name] ?? fallback;
 const data = env("RUNVO_DATA", "/data");
 const hostname = env("RUNVO_BIND", "127.0.0.1");
