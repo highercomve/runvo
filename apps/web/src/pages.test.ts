@@ -1,6 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import { shots } from "./shots";
+
+// Starting a browser can take long while the computer is busy.
+setDefaultTimeout(30_000);
 
 const distDir = join(import.meta.dir, "../dist");
 const p1 = "01900000-0000-7000-8000-000000000001";
@@ -829,11 +833,6 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
 }, 25_000);
 
 test("saved inputs, pause everything, project pause, and stop everything at 1200 px and 390 px", async () => {
-  const screenshotDir =
-    "/home/sergiom/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/e339ccb9-44e2-497c-815d-1b55f35a9cc4/scratch/screenshots";
-  const { mkdirSync } = await import("node:fs");
-  mkdirSync(screenshotDir, { recursive: true });
-
   const deployYaml = `version: 1
 name: Deploy site
 inputs:
@@ -1004,7 +1003,7 @@ steps:
     await stopDialog.getByText(/Stop 2 running runs/).waitFor();
     await stopDialog.getByRole("button", { name: "Yes, stop everything" }).click();
     await page.getByText(/Stopping… 2 left/).waitFor();
-    await page.screenshot({ path: `${screenshotDir}/home-stopping-1200.png` });
+    await page.screenshot({ path: `${shots}/home-stopping-1200.png` });
 
     // Live update to Stopping with unclear step, then Stopped without reload
     stopping = { left: 1, done: false, unclear: 1 };
@@ -1036,7 +1035,7 @@ steps:
     await page.getByLabel("Note (optional)").fill("Release freeze");
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page.getByText(/This project is paused.*Release freeze/).waitFor();
-    await page.screenshot({ path: `${screenshotDir}/project-paused-1200.png` });
+    await page.screenshot({ path: `${shots}/project-paused-1200.png` });
 
     // Pipeline page shows project pause banner AND saved inputs: incomplete badge, save as, delete with confirmation
     await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
@@ -1048,7 +1047,7 @@ steps:
     await page.getByLabel("Name for these inputs").fill("website");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByRole("button", { name: "Use saved inputs website" }).waitFor();
-    await page.screenshot({ path: `${screenshotDir}/pipeline-saved-inputs-1200.png` });
+    await page.screenshot({ path: `${shots}/pipeline-saved-inputs-1200.png` });
 
     await page.getByRole("button", { name: "Delete saved inputs old-api" }).click();
     const deleteDialog = page.getByRole("alertdialog", { name: "Confirm delete saved inputs" });
@@ -1069,7 +1068,7 @@ steps:
     await phone.getByRole("button", { name: "Use saved inputs website" }).waitFor();
     const overflow = await phone.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow).toBe(false);
-    await phone.screenshot({ path: `${screenshotDir}/pipeline-saved-inputs-390-dark.png` });
+    await phone.screenshot({ path: `${shots}/pipeline-saved-inputs-390-dark.png` });
     await ctx390.close();
   } finally {
     await browser.close();

@@ -102,6 +102,15 @@ test("saved settings come back and can't reach the server's own rows", async () 
   expect(services.system.locked()).toBeUndefined();
 });
 
+test("onboardingHidden persists across restart through system.save_settings", async () => {
+  const { services, make } = start();
+  await services.system["system.save_settings"](who, { onboardingHidden: true }, request);
+  const restarted = make();
+  expect(await restarted.system["system.settings"](who, {}, request)).toEqual({ ok: true, value: { onboardingHidden: true } });
+  await restarted.system["system.save_settings"](who, { onboardingHidden: false }, request);
+  expect(await make().system["system.settings"](who, {}, request)).toEqual({ ok: true, value: { onboardingHidden: false } });
+});
+
 test("pausedAt answers past and future times accurately, and global and project pauses hold together", async () => {
   const { services, clock } = start();
   const project = await services.projects["project.save"](who, { name: "site" }, request);

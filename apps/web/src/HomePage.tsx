@@ -2,7 +2,7 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Device, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
-import { browserTimers, PageShell, ProblemsList } from "./components";
+import { browserTimers, PageShell, ProblemsList, useStartChecking } from "./components";
 import { useScreen, useWatch } from "./useScreen";
 
 export function HomePage({
@@ -24,9 +24,11 @@ export function HomePage({
 }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
-  const status = useWatch(() => client.watch("system.status", {}), [client]);
+  const startChecking = useStartChecking(client, onOpenRun);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
+  const [firstProjectName, setFirstProjectName] = useState("");
+  const [creatingFirst, setCreatingFirst] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [showPauseForm, setShowPauseForm] = useState(false);
   const [pauseNote, setPauseNote] = useState("");
@@ -52,6 +54,39 @@ export function HomePage({
     }
   };
 
+  const addFirstProject = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = firstProjectName.trim();
+    if (!trimmed || creatingFirst) return;
+    setCreatingFirst(true);
+    setProblems([]);
+    try {
+      const result = await client.call("project.save", { name: trimmed });
+      if (result.ok) {
+        setFirstProjectName("");
+      } else {
+        setProblems(result.problems);
+      }
+    } finally {
+      setCreatingFirst(false);
+    }
+  };
+
+  const onRunExample = async () => {
+    if (!screen || state?.runningExample || startChecking.checking) return;
+    setProblems([]);
+    const result = await screen.runExample();
+    // The screen shows its own problems.
+    if (!result.ok) return;
+    if (result.value.run) {
+      onOpenRun(result.value.run);
+    } else if (result.value.checking) {
+      startChecking.start(result.value.checking);
+    } else if (result.value.waitsFor) {
+      setProblems([{ code: "paused", text: "The example run is waiting for approval." }]);
+    }
+  };
+
   const signOut = async () => {
     setProblems([]);
     const result = await client.session.signOut();
@@ -63,6 +98,14 @@ export function HomePage({
   const openAsks = state?.openAsks ?? 0;
   const runningCount = state?.runningCount ?? 0;
   const isOffline = connection !== "connected" || (state?.projects.is === "ready" && state.projects.old);
+  const gettingStarted = state?.gettingStarted;
+  const showGettingStarted = Boolean(gettingStarted && !gettingStarted.allDone && !gettingStarted.blocked && !gettingStarted.hidden);
+  const showGettingStartedToggle = Boolean(gettingStarted && !gettingStarted.allDone && !gettingStarted.blocked && gettingStarted.hidden);
+  const firstProject = state?.projects.is === "ready" ? state.projects.value[0] : undefined;
+  const recoveryMissing = gettingStarted?.steps.some((step) => step.id === "recovery" && !step.done);
+  /** The list has its own form for the first project. */
+  const firstProjectInList = showGettingStarted && !firstProject;
+  const doneCount = gettingStarted ? gettingStarted.steps.filter((s) => s.done).length : 0;
 
   const submitPause = async (event: FormEvent) => {
     event.preventDefault();
@@ -118,12 +161,117 @@ export function HomePage({
           <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
             Recovery key
           </button>
+          {showGettingStartedToggle ? (
+            <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
+              Show getting started
+            </button>
+          ) : null}
         </div>
-        {status.is === "ready" && !status.value.recoveryConfirmed ? (
-          <button type="button" className="text-sm underline text-left" onClick={onOpenRecovery}>
+
+        {showGettingStarted && gettingStarted ? (
+          <section className="card p-4 sm:p-5 space-y-4" aria-labelledby="getting-started-title">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 id="getting-started-title" className="text-lg font-bold tracking-tight">
+                  Getting started
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                  {doneCount} of {gettingStarted.steps.length} done
+                </p>
+              </div>
+              <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[36px]" aria-label="Hide getting started" onClick={() => void screen?.setGettingStartedHidden(true)}>
+                Hide this
+              </button>
+            </div>
+            <ol className="space-y-2.5 list-none p-0">
+              {gettingStarted.steps.map((step, index) => {
+                const isNext = step.next;
+                const disabledExample = step.id === "example" && (!firstProject || state?.runningExample || startChecking.checking);
+                return (
+                  <li
+                    key={step.id}
+                    className="rounded-lg border p-3.5 sm:p-4 flex flex-col gap-3"
+                    style={{
+                      borderColor: isNext ? "var(--brand)" : "var(--line)",
+                      backgroundColor: isNext ? "var(--brand-soft)" : step.done ? "var(--surface-alt)" : "var(--surface)",
+                    }}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className="inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold shrink-0 border"
+                          aria-hidden="true"
+                          style={{
+                            borderColor: step.done ? "var(--good)" : isNext ? "var(--brand)" : "var(--line)",
+                            backgroundColor: step.done ? "var(--good-soft)" : isNext ? "var(--brand)" : "var(--surface)",
+                            color: step.done ? "var(--good)" : isNext ? "var(--brand-ink)" : "var(--muted)",
+                          }}
+                        >
+                          {step.done ? "✓" : index + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-sm sm:text-base">{step.title}</span>
+                            <span
+                              className="text-xs font-semibold px-2 py-0.5 rounded-full"
+                              style={{
+                                backgroundColor: step.done ? "var(--good-soft)" : "var(--quiet-soft)",
+                                color: step.done ? "var(--good)" : "var(--muted)",
+                              }}
+                            >
+                              {step.done ? "Done" : "Not done"}
+                            </span>
+                          </div>
+                          <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
+                            {step.why}
+                          </p>
+                        </div>
+                      </div>
+                      {step.id === "recovery" ? (
+                        <button type="button" className={isNext ? "btn btn-primary shrink-0 min-h-[44px]" : "btn shrink-0 min-h-[44px]"} onClick={onOpenRecovery}>
+                          {step.button}
+                        </button>
+                      ) : step.id === "project" && step.done && firstProject ? (
+                        <button type="button" className="btn shrink-0 min-h-[44px]" onClick={() => onOpenProject(firstProject.id)}>
+                          {step.button}
+                        </button>
+                      ) : step.id === "example" ? (
+                        <button type="button" className={isNext ? "btn btn-primary shrink-0 min-h-[44px]" : "btn shrink-0 min-h-[44px]"} disabled={disabledExample} onClick={() => void onRunExample()}>
+                          {state?.runningExample || startChecking.checking ? "Starting..." : step.button}
+                        </button>
+                      ) : null}
+                    </div>
+                    {step.id === "project" && !step.done ? (
+                      <form onSubmit={(e) => void addFirstProject(e)} className="flex flex-col sm:flex-row gap-2 sm:pl-10">
+                        <label htmlFor="getting-started-project-name" className="sr-only">
+                          First project name
+                        </label>
+                        <input
+                          id="getting-started-project-name"
+                          type="text"
+                          className="input flex-1 min-h-[44px]"
+                          placeholder="Project name"
+                          value={firstProjectName}
+                          onChange={(e) => setFirstProjectName(e.target.value)}
+                          disabled={creatingFirst}
+                        />
+                        <button type="submit" className={isNext ? "btn btn-primary shrink-0 min-h-[44px]" : "btn shrink-0 min-h-[44px]"} disabled={creatingFirst || !firstProjectName.trim()}>
+                          {creatingFirst ? "Creating..." : step.button}
+                        </button>
+                      </form>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ol>
+            {startChecking.error ? <ProblemsList problems={[{ code: "unavailable", text: startChecking.error }]} /> : null}
+          </section>
+        ) : recoveryMissing ? (
+          <button type="button" className="text-sm underline text-left min-h-11" onClick={onOpenRecovery}>
             Save a recovery key to protect your secrets.
           </button>
         ) : null}
+
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Projects</h1>
@@ -224,7 +372,7 @@ export function HomePage({
           </p>
         ) : state.projects.is === "failed" ? (
           <ProblemsList problems={state.projects.problems} title="Could not load projects" />
-        ) : state.projects.value.length === 0 ? (
+        ) : firstProjectInList ? null : state.projects.value.length === 0 ? (
           <div className="card p-6 text-center space-y-2">
             <p className="font-semibold">No projects yet</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
@@ -261,15 +409,17 @@ export function HomePage({
           </div>
         )}
 
-        <form onSubmit={addProject} className="card p-4 flex flex-col sm:flex-row gap-2">
-          <label htmlFor="new-project-name" className="sr-only">
-            New project name
-          </label>
-          <input id="new-project-name" type="text" className="input flex-1" placeholder="New project name" value={newName} onChange={(e) => setNewName(e.target.value)} disabled={creating} />
-          <button type="submit" className="btn btn-primary shrink-0" disabled={creating || !newName.trim()}>
-            {creating ? "Creating..." : "New project"}
-          </button>
-        </form>
+        {firstProjectInList ? null : (
+          <form onSubmit={addProject} className="card p-4 flex flex-col sm:flex-row gap-2">
+            <label htmlFor="new-project-name" className="sr-only">
+              New project name
+            </label>
+            <input id="new-project-name" type="text" className="input flex-1" placeholder="New project name" value={newName} onChange={(e) => setNewName(e.target.value)} disabled={creating} />
+            <button type="submit" className="btn btn-primary shrink-0" disabled={creating || !newName.trim()}>
+              {creating ? "Creating..." : "New project"}
+            </button>
+          </form>
+        )}
       </div>
     </PageShell>
   );

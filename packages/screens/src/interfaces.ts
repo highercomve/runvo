@@ -17,6 +17,22 @@ export interface Device {
   remember: { get(name: string): string | undefined; set(name: string, value: string): void };
 }
 
+export type GettingStartedStep = {
+  id: "recovery" | "project" | "example";
+  title: string;
+  why: string;
+  done: boolean;
+  next: boolean;
+  button: string;
+};
+
+export type GettingStarted = {
+  steps: GettingStartedStep[];
+  hidden: boolean;
+  allDone: boolean;
+  blocked?: "standby" | "paused" | "locked";
+};
+
 export interface HomeScreen
   extends Screen<{
     projects: Loaded<api.ProjectView[]>;
@@ -26,12 +42,17 @@ export interface HomeScreen
     pauseInfo?: { since?: c.Time; until?: c.Time; note?: string };
     stopping?: { left: number; done: boolean; unclear?: number };
     locked?: string;
+    standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
+    gettingStarted?: GettingStarted;
+    runningExample: boolean;
     statusProblems: c.Problem[];
     connection: "connected" | "connecting" | "offline";
     problems: c.Problem[];
   }> {
   pause(on: boolean, project?: c.ProjectId, options?: { until?: c.Time; note?: string }): Promise<void>;
   stopEverything(): Promise<void>;
+  setGettingStartedHidden(hidden: boolean): Promise<void>;
+  runExample(): Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId; checking?: string }>>;
 }
 /** One row per item, a group's steps side by side. The same drawing for the editor and the run page. */
 export type Drawing = { rows: { steps: { name: c.StepName; type: c.Step["type"]; title: string; problems: c.Problem[]; state?: api.StepView["state"]; changed?: boolean }[]; group?: c.StepName }[] };

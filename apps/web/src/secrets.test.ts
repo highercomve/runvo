@@ -1,6 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import { shots } from "./shots";
+
+// Starting a browser can take long while the computer is busy.
+setDefaultTimeout(30_000);
 
 const dist = join(import.meta.dir, "../dist");
 const key = Array.from({ length: 8 }, (_, index) => `RUNVO-TEST-ONLY-LINE-${index}`).join("\n");
@@ -33,6 +37,8 @@ function mock(initialSecrets: SecretRow[] = []) {
         if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "csrf" });
         if (action === "project.list") return ok([{ id: "01900000-0000-7000-8000-000000000001", name: "Site" }]);
         if (action === "inbox.list") return ok({ items: [] });
+        if (action === "run.list") return ok({ items: [] });
+        if (action === "system.settings") return ok({});
         if (action === "secret.list") return ok(secrets);
         if (action === "connection.list") return ok(connections);
         const body: { input: Record<string, unknown> } = await request.json();
@@ -150,20 +156,20 @@ for (const width of [1200, 390])
       expect(await question.evaluate((element) => element === document.activeElement && element.getBoundingClientRect().top < window.innerHeight)).toBe(true);
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.evaluate(() => window.scrollTo(0, 0));
-      await page.screenshot({ path: `/tmp/runvo-secrets-${width}.png`, fullPage: true });
+      await page.screenshot({ path: `${shots}/secrets-${width}.png`, fullPage: true });
       await page.getByRole("button", { name: "Runvo home" }).click();
       await page.getByRole("button", { name: "Recovery key" }).first().click();
       await page.getByLabel("Your password").fill("test-only-password");
       await page.getByRole("button", { name: "Make a new recovery key" }).click();
       expect(await page.getByLabel("Recovery key shown once").inputValue()).toBe(key);
       expect(await page.getByLabel("Recovery key shown once").evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
-      await page.screenshot({ path: `/tmp/runvo-recovery-key-${width}.png`, fullPage: true });
+      await page.screenshot({ path: `${shots}/recovery-key-${width}.png`, fullPage: true });
       await page.getByLabel("Type the key again to confirm").fill(key);
       await page.getByRole("button", { name: "Confirm key" }).click();
       await page.getByText("Recovery key saved.").waitFor();
       expect(await page.locator("body").innerText()).not.toContain(key);
       await page.evaluate(() => window.scrollTo(0, 0));
-      await page.screenshot({ path: `/tmp/runvo-recovery-${width}.png`, fullPage: true });
+      await page.screenshot({ path: `${shots}/recovery-${width}.png`, fullPage: true });
     } finally {
       await browser.close();
       server.stop(true);

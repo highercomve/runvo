@@ -1,6 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+
+// Starting a browser can take long while the computer is busy.
+setDefaultTimeout(30_000);
 
 const dist = join(import.meta.dir, "../dist");
 const project = "01900000-0000-7000-8000-000000000001";

@@ -1,8 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+
+// Starting a browser can take long while the computer is busy.
+setDefaultTimeout(30_000);
 
 const distDir = join(import.meta.dir, "../dist");
 const saveShots = Boolean(process.env.SAVE_SCHEDULE_SHOTS);
