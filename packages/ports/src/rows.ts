@@ -70,7 +70,7 @@ export interface Tables {
   settings: { id: string; value: unknown };
   /** Door */
   audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean };
-  /** Door. The answer of a write, so that the same request id gets the same answer. Kept for a day. */
+  /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */
   requests: { id: string; action: Action; answer: unknown; at: Time };
 }
 /** Where a request arrived. Sessions of one don't count on another. */

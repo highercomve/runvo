@@ -184,3 +184,24 @@ test("only ids of things get into the audit log", async () => {
   await door.handle(visitor(owner), "connection.test", { id: "my password by mistake" }, request(1));
   expect(audit().at(-1)).toMatchObject({ action: "connection.test", about: "" });
 });
+
+test("a write that was cut off by a crash isn't done twice", async () => {
+  const { door, visitor, owner, store, clock, saved } = await start();
+  store.change((tx) => tx.table("requests").add({ id: `${owner}:${request(1)}`, action: "project.save", answer: null, at: clock.now() }));
+  const again = await door.handle(visitor(owner), "project.save", { name: "p" }, request(1));
+  expect(code(again)).toBe("changed_meanwhile");
+  expect(saved()).toBe(0);
+});
+
+test("a write that failed with nothing kept may come again", async () => {
+  const { door, visitor, owner, services, saved } = await start();
+  const works = services.projects["project.save"];
+  services.projects["project.save"] = async () => {
+    throw new Error("disk");
+  };
+  expect(door.handle(visitor(owner), "project.save", { name: "p" }, request(1))).rejects.toThrow("disk");
+  await Bun.sleep(1);
+  services.projects["project.save"] = works;
+  expect(code(await door.handle(visitor(owner), "project.save", { name: "p" }, request(1)))).toBe("ok");
+  expect(saved()).toBe(1);
+});

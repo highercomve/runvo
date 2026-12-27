@@ -99,11 +99,23 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
         const row = tx.table("requests").get(id);
         return row && { action: row.action, answer: row.answer };
       });
-    if (before) return before.action === action ? (Promise.resolve(before.answer) as Answer) : Promise.resolve(refuse("invalid", "This request id was already used."));
+    if (before && before.action !== action) return Promise.resolve(refuse("invalid", "This request id was already used."));
+    // Begun, but never answered: the app stopped in between.
+    if (before && before.answer === null) return Promise.resolve(refuse("changed_meanwhile", "Runvo stopped while it was doing this. Look whether it happened before you try again."));
+    if (before) return Promise.resolve(before.answer) as Answer;
+    const begun = { id, action, answer: null, at: clock.now() };
+    store.change((tx) => tx.table("requests").add(begun));
     const answer = (async () => {
-      const result = await call(who, action, input, request);
+      let result: Result<Operations[A]["out"]>;
+      try {
+        result = await call(who, action, input, request);
+      } catch (error) {
+        // The module's transaction has kept nothing, so the same request may come again.
+        store.change((tx) => tx.table("requests").remove(id));
+        throw error;
+      }
       record(caller, action, input, true);
-      store.change((tx) => tx.table("requests").add({ id, action, answer: result, at: clock.now() }));
+      store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: result }));
       return result;
     })().finally(() => running.delete(id));
     running.set(id, { action, answer });

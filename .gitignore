@@ -6,3 +6,4 @@ m0/bin/
 .env*
 test-results/
 laws-report/
+apps/web/screenshots/
