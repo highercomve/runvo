@@ -72,6 +72,8 @@ export interface Files {
 export interface Clock {
   now(): Time;
   newId(): string;
+  /** 64 random hex digits, for cookies and codes. Ids can be guessed, this can't. */
+  secret(): string;
   /** Runs work later; the answer cancels it. */
   after(milliseconds: number, work: () => void): () => void;
 }

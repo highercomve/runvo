@@ -1,0 +1,171 @@
+import { expect, test } from "bun:test";
+import type { Operations } from "@runvo/api";
+import type { Action, Caller, ok as Ok, RequestId, UserId } from "@runvo/core";
+import { ok } from "@runvo/core";
+import { fakeClock, fakeStore } from "@runvo/fakes";
+import type { Ports } from "@runvo/ports";
+import { makeServices } from "..";
+import type { Visitor } from "../interfaces";
+
+const id = "01890000-0000-7000-8000-000000000001" as never;
+/** A good question for every action; one that is missing doesn't compile. */
+const good: { [A in Action]: Operations[A]["in"] } = {
+  "project.list": {},
+  "project.save": { name: "p" },
+  "project.delete": { id },
+  "pipeline.list": {},
+  "pipeline.get": { id },
+  "pipeline.check": { project: id, yaml: "" },
+  "pipeline.save": { project: id, yaml: "" },
+  "pipeline.delete": { id },
+  "pipeline.examples": {},
+  "pipeline.save_inputs": { id, name: "n", values: null },
+  "start.now": { pipeline: id, inputs: {} },
+  "start.held": {},
+  "start.release": { ids: [], start: false },
+  "run.list": {},
+  "run.get": { id },
+  "run.press": { id, button: "stop_run", basis: "1" },
+  "run.log": { execution: id, from: 0 },
+  "run.activity": { attempt: id },
+  "run.files": { id },
+  "inbox.list": {},
+  "inbox.answer": { id, text: "t" },
+  "inbox.permit": { id, allow: true, basis: "1" },
+  "inbox.approve": { id, approve: true, basis: "1" },
+  "inbox.allow_more_work": { id, goOn: true },
+  "agent.list": {},
+  "agent.choices": { login: id },
+  "agent.sign_in": { agent: "claude" },
+  "agent.sign_out": { login: id },
+  "agent.save": { project: id, name: "n", fields: {} },
+  "trigger.list": {},
+  "trigger.save": { pipeline: id, kind: "http", on: true, settings: {} },
+  "trigger.delete": { id },
+  "trigger.switch": { id, on: true },
+  "connection.list": {},
+  "connection.save": { kind: "secret", name: "n", settings: {} },
+  "connection.test": { id: "c" },
+  "connection.delete": { id: "c" },
+  "secret.save": { name: "n", value: "v" },
+  "secret.delete": { id },
+  "tool.sign_in": { tool: "gh" },
+  "knowledge.search": {},
+  "knowledge.get": { id },
+  "knowledge.save": { entry: { kind: "lesson", topic: "t", title: "t", appliesWhen: "", body: "b", fromInternet: false, sources: [] } },
+  "knowledge.decide": { ids: [id], decision: "approve" },
+  "knowledge.link": { from: id, to: id, how: "h" },
+  "chat.list": {},
+  "chat.open": { id },
+  "chat.send": { to: id, text: "t" },
+  "chat.stop_turn": { id },
+  "chat.decide_proposal": { id, approve: true, basis: "1" },
+  "person.set_up": { code: "c", name: "n", password: "a long password" },
+  "person.me": {},
+  "person.sign_in": { password: "p" },
+  "person.sign_out": {},
+  "person.pair": { with: "slack" },
+  "person.keys": {},
+  "person.make_key": { name: "n", may: "read", projects: "all" },
+  "person.revoke_key": { id: "k" },
+  "system.status": {},
+  "system.pause": { on: true },
+  "system.stop_everything": {},
+  "system.settings": {},
+  "system.save_settings": {},
+  "system.backup": {},
+  "system.audit": {},
+};
+
+async function start() {
+  const clock = fakeClock();
+  const store = fakeStore();
+  const services = makeServices({ store, clock } as Partial<Ports> as Ports);
+  const code = services.people.setUpCode() ?? "";
+  const opened = await services.people.open({ code, name: "Owner", password: "a long password" }, "local", "1.1.1.1");
+  if (!opened.ok) throw new Error("no owner");
+  const owner = store.read((tx) => tx.table("users").find()[0]?.id) as UserId;
+  const visitor = (user: UserId): Visitor => ({ caller: { actor: { user }, entry: "app" }, listener: "local", address: "1.1.1.1", session: opened.value.cookie });
+  let saved = 0;
+  const lock: { reason?: string } = {};
+  services.system = { ...services.system, locked: () => lock.reason };
+  services.projects = {
+    ...services.projects,
+    "project.list": async () => ok([]),
+    "project.save": async (_: Caller, { name }) => {
+      await Promise.resolve();
+      return ok({ id, name: `${name} ${++saved}`, paused: false, running: 0, asks: 0 });
+    },
+  };
+  const audit = () => store.read((tx) => tx.table("audit").find().reverse());
+  return { lock, clock, store, services, door: services.door, owner, visitor, cookie: opened.value.cookie, audit, saved: () => saved };
+}
+const request = (n: number) => `01890000-0000-7000-8000-0000000000${10 + n}` as RequestId;
+const code = (result: ReturnType<typeof Ok<unknown>> | { ok: boolean; problems?: { code: string }[] }) => ("problems" in result ? result.problems?.[0]?.code : "ok");
+
+test("every action is refused for a made-up second user", async () => {
+  const { door, visitor, store, clock } = await start();
+  const second = clock.newId() as UserId;
+  store.change((tx) => tx.table("users").add({ id: second, name: "Second", secret: "", createdAt: clock.now() }));
+  for (const action of Object.keys(good) as Action[]) expect([action, code(await door.handle(visitor(second), action, good[action], request(1)))]).toEqual([action, "not_allowed"]);
+});
+
+test("without sign-in only the open actions get through", async () => {
+  const { door } = await start();
+  const stranger: Visitor = { listener: "local", address: "3.3.3.3" };
+  const open = [];
+  for (const action of Object.keys(good) as Action[]) if (action !== "system.status" && code(await door.handle(stranger, action, good[action], request(1))) !== "signed_out") open.push(action);
+  expect(open).toEqual(["person.set_up", "person.sign_in"]);
+});
+
+test("a locked app can be looked at, but nothing changes", async () => {
+  const { door, visitor, owner, lock, saved } = await start();
+  lock.reason = "a database is missing";
+  expect(code(await door.handle(visitor(owner), "project.save", { name: "p" }, request(1)))).toBe("locked");
+  expect(saved()).toBe(0);
+  expect(code(await door.handle(visitor(owner), "project.list", {}))).toBe("ok");
+  expect(code(await door.handle(visitor(owner), "person.sign_out", {}, request(2)))).toBe("ok");
+});
+
+test("bad input, a write without a request id and a part that isn't there are refused in words", async () => {
+  const { door, visitor, owner } = await start();
+  expect(await door.handle(visitor(owner), "project.save", { name: "" }, request(1))).toMatchObject({ ok: false, problems: [{ code: "invalid", at: { field: "name" } }] });
+  expect(code(await door.handle(visitor(owner), "project.save", { name: "p" }))).toBe("invalid");
+  expect(code(await door.handle(visitor(owner), "inbox.list", {}))).toBe("unavailable");
+});
+
+test("a repeated request id gets the first answer, also while the first still runs, for a day", async () => {
+  const { door, visitor, owner, saved, clock } = await start();
+  const save = (name: string) => door.handle(visitor(owner), "project.save", { name }, request(1));
+  const [a, b] = await Promise.all([save("a"), save("a")]);
+  expect(b).toEqual(a);
+  expect(await save("changed")).toEqual(a);
+  expect(saved()).toBe(1);
+  expect(code(await door.handle(visitor(owner), "project.delete", { id }, request(1)))).toBe("invalid");
+  clock.pass(24 * 60 * 60_000);
+  await save("a");
+  expect(saved()).toBe(2);
+});
+
+test("writes and refusals are in the audit log, without values", async () => {
+  const { door, visitor, owner, audit } = await start();
+  const before = audit().length;
+  await door.handle(visitor(owner), "project.list", {});
+  await door.handle(visitor(owner), "secret.save", { name: "n", value: "very-secret" }, request(1)).catch(() => {});
+  await door.handle(visitor(owner), "project.save", { id, name: "p" }, request(2));
+  await door.handle(visitor("someone" as UserId), "project.list", {});
+  expect(audit().slice(before)).toMatchObject([
+    { action: "secret.save", allowed: true, about: "" },
+    { action: "project.save", allowed: true, about: id },
+    { action: "project.list", allowed: false },
+  ]);
+  expect(JSON.stringify(audit())).not.toContain("very-secret");
+});
+
+test("person.me carries the CSRF value of the session, and sign-out ends it", async () => {
+  const { door, visitor, owner, services, cookie, store } = await start();
+  const csrf = store.read((tx) => tx.table("sessions").find()[0]?.csrf) ?? "";
+  expect(await door.handle(visitor(owner), "person.me", {})).toMatchObject({ ok: true, value: { id: owner, csrf } });
+  expect(code(await door.handle(visitor(owner), "person.sign_out", {}, request(1)))).toBe("ok");
+  expect(services.people.callerOf({ cookie, write: false }, "local").ok).toBe(false);
+});

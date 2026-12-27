@@ -1,4 +1,144 @@
-import { notBuilt } from "@runvo/core";
+import { inputs } from "@runvo/api";
+import { type Actor, type Caller, ok, type Result, refuse, type UserId } from "@runvo/core";
+import type { Listener, ReadTx, Tx } from "@runvo/ports";
 import type { Make, People } from "../interfaces";
 
-export const makePeople: Make<People> = () => notBuilt("People");
+const MINUTE = 60_000;
+const SESSION = 30 * 24 * 60 * MINUTE;
+const CODE_LIFE = 15 * MINUTE;
+const CODE_TRIES = 5;
+const PASSWORD_TRIES = 10;
+type Code = { hash: string; until: number; tries: number };
+
+const hash = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+/** The id of the session row that belongs to a cookie. */
+export const sessionId = (cookie: string): string => hash(cookie);
+/** For private actions and WebSockets: `Origin` must be exactly the address of the listener. */
+export const originAllowed = (origin: string | undefined, address: string): boolean => origin === new URL(address).origin;
+/** The first user; in v1 the only one who may do anything. */
+export const ownerOf = (tx: ReadTx) => tx.table("users").find().at(-1);
+
+export const makePeople: Make<People> = ({ store, clock }) => {
+  const failed = new Map<string, number[]>();
+  const isSetUp = (tx: ReadTx): boolean => Boolean(ownerOf(tx) || tx.table("settings").get("owner_set_up"));
+
+  const audit = (tx: Tx, action: "person.sign_in" | "person.set_up", listener: Listener, address: string, by?: Actor) =>
+    tx.table("audit").add({ id: clock.newId(), at: clock.now(), ...(by && { by }), entry: listener === "public_app" ? "public_app" : "app", action, about: address, allowed: Boolean(by) });
+
+  function session(tx: Tx, user: UserId, listener: Listener) {
+    const cookie = clock.secret();
+    const now = clock.now();
+    const until = now + SESSION;
+    tx.table("sessions").add({ id: sessionId(cookie), user, listener, csrf: clock.secret(), createdAt: now, lastUsed: now, until });
+    return ok({ cookie, until });
+  }
+
+  /** Counts the attempt, so a wrong code is used up even if nothing else happens. */
+  function useCode(tx: Tx, code: string): Result<null> {
+    if (isSetUp(tx)) return refuse("not_allowed", "The owner is already set up. Sign in instead.");
+    const row = tx.table("settings").get("setup_code");
+    const saved = row?.value as Code | undefined;
+    if (!row || !saved || saved.until <= clock.now()) return refuse("not_allowed", "The setup code has expired. Restart the server for a new one.");
+    if (saved.tries >= CODE_TRIES) return refuse("not_allowed", "Too many attempts. Restart the server for a new setup code.");
+    tx.table("settings").replace(row, { id: row.id, value: { ...saved, tries: saved.tries + 1 } });
+    return saved.hash === hash(code.trim()) ? ok(null) : refuse("not_allowed", "That setup code is wrong.");
+  }
+
+  async function setUp({ code, name, password }: { code: string; name: string; password: string }, listener: Listener, address: string) {
+    const checked = store.change((tx) => {
+      const used = useCode(tx, code);
+      if (!used.ok) audit(tx, "person.set_up", listener, address);
+      return used;
+    });
+    if (!checked.ok) return checked;
+    const stored = await Bun.password.hash(password);
+    return store.change((tx) => {
+      if (isSetUp(tx)) return refuse("not_allowed", "The owner is already set up. Sign in instead.");
+      const id = clock.newId() as UserId;
+      tx.table("users").add({ id, name, secret: stored, createdAt: clock.now() });
+      tx.table("settings").add({ id: "owner_set_up", value: true });
+      tx.table("settings").remove("setup_code");
+      audit(tx, "person.set_up", listener, address, { user: id });
+      return session(tx, id, listener);
+    });
+  }
+
+  async function signIn(password: string, listener: Listener, address: string) {
+    const now = clock.now();
+    const recent = (failed.get(address) ?? []).filter((at) => at > now - CODE_LIFE);
+    if (recent.length >= PASSWORD_TRIES) return refuse("not_allowed", "Too many attempts. Try again in 15 minutes.");
+    // Counted before the slow check, so that many requests at once don't all get through.
+    failed.set(address, [...recent, now]);
+    const user = store.read(ownerOf);
+    const right = user !== undefined && (await Bun.password.verify(password, user.secret));
+    return store.change((tx) => {
+      audit(tx, "person.sign_in", listener, address, right ? { user: user.id } : undefined);
+      if (!right) return refuse("not_allowed", "Wrong password.");
+      failed.delete(address);
+      return session(tx, user.id, listener);
+    });
+  }
+
+  const userOf = (who: Caller) => ("user" in who.actor ? who.actor.user : undefined);
+  const notYet = async () => refuse("unavailable", "This isn't available yet.");
+  const onlyByPage = async () => refuse("invalid", "Use the sign-in page.");
+
+  return {
+    async open(proof, listener, address) {
+      const elsewhere = refuse("not_allowed", "This only works on the machine itself or the private address.");
+      if ("code" in proof) {
+        const given = inputs["person.set_up"].safeParse(proof);
+        if (!given.success) return refuse("invalid", "Give the setup code, a name and a password of at least 12 characters.");
+        return listener === "public_app" ? elsewhere : setUp(given.data, listener, address);
+      }
+      const given = inputs["person.sign_in"].safeParse(proof);
+      if (!given.success) return refuse("invalid", "Give your password.");
+      if (!("password" in given.data)) return refuse("unavailable", "Passkeys aren't available yet.");
+      return listener === "public_app" ? elsewhere : signIn(given.data.password, listener, address);
+    },
+    callerOf({ cookie, csrf, write }, listener) {
+      const now = clock.now();
+      const found = store.read((tx) => {
+        const row = cookie ? tx.table("sessions").get(sessionId(cookie)) : undefined;
+        return row && row.until > now && row.listener === listener && tx.table("users").get(row.user) ? row : undefined;
+      });
+      if (!found) return refuse("signed_out", "Please sign in.");
+      if (write && csrf !== found.csrf) return refuse("not_allowed", "This page is out of date. Reload it and try again.");
+      if (now - found.lastUsed > MINUTE) store.change((tx) => void tx.table("sessions").replace(found, { ...found, lastUsed: now }));
+      return ok({ actor: { user: found.user }, entry: listener === "public_app" ? "public_app" : "app" });
+    },
+    close(cookie) {
+      store.change((tx) => tx.table("sessions").remove(sessionId(cookie)));
+    },
+    setUpCode() {
+      return store.change((tx) => {
+        if (isSetUp(tx)) return undefined;
+        const code = clock.secret().slice(0, 12);
+        tx.table("settings").remove("setup_code");
+        tx.table("settings").add({ id: "setup_code", value: { hash: hash(code), until: clock.now() + CODE_LIFE, tries: 0 } satisfies Code });
+        return code;
+      });
+    },
+
+    async "person.me"(who) {
+      const id = userOf(who);
+      const user = id && store.read((tx) => tx.table("users").get(id));
+      // The CSRF value belongs to the session, which only the Door knows.
+      return user ? ok({ id: user.id, name: user.name, entry: who.entry, csrf: "" }) : refuse("signed_out", "Please sign in.");
+    },
+    async "person.sign_out"(who, { everywhere }) {
+      const user = userOf(who);
+      if (everywhere && user)
+        store.change((tx) => {
+          for (const row of tx.table("sessions").find({ user })) tx.table("sessions").remove(row.id);
+        });
+      return ok(null);
+    },
+    "person.set_up": onlyByPage,
+    "person.sign_in": onlyByPage,
+    "person.pair": notYet,
+    "person.keys": notYet,
+    "person.make_key": notYet,
+    "person.revoke_key": notYet,
+  };
+};

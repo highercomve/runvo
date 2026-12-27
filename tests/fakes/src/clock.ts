@@ -12,6 +12,7 @@ export function fakeClock(start = Date.UTC(2027, 0, 1)): Clock & { pass(millisec
       const time = now.toString(16).padStart(12, "0");
       return `${time.slice(0, 8)}-${time.slice(8)}-7000-8000-${count}`;
     },
+    secret: () => new Bun.CryptoHasher("sha256").update(`fake ${++made}`).digest("hex"),
     after(milliseconds, work) {
       const timer = { at: now + milliseconds, work };
       timers.push(timer);

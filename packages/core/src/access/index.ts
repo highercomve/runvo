@@ -1,3 +1,104 @@
-import { type AccessRules, notBuilt } from "../types";
+import type { AccessRules, AccessTable, Action, Caller, Entry, Subject, Verdict } from "../types";
 
-export const accessRules: AccessRules = notBuilt("AccessRules");
+type Line = Partial<Record<Entry, Verdict>>;
+const owner: Line = { app: "yes", public_app: "yes" };
+const read: Line = { ...owner, cli: "yes", main_agent: "yes" };
+const button: Line = { ...owner, main_agent: "needs_button" };
+const inApp: Line = { ...owner, main_agent: "needs_button_in_app" };
+const bots: Line = { telegram: "yes", slack: "yes" };
+
+const table: AccessTable = {
+  "project.list": read,
+  "project.save": inApp,
+  "project.delete": inApp,
+  "pipeline.list": { ...read, ...bots },
+  "pipeline.get": { ...read, ...bots },
+  "pipeline.check": read,
+  "pipeline.save": inApp,
+  "pipeline.delete": inApp,
+  "pipeline.examples": read,
+  "pipeline.save_inputs": inApp,
+  "start.now": { ...button, ...bots, cli: "yes", service: "yes" },
+  "start.held": read,
+  "start.release": button,
+  "run.list": { ...read, ...bots },
+  "run.get": { ...read, ...bots },
+  "run.press": { ...button, ...bots, cli: "yes" },
+  "run.log": read,
+  "run.activity": read,
+  "run.files": read,
+  "inbox.list": { ...read, ...bots },
+  "inbox.answer": { ...button, ...bots, email_link: "yes" },
+  "inbox.permit": { ...owner, ...bots },
+  "inbox.approve": { ...owner, ...bots },
+  "inbox.allow_more_work": { ...owner, ...bots },
+  "agent.list": read,
+  "agent.choices": read,
+  "agent.sign_in": inApp,
+  "agent.sign_out": inApp,
+  "agent.save": inApp,
+  "trigger.list": read,
+  "trigger.save": inApp,
+  "trigger.delete": inApp,
+  "trigger.switch": button,
+  "connection.list": read,
+  "connection.save": inApp,
+  "connection.test": inApp,
+  "connection.delete": inApp,
+  "secret.save": inApp,
+  "secret.delete": inApp,
+  "tool.sign_in": inApp,
+  "knowledge.search": read,
+  "knowledge.get": read,
+  "knowledge.save": inApp,
+  "knowledge.decide": inApp,
+  "knowledge.link": inApp,
+  "chat.list": { ...owner, ...bots, cli: "yes" },
+  "chat.open": { ...owner, ...bots },
+  "chat.send": { ...owner, ...bots },
+  "chat.stop_turn": { ...owner, ...bots },
+  "chat.decide_proposal": { ...owner, ...bots },
+  // On the public address there is only sign-in by passkey: no setup, no pairing.
+  "person.set_up": { app: "yes" },
+  "person.me": { ...owner, cli: "yes" },
+  "person.sign_in": owner,
+  "person.sign_out": owner,
+  "person.pair": { app: "yes" },
+  "person.keys": { ...owner, cli: "yes" },
+  "person.make_key": owner,
+  "person.revoke_key": owner,
+  "system.status": { ...read, ...bots },
+  "system.pause": { ...button, ...bots },
+  "system.stop_everything": { ...button, ...bots },
+  "system.settings": { ...owner, cli: "yes" },
+  "system.save_settings": inApp,
+  "system.backup": inApp,
+  "system.audit": { ...owner, cli: "yes" },
+};
+
+/** The only changes the main agent may propose with a button in any channel. */
+const small: Partial<Record<Action, string[]>> = {
+  "pipeline.save": ["name", "prompt", "timeout", "retry", "interaction.timeout", "notify", "on"],
+  "trigger.save": ["time", "on"],
+};
+
+// A person is the owner or nobody. A service acts only for the owner who set it up, and only from its own entry.
+function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
+  if (!owner) return false;
+  if ("user" in actor) return actor.user === owner && entry !== "service";
+  if (actor.setUpBy !== owner) return false;
+  return entry === (actor.service === "main_agent" ? "main_agent" : "service");
+}
+
+/** For `run.press`, `fields` names the button. */
+function can(caller: Caller, action: Action, on: Subject): Verdict {
+  if (!isOwners(caller, on.owner)) return "no";
+  const { entry } = caller;
+  // "Continue anyway" is an approval: never for a program.
+  if (action === "run.press" && on.fields?.includes("continue_anyway") && (entry === "cli" || entry === "main_agent")) return "no";
+  const onlySmall = on.fields?.length && on.fields.every((field) => small[action]?.includes(field));
+  if (entry === "main_agent" && onlySmall) return "needs_button";
+  return table[action][entry] ?? "no";
+}
+
+export const accessRules: AccessRules = { table, can };

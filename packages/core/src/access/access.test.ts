@@ -1,0 +1,53 @@
+import { expect, test } from "bun:test";
+import type { Action, Caller, Entry, UserId } from "../types";
+import { accessRules } from ".";
+
+const owner = "owner" as string as UserId;
+const other = "other" as string as UserId;
+const actions = Object.keys(accessRules.table) as Action[];
+const entries: Entry[] = ["app", "public_app", "cli", "telegram", "slack", "email_link", "main_agent", "service"];
+const can = (caller: Caller, action: Action, fields?: string[]) => accessRules.can(caller, action, { owner, ...(fields && { fields }) });
+const me = (entry: Entry): Caller => ({ actor: { user: owner }, entry });
+const agent: Caller = { actor: { service: "main_agent", id: "chat", setUpBy: owner }, entry: "main_agent" };
+const trigger: Caller = { actor: { service: "trigger", id: "t", setUpBy: owner }, entry: "service" };
+
+test("a second user, and their services, may do nothing from anywhere", () => {
+  for (const action of actions)
+    for (const entry of entries) {
+      expect(can({ actor: { user: other }, entry }, action)).toBe("no");
+      expect(can({ actor: { service: "trigger", id: "t", setUpBy: other }, entry }, action)).toBe("no");
+      expect(can({ actor: { service: "main_agent", id: "c", setUpBy: other }, entry }, action, ["name"])).toBe("no");
+    }
+  expect(accessRules.can(me("app"), "run.get", {})).toBe("no");
+});
+
+test("the owner may do everything in the app", () => {
+  for (const action of actions) expect(can(me("app"), action)).toBe("yes");
+});
+
+test("a trigger may only start", () => {
+  expect(actions.filter((action) => can(trigger, action) !== "no")).toEqual(["start.now"]);
+});
+
+test("the main agent never approves, and needs a button to change anything", () => {
+  for (const action of ["inbox.permit", "inbox.approve", "inbox.allow_more_work"] as const) expect(can(agent, action)).toBe("no");
+  expect(can(agent, "run.press", ["continue_anyway"])).toBe("no");
+  expect(can(agent, "run.press", ["stop_run"])).toBe("needs_button");
+  expect(can(agent, "run.log")).toBe("yes");
+  expect(can(agent, "secret.save")).toBe("needs_button_in_app");
+  expect(can(agent, "pipeline.save", ["prompt", "timeout"])).toBe("needs_button");
+  expect(can(agent, "pipeline.save", ["prompt", "env"])).toBe("needs_button_in_app");
+  expect(can(agent, "pipeline.save", [])).toBe("needs_button_in_app");
+});
+
+test("a CLI key never approves, and an email link only answers", () => {
+  for (const action of ["inbox.permit", "inbox.approve", "secret.save"] as const) expect(can(me("cli"), action)).toBe("no");
+  expect(can(me("cli"), "run.press", ["continue_anyway"])).toBe("no");
+  expect(actions.filter((action) => can(me("email_link"), action) !== "no")).toEqual(["inbox.answer"]);
+});
+
+test("the public address has no setup and no pairing", () => {
+  expect(can(me("public_app"), "person.set_up")).toBe("no");
+  expect(can(me("public_app"), "person.pair")).toBe("no");
+  expect(can(me("public_app"), "person.sign_in")).toBe("yes");
+});
