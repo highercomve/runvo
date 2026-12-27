@@ -1,7 +1,10 @@
 import type * as api from "@runvo/api";
+import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { words } from "@runvo/screens";
-import { type ReactNode, useEffect, useState } from "react";
+import { type Drawing, showHiddenChars, summarizeGroup, words } from "@runvo/screens";
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useState } from "react";
+
+export const PauseContext = createContext<{ paused?: string; pauseError?: string; onResume?: () => void; onDismissPauseError?: () => void }>({});
 
 const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
   quiet: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
@@ -33,9 +36,9 @@ export function ProblemsList({ problems, title = "Problems" }: { problems: c.Pro
         {problems.map((p) => (
           <li key={`${p.code}-${p.at?.line ?? ""}-${p.at?.step ?? ""}-${p.at?.field ?? ""}-${p.text}`}>
             {p.at?.line !== undefined ? <span className="font-mono mr-1">line {p.at.line}:</span> : null}
-            {p.at?.step ? <span className="font-semibold mr-1">{p.at.step}</span> : null}
-            {p.at?.field ? <span className="font-mono mr-1">{p.at.field}:</span> : null}
-            {p.text}
+            {p.at?.step ? <span className="font-semibold mr-1">{showHiddenChars(p.at.step)}</span> : null}
+            {p.at?.field ? <span className="font-mono mr-1">{showHiddenChars(p.at.field)}:</span> : null}
+            {showHiddenChars(p.text)}
           </li>
         ))}
       </ul>
@@ -65,6 +68,8 @@ function useLasting(now: boolean): boolean {
 
 export function PageShell({ onHome, right, breadcrumbs, offline = false, children }: { onHome: () => void; right?: ReactNode; breadcrumbs?: ReactNode; offline?: boolean; children: ReactNode }) {
   const showOffline = useLasting(offline);
+  const pause = useContext(PauseContext);
+  const pauseText = pause.paused ? (pause.paused === "Paused" ? "Paused" : `Paused: ${showHiddenChars(pause.paused)}`) : undefined;
   return (
     <div className="min-h-screen flex flex-col">
       <header className="sticky top-0 z-10 border-b" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
@@ -86,8 +91,315 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
             Offline. This may be out of date.
           </div>
         ) : null}
+        {pauseText ? (
+          <div role="status" className="border-t px-4 py-2 text-sm font-medium space-y-1.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+            <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+              <span className="min-w-0 break-words">{pauseText}</span>
+              {pause.onResume ? (
+                <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" onClick={pause.onResume}>
+                  Resume
+                </button>
+              ) : null}
+            </div>
+            {pause.pauseError ? (
+              <div role="alert" className="max-w-5xl mx-auto flex items-center justify-between gap-2 text-xs font-semibold" style={{ color: "var(--bad)" }}>
+                <span className="min-w-0 break-words">{showHiddenChars(pause.pauseError)}</span>
+                {pause.onDismissPauseError ? (
+                  <button type="button" className="underline shrink-0 cursor-pointer" onClick={pause.onDismissPauseError}>
+                    Dismiss
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </header>
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 py-6">{children}</main>
+    </div>
+  );
+}
+
+const barrierStyles: Record<"waiting" | "passed" | "blocked" | "skipped", { bg: string; color: string; border: string }> = {
+  waiting: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
+  passed: { bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" },
+  blocked: { bg: "var(--bad-soft)", color: "var(--bad)", border: "var(--bad)" },
+  skipped: { bg: "var(--quiet-soft)", color: "var(--muted)", border: "var(--line)" },
+};
+
+export function AskPill({ children }: { children: ReactNode }) {
+  return (
+    <span
+      className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold border whitespace-nowrap"
+      style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** Allows long underscore-separated identifiers to wrap cleanly on underscore boundaries. */
+export function breakableName(text: string): ReactNode {
+  const parts = text.split("_");
+  if (parts.length <= 1) return text;
+  let offset = 0;
+  return parts.map((part) => {
+    const start = offset;
+    offset += part.length + 1;
+    return (
+      <Fragment key={`${start}-${part}`}>
+        {start > 0 ? (
+          <>
+            _<wbr />
+          </>
+        ) : null}
+        {part}
+      </Fragment>
+    );
+  });
+}
+
+/** Asks until the check of the code is over. Offline it goes on asking. */
+export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => void) {
+  const [checkingId, setCheckingId] = useState<string | undefined>(undefined);
+  const [offline, setOffline] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!checkingId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      const answer = await client.call("start.get", { id: checkingId });
+      if (!active) return;
+      const lost = !answer.ok && answer.problems[0]?.code === "unavailable";
+      setOffline(lost);
+      if (lost || (answer.ok && answer.value.state === "checking")) {
+        timer = setTimeout(() => void poll(), 1000);
+        return;
+      }
+      setCheckingId(undefined);
+      if (!answer.ok) setError(answer.problems[0]?.text ?? "Could not check the code.");
+      else if (answer.value.run) onStarted(answer.value.run);
+      else setError(answer.value.problem ?? "Could not start this run.");
+    };
+    void poll();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [client, checkingId, onStarted]);
+
+  return {
+    checking: checkingId !== undefined,
+    offline,
+    error,
+    start(id: string) {
+      setError(undefined);
+      setOffline(false);
+      setCheckingId(id);
+    },
+    stop() {
+      setCheckingId(undefined);
+      setOffline(false);
+    },
+    clearError() {
+      setError(undefined);
+    },
+  };
+}
+
+export function CheckingBanner({ checking, offline, error, onStop, onRetry }: { checking: boolean; offline: boolean; error?: string; onStop: () => void; onRetry: () => void }) {
+  return (
+    <>
+      {checking ? (
+        <div
+          role="status"
+          className="rounded-lg border px-3 py-2 text-sm font-semibold flex flex-wrap items-center justify-between gap-2"
+          style={{
+            backgroundColor: offline ? "var(--asks-soft)" : "var(--busy-soft)",
+            borderColor: offline ? "var(--asks)" : "var(--busy)",
+            color: offline ? "var(--asks-ink)" : "var(--busy)",
+          }}
+        >
+          <span>{offline ? "Checking the code… Offline, still trying." : "Checking the code…"}</span>
+          <button type="button" className="btn text-xs py-1 px-2.5" onClick={onStop}>
+            Stop waiting
+          </button>
+        </div>
+      ) : null}
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-lg border px-3 py-2.5 text-sm flex flex-wrap items-center justify-between gap-2"
+          style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}
+        >
+          <span className="font-medium break-words min-w-0">{showHiddenChars(error)}</span>
+          <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" onClick={onRetry}>
+            Try again
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function StepCard({
+  step,
+  selected,
+  interactive,
+  continuedAnyway,
+  canContinueAnyway,
+  compact,
+  onPick,
+}: {
+  step: Drawing["rows"][number]["steps"][number];
+  selected: boolean;
+  interactive: boolean;
+  continuedAnyway: boolean;
+  canContinueAnyway: boolean;
+  compact: boolean;
+  onPick?: (name: c.StepName) => void;
+}) {
+  const inner = (
+    <>
+      <div className="min-w-0 w-full">
+        <div className={`font-semibold text-sm leading-snug ${compact ? "break-words" : "truncate"}`}>{compact ? breakableName(showHiddenChars(step.title)) : showHiddenChars(step.title)}</div>
+        <div className="text-xs" style={{ color: "var(--muted)" }}>
+          {step.type}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        {step.state ? <StateBadge state={step.state} /> : null}
+        {continuedAnyway ? <AskPill>Continued anyway</AskPill> : null}
+        {canContinueAnyway && !continuedAnyway ? <AskPill>Action needed</AskPill> : null}
+      </div>
+    </>
+  );
+
+  const layoutClass = compact ? "card p-2.5 text-left flex flex-col items-start gap-2 w-full min-w-0" : "card p-3 text-left flex items-center justify-between gap-2 w-full min-w-0";
+  const selectedStyle = selected ? { borderColor: "var(--brand)", boxShadow: "0 0 0 2px var(--brand-soft)" } : undefined;
+
+  if (interactive && onPick) {
+    return (
+      <button type="button" aria-pressed={selected} onClick={() => onPick(step.name)} className={`${layoutClass} cursor-pointer`} style={selectedStyle}>
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <div className={layoutClass} style={selectedStyle}>
+      {inner}
+    </div>
+  );
+}
+
+/** Shared read-only pipeline drawing used on both the pipeline YAML page and the live run page. */
+export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing; run?: api.RunView; picked?: c.StepName; onPick?: (name: c.StepName) => void }) {
+  const interactive = Boolean(onPick);
+  const stepMap = new Map<c.StepName, api.StepView>();
+  if (run) {
+    for (const s of run.steps) stepMap.set(s.name, s);
+  }
+  const continueSet = new Set<c.StepName>();
+  if (run) {
+    for (const b of run.buttons) {
+      if (b.name === "continue_anyway" && b.step) continueSet.add(b.step);
+    }
+  }
+
+  return (
+    <div className="space-y-0">
+      {drawing.rows.map((row, rowIndex) => {
+        const isGroup = Boolean(row.group) || row.steps.length > 1;
+        const summary =
+          isGroup && run
+            ? summarizeGroup(
+                row.steps.map((s) => s.name),
+                stepMap,
+                run.compiled,
+                row.group ? run.groups?.[row.group] : undefined,
+              )
+            : undefined;
+        const groupCols = row.steps.length >= 3 ? "grid-cols-2 md:grid-cols-2 xl:grid-cols-2" : "grid-cols-2";
+
+        return (
+          <div key={row.group ?? row.steps[0]?.name ?? `row-${rowIndex}`}>
+            {rowIndex > 0 ? (
+              <div className="flex justify-center py-1" aria-hidden="true">
+                <div className="w-px h-3" style={{ backgroundColor: "var(--line)" }} />
+              </div>
+            ) : null}
+
+            {isGroup ? (
+              <div className="rounded-xl border p-2.5 space-y-2" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
+                <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-bold tracking-wide break-words" style={{ color: "var(--muted)" }}>
+                      {showHiddenChars(row.group ?? "parallel")}
+                    </span>
+                    <span className="text-[11px] px-1.5 py-0.5 rounded border" style={{ borderColor: "var(--line)", color: "var(--muted)", backgroundColor: "var(--surface)" }}>
+                      parallel · {row.steps.length}
+                    </span>
+                    {summary?.failFast ? (
+                      <span className="text-[11px] px-1.5 py-0.5 rounded border" style={{ borderColor: "var(--asks)", color: "var(--asks-ink)", backgroundColor: "var(--asks-soft)" }}>
+                        fail fast
+                      </span>
+                    ) : null}
+                  </div>
+                  {summary ? <StateBadge state={summary.state} /> : null}
+                </div>
+
+                <div className={`grid gap-2 ${groupCols}`}>
+                  {row.steps.map((step) => {
+                    const stepView = stepMap.get(step.name);
+                    return (
+                      <StepCard
+                        key={step.name}
+                        step={step}
+                        selected={step.name === picked}
+                        interactive={interactive}
+                        continuedAnyway={Boolean(stepView?.continuedAnyway)}
+                        canContinueAnyway={continueSet.has(step.name)}
+                        compact
+                        onPick={onPick}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div
+                  className="rounded-lg border border-dashed px-2.5 py-1.5 text-xs flex flex-wrap items-center gap-1.5"
+                  style={
+                    summary
+                      ? { backgroundColor: barrierStyles[summary.barrier].bg, color: barrierStyles[summary.barrier].color, borderColor: barrierStyles[summary.barrier].border }
+                      : { backgroundColor: "var(--surface)", color: "var(--muted)", borderColor: "var(--line)" }
+                  }
+                >
+                  <span className="font-semibold">Barrier</span>
+                  <span>·</span>
+                  <span>{summary ? summary.barrierText : "Next step waits for all steps above"}</span>
+                </div>
+              </div>
+            ) : (
+              row.steps.map((step) => {
+                const stepView = stepMap.get(step.name);
+                return (
+                  <StepCard
+                    key={step.name}
+                    step={step}
+                    selected={step.name === picked}
+                    interactive={interactive}
+                    continuedAnyway={Boolean(stepView?.continuedAnyway)}
+                    canContinueAnyway={continueSet.has(step.name)}
+                    compact={false}
+                    onPick={onPick}
+                  />
+                );
+              })
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

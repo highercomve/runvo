@@ -1,6 +1,22 @@
+export {
+  artifactPreviewKind,
+  artifactUrl,
+  buildDrawing,
+  describeRunsAgain,
+  describeSkip,
+  drawPipelineYaml,
+  explainButton,
+  formatBytes,
+  formatDuration,
+  type GroupSummary,
+  groupFailFast,
+  MAX_TEXT_PREVIEW_BYTES,
+  summarizeGroup,
+} from "./drawing";
 export { openHome } from "./home";
 export * from "./interfaces";
 export { openLog } from "./log";
-export { openPipeline } from "./pipeline";
-export { openRun } from "./run";
+export { openPipeline, openPipelineView, type PipelineHooks } from "./pipeline";
+export { openRun, openRunView, type RunHooks } from "./run";
+export { findHiddenChars, showHiddenChars } from "./text";
 export { words } from "./words";

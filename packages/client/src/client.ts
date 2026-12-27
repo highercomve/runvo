@@ -47,7 +47,7 @@ export const makeClient: MakeClient = (address, platform) => {
   };
 
   const live = makeLiveLine(server, platform, {
-    wanted: () => state.now() !== "signed_out" && state.now() !== "update_needed",
+    wanted: () => state.now() === "signed_in",
     renew: (event) => views.renew(event),
     broke: recheck,
     restored: () => views.retryFailed(),
@@ -61,6 +61,8 @@ export const makeClient: MakeClient = (address, platform) => {
     if (now === "signed_out" || now === "update_needed" || before === "signed_out") {
       live.sync();
       views.forget();
+    } else if (now === "signed_in" && before !== "signed_in") {
+      live.sync();
     }
     before = now;
   });

@@ -2,8 +2,8 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import type { Device } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
-import { BrandLogo } from "./components";
+import { useEffect, useMemo, useState } from "react";
+import { BrandLogo, PauseContext } from "./components";
 import { HomePage } from "./HomePage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
@@ -12,6 +12,7 @@ import { SignInPage } from "./SignInPage";
 import { useWatch, useWatched } from "./useScreen";
 
 function buildRouter(client: Client, device: Device) {
+  const savedNotes = new Map<c.PipelineId, string>();
   const rootRoute = createRootRoute({ component: Outlet });
 
   const indexRoute = createRoute({
@@ -56,7 +57,10 @@ function buildRouter(client: Client, device: Device) {
           projectId={projectId as c.ProjectId}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
-          onSaved={(id) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } })}
+          onSaved={(id, note) => {
+            if (note) savedNotes.set(id, note);
+            void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
+          }}
           onStartedRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
         />
       );
@@ -69,12 +73,19 @@ function buildRouter(client: Client, device: Device) {
     component: function PipelineRoute() {
       const navigate = useNavigate();
       const { projectId, pipelineId } = pipelineRoute.useParams();
+      const pid = pipelineId as c.PipelineId;
+      const [initialSavedNote] = useState(() => {
+        const note = savedNotes.get(pid);
+        savedNotes.delete(pid);
+        return note;
+      });
       return (
         <PipelinePage
           client={client}
           device={device}
           projectId={projectId as c.ProjectId}
-          pipelineId={pipelineId as c.PipelineId}
+          pipelineId={pid}
+          initialSavedNote={initialSavedNote}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onSaved={() => {}}
@@ -90,7 +101,17 @@ function buildRouter(client: Client, device: Device) {
     component: function RunRoute() {
       const navigate = useNavigate();
       const { runId } = runRoute.useParams();
-      return <RunPage client={client} device={device} runId={runId as c.RunId} onHome={() => void navigate({ to: "/" })} />;
+      return (
+        <RunPage
+          key={runId}
+          client={client}
+          device={device}
+          runId={runId as c.RunId}
+          onHome={() => void navigate({ to: "/" })}
+          onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
+          onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+        />
+      );
     },
   });
 
@@ -99,10 +120,49 @@ function buildRouter(client: Client, device: Device) {
   });
 }
 
-export function App({ client, device }: { client: Client; device: Device }) {
-  const sessionState = useWatched(client.session.state);
+function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const status = useWatch(() => client.watch("system.status", {}), [client]);
   const router = useMemo(() => buildRouter(client, device), [client, device]);
+  const [pauseError, setPauseError] = useState<string | undefined>(undefined);
+  const paused = status.is === "ready" && status.value.paused ? status.value.paused.note || "Paused" : undefined;
+
+  const pauseValue = useMemo(
+    () => ({
+      ...(paused !== undefined && { paused }),
+      ...(pauseError !== undefined && { pauseError }),
+      onResume: () => {
+        setPauseError(undefined);
+        void client.call("system.pause", { on: false }).then((result) => {
+          if (!result.ok) setPauseError(result.problems[0]?.text ?? "Could not resume.");
+        });
+      },
+      onDismissPauseError: () => setPauseError(undefined),
+    }),
+    [paused, pauseError, client],
+  );
+
+  return (
+    <PauseContext.Provider value={pauseValue}>
+      <RouterProvider router={router} />
+    </PauseContext.Provider>
+  );
+}
+
+export function App({ client, device }: { client: Client; device: Device }) {
+  const sessionState = useWatched(client.session.state);
+  const [needsSetUp, setNeedsSetUp] = useState(false);
+
+  // Only check setup status with a one-shot call while signed out so /api/live is never opened before sign-in.
+  useEffect(() => {
+    if (sessionState !== "signed_out") return;
+    let active = true;
+    void client.call("system.status", {}).then((result) => {
+      if (active && result.ok) setNeedsSetUp(result.value.needsSetUp);
+    });
+    return () => {
+      active = false;
+    };
+  }, [client, sessionState]);
 
   if (sessionState === "unknown") {
     return (
@@ -130,9 +190,8 @@ export function App({ client, device }: { client: Client; device: Device }) {
   }
 
   if (sessionState === "signed_out") {
-    const needsSetUp = status.is === "ready" && status.value.needsSetUp;
     return <SignInPage client={client} needsSetUp={needsSetUp} />;
   }
 
-  return <RouterProvider router={router} />;
+  return <SignedInApp client={client} device={device} />;
 }

@@ -2,7 +2,27 @@ import { expect, test } from "bun:test";
 import type { AskId, ExecutionId, PipelineId, ProjectId, RunId } from "@runvo/core";
 import { ok, refuse } from "@runvo/core";
 import { fakeClient, sampleId, sampleRun } from "@runvo/fakes";
-import { type Device, openHome, openLog, openPipeline, openRun, words } from "./index";
+import {
+  artifactPreviewKind,
+  type Device,
+  describeRunsAgain,
+  describeSkip,
+  drawPipelineYaml,
+  explainButton,
+  findHiddenChars,
+  formatBytes,
+  formatDuration,
+  MAX_TEXT_PREVIEW_BYTES,
+  openHome,
+  openLog,
+  openPipeline,
+  openPipelineView,
+  openRun,
+  openRunView,
+  showHiddenChars,
+  summarizeGroup,
+  words,
+} from "./index";
 
 const fakeDevice = (): Device => {
   const memory = new Map<string, string>();
@@ -380,5 +400,372 @@ test("openPipeline tracks dirty state, gates start on saved YAML, and surfaces w
   expect(started.ok).toBe(true);
   expect(screen.now().waitsFor).toBe(askId);
 
+  screen.close();
+});
+
+test("P5 helpers: drawPipelineYaml, summarizeGroup, explainButton, describeSkip, artifactPreviewKind, formatters", () => {
+  const parallelYaml = `version: 1
+name: Parallel pipeline
+steps:
+  - id: checks
+    fail_fast: true
+    parallel:
+      - id: lint_and_format_check
+        type: script
+        image: oven/bun:1
+        run: bun run check
+      - id: unit_tests_suite
+        type: script
+        image: oven/bun:1
+        run: bun test
+        continue_on_error: true
+  - id: deploy
+    type: script
+    image: oven/bun:1
+    run: ./deploy.sh
+`;
+  const drawn = drawPipelineYaml(parallelYaml);
+  expect(drawn.problems).toEqual([]);
+  expect(drawn.drawing?.rows.length).toBe(2);
+  expect(drawn.drawing?.rows[0]?.group).toBe("checks");
+  expect(drawn.drawing?.rows[0]?.steps.map((s) => s.name)).toEqual(["lint_and_format_check", "unit_tests_suite"]);
+  expect(drawn.drawing?.rows[1]?.steps.map((s) => s.name)).toEqual(["deploy"]);
+
+  const badYaml = drawPipelineYaml("not: [valid");
+  expect(badYaml.drawing).toBeUndefined();
+  expect(badYaml.problems.length).toBeGreaterThan(0);
+
+  const compiled = {
+    pipeline: {
+      version: 1 as const,
+      name: "Parallel pipeline",
+      steps: [
+        {
+          id: "checks",
+          fail_fast: true,
+          parallel: [
+            { id: "lint_and_format_check", type: "script" as const, image: "oven/bun:1", run: "bun run check" },
+            { id: "unit_tests_suite", type: "script" as const, image: "oven/bun:1", run: "bun test", continue_on_error: true },
+          ],
+        },
+        { id: "deploy", type: "script" as const, image: "oven/bun:1", run: "./deploy.sh" },
+      ],
+    },
+    steps: [
+      { step: { id: "lint_and_format_check", type: "script" as const, image: "oven/bun:1", run: "bun run check" }, after: [], group: "checks" },
+      { step: { id: "unit_tests_suite", type: "script" as const, image: "oven/bun:1", run: "bun test", continue_on_error: true }, after: [], group: "checks" },
+      { step: { id: "deploy", type: "script" as const, image: "oven/bun:1", run: "./deploy.sh" }, after: ["lint_and_format_check", "unit_tests_suite"] },
+    ],
+  };
+
+  const blockedMap = new Map([
+    ["lint_and_format_check", { name: "lint_and_format_check", state: "lost" as const, continuedAnyway: false, executions: [] }],
+    ["unit_tests_suite", { name: "unit_tests_suite", state: "failed" as const, continuedAnyway: false, executions: [] }],
+  ]);
+  const blocked = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], blockedMap, compiled);
+  expect(blocked.failFast).toBe(true);
+  expect(blocked.barrier).toBe("blocked");
+  expect(blocked.blockedBy).toEqual(["lint_and_format_check"]);
+  expect(blocked.barrierText).toContain("lint_and_format_check");
+
+  const continuedMap = new Map([
+    ["lint_and_format_check", { name: "lint_and_format_check", state: "lost" as const, continuedAnyway: true, executions: [] }],
+    ["unit_tests_suite", { name: "unit_tests_suite", state: "running" as const, continuedAnyway: false, executions: [] }],
+  ]);
+  const active = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], continuedMap, compiled);
+  expect(active.barrier).toBe("waiting");
+  expect(active.blockedBy).toEqual([]);
+
+  const skippedMap = new Map([
+    ["lint_and_format_check", { name: "lint_and_format_check", state: "skipped" as const, continuedAnyway: false, executions: [] }],
+    ["unit_tests_suite", { name: "unit_tests_suite", state: "skipped" as const, continuedAnyway: false, executions: [] }],
+  ]);
+  const allSkipped = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], skippedMap, compiled);
+  expect(allSkipped.barrier).toBe("skipped");
+
+  const overridden = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], skippedMap, compiled, { state: "succeeded", reason: "From server" });
+  expect(overridden.state).toBe("succeeded");
+  expect(overridden.reason).toBe("From server");
+
+  expect(describeRunsAgain(["lint_and_format_check", "deploy"], compiled)).toEqual(["lint_and_format_check (in checks)", "deploy"]);
+  const explained = explainButton({ name: "restart_step", step: "lint_and_format_check", runsAgain: ["lint_and_format_check", "deploy"] }, compiled);
+  expect(explained.explains).toContain("lint_and_format_check (in checks)");
+  expect(explained.explains).toContain("deploy");
+
+  const skip = describeSkip({ name: "deploy", state: "skipped", continuedAnyway: false, executions: [], when: { run: false, saw: { "steps.review.output.verdict": "PASS" } } });
+  expect(skip.summary).toContain("condition did not match");
+  expect(skip.seen).toEqual([{ key: "steps.review.output.verdict", value: "PASS" }]);
+
+  // Safety: never preview HTML or SVG inline, even if server says previewable
+  expect(artifactPreviewKind({ name: "report.html", preview: "text" })).toBe("none");
+  expect(artifactPreviewKind({ name: "page.HTM", preview: "image" })).toBe("none");
+  expect(artifactPreviewKind({ name: "graph.svg", preview: "image" })).toBe("none");
+  expect(artifactPreviewKind({ name: "icon.svgz", preview: "text" })).toBe("none");
+  expect(artifactPreviewKind({ name: "shot.png", preview: "image" })).toBe("image");
+  expect(artifactPreviewKind({ name: "photo.jpg", preview: "image" })).toBe("image");
+  expect(artifactPreviewKind({ name: "photo.webp", preview: "image" })).toBe("image");
+  expect(artifactPreviewKind({ name: "anim.gif", preview: "image" })).toBe("none");
+  expect(artifactPreviewKind({ name: "output.log", preview: "text", size: MAX_TEXT_PREVIEW_BYTES })).toBe("text");
+  expect(artifactPreviewKind({ name: "huge.log", preview: "text", size: MAX_TEXT_PREVIEW_BYTES + 1 })).toBe("none");
+  expect(artifactPreviewKind({ name: "archive.tar.gz", preview: "none" })).toBe("none");
+
+  expect(formatBytes(0)).toBe("0 B");
+  expect(formatBytes(1536)).toBe("1.5 KB");
+  expect(formatBytes(12 * 1024 * 1024)).toBe("12 MB");
+  expect(formatDuration(0, 45_000)).toBe("45s");
+  expect(formatDuration(0, 90_000)).toBe("1m 30s");
+  expect(formatDuration(0, 3_600_000 + 5 * 60_000)).toBe("1h 5m");
+});
+
+test("openRunView navigates to new run on restart_run and ignores double-taps while busy", async () => {
+  const newRunId = sampleId<"run">(99) as RunId;
+  const current = sampleRun({ buttons: [{ name: "restart_run", runsAgain: [] }], basis: "1" });
+  const moved: RunId[] = [];
+  const busyStates: boolean[] = [];
+  let pressCalls = 0;
+
+  const client = fakeClient({
+    "run.get": () => ok(current),
+    "run.press": () => {
+      pressCalls++;
+      return ok({ ...current, id: newRunId });
+    },
+  });
+
+  const screen = openRunView(client, fakeDevice(), current.id, {
+    onNewRun: (id) => moved.push(id),
+    onBusy: (b) => busyStates.push(b),
+  });
+  await flush();
+
+  screen.press({ name: "restart_run", runsAgain: [] });
+  screen.press({ name: "restart_run", runsAgain: [] });
+  await flush();
+
+  expect(pressCalls).toBe(1);
+  expect(moved).toEqual([newRunId]);
+  expect(busyStates).toEqual([true, false]);
+  screen.close();
+});
+
+test("openPipelineView sends displayed version on start, flags changed_meanwhile, and notifies on checking", async () => {
+  const project = sampleId<"project">(1) as ProjectId;
+  const pipeId = sampleId<"pipeline">(10) as PipelineId;
+  let mode: "conflict" | "checking" = "conflict";
+  const checkingIds: string[] = [];
+
+  const client = fakeClient({
+    "pipeline.get": () =>
+      ok({
+        id: pipeId,
+        project,
+        name: "Build the site",
+        on: true,
+        version: 4,
+        yaml: sampleYaml,
+        images: [],
+        savedInputs: [],
+      }),
+    "pipeline.check": () => ok({ problems: [] }),
+    "start.now": () => (mode === "conflict" ? refuse("changed_meanwhile", "This pipeline was changed elsewhere.") : ok({ checking: "chk-1" })),
+  });
+
+  const screen = openPipelineView(
+    client,
+    fakeDevice(),
+    { project, pipeline: pipeId },
+    {
+      onChecking: (id) => checkingIds.push(id),
+    },
+  );
+  await flush();
+
+  const conflictRes = await screen.start();
+  expect(conflictRes.ok).toBe(false);
+  expect(screen.now().changedMeanwhile).toBe(true);
+  const startCall = client.asked.find((a) => a.action === "start.now");
+  expect(startCall?.input).toEqual({ pipeline: pipeId, version: 4, inputs: { branch: "main", retries: 2, deploy: false } });
+
+  mode = "checking";
+  const checkRes = await screen.start();
+  expect(checkRes.ok).toBe(true);
+  expect(checkingIds).toEqual(["chk-1"]);
+  screen.close();
+});
+
+test("showHiddenChars makes bidi, zero-width and control chars visible, keeps tab/newline, omits ANSI colours", () => {
+  expect(showHiddenChars("a\tb\nc")).toBe("a\tb\nc");
+  expect(showHiddenChars("\u001b[31merror\u001b[0m")).toBe("error");
+  expect(showHiddenChars("hi\u202Eworld")).toBe("hi[U+202E]world");
+  expect(showHiddenChars("\u202A\u202B\u202C\u202D")).toBe("[U+202A][U+202B][U+202C][U+202D]");
+  expect(showHiddenChars("\u2066\u2067\u2068\u2069")).toBe("[U+2066][U+2067][U+2068][U+2069]");
+  expect(showHiddenChars("\u200B\u200C\u200D\u200E\u200F\uFEFF")).toBe("[U+200B][U+200C][U+200D][U+200E][U+200F][U+FEFF]");
+  expect(showHiddenChars("\u0000\u0007\u001b\u0085\u009b")).toBe("[U+0000][U+0007][U+001B][U+0085][U+009B]");
+});
+
+test("starter pipeline uses alpine with RUNVO_OUTPUT/RUNVO_ARTIFACTS and Save only enables when dirty", async () => {
+  const project = sampleId<"project">(1) as ProjectId;
+  const pipeId = sampleId<"pipeline">(10) as PipelineId;
+  let savedYaml = "";
+
+  const client = fakeClient({
+    "pipeline.check": () => ok({ problems: [] }),
+    "pipeline.save": (input) => {
+      savedYaml = input.yaml;
+      return ok({
+        id: pipeId,
+        project,
+        name: "Hello Runvo",
+        on: true,
+        version: 1,
+        images: [],
+        savedInputs: [],
+      });
+    },
+  });
+
+  const screen = openPipeline(client, fakeDevice(), { project });
+  await flush();
+
+  expect(screen.now().checkProblems).toEqual([]);
+  expect(screen.now().yaml).toContain("alpine:3");
+  expect(screen.now().yaml).toContain("$RUNVO_OUTPUT");
+  expect(screen.now().yaml).toContain("$RUNVO_ARTIFACTS");
+  expect(screen.now().yaml).toContain("steps.greet.output");
+  expect(screen.now().yaml).not.toContain("bun install");
+  expect(screen.now().dirty).toBe(true);
+  expect(screen.now().canSave).toBe(true);
+
+  const saved = await screen.save();
+  expect(saved.ok).toBe(true);
+  expect(savedYaml.length).toBeGreaterThan(0);
+  expect(screen.now().dirty).toBe(false);
+  expect(screen.now().canSave).toBe(false);
+
+  screen.typeYaml(`${screen.now().yaml}\n# edit`);
+  expect(screen.now().dirty).toBe(true);
+  expect(screen.now().canSave).toBe(true);
+
+  screen.close();
+});
+
+test("openRunView requires confirmation saying step may already have done something for continue_anyway on lost step", async () => {
+  const current = sampleRun({
+    steps: [{ name: "test", state: "lost", continuedAnyway: false, executions: [] }],
+    buttons: [{ name: "continue_anyway", step: "test", runsAgain: [] }],
+    basis: "1",
+  });
+  const client = fakeClient({
+    "run.get": () => ok(current),
+    "run.press": () => ok(current),
+  });
+
+  const screen = openRunView(client, fakeDevice(), current.id);
+  await flush();
+
+  screen.press({ name: "continue_anyway", step: "test", runsAgain: [] });
+  expect(screen.now().confirm?.text).toContain("may already have done something");
+  expect(client.asked.filter((a) => a.action === "run.press").length).toBe(0);
+
+  screen.close();
+});
+
+test("showHiddenChars catches full Unicode ignorable/bidi/format set, allows emoji variation selector, and findHiddenChars reports lines", () => {
+  expect(showHiddenChars("\u061C\u00AD\u2028\u2029")).toBe("[U+061C][U+00AD][U+2028][U+2029]");
+  expect(showHiddenChars("\u2060\u2061\u2062\u2063\u2064")).toBe("[U+2060][U+2061][U+2062][U+2063][U+2064]");
+  expect(showHiddenChars("\u206A\u206B\u206C\u206D\u206E\u206F")).toBe("[U+206A][U+206B][U+206C][U+206D][U+206E][U+206F]");
+  expect(showHiddenChars("\u180E\u115F\u3164\uFFF9\uFFFA\uFFFB")).toBe("[U+180E][U+115F][U+3164][U+FFF9][U+FFFA][U+FFFB]");
+  expect(showHiddenChars("\u{E0001}")).toBe("[U+E0001]");
+  // Variation selector directly after an emoji may stay hidden; standalone is shown.
+  expect(showHiddenChars("👍\uFE0F")).toBe("👍\uFE0F");
+  expect(showHiddenChars("a\uFE0F")).toBe("a[U+FE0F]");
+  expect(findHiddenChars("ok line\nbad \u202E line\nsoft\u00ADhyphen")).toEqual([
+    { line: 2, codes: ["[U+202E]"] },
+    { line: 3, codes: ["[U+00AD]"] },
+  ]);
+});
+
+test("openPipelineView remembers sent YAML so text typed during save stays dirty", async () => {
+  const project = sampleId<"project">(1) as ProjectId;
+  const pipeId = sampleId<"pipeline">(10) as PipelineId;
+  let resolveSave: (() => void) | undefined;
+
+  const baseClient = fakeClient({
+    "pipeline.get": () => ok({ id: pipeId, project, name: "Build the site", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] }),
+    "pipeline.check": () => ok({ problems: [] }),
+    "pipeline.save": () => ok({ id: pipeId, project, name: "Build the site", on: true, version: 2, images: [], savedInputs: [] }),
+  });
+  const client = {
+    ...baseClient,
+    async call<A extends Parameters<typeof baseClient.call>[0]>(action: A, input: Parameters<typeof baseClient.call<A>>[1]) {
+      if (action === "pipeline.save") {
+        await new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        });
+      }
+      return baseClient.call(action, input);
+    },
+  };
+
+  const screen = openPipelineView(client, fakeDevice(), { project, pipeline: pipeId });
+  await flush();
+
+  const firstEdit = `${sampleYaml}\n# v2`;
+  screen.typeYaml(firstEdit);
+  const savePromise = screen.save();
+  // User keeps typing while save is in flight
+  screen.typeYaml(`${firstEdit}\n# typed while saving`);
+  resolveSave?.();
+  await savePromise;
+
+  expect(screen.now().dirty).toBe(true);
+  expect(screen.now().canSave).toBe(true);
+  screen.close();
+});
+
+test("openRunView gives Stop its own double-tap guard and forwards checking id from run.press", async () => {
+  const current = sampleRun({
+    buttons: [
+      { name: "restart_run", runsAgain: [] },
+      { name: "stop_run", runsAgain: [] },
+    ],
+    basis: "1",
+  });
+  const calls: string[] = [];
+  const checkingIds: string[] = [];
+  let resolveRestart: (() => void) | undefined;
+
+  const baseClient = fakeClient({
+    "run.get": () => ok(current),
+    "run.press": (input) => (input.button === "restart_run" ? ok({ ...current, checking: "chk-restart" }) : ok(current)),
+  });
+  const client = {
+    ...baseClient,
+    async call<A extends Parameters<typeof baseClient.call>[0]>(action: A, input: Parameters<typeof baseClient.call<A>>[1]) {
+      if (action === "run.press") {
+        const button = (input as { button: string }).button;
+        calls.push(button);
+        if (button === "restart_run") {
+          await new Promise<void>((resolve) => {
+            resolveRestart = resolve;
+          });
+        }
+      }
+      return baseClient.call(action, input);
+    },
+  };
+
+  const screen = openRunView(client, fakeDevice(), current.id, { onChecking: (id) => checkingIds.push(id) });
+  await flush();
+
+  screen.press({ name: "restart_run", runsAgain: [] });
+  // While restart_run is pending, stop_run MUST still go through immediately
+  screen.press({ name: "stop_run", runsAgain: [] });
+  await flush();
+  resolveRestart?.();
+  await flush();
+
+  expect(calls).toEqual(["restart_run", "stop_run"]);
+  expect(checkingIds).toEqual(["chk-restart"]);
   screen.close();
 });

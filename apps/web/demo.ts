@@ -9,8 +9,16 @@ const p1 = "01900000-0000-7000-8000-000000000001";
 const p2 = "01900000-0000-7000-8000-000000000002";
 const pipe1 = "01900000-0000-7000-8000-000000000010";
 const run1 = "01900000-0000-7000-8000-000000000100";
+const run2 = "01900000-0000-7000-8000-000000000101";
 const exec1 = "01900000-0000-7000-8000-000000000201";
 const exec2 = "01900000-0000-7000-8000-000000000202";
+const exec3 = "01900000-0000-7000-8000-000000000203";
+const fileTxt = "01900000-0000-7000-8000-000000000301";
+const filePng = "01900000-0000-7000-8000-000000000302";
+const fileSvg = "01900000-0000-7000-8000-000000000303";
+const fileHtml = "01900000-0000-7000-8000-000000000304";
+// 1x1 teal PNG
+const pngBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkWPjfDwAEwgI5+9R0tQAAAABJRU5ErkJggg=="), (ch) => ch.charCodeAt(0));
 
 let needsSetUp = true;
 let signedIn = false;
@@ -34,15 +42,44 @@ steps:
     type: script
     image: oven/bun:1
     run: bun install
-  - id: test
+  - id: verification_group
+    fail_fast: false
+    parallel:
+      - id: lint_and_formatting_check
+        type: script
+        image: oven/bun:1
+        run: bun run check
+      - id: end_to_end_browser_tests
+        type: script
+        image: oven/bun:1
+        run: bun test apps/web
+      - id: security_dependency_audit
+        type: script
+        image: oven/bun:1
+        run: bun audit
+      - id: build_production_bundle
+        type: script
+        image: oven/bun:1
+        run: bun run build
+  - id: publish_release
     type: script
     image: oven/bun:1
-    run: bun test
-  - id: publish
-    type: script
-    image: oven/bun:1
+    when:
+      inputs.deploy: true
     run: ./publish.sh
 `;
+
+const compiledSteps = [
+  { step: { id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" }, after: [] },
+  { step: { id: "lint_and_formatting_check", type: "script", image: "oven/bun:1", run: "bun run check" }, after: ["prepare"], group: "verification_group" },
+  { step: { id: "end_to_end_browser_tests", type: "script", image: "oven/bun:1", run: "bun test apps/web" }, after: ["prepare"], group: "verification_group" },
+  { step: { id: "security_dependency_audit", type: "script", image: "oven/bun:1", run: "bun audit" }, after: ["prepare"], group: "verification_group" },
+  { step: { id: "build_production_bundle", type: "script", image: "oven/bun:1", run: "bun run build" }, after: ["prepare"], group: "verification_group" },
+  {
+    step: { id: "publish_release", type: "script", image: "oven/bun:1", when: { "inputs.deploy": true }, run: "./publish.sh" },
+    after: ["lint_and_formatting_check", "end_to_end_browser_tests", "security_dependency_audit", "build_production_bundle"],
+  },
+];
 
 let runState = {
   id: run1,
@@ -50,36 +87,53 @@ let runState = {
   name: "Build the site",
   state: "running",
   startedBy: "Sam",
-  begin: Date.now() - 120_000,
+  begin: Date.now() - 185_000,
   trust: "trusted",
   version: 3,
+  diskBytes: 42_500_000,
+  waitingFor: { id: run2, name: "Deploy main" },
   compiled: {
     pipeline: {
       version: 1,
       name: "Build the site",
       steps: [
         { id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" },
-        { id: "test", type: "script", image: "oven/bun:1", run: "bun test" },
-        { id: "publish", type: "script", image: "oven/bun:1", run: "./publish.sh" },
+        {
+          id: "verification_group",
+          fail_fast: false,
+          parallel: [
+            { id: "lint_and_formatting_check", type: "script", image: "oven/bun:1", run: "bun run check" },
+            { id: "end_to_end_browser_tests", type: "script", image: "oven/bun:1", run: "bun test apps/web" },
+            { id: "security_dependency_audit", type: "script", image: "oven/bun:1", run: "bun audit" },
+            { id: "build_production_bundle", type: "script", image: "oven/bun:1", run: "bun run build" },
+          ],
+        },
+        { id: "publish_release", type: "script", image: "oven/bun:1", when: { "inputs.deploy": true }, run: "./publish.sh" },
       ],
     },
-    steps: [
-      { step: { id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" }, after: [] },
-      { step: { id: "test", type: "script", image: "oven/bun:1", run: "bun test" }, after: ["prepare"] },
-      { step: { id: "publish", type: "script", image: "oven/bun:1", run: "./publish.sh" }, after: ["test"] },
-    ],
+    steps: compiledSteps,
   },
   inputs: { branch: "main", retries: 2, deploy: false },
   steps: [
     { name: "prepare", state: "succeeded", continuedAnyway: false, executions: [exec1] },
-    { name: "test", state: "lost", reason: "Runner restarted before exit code arrived.", continuedAnyway: false, executions: [exec2] },
-    { name: "publish", state: "waiting", continuedAnyway: false, executions: [] },
+    { name: "lint_and_formatting_check", state: "succeeded", continuedAnyway: false, executions: [exec1] },
+    { name: "end_to_end_browser_tests", state: "lost", reason: "Runner restarted before exit code arrived.", continuedAnyway: false, executions: [exec2] },
+    { name: "security_dependency_audit", state: "running", continuedAnyway: false, executions: [exec3] },
+    { name: "build_production_bundle", state: "failed", reason: "Out of memory during bundle.", continuedAnyway: true, executions: [exec3] },
+    {
+      name: "publish_release",
+      state: "skipped",
+      reason: "Skipped because deploy was false.",
+      when: { run: false, saw: { "inputs.deploy": false } },
+      continuedAnyway: false,
+      executions: [],
+    },
   ],
   buttons: [
     { name: "stop_run", runsAgain: [] },
-    { name: "restart_step", step: "prepare", runsAgain: ["prepare", "test"] },
-    { name: "continue_anyway", step: "test", runsAgain: [], warning: "Only continue if you checked that test finished its work." },
-    { name: "restart_step", step: "test", runsAgain: ["test"] },
+    { name: "restart_step", step: "prepare", runsAgain: ["prepare", "lint_and_formatting_check", "end_to_end_browser_tests", "publish_release"] },
+    { name: "continue_anyway", step: "end_to_end_browser_tests", runsAgain: [], warning: "Only continue if you checked that this step finished its work." },
+    { name: "restart_step", step: "end_to_end_browser_tests", runsAgain: ["end_to_end_browser_tests", "publish_release"] },
   ],
   basis: "7",
 };
@@ -108,6 +162,13 @@ const server = Bun.serve({
       return new Response(line, {
         headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
       });
+    }
+    if (url.pathname.startsWith("/api/files/")) {
+      const fid = url.pathname.slice("/api/files/".length);
+      if (fid === fileTxt) return new Response("Build summary:\n12 checks passed\n0 warnings\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
+      if (fid === filePng) return new Response(pngBytes, { headers: { "content-type": "image/png" } });
+      if (fid === fileSvg) return new Response("<svg><script>alert(1)</script></svg>", { headers: { "content-type": "image/svg+xml" } });
+      return new Response("<script>alert(1)</script>", { headers: { "content-type": "text/html; charset=utf-8" } });
     }
     if (url.pathname.startsWith("/api/")) {
       const action = url.pathname.slice(5);
@@ -182,8 +243,19 @@ const server = Bun.serve({
       if (action === "start.now") return ok({ run: run1 });
       if (action === "run.list") {
         return ok({
-          items: [{ id: run1, pipeline: pipe1, name: "Build the site", state: runState.state, startedBy: "Sam", begin: runState.begin, trust: "trusted" }],
+          items: [
+            { id: run1, pipeline: pipe1, name: "Build the site", state: runState.state, startedBy: "Sam", begin: runState.begin, trust: "trusted", waitingFor: { id: run2, name: "Deploy main" } },
+            { id: run2, pipeline: pipe1, name: "Deploy main", state: "succeeded", startedBy: "schedule", begin: Date.now() - 900_000, end: Date.now() - 780_000, trust: "trusted" },
+          ],
         });
+      }
+      if (action === "run.files") {
+        return ok([
+          { id: fileTxt, step: "lint_and_formatting_check", name: "summary.txt", size: 1536, preview: "text" },
+          { id: filePng, step: "end_to_end_browser_tests", name: "screenshot.png", size: 84_200, preview: "image" },
+          { id: fileSvg, step: "build_production_bundle", name: "chart.svg", size: 4_100, preview: "image" },
+          { id: fileHtml, step: "build_production_bundle", name: "report.html", size: 19_400, preview: "text" },
+        ]);
       }
       if (action === "run.get") return ok(runState);
       if (action === "run.press") {
@@ -236,10 +308,14 @@ try {
   await m.screenshot({ path: join(outDir, "pipeline-390-light.png"), fullPage: true });
 
   await m.getByRole("button", { name: "Start run" }).click();
-  await m.getByRole("button", { name: "Continue anyway without test" }).waitFor();
+  await m.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
   await m.screenshot({ path: join(outDir, "run-390-light.png"), fullPage: true });
 
-  await m.getByRole("button", { name: "prepare" }).click();
+  await m.getByRole("button", { name: /publish_release/ }).click();
+  await m.getByText("Skipped because deploy was false.").waitFor();
+  await m.screenshot({ path: join(outDir, "run-skipped-390-light.png"), fullPage: true });
+
+  await m.getByRole("button", { name: /prepare/ }).click();
   await m.getByRole("button", { name: "Restart prepare" }).click();
   await m.getByRole("alertdialog", { name: "Confirm action" }).waitFor();
   await m.screenshot({ path: join(outDir, "run-confirm-390-light.png"), fullPage: true });
@@ -260,11 +336,29 @@ try {
   await md.getByText("Build the site").first().click();
   await md.getByRole("heading", { name: "Build the site" }).waitFor();
   await md.getByRole("button", { name: "Start run" }).click();
-  await md.getByRole("button", { name: "Continue anyway without test" }).waitFor();
+  await md.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
   await md.screenshot({ path: join(outDir, "run-390-dark.png"), fullPage: true });
   await mobileDarkCtx.close();
 
-  // 3. 1280px dark
+  // 3. 1280px light
+  signedIn = false;
+  const desktopLightCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" });
+  const dl = await desktopLightCtx.newPage();
+  await dl.goto(baseUrl, { waitUntil: "networkidle" });
+  await dl.getByLabel("Password").fill("a-very-strong-password");
+  await dl.getByLabel("Password").press("Enter");
+  await dl.getByRole("heading", { name: "Projects" }).waitFor();
+  await dl.getByText("Website").click();
+  await dl.getByText("Build the site").first().click();
+  await dl.getByRole("heading", { name: "Build the site" }).waitFor();
+  await dl.screenshot({ path: join(outDir, "pipeline-1280-light.png"), fullPage: true });
+
+  await dl.getByRole("button", { name: "Start run" }).click();
+  await dl.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
+  await dl.screenshot({ path: join(outDir, "run-1280-light.png"), fullPage: true });
+  await desktopLightCtx.close();
+
+  // 4. 1280px dark
   signedIn = false;
   const desktopDarkCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark" });
   const d = await desktopDarkCtx.newPage();
@@ -278,7 +372,7 @@ try {
   await d.screenshot({ path: join(outDir, "pipeline-1280-dark.png"), fullPage: true });
 
   await d.getByRole("button", { name: "Start run" }).click();
-  await d.getByRole("button", { name: "Continue anyway without test" }).waitFor();
+  await d.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
   await d.screenshot({ path: join(outDir, "run-1280-dark.png"), fullPage: true });
   await desktopDarkCtx.close();
 

@@ -1,8 +1,9 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, openPipeline } from "@runvo/screens";
-import { useEffect } from "react";
-import { PageShell, ProblemsList } from "./components";
+import { type Device, drawPipelineYaml, findHiddenChars, openPipelineView, showHiddenChars } from "@runvo/screens";
+import { useBlocker } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CheckingBanner, DrawingView, PageShell, ProblemsList, useStartChecking } from "./components";
 import { useScreen, useWatched } from "./useScreen";
 
 export function PipelinePage({
@@ -10,6 +11,7 @@ export function PipelinePage({
   device,
   projectId,
   pipelineId,
+  initialSavedNote,
   onHome,
   onBackToProject,
   onSaved,
@@ -19,15 +21,65 @@ export function PipelinePage({
   device: Device;
   projectId: c.ProjectId;
   pipelineId?: c.PipelineId;
+  initialSavedNote?: string;
   onHome: () => void;
   onBackToProject: () => void;
-  onSaved: (id: c.PipelineId) => void;
+  onSaved: (id: c.PipelineId, note?: string) => void;
   onStartedRun: (id: c.RunId) => void;
 }) {
-  const { screen, state } = useScreen(() => openPipeline(client, device, { project: projectId, ...(pipelineId && { pipeline: pipelineId }) }), [client, device, projectId, pipelineId]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [carriedSavedNote, setCarriedSavedNote] = useState<string | undefined>(initialSavedNote);
+  const startProblemRef = useRef<HTMLDivElement>(null);
+  const onStartedRunRef = useRef(onStartedRun);
+  onStartedRunRef.current = onStartedRun;
+  const allowNextNavigateRef = useRef(false);
+
+  const handleStarted = useCallback((runId: c.RunId) => {
+    allowNextNavigateRef.current = true;
+    onStartedRunRef.current(runId);
+  }, []);
+  const startCheck = useStartChecking(client, handleStarted);
+
+  const { screen, state } = useScreen(
+    () =>
+      openPipelineView(
+        client,
+        device,
+        { project: projectId, ...(pipelineId && { pipeline: pipelineId }) },
+        {
+          onChecking: (id) => startCheck.start(id),
+        },
+      ),
+    [client, device, projectId, pipelineId, reloadKey],
+  );
   const liveState = useWatched(client.live.state);
   const offline = liveState !== "connected";
   const dirty = state?.dirty ?? false;
+  const checking = startCheck.checking;
+  const hiddenYamlLines = useMemo(() => findHiddenChars(state?.yaml ?? ""), [state?.yaml]);
+
+  useBlocker({
+    shouldBlockFn: () => {
+      if (!dirty || allowNextNavigateRef.current) {
+        allowNextNavigateRef.current = false;
+        return false;
+      }
+      return !window.confirm("You have unsaved changes. Leave without saving?");
+    },
+    enableBeforeUnload: dirty,
+  });
+
+  const hasProblems = (state?.problems.length ?? 0) > 0;
+  useEffect(() => {
+    if (hasProblems) {
+      startProblemRef.current?.scrollIntoView({ block: "nearest" });
+      startProblemRef.current?.focus();
+    }
+  }, [hasProblems]);
+  const lastValidDrawingRef = useRef<ReturnType<typeof drawPipelineYaml>["drawing"]>(undefined);
+  const yamlDrawing = useMemo(() => drawPipelineYaml(state?.yaml ?? ""), [state?.yaml]);
+  if (yamlDrawing.drawing) lastValidDrawingRef.current = yamlDrawing.drawing;
+  const shownDrawing = yamlDrawing.drawing ?? lastValidDrawingRef.current;
 
   useEffect(() => {
     if (!dirty) return;
@@ -41,6 +93,7 @@ export function PipelinePage({
 
   const confirmLeave = (next: () => void) => {
     if (dirty && !window.confirm("You have unsaved changes. Leave without saving?")) return;
+    allowNextNavigateRef.current = true;
     next();
   };
 
@@ -92,14 +145,32 @@ export function PipelinePage({
   const handleSave = async () => {
     if (!screen) return;
     const result = await screen.save();
-    if (result.ok && !pipelineId) onSaved(result.value);
+    if (result.ok && !pipelineId) {
+      allowNextNavigateRef.current = true;
+      const note = screen.now().savedNote;
+      onSaved(result.value, note);
+    }
   };
 
   const handleStart = async () => {
-    if (!screen) return;
+    if (!screen || checking) return;
+    startCheck.clearError();
+    setCarriedSavedNote(undefined);
     const result = await screen.start();
     if (result.ok && result.value.run) onStartedRun(result.value.run);
   };
+
+  const handleLoadNewVersion = () => {
+    confirmLeave(() => {
+      allowNextNavigateRef.current = false;
+      startCheck.stop();
+      startCheck.clearError();
+      setCarriedSavedNote(undefined);
+      setReloadKey((k) => k + 1);
+    });
+  };
+
+  const shownSavedNote = state.dirty ? undefined : (state.savedNote ?? carriedSavedNote);
 
   return (
     <PageShell
@@ -113,7 +184,7 @@ export function PipelinePage({
           </button>
           <span>/</span>
           <span className="font-semibold truncate" style={{ color: "var(--ink)" }}>
-            {state.name}
+            {showHiddenChars(state.name)}
           </span>
         </>
       }
@@ -126,7 +197,7 @@ export function PipelinePage({
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight m-0">{state.name}</h1>
+            <h1 className="text-2xl font-bold tracking-tight m-0">{showHiddenChars(state.name)}</h1>
             <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
               {state.version !== undefined ? `Version ${state.version}` : "Not saved yet"}
               {state.dirty ? " · Unsaved changes" : ""}
@@ -139,9 +210,9 @@ export function PipelinePage({
           </div>
         </div>
 
-        {state.savedNote ? (
+        {shownSavedNote ? (
           <div role="status" className="rounded-lg border px-3 py-2 text-sm font-medium" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>
-            {state.savedNote}
+            {shownSavedNote}
           </div>
         ) : null}
 
@@ -151,10 +222,23 @@ export function PipelinePage({
           </div>
         ) : null}
 
-        <ProblemsList problems={state.problems} title={state.changedMeanwhile ? "Changed meanwhile" : "Could not continue"} />
+        <CheckingBanner checking={checking} offline={startCheck.offline} error={startCheck.error} onStop={() => startCheck.stop()} onRetry={() => startCheck.clearError()} />
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <section className="lg:col-span-2 space-y-2">
+        {state.changedMeanwhile ? (
+          <div
+            role="alert"
+            className="rounded-lg border px-3 py-2.5 text-sm flex flex-wrap items-center justify-between gap-2"
+            style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+          >
+            <span className="font-semibold">This pipeline was changed elsewhere.</span>
+            <button type="button" className="btn text-xs py-1 px-2.5" onClick={handleLoadNewVersion}>
+              Load new version
+            </button>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section className="lg:col-span-5 space-y-2">
             <label htmlFor="pipeline-yaml" className="block text-sm font-semibold">
               Pipeline YAML
             </label>
@@ -163,9 +247,15 @@ export function PipelinePage({
               className="textarea textarea-code"
               rows={Math.min(30, Math.max(12, state.yaml.split("\n").length + 2))}
               spellCheck={false}
+              aria-invalid={state.checkProblems.length > 0}
               value={state.yaml}
               onChange={(e) => screen?.typeYaml(e.target.value)}
             />
+            {hiddenYamlLines.length > 0 ? (
+              <div role="alert" className="rounded-lg border px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+                Hidden or direction-changing characters found on {hiddenYamlLines.map((h) => `line ${h.line} (${h.codes.join(", ")})`).join("; ")}.
+              </div>
+            ) : null}
             {state.checkProblems.length > 0 ? (
               <ProblemsList problems={state.checkProblems} title="YAML errors" />
             ) : (
@@ -175,7 +265,23 @@ export function PipelinePage({
             )}
           </section>
 
-          <section className="card p-4 space-y-4 h-fit">
+          <section className="lg:col-span-4 space-y-2" aria-label="Pipeline drawing">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold m-0">Drawing</h2>
+              <span className="text-xs" style={{ color: "var(--muted)" }}>
+                {yamlDrawing.drawing ? "Read-only preview" : "Last valid"}
+              </span>
+            </div>
+            {shownDrawing && shownDrawing.rows.length > 0 ? (
+              <DrawingView drawing={shownDrawing} />
+            ) : (
+              <div className="card p-4 text-sm text-center" style={{ color: "var(--muted)" }}>
+                Write valid YAML to see the pipeline drawing.
+              </div>
+            )}
+          </section>
+
+          <section className="lg:col-span-3 card p-4 space-y-4 h-fit">
             <div>
               <h2 className="text-base font-bold m-0">Start with inputs</h2>
               <p className="text-xs m-0 mt-0.5" style={{ color: "var(--muted)" }}>
@@ -243,8 +349,14 @@ export function PipelinePage({
               </div>
             )}
 
-            <button type="button" className="btn btn-primary w-full" onClick={() => void handleStart()} disabled={!state.canStart}>
-              {state.starting ? "Starting..." : state.dirty ? "Save first" : "Start run"}
+            {!state.changedMeanwhile && state.problems.length > 0 ? (
+              <div ref={startProblemRef} tabIndex={-1}>
+                <ProblemsList problems={state.problems} title="Could not start run" />
+              </div>
+            ) : null}
+
+            <button type="button" className="btn btn-primary w-full" onClick={() => void handleStart()} disabled={!state.canStart || checking}>
+              {checking ? "Checking the code…" : state.starting ? "Starting..." : state.dirty ? "Save first" : "Start run"}
             </button>
           </section>
         </div>

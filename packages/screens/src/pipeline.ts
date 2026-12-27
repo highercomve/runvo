@@ -1,23 +1,32 @@
+import type * as api from "@runvo/api";
 import type * as c from "@runvo/core";
 import { ok, pipelineText } from "@runvo/core";
 import { box } from "./box";
 import type { OpenScreen, PipelineScreen } from "./interfaces";
 
 const starterYaml = `version: 1
-name: Build the site
+name: Hello Runvo
 inputs:
-  branch:
+  who:
     type: string
-    default: main
+    default: world
 steps:
-  - id: prepare
+  - id: greet
     type: script
-    image: oven/bun:1
-    run: bun install
-  - id: test
+    image: alpine:3
+    run: |
+      echo "Hello from alpine"
+      printf 'Hello, %s!' "$WHO" > "$RUNVO_OUTPUT"
+      echo "Greeting written" > "$RUNVO_ARTIFACTS/report.txt"
+    env:
+      WHO: "\${{ inputs.who }}"
+  - id: use_output
     type: script
-    image: oven/bun:1
-    run: bun test
+    image: alpine:3
+    env:
+      GREETING: "\${{ steps.greet.output }}"
+    run: |
+      echo "Received: $GREETING"
 `;
 
 function buildInitialValues(rules: Record<string, c.InputRule>, preset?: Record<string, c.Value>): Record<string, string | boolean> {
@@ -39,14 +48,23 @@ function checkLocal(yaml: string): { parsed?: c.Pipeline; problems: c.Problem[] 
   return { parsed: read.value, problems: [] };
 }
 
-export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen> = (client, _device, target) => {
+export type PipelineHooks = {
+  onChecking?: (id: string) => void;
+};
+
+export function openPipelineView(
+  client: Parameters<OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen>>[0],
+  _device: Parameters<OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen>>[1],
+  target: { project: c.ProjectId; pipeline?: c.PipelineId },
+  hooks?: PipelineHooks,
+): PipelineScreen {
   let loading = Boolean(target.pipeline);
   let loadProblems: c.Problem[] = [];
   let pipelineId = target.pipeline;
   let name = target.pipeline ? "" : "New pipeline";
   let version: number | undefined;
   let yaml = target.pipeline ? "" : starterYaml;
-  let savedYaml = target.pipeline ? "" : starterYaml;
+  let savedYaml = "";
   let savedInputRules: Record<string, c.InputRule> = {};
   let inputValues: Record<string, string | boolean> = {};
   let savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[] = [];
@@ -64,7 +82,7 @@ export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.Pipel
     const local = loading ? { problems: [] as c.Problem[] } : checkLocal(yaml);
     const checkProblems = local.problems.length > 0 ? local.problems : serverProblems;
     const dirty = !loading && yaml !== savedYaml;
-    const canSave = !loading && !saving && checkProblems.length === 0 && yaml.length > 0;
+    const canSave = !loading && !saving && dirty && checkProblems.length === 0 && yaml.length > 0;
     const canStart = Boolean(pipelineId) && !loading && !dirty && !starting;
     return {
       loading,
@@ -165,13 +183,14 @@ export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.Pipel
       problems = [];
       savedNote = undefined;
       changedMeanwhile = false;
+      const sentYaml = yaml;
       update();
       try {
         const result = await client.call("pipeline.save", {
           project: target.project,
           ...(pipelineId && { id: pipelineId }),
           ...(version !== undefined && { basedOn: version }),
-          yaml,
+          yaml: sentYaml,
         });
         if (!result.ok) {
           problems = result.problems;
@@ -181,8 +200,8 @@ export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.Pipel
         pipelineId = result.value.id;
         version = result.value.version;
         name = result.value.name;
-        savedYaml = yaml;
-        const read = pipelineText.read(yaml);
+        savedYaml = sentYaml;
+        const read = pipelineText.read(sentYaml);
         savedInputRules = read.ok && read.value.inputs ? read.value.inputs : {};
         inputValues = buildInitialValues(savedInputRules, result.value.savedInputs[0]?.values);
         savedInputs = result.value.savedInputs;
@@ -242,10 +261,18 @@ export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.Pipel
           return { ok: false, problems: validationProblems };
         }
 
-        const result = await client.call("start.now", { pipeline: pipelineId, inputs });
+        const result = await client.call("start.now", {
+          pipeline: pipelineId,
+          ...(version !== undefined && { version }),
+          inputs,
+        });
         if (!result.ok) {
           problems = result.problems;
+          changedMeanwhile = result.problems.some((p) => p.code === "changed_meanwhile");
           return result;
+        }
+        if (result.value.checking) {
+          hooks?.onChecking?.(result.value.checking);
         }
         if (result.value.waitsFor && !result.value.run) {
           waitsFor = result.value.waitsFor;
@@ -260,4 +287,7 @@ export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.Pipel
       closed = true;
     },
   };
-};
+}
+
+export type StartCheck = api.StartCheck;
+export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen> = (client, device, target) => openPipelineView(client, device, target);

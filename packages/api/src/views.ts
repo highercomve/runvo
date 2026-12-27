@@ -12,7 +12,17 @@ export type PipelineView = {
   images: { name: string; state: "fetching" | "ready" | "failed"; problem?: string }[];
   savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
 };
-export type RunLine = { id: c.RunId; pipeline: c.PipelineId; name: string; state: c.RunState; startedBy: string; begin: c.Time; end?: c.Time; trust: c.Trust };
+export type RunLine = {
+  id: c.RunId;
+  pipeline: c.PipelineId;
+  name: string;
+  state: c.RunState;
+  startedBy: string;
+  begin: c.Time;
+  end?: c.Time;
+  trust: c.Trust;
+  waitingFor?: { id: c.RunId; name: string };
+};
 export type StepView = {
   name: c.StepName;
   attempt?: c.AttemptId;
@@ -23,10 +33,21 @@ export type StepView = {
   model?: string;
   calls?: number;
   continuedAnyway: boolean;
+  when?: { run: boolean; saw: Record<string, unknown> };
   executions: c.ExecutionId[];
 };
 /** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
-export type RunView = RunLine & { version: number; compiled: c.Compiled; inputs: Record<string, c.Value>; steps: StepView[]; buttons: c.Button[]; basis: string };
+export type RunView = RunLine & {
+  version: number;
+  compiled: c.Compiled;
+  inputs: Record<string, c.Value>;
+  steps: StepView[];
+  groups?: Record<c.StepName, { state: StepView["state"]; reason?: string }>;
+  diskBytes?: number;
+  filesDeleted?: boolean;
+  buttons: c.Button[];
+  basis: string;
+};
 export type Ask = {
   id: c.AskId;
   run?: c.RunId;
@@ -68,6 +89,8 @@ export type Conversation = { id: c.ConversationId; title: string; kind: "normal"
 export type KeyView = { id: string; name: string; may: "read" | "read_and_run"; projects: c.ProjectId[] | "all"; lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
 
+export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; run?: c.RunId };
+
 /** The answer of every operation. The questions are in `inputs.ts`. */
 export interface Outputs {
   "project.list": ProjectView[];
@@ -83,7 +106,7 @@ export interface Outputs {
   "pipeline.examples": { name: string; about: string; yaml: string }[];
   "pipeline.save_inputs": PipelineView;
   "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
-  "start.get": { state: "checking" | "refused" | "started"; problem?: string; run?: c.RunId };
+  "start.get": StartCheck;
   "start.held": Page<{ id: string; trigger: c.TriggerId; about: string; at: c.Time }>;
   "start.release": null;
   "run.list": Page<RunLine>;

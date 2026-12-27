@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { words } from "@runvo/screens";
+import { formatDuration, showHiddenChars, words } from "@runvo/screens";
 import { PageShell, ProblemsList, StateBadge } from "./components";
 import { useWatch, useWatched } from "./useScreen";
 
@@ -71,7 +71,7 @@ export function ProjectPage({
               {pipelinesView.value.items.map((pipeline) => (
                 <button key={pipeline.id} type="button" onClick={() => onOpenPipeline(pipeline.id)} className="card p-4 text-left space-y-2 cursor-pointer hover:opacity-95">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold truncate">{pipeline.name}</span>
+                    <span className="font-semibold truncate">{showHiddenChars(pipeline.name)}</span>
                     <span className="text-xs shrink-0" style={{ color: "var(--muted)" }}>
                       v{pipeline.version}
                     </span>
@@ -114,11 +114,20 @@ export function ProjectPage({
                   className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:opacity-90"
                   style={{ borderColor: "var(--line)" }}
                 >
-                  <div className="min-w-0">
-                    <div className="font-semibold text-sm truncate">{run.name}</div>
-                    <div className="text-xs" style={{ color: "var(--muted)" }}>
-                      by {run.startedBy} · {words.time(run.begin, Date.now())}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-semibold text-sm truncate">{showHiddenChars(run.name)}</div>
+                    <div className="text-xs flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={{ color: "var(--muted)" }}>
+                      <span>by {showHiddenChars(run.startedBy)}</span>
+                      <span>·</span>
+                      <span>{words.time(run.begin, Date.now())}</span>
+                      <span>·</span>
+                      <span>{run.end !== undefined ? `took ${formatDuration(run.begin, run.end)}` : `running ${formatDuration(run.begin, Date.now())}`}</span>
                     </div>
+                    {run.waitingFor ? (
+                      <div className="text-xs font-medium" style={{ color: "var(--asks-ink)" }}>
+                        Waiting in line for {showHiddenChars(run.waitingFor.name)}
+                      </div>
+                    ) : null}
                   </div>
                   <StateBadge state={run.state} />
                 </button>

@@ -1,9 +1,23 @@
+import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, openLog, openRun, words } from "@runvo/screens";
-import { useEffect, useRef, useState } from "react";
-import { PageShell, ProblemsList, StateBadge } from "./components";
-import { useScreen, useWatched } from "./useScreen";
+import {
+  artifactPreviewKind,
+  artifactUrl,
+  type Device,
+  describeSkip,
+  explainButton,
+  formatBytes,
+  formatDuration,
+  MAX_TEXT_PREVIEW_BYTES,
+  openLog,
+  openRunView,
+  showHiddenChars,
+  words,
+} from "@runvo/screens";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { AskPill, breakableName, CheckingBanner, DrawingView, PageShell, ProblemsList, StateBadge, useStartChecking } from "./components";
+import { useScreen, useWatch, useWatched } from "./useScreen";
 
 const ROW_HEIGHT = 20;
 const OVERSCAN = 20;
@@ -81,9 +95,11 @@ function LogPanel({ client, device, executionId, ended }: { client: Client; devi
             }}
           />
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => screen?.follow(!(state?.follow ?? true))}>
-              {state?.follow ? "Following" : "Follow"}
-            </button>
+            {!(ended || state?.over) ? (
+              <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => screen?.follow(!(state?.follow ?? true))}>
+                {state?.follow ? "Following" : "Follow"}
+              </button>
+            ) : null}
             {hasEarlier ? (
               <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => screen?.earlier()}>
                 Load earlier ({firstPosition} before)
@@ -147,10 +163,10 @@ function LogPanel({ client, device, executionId, ended }: { client: Client; devi
                       ...(line.stream === "err" && !isMatch ? { color: "var(--bad)" } : {}),
                     }}
                   >
-                    <span className="select-none mr-3" style={{ color: "var(--muted)" }}>
+                    <span className="inline-block w-[5ch] text-right tabular-nums select-none mr-3 shrink-0" style={{ color: "var(--muted)" }}>
                       {line.position + 1}
                     </span>
-                    <span>{line.text}</span>
+                    <span>{showHiddenChars(line.text)}</span>
                   </div>
                 );
               })}
@@ -162,18 +178,201 @@ function LogPanel({ client, device, executionId, ended }: { client: Client; devi
   );
 }
 
-function ActionButton({ button, onPress }: { button: c.Button; onPress: (button: c.Button) => void }) {
-  const info = words.button(button);
-  const isDanger = button.name === "stop_run" || button.name === "stop_step";
+const isStopButton = (button: c.Button) => button.name === "stop_run" || button.name === "stop_step";
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function ActionButton({ button, compiled, disabled, onPress }: { button: c.Button; compiled: c.Compiled; disabled?: boolean; onPress: (button: c.Button, el: HTMLButtonElement) => void }) {
+  const info = explainButton(button, compiled);
+  const isDanger = isStopButton(button);
   return (
-    <button type="button" className={`btn ${isDanger ? "btn-danger" : ""}`} title={info.explains} onClick={() => onPress(button)}>
-      {info.label}
+    <button
+      type="button"
+      className={`btn max-w-full text-left break-words ${isDanger ? "btn-danger" : ""}`}
+      title={info.explains}
+      disabled={disabled}
+      onClick={(e) => onPress(button, e.currentTarget)}
+    >
+      <span className="min-w-0 break-words">{breakableName(info.label)}</span>
     </button>
   );
 }
 
-function ConfirmBox({ text, label, onConfirm, onCancel }: { text: string; label: string; onConfirm: () => void; onCancel: () => void }) {
+type RunFile = api.Outputs["run.files"][number];
+
+function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<RunFile[]>> }) {
+  const [previewFile, setPreviewFile] = useState<RunFile | undefined>(undefined);
+  const [previewKind, setPreviewKind] = useState<"text" | "image" | undefined>(undefined);
+  const [previewText, setPreviewText] = useState<string | undefined>(undefined);
+  const [previewError, setPreviewError] = useState<string | undefined>(undefined);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const previewRequestRef = useRef(0);
+
+  const files = filesView.is === "ready" ? filesView.value : undefined;
+  const loadProblems = filesView.is === "failed" ? filesView.problems : [];
+
+  const closePreview = () => {
+    previewRequestRef.current += 1;
+    setPreviewFile(undefined);
+    setPreviewKind(undefined);
+    setPreviewText(undefined);
+    setPreviewError(undefined);
+    setLoadingPreview(false);
+  };
+
+  const openPreview = async (file: RunFile) => {
+    const safeKind = artifactPreviewKind(file);
+    if (safeKind === "none") return;
+    const seq = ++previewRequestRef.current;
+    setPreviewFile(file);
+    setPreviewKind(safeKind);
+    setPreviewText(undefined);
+    setPreviewError(undefined);
+    setLoadingPreview(true);
+    try {
+      const response = await fetch(artifactUrl(file.id), { credentials: "same-origin" });
+      if (seq !== previewRequestRef.current) return;
+      if (!response.ok) {
+        setPreviewError(`Could not load preview (HTTP ${response.status}).`);
+        return;
+      }
+      const contentType = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+      if (contentType.includes("text/html") || contentType.includes("image/svg") || contentType.includes("xhtml")) {
+        setPreviewError("Preview blocked for safety. Download this file instead.");
+        return;
+      }
+      if (safeKind === "image" && contentType && !ALLOWED_IMAGE_TYPES.has(contentType)) {
+        setPreviewError("Only PNG, JPEG and WebP images can be previewed. Download this file instead.");
+        return;
+      }
+      if (safeKind === "text") {
+        const text = await response.text();
+        if (seq !== previewRequestRef.current) return;
+        setPreviewText(text);
+      }
+    } catch {
+      if (seq !== previewRequestRef.current) return;
+      setPreviewError("Could not load preview.");
+    } finally {
+      if (seq === previewRequestRef.current) setLoadingPreview(false);
+    }
+  };
+
+  return (
+    <section className="card p-4 space-y-3" aria-label="Artifacts">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold uppercase tracking-wide m-0" style={{ color: "var(--muted)" }}>
+          Artifacts
+        </h2>
+        {files ? (
+          <span className="text-xs" style={{ color: "var(--muted)" }}>
+            {files.length} {files.length === 1 ? "file" : "files"}
+          </span>
+        ) : null}
+      </div>
+
+      {loadProblems.length > 0 ? <ProblemsList problems={loadProblems} title="Could not load artifacts" /> : null}
+
+      {files === undefined && loadProblems.length === 0 ? (
+        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          Loading artifacts...
+        </p>
+      ) : files && files.length === 0 ? (
+        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          No artifacts yet.
+        </p>
+      ) : files ? (
+        <div className="divide-y" style={{ borderColor: "var(--line)" }}>
+          {files.map((file) => {
+            const safeKind = artifactPreviewKind(file);
+            const tooLarge = file.preview === "text" && file.size > MAX_TEXT_PREVIEW_BYTES;
+            return (
+              <div key={file.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2" style={{ borderColor: "var(--line)" }}>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold break-words">{showHiddenChars(file.name)}</div>
+                  <div className="text-xs" style={{ color: "var(--muted)" }}>
+                    {showHiddenChars(file.step)} · {formatBytes(file.size)}
+                    {tooLarge ? " · Too large to preview (over 1 MB)" : file.preview !== "none" && safeKind === "none" ? " · Preview blocked for safety" : ""}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2 shrink-0">
+                  {safeKind !== "none" ? (
+                    <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => void openPreview(file)}>
+                      Preview
+                    </button>
+                  ) : null}
+                  <a href={artifactUrl(file.id)} download={file.name} className="btn text-xs py-1 px-2.5 no-underline">
+                    Download
+                  </a>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {previewFile ? (
+        <section className="rounded-lg border p-3 space-y-2" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }} aria-label={`Preview of ${previewFile.name}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold break-words min-w-0">{showHiddenChars(previewFile.name)}</span>
+            <button type="button" className="btn text-xs py-0.5 px-2 shrink-0" onClick={closePreview}>
+              Close
+            </button>
+          </div>
+          {loadingPreview ? (
+            <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+              Loading preview...
+            </p>
+          ) : previewError ? (
+            <p className="text-xs m-0 font-medium" style={{ color: "var(--bad)" }}>
+              {showHiddenChars(previewError)}
+            </p>
+          ) : previewKind === "image" ? (
+            <img src={artifactUrl(previewFile.id)} alt={previewFile.name} className="max-w-full max-h-96 rounded border" style={{ borderColor: "var(--line)" }} />
+          ) : (
+            <pre
+              className="text-xs font-mono m-0 p-2 rounded border overflow-x-auto max-h-80 whitespace-pre-wrap break-words"
+              style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}
+            >
+              {showHiddenChars(previewText ?? "")}
+            </pre>
+          )}
+        </section>
+      ) : null}
+    </section>
+  );
+}
+
+function DiskUseCard({ run, files }: { run: api.RunView; files: RunFile[] }) {
+  const fileTotal = files.reduce((sum, f) => sum + f.size, 0);
+  const shownBytes = run.diskBytes ?? fileTotal;
+  const isEstimate = run.diskBytes === undefined;
+
+  return (
+    <section className="card p-4 space-y-1" aria-label="Disk use">
+      <h2 className="text-sm font-bold uppercase tracking-wide m-0" style={{ color: "var(--muted)" }}>
+        Disk use
+      </h2>
+      <p className="text-sm m-0">
+        {run.filesDeleted ? (
+          <span style={{ color: "var(--muted)" }}>Files deleted.</span>
+        ) : (
+          <>
+            <span className="font-semibold">{formatBytes(shownBytes)}</span>
+            {isEstimate ? (
+              <span className="text-xs ml-1.5" style={{ color: "var(--muted)" }}>
+                (artifacts only)
+              </span>
+            ) : null}
+          </>
+        )}
+      </p>
+    </section>
+  );
+}
+
+function ConfirmBox({ text, label, disabled, onConfirm, onCancel }: { text: string; label: string; disabled?: boolean; onConfirm: () => void; onCancel: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const descId = useId();
   useEffect(() => {
     ref.current?.scrollIntoView({ block: "nearest" });
     ref.current?.focus();
@@ -184,15 +383,18 @@ function ConfirmBox({ text, label, onConfirm, onCancel }: { text: string; label:
       tabIndex={-1}
       role="alertdialog"
       aria-label="Confirm action"
+      aria-describedby={descId}
       className="rounded-lg border p-4 space-y-3"
       style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
     >
-      <p className="text-sm font-semibold m-0">{text}</p>
+      <p id={descId} className="text-sm font-semibold m-0 break-words">
+        {showHiddenChars(text)}
+      </p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-primary" onClick={onConfirm}>
-          Confirm: {label}
+        <button type="button" className="btn btn-primary max-w-full break-words" disabled={disabled} onClick={onConfirm}>
+          <span className="min-w-0 break-words">Confirm: {breakableName(label)}</span>
         </button>
-        <button type="button" className="btn" onClick={onCancel}>
+        <button type="button" className="btn" disabled={disabled} onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -200,8 +402,56 @@ function ConfirmBox({ text, label, onConfirm, onCancel }: { text: string; label:
   );
 }
 
-export function RunPage({ client, device, runId, onHome }: { client: Client; device: Device; runId: c.RunId; onHome: () => void }) {
-  const { screen, state } = useScreen(() => openRun(client, device, runId), [client, device, runId]);
+export function RunPage({
+  client,
+  device,
+  runId,
+  onHome,
+  onOpenProject,
+  onOpenRun,
+}: {
+  client: Client;
+  device: Device;
+  runId: c.RunId;
+  onHome: () => void;
+  onOpenProject?: (id: c.ProjectId) => void;
+  onOpenRun?: (id: c.RunId) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const onOpenRunRef = useRef(onOpenRun);
+  onOpenRunRef.current = onOpenRun;
+  const stepPanelRef = useRef<HTMLElement>(null);
+  const lastButtonRef = useRef<HTMLButtonElement | null>(null);
+  const handleRestarted = useCallback((newRunId: c.RunId) => {
+    onOpenRunRef.current?.(newRunId);
+  }, []);
+  const restartCheck = useStartChecking(client, handleRestarted);
+
+  const { screen, state } = useScreen(
+    () =>
+      openRunView(client, device, runId, {
+        onNewRun: (newRunId) => onOpenRunRef.current?.(newRunId),
+        onChecking: (id) => restartCheck.start(id),
+        onBusy: setBusy,
+        onStopping: setStopping,
+      }),
+    [client, device, runId],
+  );
+  const filesView = useWatch(() => client.watch("run.files", { id: runId }), [client, runId]);
+  const files = filesView.is === "ready" ? filesView.value : [];
+  const pipelineIdForProject = state?.run.is === "ready" ? state.run.value.pipeline : undefined;
+  const [projectId, setProjectId] = useState<c.ProjectId | undefined>(undefined);
+  useEffect(() => {
+    if (!pipelineIdForProject) return;
+    let active = true;
+    void client.call("pipeline.get", { id: pipelineIdForProject }).then((result) => {
+      if (active && result.ok) setProjectId(result.value.project);
+    });
+    return () => {
+      active = false;
+    };
+  }, [client, pipelineIdForProject]);
   const liveState = useWatched(client.live.state);
   const problemRef = useRef<HTMLDivElement>(null);
   const lastTargetRef = useRef<"run" | "step">("run");
@@ -245,9 +495,23 @@ export function RunPage({ client, device, runId, onHome }: { client: Client; dev
   const confirmForRun = state.confirm && !state.confirm.button.step ? state.confirm : undefined;
   const confirmForStep = state.confirm && state.confirm.button.step === pickedStep?.name ? state.confirm : undefined;
 
-  const pressButton = (b: c.Button) => {
+  const pressButton = (b: c.Button, el: HTMLButtonElement) => {
     lastTargetRef.current = b.step ? "step" : "run";
+    lastButtonRef.current = el;
     screen?.press(b);
+  };
+
+  const cancelConfirm = () => {
+    void screen?.confirm(false);
+    lastButtonRef.current?.focus();
+  };
+
+  const pickStep = (name: c.StepName) => {
+    screen?.pick(name);
+    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() => {
+      stepPanelRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+    });
   };
 
   const problemBox = hasProblems ? (
@@ -263,120 +527,201 @@ export function RunPage({ client, device, runId, onHome }: { client: Client; dev
       breadcrumbs={
         <>
           <span>/</span>
+          {projectId && onOpenProject ? (
+            <>
+              <button type="button" onClick={() => onOpenProject(projectId)} className="cursor-pointer hover:underline">
+                Project
+              </button>
+              <span>/</span>
+            </>
+          ) : null}
           <span className="font-semibold truncate" style={{ color: "var(--ink)" }}>
-            {run.name}
+            {showHiddenChars(run.name)}
           </span>
         </>
       }
       right={
-        <button type="button" className="btn text-sm" onClick={onHome}>
-          Projects
-        </button>
+        <div className="flex items-center gap-2">
+          {projectId && onOpenProject ? (
+            <button type="button" className="btn text-sm" onClick={() => onOpenProject(projectId)}>
+              Project
+            </button>
+          ) : null}
+          <button type="button" className="btn text-sm" onClick={onHome}>
+            Projects
+          </button>
+        </div>
       }
     >
       <div className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight m-0">{run.name}</h1>
+              <h1 className="text-2xl font-bold tracking-tight m-0 break-words min-w-0">{breakableName(showHiddenChars(run.name))}</h1>
               <StateBadge state={run.state} />
             </div>
             <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
-              Started by {run.startedBy} · {words.time(run.begin, Date.now())} · v{run.version}
+              Started by {showHiddenChars(run.startedBy)} · {words.time(run.begin, Date.now())}
+              {run.end !== undefined ? ` · took ${formatDuration(run.begin, run.end)}` : ""} · v{run.version}
               {run.trust !== "trusted" ? ` · ${run.trust}` : ""}
             </p>
           </div>
           {runButtons.length > 0 ? (
             <div className="flex flex-wrap gap-2">
               {runButtons.map((button) => (
-                <ActionButton key={button.name} button={button} onPress={pressButton} />
+                <ActionButton key={button.name} button={button} compiled={run.compiled} disabled={isStopButton(button) ? stopping : busy || restartCheck.checking} onPress={pressButton} />
               ))}
             </div>
           ) : null}
         </div>
 
+        <CheckingBanner checking={restartCheck.checking} offline={restartCheck.offline} error={restartCheck.error} onStop={() => restartCheck.stop()} onRetry={() => restartCheck.clearError()} />
+
+        {run.state === "queued" || run.waitingFor ? (
+          <div
+            role="status"
+            className="rounded-lg border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2"
+            style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+          >
+            <div>
+              {run.waitingFor ? (
+                <>
+                  <span className="font-semibold">Waiting in line</span>
+                  <span> for {showHiddenChars(run.waitingFor.name)}.</span>
+                </>
+              ) : (
+                <span className="font-semibold">Waiting to start.</span>
+              )}
+            </div>
+            {run.waitingFor && onOpenRun ? (
+              <button
+                type="button"
+                className="btn text-xs py-1 px-2.5"
+                onClick={() => {
+                  if (run.waitingFor) onOpenRun(run.waitingFor.id);
+                }}
+              >
+                Open {showHiddenChars(run.waitingFor.name)}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {confirmForRun ? (
-          <ConfirmBox text={confirmForRun.text} label={words.button(confirmForRun.button).label} onConfirm={() => void screen?.confirm(true)} onCancel={() => void screen?.confirm(false)} />
+          <ConfirmBox
+            text={confirmForRun.text}
+            label={words.button(confirmForRun.button).label}
+            disabled={isStopButton(confirmForRun.button) ? stopping : busy}
+            onConfirm={() => void screen?.confirm(true)}
+            onCancel={cancelConfirm}
+          />
         ) : null}
         {lastTargetRef.current === "run" ? problemBox : null}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <section className="space-y-2.5" aria-label="Steps">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section className="lg:col-span-5 space-y-2.5 min-w-0" aria-label="Steps">
             <h2 className="text-sm font-bold uppercase tracking-wide m-0" style={{ color: "var(--muted)" }}>
               Steps
             </h2>
-            <div className="space-y-2">
-              {state.drawing.rows.map((row, rowIndex) => (
-                <div key={row.group ?? `row-${rowIndex}`} className={`grid gap-2 ${row.steps.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
-                  {row.steps.map((step) => {
-                    const selected = step.name === pickedName;
-                    return (
-                      <button
-                        key={step.name}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => screen?.pick(step.name)}
-                        className="card p-3 text-left flex items-center justify-between gap-2 cursor-pointer"
-                        style={selected ? { borderColor: "var(--brand)", boxShadow: "0 0 0 2px var(--brand-soft)" } : undefined}
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-sm truncate">{step.title}</div>
-                          <div className="text-xs" style={{ color: "var(--muted)" }}>
-                            {step.type}
-                          </div>
-                        </div>
-                        {step.state ? <StateBadge state={step.state} /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+            <DrawingView drawing={state.drawing} run={run} picked={pickedName} onPick={pickStep} />
           </section>
 
-          <section className="lg:col-span-2 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold uppercase tracking-wide m-0" style={{ color: "var(--muted)" }}>
-                  {pickedStep ? pickedStep.name : "Log"}
+          <section ref={stepPanelRef} className="lg:col-span-7 space-y-3 min-w-0 scroll-mt-16">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h2 className="text-sm font-bold tracking-wide m-0 break-words min-w-0" style={{ color: "var(--muted)" }}>
+                  {pickedStep ? breakableName(showHiddenChars(pickedStep.name)) : "Log"}
                 </h2>
                 {pickedStep ? <StateBadge state={pickedStep.state} /> : null}
+                {pickedStep?.continuedAnyway ? <AskPill>Continued anyway</AskPill> : null}
               </div>
               {stepButtons.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 max-w-full">
                   {stepButtons.map((button) => (
-                    <ActionButton key={`${button.name}-${button.step ?? ""}`} button={button} onPress={pressButton} />
+                    <ActionButton
+                      key={`${button.name}-${button.step ?? ""}`}
+                      button={button}
+                      compiled={run.compiled}
+                      disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
+                      onPress={pressButton}
+                    />
                   ))}
                 </div>
               ) : null}
             </div>
 
+            {stepButtons.some((b) => b.runsAgain.length > 0) ? (
+              <div className="text-xs space-y-0.5" style={{ color: "var(--muted)" }}>
+                {stepButtons
+                  .filter((b) => b.runsAgain.length > 0)
+                  .map((b) => {
+                    const info = explainButton(b, run.compiled);
+                    return (
+                      <div key={`${b.name}-${b.step ?? ""}`}>
+                        <span className="font-semibold">{info.label}:</span> {info.explains}
+                      </div>
+                    );
+                  })}
+              </div>
+            ) : null}
+
             {confirmForStep ? (
-              <ConfirmBox text={confirmForStep.text} label={words.button(confirmForStep.button).label} onConfirm={() => void screen?.confirm(true)} onCancel={() => void screen?.confirm(false)} />
+              <ConfirmBox
+                text={confirmForStep.text}
+                label={words.button(confirmForStep.button).label}
+                disabled={isStopButton(confirmForStep.button) ? stopping : busy}
+                onConfirm={() => void screen?.confirm(true)}
+                onCancel={cancelConfirm}
+              />
             ) : null}
             {lastTargetRef.current === "step" ? problemBox : null}
 
             {stepButtons.some((b) => b.warning) ? (
-              <div className="rounded-lg border px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+              <div className="rounded-lg border px-3 py-2 text-xs font-medium space-y-1" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
                 {stepButtons
-                  .map((b) => b.warning)
-                  .filter(Boolean)
-                  .join(" ")}
+                  .filter((b) => Boolean(b.warning))
+                  .map((b) => {
+                    const info = explainButton(b, run.compiled);
+                    return (
+                      <div key={`${b.name}-${b.step ?? ""}`}>
+                        <span className="font-semibold">{info.label}:</span> {showHiddenChars(b.warning ?? "")}
+                      </div>
+                    );
+                  })}
               </div>
             ) : null}
 
-            {pickedStep?.reason ? (
+            {pickedStep?.state === "skipped" ? (
+              <section className="card p-4 space-y-2" aria-label="Skip reason">
+                <div className="text-sm font-semibold">{showHiddenChars(describeSkip(pickedStep).summary)}</div>
+                {describeSkip(pickedStep).seen.length > 0 ? (
+                  <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                    {describeSkip(pickedStep).seen.map((entry) => (
+                      <div key={entry.key} className="contents">
+                        <dt className="font-mono" style={{ color: "var(--muted)" }}>
+                          {showHiddenChars(entry.key)}
+                        </dt>
+                        <dd className="m-0 font-mono break-words">{showHiddenChars(entry.value)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
+              </section>
+            ) : pickedStep?.reason ? (
               <p className="text-sm m-0" style={{ color: "var(--bad)" }}>
-                {pickedStep.reason}
+                {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}
             {executionId ? (
               <LogPanel client={client} device={device} executionId={executionId} ended={stepEnded} />
-            ) : (
+            ) : pickedStep?.state === "skipped" ? null : (
               <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
                 {stepEnded ? "This step ended without output." : "This step has not started yet."}
               </div>
             )}
+
+            <ArtifactsPanel filesView={filesView} />
+            <DiskUseCard run={run} files={files} />
           </section>
         </div>
       </div>

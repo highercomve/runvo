@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, openHome } from "@runvo/screens";
+import { type Device, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
@@ -78,27 +78,16 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="btn" onClick={() => void screen?.pause(!paused)} disabled={!screen}>
-              {paused ? "Resume all" : "Pause all"}
-            </button>
+            {!paused ? (
+              <button type="button" className="btn" onClick={() => void screen?.pause(true)} disabled={!screen}>
+                Pause all
+              </button>
+            ) : null}
             <button type="button" className="btn btn-danger" onClick={() => setConfirmStop(true)} disabled={!screen}>
               Stop everything
             </button>
           </div>
         </div>
-
-        {paused ? (
-          <div
-            role="status"
-            className="rounded-lg border p-3 text-sm font-medium flex items-center justify-between gap-2"
-            style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
-          >
-            <span>Paused: {paused}</span>
-            <button type="button" className="btn" onClick={() => void screen?.pause(false)}>
-              Resume
-            </button>
-          </div>
-        ) : null}
 
         {confirmStop ? (
           <div role="alertdialog" aria-label="Confirm stop everything" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>
@@ -143,7 +132,7 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
             {state.projects.value.map((project) => (
               <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card p-4 text-left flex flex-col gap-3 cursor-pointer hover:opacity-95">
                 <div className="flex items-start justify-between gap-2">
-                  <span className="font-semibold text-base truncate">{project.name}</span>
+                  <span className="font-semibold text-base truncate">{showHiddenChars(project.name)}</span>
                   {project.paused ? (
                     <span
                       className="text-xs font-semibold px-2 py-0.5 rounded-full border shrink-0"

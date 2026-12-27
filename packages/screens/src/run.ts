@@ -2,52 +2,58 @@ import type * as api from "@runvo/api";
 import type * as c from "@runvo/core";
 import { ok } from "@runvo/core";
 import { box } from "./box";
-import type { Drawing, OpenScreen, RunScreen } from "./interfaces";
+import { buildDrawing, describeRunsAgain } from "./drawing";
+import type { OpenScreen, RunScreen } from "./interfaces";
 import { words } from "./words";
-
-function buildDrawing(run: api.RunView): Drawing {
-  const stepStates = new Map<c.StepName, api.StepView["state"]>();
-  for (const s of run.steps) stepStates.set(s.name, s.state);
-
-  const rows: Drawing["rows"] = [];
-  for (const entry of run.compiled.steps) {
-    const item = {
-      name: entry.step.id,
-      type: entry.step.type,
-      title: entry.step.id,
-      problems: [],
-      state: stepStates.get(entry.step.id),
-    };
-    const last = rows.at(-1);
-    if (entry.group && last && last.group === entry.group) {
-      last.steps.push(item);
-    } else if (entry.group) {
-      rows.push({ group: entry.group, steps: [item] });
-    } else {
-      rows.push({ steps: [item] });
-    }
-  }
-  return { rows };
-}
 
 function chooseInitialStep(run: api.RunView): c.StepName | undefined {
   return run.steps.find((s) => s.state === "running" || s.state === "waiting_input" || s.state === "lost")?.name ?? run.steps[0]?.name;
 }
 
-function confirmTextFor(button: c.Button): string {
+function confirmTextFor(button: c.Button, run: api.RunView): string {
   const parts: string[] = [];
-  if (button.runsAgain.length > 0) parts.push(`This will run these steps again: ${button.runsAgain.join(", ")}.`);
+  if (button.runsAgain.length > 0) parts.push(`This will run these steps again: ${describeRunsAgain(button.runsAgain, run.compiled).join(", ")}.`);
+  if (button.name === "continue_anyway" && button.step) {
+    const target = run.steps.find((s) => s.name === button.step);
+    if (target?.state === "lost") {
+      const warningText = button.warning ?? "";
+      if (!/may (already )?have/i.test(warningText)) {
+        parts.push("This step may already have done something.");
+      }
+    }
+  }
   if (button.warning) parts.push(button.warning);
   if (parts.length === 0) parts.push(`Confirm: ${words.button(button).label}?`);
   return parts.join(" ");
 }
 
-export const openRun: OpenScreen<c.RunId, RunScreen> = (client, _device, runId) => {
+const isStopButton = (button: c.Button) => button.name === "stop_run" || button.name === "stop_step";
+
+export type RunHooks = {
+  onNewRun?: (runId: c.RunId) => void;
+  onChecking?: (id: string) => void;
+  onBusy?: (busy: boolean) => void;
+  onStopping?: (stopping: boolean) => void;
+};
+
+export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0], _device: Parameters<OpenScreen<c.RunId, RunScreen>>[1], runId: c.RunId, hooks?: RunHooks): RunScreen {
   const view = client.watch("run.get", { id: runId });
   let picked: c.StepName | undefined;
   let pendingConfirm: { button: c.Button; text: string; basis: string } | undefined;
   let problems: c.Problem[] = [];
   let closed = false;
+  let busy = false;
+  let stopping = false;
+
+  const setBusy = (next: boolean) => {
+    busy = next;
+    hooks?.onBusy?.(next);
+  };
+
+  const setStopping = (next: boolean) => {
+    stopping = next;
+    hooks?.onStopping?.(next);
+  };
 
   const ensurePicked = (run: api.RunView) => {
     if (picked !== undefined && run.steps.some((s) => s.name === picked)) return;
@@ -59,7 +65,7 @@ export const openRun: OpenScreen<c.RunId, RunScreen> = (client, _device, runId) 
     if (run.is === "ready") ensurePicked(run.value);
     return {
       run,
-      drawing: run.is === "ready" ? buildDrawing(run.value) : { rows: [] },
+      drawing: run.is === "ready" ? buildDrawing(run.value.compiled, run.value.steps) : { rows: [] },
       ...(picked !== undefined && { picked }),
       ...(pendingConfirm !== undefined && { confirm: { button: pendingConfirm.button, text: pendingConfirm.text } }),
       problems,
@@ -74,18 +80,32 @@ export const openRun: OpenScreen<c.RunId, RunScreen> = (client, _device, runId) 
   const stopView = view.changed(update);
 
   const sendPress = async (button: c.Button, basis: string): Promise<c.Result<null>> => {
-    const result = await client.call("run.press", {
-      id: runId,
-      button: button.name,
-      ...(button.step && { step: button.step }),
-      basis,
-    });
-    if (!result.ok) {
-      problems = result.problems;
-      update();
-      return result;
+    const stop = isStopButton(button);
+    if (stop ? stopping : busy) return ok(null);
+    if (stop) setStopping(true);
+    else setBusy(true);
+    try {
+      const result = await client.call("run.press", {
+        id: runId,
+        button: button.name,
+        ...(button.step && { step: button.step }),
+        basis,
+      });
+      if (!result.ok) {
+        problems = result.problems;
+        update();
+        return result;
+      }
+      if (result.value.checking) {
+        hooks?.onChecking?.(result.value.checking);
+      } else if (result.value.id !== runId) {
+        hooks?.onNewRun?.(result.value.id);
+      }
+      return ok(null);
+    } finally {
+      if (stop) setStopping(false);
+      else setBusy(false);
     }
-    return ok(null);
   };
 
   return {
@@ -96,14 +116,17 @@ export const openRun: OpenScreen<c.RunId, RunScreen> = (client, _device, runId) 
       update();
     },
     press(button) {
+      const stop = isStopButton(button);
+      if (stop ? stopping : busy) return;
       problems = [];
       const watched = view.now();
       if (watched.is !== "ready") {
         update();
         return;
       }
-      if (button.runsAgain.length > 0 || button.warning) {
-        pendingConfirm = { button, text: confirmTextFor(button), basis: watched.value.basis };
+      const needsLostConfirm = button.name === "continue_anyway" && watched.value.steps.find((s) => s.name === button.step)?.state === "lost";
+      if (button.runsAgain.length > 0 || button.warning || needsLostConfirm) {
+        pendingConfirm = { button, text: confirmTextFor(button, watched.value), basis: watched.value.basis };
         update();
       } else {
         update();
@@ -113,6 +136,7 @@ export const openRun: OpenScreen<c.RunId, RunScreen> = (client, _device, runId) 
     async confirm(yes) {
       problems = [];
       const pending = pendingConfirm;
+      if (yes && pending && (isStopButton(pending.button) ? stopping : busy)) return ok(null);
       pendingConfirm = undefined;
       update();
       if (!yes || !pending) return ok(null);
@@ -124,4 +148,6 @@ export const openRun: OpenScreen<c.RunId, RunScreen> = (client, _device, runId) 
       view.close();
     },
   };
-};
+}
+
+export const openRun: OpenScreen<c.RunId, RunScreen> = (client, device, runId) => openRunView(client, device, runId);
