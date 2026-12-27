@@ -310,3 +310,195 @@ test("while its log is still being read a finished step is collecting, and the n
   await until("succeeded");
   expect(world.broken()).toEqual([]);
 });
+
+const gate = () => {
+  let open = () => {};
+  const passed = new Promise<void>((done) => (open = done));
+  return { open, passed };
+};
+const started = async (services: Awaited<ReturnType<typeof start>>["services"], id: PipelineId, name: string) => {
+  const answer = await services.starts["start.now"](who, { pipeline: id, inputs: {} }, request(name));
+  if (!answer.ok || !answer.value.run) throw new Error("not started");
+  return answer.value.run;
+};
+
+test("a launch that the runner has cleaned up long ago locks the app, and the step is unclear", async () => {
+  const { world, services, until } = await start(pipeline(script("one"), script("two")), undefined, () => ({
+    launch: async ({ execution }) => ({
+      admitted: true,
+      facts: { execution, state: "over", ending: { known: true, success: true, endedBeforeSignal: true }, log: "lost", result: "lost", spool: "lost", cleaned: true },
+    }),
+  }));
+  await until("failed");
+  expect(services.system.locked()).toContain("cleaned up");
+  expect(world.rows()).toHaveLength(1);
+  expect(world.rows()[0]).toMatchObject({ logOver: true, logMissing: expect.any(String) });
+});
+
+test("a start key or a round that belongs to something else locks the app, but not when the step isn't wanted any more", async () => {
+  for (const why of ["other_run", "old_epoch"] as const) {
+    for (const wanted of [true, false]) {
+      const answer = gate();
+      const { world, run, services, press, until } = await start(pipeline(script("one")), undefined, () => ({ launch: () => answer.passed.then(() => ({ admitted: false, why, again: false })) }));
+      await world.pass(50, () => world.runner.asked.some((asked) => asked.request === "set_allowed_images") && world.facts(run).attempts[0]?.state === "starting");
+      await world.pass(10, () => false);
+      if (!wanted) await press("stop_run");
+      answer.open();
+      await until(wanted ? "failed" : "stopped");
+      expect(services.system.locked() !== undefined).toBe(wanted);
+    }
+  }
+});
+
+test("at boot every kept log is compared, also of a finished step and of one that the database doesn't know", async () => {
+  for (const change of ["older", "unknown", "same"] as const) {
+    const { world, program, until } = await start(pipeline(script("one")));
+    await until("succeeded");
+    await world.pass(50, world.idle);
+    program.dead = true;
+    world.store.change((tx) => {
+      const [row] = tx.table("executions").find();
+      if (!row || change === "same") return;
+      if (change === "older") tx.table("executions").replace(row, { ...row, position: row.position - 1 });
+      else tx.table("executions").remove(row.id);
+    });
+    const next = world.live();
+    world.boot(next);
+    await world.pass(20, () => false);
+    expect(next.services.system.locked()).toBe(change === "same" ? undefined : "The database is older than the log.");
+  }
+});
+
+test("a comparison that began before the connection broke doesn't allow a launch", async () => {
+  const [first, second] = [gate(), gate()];
+  let asked = 0;
+  const { world } = await start(pipeline(script("one")), undefined, () => ({ set_allowed_images: () => (asked++ ? second : first).passed.then(() => null) }));
+  await world.pass(10, () => false);
+  world.runner.power(false);
+  world.runner.power(true);
+  first.open();
+  await world.pass(30, () => false);
+  expect(world.runner.executions.size).toBe(0);
+  second.open();
+  await world.pass(30, () => world.runner.executions.size > 0);
+  expect(world.runner.executions.size).toBe(1);
+});
+
+test("a launch that was being prepared when the connection broke waits for the next comparison", async () => {
+  const [created, compared] = [gate(), gate()];
+  let asked = 0;
+  const world = makeWorld(undefined, () => ({ set_allowed_images: () => (asked++ ? compared.passed.then(() => null) : Promise.resolve(null)) }));
+  const { create } = world.logs;
+  let creating = false;
+  world.logs.create = async (execution) => {
+    creating = true;
+    await created.passed;
+    await create(execution);
+  };
+  const program = world.live();
+  // Fetched before, so that the next list of images is sent only after the connection broke.
+  const id = await savePipeline(program, pipeline(script("one")));
+  world.store.change((tx) => {
+    const [row] = tx.table("pipeline_versions").find();
+    if (row) tx.table("pipeline_versions").replace(row, { ...row, images: { "alpine:3": { digest: `alpine@sha256:${"a".repeat(64)}` } } });
+    const job = tx.jobs.take(world.clock.now(), 1);
+    if (job) tx.jobs.done(job.id, job.lease);
+  });
+  world.boot(program);
+  await started(program.services, id, "start");
+  expect(await world.pass(50, () => creating)).toBe(true);
+  world.runner.power(false);
+  world.runner.power(true);
+  created.open();
+  await world.pass(30, () => false);
+  expect(world.runner.executions.size).toBe(0);
+  compared.open();
+  await world.pass(30, () => world.runner.executions.size > 0);
+  expect(world.runner.executions.size).toBe(1);
+});
+
+test("a Stop goes ahead while any number of other jobs hang", async () => {
+  const {
+    world,
+    services,
+    pipeline: id,
+    run,
+    until,
+    press,
+  } = await start(
+    pipeline(script("one")),
+    (_, time) => (time === 1 ? "never" : { success: true }),
+    () => ({ collect: () => new Promise<never>(() => {}) }),
+  );
+  await world.pass(50, () => world.facts(run).attempts[0]?.state === "running");
+  for (let i = 0; i < 70; i++) await started(services, id, `more ${i}`);
+  await world.pass(60, () => false);
+  await press("restart_step", "one");
+  await world.pass(40, () => (world.facts(run).attempts.at(-1)?.epochConfirmed ?? false) && world.facts(run).restarting === undefined);
+  expect(world.facts(run).attempts.at(-1)).toMatchObject({ epoch: 2, epochConfirmed: true });
+  await press("stop_run");
+  await until("stopped");
+});
+
+test("steps whose long log is still read don't hold up the others", async () => {
+  const seen: ExecutionId[] = [];
+  const {
+    world,
+    services,
+    pipeline: id,
+  } = await start(pipeline(script("one")), undefined, (runner) => ({
+    async *read_log(execution, from) {
+      if (!seen.includes(execution)) seen.push(execution);
+      yield* runner.read_log(execution, from);
+      if (seen.indexOf(execution) < 60 && (await runner.inspect(execution))?.state === "over") await new Promise<never>(() => {});
+    },
+  }));
+  for (let i = 0; i < 59; i++) await started(services, id, `more ${i}`);
+  await world.pass(100, () => world.runner.executions.size === 60);
+  await world.pass(30, () => false);
+  const last = await started(services, id, "last");
+  await world.pass(200, () => world.facts(last).state === "succeeded");
+  expect(world.facts(last).state).toBe("succeeded");
+});
+
+test("an artifact that the runner can't read fails the step after three tries, a broken connection doesn't", async () => {
+  for (const broken of [false, true]) {
+    let tries = 0;
+    let power = (_on: boolean) => {};
+    const { world, until, view } = await start(pipeline(script("one")), undefined, (runner) => ({
+      ...withArtifact(["all ", "good"], 8)(runner),
+      async *read_artifact() {
+        tries++;
+        if (broken && tries > 4) {
+          yield Buffer.from("all good").toString("base64");
+          return;
+        }
+        if (broken) {
+          power(false);
+          power(true);
+        }
+        throw new Error('The runner answered "read_artifact" with 500: it is damaged');
+      },
+    }));
+    power = (on) => world.runner.power(on);
+    await until(broken ? "succeeded" : "failed");
+    if (!broken) expect((await view()).steps[0]?.reason).toContain("report.txt");
+    expect(tries).toBe(broken ? 5 : 3);
+  }
+});
+
+test("a gap in a log is shown in the runner's words, and the lines that are left are saved", async () => {
+  for (const log of ["complete", "lost"] as const) {
+    const { world, services, until } = await start(pipeline(script("one")), undefined, (runner) => ({
+      async inspect(id) {
+        const facts = await runner.inspect(id);
+        return facts?.state === "over" ? { ...facts, log, logGap: "The first lines were too many." } : facts;
+      },
+    }));
+    await until("succeeded");
+    expect(await services.runs["run.log"](who, { execution: execution(world, "one"), from: 0 }, request("log"))).toMatchObject({
+      ok: true,
+      value: { lines: [{ text: "one 1" }, { text: "one 2" }, { text: "one 3" }], over: true, missing: "The first lines were too many." },
+    });
+  }
+});

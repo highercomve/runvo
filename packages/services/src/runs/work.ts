@@ -1,14 +1,16 @@
-import { type Attempt, type AttemptId, type FileId, type RunJob, reached } from "@runvo/core";
+import { type Attempt, type AttemptId, type ExecutionId, type FileId, type RunJob, reached } from "@runvo/core";
 import type { Ports, Row, Taken, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { apply, type ExecutionFacts, executionOf, mark, unfinishedRuns } from "./change";
-import { type Life, makeFollow } from "./follow";
+import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
 
 const TICK = 500;
 const LEASE_SECONDS = 10;
-const AT_ONCE = 50;
+/** Places for jobs that ask the runner for something that may take long. All others are worked on at once, so nothing holds up a Stop. */
+const PLACES = 50;
+const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "stop", "raise_epoch", "lock_runner"];
 const RECONCILE = 60_000;
 const SOON = 1000;
 const REFUSED = {
@@ -18,6 +20,7 @@ const REFUSED = {
   login_changed: "The login has changed.",
   disk_full: "The disk is full.",
   locked: "The app is locked.",
+  other_run: "The runner knows this start as another run.",
 };
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
@@ -28,7 +31,9 @@ type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume">;
 export function makeWork(ports: Ports, all: () => Services) {
   const { store, files, backend, clock } = ports;
   const theirs = jobsOfServices(ports);
-  const life: Life = { over: false, ready: false };
+  const life: Life = { over: false, connection: 0, ready: false };
+  let compared = false;
+  let notConnected: (() => void) | undefined;
   const { follow, openLog, follows } = makeFollow(ports, life, () => all().system);
 
   function find(run: Row<"runs">["id"], id: AttemptId): Step | undefined {
@@ -42,7 +47,8 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   async function launch({ run, attempt, execution }: Step, task: Task, launchVersion?: number) {
     if (!execution || attempt.state !== "starting" || attempt.stopRequested) return task.done();
-    if (!life.ready || all().system.locked() !== undefined) return task.again(SOON);
+    const allowed = () => life.ready && all().system.locked() === undefined;
+    if (!allowed()) return task.again(SOON);
     const spec = store.read((tx) => launchSpec(tx, run, attempt, execution));
     if (spec === "wait") return task.again(SOON);
     const refused = (reason: string, again: boolean) =>
@@ -50,16 +56,30 @@ export function makeWork(ports: Ports, all: () => Services) {
         mark(tx, execution.id, { logOver: true, end: clock.now() });
         apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
       });
+    /** Read again: a Stop or a new round may have come while the runner answered. */
+    const stillWanted = () => {
+      const now = find(run.id, attempt.id)?.attempt;
+      return now?.state === "starting" && !now.stopRequested && now.launchVersion === attempt.launchVersion;
+    };
     if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
     await ports.logs.create(execution.id);
+    // The connection may have broken meanwhile. Nothing may come between this and the request.
+    if (!allowed()) return task.again(SOON);
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
-      const now = find(run.id, attempt.id)?.attempt;
-      // Nobody has restarted this step here, but the runner knows a newer round.
-      if (answer.why === "old_epoch" && now?.state === "starting") await all().system.lock("The runner knows a newer round of a step than the database.");
+      if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
+      if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
       return refused(REFUSED[answer.why], answer.again);
+    }
+    if (answer.facts?.cleaned && stillWanted()) {
+      await all().system.lock(CLEANED);
+      // It did run once, but nothing says any more how it ended.
+      return task.done((tx) => {
+        mark(tx, execution.id, { logOver: true, logMissing: GAP, cleaned: true, end: clock.now() });
+        apply(tx, clock, run.id, { is: "ended", attempt: attempt.id, ending: { known: false }, powerCut: true });
+      });
     }
     const facts: ExecutionFacts = answer.facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 };
     task.done((tx) => {
@@ -97,22 +117,17 @@ export function makeWork(ports: Ports, all: () => Services) {
     for (const { id } of old) void follow(id);
   }
 
-  /** False if the file can't be written. A broken connection throws, so that the job is tried again. */
+  /** False if the file can't be read or written. A broken connection throws, so that the job is tried again. */
   async function copyArtifact({ id, size }: { id: FileId; size: number }): Promise<boolean> {
     for (let left = 3; left > 0; left--) {
-      let broken: unknown;
+      const { connection } = life;
       async function* pieces() {
-        try {
-          for await (const piece of backend.read_artifact(id)) yield new Uint8Array(Buffer.from(piece, "base64"));
-        } catch (error) {
-          broken = error;
-          throw error;
-        }
+        for await (const piece of backend.read_artifact(id)) yield new Uint8Array(Buffer.from(piece, "base64"));
       }
       try {
         if ((await files.save(id, pieces())).size === size) return true;
-      } catch {
-        if (broken) throw broken;
+      } catch (error) {
+        if (!life.ready || life.connection !== connection) throw error;
       }
     }
     return false;
@@ -120,7 +135,7 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   async function collect({ run, attempt, execution }: Step, task: Task) {
     if (!execution || attempt.state !== "collecting" || attempt.publication) return task.done();
-    await follow(execution.id);
+    if (!execution.logOver) return task.again(SOON);
     const found = await backend.collect(execution.id);
     const artifacts = found.ok ? found.value.artifacts : [];
     let problem = found.ok ? undefined : (found.problems[0]?.text ?? "The result can't be read.");
@@ -178,7 +193,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!execution || execution.filesGone || (execution.cleaned && wanted)) return task.done();
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     if (execution.facts || execution.stopReason) {
-      await follow(execution.id);
+      if (!execution.logOver) return task.again(SOON);
       await backend.cleanup(execution.id, disposition, wanted ? "files" : "nothing");
     }
     task.done((tx) => mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition }));
@@ -229,11 +244,36 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
   }
 
+  /** Once after a start: no kept log may know more lines than the database, whatever became of its step. */
+  async function compareAllLogs(): Promise<void> {
+    if (compared) return;
+    const numbers = await ports.logs.numbers();
+    // The rows are read after the numbers, so a line that is saved meanwhile is no difference.
+    const older = numbers.ok && store.read((tx) => [...numbers.value].some(([id, number]) => number > (tx.table("executions").get(id)?.position ?? -1)));
+    if (!numbers.ok || older) await all().system.lock(numbers.ok ? "The database is older than the log." : (numbers.problems[0]?.text ?? "A log is damaged."));
+    compared = true;
+  }
+
+  /** From before the first request on, so that no lost connection is missed. */
+  function listen() {
+    notConnected ??= backend.connected((now) => {
+      if (now) void reconcile();
+      else {
+        life.connection++;
+        life.ready = false;
+      }
+    });
+  }
+
   async function reconcile(): Promise<void> {
-    let open: Row<"executions">[] = [];
+    if (life.over) return;
+    listen();
+    const { connection } = life;
+    const open: ExecutionId[] = [];
     try {
-      open = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => (row.facts || row.stopReason) && !follows(row.id));
-      for (const row of open) if (!follows(row.id) && !(await openLog(row))) return;
+      await compareAllLogs();
+      const rows = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => row.facts || row.stopReason);
+      for (const row of rows) if (follows(row.id) || (await openLog(row))) open.push(row.id);
       const locked = all().system.locked();
       if (locked !== undefined) await backend.lock(locked);
       await sendFences();
@@ -241,16 +281,19 @@ export function makeWork(ports: Ports, all: () => Services) {
         const versions = store.read((tx) => tx.table("pipeline_versions").find());
         await backend.set_allowed_images([...new Set(versions.flatMap(({ images }) => Object.values(images).flatMap(({ digest }) => digest ?? [])))]);
       }
-      life.ready = true;
+      // What was told on an earlier connection says nothing about this one.
+      if (life.connection === connection) life.ready = true;
     } catch {
       // The runner can't be reached. Nothing changes and nothing starts until it is back.
-      life.ready = false;
+      if (life.connection === connection) life.ready = false;
     }
-    for (const { id } of open) void follow(id);
+    for (const id of open) void follow(id);
   }
 
   function work() {
     const running = new Map<string, Taken>();
+    const waiting: (() => void)[] = [];
+    let places = PLACES;
     let nextTick = () => {};
     let nextReconcile = () => {};
 
@@ -266,8 +309,11 @@ export function makeWork(ports: Ports, all: () => Services) {
         done: (work) => end((tx) => void (tx.jobs.done(taken.id, taken.lease) && work?.(tx))),
         again: (milliseconds) => end((tx) => void tx.jobs.again(taken.id, taken.lease, clock.now() + milliseconds)),
       };
+      const needsPlace = !AT_ONCE.includes(taken.job.do);
+      if (needsPlace && places === 0) await new Promise<void>((done) => waiting.push(done));
+      else if (needsPlace) places--;
       try {
-        await perform(taken, task);
+        if (!life.over) await perform(taken, task);
       } catch (error) {
         // Most often the runner is away for a moment. The job stays until it works.
         if (taken.tries === 5) console.error(`The job ${taken.job.do} doesn't work yet: ${error instanceof Error ? error.message : "unknown"}`);
@@ -277,6 +323,9 @@ export function makeWork(ports: Ports, all: () => Services) {
           // Not even this can be saved. The lease ends, and then the job is taken again.
         }
       }
+      const next = needsPlace ? waiting.shift() : undefined;
+      if (next) next();
+      else if (needsPlace) places++;
       running.delete(taken.id);
       tick();
     }
@@ -292,7 +341,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       nextTick();
       if (life.over) return;
       nextTick = clock.after(TICK, tick);
-      while (running.size < AT_ONCE) {
+      // Every due job is taken, also those that then wait here for a place.
+      for (;;) {
         const taken = take();
         if (!taken) return;
         const mine = running.get(taken.id);
@@ -309,10 +359,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
 
     const notSaved = store.saved(tick);
-    const notConnected = backend.connected((now) => {
-      if (now) void compare();
-      else life.ready = false;
-    });
+    listen();
     nextReconcile = clock.after(RECONCILE, () => void compare());
     tick();
     return {
@@ -322,7 +369,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         nextTick();
         nextReconcile();
         notSaved();
-        notConnected();
+        notConnected?.();
       },
     };
   }

@@ -64,6 +64,8 @@ export interface LogStore {
   confirm(execution: ExecutionId, position: number): Promise<void>;
   /** At a start: cuts what the database doesn't know. A problem means that the database is an old copy: lock. */
   compare(execution: ExecutionId, position: number): Promise<Result<null>>;
+  /** The number beside every log that is kept, without reading the logs. A problem means that one is damaged: lock. */
+  numbers(): Promise<Result<Map<ExecutionId, number>>>;
   read(execution: ExecutionId, from: number, limit: number): Promise<LogLine[]>;
   remove(execution: ExecutionId): Promise<void>;
 }

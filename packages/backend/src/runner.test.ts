@@ -43,13 +43,14 @@ async function all<T>(from: AsyncIterable<T>): Promise<T[]> {
 test("sends the parameters in order and gives back the answer", async () => {
   const socket = place();
   const asked: unknown[] = [];
+  const never = { execution: id, state: "never_started" as const, log: "complete" as const, result: "none" as const, spool: "complete" as const };
   const server = runner(socket, (path, what) => {
     asked.push([path, what]);
-    return Response.json(path.endsWith("inspect") ? null : { confirmed: true });
+    return Response.json(path.endsWith("inspect") ? never : { confirmed: true });
   });
   const backend = connectRunner(socket);
   expect(await backend.stop(id, "stopped")).toEqual({ confirmed: true });
-  expect(await backend.inspect(id)).toBeNull();
+  expect(await backend.inspect(id)).toEqual(never);
   expect(asked).toEqual([
     ["POST /stop", [id, "stopped"]],
     ["POST /inspect", [id]],

@@ -270,3 +270,29 @@ test("opening releases padding left by a process killed after the padding commit
     recovered.close(true);
   }
 });
+
+test("executions by attempt and open logs are found with an index", () => {
+  const file = fresh();
+  createStore(file, small);
+  const store = openStore(file, small);
+  const asked: string[] = [];
+  const prepare = Database.prototype.prepare;
+  const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (this: Database, ...args: Parameters<Database["prepare"]>) {
+    asked.push(args[0]);
+    return prepare.apply(this, args);
+  } as typeof prepare);
+  try {
+    store.read((tx) => tx.table("executions").find({ attempt: "a" }, { limit: 1 }));
+    store.read((tx) => tx.table("executions").find({ logOver: false }));
+  } finally {
+    spy.mockRestore();
+    store.close();
+  }
+  const raw = new Database(file);
+  try {
+    const plans = asked.filter((sql) => sql.includes("FROM executions")).map((sql) => raw.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql.replaceAll("?", "1")}`).get()?.detail);
+    expect(plans).toEqual([expect.stringContaining("USING INDEX executions_attempt"), expect.stringContaining("USING INDEX executions_open_log")]);
+  } finally {
+    raw.close(true);
+  }
+});

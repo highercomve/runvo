@@ -20,6 +20,7 @@ export function fakeBackend(): Backend & {
   const asked: { request: string; what: unknown[] }[] = [];
   const epochs = new Map<string, number>();
   const keys = new Map<string, ExecutionId>();
+  const startKeys = new Map<string, string | undefined>();
   const listeners = new Set<(now: boolean) => void>();
   /** Stopped before they were ever launched: they never start. */
   const fencedBefore = new Set<ExecutionId>();
@@ -40,9 +41,11 @@ export function fakeBackend(): Backend & {
       const before = executions.get(keys.get(key) ?? spec.execution);
       if (before) return { admitted: true, facts: before.facts };
       if (lockedBy) return { admitted: false, why: "locked", again: false };
+      if (startKeys.has(spec.startKey) && startKeys.get(spec.startKey) !== spec.run) return { admitted: false, why: "other_run", again: false };
       if (fencedBefore.has(spec.execution)) return { admitted: true, facts: { execution: spec.execution, state: "never_started", why: "stopped", log: "complete", result: "none", spool: "complete" } };
       if (spec.epoch < (epochs.get(spec.owner) ?? 0)) return { admitted: false, why: "old_epoch", again: false };
       keys.set(key, spec.execution);
+      startKeys.set(spec.startKey, spec.run);
       executions.set(spec.execution, { spec, log: [], output: "", fenced: false, files: "copy", facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 } });
       return { admitted: true };
     },
@@ -85,6 +88,7 @@ export function fakeBackend(): Backend & {
     async cleanup(id) {
       const e = executions.get(id);
       if (e?.facts.state === "running") throw new Error("cleaning up a running execution");
+      if (e) e.facts = { ...e.facts, log: "lost", result: "lost", spool: "lost", cleaned: true };
       return null;
     },
     prepare_image: async (name) =>

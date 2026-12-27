@@ -1,15 +1,16 @@
 import type { ExecutionId, LogLine, RunEvent } from "@runvo/core";
 import type { Ports, Row, Tx } from "@runvo/ports";
 import type { System } from "../interfaces";
-import { apply, type ExecutionFacts, mark } from "./change";
+import { apply, type ExecutionFacts, logEnded, mark } from "./change";
 
 const LOOK_AGAIN = 500;
 const TRY_AGAIN = 1000;
 const BATCH = 500;
-const GAP = "Some lines may be missing: the runner was interrupted while this step ran.";
+export const CLEANED = "The runner has cleaned up a step that the database still wants.";
+export const GAP = "Some lines may be missing: the runner was interrupted while this step ran.";
 
-/** `over`: the program ends, nothing may be saved any more. `ready`: the runner knows every Stop, so steps may start. */
-export type Life = { over: boolean; ready: boolean };
+/** `over`: the program ends, nothing may be saved any more. `connection` counts them; `ready`: on this one the runner knows every Stop, so steps may start. */
+export type Life = { over: boolean; connection: number; ready: boolean };
 
 /** Watches executions until they are over and their whole log is saved. */
 export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, system: () => System) {
@@ -91,7 +92,10 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
       change((tx) => {
         mark(tx, id, { facts, ...fields });
         apply(tx, clock, row.run, event);
+        if (fields.logOver) logEnded(tx, clock, row);
       });
+    // Only we ask for a clean-up, and only after the log is saved: this database is an old copy.
+    if (facts.cleaned) await system().lock(CLEANED);
     if (facts.state === "never_started") {
       tell({ is: "never_started", attempt }, { logOver: true, end: clock.now() });
       return true;
@@ -103,9 +107,11 @@ export function makeFollow({ store, logs, backend, clock }: Ports, life: Life, s
     const powerCut = Boolean(ending?.known && ending.success && facts.result === "lost");
     // The step shows that its result is being collected while the rest of the log is still read.
     if (ending?.known && ending.success && !powerCut) tell({ is: "ended", attempt, ending });
-    const whole = facts.log !== "lost" && (await copyLog(row));
-    if (!ending || (whole && facts.log !== "complete")) return false;
-    tell({ is: "ended", attempt, ending: powerCut ? { known: false } : ending, powerCut }, { logOver: true, end: clock.now(), ...(!whole && { logMissing: GAP }) });
+    const readable = !facts.cleaned && (facts.log !== "lost" || facts.logGap !== undefined);
+    const whole = readable && (await copyLog(row));
+    if (!ending || typeof facts.log === "number") return false;
+    const missing = facts.logGap ?? (whole ? undefined : GAP);
+    tell({ is: "ended", attempt, ending: powerCut ? { known: false } : ending, powerCut }, { logOver: true, end: clock.now(), ...(missing && { logMissing: missing }) });
     return true;
   }
 

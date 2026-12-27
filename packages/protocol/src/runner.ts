@@ -46,6 +46,10 @@ export type ExecutionFacts = {
   log: "complete" | "lost" | number;
   result: "complete" | "lost" | "none";
   spool: "complete" | "lost" | number;
+  /** Over and cleaned up: nothing of it is left but this answer. */
+  cleaned?: true;
+  /** Why lines of the log may be missing, in words for a person. The lines that are left can still be read. */
+  logGap?: string;
 };
 
 /** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
@@ -54,7 +58,7 @@ export interface RunnerRequests {
     spec: LaunchSpec,
   ): Promise<
     | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
-    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" /** False: this is final. */; again: boolean }
+    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "other_run" /** False: this is final. */; again: boolean }
   >;
   /** A fence: confirmed means that it can never start any more. */
   stop(execution: c.ExecutionId, reason: string): Promise<{ confirmed: true }>;

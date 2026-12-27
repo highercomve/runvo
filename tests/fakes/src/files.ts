@@ -43,6 +43,7 @@ export function fakeLogs(): LogStore & { lines(execution: ExecutionId): LogLine[
       found.beside = position;
       return ok(null);
     },
+    numbers: async () => ok(new Map([...logs].flatMap(([execution, { lines, beside }]) => (lines ? [[execution as ExecutionId, beside]] : [])))),
     read: async (execution, from, limit) => structuredClone(log(execution).lines.slice(Math.max(from, 0), Math.max(from, 0) + Math.max(limit, 0))),
     async remove(execution) {
       const found = logs.get(execution);

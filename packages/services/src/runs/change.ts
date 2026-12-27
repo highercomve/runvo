@@ -4,6 +4,8 @@ import { unfinished } from "../projects";
 
 export type ExecutionFacts = NonNullable<Row<"executions">["facts"]>;
 
+const AFTER_LOG: RunJob["do"][] = ["collect", "cleanup", "release_files"];
+
 /** Saves new facts together with everything that follows from them. */
 export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jobs: RunJob[], event?: RunEvent) {
   const now = clock.now();
@@ -33,9 +35,21 @@ export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {
         begin: clock.now(),
       });
     }
+    // What needs the whole log is due only once that is saved: `logEnded` adds it then.
+    if (AFTER_LOG.includes(job.do) && before && !before.logOver) continue;
     const at = "at" in job ? job.at : undefined;
     tx.jobs.add({ key: [job.do, attempt?.id ?? facts.id, at ?? ("launchVersion" in job ? job.launchVersion : undefined)].join(":"), run: facts.id, ...(at !== undefined && { notBefore: at }), job });
   }
+}
+
+/** Adds what had to wait for the log. Which of the two is right follows from the attempt; asking twice changes nothing. */
+export function logEnded(tx: Tx, clock: Clock, { run, attempt: id }: Row<"executions">) {
+  const facts = tx.table("runs").get(run)?.facts;
+  const attempt = facts?.attempts.find((entry) => entry.id === id);
+  if (!facts || !attempt?.quiet) return;
+  if (attempt.state === "collecting") {
+    if (!attempt.publication) addJobs(tx, clock, facts, [{ do: "collect", attempt: attempt.id }]);
+  } else addJobs(tx, clock, facts, [{ do: "cleanup", attempt: attempt.id }]);
 }
 
 /** The only way in which a run changes: the rules decide, this saves. */

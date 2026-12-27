@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
-import { open, readFile, stat, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type ExecutionId, type LogLine, ok, reached, refuse } from "@runvo/core";
 import type { LogStore } from "@runvo/ports";
 import { missing, pathFor, prepareFolder, removeFile, replaceFile } from "./disk";
@@ -219,6 +220,23 @@ export function openLogs(folder: string): LogStore {
           throw error;
         }
       }),
+    async numbers() {
+      await ready;
+      const names = new Set(await readdir(folder));
+      const found = new Map<ExecutionId, number>();
+      for (const name of names) {
+        // A removed log leaves its number behind.
+        if (!names.has(`${name}.position`)) continue;
+        try {
+          found.set(name as ExecutionId, await readPosition(join(folder, `${name}.position`)));
+        } catch (error) {
+          if (missing(error)) continue;
+          if (error instanceof Error && error.message === "The number beside the log is damaged.") return refuse("locked", error.message);
+          throw error;
+        }
+      }
+      return ok(found);
+    },
     read: (id, from, limit) =>
       withLog(id, async (file, beside) => {
         const witness = await readPosition(beside);

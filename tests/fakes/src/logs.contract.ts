@@ -29,6 +29,21 @@ export function logsContract(name: string, open: () => LogStore) {
     expect((await logs.compare(execution, 0)).ok).toBe(true);
     expect(await logs.read(execution, 0, 5)).toEqual([]);
   });
+  test(`${name}: gives the confirmed number of every log that is kept`, async () => {
+    const logs = open();
+    expect(await logs.numbers()).toEqual({ ok: true, value: new Map() });
+    const other = id<"execution">().parse("01900000-0000-7000-8000-000000000002");
+    const removed = id<"execution">().parse("01900000-0000-7000-8000-000000000003");
+    for (const one of [execution, other, removed]) await logs.create(one);
+    await logs.append(execution, [line(0), line(1)]);
+    await logs.confirm(execution, 1);
+    await logs.remove(removed);
+    const numbers = await logs.numbers();
+    expect(numbers.ok && [...numbers.value].sort()).toEqual([
+      [execution, 1],
+      [other, 0],
+    ]);
+  });
   test(`${name}: cannot create a log again after retention`, async () => {
     const logs = open();
     await logs.create(execution);
