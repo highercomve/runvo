@@ -76,6 +76,8 @@ export type RunnerSettings = {
   proxyContainer: string /** Every label the runner adds, for tests too. */;
   labels: Record<string, string>;
   graceSeconds: number;
+  helperImage?: string;
+  outsideAddresses?: string[];
 };
 /** Folders are made in the runner itself with calls that follow no link, copies and collecting in helper containers (CONTRACTS 1). */
 export type StartHelper = (helper: { command: string[]; mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[]; seconds: number }) => Promise<{ code: number; output: string }>;
