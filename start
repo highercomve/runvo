@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# ./start [logs|stop]: starts, tails logs of, or stops a Runvo installation prepared by ./setup.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
+STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
+STATE_FILE="$STATE_DIR/installation.json"
+COMPOSE_FILE="$ROOT/docker/compose.prod.yml"
+WAIT_SECONDS="${RUNVO_TS_WAIT_SECONDS:-60}"
+
+if [ ! -f "$ENV_FILE" ]; then
+  echo "Runvo is not set up yet. Run ./setup first." >&2
+  exit 1
+fi
+
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+
+compose() {
+  docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+}
+
+set_env_var() {
+  local key="$1"
+  local val="$2"
+  local tmp="${ENV_FILE}.tmp.$$"
+  if [ -f "$ENV_FILE" ] && grep -q "^${key}=" "$ENV_FILE"; then
+    awk -v k="$key" -v v="$val" 'BEGIN{FS=OFS="="} $1==k {$0=k"="v} {print}' "$ENV_FILE" > "$tmp"
+  else
+    { [ -f "$ENV_FILE" ] && cat "$ENV_FILE"; echo "${key}=${val}"; } > "$tmp"
+  fi
+  mv "$tmp" "$ENV_FILE"
+}
+
+case "${1:-}" in
+  logs)
+    shift
+    exec docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs -f "$@"
+    ;;
+  stop)
+    exec docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" down
+    ;;
+  "")
+    ;;
+  *)
+    echo "Usage: ./start [logs|stop]" >&2
+    exit 1
+    ;;
+esac
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "Setup did not finish. Run ./setup again." >&2
+  exit 1
+fi
+
+if ! grep -q '"ready":true' "$STATE_FILE" && ! grep -q '"ready": true' "$STATE_FILE"; then
+  echo "Setup did not finish. Run ./setup again." >&2
+  exit 1
+fi
+
+# Refuse if a project with this installation id already exists from another folder.
+homes="$(docker ps -a --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --format '{{.Label "runvo.home"}}' 2>/dev/null || true)"
+if [ -n "$homes" ]; then
+  while IFS= read -r home; do
+    [ -z "$home" ] && continue
+    if [ "$home" != "$ROOT" ]; then
+      echo "Refusing: installation ${RUNVO_INSTALLATION} already runs from another folder (${home})." >&2
+      exit 1
+    fi
+  done <<< "$homes"
+fi
+
+compose up -d
+
+# Detect this computer's public address using tailscale netcheck (works without sign-in).
+# Strip any :port from GlobalV4; leave RUNVO_OUTSIDE_ADDRESSES unset if unavailable.
+netcheck_json="$(compose exec -T tailscale tailscale netcheck --format=json 2>/dev/null || true)"
+global_v4="$(printf '%s\n' "$netcheck_json" | sed -n 's/.*"GlobalV4"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | cut -d: -f1 || true)"
+if [ -n "$global_v4" ]; then
+  # An address that was entered by hand beside others stays.
+  if ! printf '%s' ",${RUNVO_OUTSIDE_ADDRESSES:-}," | tr -d ' ' | grep -qF ",${global_v4},"; then
+    set_env_var RUNVO_OUTSIDE_ADDRESSES "$global_v4"
+    RUNVO_OUTSIDE_ADDRESSES="$global_v4"
+    compose up -d runner
+  fi
+elif [ -z "${RUNVO_OUTSIDE_ADDRESSES+set}" ]; then
+  echo "Could not find this computer's public address. To allow steps that need the internet, add RUNVO_OUTSIDE_ADDRESSES=<address> to .runvo.env and run ./start again."
+fi
+
+echo "Runvo is running at http://localhost:${RUNVO_PORT} (localhost works already)."
+echo "Waiting up to ${WAIT_SECONDS}s for the private Tailscale address..."
+
+shown_link=""
+deadline=$(( $(date +%s) + WAIT_SECONDS ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+  logs="$(compose logs --no-color tailscale 2>/dev/null || true)"
+
+  link="$(printf '%s\n' "$logs" | grep -oE 'https://login\.tailscale\.com/[^[:space:]]+' | tail -n 1 || true)"
+  if [ -n "$link" ] && [ "$link" != "$shown_link" ]; then
+    echo "Sign in to Tailscale: ${link}"
+    shown_link="$link"
+  fi
+
+  ready_url="$(printf '%s\n' "$logs" | sed -n 's/.*Tailscale ready: \(https:\/\/[^[:space:]]*\).*/\1/p' | tail -n 1 || true)"
+  if [ -n "$ready_url" ]; then
+    if [ "${RUNVO_PRIVATE_ADDRESS:-}" != "$ready_url" ]; then
+      set_env_var RUNVO_PRIVATE_ADDRESS "$ready_url"
+      RUNVO_PRIVATE_ADDRESS="$ready_url"
+      compose up -d server
+    fi
+    echo "Private Tailscale address: ${ready_url}"
+    exit 0
+  fi
+
+  sleep 2
+done
+
+echo "Still waiting for Tailscale. Check progress with: ./start logs tailscale"

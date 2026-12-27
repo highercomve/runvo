@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir, rmdir, unlink } from "node:fs/promises";
+import { chmod, lchown, lstat, open } from "node:fs/promises";
+import { walkFiles } from "./walk";
 
 const noFollow = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
@@ -8,8 +9,6 @@ export function errorCode(error: unknown) {
 }
 
 type Path = string | Buffer;
-
-const child = (path: Path, name: Buffer) => Buffer.concat([typeof path === "string" ? Buffer.from(path) : path, Buffer.from("/"), name]);
 
 export async function statIfPresent(path: Path) {
   try {
@@ -35,39 +34,18 @@ export async function syncTree(path: string): Promise<void> {
 }
 
 // Only call while the execution is quiet. Repair access without following links.
-export async function repairAccess(path: Path, workspace: boolean): Promise<void> {
-  const info = await lstat(path);
-  const directory = info.isDirectory();
-  if (!directory && (!info.isFile() || (!workspace && info.nlink !== 1))) return;
-  const mode = info.mode & 0o777;
-  const needed = directory ? 0o700 : 0o400;
-  if ((mode & needed) !== needed) {
-    const file = await open(path, noFollow | (directory ? constants.O_DIRECTORY : 0));
-    try {
-      await file.chmod(mode | needed);
-    } finally {
-      await file.close();
-    }
-  }
-  if (directory) {
-    for (const name of await readdir(path, { encoding: "buffer" })) await repairAccess(child(path, name), workspace);
-  }
+export async function repairAccess(path: string, workspace: boolean): Promise<void> {
+  await walkFiles(path, async (entry, _, info) => {
+    const directory = info.isDirectory();
+    if (!directory && (!info.isFile() || (!workspace && info.nlink !== 1n))) return;
+    if (process.getuid?.() === 0 && (info.uid !== 1000n || info.gid !== 1000n)) await lchown(entry, 1000, 1000);
+    const mode = Number(info.mode) & 0o777;
+    const needed = directory ? 0o700 : 0o400;
+    if ((mode & needed) !== needed) await chmod(entry, mode | needed);
+  });
 }
 
-export async function removeTree(path: Path): Promise<void> {
-  const info = await statIfPresent(path);
-  if (!info) return;
-  if (!info.isDirectory()) {
-    await unlink(path);
-    return;
-  }
-  const dir = await open(path, noFollow | constants.O_DIRECTORY);
-  try {
-    const mode = info.mode & 0o777;
-    if ((mode & 0o700) !== 0o700) await dir.chmod(mode | 0o700);
-    for (const name of await readdir(path, { encoding: "buffer" })) await removeTree(child(path, name));
-  } finally {
-    await dir.close();
-  }
-  await rmdir(path);
+export async function removeTree(path: string): Promise<void> {
+  const remove = Bun.spawn(["rm", "-rf", "--", path], { stdout: "ignore", stderr: "ignore" });
+  if ((await remove.exited) !== 0) throw Object.assign(new Error("The folder could not be removed."), { code: "EBUSY" });
 }

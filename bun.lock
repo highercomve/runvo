@@ -60,8 +60,10 @@
       "name": "@runvo/app-setup",
       "dependencies": {
         "@runvo/core": "workspace:*",
+        "@runvo/db": "workspace:*",
         "@runvo/installation": "workspace:*",
         "@runvo/protocol": "workspace:*",
+        "@runvo/runner": "workspace:*",
       },
       "devDependencies": {
         "@runvo/fakes": "workspace:*",

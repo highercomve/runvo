@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# ./setup: prepares a Runvo installation (id, free port, Tailscale name, images, volumes, markers and databases).
+# Safe to run again after being killed at any point.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
+STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
+EXTRA_LABEL="${RUNVO_BUILD_LABEL:-}"
+
+new_id() {
+  if command -v bun >/dev/null 2>&1; then
+    bun -e 'console.log(crypto.randomUUID().replaceAll("-", ""))'
+  else
+    od -An -tx1 -N16 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+port_in_use() {
+  local port="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1', int(sys.argv[1])))==0 else 1)" "$port"
+  else
+    return 1
+  fi
+}
+
+find_free_port() {
+  local port="$1"
+  while port_in_use "$port"; do
+    port=$((port + 1))
+  done
+  echo "$port"
+}
+
+find_tailscale_name() {
+  local used=""
+  if command -v docker >/dev/null 2>&1; then
+    used="$(docker ps -a --filter 'label=runvo.tailscale.name' --format '{{.Label "runvo.tailscale.name"}}' 2>/dev/null || true)"
+  fi
+  local candidate="runvo"
+  local n=2
+  while printf '%s\n' "$used" | grep -qx "$candidate"; do
+    candidate="runvo-${n}"
+    n=$((n + 1))
+  done
+  echo "$candidate"
+}
+
+set_env_var() {
+  local key="$1"
+  local val="$2"
+  local tmp="${ENV_FILE}.tmp.$$"
+  if [ -f "$ENV_FILE" ] && grep -q "^${key}=" "$ENV_FILE"; then
+    awk -v k="$key" -v v="$val" 'BEGIN{FS=OFS="="} $1==k {$0=k"="v} {print}' "$ENV_FILE" > "$tmp"
+  else
+    { [ -f "$ENV_FILE" ] && cat "$ENV_FILE"; echo "${key}=${val}"; } > "$tmp"
+  fi
+  mv "$tmp" "$ENV_FILE"
+}
+
+check_not_running_elsewhere() {
+  local id="$1"
+  command -v docker >/dev/null 2>&1 || return 0
+  local homes
+  homes="$(docker ps -a --filter "label=runvo.installation=${id}" --format '{{.Label "runvo.home"}}' 2>/dev/null || true)"
+  if [ -n "$homes" ]; then
+    while IFS= read -r home; do
+      [ -z "$home" ] && continue
+      if [ "$home" != "$ROOT" ]; then
+        echo "Refusing: installation ${id} already exists in another folder (${home})." >&2
+        exit 1
+      fi
+    done <<< "$homes"
+  fi
+}
+
+mkdir -p "$STATE_DIR"
+
+if [ -f "$ENV_FILE" ]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+else
+  RUNVO_INSTALLATION="$(new_id)"
+  RUNVO_PROJECT="runvo-${RUNVO_INSTALLATION:0:12}"
+  RUNVO_PORT="$(find_free_port 8080)"
+  RUNVO_PRIVATE_PORT="$(find_free_port $((RUNVO_PORT + 1)))"
+  RUNVO_TS_NAME="$(find_tailscale_name)"
+  RUNVO_HELPER_IMAGE="${RUNVO_HELPER_IMAGE:-runvo-helper:local}"
+  TMP_ENV="${ENV_FILE}.tmp.$$"
+  cat > "$TMP_ENV" <<EOF
+RUNVO_INSTALLATION=${RUNVO_INSTALLATION}
+RUNVO_PROJECT=${RUNVO_PROJECT}
+RUNVO_PORT=${RUNVO_PORT}
+RUNVO_PRIVATE_PORT=${RUNVO_PRIVATE_PORT}
+RUNVO_TS_NAME=${RUNVO_TS_NAME}
+RUNVO_HOME=${ROOT}
+RUNVO_HELPER_IMAGE=${RUNVO_HELPER_IMAGE}
+EOF
+  mv "$TMP_ENV" "$ENV_FILE"
+fi
+
+check_not_running_elsewhere "$RUNVO_INSTALLATION"
+
+if [ "${RUNVO_SKIP_DOCKER:-0}" = "1" ]; then
+  echo "Setup config ready: id=${RUNVO_INSTALLATION} port=${RUNVO_PORT} tailscale=${RUNVO_TS_NAME}"
+  exit 0
+fi
+
+# Build options (optional extra label for test runs).
+BUILD_ARGS=()
+if [ -n "$EXTRA_LABEL" ]; then
+  BUILD_ARGS+=(--label "$EXTRA_LABEL")
+fi
+RUN_ARGS=()
+if [ -n "$EXTRA_LABEL" ]; then
+  RUN_ARGS+=(--label "$EXTRA_LABEL")
+fi
+
+# Build helper image and record its exact image id (sha256:...) in the env file.
+HELPER_TAG="${RUNVO_HELPER_TAG:-runvo-helper:local}"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.helper" -t "$HELPER_TAG" "$ROOT/docker"
+HELPER_ID="$(docker image inspect --format '{{.Id}}' "$HELPER_TAG")"
+set_env_var RUNVO_HELPER_IMAGE "$HELPER_ID"
+
+# Build the service and setup images.
+SETUP_IMAGE="${RUNVO_SETUP_IMAGE:-runvo-setup:local}"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$SETUP_IMAGE" "$ROOT"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.runner" -t "${RUNVO_RUNNER_IMAGE:-runvo-runner:local}" "$ROOT"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.proxy" -t "${RUNVO_PROXY_IMAGE:-runvo-proxy:local}" "$ROOT"
+docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.server" -t "${RUNVO_SERVER_IMAGE:-runvo-server:local}" "$ROOT"
+
+# Create the installation's labeled volumes (idempotent).
+VOL_ARGS=()
+if [ -n "$EXTRA_LABEL" ]; then
+  VOL_ARGS+=(--label "$EXTRA_LABEL")
+fi
+for vol in app runner files run proxy-run tailscale; do
+  docker volume create \
+    "${VOL_ARGS[@]}" \
+    --label "runvo.installation=${RUNVO_INSTALLATION}" \
+    --label "runvo.role=service" \
+    --label "runvo.volume=${vol}" \
+    "${RUNVO_INSTALLATION}-${vol}" >/dev/null
+done
+
+# Run the one-shot setup container to write markers and databases.
+docker run --rm \
+  "${RUN_ARGS[@]}" \
+  --label "runvo.installation=${RUNVO_INSTALLATION}" \
+  --label "runvo.role=service" \
+  --label "runvo.home=${ROOT}" \
+  -e "RUNVO_INSTALLATION=${RUNVO_INSTALLATION}" \
+  -e "RUNVO_STATE_DIR=/state" \
+  -e "RUNVO_APP_DIR=/volumes/app" \
+  -e "RUNVO_RUNNER_DIR=/volumes/runner" \
+  -e "RUNVO_FILES_DIR=/volumes/files" \
+  -e "RUNVO_RUN_DIR=/volumes/run" \
+  -v "${STATE_DIR}:/state" \
+  -v "${RUNVO_INSTALLATION}-app:/volumes/app" \
+  -v "${RUNVO_INSTALLATION}-runner:/volumes/runner" \
+  -v "${RUNVO_INSTALLATION}-files:/volumes/files" \
+  -v "${RUNVO_INSTALLATION}-run:/volumes/run" \
+  "$SETUP_IMAGE"
+
+echo "Setup complete: id=${RUNVO_INSTALLATION} port=${RUNVO_PORT} tailscale=${RUNVO_TS_NAME} helper=${HELPER_ID}"
+echo "Next: run ./start"

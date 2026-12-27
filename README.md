@@ -1,0 +1,57 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+  <img alt="Runvo" src="brand/logo.svg" height="48">
+</picture>
+
+Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
+
+## What you need
+
+- Docker with Docker Compose
+
+## Start Runvo
+
+1. Run setup from the project folder:
+
+   ```sh
+   ./setup
+   ```
+
+   This creates an installation id, picks a free local port and a Tailscale name, builds the images (recording the helper image id in `.runvo.env`), marks the volumes, and creates the databases. If setup is interrupted, run `./setup` again to finish it.
+
+2. Start the app:
+
+   ```sh
+   ./start
+   ```
+
+   `./start` prints the local address (for example `http://localhost:8080`), which works right away, and waits up to a minute for Tailscale to print its sign-in link or private address. When the private address is ready, it saves `RUNVO_PRIVATE_ADDRESS` in `.runvo.env` and restarts only the server.
+
+You can run more than one Runvo installation on the same Docker host. Each gets its own id, volumes, local port, and Tailscale name (`runvo`, `runvo-2`, and so on). Copying an installation folder and starting the copy is refused so two instances never share the same volumes.
+
+## Private address with Tailscale
+
+You need a free Tailscale account. Nothing has to be installed on the computer, because Tailscale runs in Runvo's own container. It works beside a Tailscale already installed there, even with another account.
+
+The app starts even before you sign in to Tailscale. Until then, it listens on localhost only.
+
+1. **Choose the account.** A personal one is best. If you share your network with others, limit the app's address to your own devices in Tailscale's access rules.
+2. **Sign in.** Open the link printed by `./start` (or run `./start logs tailscale`) and confirm you are using the right account.
+3. **Allow Serve and HTTPS.** Enable *Serve* with HTTPS certificates in Tailscale. Then open the [DNS page](https://login.tailscale.com/admin/dns) and turn on **MagicDNS** and **HTTPS Certificates** if they are off.
+4. **On your phone,** install Tailscale, sign in with the same account, and switch it on.
+5. **Open the private address:** `https://runvo.<your network>.ts.net` (or `runvo-2` for a second installation). The first time can take a few seconds while the certificate is created.
+   - If you see `DNS_PROBE_FINISHED_NXDOMAIN`, check that MagicDNS is on and Tailscale is turned on for your phone. Toggle Tailscale off and on, or set Android's *Private DNS* to Automatic.
+
+## Logs and stop
+
+View logs:
+
+```sh
+./start logs
+```
+
+Stop Runvo:
+
+```sh
+./start stop
+```

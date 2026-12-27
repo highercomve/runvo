@@ -1,0 +1,24 @@
+# One-shot setup image: creates installation markers and databases before the first start.
+FROM oven/bun:1.3.5-slim AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY packages ./packages
+COPY apps ./apps
+COPY tests/fakes ./tests/fakes
+RUN bun install --frozen-lockfile --ignore-scripts
+
+FROM oven/bun:1.3.5-slim AS prod
+ENV NODE_ENV=production
+WORKDIR /app
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/package.json ./package.json
+COPY --from=deps /app/packages/core ./packages/core
+COPY --from=deps /app/packages/protocol ./packages/protocol
+COPY --from=deps /app/packages/ports ./packages/ports
+COPY --from=deps /app/packages/db ./packages/db
+COPY --from=deps /app/packages/runner ./packages/runner
+COPY --from=deps /app/packages/installation ./packages/installation
+COPY --from=deps /app/apps/setup ./apps/setup
+
+CMD ["bun", "apps/setup/src/main.ts"]

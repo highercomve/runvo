@@ -1,2 +1,151 @@
-// The program "setup". Built by its task.
-export {};
+// The program "setup": creates the installation state, markers and both databases (CONTRACTS 1).
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import { ok, type Result, reached, refuse } from "@runvo/core";
+import { createStore as defaultCreateStore } from "@runvo/db";
+import { openInstallation } from "@runvo/installation";
+import type { VolumeName } from "@runvo/protocol";
+import { createJournal as defaultCreateJournal } from "@runvo/runner";
+
+export const STATE_FILE = "installation.json";
+export const APP_DB = "app.db";
+export const RUNNER_DB = "runner.db";
+export const VOLUME_NAMES: readonly VolumeName[] = ["app", "runner", "files", "run"];
+
+export type SetupState = { id: string; ready: boolean };
+
+export type SetupOptions = {
+  id: string;
+  stateDir: string;
+  volumes: Record<VolumeName, string>;
+  createStore?: (file: string) => void;
+  createJournal?: (file: string) => void;
+};
+
+export type SetupOutcome = {
+  id: string;
+  alreadyReady: boolean;
+};
+
+const VALID_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function syncDir(folder: string): void {
+  const dir = openSync(folder, "r");
+  try {
+    fsyncSync(dir);
+  } finally {
+    closeSync(dir);
+  }
+}
+
+export function readSetupState(stateDir: string): Result<SetupState | undefined> {
+  const file = join(stateDir, STATE_FILE);
+  if (!existsSync(file)) return ok(undefined);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return refuse("locked", "Installation state file is corrupted.");
+  }
+  if (typeof parsed !== "object" || parsed === null || !("id" in parsed) || !("ready" in parsed)) {
+    return refuse("locked", "Installation state file is invalid.");
+  }
+  const { id, ready } = parsed as { id: unknown; ready: unknown };
+  if (typeof id !== "string" || typeof ready !== "boolean") {
+    return refuse("locked", "Installation state file is invalid.");
+  }
+  return ok({ id, ready });
+}
+
+function writeSetupState(stateDir: string, state: SetupState): void {
+  const target = join(stateDir, STATE_FILE);
+  const temp = join(stateDir, `${STATE_FILE}.tmp.${process.pid}`);
+  const data = `${JSON.stringify(state)}\n`;
+  let fd: number | undefined;
+  try {
+    fd = openSync(temp, "wx", 0o600);
+    writeSync(fd, data);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(temp, target);
+    syncDir(stateDir);
+  } catch (error) {
+    if (fd !== undefined) closeSync(fd);
+    try {
+      unlinkSync(temp);
+    } catch {
+      // ignore missing temp file
+    }
+    throw error;
+  }
+}
+
+/**
+ * Initializes or resumes an installation.
+ * Safe to kill at any point: markers are written into empty volumes first, then app.db,
+ * then runner.db, and `ready: true` is written last. Once ready, a missing database or
+ * marker always locks the installation.
+ */
+export async function runSetup(options: SetupOptions): Promise<Result<SetupOutcome>> {
+  const { id, stateDir, volumes } = options;
+  if (!VALID_ID.test(id)) return refuse("invalid", "Installation id must contain only letters, numbers, dots, hyphens or underscores.");
+
+  mkdirSync(stateDir, { recursive: true });
+  const current = readSetupState(stateDir);
+  if (!current.ok) return current;
+  if (current.value && current.value.id !== id) {
+    return refuse("locked", "This folder already belongs to a different installation.");
+  }
+
+  const inst = openInstallation(id);
+  const appDb = join(volumes.app, APP_DB);
+  const runnerDb = join(volumes.runner, RUNNER_DB);
+
+  // Already marked ready: verify everything is still intact; never recreate a missing DB or marker.
+  if (current.value?.ready) {
+    for (const volume of VOLUME_NAMES) {
+      const checked = await inst.check(volume, volumes[volume]);
+      if (!checked.ok) return checked;
+    }
+    if (!existsSync(appDb)) return refuse("locked", "App database is missing. Installation is locked.");
+    if (!existsSync(runnerDb)) return refuse("locked", "Runner database is missing. Installation is locked.");
+    return ok({ id, alreadyReady: true });
+  }
+
+  // Preflight every volume before writing anything so a foreign/non-empty volume leaves all others untouched.
+  for (const volume of VOLUME_NAMES) {
+    const folder = volumes[volume];
+    if (!existsSync(folder)) return refuse("locked", `Volume folder for "${volume}" does not exist.`);
+    const entries = readdirSync(folder).filter((name) => name !== "lost+found");
+    if (entries.length > 0) {
+      const checked = await inst.check(volume, folder);
+      if (!checked.ok) return checked;
+    }
+  }
+
+  // Record the id as not-ready before touching any volume.
+  if (!current.value) {
+    writeSetupState(stateDir, { id, ready: false });
+  }
+
+  // Write markers first so `mark` always enforces empty volumes without exceptions for DB files.
+  for (const volume of VOLUME_NAMES) {
+    const marked = await inst.mark(volume, volumes[volume]);
+    if (!marked.ok) return marked;
+  }
+  reached("setup.markers");
+
+  const createStore = options.createStore ?? defaultCreateStore;
+  const createJournal = options.createJournal ?? defaultCreateJournal;
+
+  // Always call both creators while setup is not ready so a half-made database is finished.
+  createStore(appDb);
+  reached("setup.first_database");
+
+  createJournal(runnerDb);
+  reached("setup.databases");
+
+  writeSetupState(stateDir, { id, ready: true });
+  return ok({ id, alreadyReady: false });
+}

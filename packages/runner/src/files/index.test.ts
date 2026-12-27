@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { access, link, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { access, chmod, link, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id, onPoint } from "@runvo/core";
 import { launchSpec } from "@runvo/protocol";
 import type { RunnerSettings, StartHelper } from "../interfaces";
 import { makeStepFiles } from "./index";
+import * as tree from "./tree";
 
 const executionId = () => id<"execution">().parse(Bun.randomUUIDv7());
 const fileId = () => id<"file">().parse(Bun.randomUUIDv7());
@@ -57,7 +58,7 @@ test("a failed hash leaves the copy in place and interrupted moves can be retrie
   const attempt = join(root, "attempts", execution, "copy", "workspace", "data");
   const published = join(root, "generations", generation, "workspace", "data");
   let failHash = true;
-  const helper: StartHelper = async () => (failHash ? { code: 1, output: '"data"' } : { code: 0, output: hash });
+  const helper: StartHelper = async () => (failHash ? { code: 1, output: '"data"' } : { code: 0, output: `${hash}\nRUNVO_FILES_DONE` });
   const files = makeStepFiles(settings, helper);
   expect((await files.prepare(spec, [])).ok).toBe(true);
   await writeFile(attempt, "saved");
@@ -117,14 +118,16 @@ async function docker(...args: string[]) {
   return { code, output, error };
 }
 
-async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureMounts: string[] = []) {
+async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureMounts: string[] = [], fullDestination = false) {
   const { filesVolume } = settings;
   const created = await docker("volume", "create", "--label", "runvo-test=R6", "--driver", "local", "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${root}`, filesVolume);
   if (created.code) throw new Error(created.error);
   const helper: StartHelper = async ({ command, mounts, seconds }) => {
     expect(seconds).toBe(1_800);
     const container = `runvo-r6-${Bun.randomUUIDv7()}`;
-    const flags = mounts.flatMap(({ volume, subpath, at, readOnly }) => ["--mount", `type=volume,src=${volume},dst=${at},volume-subpath=${subpath}${readOnly ? ",readonly" : ""}`]);
+    const flags = mounts
+      .filter(({ at }) => !fullDestination || at !== "/destination")
+      .flatMap(({ volume, subpath, at, readOnly }) => ["--mount", `type=volume,src=${volume},dst=${at},volume-subpath=${subpath}${readOnly ? ",readonly" : ""}`]);
     const running = Bun.spawn(
       [
         "docker",
@@ -147,6 +150,7 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
         "--read-only",
         ...flags,
         ...fixtureMounts,
+        ...(fullDestination ? ["--mount", "type=tmpfs,dst=/destination,tmpfs-size=65536,tmpfs-mode=0777"] : []),
         "--entrypoint",
         command[0] ?? "bun",
         "harnessnitor-m0",
@@ -205,7 +209,7 @@ dockerTest(
       await unlink(invalidName);
       await writeFile(output, "");
       await truncate(output, 1_000_001);
-      expect(await files.collect(spec.execution)).toMatchObject({ ok: false, problems: [{ text: 'Cannot use "output".' }] });
+      expect(await files.collect(spec.execution)).toMatchObject({ ok: false, problems: [{ text: "The output is larger than the limit of 1000000 bytes." }] });
     });
   },
   120_000,
@@ -318,4 +322,200 @@ dockerTest(
     });
   },
   120_000,
+);
+
+test("busy, cut-off and malformed helper replies leave collection retryable", async () => {
+  const spec = launch();
+  let call = 0;
+  const files = makeStepFiles(settings, async ({ mounts }) => {
+    call++;
+    if (call === 1) throw Object.assign(new Error("staging busy"), { code: "EBUSY" });
+    if (call === 2) return { code: 0, output: "" };
+    const destination = mounts.find((mount) => mount.at === "/destination");
+    if (!destination) throw new Error("missing destination");
+    await writeFile(join(root, destination.subpath, "manifest"), call === 3 ? "[" : "[]");
+    return { code: 0, output: "RUNVO_FILES_DONE" };
+  });
+  await files.prepare(spec, []);
+  const collected = join(root, "attempts", spec.execution, "collected");
+  for (let i = 0; i < 3; i++) {
+    expect(await files.collect(spec.execution)).toMatchObject({ ok: false, problems: [{ code: "unavailable" }] });
+    await expect(access(collected)).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  expect(await files.collect(spec.execution)).toEqual({ ok: true, value: { artifacts: [], output: "" } });
+});
+
+dockerTest(
+  "nested workspaces sync, publish and clean up",
+  async () => {
+    await withDocker(async (helper) => {
+      const spec = launch();
+      const files = makeStepFiles(settings, helper);
+      await files.prepare(spec, []);
+      const workspace = join(root, "attempts", spec.execution, "copy", "workspace");
+      const make = Bun.spawnSync([
+        "python3",
+        "-c",
+        `
+import os, sys
+os.chdir(sys.argv[1])
+for name, levels in [("a" * 200, 30), ("b", 1500)]:
+    work = os.open(".", os.O_RDONLY)
+    for _ in range(levels):
+        os.mkdir(name)
+        os.chdir(name)
+    with open("data", "w") as target:
+        target.write("nested")
+    os.fchdir(work)
+    os.close(work)
+`,
+        workspace,
+      ]);
+      expect(make.exitCode).toBe(0);
+      try {
+        await files.sync(spec.execution);
+        const generation = fileId();
+        expect((await files.publish(spec.execution, generation)).ok).toBe(true);
+        await files.remove({ files: [generation] });
+      } finally {
+        Bun.spawnSync(["rm", "-rf", "--", workspace]);
+      }
+    });
+  },
+  60_000,
+);
+
+dockerTest(
+  "workspace copy reports its byte limit",
+  async () => {
+    await withDocker(async (helper) => {
+      const spec = launch();
+      const files = makeStepFiles(settings, helper);
+      await files.prepare(spec, []);
+      const data = join(root, "attempts", spec.execution, "copy", "workspace", "data");
+      await writeFile(data, "");
+      await truncate(data, 1_000_001);
+      const resumed = launch();
+      resumed.files.goOnWith = spec.execution;
+      expect(await files.prepare(resumed, [])).toMatchObject({
+        ok: false,
+        problems: [{ text: "The files are larger than the limit of 1000000 bytes." }],
+      });
+    });
+  },
+  60_000,
+);
+
+test("publish syncs the tree before rename and both parent folders after", async () => {
+  const spec = launch();
+  const files = makeStepFiles(settings, async () => ({ code: 0, output: `${hash}\nRUNVO_FILES_DONE` }));
+  await files.prepare(spec, []);
+  const base = join(root, "attempts", spec.execution);
+  const locked = join(base, "copy", "workspace", "locked");
+  await mkdir(locked);
+  await writeFile(join(locked, "data"), "safe");
+  await chmod(locked, 0);
+  await files.sync(spec.execution);
+  expect((await stat(locked)).mode & 0o700).toBe(0o700);
+  const events: string[] = [];
+  const syncTree = tree.syncTree;
+  const syncDirectory = tree.syncDirectory;
+  const watchTree = spyOn(tree, "syncTree").mockImplementation(async (path) => {
+    await syncTree(path);
+    events.push(path);
+  });
+  const watchDirectory = spyOn(tree, "syncDirectory").mockImplementation(async (path) => {
+    await syncDirectory(path);
+    events.push(path);
+  });
+  onPoint((point) => {
+    if (point === "runner.renamed") events.push("rename");
+  });
+  const published = fileId();
+  try {
+    expect((await files.publish(spec.execution, published)).ok).toBe(true);
+    expect(events).toEqual([root, join(base, "copy"), "rename", base, join(root, "generations")]);
+    expect(await readFile(join(root, "generations", published, "workspace", "locked", "data"), "utf8")).toBe("safe");
+  } finally {
+    watchTree.mockRestore();
+    watchDirectory.mockRestore();
+  }
+});
+
+dockerTest(
+  "copy onto a full 64 KiB destination reports that the disk is full",
+  async () => {
+    await withDocker(
+      async (helper) => {
+        const spec = launch();
+        const files = makeStepFiles(settings, helper);
+        await files.prepare(spec, []);
+        await writeFile(join(root, "attempts", spec.execution, "copy", "workspace", "data"), Buffer.alloc(128 * 1024, 1));
+        const resumed = launch();
+        resumed.files.goOnWith = spec.execution;
+        expect(await files.prepare(resumed, [])).toMatchObject({ ok: false, problems: [{ code: "unavailable", text: "The disk is full." }] });
+      },
+      [],
+      true,
+    );
+  },
+  60_000,
+);
+
+dockerTest(
+  "copy leaves workspace sockets and pipes out, and collect allows missing artifacts",
+  async () => {
+    await withDocker(async (helper) => {
+      const spec = launch();
+      const files = makeStepFiles(settings, helper);
+      await files.prepare(spec, []);
+      const base = join(root, "attempts", spec.execution);
+      const workspace = join(base, "copy", "workspace");
+      const special = Bun.spawnSync([
+        "python3",
+        "-c",
+        `
+import os, socket, sys
+os.chdir(sys.argv[1])
+os.mkfifo("pipe")
+s = socket.socket(socket.AF_UNIX)
+s.bind("socket")
+`,
+        workspace,
+      ]);
+      expect(special.exitCode).toBe(0);
+      const generation = fileId();
+      const published = await files.publish(spec.execution, generation);
+      expect(published.ok).toBe(true);
+      const next = launch();
+      next.files.from = generation;
+      expect((await files.prepare(next, [])).ok).toBe(true);
+      const copied = join(root, "attempts", next.execution, "copy", "workspace");
+      await expect(access(join(copied, "socket"))).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(access(join(copied, "pipe"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await files.publish(next.execution, fileId())).toEqual(published);
+      await rm(join(base, "results", "artifacts"), { recursive: true });
+      expect(await files.collect(spec.execution)).toEqual({ ok: true, value: { artifacts: [], output: "" } });
+    });
+  },
+  60_000,
+);
+
+dockerTest(
+  "artifact names count against the byte limit",
+  async () => {
+    await withDocker(async (helper) => {
+      const spec = launch();
+      const files = makeStepFiles(settings, helper);
+      await files.prepare(spec, []);
+      const path = join(root, "attempts", spec.execution, "results", "artifacts", "report");
+      await writeFile(path, "");
+      await truncate(path, 499_999_999);
+      expect(await files.collect(spec.execution)).toMatchObject({
+        ok: false,
+        problems: [{ text: "The files are larger than the limit of 500000000 bytes." }],
+      });
+    });
+  },
+  60_000,
 );

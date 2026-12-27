@@ -1,0 +1,24 @@
+# Production egress proxy image. Has no Docker socket and shares only /run/runvo-proxy with the runner.
+FROM oven/bun:1.3.5-slim AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY packages ./packages
+COPY apps ./apps
+COPY tests/fakes ./tests/fakes
+RUN bun install --frozen-lockfile --ignore-scripts
+
+FROM oven/bun:1.3.5-slim AS prod
+ENV NODE_ENV=production
+WORKDIR /app
+
+RUN groupadd --gid 2001 runvo-proxy \
+ && useradd --uid 2001 --gid 2001 --no-create-home --shell /usr/sbin/nologin runvo-proxy
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/package.json ./package.json
+COPY --from=deps /app/packages/core ./packages/core
+COPY --from=deps /app/packages/protocol ./packages/protocol
+COPY --from=deps /app/apps/proxy ./apps/proxy
+
+USER 2001:2001
+CMD ["bun", "apps/proxy/src/index.ts"]

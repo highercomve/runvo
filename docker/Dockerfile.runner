@@ -1,0 +1,23 @@
+# Production runner image. Runs as root because it holds the Docker socket and prepares step folders.
+FROM oven/bun:1.3.5-slim AS deps
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY packages ./packages
+COPY apps ./apps
+COPY tests/fakes ./tests/fakes
+RUN bun install --frozen-lockfile --ignore-scripts
+
+FROM oven/bun:1.3.5-slim AS prod
+ENV NODE_ENV=production
+WORKDIR /app
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/package.json ./package.json
+COPY --from=deps /app/packages/core ./packages/core
+COPY --from=deps /app/packages/protocol ./packages/protocol
+COPY --from=deps /app/packages/runner ./packages/runner
+COPY --from=deps /app/packages/installation ./packages/installation
+COPY --from=deps /app/apps/runner ./apps/runner
+
+# No network port is exposed; communication is over Unix sockets.
+CMD ["bun", "apps/runner/src/index.ts"]

@@ -1,5 +1,10 @@
+import { walkFiles } from "./walk";
+
+export const helperDone = "RUNVO_FILES_DONE";
+export const artifactCount = 10_000;
+
 // This function is sent to Bun in the helper container. It has no external state.
-async function stepFilesHelper() {
+async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifacts: number) {
   const fs = await import("node:fs/promises");
   const { constants } = await import("node:fs");
   const { join } = await import("node:path");
@@ -9,7 +14,6 @@ async function stepFilesHelper() {
   const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const hash = createHash("sha256");
   const hardLinks = new Map<string, string>();
-  const slash = Buffer.from("/");
   const buffer = Buffer.alloc(64 * 1024);
   let bytes = 0;
   let entries = 0;
@@ -19,7 +23,7 @@ async function stepFilesHelper() {
   };
   const account = (size: number) => {
     bytes += size;
-    if (bytes > limit) fail();
+    if (bytes > limit) throw Object.assign(new Error(), { code: "LIMIT" });
   };
   const read = async (path: Buffer | string, size: number, append: (data: Buffer) => void | Promise<void>) => {
     const file = await fs.open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -48,25 +52,20 @@ async function stepFilesHelper() {
     }
   };
   const artifacts: { name: string; file: string; size: number }[] = [];
-  const walk = async (path: Buffer, name: Buffer, collecting: boolean): Promise<void> => {
+  const scanned = (collecting: boolean) => async (path: Buffer, name: Buffer, info: import("node:fs").BigIntStats) => {
     current = name.toString() || (collecting ? "artifacts" : "workspace");
     if (++entries > 2_000_000) fail();
-    const info = await fs.lstat(path, { bigint: true });
     const encoded = name.toString("base64");
     const artifactName = collecting ? decode.decode(name) : "";
     if (info.isDirectory()) {
       if (mode === "hash") hash.update(JSON.stringify([encoded, "directory", Number(info.mode)]));
-      const children = await fs.readdir(path, { encoding: "buffer" });
-      children.sort(Buffer.compare);
-      for (const child of children) {
-        await walk(Buffer.concat([path, slash, child]), name.length ? Buffer.concat([name, slash, child]) : Buffer.from(child), collecting);
-      }
     } else if (!name.length) {
       fail();
     } else if (info.isFile() && (!collecting || info.nlink === 1n)) {
       const size = Number(info.size);
       if (collecting) {
-        account(size);
+        if (artifacts.length >= maxArtifacts) throw Object.assign(new Error(), { code: "COUNT" });
+        account(size + name.length);
         const file = Bun.randomUUIDv7();
         await save(path, size, join("/destination", file));
         artifacts.push({ name: artifactName, file, size });
@@ -90,7 +89,7 @@ async function stepFilesHelper() {
       const target = await fs.readlink(path, { encoding: "buffer" });
       account(target.length);
       if (mode === "hash") hash.update(JSON.stringify([encoded, "link", Buffer.from(target).toString("base64")]));
-    } else {
+    } else if (collecting || (!info.isFIFO() && !info.isSocket())) {
       fail();
     }
   };
@@ -101,28 +100,44 @@ async function stepFilesHelper() {
         if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
       });
       if (output) {
-        if (!output.isFile() || output.nlink !== 1 || output.size > 1_000_000) fail();
+        if (!output.isFile() || output.nlink !== 1) fail();
+        if (output.size > 1_000_000) throw Object.assign(new Error(), { code: "OUTPUT_LIMIT" });
         await save("/source/output", output.size, "/destination/output");
         decode.decode(await fs.readFile("/destination/output"));
       }
-      await walk(Buffer.from("/source/artifacts"), Buffer.alloc(0), true);
+      try {
+        await walk("/source/artifacts", scanned(true));
+      } catch (error) {
+        if (current !== "output" || typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
+      }
       await fs.writeFile("/destination/manifest", JSON.stringify(artifacts), { flag: "wx" });
     } else {
-      await walk(Buffer.from("/source"), Buffer.alloc(0), false);
+      await walk("/source", scanned(false));
       if (mode === "copy") {
-        const copy = Bun.spawnSync(["cp", "-a", "--reflink=auto", "--no-preserve=ownership", "--", "/source/.", "/destination"], { stdout: "ignore", stderr: "ignore" });
-        if (copy.exitCode !== 0) fail();
+        const copy = Bun.spawnSync(["cp", "-a", "--reflink=auto", "--no-preserve=ownership", "--", "/source/.", "/destination"], {
+          env: { ...process.env, LC_ALL: "C" },
+          stdout: "ignore",
+          stderr: "pipe",
+        });
+        if (copy.exitCode !== 0) {
+          if (/No space left on device|Disk quota exceeded/.test(copy.stderr.toString())) throw Object.assign(new Error(), { code: "ENOSPC" });
+          fail();
+        }
+        await walk("/destination", async (path, _, info) => {
+          if (info.isFIFO() || info.isSocket()) await fs.unlink(path);
+        });
       } else {
         console.log(hash.digest("hex"));
       }
     }
+    console.log(done);
   } catch (error) {
     console.log(JSON.stringify(current));
     const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-    process.exitCode = code === "ENOSPC" || code === "EDQUOT" ? 2 : 1;
+    process.exitCode = code === "ENOSPC" || code === "EDQUOT" ? 2 : code === "LIMIT" ? 3 : code === "COUNT" ? 4 : code === "OUTPUT_LIMIT" ? 5 : 1;
   }
 }
 
 export function helperCommand(mode: "copy" | "collect" | "hash", limit: number): string[] {
-  return ["bun", "-e", `await (${stepFilesHelper.toString()})();`, mode, String(limit)];
+  return ["bun", "-e", `await (${stepFilesHelper.toString()})(${walkFiles.toString()}, ${JSON.stringify(helperDone)}, ${artifactCount});`, mode, String(limit)];
 }

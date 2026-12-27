@@ -8,7 +8,9 @@
   "dependencies": {
     "@runvo/installation": "workspace:*",
     "@runvo/protocol": "workspace:*",
-    "@runvo/core": "workspace:*"
+    "@runvo/core": "workspace:*",
+    "@runvo/db": "workspace:*",
+    "@runvo/runner": "workspace:*"
   },
   "devDependencies": {
     "@runvo/fakes": "workspace:*"

@@ -6,6 +6,7 @@ import { openInstallation } from "@runvo/installation";
 import type { RunnerRequests } from "@runvo/protocol";
 import { LABEL, PROXY_SOCKET, RUNNER_SOCKET } from "@runvo/protocol";
 import { connectProxy, makeContainers, makeDisk, makeGate, makeImages, makeJournal, makeLockedRunner, makeNetworks, makeRunner, makeStepFiles, type RunnerSettings } from "@runvo/runner";
+import { outsideAddresses } from "./outside";
 import { serve } from "./socket";
 
 const { env } = process;
@@ -29,8 +30,7 @@ const settings: RunnerSettings = {
   labels: { ...JSON.parse(env.RUNVO_LABELS ?? "{}"), [LABEL.installation]: installationId, [LABEL.role]: "execution" },
   graceSeconds: 10,
   helperImage: needed("RUNVO_HELPER_IMAGE"),
-  // Not set means that nobody knows it yet; empty means that there is none.
-  ...(env.RUNVO_OUTSIDE_ADDRESSES !== undefined && { outsideAddresses: env.RUNVO_OUTSIDE_ADDRESSES.split(",").filter(Boolean) }),
+  ...outsideAddresses(env.RUNVO_OUTSIDE_ADDRESSES),
 };
 
 const containers = makeContainers(settings, settings.helperImage);

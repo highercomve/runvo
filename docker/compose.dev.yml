@@ -1,0 +1,114 @@
+name: ${RUNVO_PROJECT:-runvo-dev}
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+    user: "2000:2000"
+    command: ["bun", "--watch", "apps/server/src/main.ts"]
+    environment:
+      RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:-dev}
+      RUNVO_DATA: /data
+      RUNVO_BIND: "0.0.0.0"
+      RUNVO_PORT: "8080"
+      RUNVO_ADDRESS: http://localhost:${RUNVO_PORT:-8080}
+      RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
+      RUNVO_CHANNELS: "off"
+    ports:
+      - "127.0.0.1:${RUNVO_PORT:-8080}:8080"
+    volumes:
+      - ..:/app
+      - app:/data
+      - run:/run/runvo
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+    networks:
+      - internal
+
+  runner:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+    command: ["bun", "--watch", "apps/runner/src/index.ts"]
+    network_mode: none
+    environment:
+      RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:-dev}
+      RUNVO_RUNNER_FOLDER: /var/lib/runvo-runner
+      RUNVO_FILES_FOLDER: /var/lib/runvo-files
+      RUNVO_FILES_VOLUME: ${RUNVO_INSTALLATION:-dev}-files
+      RUNVO_PROXY_CONTAINER: ${RUNVO_PROJECT:-runvo-dev}-proxy
+      RUNVO_HELPER_IMAGE: ${RUNVO_HELPER_IMAGE:-runvo-helper:local}
+      RUNVO_SERVER_USER: "2000"
+      RUNVO_DOCKER_SOCKET: /var/run/docker.sock
+      RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
+      RUNVO_PROXY_SOCKET: /run/runvo-proxy/proxy.sock
+      RUNVO_OUTSIDE_ADDRESSES: ${RUNVO_OUTSIDE_ADDRESSES-unknown}
+    volumes:
+      - ..:/app
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runner:/var/lib/runvo-runner
+      - files:/var/lib/runvo-files
+      - run:/run/runvo
+      - proxy-run:/run/runvo-proxy
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+    working_dir: /app/apps/web
+    command: ["bunx", "vite", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:${RUNVO_WEB_PORT:-5173}:5173"
+    volumes:
+      - ..:/app
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+    networks:
+      - internal
+
+networks:
+  internal:
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+
+volumes:
+  app:
+    name: ${RUNVO_INSTALLATION:-dev}-app
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.volume: app
+  runner:
+    name: ${RUNVO_INSTALLATION:-dev}-runner
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.volume: runner
+  files:
+    name: ${RUNVO_INSTALLATION:-dev}-files
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.volume: files
+  run:
+    name: ${RUNVO_INSTALLATION:-dev}-run
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.volume: run
+  proxy-run:
+    name: ${RUNVO_INSTALLATION:-dev}-proxy-run
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION:-dev}
+      runvo.role: service
+      runvo.volume: proxy-run

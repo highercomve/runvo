@@ -1,0 +1,170 @@
+name: ${RUNVO_PROJECT:-runvo}
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.server
+    image: ${RUNVO_SERVER_IMAGE:-runvo-server:local}
+    user: "2000:2000"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
+      RUNVO_DATA: /data
+      RUNVO_BIND: "0.0.0.0"
+      RUNVO_PORT: "8080"
+      RUNVO_ADDRESS: http://localhost:${RUNVO_PORT:-8080}
+      RUNVO_PRIVATE_PORT: "8081"
+      RUNVO_PRIVATE_ADDRESS: ${RUNVO_PRIVATE_ADDRESS:-}
+      RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
+    ports:
+      - "127.0.0.1:${RUNVO_PORT:-8080}:8080"
+    volumes:
+      - app:/data
+      - run:/run/runvo
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+    networks:
+      - private
+
+  runner:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.runner
+    image: ${RUNVO_RUNNER_IMAGE:-runvo-runner:local}
+    restart: unless-stopped
+    # The runner only uses Unix sockets (Docker, server, proxy).
+    network_mode: none
+    environment:
+      RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
+      RUNVO_RUNNER_FOLDER: /var/lib/runvo-runner
+      RUNVO_FILES_FOLDER: /var/lib/runvo-files
+      RUNVO_FILES_VOLUME: ${RUNVO_INSTALLATION}-files
+      RUNVO_PROXY_CONTAINER: ${RUNVO_PROJECT:-runvo}-proxy
+      RUNVO_HELPER_IMAGE: ${RUNVO_HELPER_IMAGE:-runvo-helper:local}
+      RUNVO_SERVER_USER: "2000"
+      RUNVO_DOCKER_SOCKET: /var/run/docker.sock
+      RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
+      RUNVO_PROXY_SOCKET: /run/runvo-proxy/proxy.sock
+      RUNVO_OUTSIDE_ADDRESSES: ${RUNVO_OUTSIDE_ADDRESSES-unknown}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - runner:/var/lib/runvo-runner
+      - files:/var/lib/runvo-files
+      - run:/run/runvo
+      - proxy-run:/run/runvo-proxy
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+
+  proxy:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.proxy
+    image: ${RUNVO_PROXY_IMAGE:-runvo-proxy:local}
+    container_name: ${RUNVO_PROJECT:-runvo}-proxy
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
+      RUNVO_PROXY_SOCKET: /run/runvo-proxy/proxy.sock
+    volumes:
+      - proxy-run:/run/runvo-proxy
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+    networks:
+      - outside
+
+  tailscale:
+    image: tailscale/tailscale:v1.104.7
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/tailscale-entry.sh"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      RUNVO_TS_NAME: ${RUNVO_TS_NAME:-runvo}
+      RUNVO_PRIVATE_UPSTREAM: http://server:8081
+      TS_SOCKET: /tmp/ts.sock
+      TS_STATE_DIR: /var/lib/tailscale
+    volumes:
+      - tailscale:/var/lib/tailscale
+      - ./tailscale-entry.sh:/tailscale-entry.sh:ro
+    depends_on:
+      - server
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+      runvo.tailscale.name: ${RUNVO_TS_NAME:-runvo}
+    networks:
+      - private
+
+networks:
+  # Egress proxy only (has outside access; no other service joins it).
+  outside:
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+  # Shared only by server and Tailscale so Tailscale can reach server:8081.
+  private:
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+
+volumes:
+  app:
+    name: ${RUNVO_INSTALLATION}-app
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.volume: app
+  runner:
+    name: ${RUNVO_INSTALLATION}-runner
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.volume: runner
+  files:
+    name: ${RUNVO_INSTALLATION}-files
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.volume: files
+  run:
+    name: ${RUNVO_INSTALLATION}-run
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.volume: run
+  proxy-run:
+    name: ${RUNVO_INSTALLATION}-proxy-run
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.volume: proxy-run
+  tailscale:
+    name: ${RUNVO_INSTALLATION}-tailscale
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.volume: tailscale

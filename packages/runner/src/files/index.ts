@@ -4,7 +4,7 @@ import { join, posix, relative } from "node:path";
 import type { ExecutionId, FileId, Result } from "@runvo/core";
 import { id, ok, reached, refuse } from "@runvo/core";
 import type { RunnerSettings, StartHelper, StepFiles } from "../interfaces";
-import { helperCommand } from "./helper";
+import { artifactCount, helperCommand, helperDone } from "./helper";
 import { errorCode, removeTree, repairAccess, statIfPresent, syncDirectory, syncTree } from "./tree";
 
 const workspaceLimit = 20_000_000_000;
@@ -58,6 +58,12 @@ function failed(error: unknown, message: string) {
     case "EIO":
     case "ENOTDIR":
     case "ELOOP":
+    case "ENAMETOOLONG":
+    case "EMFILE":
+    case "ENFILE":
+    case "EBUSY":
+    case "ENOTEMPTY":
+    case "EEXIST":
       return refuse("unavailable", message);
     default:
       throw error;
@@ -98,8 +104,16 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
   const helper = async (mode: "copy" | "collect" | "hash", limit: number, source: string, destination?: string): Promise<Result<string>> => {
     const mounts = [mount(source, "/source", true)];
     if (destination) mounts.push(mount(destination, "/destination"));
+    // Helpers of an earlier runner must be gone before this runner reuses staging.
     const { code, output } = await startHelper({ command: helperCommand(mode, limit), mounts, seconds: 30 * 60 });
-    if (code === 0) return ok(output.trim());
+    const lines = output.trim().split("\n");
+    if (code === 0) {
+      if (lines.pop()?.trim() !== helperDone) return refuse("unavailable", "The file helper did not finish. Try again.");
+      return ok(lines.join("\n").trim());
+    }
+    if (code === 3) return refuse("invalid", `The files are larger than the limit of ${limit} bytes.`);
+    if (code === 5) return refuse("invalid", "The output is larger than the limit of 1000000 bytes.");
+    if (code === 4) return refuse("invalid", `There are more than ${artifactCount} artifacts.`);
     if (code === 2) return refuse("unavailable", "The disk is full.");
     const path = output.trim();
     return refuse("invalid", path.startsWith('"') && path.endsWith('"') && path.length < 5_000 ? `Cannot use ${path}.` : `The file helper could not ${mode} the files.`);
@@ -155,6 +169,23 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     return hash;
   };
 
+  const readManifest = async (folder: string): Promise<Artifact[] | null> => {
+    const path = join(folder, "manifest");
+    const info = await statIfPresent(path);
+    if (!info?.isFile() || info.nlink !== 1 || info.size > artifactLimit + artifactCount * 100) return null;
+    let manifest: unknown;
+    try {
+      manifest = JSON.parse(await readFile(path, "utf8"));
+    } catch (error) {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    }
+    if (!Array.isArray(manifest) || manifest.length > artifactCount || !manifest.every(isArtifact)) return null;
+    if (new Set(manifest.map(({ file }) => file)).size !== manifest.length) return null;
+    const bytes = manifest.reduce((total, { name, size }) => total + Buffer.byteLength(name) + size, 0);
+    return bytes <= artifactLimit ? manifest : null;
+  };
+
   return {
     prepare: (spec, volumes) =>
       separate(spec.execution, async () => {
@@ -183,6 +214,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           }
           const { from, goOnWith } = spec.files;
           const input = workspace && goOnWith ? join(copy(goOnWith), "workspace") : from === "empty" || from === "none" ? undefined : join(generation(from), "workspace");
+          if (workspace && goOnWith && input) await repairAccess(input, true);
           const prepared = await makeCopy(spec.execution, input, Math.min(spec.limits.diskMb * 1_000_000, workspaceLimit));
           if (!prepared.ok) return prepared;
           await directory(results, true);
@@ -228,6 +260,18 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
               await removeTree(staged);
               return result;
             }
+            const entries = await readManifest(staged);
+            if (!entries) return refuse("unavailable", "The file helper returned an incomplete manifest. Try again.");
+            for (const entry of entries) {
+              const info = await statIfPresent(join(staged, entry.file));
+              if (!info?.isFile() || info.nlink !== 1 || info.size !== entry.size) {
+                return refuse("unavailable", "The file helper did not finish copying an artifact. Try again.");
+              }
+            }
+            const output = await statIfPresent(join(staged, "output"));
+            if (output && (!output.isFile() || output.nlink !== 1 || output.size > 1_000_000)) {
+              return refuse("unavailable", "The file helper returned an invalid output. Try again.");
+            }
             await syncTree(staged);
             await rename(staged, collected);
           }
@@ -264,7 +308,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             if (!moving) return ok(await readFile(receipt, "utf8"));
             const hash = await helper("hash", workspaceLimit, join(path, "workspace"));
             if (!hash.ok) return hash;
-            if (!/^[0-9a-f]{64}$/.test(hash.value)) throw new Error("The file helper returned an invalid hash.");
+            if (!/^[0-9a-f]{64}$/.test(hash.value)) return refuse("unavailable", "The file helper returned an invalid hash. Try again.");
             await writeFile(receipt, hash.value);
             return hash;
           });
