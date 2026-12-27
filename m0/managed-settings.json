@@ -1,0 +1,2 @@
+{ "allowManagedHooksOnly": true, "allowManagedPermissionRulesOnly": true, "allowManagedMcpServersOnly": true, "allowManagedModsOnly": true,
+  "strictPluginOnlyCustomization": true, "strictKnownMarketplaces": [], "autoMemoryEnabled": false }

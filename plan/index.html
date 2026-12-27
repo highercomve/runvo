@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Product map · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Runvo, part by part</h1>
+<p class="lead">Projects hold pipelines. A trigger starts one, its steps run in Docker as AI agents or scripts, and when an agent needs you, the question finds you on whichever channel you use.</p>
+<p class="status" data-status></p>
+<p>Tap a part to see what it does and what it connects to.</p>
+<div id="map"></div>
+<div class="key"><span class="out">Outside the app</span><span class="in">Ways in</span><span class="core">Core</span><span class="run">Runs in containers</span><span class="store">Stored on disk</span></div>
+<h2 id="part-title">Selected part</h2>
+<div class="panel" id="panel" aria-live="polite"></div>
+<h2>What you asked for, and where it is</h2>
+<div class="tw"><table><thead><tr><th>You asked for</th><th>Answered by</th><th>Arrives in</th></tr></thead><tbody>
+<tr><td>Projects with pipelines and triggers</td><td><a href="pipelines.html">Pipelines</a></td><td>M1a, triggers in M3</td></tr>
+<tr><td>Steps with Claude, Codex, agy, OpenCode or pi, with interaction</td><td><a href="agents.html">Agents &amp; questions</a></td><td>M2a, all five CLIs by M2b</td></tr>
+<tr><td>Script steps, linear and parallel, with a barrier</td><td><a href="pipelines.html">Pipelines</a></td><td>M1a</td></tr>
+<tr><td>Other tools in steps, such as <code>gh</code> and <code>glab</code>, with sign-in in the browser</td><td><a href="pipelines.html#tools">Tools</a></td><td>M2c</td></tr>
+<tr><td>Approval steps, conditions, a work limit</td><td><a href="pipelines.html#approvals">Approvals and conditions</a></td><td>M1a and M2a</td></tr>
+<tr><td>Saved inputs, and one switch to pause everything</td><td><a href="pipelines.html#saved-inputs">Saved inputs</a>, <a href="connections.html#pause">Pause</a></td><td>M1b</td></tr>
+<tr><td>Saved agents, and “Explain this failure”</td><td><a href="agents.html#saved">Saved agents</a></td><td>M2c</td></tr>
+<tr><td>Shared memory: the whole app learns from its runs</td><td><a href="knowledge.html">Knowledge</a></td><td>M2c, the learner in M6</td></tr>
+<tr><td>Running on other machines, in the cloud or on Kubernetes</td><td><a href="cloud.html">Computer or cloud</a></td><td>One cloud machine: M1b. The rest: C1 to C3</td></tr>
+<tr><td>Several users, roles and policies for a company</td><td><a href="company.html">Company (later)</a></td><td>M7 to M9</td></tr>
+<tr><td>Logs on every step; stop, resume, restart</td><td><a href="pipelines.html#controls">Controls</a></td><td>M1a</td></tr>
+<tr><td>Endpoint, GitHub, GitLab and scheduled triggers</td><td><a href="connections.html">Triggers</a></td><td>M3, schedules in M1b</td></tr>
+<tr><td>Telegram and Slack bot that manages everything</td><td><a href="connections.html#main-agent">Main agent</a></td><td>M4b</td></tr>
+<tr><td>Chat with the main agent in the app</td><td><a href="chat.html">Chat</a></td><td>M4a</td></tr>
+<tr><td>See tool calls, MCP calls and more</td><td><a href="chat.html#activity">Activity view</a></td><td>M2a for steps, M4a for chat</td></tr>
+<tr><td>Main agent chosen during onboarding</td><td><a href="onboarding.html">First start</a></td><td>M4a</td></tr>
+<tr><td>Gmail trigger, and questions by email</td><td><a href="connections.html">Triggers</a></td><td>M5</td></tr>
+<tr><td>Pipelines created and edited in the UI, stored as YAML</td><td><a href="pipelines.html#yaml">YAML</a></td><td>M1a, form editor in M1b</td></tr>
+<tr><td>SQLite, TypeScript, Bun, React; dev and production images</td><td><a href="platform.html">Platform</a></td><td>M1a</td></tr>
+</tbody></table></div>
+<p>The full text is in <a href="PLAN.md">PLAN.md</a>, and the exact technical rules are in <a href="CONTRACTS.md">CONTRACTS.md</a>.</p>
+</main><script src="plan.js"></script><script>
+const INFO={
+ browser:["You, in the browser or on the phone","Chats with the main agent, edits pipelines, watches runs live, answers questions in the Inbox. Installable, so it can receive push notifications.","platform.html"],
+ tg:["Telegram","Talk to the main agent, press buttons to answer questions. Works without a public address.","connections.html"],
+ slack:["Slack","The same as Telegram, over Slack's Socket Mode. Also needs no public address.","connections.html"],
+ mail:["Gmail","A matching message starts a run. Questions can also arrive by email.","connections.html"],
+ git:["GitHub and GitLab","New pull requests, comments, issues and issue replies start runs.","connections.html"],
+ http:["Any HTTP caller","Starts a pipeline through its own endpoint, with a token.","connections.html"],
+ api:["Web UI and API","Serves the React app and streams live logs. Calls the same services as every other way in.","platform.html"],
+ bots:["Chat connectors","Hold the Telegram and Slack connections and accept only the user ids you allow.","connections.html"],
+ trig:["Triggers","Verifies each event, stores it once, decides whether the sender is trusted, and asks the engine for a run.","connections.html"],
+ sched:["Scheduler","Stores the next start time in the database, so a restart never loses a scheduled job.","connections.html"],
+ main:["Main agent","A long-running AI agent you chat with, in the app, Telegram or Slack. It can only act through the control tools.","chat.html"],
+ mcp:["Control tools (MCP)","The exact list of actions the main agent may take. Starting runs and making changes need a button press from you.","connections.html#main-agent"],
+ note:["Notifier","Delivers each question to the channels the step chose, and updates all copies once it is answered.","agents.html#questions"],
+ inter:["Interactions","Every question from an agent. The first valid answer wins, from any channel.","agents.html#questions"],
+ engine:["Engine","Decides which step runs next. Every change is saved first, so it continues after a crash.","pipelines.html"],
+ app:["app.db (SQLite)","Projects, pipeline versions, runs, questions, schedules and encrypted secrets.","platform.html#data"],
+ logs:["Log files","Kept for every attempt of every step, indexed in the database.","platform.html#data"],
+ rt:["Runner","A small separate process, the only one with access to Docker. Builds each container from a fixed, limited template.","platform.html#security"],
+ agent:["Agent step","Claude, Codex, agy, OpenCode or pi in its own container, each spoken to through its own small driver.","agents.html"],
+ script:["Script step","Any command in any image, with logs and an output that later steps can read.","pipelines.html"]};
+const edges=[["browser","api"],["tg","bots"],["slack","bots"],["mail","trig"],["git","trig"],["http","trig"],["bots","main"],["api","main"],["main","mcp"],
+ ["mcp","engine"],["mcp","inter"],["api","engine"],["api","inter"],["trig","engine"],["sched","engine"],["bots","inter"],["inter","note"],["note","bots"],["note","api"],
+ ["engine","app"],["inter","app"],["engine","rt"],["rt","logs"],["rt","agent"],["rt","script"],["agent","inter"]];
+const panel=document.getElementById("panel");
+function show(id){
+ if(!id){panel.innerHTML="<p>Nothing selected. Tap any part of the map.</p>";return}
+ const[t,d,h]=INFO[id],l=(f,g)=>edges.filter(f).map(e=>INFO[g(e)][0]).join(", ");
+ const to=l(e=>e[0]===id,e=>e[1]),from=l(e=>e[1]===id,e=>e[0]);
+ panel.innerHTML=`<h3>${t}</h3><p>${d}</p><ul>${from?`<li>Receives from: ${from}</li>`:""}${to?`<li>Sends to: ${to}</li>`:""}</ul><p style="margin-top:10px"><a href="${h}">Read the details</a></p>`}
+show(null);
+diagram("#map",{edges,onPick:show,rows:[
+ {nodes:[["tg","out","Telegram"],["slack","out","Slack"],["browser","out","Browser"],["http","out","HTTP"],["git","out","GitHub GitLab"],["mail","out","Gmail"]]},
+ {nodes:[["bots","in","Bots"],["api","in","UI + API"],["trig","in","Triggers"],["sched","in","Schedule"]]},
+ {nodes:[["main","run","Main agent"],["mcp","core","Control tools"]]},
+ {nodes:[["note","core","Notifier"],["inter","core","Interactions"],["engine","core","Engine"]]},
+ {nodes:[["app","store","app.db"],["logs","store","Log files"],["rt","core","Runner"]]},
+ {nodes:[["agent","run","Agent step"],["script","run","Script step"]]}]});
+</script>
+</body></html>

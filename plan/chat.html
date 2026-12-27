@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat · Runvo plan</title><link rel="stylesheet" href="plan.css"><style>
+.app{display:grid;grid-template-columns:220px 1fr;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:14px 0 18px;font-size:15px}
+.side{border-right:1px solid var(--line);padding:12px;background:var(--bg)}
+.side p{font-size:13px;color:var(--mute);margin:14px 8px 4px}.side p:first-child{margin-top:2px}
+.th{padding:8px;border-radius:7px;line-height:1.3}.th.now{background:var(--core-b)}.th small{display:block;color:var(--mute)}
+.top{display:flex;justify-content:space-between;gap:10px;padding:11px 16px;border-bottom:1px solid var(--line)}.top span{color:var(--mute);font-size:14px}
+.log{padding:18px 16px;display:grid;gap:14px}
+.me{justify-self:end;max-width:80%;background:var(--core-b);border-radius:12px 12px 3px 12px;padding:9px 13px}
+.ai{max-width:640px}.ai p{margin:0 0 9px}
+.cd{border:1px solid var(--line);border-radius:9px;padding:11px 13px;margin:0 0 9px;background:var(--bg)}
+.hd{display:flex;justify-content:space-between;gap:10px;font-weight:600;margin-bottom:7px}.hd span{font-weight:500;font-size:13.5px;color:var(--mute)}
+.st{display:flex;flex-wrap:wrap;gap:6px}.st span{border:1.5px solid var(--c);background:var(--b);border-radius:6px;padding:2px 9px;font-size:13.5px}
+.df{font:13px/1.55 ui-monospace,monospace;overflow-x:auto;white-space:pre;margin-bottom:10px}.df b{font-weight:400;color:var(--store)}.df i{font-style:normal;color:var(--bad)}
+.bt{display:flex;flex-wrap:wrap;gap:8px}.bt span{border:1px solid var(--line);background:var(--card);border-radius:7px;padding:6px 13px;font-weight:550}
+.bt .go{background:var(--core);border-color:var(--core);color:var(--card)}
+.box{margin:0 16px 16px;border:1px solid var(--edge);border-radius:10px;padding:10px 12px;color:var(--mute);display:flex;justify-content:space-between;gap:12px}
+.act{border:1px solid var(--line);border-radius:12px;background:var(--card);margin:14px 0 18px;overflow:hidden;font-size:15px}
+.act .fl{display:flex;flex-wrap:wrap;gap:7px;padding:11px 14px;border-bottom:1px solid var(--line);font-size:13.5px}
+.fl span{border:1px solid var(--line);border-radius:6px;padding:2px 9px;color:var(--mute)}.fl .now{background:var(--core-b);color:var(--ink);border-color:var(--core)}
+.act details{border:0;border-radius:0;border-bottom:1px solid var(--line);margin:0;padding:0 14px;background:none}
+.act summary{display:grid;grid-template-columns:92px 1fr auto;gap:10px;align-items:baseline;font-weight:500;padding:9px 0;list-style:none}
+.act summary::-webkit-details-marker{display:none}
+.act summary em{font-style:normal;font-size:13px;font-weight:600;color:var(--c)}.act summary span{float:none;margin:0}
+.act summary code{background:none;padding:0}.act pre{background:var(--bg);margin:0 0 12px;padding:10px 12px;font-size:13px}.act .ft{padding:10px 14px;color:var(--mute);font-size:13.5px}
+@media(max-width:620px){.act summary{grid-template-columns:74px 1fr auto;gap:7px;font-size:14px}.app{grid-template-columns:1fr}.side{display:none}}
+</style></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Chat with the main agent</h1>
+<p class="lead">The same main agent as on Telegram and Slack, but here it can show live runs, changes to approve and questions to answer.</p>
+<p class="status" data-status></p>
+<div class="app" role="img" aria-label="Mockup of the chat page: a list of conversations, a live run card, and a pipeline change waiting for approval">
+<div class="side"><p>Today</p><div class="th now">Nightly tests failing<small>App</small></div><div class="th">Add a lint step<small>Telegram</small></div><p>Yesterday</p><div class="th">Set up the blog project<small>App</small></div><div class="th">Release checklist<small>Slack</small></div></div>
+<div><div class="top"><strong>Nightly tests failing</strong><span>Claude · All projects</span></div>
+<div class="log"><div class="me">Why did the nightly run fail? Fix it if it's simple.</div>
+<div class="ai"><p>The <code>lint</code> step ran out of time after 5 minutes. The other steps passed.</p>
+<div class="cd"><div class="hd">Nightly checks #42 <span>Failed</span></div><div class="st"><span class="store">prepare</span><span class="store">security</span><span class="store">quality</span><span class="out">lint: timed out</span></div></div>
+<p>It usually takes 4 minutes and has been getting slower. I suggest a longer limit:</p>
+<div class="cd"><div class="hd">Change to Nightly checks <span>Needs your approval</span></div><div class="df">  - id: lint
+<i>-   timeout: 5m</i>
+<b>+   timeout: 10m</b></div><div class="bt"><span class="go">Apply change</span><span>Edit</span><span>Reject</span></div></div></div></div>
+<div class="box"><span>Message the main agent</span><span>Send</span></div></div></div>
+<p>This is a drawing of the idea, not the final design. On a phone, the list of conversations opens from a menu.</p>
+<h2 id="activity">See everything an agent does</h2>
+<p>This example is a Claude step in a pipeline. The main agent has the same view. It can run commands, use files in its own folder and search the web. Every action appears in order, as it happens. Tap a line to see what was sent and what came back.</p>
+<div class="act" aria-label="Mockup of the activity view">
+<div class="fl"><span class="now">All 7</span><span>Tools 3</span><span>MCP 1</span><span>Edits 1</span><span>Questions 1</span></div>
+<details class="out"><summary><em>Thinking</em>Look at the failed run first <span>2 s</span></summary><pre>Shown only when the CLI shares it.</pre></details>
+<details class="core" open><summary><em>MCP</em><code>github.get_check_run</code> <span>0.3 s</span></summary><pre>Input   { "repo": "me/site", "check": "lint" }
+Result  "Checking 812 files…  killed after 300 s"</pre></details>
+<details class="in"><summary><em>Command</em><code>bun run lint --timing</code> <span>41 s</span></summary><pre>Exit code 0
+slowest: src/generated (212 files, 29 s)</pre></details>
+<details class="in"><summary><em>Search</em><div><code>timeout</code> in 3 files</div> <span>0.1 s</span></summary><pre>package.json:18</pre></details>
+<details class="run"><summary><em>Subagent</em>Compare the last 10 runs <span>18 s</span></summary><pre>6 actions inside. They open here, one level down.</pre></details>
+<details class="store"><summary><em>Edit</em><div><code>lint.config.ts</code> +1 −0</div> <span>0.1 s</span></summary><pre>+   ignore: ["src/generated"],</pre></details>
+<details class="run"><summary><em>Question</em>Skip generated files in lint? <span>Waiting</span></summary><pre>Sent to: app, Telegram</pre></details>
+<div class="ft">Claude · 7 actions · 63 s · 18k tokens · 12% of the 5-hour window</div>
+</div>
+<ul>
+<li><strong>The same view everywhere.</strong> In the chat it sits folded above each reply. In a pipeline run, every agent step has it, live or afterwards.</li>
+<li><strong>MCP calls</strong> show the server, the tool, the input, the result and any error.</li>
+<li><strong>Find things fast.</strong> Filter by type, show only errors, search, or jump from an edit to the file's full diff.</li>
+<li><strong>Raw events.</strong> Download exactly what the CLI sent, for debugging.</li>
+<li><strong>Secrets are masked</strong> in inputs and results, the same as in logs.</li>
+</ul>
+<p>How much detail you get depends on the CLI. Some don't share their thinking or token use, and some may not say whether a tool came from MCP. Calls to our own tools are always complete, because the app handles them itself.</p>
+<h2>What it can do</h2>
+<ul>
+<li><strong>Live cards.</strong> A run shows its steps updating inside the chat, with stop, restart and a link to its logs.</li>
+<li><strong>Approvals in place.</strong> A change, or starting a run, shows exactly what would change, with a button. The server checks the button press, so the agent can't press it for you.</li>
+<li><strong>Questions from agents.</strong> Answer a waiting step without leaving the conversation.</li>
+<li><strong>Ask about what you're looking at.</strong> A button on every run, step and pipeline opens a chat that already knows which one you mean.</li>
+<li><strong>One history.</strong> Telegram and Slack conversations also appear here, and you can continue them here.</li>
+<li><strong>Control while it works.</strong> Watch its <a href="#activity">activity</a>, stop it, or send another message. Replies appear as they are written.</li>
+<li><strong>Commands.</strong> The same ones as in Telegram, such as <code>/run</code> and <code>/stopall</code>. They work without AI.</li>
+</ul>
+<h2>How it connects</h2>
+<div id="ch"></div>
+<p>All three channels use the same conversation service. Closing the page doesn't stop the agent: the reply is saved, and you see it when you come back.</p>
+</main><script src="plan.js"></script><script>
+diagram("#ch",{rows:[{nodes:[["w","in","Chat in the app"],["t","out","Telegram"],["s","out","Slack"]]},{nodes:[["c","core","Conversations","one saved history"]]},{nodes:[["a","run","Main agent"]]},{nodes:[["m","core","Control tools"]]}],
+ edges:[["w","c","","both"],["t","c","","both"],["s","c","","both"],["c","a","","both"],["a","m"]]});
+</script>
+</body></html>

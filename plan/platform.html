@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data, security and Docker · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Data, security and Docker</h1>
+<p class="lead">A server, a runner and a network proxy, one main SQLite database, and one container for each running step.</p>
+<p class="status" data-status></p>
+<h2 id="data">How the data connects</h2>
+<div id="er"></div>
+<p>Arrows read “has many”. Logs are plain files, one per attempt, with an index in SQLite. Heavy output can't slow the database, and removing old logs is deleting files.</p>
+<h2 id="security">Who is trusted with what</h2>
+<div id="trust"></div>
+<p><strong>Access to Docker means full control of the machine.</strong> So the server, which faces the web, doesn't have it. Only the runner does, and it has no network port. It also keeps a journal, so a crash can't make it start the same step twice. It builds each container from a fixed template: no privileged mode, no folders from your machine, limited CPU and memory. The YAML can't change that.</p>
+<ul><li>Each step has its own isolated network. A proxy is its only way out, and it blocks your machine and home network.</li>
+<li>Secrets are encrypted and given only to the steps that name them. Masking them in logs prevents accidents, not a determined attack.</li>
+<li>Text from PRs and emails reaches scripts as variables, never pasted into a command.</li>
+<li>Only <code>/hooks/*</code> and <code>/answer/*</code> (email replies) are on the internet, through Tailscale Funnel, on their own web address. The app has a different, private address that opens only on your own devices. If you want, you can also open the app through Funnel, on a third address and only with a passkey. That is off until you switch it on.</li></ul>
+<p>Agents also mount <a href="agents.html#volumes">shared volumes</a> for logins, skills and memories. Script steps don't.</p>
+<h2 id="backup">Backup and restore</h2>
+<div id="bk"></div>
+<p><strong>A restore never changes your current installation. It always makes a new one.</strong> If something goes wrong, you delete the new one and try again. You can also use it just to look at an old backup.</p>
+<p>It brings back projects, pipelines, history, secrets, skills, memories and artifacts. Unfinished runs are listed, and you choose which to run again. You sign in to each CLI again, because backups never contain logins. Triggers and schedules stay off until you press “Go live”.</p>
+<p>If the app ever finds that its data doesn't belong together, it locks itself. The way out is the same: back up and restore into a new installation.</p>
+<h2>Images</h2>
+<div class="tw"><table><thead><tr><th>Image</th><th>Contents</th></tr></thead><tbody>
+<tr><td>Development</td><td>Your source folder mounted, server restarts on save, UI updates live, chat connections off by default</td></tr>
+<tr><td>Production</td><td>Built UI and server, production dependencies only, non-root user, health check, and a backup before any update that changes the database</td></tr>
+<tr><td>Agent images</td><td>One per CLI, with pinned versions and the shim built in</td></tr>
+</tbody></table></div>
+<h2>Code layout</h2>
+<p>Shared rules at the bottom, apps at the top: <a href="layers.html">layers and modules</a>, with the interface of each.</p>
+</main><script src="plan.js"></script><script>
+diagram("#er",{rows:[{nodes:[["pr","store","Project"]]},{nodes:[["tr","store","Trigger"],["pi","store","Pipeline"],["sc","store","Schedule"]]},{nodes:[["ev","store","Trigger event"],["ve","store","Version"]]},
+ {nodes:[["ru","store","Run"]]},{nodes:[["st","store","Step"]]},{nodes:[["at","store","Attempt"]]},{nodes:[["in","store","Interaction"],["lo","store","Log file","indexed"]]}],
+ edges:[["pr","tr"],["pr","pi"],["pr","sc"],["tr","ev"],["pi","ve"],["ve","ru"],["ev","ru","starts"],["ru","st"],["st","at"],["at","in"],["at","lo"]]});
+diagram("#trust",{rows:[{label:"Not trusted",nodes:[["w","out","Webhooks, emails, PR text"]]},{label:"Trusted",nodes:[["s","core","Server","no Docker access"]]},{nodes:[["d","core","Runner","fixed template, owns Docker"]]},
+ {label:"Isolated",nodes:[["a","run","Agent step"],["c","run","Script step"],["m","run","Main agent"]]},{nodes:[["px","in","Egress proxy","only way out"]]}],
+ edges:[["w","s","verified"],["s","d","typed requests"],["d","a"],["d","c"],["d","m"],["a","px"],["c","px"],["m","px"]]});
+diagram("#bk",{rows:[{nodes:[["o","core","Your installation","never changed"],["b","store","Backup","checked file"],["n","core","New installation","everything off"]]},{nodes:[["d","out","Delete it"],["l","in","Go live","when the old one is off"]]}],
+ edges:[["o","b"],["b","n"],["n","d"],["n","l"]]});
+</script>
+</body></html>

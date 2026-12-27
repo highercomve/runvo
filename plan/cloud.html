@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Computer or cloud · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>On your computer or in the cloud</h1>
+<p class="lead">The first version runs with Docker on one machine, at home or in the cloud. It is built so that steps can later run on other machines, on machines created only when needed, or on Kubernetes.</p>
+<p class="status" data-status></p>
+<h2>The app and the workers are separate</h2>
+<div id="where"></div>
+<p>The app keeps your projects, runs and questions. Workers run the steps. You will be able to choose per project or per step where the work runs. That is a setting, so the same pipeline works everywhere.</p>
+<h2 id="ways">Ways to run it</h2>
+<div class="tw"><table><thead><tr><th>Way</th><th>What it is</th><th>When</th></tr></thead><tbody>
+<tr><td>Your computer</td><td>Everything with Docker on one machine</td><td>First version</td></tr>
+<tr><td>One cloud machine</td><td>The same installation on, for example, a DigitalOcean Droplet</td><td>First version</td></tr>
+<tr><td>Extra workers</td><td>Your other machines run steps too</td><td>C1</td></tr>
+<tr><td>Workers on demand</td><td>Machines are created for scripts and destroyed after them. Agents need a lasting worker for their login</td><td>C2</td></tr>
+<tr><td>Kubernetes</td><td>Each step runs in the cluster</td><td>C3</td></tr>
+<tr><td>AWS Lambda and similar</td><td>Not for agents: such functions stop after 15 to 90 minutes, and an agent may work for hours</td><td>Not planned</td></tr>
+</tbody></table></div>
+<h2>What stays the same everywhere</h2>
+<ul><li>A step never runs twice, even when the connection drops.</li><li>Steps reach only the hosts you allow.</li><li>You move from your computer to the cloud by restoring a backup there. You then sign in again to Tailscale and each agent, with one list to follow.</li><li>Every new kind of worker must pass the same tests before you can switch it on.</li></ul>
+<h2>Keeping the cost under control</h2>
+<p>You set a limit for machines and hours per month. The app compares its list with the provider's every few minutes and removes leftovers. While the app is off it can't do that, and some providers go on charging, so set a spending alert there too.</p>
+</main><script src="plan.js"></script><script>
+diagram("#where",{rows:[{nodes:[["app","core","The app","projects, runs, questions"]]},{nodes:[["l","run","Same machine","first version"],["o","run","Your other machines","C1"],["d","run","Machines on demand","C2"],["k","run","Kubernetes","C3"]]}],
+ edges:[["app","l"],["app","o"],["app","d"],["app","k"]]});
+</script></body></html>

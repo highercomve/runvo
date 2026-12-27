@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pipelines · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Pipelines</h1>
+<p class="lead">A pipeline is an ordered list. Each item is one step, or a group of steps that run at the same time. The next item waits for the whole group.</p>
+<p><a href="editor.html"><strong>Try the editor</strong></a>: drag steps, click one for its settings.</p>
+<p class="status" data-status></p>
+<h2>Your sketch</h2>
+<div id="sketch"></div>
+<p>2, 3 and 4 start together when 1 succeeds. 5 can't start until all three are done. If one fails, the others finish by default and 5 does not start. A step marked <code>continue_on_error</code> may fail: then 5 runs anyway and can see that it failed.</p>
+<h2 id="yaml">The same pipeline in YAML</h2>
+<pre>version: 1
+name: Review pull request
+steps:
+  - { id: prepare, type: script, image: oven/bun:1, run: bun install && bun test }
+  - id: checks
+    parallel:
+      - { id: security, type: agent, agent: claude, prompt: Review security }
+      - { id: quality,  type: agent, agent: codex,  prompt: Review code quality }
+      - { id: lint,     type: script, run: bun run lint }
+  - id: summary
+    type: agent
+    agent: opencode
+    prompt: "Combine: ${{ steps.security.output }} ${{ steps.quality.output }}"
+    interaction: { permissions: ask, timeout: 24h, notify: [telegram, browser] }</pre>
+<p>YAML is the only definition. The form in the UI edits this same text and keeps your comments where it can. The graph shows the result. Each save creates a new version, and a run always keeps the version it started with.</p>
+<p>A pipeline reads named inputs and never the trigger itself. Each trigger says how its event fills those inputs, so the same pipeline also works from the UI, chat or a schedule.</p>
+<h2 id="approvals">Approvals and conditions</h2>
+<p>A pipeline can stop and ask you before it goes on, and a step can run only when an earlier result calls for it.</p>
+<div id="apdg"></div>
+<pre>- { id: review, type: agent, use: security-reviewer@2 }
+- id: ok
+  type: approval
+  when: { steps.review.output.verdict: FAIL }
+  message: "Problems found. Fix them?"
+  show: [steps.review.output]
+  on_reject: continue
+- id: fix
+  type: agent
+  agent: claude
+  when: { steps.ok.output.answer: approved }
+  prompt: "Fix these problems: ${{ steps.review.output }}"</pre>
+<p><strong>Approval:</strong> you see the results and tap Approve or Reject in the app, Telegram or Slack. The main agent can never answer for you. Rejecting ends the run, unless the pipeline says otherwise, and nothing can skip past a rejection. If an earlier step runs again, you are asked again.</p>
+<p><strong>Condition:</strong> a simple comparison with an earlier result. If it doesn't match, the step is skipped and the run goes on. If a finished step has no such field, the run stops with an error, so a typing mistake can't silently skip something.</p>
+<h2 id="tools">Tools such as gh and glab</h2>
+<p>A step can use other command-line tools, for example to read and write issues, PRs and project boards. Agents and scripts both can, but only the tools the step names.</p>
+<div id="tooldg"></div>
+<pre>- id: triage
+  type: agent
+  agent: claude
+  tools: [gh]
+  prompt: "Read issue ${{ inputs.issue_url }}, label it and answer it"</pre>
+<p><strong>Signing in:</strong> you press “Sign in” and a terminal opens in the browser, also on your phone. The tool shows a code, and you enter it on GitHub's or GitLab's own page. A tool can have several logins, such as work and personal. <code>gh</code> and <code>glab</code> are included, and you can add others.</p>
+<p><strong>What a step may do:</strong> everything its login can do. The app can't make a login weaker, so you choose which projects may use it. For tighter limits, use a separate bot account or a narrow token. Runs with strangers' code never get a login.</p>
+<p><strong>Your own account:</strong> what a step writes then looks like you wrote it. If you approve it, the app adds a footer such as “Written by Runvo · Review pull request · step security · run 7f3a”, and ignores comments that end with it, so there are no loops. Your own comments start runs at once. Only if one without a footer appears while a step is using your login does the app ask whether you wrote it.</p>
+<h2 id="saved-inputs">Saved inputs</h2>
+<p>Give a set of inputs a name, such as “website” or “api”, and start the same pipeline for either with one tap, or with <code>/run review website</code> in chat. Schedules can use them too. They can't hold secrets.</p>
+<h2>Life of a step</h2>
+<div id="states"></div>
+<p>Every new try is a new <em>attempt</em>. Older attempts and their logs are kept. <code>lost</code> means the container disappeared, for example after a reboot. The app then asks you before trying again, because the step may already have published something. Only scripts you marked <code>replay_safe</code> run again by themselves. An agent step never does, because the crash may have hidden the last thing it did.</p>
+<p>Nothing runs without a limit: a step stops after 2 hours of work unless you set another <code>timeout</code>. Time spent waiting for you doesn't count.</p>
+<h2 id="controls">Stop, resume, restart</h2>
+<div class="tw"><table><thead><tr><th>Action</th><th>Script step</th><th>Agent step</th></tr></thead><tbody>
+<tr><td>Stop</td><td>Asks the process to end, then forces it</td><td>Cancels the agent's turn, then the same</td></tr>
+<tr><td>Resume</td><td>Runs again from its beginning, on the same files. A stopped process can't continue halfway</td><td>Loads the saved conversation in a new container and continues. It asks you first if anything from before is uncertain</td></tr>
+<tr><td>Restart step</td><td>New attempt on clean files; later steps are reset</td><td>The same, with a new conversation</td></tr>
+<tr><td>Continue anyway</td><td colspan="2">For a failed or lost step: the run goes on without its result. The step still shows as failed</td></tr>
+<tr><td>Restart run</td><td colspan="2">New run with the same input and the same pipeline version</td></tr>
+<tr><td><a href="connections.html#pause">Pause everything</a></td><td colspan="2">Nothing new starts by itself. Running steps go on</td></tr>
+<tr><td>Stop everything</td><td colspan="2">One button, or <code>/stopall</code> in chat</td></tr>
+</tbody></table></div>
+<h2>When something fails</h2>
+<div class="tw"><table><thead><tr><th>What happened</th><th>What the app does by itself</th></tr></thead><tbody>
+<tr><td>A script fails</td><td>Nothing, unless you set <code>retry</code></td></tr>
+<tr><td>The AI provider is overloaded</td><td>The agent goes on from where it was, after 1, 5, 15, 30 and 60 minutes</td></tr>
+<tr><td>Quota used up</td><td>Waits for the reset, then goes on. You can also pick another agent</td></tr>
+<tr><td>An agent goes in circles</td><td>Pauses it after 500 tool calls, or your own limit, and asks whether to go on</td></tr>
+<tr><td>Login expired</td><td>Sends you a link to sign in, then goes on</td></tr>
+<tr><td>The machine or container dies in the middle of work</td><td>Asks you</td></tr>
+<tr><td>It isn't clear whether your answer or an action got through</td><td>Always asks you</td></tr>
+</tbody></table></div>
+<p>On a failed step you can also tap <a href="agents.html#explain">“Explain this failure”</a>.</p>
+<h2>Files that steps share</h2>
+<p>Each run has its own workspace, and every step works on its own private copy. When a step succeeds, its copy becomes the starting point for the next one. When it fails, nothing is passed on.</p>
+<p>Parallel steps can therefore write freely without disturbing each other. The step after them can read what each one produced, and you can choose one of them to pass its files on.</p>
+</main><script src="plan.js"></script><script>
+diagram("#sketch",{rows:[{nodes:[["1","run","1","prepare"]]},{nodes:[["2","run","2","security"],["3","run","3","quality"],["4","run","4","lint"]]},{nodes:[["5","run","5","summary"]]}],
+ edges:[["1","2"],["1","3"],["1","4"],["2","5"],["3","5"],["4","5"]]});
+diagram("#apdg",{rows:[{nodes:[["r","run","review","verdict"]]},{nodes:[["o","in","ok","you decide"]]},{nodes:[["f","run","fix"]]},{nodes:[["n","core","The run goes on"]]}],
+ edges:[["r","o","if FAIL"],["o","f","if approved"],["f","n"]]});
+diagram("#tooldg",{rows:[{nodes:[["y","out","You","terminal in the browser"]]},{nodes:[["l","store","Tool login","one folder each"],["t","store","Tool","read only"]]},{nodes:[["a","run","Agent step"],["s","run","Script step"]]},{nodes:[["p","in","Egress proxy"]]},{nodes:[["g","out","GitHub, GitLab","issues, PRs, boards"]]}],
+ edges:[["y","l","signs in"],["l","a"],["l","s"],["t","a"],["t","s"],["a","p"],["s","p"],["p","g"]]});
+diagram("#states",{rows:[{nodes:[["p","out","Pending"]]},{nodes:[["st","core","Starting"]]},{nodes:[["r","core","Running"],["w","in","Waiting for you"],["cp","store","Saved","container off"]]},
+ {nodes:[["ok","store","Succeeded"],["f","out","Failed"],["s","out","Stopped"],["l","out","Lost"]]}],
+ edges:[["p","st"],["st","r"],["r","w","","both"],["w","cp","","both"],["r","ok"],["r","f"],["r","s"],["r","l"]]});
+</script>
+</body></html>

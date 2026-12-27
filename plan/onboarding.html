@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First start · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>First start</h1>
+<p class="lead">The first time you open the app, it guides you from an empty install to your first run. You choose the main agent here.</p>
+<p class="status" data-status></p>
+<ol class="seq">
+<li class="core"><h3>Create your login</h3>You need a setup code that the app prints in its log. It works for 15 minutes, and only from the machine itself or your Tailscale devices.</li>
+<li class="run"><h3>Connect your agents</h3>Log in to Claude, Codex, agy, OpenCode or pi through its own CLI. You can do it from your phone: open a link and paste a code back. Each one gets a short test. You need at least one.</li>
+<li class="run"><h3>Choose your main agent</h3>Pick from the agents that qualify, then the model and effort. You sign in once more for it, because it keeps its own login, apart from the pipeline steps. You can also name a replacement to be offered when quota runs out.</li>
+<li class="in"><h3>Connect chat</h3>Telegram, Slack or both. You send the bot a code, which links your account and blocks everyone else. You can skip this.</li>
+<li class="in"><h3>Turn on the public address</h3>The app checks that it can be reached from outside. Only webhooks and email replies need it. You can skip this.</li>
+<li class="in"><h3>Choose how to be notified</h3>Browser, Telegram, Slack or email, with a test message to each.</li>
+<li class="store"><h3>Save your recovery key</h3>You see it once and keep it somewhere else. With it, a backup can bring back your secrets. Then choose where backups go. You can skip this, but then there are no automatic backups.</li>
+<li class="core"><h3>Run your first pipeline</h3>Create a project and run an example with your 1 → 2, 3, 4 → 5 sketch.</li>
+</ol>
+<p>Before this, you run <code>./setup</code> once on the machine, which gives this installation its own identity, and connect the app to Tailscale with a link, so it has a private HTTPS address your phone can open. Your progress is saved, so you can close the page and continue later. Every step is also in Settings.</p>
+<h2>Changing the main agent later</h2>
+<div id="switch"></div>
+<p>You can change it in Settings or with <code>/agent</code> in chat. Conversations can't move between CLIs, so the new agent starts a new one and gets the recent messages. Projects, runs and open questions don't change, because they belong to the app and not to the agent.</p>
+</main><script src="plan.js"></script><script>
+diagram("#switch",{rows:[{nodes:[["c","out","App, Telegram, Slack"]]},{nodes:[["a","run","Main agent","the one you chose"],["b","run","Replacement","offered if quota ends"]]},{nodes:[["m","core","Control tools","the same for every agent"]]},{nodes:[["p","core","Projects, runs, questions"]]}],
+ edges:[["c","a"],["c","b"],["a","m"],["b","m"],["m","p"]]});
+</script>
+</body></html>

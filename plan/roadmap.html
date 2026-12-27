@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roadmap · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Roadmap</h1>
+<p class="lead">Each milestone ends with something you can see working.</p>
+<p class="status" data-status></p>
+<ol class="seq">
+<li><h3>M0. Prove the risky parts</h3><p>Each CLI in a container: sign in from a phone, ask, wait, continue, four at once, locked settings. Also Slack, email and Tailscale.</p><p><strong>Done when</strong> two CLIs pass every test, and one of them can be the main agent.</p></li>
+<li><h3>M1a. Pipelines that survive crashes</h3><p>Server, runner, network proxy, private address, login, YAML, script steps, conditions, logs, stop, resume, restart, continue anyway.</p><p><strong>Done when</strong> your 1 → 2, 3, 4 → 5 sketch runs and survives being killed at every point of the crash table.</p></li>
+<li><h3>M1b. Easy to use</h3><p>The drag-and-drop editor, a small CLI, schedules, approval steps, saved inputs, pause everything, connections and secrets, backup and restore.</p><p><strong>Done when</strong> you create and schedule a pipeline without writing YAML, and a backup is restored into a new installation, also on a new cloud machine.</p></li>
+<li><h3>M2a. Agents that can ask</h3><p>The first two CLIs, the sign-in terminal, live activity, questions, permissions, a work limit, Inbox.</p><p><strong>Done when</strong> an agent asks, the server restarts, you answer from your phone and it continues.</p></li>
+<li><h3>M2b. All agents, long waits</h3><p>Phone notifications, waiting for hours, skills and memories, renewing logins, quota, the other CLIs.</p><p><strong>Done when</strong> a question answered a day later continues the work.</p></li>
+<li><h3>M2c. Tools and shared knowledge</h3><p><code>gh</code>, <code>glab</code> and other tools, saved agents, “Explain this failure”, shared knowledge with its tools, database and pages.</p><p><strong>Done when</strong> a step writes to an issue with a login made from your phone, and a lesson from a Claude step helps a Codex step.</p></li>
+<li><h3>M3. Triggers</h3><p>Public address, trust, HTTP endpoint, GitHub, GitLab.</p><p><strong>Done when</strong> a PR comment starts exactly one run, and code from strangers waits for you.</p></li>
+<li><h3>M4a. Main agent and chat in the app</h3><p>Choosing the main agent, chat, approvals.</p><p><strong>Done when</strong> you create, run and stop a pipeline by chat, and an instruction hidden in a log can't do anything.</p></li>
+<li><h3>M4b. Telegram and Slack</h3><p>The same conversations, questions and commands.</p><p><strong>Done when</strong> you answer a question and continue a chat from your phone.</p></li>
+<li><h3>M5. Email</h3><p>Gmail as a trigger, and questions by email.</p><p><strong>Done when</strong> an email starts a run and you answer a question from its link.</p></li>
+<li><h3>M6. Long-term care</h3><p>The learner that reads finished runs, the ideas board, automatic backups, pages for restoring, key rotation, long tests.</p><p><strong>Done when</strong> a backup has been restored on another machine and gone live there.</p></li>
+</ol>
+<h2>After that: teams and companies</h2>
+<p>M7 adds several users and roles, M8 company sign-in and policies, and M9 separated teams. See <a href="company.html">Company (later)</a>.</p>
+<p>C1 adds extra workers, C2 machines on demand, and C3 Kubernetes. They don't depend on M7 to M9. See <a href="cloud.html">Computer or cloud</a>.</p>
+<h2>Not in the first version</h2>
+<p>Several users or machines, freezing a running container, merging parallel branches automatically, dragging boxes to edit the graph, polling GitHub or GitLab, the Gmail API, chat attachments, and switching agents without asking you.</p>
+<h2>Your choices so far</h2>
+<ul><li>Public address: Tailscale Funnel, for now.</li><li>Gmail: personal account, for now.</li><li>Agents: CLIs with your subscriptions, no API keys, several at once.</li><li>Volumes: one per CLI, plus one with skills and memories for all.</li><li>Main agent: chosen in the app during the first start.</li><li>A full chat in the app, with a view of tool and MCP calls.</li><li>Tools such as <code>gh</code> and <code>glab</code> in steps, signed in through a terminal in the browser.</li><li>Steps write to GitHub and GitLab as you, for now, with a footer if you approve it.</li></ul>
+</main><script src="plan.js"></script>
+</body></html>

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agents and questions · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Agents and their questions</h1>
+<p class="lead">Five different CLIs, one way to talk to them. A question from any of them becomes the same kind of record, with one answer.</p>
+<p class="status" data-status></p>
+<h2>Inside an agent step</h2>
+<div id="shim"></div>
+<p>The <strong>shim</strong> is a small program inside each agent container. It keeps the agent running and numbers everything it says. If the app restarts, it reconnects and asks for whatever it missed, so an update doesn't kill an agent halfway through a task. It runs as a different user from the agent; otherwise an agent could approve its own requests. Script steps don't need it.</p>
+<p><strong>ACP</strong> (Agent Client Protocol) is a shared protocol for coding agents. It covers messages, tool use, permission requests and cancelling. We use it where it is built in, and the CLI's own stream elsewhere.</p>
+<div class="tw"><table><thead><tr><th>Agent</th><th>How we talk to it</th><th>What we know today</th></tr></thead><tbody>
+<tr><td>agy</td><td><code>agy acp</code></td><td>Built in (1.6.4)</td></tr>
+<tr><td>OpenCode</td><td><code>opencode acp</code></td><td>Built in (2.6.7)</td></tr>
+<tr><td>Claude</td><td>The official <code>claude</code> program and its own stream</td><td>Fits Anthropic's terms better than the ACP adapter</td></tr>
+<tr><td>Codex</td><td><code>codex app-server</code> or <code>codex-acp</code></td><td>Both exist</td></tr>
+<tr><td>pi</td><td>Our own driver over <code>pi --mode rpc</code></td><td>The existing <code>pi-acp</code> adapter doesn't pass tools to pi, so it couldn't ask you anything</td></tr>
+</tbody></table></div>
+<p>None of these has been tested in a container yet. That is the first milestone.</p>
+<p>Every tool call, MCP call, command and edit of a step can be seen live in the <a href="chat.html#activity">activity view</a>.</p>
+<h2 id="questions">When an agent needs you</h2>
+<ol class="seq">
+<li class="run"><h3>The agent asks</h3>It requests a permission, or asks a question with our <code>ask_human</code> tool. After a question it finishes its turn.</li>
+<li class="core"><h3>The question is saved</h3>The step changes to “waiting for you” in the same database write, so a crash can't lose the question.</li>
+<li class="core"><h3>It goes out</h3>To the channels this step chose: browser notification, Telegram, Slack, email.</li>
+<li class="out"><h3>You answer once, anywhere</h3>The first valid answer wins. The other copies change to “answered on Telegram”.</li>
+<li class="run"><h3>The agent continues</h3>Same conversation, same files. Your answer is simply its next message. If it isn't certain that the answer got through, the app asks you instead of sending it twice.</li>
+</ol>
+<div id="flow"></div>
+<p>A button press or a direct reply goes straight to the question, with no AI in between. You can also discuss it with the main agent. It can pass on your answer to a plain question, but it can never approve a permission. Email has a single-use link for plain questions. Permissions need the app, Telegram or Slack.</p>
+<h2>If you take hours to answer</h2>
+<p>After a <strong>question</strong>, the container stays for 10 minutes. Then the conversation is saved and the container is turned off. When you answer, a new container loads it and continues. This costs nothing and doesn't block other steps.</p>
+<p>For a <strong>permission</strong>, the container stays open until you decide, because only the running agent can use your decision. That takes some memory but no quota.</p>
+<p>Both wait up to 7 days, unless you set another limit.</p>
+<h2 id="volumes">Shared volumes</h2>
+<div id="vol"></div>
+<p><strong>One volume per CLI</strong> holds its login and saved conversations. Steps share only the login: settings are read-only and each step has its own conversations. The main agent has its own folder and login there. Otherwise one step that was tricked could change how all the others behave.</p>
+<p><strong>One volume for every agent</strong> holds skills and memories. Something learned by a Claude step is available to a Codex step in the same project. Global memories reach every project; project memories stay in theirs.</p>
+<p>Agents read this volume but don't write to it directly. They save memories with a <code>remember</code> tool, so two agents can't overwrite each other, and you can see, edit or delete each memory in the app. Each new memory waits for your approval, one by one or in bulk, because a malicious file or PR could try to leave instructions for every future agent. You can turn on automatic saving for projects you trust.</p>
+<h2>Accounts</h2>
+<p>Every agent runs through its own CLI on your subscriptions, the way T3 Code does. There are no API keys. You log in once per provider, in a terminal inside the app, and the app never reads the tokens.</p>
+<p>Steps run in parallel, also on the same provider: four Claude steps at once, as in T3 Code. Claude steps share one login. For Codex, each step that runs at the same time needs its own sign-in, because OpenAI says a login shouldn't be shared by jobs running at once. They still run in parallel. The limit is a setting, 4 per account by default, to protect your quota and memory.</p>
+<p>When a subscription window runs out, the step waits for the reset and goes on by itself. You can also move it to another agent.</p>
+<h2 id="saved">Saved agents</h2>
+<p>Define an agent once, for example “Security reviewer” with its model, instructions and tools, and use it in many pipelines with <code>use: security-reviewer@2</code>. A pipeline keeps the version it names. When you improve the agent, the app shows which pipelines use the old version and what would change, and you pick which to update.</p>
+<h2 id="explain">Explain this failure</h2>
+<div id="exdg"></div>
+<p>An agent reads the log and a clean copy of the code, and tells you the cause, the lines that show it, and at most one fix. It can only read what it was given. It has no secrets, and it changes nothing by itself. It never sees files the step left behind, since they could hold a secret. You can download a suggested fix, or later ask the main agent with one tap to open a pull request with it.</p>
+<p>At most 3 suggestions per failed step, so a bad fix can't lead to an endless chain of fixes. For simple reasons, such as an expired login, the app tells you without using an AI.</p>
+</main><script src="plan.js"></script><script>
+diagram("#shim",{rows:[{label:"Runvo",nodes:[["srv","core","Engine and interactions"]]},{label:"Step container",nodes:[["sh","run","Shim","keeps numbered events"]]},
+ {nodes:[["acp","run","Driver","ACP or own stream"],["ask","run","ask_human","tool for the agent"]]},{nodes:[["cli","run","Agent CLI","Claude, Codex, agy, OpenCode, pi"]]}],
+ edges:[["srv","sh","private socket","both"],["sh","acp","","both"],["ask","sh"],["acp","cli","","both"],["cli","ask"]]});
+diagram("#vol",{rows:[{label:"One per CLI",nodes:[["hc","store","Claude home","login"],["hx","store","Codex home","login"],["ho","store","Other CLIs","one each"]]},
+ {label:"Containers",nodes:[["c1","run","Claude step"],["c2","run","Claude step"],["x1","run","Codex step"],["o1","run","Other step"]]},{label:"Shared by all",nodes:[["sk","store","Skills and memories","read only"]]}],
+ edges:[["hc","c1"],["hc","c2"],["hx","x1"],["ho","o1"],["sk","c1"],["sk","c2"],["sk","x1"],["sk","o1"]]});
+diagram("#flow",{rows:[{nodes:[["a","run","Agent step"]]},{nodes:[["i","core","Interaction","one question, one answer"]]},
+ {nodes:[["b","out","Browser"],["t","out","Telegram"],["s","out","Slack"],["e","out","Email"]]}],
+ edges:[["a","i","asks / gets answer","both"],["i","b","","both"],["i","t","","both"],["i","s","","both"],["i","e","","both"]]});
+diagram("#exdg",{rows:[{nodes:[["f","out","Failed step","log and files"]]},{nodes:[["a","run","Explainer agent","reads only"]]},{nodes:[["y","in","You","accept or ignore"]]},{nodes:[["p","core","Change to the pipeline"],["g","out","Pull request","new branch"]]}],
+ edges:[["f","a"],["a","y","suggests"],["y","p"],["y","g"]]});
+</script>
+</body></html>

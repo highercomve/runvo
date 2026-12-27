@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Company (later) · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Later: for a whole company</h1>
+<p class="lead">Several people, roles, and rules that hold for everyone. The first version stays for one person, but is built so this can be added without a rewrite.</p>
+<p class="status" data-status></p>
+<h2>Every action passes two checks</h2>
+<div id="checks"></div>
+<p>It makes no difference whether someone uses the app, Slack or the main agent. The main agent has the rights of the person talking to it, never more.</p>
+<h2 id="roles">Roles in a project</h2>
+<div class="tw"><table><thead><tr><th></th><th>Viewer</th><th>Operator</th><th>Editor</th><th>Project admin</th></tr></thead><tbody>
+<tr><td>See runs, logs and results</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Start and stop runs, answer questions</td><td>No</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Change pipelines, triggers, schedules</td><td>No</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Manage members, logins, secrets, trusted repositories</td><td>No</td><td>No</td><td>No</td><td>Yes</td></tr>
+</tbody></table></div>
+<p>For the whole installation there is an <strong>admin</strong>, who manages users, policies and updates, and an <strong>auditor</strong>, who can read the history and settings but change nothing.</p>
+<h2 id="policies">Company-wide policies</h2>
+<p>An admin sets them. A project can be stricter, never looser. A new policy can be tried out first: it lists what would break without blocking anything.</p>
+<div class="tw"><table><thead><tr><th>Policy</th><th>Example</th></tr></thead><tbody>
+<tr><td>Agents and models</td><td>Only Claude and Codex, only with company keys</td></tr>
+<tr><td>Images, tools and hosts</td><td>Only images from the company's own list</td></tr>
+<tr><td>Approvals</td><td>Production needs someone from “Release”, and never the person who started it</td></tr>
+<tr><td>Outside content</td><td>Nobody may run strangers' code as trusted</td></tr>
+<tr><td>Limits</td><td>Runs, time and agent use per person and project</td></tr>
+<tr><td>Data</td><td>Logs are kept for 90 days</td></tr>
+</tbody></table></div>
+<h2 id="logins">Whose AI account?</h2>
+<div id="acc"></div>
+<p>A subscription belongs to one person, so it is used only in runs that person starts. Webhooks and shared schedules need company API keys or another login the provider allows. “No API keys” stays the rule for your own installation.</p>
+<h2>Three later milestones</h2>
+<ol class="seq">
+<li><h3>M7. Team</h3><p>Invitations, roles, personal and shared logins, API keys, an Inbox for each person.</p><p><strong>Done when</strong> two people share an installation and neither can see or do more than their role allows.</p></li>
+<li><h3>M8. Company</h3><p>Company sign-in such as Google, Microsoft or Okta, policies, approval by a second person, export of the history.</p><p><strong>Done when</strong> a forbidden pipeline is blocked however it is started, and a person who leaves the company loses access.</p></li>
+<li><h3>M9. Separated teams</h3><p>Steps on other machines and stronger isolation, for departments that must be kept apart.</p><p><strong>Done when</strong> two departments run on separate machines from one app.</p></li>
+</ol>
+<h2>What the first version already does for this</h2>
+<ul><li>One place that decides whether someone may do something, and one that checks the rules.</li><li>Every run, change, approval and answer stores who did it.</li><li>Every login and secret has an owner and says who may use it.</li><li>Every chat, phone and notification setting belongs to a user.</li></ul>
+</main><script src="plan.js"></script><script>
+diagram("#checks",{rows:[{nodes:[["a","in","App"],["c","in","Slack, Telegram"],["m","run","Main agent"],["t","in","Triggers"]]},{nodes:[["r","core","1. Role","may this person do it?"]]},{nodes:[["p","core","2. Policy","does the company allow it?"]]},{nodes:[["d","store","Done and recorded","who, what, when"]]}],
+ edges:[["a","r"],["c","r"],["m","r"],["t","r"],["r","p"],["p","d"]]});
+diagram("#acc",{rows:[{nodes:[["p","store","Personal login","Ana's subscription"],["k","store","Company login","API key or bot"]]},{nodes:[["r1","run","Runs Ana starts"],["r2","run","Webhooks, schedules, shared runs"]]}],
+ edges:[["p","r1"],["k","r1"],["k","r2"]]});
+</script>
+</body></html>

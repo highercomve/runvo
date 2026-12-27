@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Triggers and chat · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Triggers and chat</h1>
+<p class="lead">Everything that can start a run follows one path, so a repeated webhook never starts two.</p>
+<p class="status" data-status></p>
+<h2>From event to run</h2>
+<div id="path"></div>
+<p>The event is saved together with the job that handles it, so a crash just after receiving it loses nothing.</p>
+<div class="tw"><table><thead><tr><th>Source</th><th>Starts a run on</th><th>How it connects</th></tr></thead><tbody>
+<tr><td>HTTP</td><td>A call to the pipeline's endpoint</td><td>Token or signature</td></tr>
+<tr><td>GitHub</td><td>New PR, PR comment or review, new issue, issue comment</td><td>GitHub App webhooks</td></tr>
+<tr><td>GitLab</td><td>New merge request, comment, new issue, issue comment</td><td>Project or group webhooks</td></tr>
+<tr><td>Gmail</td><td>A message that matches your filter</td><td>Personal account, IMAP with an app password. Watches one folder, the inbox by default</td></tr>
+<tr><td>Schedule</td><td>Cron expression with a time zone</td><td>Saved in the database</td></tr>
+<tr><td>UI or chat</td><td>You</td><td>Same service as the rest</td></tr>
+</tbody></table></div>
+<p>GitHub, GitLab and HTTP triggers need a public HTTPS address, which Tailscale Funnel provides without opening ports. GitHub doesn't resend deliveries that failed, and GitLab may even switch the webhook off. So the app checks both every few minutes, asks for what is missing and lists what it can't recover.</p>
+<h2>Who can start what</h2>
+<div id="trust"></div>
+<p><strong>Loops:</strong> an agent that comments on a PR must not trigger itself. Everything the app writes carries a hidden mark, and runs per PR are limited.</p>
+<p><strong>Strangers:</strong> what counts is who wrote the code and text, not only who triggered the run. If you comment on a stranger's PR, that run is still untrusted. It waits for your approval of one exact commit, and can only run scripts, without secrets.</p>
+<p>If you want an agent to review an outside PR, you can read it first and choose “run as trusted”. Only you can do that, in the app, for that exact version. It gives the run your login and the pipeline's secrets.</p>
+<h2 id="pause">Pause everything</h2>
+<p>One switch holds all triggers and schedules, for example during a holiday. You can also pause a single project, and set an end date.</p>
+<div id="pausedg"></div>
+<p>Events are still received, so nothing is lost. When the pause ends, none of them starts by itself: you get one message with what came in, and choose what to start. Schedules continue at their next planned time, and the message lists the ones that were skipped. You can still start runs yourself during a pause.</p>
+<h2 id="main-agent">The main agent</h2>
+<div id="agent"></div>
+<p>You choose which agent it is during <a href="onboarding.html">the first start</a>, and can change it later. You talk to it in <a href="chat.html">the app's chat</a>, on Telegram or on Slack. It can create and edit projects and pipelines, start, stop, resume and restart runs, read logs, manage schedules and pass on your answers. It has no shell, no files and no access to Docker, the database or your secrets, only to the control tools.</p>
+<p>A log or a PR comment can contain hidden instructions for it. So starting a run or changing anything shows you exactly what will happen and waits for your button. The server checks the button, not the AI. You can mark pipelines that chat may start directly.</p>
+<p>In Telegram and Slack you can approve small changes: a name, a prompt, a time limit, a schedule, or switching something on or off. Everything else, such as new pipelines, scripts, images and secrets, opens the app with one tap. A proposal alone never contacts an outside server. <code>/status</code>, <code>/runs</code>, <code>/run</code>, <code>/stop</code>, <code>/stopall</code> and <code>/pause</code> work without any AI, so you keep control when a model runs out of quota.</p>
+</main><script src="plan.js"></script><script>
+diagram("#path",{rows:[{nodes:[["h","out","HTTP"],["g","out","GitHub"],["l","out","GitLab"],["m","out","Gmail"],["c","out","Schedule"]]},{nodes:[["v","in","Verify","signature, sender"]]},
+ {nodes:[["d","store","Store once","duplicates stop here"]]},{nodes:[["f","in","Match filters"]]},{nodes:[["r","core","New run"]]}],
+ edges:[["h","v"],["g","v"],["l","v"],["m","v"],["c","v"],["v","d"],["d","f"],["f","r"]]});
+diagram("#trust",{rows:[{nodes:[["o","store","You, schedules, HTTP token"],["m","store","People with write access"],["x","out","Anything by strangers"]]},{nodes:[["g1","gap",""],["g2","gap",""],["ap","in","You approve","one exact commit"]]},{nodes:[["t","core","Trusted run","login and named secrets"],["u","out","Untrusted run","scripts only, no secrets"]]}],
+ edges:[["o","t"],["m","t"],["x","ap"],["ap","u"]]});
+diagram("#pausedg",{rows:[{nodes:[["e","out","Events","GitHub, GitLab, Gmail, HTTP"],["s","in","Schedules"]]},{nodes:[["p","core","Pause is on"]]},{nodes:[["h","store","Held list","saved once"],["n","out","Next planned time"]]},{nodes:[["y","in","You choose","all, some or none"]]},{nodes:[["r","run","Runs"]]}],
+ edges:[["e","p"],["s","p"],["p","h"],["p","n"],["h","y"],["y","r"]]});
+diagram("#agent",{rows:[{nodes:[["ap","in","App chat"],["t","out","Telegram"],["s","out","Slack"]]},{nodes:[["w","in","Your accounts only"]]},{nodes:[["a","run","Main agent"],["cmd","in","Commands","no AI"]]},
+ {nodes:[["m","core","Control tools","risky ones need your button"]]},{nodes:[["p","core","Projects, pipelines"],["r","core","Runs, logs"],["q","core","Questions"]]}],
+ edges:[["ap","w"],["t","w"],["s","w"],["w","a"],["w","cmd"],["a","m"],["cmd","m"],["m","p"],["m","r"],["m","q"]]});
+</script>
+</body></html>

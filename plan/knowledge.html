@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Knowledge · Runvo plan</title><link rel="stylesheet" href="plan.css"></head>
+<body><nav aria-label="Plan pages"></nav><main>
+<h1>Shared knowledge</h1>
+<p class="lead">The whole app learns from its runs. What a Claude step finds out today, a Codex step knows tomorrow.</p>
+<p class="status" data-status></p>
+<h2>How it learns</h2>
+<div id="learn"></div>
+<h2>Two kinds of knowledge</h2>
+<div class="tw"><table><thead><tr><th></th><th>History</th><th>Lessons</th></tr></thead><tbody>
+<tr><td>Examples</td><td>“This test failed 4 times this month.” “Run 7f3a made PR 12 for issue 9.”</td><td>“The tests need Redis.” “Use pnpm here.” “You prefer small PRs.”</td></tr>
+<tr><td>Comes from</td><td>The app's own records, no AI</td><td>Agents, the learner, or you</td></tr>
+<tr><td>Can it be wrong?</td><td>No, it is counted</td><td>Yes, so you approve lessons first</td></tr>
+</tbody></table></div>
+<h2>The daily learner, if you switch it on</h2>
+<p>Once a day, if there is something new, an agent reads the finished runs: failures that were fixed later, your answers and corrections, and what you rejected. It looks at one project at a time, so nothing leaks between them. It suggests new lessons and points out doubles and contradictions, but never changes a lesson itself. You get one bundle in the Inbox. You can change the schedule or switch it off.</p>
+<h2 id="grow">You build how it learns</h2>
+<div id="growd"></div>
+<p>There is no special learning step. In the visual editor every agent step has a setting <strong>Knowledge</strong>: off, read, or read and suggest. So you can build research → plan → review → learn, or a weekly pipeline that only looks for improvements, exactly as you want them. The app offers examples to copy, and nothing runs by itself.</p>
+<p><a href="knowledge-app.html">See a drawing of the pages</a>: knowledge, Inbox, ideas, and the step form.</p>
+<ul><li>Nothing from the internet is used before you approve it.</li><li>What you reject stays with your reason, so agents can see it.</li><li>An idea has “Start a pipeline with this”. You pick which one.</li><li>Afterwards the app compares its own numbers, so you see if the change helped.</li></ul>
+<h2>How agents use it</h2>
+<p>Each step starts with the few lessons that fit best, and can search for more while it works. The run page shows which lessons a step was given, so you can see why it did something.</p>
+<h2>What we learned from other projects</h2>
+<ul><li>A step gets at most three entries by itself. A few good ones help more than many.</li><li>Every entry says when it applies and where it comes from.</li><li>If the code behind an entry has changed, the agent is told to check it first.</li><li>Agents say whether an entry helped or was wrong. You see the count.</li><li>If a test would prevent the problem better than an entry, the app suggests the test.</li></ul>
+<h2>Keeping it correct and safe</h2>
+<ul><li>Every 90 days the app asks you “still true?” about lessons in use. Findings from the internet are put aside until you answer.</li>
+<li>If two lessons contradict each other, you decide.</li>
+<li>Every lesson shows the runs it came from, and can be edited or undone.</li>
+<li>Runs with strangers' code never add anything.</li>
+<li>You can let a project save lessons without asking. They are marked “unconfirmed” and agents only find them by searching.</li>
+<li>Lessons stay in their project until you make them global.</li></ul>
+</main><script src="plan.js"></script><script>
+diagram("#growd",{rows:[{nodes:[["w","out","Internet"],["h2","store","What the app knows","also what you rejected"]]},{nodes:[["rs","run","Your steps","research, plan, learn …"],["rv","run","Your review step","if you want one"]]},{nodes:[["in","in","You approve"]]},{nodes:[["kn","store","Knowledge"],["bi","run","A pipeline you pick","builds the idea"]]},{nodes:[["me","core","Did it help?","counted before and after"]]}],
+ edges:[["w","rs"],["h2","rs"],["h2","rv"],["rs","rv"],["rv","in"],["in","kn"],["in","bi"],["bi","me"],["me","kn"]]});
+diagram("#learn",{rows:[{nodes:[["r","run","Agent steps","any CLI"],["h","store","Finished runs"]]},{nodes:[["s","run","remember"],["l","run","Learner","once a day"]]},{nodes:[["y","in","You approve"],["c","core","Counted by the app"]]},{nodes:[["k","store","Knowledge","lessons and history"]]},{nodes:[["n","run","Next steps"],["m","run","Main agent"]]}],
+ edges:[["r","s"],["h","l"],["s","y"],["l","y"],["h","c"],["y","k"],["c","k"],["k","n"],["k","m"]]});
+</script>
+</body></html>
