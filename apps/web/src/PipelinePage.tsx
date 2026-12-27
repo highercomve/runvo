@@ -3,7 +3,7 @@ import type * as c from "@runvo/core";
 import { type Device, drawPipelineYaml, findHiddenChars, isRepoListedError, openPipelineView, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckingBanner, DrawingView, PageShell, ProblemsList, useStartChecking } from "./components";
+import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, useStartChecking } from "./components";
 import { useScreen, useWatched } from "./useScreen";
 
 export function PipelinePage({
@@ -108,7 +108,7 @@ export function PipelinePage({
           <>
             <span>/</span>
             <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
-              Project
+              <ProjectName client={client} id={projectId} />
             </button>
           </>
         }
@@ -182,7 +182,7 @@ export function PipelinePage({
         <>
           <span>/</span>
           <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
-            Project
+            <ProjectName client={client} id={projectId} />
           </button>
           <span>/</span>
           <span className="font-semibold truncate" style={{ color: "var(--ink)" }}>

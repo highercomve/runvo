@@ -2,7 +2,7 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { formatDuration, openTrustedRepos, showHiddenChars, words } from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { PageShell, ProblemsList, StateBadge } from "./components";
+import { PageShell, ProblemsList, ProjectName, StateBadge } from "./components";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
@@ -129,7 +129,7 @@ export function ProjectPage({
         <>
           <span>/</span>
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
-            Project
+            <ProjectName client={client} id={projectId} />
           </span>
         </>
       }

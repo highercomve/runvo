@@ -99,10 +99,10 @@ export function summarizeGroup(memberNames: c.StepName[], stepMap: Map<c.StepNam
     barrierText = "Waits for all steps in this group";
   } else if (allSkipped) {
     barrier = "skipped";
-    barrierText = "All skipped · next step can continue";
+    barrierText = "All skipped · the next step can go on";
   } else if (allCleared) {
     barrier = "passed";
-    barrierText = anyActive ? "Waiting for active steps" : "All cleared · next step can continue";
+    barrierText = anyActive ? "Waiting for active steps" : "All done · the next step can go on";
   } else if (blockedBy.length > 0) {
     barrier = "blocked";
     barrierText = `Blocked by ${blockedBy.join(", ")}`;

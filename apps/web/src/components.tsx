@@ -3,6 +3,7 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Drawing, showHiddenChars, summarizeGroup, words } from "@runvo/screens";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useState } from "react";
+import { useWatch } from "./useScreen";
 
 export const PauseContext = createContext<{ paused?: string; pauseError?: string; onResume?: () => void; onDismissPauseError?: () => void }>({});
 
@@ -64,6 +65,13 @@ function useLasting(now: boolean): boolean {
     return () => clearTimeout(timer);
   }, [now]);
   return now && lasting;
+}
+
+/** The name of a project; "Project" until it is known. */
+export function ProjectName({ client, id }: { client: Client; id: c.ProjectId }) {
+  const projects = useWatch(() => client.watch("project.list", {}), [client]);
+  const project = projects.is === "ready" ? projects.value.find((entry) => entry.id === id) : undefined;
+  return <>{project ? showHiddenChars(project.name) : "Project"}</>;
 }
 
 export function PageShell({ onHome, right, breadcrumbs, offline = false, children }: { onHome: () => void; right?: ReactNode; breadcrumbs?: ReactNode; offline?: boolean; children: ReactNode }) {
@@ -392,8 +400,6 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
                       : { backgroundColor: "var(--surface)", color: "var(--muted)", borderColor: "var(--line)" }
                   }
                 >
-                  <span className="font-semibold">Barrier</span>
-                  <span>·</span>
                   <span>{summary ? summary.barrierText : "Next step waits for all steps above"}</span>
                 </div>
               </div>

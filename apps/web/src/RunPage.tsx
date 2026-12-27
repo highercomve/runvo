@@ -16,7 +16,7 @@ import {
   words,
 } from "@runvo/screens";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { AskPill, breakableName, CheckingBanner, DrawingView, PageShell, ProblemsList, StateBadge, useStartChecking } from "./components";
+import { AskPill, breakableName, CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, StateBadge, useStartChecking } from "./components";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 const ROW_HEIGHT = 20;
@@ -530,7 +530,7 @@ export function RunPage({
           {projectId && onOpenProject ? (
             <>
               <button type="button" onClick={() => onOpenProject(projectId)} className="cursor-pointer hover:underline">
-                Project
+                <ProjectName client={client} id={projectId} />
               </button>
               <span>/</span>
             </>

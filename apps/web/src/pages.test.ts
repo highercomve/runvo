@@ -315,7 +315,10 @@ steps:
     // Pipeline page shows read-only drawing from YAML with barrier
     await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
     await page.getByRole("heading", { name: "Drawing" }).waitFor();
-    await page.getByText("Barrier").waitFor();
+    await page.getByText("Next step waits for all steps above").waitFor();
+    await page.setViewportSize({ width: 1000, height: 844 });
+    await page.getByRole("button", { name: "Website" }).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
 
     // Run page shows waiting in line, parallel group barrier, continue anyway, blocked SVG/HTML previews, safe text preview, disk use
     await page.goto(`${base}/runs/${run1}`, { waitUntil: "domcontentloaded" });
