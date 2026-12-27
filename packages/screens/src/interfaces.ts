@@ -17,7 +17,7 @@ export interface Device {
   remember: { get(name: string): string | undefined; set(name: string, value: string): void };
 }
 
-export interface HomeScreen extends Screen<{ projects: Loaded<api.ProjectView[]>; openAsks: number; paused?: string; connection: "connected" | "connecting" | "offline" }> {
+export interface HomeScreen extends Screen<{ projects: Loaded<api.ProjectView[]>; openAsks: number; paused?: string; connection: "connected" | "connecting" | "offline"; problems: c.Problem[] }> {
   pause(on: boolean, project?: c.ProjectId): Promise<void>;
   stopEverything(): Promise<void>;
 }
@@ -59,7 +59,7 @@ export interface EditorScreen
   askChoicesAgain(): void;
   save(): Promise<c.Result<c.PipelineId>>;
 }
-export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string } }> {
+export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
   pick(step?: c.StepName): void;
   press(button: c.Button): void;
   confirm(yes: boolean): Promise<c.Result<null>>;

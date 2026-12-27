@@ -9,7 +9,8 @@ export type Handles<Group extends string> = { [A in Of<Group>]: (who: c.Caller, 
 
 /** Somebody at the door: not signed in yet, or a caller. `session` and `listener` come from the web layer. */
 export type Visitor = { caller?: c.Caller; session?: string; listener: Listener; address: string };
-/** The one way in: checks sign-in, input and access, then calls the module, then writes the audit row. A repeated request id gets the first answer again. */
+/** The one way in: checks sign-in, input and access, then calls the module, then writes the audit row. A repeated request id gets the first answer again.
+ *  After a crash between the work and its answer a module may see the same request id twice: whatever must not happen twice is tied to that id in the module's own transaction. */
 export interface Door {
   handle<A extends c.Action>(who: Visitor, action: A, input: unknown, request?: c.RequestId): Promise<c.Result<Operations[A]["out"]>>;
 }

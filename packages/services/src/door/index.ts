@@ -10,6 +10,8 @@ const OPEN: readonly Action[] = ["person.set_up", "person.sign_in", "system.stat
 /** What still works while the app is locked (CONTRACTS 11.2): looking, signing in and out, and a backup. */
 const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign_in", "person.sign_out", "system.backup"];
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 type Handlers = { [A in Action]: (who: Caller, input: Operations[A]["in"], request: RequestId) => Promise<Result<Operations[A]["out"]>> };
 type Schema<T> = { safeParse(input: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[] }[] } } };
 const schemas: { [A in Action]: Schema<Operations[A]["in"]> } = inputs;
@@ -45,7 +47,7 @@ function ofSession({ people }: Services, session: string | undefined, csrf: stri
 function aboutOf(input: unknown): string {
   const fields = new Map(typeof input === "object" && input ? Object.entries(input) : []);
   const found = ["id", "pipeline", "project", "login", "to"].map((name) => fields.get(name)).find((value) => typeof value === "string");
-  return typeof found === "string" ? found.slice(0, 100) : "";
+  return typeof found === "string" && UUID.test(found) ? found : "";
 }
 
 export const makeDoor: Make<Door> = ({ store, clock }, all) => {
@@ -116,7 +118,10 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
       if (locked) return refuse("locked", `The app is locked: ${locked}`);
       if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
       if (!request) return refuse("invalid", "This request has no id.");
-      return once(who, action, checked.value, request);
+      if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);
+      // Never answered from memory: each session must really end.
+      record(who.caller, action, checked.value, true);
+      return call(who, action, checked.value, request);
     },
   };
 };

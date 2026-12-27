@@ -18,7 +18,8 @@ const table: AccessTable = {
   "pipeline.delete": inApp,
   "pipeline.examples": read,
   "pipeline.save_inputs": inApp,
-  "start.now": { ...button, ...bots, cli: "yes", service: "yes" },
+  // Triggers and schedules don't come through the Door: they ask `Starts` for their own pipeline.
+  "start.now": { ...button, ...bots, cli: "yes" },
   "start.held": read,
   "start.release": button,
   "run.list": { ...read, ...bots },

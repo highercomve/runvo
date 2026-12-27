@@ -38,7 +38,8 @@ export const inputs = {
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
   "run.press": z.strictObject({ id: run, button: buttonName, step: stepName.optional(), basis: z.string() }),
-  "run.log": z.strictObject({ execution, from: z.int().min(0) }),
+  // Below zero: that many lines before the end, so a long log opens at its end.
+  "run.log": z.strictObject({ execution, from: z.int().min(-1000) }),
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
   "run.files": z.strictObject({ id: run }),
   "inbox.list": z.strictObject(perProject),

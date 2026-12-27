@@ -169,3 +169,18 @@ test("person.me carries the CSRF value of the session, and sign-out ends it", as
   expect(code(await door.handle(visitor(owner), "person.sign_out", {}, request(1)))).toBe("ok");
   expect(services.people.callerOf({ cookie, write: false }, "local").ok).toBe(false);
 });
+
+test("two sessions that sign out with the same request id both end", async () => {
+  const { door, visitor, owner, services, cookie } = await start();
+  const second = await services.people.open({ password: "a long password" }, "local", "1.1.1.2");
+  if (!second.ok) throw new Error("no second session");
+  await door.handle(visitor(owner), "person.sign_out", {}, request(1));
+  await door.handle({ ...visitor(owner), session: second.value.cookie }, "person.sign_out", {}, request(1));
+  for (const each of [cookie, second.value.cookie]) expect(services.people.callerOf({ cookie: each, write: false }, "local").ok).toBe(false);
+});
+
+test("only ids of things get into the audit log", async () => {
+  const { door, visitor, owner, audit } = await start();
+  await door.handle(visitor(owner), "connection.test", { id: "my password by mistake" }, request(1));
+  expect(audit().at(-1)).toMatchObject({ action: "connection.test", about: "" });
+});

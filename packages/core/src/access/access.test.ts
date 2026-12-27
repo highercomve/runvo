@@ -25,8 +25,8 @@ test("the owner may do everything in the app", () => {
   for (const action of actions) expect(can(me("app"), action)).toBe("yes");
 });
 
-test("a trigger may only start", () => {
-  expect(actions.filter((action) => can(trigger, action) !== "no")).toEqual(["start.now"]);
+test("a trigger can do nothing through the Door: it asks for its own pipeline only", () => {
+  expect(actions.filter((action) => can(trigger, action) !== "no")).toEqual([]);
 });
 
 test("the main agent never approves, and needs a button to change anything", () => {

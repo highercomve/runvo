@@ -77,3 +77,14 @@ test("the origin must be exactly the listener's", () => {
   expect(originAllowed("https://runvo-web.example.ts.net", "https://runvo.example.ts.net")).toBe(false);
   expect(originAllowed(undefined, "https://runvo.example.ts.net")).toBe(false);
 });
+
+test("a right password doesn't free the wrong ones that are still being checked", async () => {
+  const { people, setUp } = start();
+  await setUp();
+  const wrong = Array.from({ length: 9 }, () => people.open({ password: "wrong" }, "private", "9.9.9.9"));
+  const right = people.open({ password: "a long password" }, "private", "9.9.9.9");
+  expect((await right).ok).toBe(true);
+  await Promise.all(wrong);
+  await people.open({ password: "wrong" }, "private", "9.9.9.9");
+  expect(await people.open({ password: "a long password" }, "private", "9.9.9.9")).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("Too many") }] });
+});

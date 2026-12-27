@@ -74,7 +74,8 @@ export const makePeople: Make<People> = ({ store, clock }) => {
     return store.change((tx) => {
       audit(tx, "person.sign_in", listener, address, right ? { user: user.id } : undefined);
       if (!right) return refuse("not_allowed", "Wrong password.");
-      failed.delete(address);
+      // Only this attempt: others that are still being checked keep counting.
+      failed.set(address, (failed.get(address) ?? []).toSpliced((failed.get(address) ?? []).indexOf(now), 1));
       return session(tx, user.id, listener);
     });
   }

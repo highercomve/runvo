@@ -5,3 +5,4 @@ m0/bin/
 *.db-*
 .env*
 test-results/
+laws-report/

@@ -2,10 +2,15 @@
   "name": "runvo",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "apps/*", "tests/fakes"],
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "tests/fakes"
+  ],
   "scripts": {
     "check": "bun tests/check.ts",
-    "fix": "biome check --write packages apps tests"
+    "fix": "biome check --write packages apps tests",
+    "laws": "go run github.com/pantacor/lawgate/cmd/lawgate@v0.2.0 check"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",
@@ -17,6 +22,7 @@
     "@vitejs/plugin-react": "^6.4.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "@runvo/core": "workspace:*"
   }
 }
