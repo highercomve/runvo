@@ -1,0 +1,398 @@
+import { type ExecutionId, type FileId, isCommitSha, isValidGitRef, type PipelineId, type ProjectId, parseRepoUrl, parseSourceCheckResult, trustRules } from "@runvo/core";
+import type { Clock, Ports, Row, Tx } from "@runvo/ports";
+import type { Services } from "../interfaces";
+
+const CHECK_TIMEOUT_SECONDS = 15 * 60;
+const MAX_CHECK_ATTEMPTS = 3;
+const CHECK_POLL_MS = 1000;
+
+/** Setting key holding a project's list of trusted repository URLs. */
+export const trustedReposKey = (project: ProjectId): string => `trusted_repos:${project}`;
+
+type LaunchSpec = Parameters<Ports["backend"]["launch"]>[0];
+
+function isTrustedRepo(value: unknown, repoUrl: string): boolean {
+  return Array.isArray(value) && value.some((entry) => typeof entry === "string" && entry === repoUrl);
+}
+
+function scheduleCheck(tx: Tx, clock: Clock, startId: string, delayMs = CHECK_POLL_MS): void {
+  tx.jobs.add({
+    key: `check_start:${startId}`,
+    notBefore: clock.now() + delayMs,
+    job: { do: "check_start", start: startId },
+  });
+}
+
+function enqueueCleanup(tx: Tx, execution: ExecutionId, disposition: "saved" | "dropped"): void {
+  tx.jobs.add({
+    key: `cleanup_check:${execution}`,
+    job: { do: "cleanup_check", execution, disposition },
+  });
+}
+
+function enqueueDeleteFile(tx: Tx, file: FileId, execution?: ExecutionId, owner?: string, epoch?: number): void {
+  tx.jobs.add({
+    key: `delete_check_file:${file}`,
+    job: {
+      do: "delete_check_file",
+      file,
+      ...(execution && { execution }),
+      ...(owner && { owner }),
+      ...(epoch !== undefined && { epoch }),
+    },
+  });
+}
+
+function updateRequest(tx: Tx, id: string, patch: Partial<Row<"start_requests">>): void {
+  const current = tx.table("start_requests").get(id);
+  if (current) tx.table("start_requests").replace(current, { ...current, ...patch });
+}
+
+function refuseStart(
+  ports: Ports,
+  id: string,
+  problem: string,
+  extra?: Partial<Row<"start_requests">>,
+  cleanup?: { execution: ExecutionId; disposition: "saved" | "dropped" },
+  deleteFile?: { file: FileId; execution?: ExecutionId; owner?: string; epoch?: number },
+): void {
+  ports.store.change((tx) => {
+    const current = tx.table("start_requests").get(id);
+    if (current?.state !== "checking") return;
+    tx.table("start_requests").replace(current, { ...current, ...extra, state: "refused", problem });
+    if (cleanup) enqueueCleanup(tx, cleanup.execution, cleanup.disposition);
+    if (deleteFile) enqueueDeleteFile(tx, deleteFile.file, deleteFile.execution, deleteFile.owner, deleteFile.epoch);
+  });
+}
+
+/** Runs the saved `cleanup_check` job. Repeatable after any crash. */
+export async function cleanupCheck({ backend }: Pick<Ports, "backend">, execution: ExecutionId, disposition: "saved" | "dropped"): Promise<void> {
+  await backend.cleanup(execution, disposition, "nothing");
+}
+
+/**
+ * Runs the saved `delete_check_file` job.
+ * Fences the owner epoch and waits until the execution is quiet so it can never overtake a `publish` in flight.
+ */
+export async function deleteCheckFile({ backend }: Pick<Ports, "backend">, job: { file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }): Promise<void> {
+  if (job.owner && job.epoch !== undefined) {
+    await backend.raise_epoch({ owner: job.owner, epoch: job.epoch + 1 });
+  }
+  if (job.execution) {
+    await backend.stop(job.execution, "cancelled");
+    const facts = await backend.inspect(job.execution);
+    if (facts && facts.state !== "over" && facts.state !== "never_started") {
+      throw new Error(`Check execution ${job.execution} is still running.`);
+    }
+    await backend.cleanup(job.execution, "dropped", "nothing");
+  }
+  await backend.delete_files([job.file]);
+}
+
+/** Marks checking start requests as stopping (all, or for one pipeline), enqueues deletion of any reserved file, and wakes `check_start`. */
+export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId): void {
+  const rows = pipeline ? tx.table("start_requests").find({ pipeline }) : tx.table("start_requests").find();
+  for (const row of rows) {
+    if (row.state !== "checking") continue;
+    if (!row.checkExecution) {
+      tx.table("start_requests").replace(row, {
+        ...row,
+        state: "refused",
+        checkStopping: true,
+        problem: pipeline ? "The pipeline was deleted." : "Stopped.",
+      });
+      if (row.checkoutFile) enqueueDeleteFile(tx, row.checkoutFile);
+    } else if (!row.checkStopping) {
+      tx.table("start_requests").replace(row, { ...row, checkStopping: true });
+      if (row.checkoutFile) enqueueDeleteFile(tx, row.checkoutFile, row.checkExecution, `${row.id}/checkout`, row.checkTry ?? 1);
+      scheduleCheck(tx, clock, row.id, 0);
+    }
+  }
+}
+
+function buildSpec(req: Row<"start_requests">, kind: "source_check" | "checkout", execution: ExecutionId, epoch: number, host: string, env: Record<string, string>): LaunchSpec {
+  return {
+    owner: `${req.id}/${kind}`,
+    epoch,
+    execution,
+    startKey: `check:${req.startKey}`,
+    generation: epoch,
+    kind,
+    image: "helper",
+    env,
+    secrets: [],
+    tools: [],
+    files: { from: kind === "checkout" ? "empty" : "none", siblings: {} },
+    hosts: [host],
+    limits: {
+      seconds: CHECK_TIMEOUT_SECONDS,
+      cpu: 1,
+      memoryMb: 512,
+      diskMb: 10_240,
+      logMb: 10,
+    },
+  };
+}
+
+/**
+ * One step of the crash-safe `check_start` state machine.
+ * Never blocks waiting for the runner; every verdict, retry, and cleanup/delete is saved atomically in a transaction.
+ */
+export async function checkStart(ports: Ports, services: Services, startId: string): Promise<void> {
+  const { store, clock, backend } = ports;
+  const loaded = store.read((tx) => {
+    const req = tx.table("start_requests").get(startId);
+    if (req?.state !== "checking") return undefined;
+    const pipeline = tx.table("pipelines").get(req.pipeline);
+    const saved = pipeline && tx.table("pipeline_versions").get(`${req.pipeline}/${req.version}`);
+    const trusted = pipeline ? tx.table("settings").get(trustedReposKey(pipeline.project))?.value : undefined;
+    return { req, pipeline, saved, trusted };
+  });
+  if (!loaded) return;
+  const { req, pipeline, saved, trusted } = loaded;
+  const stopping = Boolean(req.checkStopping || !pipeline || pipeline.removedAt !== undefined || !saved);
+  const stopReason = !pipeline || pipeline.removedAt !== undefined ? "The pipeline was deleted." : "Stopped.";
+
+  if (stopping || !saved) {
+    if (req.checkExecution) {
+      await backend.stop(req.checkExecution, stopReason);
+      const facts = await backend.inspect(req.checkExecution);
+      if (facts && facts.state !== "over" && facts.state !== "never_started") {
+        store.change((tx) => scheduleCheck(tx, clock, startId));
+        return;
+      }
+    }
+    const exec = req.checkExecution;
+    const file = req.checkoutFile;
+    const owner = req.checkStep === "checkout" ? `${req.id}/checkout` : undefined;
+    const epoch = req.checkTry ?? 1;
+    return refuseStart(
+      ports,
+      startId,
+      stopReason,
+      { checkStopping: true, checkExecution: undefined, checkAdmitted: false },
+      exec ? { execution: exec, disposition: "dropped" } : undefined,
+      file ? { file, execution: exec, owner, epoch } : undefined,
+    );
+  }
+
+  const repoUrl = req.repo;
+  const ref = req.ref;
+  if (!repoUrl || !ref) return refuseStart(ports, startId, "The repository or ref is missing.");
+  const parsed = parseRepoUrl(repoUrl);
+  if (!parsed.ok) return refuseStart(ports, startId, parsed.problems[0]?.text ?? "The repository URL is invalid.");
+  if (!isValidGitRef(ref)) return refuseStart(ports, startId, "The repository ref is invalid.");
+
+  if (!isTrustedRepo(trusted, parsed.value.url)) {
+    const verdict = trustRules.of({
+      starter: req.origin.starter,
+      code: { repositoryListed: false, sameRepository: true, onBranch: false },
+      text: req.origin.text,
+    });
+    return refuseStart(ports, startId, verdict.because);
+  }
+
+  if (req.checkPublished && req.commit && req.checkoutFile) {
+    return finishRun(ports, services, startId, parsed.value.url, saved.compiled);
+  }
+
+  const step: "source_check" | "checkout" = req.commit ? "checkout" : "source_check";
+  const attempt = req.checkStep === step && req.checkTry ? req.checkTry : 1;
+  let execution = req.checkStep === step ? req.checkExecution : undefined;
+  let checkoutFile = req.checkStep === "checkout" ? req.checkoutFile : undefined;
+  let admitted = req.checkStep === step && Boolean(req.checkAdmitted);
+
+  if (!execution || (step === "checkout" && !checkoutFile)) {
+    execution = clock.newId() as ExecutionId;
+    if (step === "checkout") checkoutFile = clock.newId() as FileId;
+    admitted = false;
+    store.change((tx) => {
+      const current = tx.table("start_requests").get(startId);
+      if (current?.state !== "checking") return;
+      tx.table("start_requests").replace(current, {
+        ...current,
+        checkStep: step,
+        checkTry: attempt,
+        checkExecution: execution,
+        checkAdmitted: false,
+        ...(step === "checkout" && { checkoutFile }),
+      });
+    });
+  }
+
+  const env: Record<string, string> = step === "source_check" ? { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_REF: ref } : { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_COMMIT: req.commit ?? "" };
+  const spec = buildSpec(req, step, execution, attempt, parsed.value.host, env);
+
+  if (!admitted) {
+    const launched = await backend.launch(spec);
+    if (!launched.admitted) {
+      if (launched.again) {
+        store.change((tx) => scheduleCheck(tx, clock, startId));
+        return;
+      }
+      return refuseStart(ports, startId, `The ${step === "source_check" ? "source check" : "checkout"} could not start: ${launched.why}.`);
+    }
+    // Item 7: if the runner returned a different execution id (restored older DB) or already cleaned it, lock the app.
+    if (launched.facts && launched.facts.execution !== execution) {
+      const why = "The runner knows another execution for this start check.";
+      await services.system.lock(why);
+      return refuseStart(ports, startId, why, { checkExecution: undefined, checkAdmitted: false });
+    }
+    if (launched.facts?.cleaned) {
+      const why = "The runner has cleaned up a start check that the database still wants.";
+      await services.system.lock(why);
+      return refuseStart(ports, startId, why, { checkExecution: undefined, checkAdmitted: false });
+    }
+    store.change((tx) => {
+      updateRequest(tx, startId, { checkAdmitted: true });
+      scheduleCheck(tx, clock, startId, launched.facts && (launched.facts.state === "over" || launched.facts.state === "never_started") ? 0 : CHECK_POLL_MS);
+    });
+    return;
+  }
+
+  const facts = await backend.inspect(execution);
+  if (!facts || facts.state === "possibly_started" || facts.state === "running") {
+    store.change((tx) => scheduleCheck(tx, clock, startId));
+    return;
+  }
+
+  if (facts.cleaned) {
+    const why = "The runner has cleaned up a start check that the database still wants.";
+    await services.system.lock(why);
+    return refuseStart(ports, startId, why, { checkExecution: undefined, checkAdmitted: false });
+  }
+
+  if (step === "source_check") {
+    if (facts.state !== "over" || !facts.ending?.known || !facts.ending.success) {
+      // Item 6: source checks retry up to 2 more times (3 total) with a fresh execution id after saving cleanup of the old one.
+      if (attempt < MAX_CHECK_ATTEMPTS) {
+        const oldExec = execution;
+        store.change((tx) => {
+          const current = tx.table("start_requests").get(startId);
+          if (current?.state !== "checking" || current.checkStopping) return;
+          enqueueCleanup(tx, oldExec, "dropped");
+          tx.table("start_requests").replace(current, {
+            ...current,
+            checkStep: "source_check",
+            checkTry: attempt + 1,
+            checkExecution: clock.newId() as ExecutionId,
+            checkAdmitted: false,
+          });
+          scheduleCheck(tx, clock, startId, 0);
+        });
+        return;
+      }
+      return refuseStart(ports, startId, "The repository ref could not be checked.", { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "dropped" });
+    }
+
+    // Item 3: read log BEFORE any cleanup, then save verdict AND cleanup_check job in ONE transaction.
+    const lines: string[] = [];
+    for await (const line of backend.read_log(execution, 0)) {
+      if (line.stream === "out") lines.push(line.text);
+    }
+    const checked = parseSourceCheckResult(lines);
+    if (checked && isCommitSha(ref) && checked.commit !== ref) {
+      return refuseStart(ports, startId, "The resolved commit does not match the requested commit.", { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "saved" });
+    }
+    const verdict = trustRules.of({
+      starter: req.origin.starter,
+      code: { repositoryListed: true, sameRepository: true, onBranch: Boolean(checked?.onBranch) },
+      text: req.origin.text,
+    });
+    if (!checked || verdict.trust !== "trusted") {
+      return refuseStart(ports, startId, verdict.because, { ...(checked && { commit: checked.commit }), checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "saved" });
+    }
+    const oldExec = execution;
+    store.change((tx) => {
+      const current = tx.table("start_requests").get(startId);
+      if (current?.state !== "checking" || current.checkStopping) return;
+      enqueueCleanup(tx, oldExec, "saved");
+      tx.table("start_requests").replace(current, {
+        ...current,
+        commit: checked.commit,
+        checkStep: "checkout",
+        checkTry: 1,
+        checkExecution: clock.newId() as ExecutionId,
+        checkoutFile: clock.newId() as FileId,
+        checkAdmitted: false,
+        checkPublished: false,
+      });
+      scheduleCheck(tx, clock, startId, 0);
+    });
+    return;
+  }
+
+  // step === "checkout"
+  if (facts.state === "over" && facts.ending?.known && facts.ending.success) {
+    if (!checkoutFile) throw new Error("checkoutFile must be reserved before publish");
+    const published = await backend.publish(execution, checkoutFile, { owner: spec.owner, epoch: spec.epoch });
+    if (!published.ok) {
+      return refuseStart(
+        ports,
+        startId,
+        published.problems[0]?.text ?? "The checked-out files could not be saved.",
+        { checkExecution: undefined, checkAdmitted: false },
+        { execution, disposition: "dropped" },
+        { file: checkoutFile, execution, owner: spec.owner, epoch: spec.epoch },
+      );
+    }
+    // Item 5: save checkPublished + cleanup_check job in ONE transaction so cleanup outlives the start request.
+    const oldExec = execution;
+    store.change((tx) => {
+      const current = tx.table("start_requests").get(startId);
+      if (current?.state !== "checking") return;
+      enqueueCleanup(tx, oldExec, "saved");
+      tx.table("start_requests").replace(current, { ...current, checkPublished: true });
+    });
+    return finishRun(ports, services, startId, parsed.value.url, saved.compiled);
+  }
+
+  if (attempt < MAX_CHECK_ATTEMPTS) {
+    const oldExec = execution;
+    const oldFile = checkoutFile;
+    store.change((tx) => {
+      const current = tx.table("start_requests").get(startId);
+      if (current?.state !== "checking" || current.checkStopping) return;
+      enqueueCleanup(tx, oldExec, "dropped");
+      if (oldFile) enqueueDeleteFile(tx, oldFile);
+      tx.table("start_requests").replace(current, {
+        ...current,
+        checkStep: "checkout",
+        checkTry: attempt + 1,
+        checkExecution: clock.newId() as ExecutionId,
+        checkoutFile: clock.newId() as FileId,
+        checkAdmitted: false,
+      });
+      scheduleCheck(tx, clock, startId, 0);
+    });
+    return;
+  }
+  const reason =
+    facts.state === "over" && facts.ending?.known && !facts.ending.success && facts.ending.reason ? `The checkout failed: ${facts.ending.reason}.` : "The repository could not be checked out.";
+  return refuseStart(ports, startId, reason, { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "dropped" }, checkoutFile ? { file: checkoutFile } : undefined);
+}
+
+function finishRun(ports: Ports, services: Services, startId: string, repoUrl: string, compiled: Row<"pipeline_versions">["compiled"]): void {
+  ports.store.change((tx) => {
+    const current = tx.table("start_requests").get(startId);
+    if (current?.state !== "checking" || current.run) return;
+    const pipeline = tx.table("pipelines").get(current.pipeline);
+    if (current.checkStopping || !pipeline || pipeline.removedAt !== undefined) {
+      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
+      tx.table("start_requests").replace(current, {
+        ...current,
+        state: "refused",
+        problem: current.checkStopping ? "Stopped." : "The pipeline was deleted.",
+        checkExecution: undefined,
+        checkAdmitted: false,
+      });
+      return;
+    }
+    const run = services.runs.create(tx, { pipeline: current.pipeline, inputs: current.inputs, by: current.by, startKey: current.startKey, origin: current.origin, tapped: true }, compiled, "trusted");
+    const runRow = tx.table("runs").get(run);
+    if (runRow) {
+      tx.table("runs").replace(runRow, { ...runRow, repo: repoUrl, commit: current.commit, checkoutFile: current.checkoutFile });
+    }
+    tx.table("start_requests").replace(current, { ...current, state: "started", run, checkExecution: undefined, checkAdmitted: false });
+  });
+}

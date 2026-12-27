@@ -21,6 +21,16 @@ export interface Tables {
     state: "checking" | "held" | "refused" | "started";
     run?: RunId;
     problem?: string;
+    repo?: string;
+    ref?: string;
+    commit?: string;
+    checkoutFile?: FileId;
+    checkStep?: "source_check" | "checkout";
+    checkTry?: number;
+    checkExecution?: ExecutionId;
+    checkAdmitted?: boolean;
+    checkPublished?: boolean;
+    checkStopping?: boolean;
     at: Time;
   };
   /** Runs. `facts` is the one truth about attempts; `state`, `begin` and `end` repeat it for lists. */
@@ -33,6 +43,9 @@ export interface Tables {
     by: Actor;
     trust: Trust;
     queueKey?: string;
+    repo?: string;
+    commit?: string;
+    checkoutFile?: FileId;
     facts: RunFacts;
     state: RunState;
     begin: Time;

@@ -3,6 +3,7 @@ import { type Actor, type Compiled, ok, type PipelineId, type ProjectId, pipelin
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Make, Pipelines } from "../interfaces";
 import { projectOf, unfinished } from "../projects";
+import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
 import { examples } from "./examples";
 
@@ -162,6 +163,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
         )
           return refuse("changed_meanwhile", "A run of this pipeline isn't over. Stop it first.");
         tx.table("pipelines").replace(row, { ...row, removedAt: clock.now() });
+        stopCheckingStarts(tx, clock, id);
         changed(tx, clock.now(), "pipelines", who.actor);
         return ok(null);
       });

@@ -11,6 +11,8 @@ const table: AccessTable = {
   "project.list": read,
   "project.save": inApp,
   "project.delete": inApp,
+  "project.trusted_repos.get": { ...owner, cli: "yes" },
+  "project.trusted_repos.set": inApp,
   "pipeline.list": { ...read, ...bots },
   "pipeline.get": { ...read, ...bots },
   "pipeline.check": read,
@@ -20,6 +22,7 @@ const table: AccessTable = {
   "pipeline.save_inputs": inApp,
   // Triggers and schedules don't come through the Door: they ask `Starts` for their own pipeline.
   "start.now": { ...button, ...bots, cli: "yes" },
+  "start.get": { ...read, ...bots },
   "start.held": read,
   "start.release": button,
   "run.list": { ...read, ...bots },

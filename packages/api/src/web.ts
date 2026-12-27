@@ -9,10 +9,12 @@ export type Write = { input: unknown; request: string };
 /** Actions that change nothing. All others are writes and need a request id and, with a cookie, the CSRF header. */
 export const READS: readonly Action[] = [
   "project.list",
+  "project.trusted_repos.get",
   "pipeline.list",
   "pipeline.get",
   "pipeline.check",
   "pipeline.examples",
+  "start.get",
   "start.held",
   "run.list",
   "run.get",

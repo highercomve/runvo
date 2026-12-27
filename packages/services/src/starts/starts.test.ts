@@ -1,13 +1,46 @@
 import { expect, test } from "bun:test";
+import type { ExecutionId, ProjectId } from "@runvo/core";
 import { makeWorld, pipeline, request, savePipeline, script, who } from "../runs/world.test";
+import { trustedReposKey } from "./check";
+
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const REPO = "https://github.com/example/repo";
 
 async function start(yaml: string, inputs = {}) {
   const world = makeWorld();
   const program = world.live();
   const id = await savePipeline(program, yaml);
+  const project = world.store.read((tx) => tx.table("pipelines").get(id)?.project) as ProjectId;
   const now = (name = "one") => program.services.starts["start.now"](who, { pipeline: id, inputs }, request(name));
+  const get = (startId: string) => program.services.starts["start.get"](who, { id: startId }, request(`get-${startId}`));
   const runs = () => world.store.read((tx) => tx.table("runs").find());
-  return { ...world, services: program.services, id, now, runs };
+  const requests = () => world.store.read((tx) => tx.table("start_requests").find());
+  return { ...world, services: program.services, id, project, now, get, runs, requests };
+}
+
+function configureRepo(store: ReturnType<typeof makeWorld>["store"], project: ProjectId, repos: string[]) {
+  store.change((tx) => {
+    tx.table("settings").add({ id: trustedReposKey(project), value: repos });
+  });
+}
+
+/** Runs queued `check_start`, `cleanup_check`, and `delete_check_file` jobs until none are left. */
+async function drainChecks(world: ReturnType<typeof makeWorld>, services: ReturnType<ReturnType<typeof makeWorld>["live"]>["services"], startId: string, maxTicks = 25) {
+  for (let i = 0; i < maxTicks; i++) {
+    const req = world.store.read((tx) => tx.table("start_requests").get(startId));
+    if (req?.state === "checking") {
+      await services.starts.check(startId);
+      world.clock.pass(1000);
+    }
+    const jobs = world.store.everything().jobs.filter((j) => j.job.do === "cleanup_check" || j.job.do === "delete_check_file");
+    for (const j of jobs) {
+      if (j.job.do === "cleanup_check") await world.runner.cleanup(j.job.execution, j.job.disposition, "nothing");
+      if (j.job.do === "delete_check_file") await world.runner.delete_files([j.job.file]);
+      world.store.change((tx) => tx.jobs.done(j.id, j.lease));
+    }
+    const after = world.store.read((tx) => tx.table("start_requests").get(startId));
+    if (after?.state !== "checking" && jobs.length === 0) return;
+  }
 }
 
 test("the same tap, sent again, is the same run; another tap is another one", async () => {
@@ -26,7 +59,7 @@ test("what the engine can't do yet is refused in words, and leaves nothing behin
   const cases = {
     "Parallel steps": pipeline(group),
     concurrency: `${pipeline(script("one"))}concurrency: { key: x, on_conflict: queue }\n`,
-    repository: `${pipeline(script("one"))}workspace: { connection: a, repo: b, ref: c }\n`,
+    'connection "public"': `${pipeline(script("one"))}workspace: { connection: github, repo: "${REPO}", ref: main }\n`,
     Approval: pipeline("  - { id: ask, type: approval, message: Go on }\n"),
     "secrets or tools": pipeline(script("one", "    secrets: [KEY]\n")),
     memory: pipeline(script("one", "    resources: { memory: lots }\n")),
@@ -37,6 +70,14 @@ test("what the engine can't do yet is refused in words, and leaves nothing behin
     expect(runs()).toEqual([]);
     expect(store.everything().claims).toEqual({});
   }
+});
+
+test("non-HTTPS repository URLs and URLs with credentials are refused", async () => {
+  const http = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "http://github.com/example/repo", ref: main }\n`);
+  expect(await http.now()).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("HTTPS") }] });
+
+  const creds = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "https://user:token@github.com/example/repo", ref: main }\n`);
+  expect(await creds.now()).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("credentials") }] });
 });
 
 test("wrong inputs and unknown pipelines are refused", async () => {
@@ -53,4 +94,210 @@ test("a pause holds what nobody tapped, and a stranger's start is refused", asyn
   expect(store.change((tx) => services.starts.request(tx, base))).toMatchObject({ ok: false, problems: [{ code: "paused" }] });
   expect(store.change((tx) => services.starts.request(tx, { ...base, tapped: true, origin: { ...origin, starter: "stranger" } }))).toMatchObject({ ok: false });
   expect(await now()).toMatchObject({ ok: true });
+});
+
+test("unlisted repository is refused by trust rules and visible via start.get", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, ["https://github.com/other/repo"]);
+
+  expect(await world.now("unlisted")).toEqual({ ok: true, value: { checking: "page:unlisted" } });
+  expect(await world.get("page:unlisted")).toEqual({ ok: true, value: { state: "checking" } });
+  await drainChecks(world, world.services, "page:unlisted");
+
+  expect(await world.get("page:unlisted")).toMatchObject({ ok: true, value: { state: "refused", problem: expect.stringContaining("trusted list") } });
+  expect(world.runs()).toEqual([]);
+});
+
+test("commit not on any branch (e.g. a fork commit) is refused by trust rules", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: "${COMMIT}" }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+
+  const origLaunch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await origLaunch(spec);
+    if (spec.kind === "source_check") {
+      world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: false }));
+      world.runner.end(spec.execution, { success: true, output: "" });
+    }
+    return answer;
+  };
+
+  expect(await world.now("fork")).toEqual({ ok: true, value: { checking: "page:fork" } });
+  await drainChecks(world, world.services, "page:fork");
+
+  expect(world.requests()[0]).toMatchObject({ state: "refused", commit: COMMIT, problem: expect.stringContaining("branch") });
+  expect(world.runs()).toEqual([]);
+});
+
+test("public repo start uses helper image, saves ids before launch, retries up to 3 times, publishes reserved file, creates run", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+
+  const specs: { kind: string; image: string; hosts: unknown; commit?: string; execution: ExecutionId }[] = [];
+  let checkoutCount = 0;
+  let lostOnce = false;
+  const origLaunch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    if (spec.kind === "checkout" && !lostOnce) {
+      lostOnce = true;
+      throw new Error("connection lost");
+    }
+    specs.push({ kind: spec.kind, image: spec.image, hosts: spec.hosts, commit: spec.env.RUNVO_GIT_COMMIT, execution: spec.execution });
+    const answer = await origLaunch(spec);
+    if (spec.kind === "source_check") {
+      world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+      world.runner.end(spec.execution, { success: true, output: "" });
+    } else if (spec.kind === "checkout") {
+      checkoutCount++;
+      world.runner.end(spec.execution, checkoutCount < 3 ? { success: false, output: "network flake" } : { success: true, output: "" });
+    }
+    return answer;
+  };
+
+  expect(await world.now("ok-repo")).toEqual({ ok: true, value: { checking: "page:ok-repo" } });
+  // Run ticks; the lost connection must throw and NOT consume a try.
+  await expect(world.services.starts.check("page:ok-repo")).resolves.toBeUndefined(); // source_check launch
+  await expect(world.services.starts.check("page:ok-repo")).resolves.toBeUndefined(); // source_check inspect -> commit saved
+  await expect(world.services.starts.check("page:ok-repo")).rejects.toThrow("connection lost"); // checkout try 1 lost
+  await drainChecks(world, world.services, "page:ok-repo");
+
+  // Calling check again is safe and does nothing extra.
+  await world.services.starts.check("page:ok-repo");
+
+  expect(specs.filter((s) => s.kind === "source_check")).toHaveLength(1);
+  expect(specs.filter((s) => s.kind === "checkout")).toHaveLength(3);
+  for (const s of specs) {
+    expect(s.image).toBe("helper");
+    expect(s.hosts).toEqual(["github.com"]);
+    if (s.kind === "checkout") expect(s.commit).toBe(COMMIT);
+  }
+  const req = world.requests()[0];
+  expect(req).toMatchObject({ state: "started", commit: COMMIT, repo: REPO });
+  expect(req?.checkoutFile).toBeTruthy();
+  expect(req?.run).toBeTruthy();
+  expect(await world.get("page:ok-repo")).toEqual({ ok: true, value: { state: "started", run: req?.run } });
+
+  const run = world.runs()[0];
+  expect(run).toMatchObject({ id: req?.run, commit: COMMIT, repo: REPO, checkoutFile: req?.checkoutFile, trust: "trusted" });
+});
+
+test("stop_everything and pipeline.delete end an ongoing check", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world1 = await start(yaml);
+  configureRepo(world1.store, world1.project, [REPO]);
+  expect(await world1.now("s1")).toEqual({ ok: true, value: { checking: "page:s1" } });
+  await world1.services.system["system.stop_everything"](who, {}, request("stop-all"));
+  await drainChecks(world1, world1.services, "page:s1");
+  expect(await world1.get("page:s1")).toMatchObject({ ok: true, value: { state: "refused", problem: "Stopped." } });
+
+  const world2 = await start(yaml);
+  configureRepo(world2.store, world2.project, [REPO]);
+  expect(await world2.now("s2")).toEqual({ ok: true, value: { checking: "page:s2" } });
+  await world2.services.pipelines["pipeline.delete"](who, { id: world2.id }, request("del"));
+  await drainChecks(world2, world2.services, "page:s2");
+  expect(await world2.get("page:s2")).toMatchObject({ ok: true, value: { state: "refused", problem: "The pipeline was deleted." } });
+});
+
+test("start.now refuses a stale version with changed_meanwhile, while a repeated tap keeps its first answer", async () => {
+  const world = await start(pipeline(script("one")));
+  const first = await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 1 }, request("v1"));
+  expect(first.ok).toBe(true);
+  // Save a second version of the pipeline.
+  const saved2 = await world.services.pipelines["pipeline.save"](who, { project: world.project, id: world.id, basedOn: 1, yaml: pipeline(script("two")) }, request("save2"));
+  expect(saved2.ok).toBe(true);
+  // Same request id still returns its first answer.
+  expect(await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 1 }, request("v1"))).toEqual(first);
+  // New request id with old version is refused.
+  expect(await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 1 }, request("v1-again"))).toMatchObject({
+    ok: false,
+    problems: [{ code: "changed_meanwhile", text: "This pipeline was changed meanwhile. Load it again." }],
+  });
+  // New request id with latest version succeeds.
+  expect((await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 2 }, request("v2"))).ok).toBe(true);
+});
+
+test("source_check retries up to 3 times and refuses mismatched commit for exact SHA", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: "${COMMIT}" }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+
+  let tries = 0;
+  const origLaunch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await origLaunch(spec);
+    if (spec.kind === "source_check") {
+      tries++;
+      if (tries < 3) {
+        world.runner.end(spec.execution, { success: false, output: "flake" });
+      } else {
+        const other = "f".repeat(40);
+        world.runner.say(spec.execution, JSON.stringify({ commit: other, onBranch: true }));
+        world.runner.end(spec.execution, { success: true, output: "" });
+      }
+    }
+    return answer;
+  };
+
+  expect(await world.now("mismatch")).toEqual({ ok: true, value: { checking: "page:mismatch" } });
+  await drainChecks(world, world.services, "page:mismatch");
+  expect(tries).toBe(3);
+  expect(await world.get("page:mismatch")).toMatchObject({ ok: true, value: { state: "refused", problem: expect.stringContaining("does not match") } });
+});
+
+test("mismatching execution id returned by runner locks the app and refuses start", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+
+  world.runner.launch = async () => ({
+    admitted: true,
+    facts: { execution: "other-exec" as ExecutionId, state: "over", log: "lost", result: "lost", spool: "lost", cleaned: true },
+  });
+
+  expect(await world.now("other-exec")).toEqual({ ok: true, value: { checking: "page:other-exec" } });
+  await drainChecks(world, world.services, "page:other-exec");
+  expect(world.services.system.locked()).toContain("another execution");
+  expect(await world.get("page:other-exec")).toMatchObject({ ok: true, value: { state: "refused" } });
+});
+
+test("project.trusted_repos get/set validates HTTPS owner/name and deduplicates", async () => {
+  const world = await start(pipeline(script("one")));
+  expect(await world.services.projects["project.trusted_repos.get"](who, { project: world.project }, request("g0"))).toEqual({ ok: true, value: { repos: [] } });
+  expect((await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["http://github.com/a/b"] }, request("s1"))).ok).toBe(false);
+  expect((await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["https://github.com/only-owner"] }, request("s2"))).ok).toBe(false);
+  const okSet = await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: [REPO, REPO] }, request("s3"));
+  expect(okSet).toEqual({ ok: true, value: { repos: [REPO] } });
+  expect(await world.services.projects["project.trusted_repos.get"](who, { project: world.project }, request("g1"))).toEqual({ ok: true, value: { repos: [REPO] } });
+});
+
+test("restart_run on a checked pipeline returns checking id instead of not_found", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+
+  const origLaunch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await origLaunch(spec);
+    if (spec.kind === "source_check") {
+      world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+      world.runner.end(spec.execution, { success: true, output: "" });
+    } else if (spec.kind === "checkout") {
+      world.runner.end(spec.execution, { success: true, output: "" });
+    }
+    return answer;
+  };
+
+  expect(await world.now("r1")).toEqual({ ok: true, value: { checking: "page:r1" } });
+  await drainChecks(world, world.services, "page:r1");
+  const run = world.runs()[0];
+  expect(run).toBeTruthy();
+  if (!run) return;
+  // Mark run succeeded so restart_run is allowed.
+  world.store.change((tx) => tx.table("runs").replace(run, { ...run, state: "succeeded", facts: { ...run.facts, state: "succeeded" } }));
+  const pressed = await world.services.runs["run.press"](who, { id: run.id, button: "restart_run", basis: String(run.facts.basis) }, request("again1"));
+  expect(pressed.ok).toBe(true);
+  if (pressed.ok) expect(pressed.value.checking).toBe("again:again1");
 });

@@ -1,6 +1,7 @@
-import { ok, type ProjectId, type RunState, refuse } from "@runvo/core";
+import { ok, type ProjectId, parseRepoUrl, type RunState, refuse } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import type { Make, Projects } from "../interfaces";
+import { trustedReposKey } from "../starts/check";
 import { changed } from "../system";
 
 export const unfinished = (state: RunState): boolean => state === "queued" || state === "running" || state === "waiting";
@@ -60,6 +61,33 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
         changed(tx, now, "projects", who.actor);
         changed(tx, now, "pipelines", who.actor);
         return ok(null);
+      });
+    },
+    async "project.trusted_repos.get"(_who, { project }) {
+      return store.read((tx) => {
+        if (!projectOf(tx, project)) return missing();
+        const saved = tx.table("settings").get(trustedReposKey(project))?.value;
+        const repos = Array.isArray(saved) ? saved.filter((item): item is string => typeof item === "string") : [];
+        return ok({ repos });
+      });
+    },
+    async "project.trusted_repos.set"(who, { project, repos }) {
+      return store.change((tx) => {
+        if (!projectOf(tx, project)) return missing();
+        const normalized: string[] = [];
+        for (const raw of repos) {
+          const parsed = parseRepoUrl(raw);
+          if (!parsed.ok) return parsed;
+          const segments = parsed.value.url.slice(`https://${parsed.value.host}`.length).split("/").filter(Boolean);
+          if (segments.length < 2) return refuse("invalid", `Repository URL must include owner and name: ${raw}`);
+          if (!normalized.includes(parsed.value.url)) normalized.push(parsed.value.url);
+        }
+        const key = trustedReposKey(project);
+        const existing = tx.table("settings").get(key);
+        if (existing) tx.table("settings").replace(existing, { id: key, value: normalized });
+        else tx.table("settings").add({ id: key, value: normalized });
+        changed(tx, clock.now(), "projects", who.actor);
+        return ok({ repos: normalized });
       });
     },
   };

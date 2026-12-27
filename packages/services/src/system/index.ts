@@ -3,6 +3,7 @@ import { type Actor, ok, type ProjectId, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
+import { stopCheckingStarts } from "../starts/check";
 
 const VERSION = "0.1.0";
 const PAGE = 50;
@@ -94,6 +95,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
       change((tx) => {
         put(tx, pauseId(), {} satisfies Pause);
         all().runs.stopAll(tx);
+        stopCheckingStarts(tx, clock);
         changed(tx, clock.now(), "system", who.actor);
         changed(tx, clock.now(), "projects", who.actor);
       });

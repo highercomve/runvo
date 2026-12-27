@@ -11,31 +11,35 @@ const secret = id<"secret">();
 /** `owner` is what the epoch counts for, for a step `<run id>/<step>`. */
 export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
 export type Epoch = z.infer<typeof epoch>;
-export const launchSpec = z.strictObject({
-  ...epoch.shape,
-  execution,
-  /** The event that started the run (CONTRACTS 1, Start keys). */
-  startKey: z.string().min(1),
-  run: id<"run">().optional(),
-  attempt: id<"attempt">().optional(),
-  generation: z.int().min(1),
-  kind: z.enum(["agent", "script", "main_agent", "checkout", "source_check", "ask_cli", "account_check", "explainer", "learner"]),
-  /** An approved digest, never a name. */
-  image: z.string().regex(/@sha256:[0-9a-f]{64}$/),
-  /** For a script the text of `run`. */
-  script: z.string().max(100_000).optional(),
-  env: z.record(z.string(), z.string()),
-  secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
-  login: z.strictObject({ id: login, folder: z.string() }).optional(),
-  tools: z.array(z.string()),
-  files: z.strictObject({
-    from: z.union([file, z.literal("empty"), z.literal("none")]),
-    /** Resume: go on with the files of that execution. */ goOnWith: execution.optional(),
-    siblings: z.record(z.string(), file),
-  }),
-  hosts: z.union([z.array(z.string()), z.literal("any_public")]),
-  limits: z.strictObject({ seconds: z.number().positive(), cpu: z.number().positive(), memoryMb: z.int().positive(), diskMb: z.int().positive(), logMb: z.int().positive() }),
-});
+export const launchSpec = z
+  .strictObject({
+    ...epoch.shape,
+    execution,
+    /** The event that started the run (CONTRACTS 1, Start keys). */
+    startKey: z.string().min(1),
+    run: id<"run">().optional(),
+    attempt: id<"attempt">().optional(),
+    generation: z.int().min(1),
+    kind: z.enum(["agent", "script", "main_agent", "checkout", "source_check", "ask_cli", "account_check", "explainer", "learner"]),
+    /** An approved digest, never a name — or `"helper"` for `checkout` and `source_check`, where the runner uses its own helper image. */
+    image: z.union([z.string().regex(/@sha256:[0-9a-f]{64}$/), z.literal("helper")]),
+    /** For a script the text of `run`. */
+    script: z.string().max(100_000).optional(),
+    env: z.record(z.string(), z.string()),
+    secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
+    login: z.strictObject({ id: login, folder: z.string() }).optional(),
+    tools: z.array(z.string()),
+    files: z.strictObject({
+      from: z.union([file, z.literal("empty"), z.literal("none")]),
+      /** Resume: go on with the files of that execution. */ goOnWith: execution.optional(),
+      siblings: z.record(z.string(), file),
+    }),
+    hosts: z.union([z.array(z.string()), z.literal("any_public")]),
+    limits: z.strictObject({ seconds: z.number().positive(), cpu: z.number().positive(), memoryMb: z.int().positive(), diskMb: z.int().positive(), logMb: z.int().positive() }),
+  })
+  .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check", {
+    message: 'Image "helper" is only allowed for checkout and source_check.',
+  });
 export type LaunchSpec = z.infer<typeof launchSpec>;
 /** The only facts the engine uses. Container ids, folders and exit codes stay with the backend. */
 export type ExecutionFacts = {

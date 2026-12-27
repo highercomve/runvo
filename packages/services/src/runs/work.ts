@@ -220,6 +220,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       // Jobs of other modules. Each may be repeated, and throws if it must be tried again.
       case "prepare_image":
       case "lock_runner":
+      case "cleanup_check":
+      case "delete_check_file":
         await theirs(job);
         return task.done();
       case "check_start":

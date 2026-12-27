@@ -8,7 +8,7 @@ import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
 import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal } from "./journal";
 
-export type StartParts = Omit<RunnerParts, "journal" | "containers"> & { journal: RunnerJournal; containers: RunnerContainers };
+export type StartParts = Omit<RunnerParts, "journal" | "containers"> & { journal: RunnerJournal; containers: RunnerContainers; helperImage?: string };
 type Refusal = Extract<Awaited<ReturnType<RunnerRequests["launch"]>>, { admitted: false }>;
 
 const isSent = (row: Entry): boolean => row.state === "start_sent" || row.state === "fenced_started";
@@ -32,7 +32,7 @@ export function factsOf(row: Entry): ExecutionFacts {
 }
 
 /** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
-export function makeRunner({ journal, gate, containers, images, networks, files, disk }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
+export function makeRunner({ journal, gate, containers, images, networks, files, disk, helperImage }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
   const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds });
   const beginnings = new Map<ExecutionId, Promise<void>>();
   let journalBroken = false;
@@ -93,14 +93,18 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   }
   async function prepare(spec: LaunchSpec): Promise<string> {
     await restored;
-    if (!images.allowed(spec.image)) throw new Refused(403, "The image isn't approved.");
-    const { volumes } = await images.look(spec.image);
-    const network = await networks.make(spec.execution, spec.hosts);
-    const prepared = await files.prepare(spec, volumes);
+    const isHelper = spec.image === "helper";
+    if (isHelper && spec.kind !== "checkout" && spec.kind !== "source_check") throw new Refused(400, 'Image "helper" is only allowed for checkout and source_check.');
+    if (isHelper && !helperImage) throw new Refused(500, "No image for helper containers is set.");
+    const resolvedSpec: LaunchSpec = isHelper && helperImage ? { ...spec, image: helperImage } : spec;
+    if (!isHelper && !images.allowed(resolvedSpec.image)) throw new Refused(403, "The image isn't approved.");
+    const { volumes } = isHelper ? { volumes: [] } : await images.look(resolvedSpec.image);
+    const network = await networks.make(resolvedSpec.execution, resolvedSpec.hosts);
+    const prepared = await files.prepare(resolvedSpec, volumes);
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
-    if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
+    if (journal.row(resolvedSpec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
-    const id = await containers.create(spec, network.name, prepared.value.mounts, network.proxy);
+    const id = await containers.create(resolvedSpec, network.name, prepared.value.mounts, network.proxy);
     reached("runner.created");
     return id;
   }

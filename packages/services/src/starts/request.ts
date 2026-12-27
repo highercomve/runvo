@@ -1,4 +1,4 @@
-import { type Caller, type Compiled, ok, pipelineText, policyRules, type Result, type RunId, refuse } from "@runvo/core";
+import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, type Result, type RunId, refuse, type Value } from "@runvo/core";
 import type { Clock, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
 import { memoryMb } from "../runs/launch";
@@ -13,7 +13,9 @@ export const byOwner = ({ actor }: Caller): Pick<StartRequest, "by" | "origin" |
 /** What a pipeline may say, but the engine can't do yet. */
 function notYet({ pipeline, steps }: Compiled): Result<null> {
   const no = (what: string, step?: string) => refuse("unavailable", `${what} can't run yet.`, step ? { step } : undefined);
-  if (pipeline.workspace) return no("Pipelines that get code from a repository");
+  if (pipeline.workspace && pipeline.workspace.connection !== "public") {
+    return refuse("unavailable", `Only connection "public" is supported yet; "${pipeline.workspace.connection}" can't run yet.`);
+  }
   if (pipeline.concurrency) return no('Pipelines with "concurrency"');
   for (const { step, group } of steps) {
     if (group) return no("Parallel steps", step.id);
@@ -24,26 +26,63 @@ function notYet({ pipeline, steps }: Compiled): Result<null> {
   return ok(null);
 }
 
+function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Result<{ repo: string; ref: string } | undefined> {
+  const workspace = compiled.pipeline.workspace;
+  if (!workspace) return ok(undefined);
+  const values = { inputs, steps: {} };
+  const repo = pipelineText.fill(workspace.repo, values);
+  if (!repo.ok) return refuse("invalid", `workspace.repo: ${repo.problems[0]?.text ?? "can't be filled in."}`);
+  const ref = pipelineText.fill(workspace.ref, values);
+  if (!ref.ok) return refuse("invalid", `workspace.ref: ${ref.problems[0]?.text ?? "can't be filled in."}`);
+  const checked = parseRepoUrl(repo.value);
+  if (!checked.ok) return checked;
+  if (!ref.value.trim()) return refuse("invalid", "workspace.ref is empty.");
+  return ok({ repo: checked.value.url, ref: ref.value.trim() });
+}
+
 /** Checks a start and makes its run, in one transaction. Without a version it takes the newest. The same start key always gives the same run. */
-export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start: StartRequest, version?: number): Result<{ run: RunId }> {
+export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start: StartRequest, version?: number, mustBeVersion?: number): Result<{ run?: RunId; checking?: string }> {
   const { pipeline: id, by, startKey, origin, tapped } = start;
-  const before = tx.table("start_requests").get(startKey)?.run;
-  if (before) return ok({ run: before });
+  const before = tx.table("start_requests").get(startKey);
+  if (before?.run) return ok({ run: before.run });
+  if (before?.state === "checking") return ok({ checking: before.id });
+  if (before?.state === "refused") return refuse("unavailable", before.problem ?? "This start was refused.");
 
   const pipeline = tx.table("pipelines").get(id);
   const saved = pipeline?.removedAt === undefined ? tx.table("pipeline_versions").get(`${id}/${version ?? pipeline?.version}`) : undefined;
   if (!pipeline || !saved) return refuse("not_found", "There is no such pipeline.");
+  if (mustBeVersion !== undefined && mustBeVersion !== pipeline.version) return refuse("changed_meanwhile", "This pipeline was changed meanwhile. Load it again.");
   if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
   if (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length) return refuse("unavailable", "Only you can start runs yet.");
   const able = notYet(saved.compiled);
   if (!able.ok) return able;
   const inputs = pipelineText.inputs(saved.compiled.pipeline, start.inputs);
   if (!inputs.ok) return inputs;
+  const workspace = resolveWorkspace(saved.compiled, inputs.value);
+  if (!workspace.ok) return workspace;
   const broken = Object.entries(saved.images).find(([, image]) => !image.digest && image.problem);
   if (broken) return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
   // One that is still being fetched is fine: its step waits for the digest.
   const allowed = policyRules.check(saved.compiled, { project: pipeline.project, trust: "trusted", images: Object.keys(saved.images) });
   if (!allowed.ok) return allowed;
+
+  if (workspace.value) {
+    tx.table("start_requests").add({
+      id: startKey,
+      pipeline: id,
+      version: saved.version,
+      inputs: inputs.value,
+      by,
+      startKey,
+      origin,
+      state: "checking",
+      repo: workspace.value.repo,
+      ref: workspace.value.ref,
+      at: clock.now(),
+    });
+    tx.jobs.add({ key: `check_start:${startKey}`, job: { do: "check_start", start: startKey } });
+    return ok({ checking: startKey });
+  }
 
   const request = { id: startKey, pipeline: id, version: saved.version, inputs: inputs.value, by, startKey, origin, state: "checking" as const, at: clock.now() };
   tx.table("start_requests").add(request);

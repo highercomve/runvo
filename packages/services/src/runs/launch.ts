@@ -32,16 +32,16 @@ function environment(step: ScriptStep, facts: RunFacts): Result<Record<string, s
   return fits.ok ? ok(env) : fits;
 }
 
-/** The files of the last step before this one that has any. */
-function filesBefore(facts: RunFacts, step: ScriptStep): LaunchSpec["files"]["from"] {
+/** The files of the last step before this one that has any, or the run's checked-out repository. */
+function filesBefore(facts: RunFacts, step: ScriptStep, checkoutFile?: LaunchSpec["files"]["from"]): LaunchSpec["files"]["from"] {
   if (step.workspace === "none") return "none";
   const names = facts.compiled.steps.map((entry) => entry.step.id);
   const before = names.slice(0, names.indexOf(step.id)).map((name) => facts.attempts.findLast((attempt) => attempt.step === name));
-  return before.findLast((attempt) => attempt?.state === "succeeded" && attempt.files)?.files ?? "empty";
+  return before.findLast((attempt) => attempt?.state === "succeeded" && attempt.files)?.files ?? checkoutFile ?? "empty";
 }
 
 /** What the runner is asked to start. Made only from saved facts, so it is the same each time. "wait": the image is still being fetched. */
-export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey }: Row<"runs">, attempt: Attempt, execution: Row<"executions">): Result<LaunchSpec> | "wait" {
+export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, checkoutFile }: Row<"runs">, attempt: Attempt, execution: Row<"executions">): Result<LaunchSpec> | "wait" {
   const step = facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
   if (step?.type !== "script") return refuse("invalid", "Only script steps can run here.");
   const image = tx.table("pipeline_versions").get(`${pipeline}/${version}`)?.images[step.image];
@@ -67,7 +67,7 @@ export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey }: R
     env: env.value,
     secrets: [],
     tools: [],
-    files: { from: filesBefore(facts, step), ...(goOnWith && { goOnWith }), siblings: {} },
+    files: { from: filesBefore(facts, step, checkoutFile), ...(goOnWith && { goOnWith }), siblings: {} },
     hosts: step.network ?? "any_public",
     limits: { seconds: milliseconds / 1000, cpu: step.resources?.cpu ?? LIMITS.cpu, memoryMb: memory, diskMb: LIMITS.diskMb, logMb: LIMITS.logMb },
   });

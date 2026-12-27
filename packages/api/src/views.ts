@@ -73,6 +73,8 @@ export interface Outputs {
   "project.list": ProjectView[];
   "project.save": ProjectView;
   "project.delete": null;
+  "project.trusted_repos.get": { repos: string[] };
+  "project.trusted_repos.set": { repos: string[] };
   "pipeline.list": Page<PipelineView>;
   "pipeline.get": PipelineView & { yaml: string };
   "pipeline.check": { problems: c.Problem[] };
@@ -80,12 +82,13 @@ export interface Outputs {
   "pipeline.delete": null;
   "pipeline.examples": { name: string; about: string; yaml: string }[];
   "pipeline.save_inputs": PipelineView;
-  "start.now": { run?: c.RunId; waitsFor?: c.AskId };
+  "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
+  "start.get": { state: "checking" | "refused" | "started"; problem?: string; run?: c.RunId };
   "start.held": Page<{ id: string; trigger: c.TriggerId; about: string; at: c.Time }>;
   "start.release": null;
   "run.list": Page<RunLine>;
   "run.get": RunView;
-  "run.press": RunView;
+  "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
   "run.activity": Page<c.Activity>;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];

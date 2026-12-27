@@ -56,17 +56,19 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
         let shown: RunId | undefined = id;
+        let checking: string | undefined;
         if (button === "restart_run") {
           if (unfinished(row.state)) return refuse("not_allowed", "This run isn't over yet.");
           const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: `again:${request}`, ...byOwner(who) }, row.version);
           if (!started.ok) return started;
-          shown = started.value.run;
+          if (started.value.checking) checking = started.value.checking;
+          else shown = started.value.run;
         } else {
           const done = apply(tx, clock, id, { is: "tap", button, by: who.actor, basis: basis === String(row.facts.basis) ? row.facts.basis : -1, ...(step && { step }) });
           if (!done.ok) return done;
         }
         const now = shown && tx.table("runs").get(shown);
-        return now ? ok(runView(tx, now)) : missing();
+        return now ? ok({ ...runView(tx, now), ...(checking && { checking }) }) : missing();
       });
       if (pressed.ok) reached(button === "restart_run" ? "server.start_saved" : button === "stop_run" || button === "stop_step" ? "server.stop_saved" : "server.restart_saved");
       return pressed;

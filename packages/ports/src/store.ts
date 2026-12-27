@@ -30,7 +30,14 @@ export type Job = {
   key: string;
   run?: RunId;
   notBefore?: Time;
-  job: RunJob | { do: "prepare_image"; version: string; image: string } | { do: "check_start"; start: string } | { do: "tidy_up" } | { do: "lock_runner" };
+  job:
+    | RunJob
+    | { do: "prepare_image"; version: string; image: string }
+    | { do: "check_start"; start: string }
+    | { do: "cleanup_check"; execution: ExecutionId; disposition: "saved" | "dropped" }
+    | { do: "delete_check_file"; file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }
+    | { do: "tidy_up" }
+    | { do: "lock_runner" };
 };
 export type Taken = Job & { id: string; lease: string; tries: number };
 export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };

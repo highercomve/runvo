@@ -75,7 +75,7 @@ async function start(): Promise<RunnerRequests> {
   };
   const gate = makeGate(parts);
   await gate.atBoot();
-  return makeRunner({ ...parts, gate }, settings.graceSeconds);
+  return makeRunner({ ...parts, gate, helperImage: settings.helperImage }, settings.graceSeconds);
 }
 const wordsOf = ({ problems }: { problems: Problem[] }) => problems.map((problem) => problem.text).join(" ");
 

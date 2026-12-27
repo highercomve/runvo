@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import type { ExecutionId, LogLine, Time } from "@runvo/core";
 import { LABEL, type LaunchSpec } from "@runvo/protocol";
+import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
 import { isGone, isLeftover, openDocker, Refused, removeOurs, withContainer } from "./docker";
 
-const EXECUTION = "runvo.execution";
+export const EXECUTION = "runvo.execution";
 export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
   ...settings.labels,
   [LABEL.installation]: settings.installation,
@@ -45,21 +46,21 @@ export interface RunnerContainers extends Omit<Containers, "signal"> {
   proxy(): Promise<string | undefined>;
 }
 
-type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
-const mountsFor = (mounts: Mount[]) =>
+export type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
+export const mountsFor = (mounts: Mount[]) =>
   mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { Subpath: mount.subpath, NoCopy: true } }));
 /** What every container gets that runs something: no rights, no writable system, nothing of the image's own start. */
-const locked = (command: string[]) => ({
+export const locked = (command: string[]) => ({
   User: "1000:1000",
   Entrypoint: command,
   Cmd: [],
   Healthcheck: { Test: ["NONE"] },
 });
-const closed = { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, Init: true, RestartPolicy: { Name: "no" }, PidsLimit: 1024 };
+export const closed = { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, Init: true, RestartPolicy: { Name: "no" }, PidsLimit: 1024 };
 
-const markerOf = (execution: string) => `runvo log of ${execution}`;
+export const markerOf = (execution: string) => `runvo log of ${execution}`;
 /** The usual names, in both spellings, since programs differ in which they read. Without these a step can't find its only way out. */
-function proxyEnvironment(proxy?: string): Record<string, string> {
+export function proxyEnvironment(proxy?: string): Record<string, string> {
   if (!proxy) return {};
   const names = { https_proxy: proxy, http_proxy: proxy, no_proxy: "localhost,127.0.0.1" };
   return Object.fromEntries(
@@ -71,6 +72,7 @@ function proxyEnvironment(proxy?: string): Record<string, string> {
 }
 /** The one template for scripts. Nothing in it can be asked for except what `LaunchSpec` names. */
 export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string) {
+  if (spec.kind === "checkout" || spec.kind === "source_check") return checkoutTemplate(spec, network, mounts, labels, proxy);
   if (spec.kind !== "script" || spec.script === undefined) throw new Refused(501, "This version can only run script steps.");
   if (spec.tools.length || spec.login) throw new Refused(501, "This version can't give a script tools or logins.");
   const marker = `echo '${markerOf(spec.execution)}'`;

@@ -95,7 +95,9 @@ export function fakeBackend(): Backend & {
       name.includes("missing") ? refuse("not_found", `There is no image ${name}.`) : ok({ digest: `${name.split(":")[0]}@sha256:${"a".repeat(64)}`, user: "", volumes: [] }),
     set_allowed_images: async () => null,
     async *read_log(id, from) {
-      yield* find(id).log.slice(from);
+      const e = find(id);
+      if (e.facts.cleaned) throw new Error("log unavailable after cleanup");
+      yield* e.log.slice(from);
     },
   };
   const rest = notBuilt<RunnerRequests>("fake runner");
