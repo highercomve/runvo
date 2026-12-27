@@ -232,7 +232,9 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
               {notice}
             </p>
           ) : null}
-          <label htmlFor="connection-name">Name</label>
+          <label htmlFor="connection-name" className="text-sm">
+            Name
+          </label>
           <input
             id="connection-name"
             className="input min-h-11"
@@ -243,7 +245,9 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
             }}
             required
           />
-          <label htmlFor="connection-kind">Provider</label>
+          <label htmlFor="connection-kind" className="text-sm">
+            Provider
+          </label>
           <select
             id="connection-kind"
             className="input min-h-11"
@@ -257,9 +261,13 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
             <option value="github">GitHub</option>
             <option value="gitlab">GitLab</option>
           </select>
-          <label htmlFor="connection-address">HTTPS address</label>
+          <label htmlFor="connection-address" className="text-sm">
+            HTTPS address
+          </label>
           <input id="connection-address" className="input min-h-11" type="url" value={address} onChange={(event) => setAddress(event.target.value)} required />
-          <label htmlFor="connection-token">Token</label>
+          <label htmlFor="connection-token" className="text-sm">
+            Token
+          </label>
           <input id="connection-token" className="input min-h-11" type="password" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="new-password" required />
           <button type="submit" className="btn btn-primary min-h-11 self-start" disabled={busy}>
             Save connection

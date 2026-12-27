@@ -86,7 +86,7 @@ export function fakeBackend(): Backend & {
     },
     async claim_live(firstOriginal, originals) {
       for (const orig of originals) {
-        if (runningOriginals.has(orig)) return refuse("not_allowed", `A container of the original installation (${orig}) is still running on this machine.`);
+        if (runningOriginals.has(orig)) return refuse("not_allowed", `The original installation still has a container on this machine. Run ./setup stop ${orig} in its folder.`);
       }
       const holder = liveClaims.get(firstOriginal);
       if (holder && holder !== "self") return refuse("not_allowed", "Another copy is already live for this installation.");

@@ -205,7 +205,7 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
         for (const c of found) {
           const info = await look(c.Id);
           if (info.state === "running" || info.state === "created") {
-            return refuse("not_allowed", `A container of the original installation (${orig}) is still ${info.state} on this machine.`);
+            return refuse("not_allowed", `The original installation still has a container on this machine. Run ./setup stop ${orig} in its folder.`);
           }
         }
       }
