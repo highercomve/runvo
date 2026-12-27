@@ -1,6 +1,6 @@
 // Runs inside the container, in the shim: one driver per agent CLI turns its own language into ours.
-import type * as c from "./core";
-import type { ShimEvent } from "./protocol";
+import type * as c from "@runvo/core";
+import type { ShimEvent } from "@runvo/protocol";
 
 type Said<E> = E extends { number: number; at: number } ? Omit<E, "number" | "at"> : never;
 export type StartOptions = { session?: string; model?: string; effort?: string; folder: string; tools: { name: string; socket: string }[]; permissions: "allow" | "ask" };

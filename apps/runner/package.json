@@ -1,0 +1,17 @@
+{
+  "name": "@runvo/app-runner",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@runvo/runner": "workspace:*",
+    "@runvo/protocol": "workspace:*",
+    "@runvo/installation": "workspace:*",
+    "@runvo/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@runvo/fakes": "workspace:*"
+  }
+}

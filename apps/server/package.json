@@ -1,0 +1,22 @@
+{
+  "name": "@runvo/app-server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@runvo/core": "workspace:*",
+    "@runvo/api": "workspace:*",
+    "@runvo/ports": "workspace:*",
+    "@runvo/services": "workspace:*",
+    "@runvo/db": "workspace:*",
+    "@runvo/backend": "workspace:*",
+    "@runvo/installation": "workspace:*",
+    "@runvo/protocol": "workspace:*",
+    "hono": "5.0.6"
+  },
+  "devDependencies": {
+    "@runvo/fakes": "workspace:*"
+  }
+}

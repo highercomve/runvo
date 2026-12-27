@@ -1,0 +1,60 @@
+// R2 may extend the events, facts and jobs in this file while it builds `RunRules`; nobody else changes it.
+import { z } from "zod";
+import type { AttemptId, FileId, Given, Result, RunId, Time, UserId } from "./base";
+import type { Compiled, StepName, Value } from "./pipeline";
+
+export const runState = z.enum(["queued", "running", "waiting", "succeeded", "failed", "stopped", "interrupted"]);
+export type RunState = z.infer<typeof runState>;
+export type AttemptState = "pending" | "starting" | "running" | "waiting_input" | "collecting" | "succeeded" | "failed" | "stopped" | "replaced" | "lost" | "skipped";
+export type Actor = { user: UserId } | { service: "trigger" | "schedule" | "main_agent" | "app"; id: string; setUpBy?: UserId };
+/** `known: false` means nothing trustworthy says how it ended; it is never treated as a success. */
+export type Ending = { known: true; success: boolean; endedBeforeSignal: boolean; reason?: string } | { known: false };
+export type Attempt = {
+  id: AttemptId;
+  step: StepName;
+  epoch: number;
+  state: AttemptState;
+  reason?: string;
+  held: boolean;
+  toleratedBy?: Actor;
+  tries: number;
+  nextTryAt?: Time;
+  quiet: boolean;
+  output?: string;
+  files?: FileId;
+};
+export type RunFacts = {
+  id: RunId;
+  compiled: Compiled;
+  inputs: Record<string, Value>;
+  state: RunState;
+  wantStop: boolean /** Newest attempt of a step last. */;
+  attempts: Attempt[] /** Goes up whenever a button could mean something else. */;
+  basis: number;
+};
+export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway"]);
+export type ButtonName = z.infer<typeof buttonName>;
+export type Button = { name: ButtonName; step?: StepName /** Steps that started or may have, and would run again. The page shows them. */; runsAgain: StepName[]; warning?: string };
+export type RunEvent =
+  | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number }
+  | { is: "admitted" | "started" | "quiet" | "stop_confirmed" | "epoch_confirmed"; attempt: AttemptId }
+  | { is: "refused"; attempt: AttemptId; reason: string; again: boolean }
+  | { is: "ended"; attempt: AttemptId; ending: Ending }
+  | { is: "publishing"; attempt: AttemptId }
+  | { is: "saved"; attempt: AttemptId; output: string; files?: FileId }
+  | { is: "not_saved"; attempt: AttemptId; reason: string }
+  | { is: "time" };
+/** What must be done after the transaction. Saved together with the change, so a crash can't lose one. */
+export type RunJob = { do: "launch" | "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup"; attempt: AttemptId } | { do: "look_again"; at: Time };
+
+/** The engine's rules: old facts and one event in, new facts and jobs out. The models in plan/model are replayed against it. */
+export interface RunRules {
+  begin(id: RunId, compiled: Compiled, inputs: Record<string, Value>, given: Given): { facts: RunFacts; jobs: RunJob[] };
+  next(facts: RunFacts, event: RunEvent, given: Given): Result<{ facts: RunFacts; jobs: RunJob[] }>;
+  /** Every page, bot and the CLI shows exactly these buttons, and none that would be refused. */
+  buttons(facts: RunFacts): Button[];
+}
+/** Runs with the same `concurrency` key. Follows queue.model.ts. */
+export interface QueueRules {
+  arrive(mode: "cancel_previous" | "queue" | "skip", holder: RunId | undefined, waiting: RunId[], arriving: RunId): { hold: boolean; replace: RunId[]; skip: boolean };
+}

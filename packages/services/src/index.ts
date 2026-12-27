@@ -1,0 +1,36 @@
+export * from "./door";
+export * from "./interfaces";
+export * from "./live";
+export * from "./people";
+export * from "./pipelines";
+export * from "./projects";
+export * from "./runs";
+export * from "./starts";
+export * from "./system";
+
+import type { Ports } from "@runvo/ports";
+import { makeDoor } from "./door";
+import type { Services } from "./interfaces";
+import { makeLive } from "./live";
+import { makePeople } from "./people";
+import { makePipelines } from "./pipelines";
+import { makeProjects } from "./projects";
+import { makeRuns } from "./runs";
+import { makeStarts } from "./starts";
+import { makeSystem } from "./system";
+
+/** All modules put together. */
+export function makeServices(ports: Ports): Services {
+  const all = (): Services => services;
+  const services: Services = {
+    door: makeDoor(ports, all),
+    projects: makeProjects(ports, all),
+    pipelines: makePipelines(ports, all),
+    starts: makeStarts(ports, all),
+    runs: makeRuns(ports, all),
+    people: makePeople(ports, all),
+    system: makeSystem(ports, all),
+    live: makeLive(ports, all),
+  };
+  return services;
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@runvo/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./browser": "./src/browser.ts",
+    "./bun": "./src/bun.ts"
+  },
+  "dependencies": {
+    "@runvo/core": "workspace:*",
+    "@runvo/api": "workspace:*",
+    "@tanstack/query-core": "5.108.11"
+  },
+  "devDependencies": {
+    "@runvo/fakes": "workspace:*"
+  }
+}

@@ -1,0 +1,116 @@
+import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
+import { agentStep, buttonName, id, knowledgeKind, knowledgeState, runState, stepName, values } from "@runvo/core";
+import { z } from "zod";
+import type { Outputs } from "./views";
+
+const project = id<"project">() satisfies z.ZodType<ProjectId>;
+const pipeline = id<"pipeline">() satisfies z.ZodType<PipelineId>;
+const run = id<"run">() satisfies z.ZodType<RunId>;
+const ask = id<"ask">() satisfies z.ZodType<AskId>;
+const trigger = id<"trigger">() satisfies z.ZodType<TriggerId>;
+const login = id<"login">() satisfies z.ZodType<LoginId>;
+const conversation = id<"conversation">() satisfies z.ZodType<ConversationId>;
+const knowledge = id<"knowledge">() satisfies z.ZodType<KnowledgeId>;
+const execution = id<"execution">() satisfies z.ZodType<ExecutionId>;
+const none = z.strictObject({});
+const page = { next: z.string().optional() };
+const perProject = { project: project.optional(), ...page };
+const name = z.string().trim().min(1).max(100);
+const settings = z.record(z.string(), z.unknown());
+const source = z.strictObject({ kind: z.enum(["link", "run", "commit", "issue", "file", "person"]), ref: z.string(), atCommit: z.string().optional(), quote: z.string().optional() });
+const connectionKind = z.enum(["github", "gitlab", "gmail", "telegram", "slack", "tool", "secret"]);
+
+/** The question of every operation. The server checks each request against it. */
+export const inputs = {
+  "project.list": none,
+  "project.save": z.strictObject({ id: project.optional(), name }),
+  "project.delete": z.strictObject({ id: project }),
+  "pipeline.list": z.strictObject(perProject),
+  "pipeline.get": z.strictObject({ id: pipeline, version: z.int().positive().optional() }),
+  "pipeline.check": z.strictObject({ project, yaml: z.string().max(1_000_000) }),
+  "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
+  "pipeline.delete": z.strictObject({ id: pipeline }),
+  "pipeline.examples": none,
+  "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable() }),
+  "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional() }),
+  "start.held": z.strictObject(perProject),
+  "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
+  "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
+  "run.get": z.strictObject({ id: run }),
+  "run.press": z.strictObject({ id: run, button: buttonName, step: stepName.optional(), basis: z.string() }),
+  "run.log": z.strictObject({ execution, from: z.int().min(0) }),
+  "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
+  "run.files": z.strictObject({ id: run }),
+  "inbox.list": z.strictObject(perProject),
+  "inbox.answer": z.strictObject({ id: ask, text: z.string().min(1) }),
+  "inbox.permit": z.strictObject({ id: ask, allow: z.boolean(), basis: z.string() }),
+  "inbox.approve": z.strictObject({ id: ask, approve: z.boolean(), comment: z.string().optional(), basis: z.string() }),
+  "inbox.allow_more_work": z.strictObject({ id: ask, goOn: z.boolean() }),
+  "agent.list": none,
+  "agent.choices": z.strictObject({ login, askAgain: z.boolean().optional() }),
+  "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
+  "agent.sign_out": z.strictObject({ login }),
+  "agent.save": z.strictObject({ project, name, fields: agentStep.partial() }),
+  "trigger.list": z.strictObject(perProject),
+  "trigger.save": z.strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule"]), on: z.boolean(), settings }),
+  "trigger.delete": z.strictObject({ id: trigger }),
+  "trigger.switch": z.strictObject({ id: trigger, on: z.boolean() }),
+  "connection.list": none,
+  "connection.save": z.strictObject({ id: z.string().optional(), kind: connectionKind, name, settings }),
+  "connection.test": z.strictObject({ id: z.string() }),
+  "connection.delete": z.strictObject({ id: z.string() }),
+  "secret.save": z.strictObject({ project: project.optional(), name, value: z.string().min(1) }),
+  "secret.delete": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId> }),
+  "tool.sign_in": z.strictObject({ tool: z.string() }),
+  "knowledge.search": z.strictObject({ ...perProject, words: z.string().optional(), state: knowledgeState.optional() }),
+  "knowledge.get": z.strictObject({ id: knowledge }),
+  "knowledge.save": z.strictObject({
+    id: knowledge.optional(),
+    basedOn: z.int().optional(),
+    entry: z.strictObject({
+      project: project.optional(),
+      kind: knowledgeKind,
+      topic: z.string(),
+      title: z.string().min(1),
+      appliesWhen: z.string(),
+      body: z.string().min(1),
+      fromInternet: z.boolean(),
+      sources: z.array(source),
+    }),
+  }),
+  "knowledge.decide": z.strictObject({ ids: z.array(knowledge).min(1), decision: z.enum(["approve", "reject", "still_true", "retire"]), reason: z.string().optional() }),
+  "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: z.string() }),
+  "chat.list": z.strictObject(page),
+  "chat.open": z.union([
+    z.strictObject({ id: conversation }),
+    z.strictObject({ kind: z.enum(["normal", "closed"]), about: z.strictObject({ run: run.optional(), pipeline: pipeline.optional() }).optional() }),
+  ]),
+  "chat.send": z.strictObject({ to: conversation, text: z.string().min(1) }),
+  "chat.stop_turn": z.strictObject({ id: conversation }),
+  "chat.decide_proposal": z.strictObject({ id: id<"proposal">() satisfies z.ZodType<ProposalId>, approve: z.boolean(), basis: z.string() }),
+  "person.set_up": z.strictObject({ code: z.string(), name, password: z.string().min(12).max(1000) }),
+  "person.me": none,
+  "person.sign_in": z.union([z.strictObject({ password: z.string().max(1000) }), z.strictObject({ passkey: z.unknown() })]),
+  "person.sign_out": z.strictObject({ everywhere: z.boolean().optional() }),
+  "person.pair": z.strictObject({ with: z.enum(["telegram", "slack"]) }),
+  "person.keys": none,
+  "person.make_key": z.strictObject({ name, may: z.enum(["read", "read_and_run"]), projects: z.union([z.array(project), z.literal("all")]) }),
+  "person.revoke_key": z.strictObject({ id: z.string() }),
+  "system.status": none,
+  "system.pause": z.strictObject({ project: project.optional(), on: z.boolean(), until: z.number().optional(), note: z.string().optional() }),
+  "system.stop_everything": none,
+  "system.settings": none,
+  "system.save_settings": settings,
+  "system.backup": none,
+  "system.audit": z.strictObject(page),
+} satisfies Record<Action, z.ZodType>;
+
+/** Every operation with its question and answer. Doesn't compile if one is missing in `inputs` or `Outputs`. */
+export type Operations = { [A in Action]: { in: z.infer<(typeof inputs)[A]>; out: Outputs[A] } };
+export type NothingExtra<T extends never = Exclude<keyof Outputs | keyof typeof inputs, Action>> = T;
+
+const topicShape = z.union([z.strictObject({ run }), z.strictObject({ log: execution }), z.strictObject({ activity: id<"attempt">() }), z.strictObject({ conversation }), z.literal("overview")]);
+/** What an open page wants to hear about. */
+export const topics = z.array(topicShape).max(20);
+export type Topic = z.infer<typeof topicShape>;
+export const fileId = id<"file">() satisfies z.ZodType<FileId>;

@@ -1,0 +1,16 @@
+{
+  "name": "@runvo/app-setup",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@runvo/installation": "workspace:*",
+    "@runvo/protocol": "workspace:*",
+    "@runvo/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@runvo/fakes": "workspace:*"
+  }
+}

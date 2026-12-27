@@ -1,0 +1,77 @@
+// Every table of `app.db` in M1a, and the one service that writes it. Later milestones add theirs.
+import type { Action, Actor, Compiled, Entry, ExecutionId, FileId, Origin, PipelineId, ProjectId, RunFacts, RunId, RunState, StepName, Time, Trust, UserId, Value } from "@runvo/core";
+import type { ExecutionFacts } from "@runvo/protocol";
+
+export interface Tables {
+  /** Projects */
+  projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time };
+  /** Pipelines */
+  pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
+  /** Pipelines. Never changed, except `images`, where a name gets its approved digest. `id` is `<pipeline>/<version>`. */
+  pipeline_versions: { id: string; pipeline: PipelineId; version: number; yaml: string; compiled: Compiled; images: Record<string, { digest?: string; problem?: string }>; by: Actor; at: Time };
+  /** Starts */
+  start_requests: {
+    id: string;
+    pipeline: PipelineId;
+    version: number;
+    inputs: Record<string, Value>;
+    by: Actor;
+    startKey: string;
+    origin: Origin;
+    state: "checking" | "held" | "refused" | "started";
+    run?: RunId;
+    problem?: string;
+    at: Time;
+  };
+  /** Runs. `facts` is the one truth about attempts; `state`, `begin` and `end` repeat it for lists. */
+  runs: {
+    id: RunId;
+    project: ProjectId;
+    pipeline: PipelineId;
+    version: number;
+    startKey: string;
+    by: Actor;
+    trust: Trust;
+    queueKey?: string;
+    facts: RunFacts;
+    state: RunState;
+    begin: Time;
+    end?: Time;
+  };
+  /** Runs. `position` counts the log records stored so far. */
+  executions: {
+    id: ExecutionId;
+    run: RunId;
+    step: StepName;
+    attempt: string;
+    epoch: number;
+    generation: number;
+    facts?: ExecutionFacts;
+    stopReason?: string;
+    position: number;
+    logOver: boolean;
+    logMissing?: string;
+    disposition?: "saved" | "dropped";
+    cleaned: boolean;
+    begin: Time;
+    end?: Time;
+  };
+  /** Runs. Published files of a step; a published one never changes. */
+  generations: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; state: "publishing" | "published" | "taken_back" | "removing" | "removed"; hash?: string; at: Time };
+  /** Runs. What may still need a folder. */
+  pins: { id: string; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
+  /** Runs */
+  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time };
+  /** People. `secret` is Argon2id, made by `Bun.password`. */
+  users: { id: UserId; name: string; secret: string; createdAt: Time };
+  /** People. `id` is the hash of the cookie, never the cookie. */
+  sessions: { id: string; user: UserId; listener: Listener; csrf: string; createdAt: Time; lastUsed: Time; until: Time };
+  /** System. One row for each setting, also `locked` and the setup code. */
+  settings: { id: string; value: unknown };
+  /** Door */
+  audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean };
+  /** Door. The answer of a write, so that the same request id gets the same answer. Kept for a day. */
+  requests: { id: string; action: Action; answer: unknown; at: Time };
+}
+/** Where a request arrived. Sessions of one don't count on another. */
+export type Listener = "local" | "private" | "public_app";

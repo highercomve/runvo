@@ -1,0 +1,149 @@
+// A contract: everything a client can ask of the server, and what the server tells by itself. Nothing here is ever a secret's value.
+import type * as c from "@runvo/core";
+
+export type ProjectView = { id: c.ProjectId; name: string; paused: boolean; running: number; asks: number };
+export type PipelineView = {
+  id: c.PipelineId;
+  project: c.ProjectId;
+  name: string;
+  on: boolean;
+  version: number;
+  lastRun?: RunLine;
+  images: { name: string; state: "fetching" | "ready" | "failed"; problem?: string }[];
+  savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
+};
+export type RunLine = { id: c.RunId; pipeline: c.PipelineId; name: string; state: c.RunState; startedBy: string; begin: c.Time; end?: c.Time; trust: c.Trust };
+export type StepView = {
+  name: c.StepName;
+  attempt?: c.AttemptId;
+  state: c.AttemptState | "waiting";
+  reason?: string;
+  begin?: c.Time;
+  end?: c.Time;
+  model?: string;
+  calls?: number;
+  continuedAnyway: boolean;
+  executions: c.ExecutionId[];
+};
+/** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
+export type RunView = RunLine & { version: number; compiled: c.Compiled; inputs: Record<string, c.Value>; steps: StepView[]; buttons: c.Button[]; basis: string };
+export type Ask = {
+  id: c.AskId;
+  run?: c.RunId;
+  step?: c.StepName;
+  kind: "question" | "permission" | "approval" | "work_limit" | "finish" | "knowledge" | "start" | "sign_in" | "unclear";
+  title: string;
+  text: string;
+  choices?: string[];
+  until?: c.Time;
+  basis: string;
+};
+export type Choice = { id: string; name: string; description?: string; efforts?: string[] };
+export type AgentView = { login: c.LoginId; agent: c.AgentName; account?: string; state: "ready" | "signed_out" | "quota" | "checking"; slots: number; until?: c.Time };
+export type TriggerView = {
+  id: c.TriggerId;
+  pipeline: c.PipelineId;
+  kind: "http" | "github" | "gitlab" | "gmail" | "schedule";
+  on: boolean;
+  settings: Record<string, unknown>;
+  nextAt?: c.Time;
+  problem?: string;
+};
+export type ConnectionView = {
+  id: string;
+  kind: "github" | "gitlab" | "gmail" | "telegram" | "slack" | "tool" | "secret";
+  name: string;
+  state: "works" | "broken" | "unchecked";
+  usedBy: c.PipelineId[];
+};
+export type MessagePart =
+  | { is: "text"; markdown: string }
+  | { is: "activity"; activity: c.Activity }
+  | { is: "run"; run: c.RunId }
+  | { is: "ask"; ask: c.AskId }
+  | { is: "proposal"; id: c.ProposalId; action: c.Action; shown: string; needs: c.Verdict; basis: string };
+export type Message = { id: string; from: "person" | "agent"; via: c.Entry; at: c.Time; parts: MessagePart[] };
+export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
+/** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
+export type KeyView = { id: string; name: string; may: "read" | "read_and_run"; projects: c.ProjectId[] | "all"; lastUsed?: c.Time };
+export type Page<T> = { items: T[]; next?: string };
+
+/** The answer of every operation. The questions are in `inputs.ts`. */
+export interface Outputs {
+  "project.list": ProjectView[];
+  "project.save": ProjectView;
+  "project.delete": null;
+  "pipeline.list": Page<PipelineView>;
+  "pipeline.get": PipelineView & { yaml: string };
+  "pipeline.check": { problems: c.Problem[] };
+  "pipeline.save": PipelineView;
+  "pipeline.delete": null;
+  "pipeline.examples": { name: string; about: string; yaml: string }[];
+  "pipeline.save_inputs": PipelineView;
+  "start.now": { run?: c.RunId; waitsFor?: c.AskId };
+  "start.held": Page<{ id: string; trigger: c.TriggerId; about: string; at: c.Time }>;
+  "start.release": null;
+  "run.list": Page<RunLine>;
+  "run.get": RunView;
+  "run.press": RunView;
+  "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
+  "run.activity": Page<c.Activity>;
+  "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
+  "inbox.list": Page<Ask>;
+  "inbox.answer": null;
+  "inbox.permit": null;
+  "inbox.approve": null;
+  "inbox.allow_more_work": null;
+  "agent.list": AgentView[];
+  "agent.choices": { models: Choice[]; at: c.Time };
+  "agent.sign_in": { terminal: string };
+  "agent.sign_out": null;
+  "agent.save": { name: string; version: number };
+  "trigger.list": Page<TriggerView>;
+  "trigger.save": TriggerView;
+  "trigger.delete": null;
+  "trigger.switch": TriggerView;
+  "connection.list": ConnectionView[];
+  "connection.save": ConnectionView;
+  "connection.test": ConnectionView;
+  "connection.delete": null;
+  "secret.save": ConnectionView;
+  "secret.delete": null;
+  "tool.sign_in": { terminal: string };
+  "knowledge.search": Page<c.KnowledgeEntry>;
+  "knowledge.get": c.KnowledgeEntry & { uses: number; helped: number; wrong: number; links: { to: c.KnowledgeId; how: string }[] };
+  "knowledge.save": c.KnowledgeEntry;
+  "knowledge.decide": null;
+  "knowledge.link": null;
+  "chat.list": Page<Conversation>;
+  "chat.open": Conversation & { messages: Message[] };
+  "chat.send": Message;
+  "chat.stop_turn": null;
+  "chat.decide_proposal": null;
+  "person.me": { id: c.UserId; name: string; entry: c.Entry /** Sent back in the header `x-runvo-csrf` with every write. */; csrf: string };
+  "person.sign_in": null;
+  "person.sign_out": null;
+  "person.pair": { code: string; until: c.Time };
+  "person.keys": KeyView[];
+  "person.make_key": { key: string; view: KeyView };
+  "person.revoke_key": null;
+  "system.status": { version: string; api: number; needsSetUp: boolean; signedIn: boolean; paused?: { until?: c.Time; note?: string }; locked?: string; problems: c.Problem[] };
+  "system.pause": null;
+  "system.stop_everything": null;
+  "system.settings": Record<string, unknown>;
+  "system.save_settings": null;
+  "system.backup": { file: c.FileId };
+  "system.audit": Page<{ at: c.Time; who: string; action: c.Action; about: string }>;
+  "person.set_up": null;
+}
+
+/** What the server tells open pages by itself. Each has a number, so a client that was away gets what it missed, or `start_over`. */
+export type LiveEvent = { number: number } & (
+  | { is: "run"; run: RunView }
+  | { is: "log"; execution: c.ExecutionId; lines: c.LogLine[] }
+  | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
+  | { is: "asks"; open: number }
+  | { is: "message"; conversation: c.ConversationId; message: Message }
+  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "triggers" | "connections" | "knowledge" | "system" }
+  | { is: "start_over" }
+);

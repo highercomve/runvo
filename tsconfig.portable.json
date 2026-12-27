@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["es2023"], "types": [] },
+  "include": ["packages/core/src", "packages/api/src", "packages/client/src", "packages/screens/src"],
+  "exclude": ["**/*.test.ts", "packages/client/src/browser.ts", "packages/client/src/bun.ts"]
+}

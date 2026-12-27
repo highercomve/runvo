@@ -3,11 +3,11 @@
 Rules and logic are written once and shared by the server, the CLI and every UI. Web, desktop and phone differ only in how they draw.
 
 - The one list of packages, modules and who may use whom: [interfaces/layers.ts](interfaces/layers.ts).
-- The interface of every module, as real TypeScript: [core](interfaces/core.ts), [api](interfaces/api.ts), [protocol](interfaces/protocol.ts), [ports](interfaces/ports.ts), [services](interfaces/services.ts), [agents](interfaces/agents.ts), [runner](interfaces/runner.ts), [client](interfaces/client.ts), [screens](interfaces/screens.ts).
-- To look at: [layers.html](layers.html), made from these files with `bun interfaces/page.ts`.
-- The check: `bun interfaces/check.ts <folder of typescript>`.
+- The interface of every module is in the package itself, for example `packages/core/src/types` or `packages/services/src/interfaces.ts`. Parts that aren't built yet are shells that say so.
+- To look at: [layers.html](layers.html), made with `bun plan/interfaces/page.ts`.
+- The check: `bun run check`.
 
-These files are the starting point of the code: in M1a they move into `packages/`. An interface may change when its module is built; the layer rules below may not, unless the owner agrees.
+An interface may change when its module is built; the layer rules below may not, unless the owner agrees.
 
 ## Layers
 

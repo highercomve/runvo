@@ -1,19 +1,26 @@
 // Builds ../layers.html from layers.ts and the interface files: bun page.ts
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { PACKAGES } from "./layers";
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+/** The file of a package that declares a name. Packages that aren't built yet have a draft beside this file. */
+function fileOf(pkg: string, name: string) {
+  const root = `${import.meta.dir}/../../packages/${pkg}/src`, files = existsSync(root) ? readdirSync(root, { recursive: true }).map(f => `${root}/${f}`).filter(f => f.endsWith(".ts") && !f.endsWith(".test.ts")) : [`${import.meta.dir}/${pkg}.ts`];
+  const text = files.map(f => readFileSync(f, "utf8")).find(t => new RegExp(`export (interface|type) ${name}\\b`).test(t));
+  if (!text) throw new Error(`${pkg} has no interface ${name}`);
+  return text;
+}
 /** The declaration of one name, with the comment above it. */
 function source(pkg: string, name: string) {
-  const text = readFileSync(`${import.meta.dir}/${pkg}.ts`, "utf8"), at = text.search(new RegExp(`export (interface|type) ${name}\\b`));
-  const length = text.slice(at).search(/\n(?=export |type |\/\*\*|\/\/|\n)/), end = length < 0 ? text.length : at + length;
-  const lineBefore = text.lastIndexOf("\n", at - 2) + 1, note = text.slice(lineBefore, at);
-  return esc((note.startsWith("/**") ? note : "") + text.slice(at, end).trimEnd());
+  const text = fileOf(pkg, name), at = text.search(new RegExp(`export (interface|type) ${name}\\b`));
+  const length = text.slice(at).search(/\n(?=export |type |const |\/\*\*|\/\/|\n)/), end = length < 0 ? text.length : at + length;
+  const above = text.lastIndexOf("/**", at), note = above >= 0 && /^\/\*\*(?:(?!\*\/)[^])*\*\/\n$/.test(text.slice(above, at)) ? text.slice(above, at) : "";
+  return esc(note + text.slice(at, end).trimEnd());
 }
 const module = (pkg: string) => ([m, when, does]: [string, string, string]) => `<details><summary>${m} <span>${when}</span><small>${does}</small></summary><pre>${source(pkg, m)}</pre></details>`;
 const card = (n: string) => { const p = PACKAGES[n]!; return `<section id="${n.replace("/", "-")}"><h3><code>${n}</code> ${p.layer}</h3><p>${p.about}</p>
 <p class="meta"><b>Runs in:</b> ${p.runs}. <b>May use:</b> ${p.may.map(m => `<code>${m}</code>`).join(" ") || "nothing"}.${p.implements ? ` <b>Provides:</b> ${p.implements}.` : ""}</p>${p.modules.map(module(n)).join("")}</section>`; };
 const group = (title: string, about: string, names: string[]) => `<h2>${title}</h2><p>${about}</p>${names.map(card).join("")}`;
-const shown = ["core", "api", "client", "screens", "apps/web", "apps/cli", "apps/desktop", "apps/mobile", "ports", "services", "db", "backend", "connectors", "agents", "apps/server", "protocol", "runner", "apps/shim", "apps/proxy"];
+const shown = ["core", "api", "client", "screens", "apps/web", "apps/cli", "apps/desktop", "apps/mobile", "ports", "services", "db", "backend", "connectors", "agents", "apps/server", "protocol", "runner", "installation", "apps/runner", "apps/setup", "apps/shim", "apps/proxy"];
 for (const n of Object.keys(PACKAGES)) if (!shown.includes(n)) throw new Error(`${n} is missing on the page`);
 writeFileSync(`${import.meta.dir}/../layers.html`, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -42,7 +49,7 @@ writeFileSync(`${import.meta.dir}/../layers.html`, `<!doctype html>
 ${group("Shared by all apps", "Tap a module to see its interface.", ["core", "api", "client", "screens"])}
 ${group("The apps", "Each is small: it starts the client library and draws.", ["apps/web", "apps/cli", "apps/desktop", "apps/mobile"])}
 ${group("Server", "", ["services", "ports", "db", "backend", "connectors", "agents", "apps/server"]).replace("<p></p>", "")}
-${group("Running the steps", "Separate programs, because only the runner may use Docker.", ["protocol", "runner", "apps/shim", "apps/proxy"])}
+${group("Running the steps", "Separate programs, because only the runner may use Docker.", ["protocol", "runner", "installation", "apps/runner", "apps/setup", "apps/shim", "apps/proxy"])}
 </main><script src="plan.js"></script><script>
 const P=${JSON.stringify(Object.fromEntries(Object.entries(PACKAGES).map(([n, p]) => [n, [p.about, p.runs, p.may]])))};
 const n=(id,k,t,s)=>[id,k,t,s], uses=list=>list.flatMap(id=>P[id][2].map(to=>[id,to]));

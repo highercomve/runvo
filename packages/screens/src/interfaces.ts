@@ -1,0 +1,120 @@
+// What each screen knows and can do, without drawing anything. Web, phone and desktop draw the same screens in their own way.
+import type * as api from "@runvo/api";
+import type { Client, Loaded, Watched } from "@runvo/client";
+import type * as c from "@runvo/core";
+
+/** A screen has a state to draw and things to do. One small React hook connects any of them. */
+export interface Screen<State> extends Watched<State> {
+  close(): void;
+}
+export type OpenScreen<Input, S extends Screen<unknown>> = (client: Client, device: Device, input: Input) => S;
+/** What only the device can do. */
+export interface Device {
+  openLink(url: string): void;
+  saveFile(name: string, data: AsyncIterable<Uint8Array>): Promise<void>;
+  askForPush(): Promise<string | undefined>;
+  copy(text: string): Promise<void>;
+  remember: { get(name: string): string | undefined; set(name: string, value: string): void };
+}
+
+export interface HomeScreen extends Screen<{ projects: Loaded<api.ProjectView[]>; openAsks: number; paused?: string; connection: "connected" | "connecting" | "offline" }> {
+  pause(on: boolean, project?: c.ProjectId): Promise<void>;
+  stopEverything(): Promise<void>;
+}
+/** One row per item, a group's steps side by side. The same drawing for the editor and the run page. */
+export type Drawing = { rows: { steps: { name: c.StepName; type: c.Step["type"]; title: string; problems: c.Problem[]; state?: api.StepView["state"]; changed?: boolean }[]; group?: c.StepName }[] };
+export type Field = {
+  name: string;
+  label: string;
+  help: string;
+  kind: "text" | "code" | "number" | "switch" | "list" | "condition";
+  value: unknown;
+  choices?: Loaded<api.Choice[]>;
+  problem?: string;
+  inGroup: string;
+};
+/** New, edit, copy, from an example and "apply a proposal" are this one screen. */
+export interface EditorScreen
+  extends Screen<{
+    drawing: Drawing;
+    picked?: c.StepName;
+    fields: Field[];
+    yaml: string;
+    yamlBroken?: c.Problem;
+    canUndo: boolean;
+    canRedo: boolean;
+    canSave: boolean;
+    saving: boolean;
+    changedMeanwhile: boolean;
+  }> {
+  edit(edit: c.Edit): void;
+  pick(step?: c.StepName): void;
+  set(field: string, value: unknown): void;
+  typeYaml(yaml: string): void;
+  undo(): void;
+  redo(): void;
+  /** Where a step may be dropped. The drawing layer only finds the nearest one. */
+  places(step: c.StepName | "new"): c.Place[];
+  insertResultOf(step: c.StepName, field: string): void;
+  askChoicesAgain(): void;
+  save(): Promise<c.Result<c.PipelineId>>;
+}
+export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string } }> {
+  pick(step?: c.StepName): void;
+  press(button: c.Button): void;
+  confirm(yes: boolean): Promise<c.Result<null>>;
+}
+export interface LogScreen extends Screen<{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[] }> {
+  follow(on: boolean): void;
+  earlier(): void;
+  search(words: string): void;
+}
+export interface ActivityScreen extends Screen<{ items: { activity: c.Activity; depth: number; open: boolean }[]; only?: c.ActivityKind[]; errorsOnly: boolean }> {
+  show(only?: c.ActivityKind[]): void;
+  errorsOnly(on: boolean): void;
+  toggle(id: string): void;
+  search(words: string): void;
+}
+export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: api.Ask; draft: string }> {
+  pick(id?: c.AskId): void;
+  type(text: string): void;
+  answer(): Promise<c.Result<null>>;
+  decide(yes: boolean, comment?: string): Promise<c.Result<null>>;
+}
+export interface ChatScreen extends Screen<{ conversation: Loaded<api.Conversation>; messages: api.Message[]; draft: string; working: boolean; notSent: string[] }> {
+  type(text: string): void;
+  send(): Promise<void>;
+  stop(): Promise<void>;
+  decide(proposal: c.ProposalId, yes: boolean): Promise<c.Result<null>>;
+}
+export interface KnowledgeScreen extends Screen<{ entries: Loaded<c.KnowledgeEntry[]>; picked?: c.KnowledgeEntry; marked: c.KnowledgeId[] }> {
+  search(words: string, state?: c.KnowledgeState): void;
+  pick(id?: c.KnowledgeId): void;
+  mark(ids: c.KnowledgeId[]): void;
+  decide(decision: c.KnowledgeDecision, reason?: string): Promise<c.Result<null>>;
+  save(entry: api.Operations["knowledge.save"]["in"]): Promise<c.Result<null>>;
+}
+export interface TriggersScreen extends Screen<{ triggers: Loaded<api.TriggerView[]>; held: Loaded<api.Page<{ id: string; about: string }>> }> {
+  save(trigger: api.Operations["trigger.save"]["in"]): Promise<c.Result<null>>;
+  switch(id: c.TriggerId, on: boolean): Promise<void>;
+  release(ids: string[], start: boolean): Promise<void>;
+}
+export interface ConnectionsScreen extends Screen<{ connections: Loaded<api.ConnectionView[]>; agents: Loaded<api.AgentView[]> }> {
+  test(id: string): Promise<void>;
+  signIn(what: { agent: c.AgentName } | { tool: string }): Promise<SignInScreen>;
+}
+export interface SignInScreen extends Screen<{ done: boolean; link?: string; problem?: string }> {
+  type(keys: Uint8Array): void;
+  shown: AsyncIterable<Uint8Array>;
+}
+export interface SetupScreen extends Screen<{ steps: { name: string; state: "done" | "now" | "later" | "skipped" }[]; problem?: string }> {
+  next(answers: Record<string, unknown>): Promise<void>;
+  skip(): void;
+}
+
+/** The words and colours for states, the same everywhere: "unclear", never "lost". */
+export interface Words {
+  state(state: api.StepView["state"] | c.RunState): { label: string; tone: "quiet" | "busy" | "good" | "bad" | "asks" };
+  button(button: c.Button): { label: string; explains?: string };
+  time(from: c.Time, now: c.Time): string;
+}

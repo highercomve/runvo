@@ -1,0 +1,16 @@
+{
+  "name": "@runvo/services",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@runvo/core": "workspace:*",
+    "@runvo/api": "workspace:*",
+    "@runvo/ports": "workspace:*"
+  },
+  "devDependencies": {
+    "@runvo/fakes": "workspace:*"
+  }
+}

@@ -1,0 +1,129 @@
+// What the server asks of the runner.
+import type * as c from "@runvo/core";
+import { id } from "@runvo/core";
+import { z } from "zod";
+import type { ShimEvent, ShimLine } from "./shim";
+
+const execution = id<"execution">();
+const file = id<"file">();
+const login = id<"login">();
+const secret = id<"secret">();
+/** `owner` is what the epoch counts for, for a step `<run id>/<step>`. */
+export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
+export type Epoch = z.infer<typeof epoch>;
+export const launchSpec = z.strictObject({
+  ...epoch.shape,
+  execution,
+  /** The event that started the run (CONTRACTS 1, Start keys). */
+  startKey: z.string().min(1),
+  run: id<"run">().optional(),
+  attempt: id<"attempt">().optional(),
+  generation: z.int().min(1),
+  kind: z.enum(["agent", "script", "main_agent", "checkout", "source_check", "ask_cli", "account_check", "explainer", "learner"]),
+  /** An approved digest, never a name. */
+  image: z.string().regex(/@sha256:[0-9a-f]{64}$/),
+  /** For a script the text of `run`. */
+  script: z.string().max(100_000).optional(),
+  env: z.record(z.string(), z.string()),
+  secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
+  login: z.strictObject({ id: login, folder: z.string() }).optional(),
+  tools: z.array(z.string()),
+  files: z.strictObject({
+    from: z.union([file, z.literal("empty"), z.literal("none")]),
+    /** Resume: go on with the files of that execution. */ goOnWith: execution.optional(),
+    siblings: z.record(z.string(), file),
+  }),
+  hosts: z.union([z.array(z.string()), z.literal("any_public")]),
+  limits: z.strictObject({ seconds: z.number().positive(), cpu: z.number().positive(), memoryMb: z.int().positive(), diskMb: z.int().positive(), logMb: z.int().positive() }),
+});
+export type LaunchSpec = z.infer<typeof launchSpec>;
+/** The only facts the engine uses. Container ids, folders and exit codes stay with the backend. */
+export type ExecutionFacts = {
+  execution: c.ExecutionId;
+  state: "never_started" | "possibly_started" | "running" | "over";
+  why?: string;
+  ending?: c.Ending;
+  log: "complete" | "lost" | number;
+  result: "complete" | "lost" | "none";
+  spool: "complete" | "lost" | number;
+};
+
+/** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
+export interface RunnerRequests {
+  launch(
+    spec: LaunchSpec,
+  ): Promise<
+    | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
+    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" /** False: this is final. */; again: boolean }
+  >;
+  /** A fence: confirmed means that it can never start any more. */
+  stop(execution: c.ExecutionId, reason: string): Promise<{ confirmed: true }>;
+  raise_epoch(to: Epoch): Promise<{ confirmed: true }>;
+  block(what: { login?: c.LoginId; secret?: c.SecretId; version: number }): Promise<{ confirmed: true }>;
+  lock(reason: string): Promise<{ confirmed: true }>;
+  update_mode(on: boolean): Promise<{ quiet: boolean }>;
+  inspect(execution: c.ExecutionId): Promise<ExecutionFacts | null>;
+  list(): Promise<ExecutionFacts[]>;
+  list_installations(): Promise<{ id: string; roles: string[] }[]>;
+  usage(): Promise<{ diskFreeMb: number; memoryFreeMb: number }>;
+  collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
+  /** Files are safely on disk before this answers. */
+  publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch): Promise<c.Result<{ hash: string }>>;
+  /** Undoes `publish` when the result could not be saved. */
+  take_back(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
+  copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
+  delete_files(files: c.FileId[]): Promise<null>;
+  cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped"): Promise<null>;
+  prepare_image(name: string): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
+  set_allowed_images(digests: string[]): Promise<null>;
+  auth_session(login: c.LoginId, agent: c.AgentName): Promise<{ execution: c.ExecutionId; folder: string }>;
+  clean_login(login: c.LoginId, folder: string): Promise<null>;
+  use_login(login: c.LoginId, folder: string): Promise<null>;
+  read_log(execution: c.ExecutionId, from: number): AsyncIterable<c.LogLine>;
+  /** Base64 pieces, one JSON string per line. */
+  read_artifact(file: c.FileId): AsyncIterable<string>;
+  read_spool(execution: c.ExecutionId, from: number): AsyncIterable<ShimEvent>;
+  connect_shim(execution: c.ExecutionId): Promise<ShimLine>;
+  open_terminal(execution: c.ExecutionId): Promise<Terminal>;
+}
+export interface Terminal {
+  write(keys: Uint8Array): void;
+  resize(columns: number, rows: number): void;
+  output: AsyncIterable<Uint8Array>;
+  close(): void;
+}
+
+/** The parameters of every request, in order. The runner checks each one; Docker words don't appear. */
+export const runnerInputs = {
+  launch: z.tuple([launchSpec]),
+  stop: z.tuple([execution, z.string()]),
+  raise_epoch: z.tuple([epoch]),
+  block: z.tuple([z.strictObject({ login: login.optional(), secret: secret.optional(), version: z.int() })]),
+  lock: z.tuple([z.string()]),
+  update_mode: z.tuple([z.boolean()]),
+  inspect: z.tuple([execution]),
+  list: z.tuple([]),
+  list_installations: z.tuple([]),
+  usage: z.tuple([]),
+  collect: z.tuple([execution]),
+  publish: z.tuple([execution, file, epoch]),
+  take_back: z.tuple([file, execution]),
+  copy: z.tuple([file, execution]),
+  delete_files: z.tuple([z.array(file)]),
+  cleanup: z.tuple([execution, z.enum(["saved", "dropped"])]),
+  prepare_image: z.tuple([z.string()]),
+  set_allowed_images: z.tuple([z.array(z.string())]),
+  auth_session: z.tuple([login, z.string()]),
+  clean_login: z.tuple([login, z.string()]),
+  use_login: z.tuple([login, z.string()]),
+  read_log: z.tuple([execution, z.int().min(0)]),
+  read_artifact: z.tuple([file]),
+  read_spool: z.tuple([execution, z.int().min(0)]),
+  connect_shim: z.tuple([execution]),
+  open_terminal: z.tuple([execution]),
+} satisfies { [R in keyof RunnerRequests]: z.ZodType<Parameters<RunnerRequests[R]>> };
+
+/** HTTP over the runner's unix socket: `POST /<request>` with the parameters as a JSON array.
+ *  An answer is JSON. `STREAMS` answer with one JSON value per line until they end. A refused parameter is status 400, anything unexpected 500 with `{ error }`. */
+export const RUNNER_SOCKET = "/run/runvo/runner.sock";
+export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_spool"];

@@ -37,7 +37,7 @@ memories; automatic switching to another agent when quota ends; importing skills
 | HTTP API | Hono + Zod; one own list of operations that server and clients share ([LAYERS.md](LAYERS.md)) | Web-standard and small. Hono's own typed client would make every app depend on the server's code |
 | UI | React 19 + Vite, TanStack Router, Query (its core, in the client library), Tailwind + shadcn/ui | Private dashboard: no need for TanStack Start's server rendering |
 | Pipeline editor | Drag and drop in our own columns and rows (`dnd-kit`, or plain pointer events as in the prototype); CodeMirror 6 for YAML | A free canvas such as React Flow allows drawings that aren't valid pipelines, and is poor on phones. Monaco is heavy and poor on phones |
-| Database | `bun:sqlite`, WAL, `synchronous=FULL`, Drizzle | One process writes `app.db`. The volume must be a local disk |
+| Database | `bun:sqlite`, WAL, `synchronous=FULL`, SQL files for migrations | One process writes `app.db`. No Drizzle: the services see only a small table interface (`packages/ports`), so it would add a layer nobody uses. The volume must be a local disk |
 | Workflow engine | Own small state machine in SQLite | Temporal, Restate, Windmill and Kestra add a service and would still leave Docker and agent recovery to us |
 | Agent protocol | Our `AgentDriver` interface: ACP where it is native, the CLI's own stream elsewhere | One weak adapter can be replaced without touching the engine |
 | Docker | Engine API with Bun's `fetch` over the unix socket | Tested on Bun 1.3.5 with Engine 29. dockerode has stream problems reported on Bun |
@@ -59,7 +59,7 @@ running step.
   The server talks to a running step through a socket folder that only that step and the server share (CONTRACTS 1.1). All of this sits behind one interface, `Backend`, so another platform can replace it later (section 16).
 - **egress proxy**: the only way out for steps (CONTRACTS 7).
 
-**Code layers** ([LAYERS.md](LAYERS.md), [layers.html](layers.html)). `core` (rules) and `api` (every operation) are shared by server, CLI and all UIs. On the client side `client` talks to the server and `screens` holds what each screen knows and does, without drawing; web, and later desktop and phone, only draw. On the server side `services` does the work and reaches SQLite, the runner, GitHub, chats and the CLIs only through interfaces (`ports`). Imports go down only, checked by a test. The interface of every module is in [interfaces/](interfaces/layers.ts).
+**Code layers** ([LAYERS.md](LAYERS.md), [layers.html](layers.html)). `core` (rules) and `api` (every operation) are shared by server, CLI and all UIs. On the client side `client` talks to the server and `screens` holds what each screen knows and does, without drawing; web, and later desktop and phone, only draw. On the server side `services` does the work and reaches SQLite, the runner, GitHub, chats and the CLIs only through interfaces (`ports`). Imports go down only, checked by a test. The interface of every module is in the code of `packages/`, listed in [interfaces/layers.ts](interfaces/layers.ts).
 
 ## 4. Pipelines
 

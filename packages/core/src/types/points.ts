@@ -1,0 +1,33 @@
+// Named places in the code where a crash test can kill the program (plan/TESTS.md). Outside such a test this does nothing.
+export type Point =
+  | "server.event_saved"
+  | "server.launch_saved"
+  | "server.launch_sent"
+  | "server.result_copied"
+  | "server.publish_noted"
+  | "server.published"
+  | "server.result_saved"
+  | "server.stop_saved"
+  | "server.restart_saved"
+  | "server.log_written"
+  | "server.start_saved"
+  | "runner.before_create"
+  | "runner.created"
+  | "runner.before_start"
+  | "runner.started"
+  | "runner.before_network"
+  | "runner.network_made"
+  | "runner.stop_noted"
+  | "runner.signal_sent"
+  | "runner.renamed"
+  | "runner.cleaning"
+  | "setup.first_database"
+  | "setup.databases"
+  | "setup.markers";
+let hook: ((point: Point) => void) | undefined;
+/** Called by the code at each place. */
+export const reached = (point: Point): void => hook?.(point);
+/** Called once at the start of a program, only in a crash test. */
+export const onPoint = (work: (point: Point) => void): void => {
+  hook = work;
+};

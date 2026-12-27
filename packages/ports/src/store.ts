@@ -1,0 +1,78 @@
+import type { Actor, ExecutionId, FileId, Given, KnowledgeId, LogLine, ProjectId, Result, RunId, RunJob, Time } from "@runvo/core";
+import type { Tables } from "./rows";
+
+/** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
+type Now<T> = T extends PromiseLike<unknown> ? never : T;
+export interface Store {
+  change<T>(work: (tx: Tx) => Now<T>): T;
+  read<T>(work: (tx: ReadTx) => Now<T>): T;
+  /** Called after a transaction that added events is safely saved. */
+  saved(tell: (upTo: number) => void): () => void;
+  /** A consistent copy for the backup. */
+  snapshot(to: string): Promise<void>;
+  close(): void;
+}
+export type Row<N extends keyof Tables> = Tables[N];
+export type Page = { limit: number /** The id of the last row of the page before. */; next?: string };
+export interface ReadTable<R extends { id: string }> {
+  get(id: R["id"]): R | undefined;
+  /** Newest id first. Fields that aren't given don't matter. */
+  find(where?: Partial<R>, page?: Page): R[];
+}
+export interface Table<R extends { id: string }> extends ReadTable<R> {
+  /** Throws if the id exists. */
+  add(row: R): void;
+  /** False, and nothing changed, if the stored row is no longer `was`. */
+  replace(was: R, row: R): boolean;
+  remove(id: R["id"]): void;
+}
+export type Job = { key: string; run?: RunId; notBefore?: Time; job: RunJob | { do: "prepare_image"; version: string; image: string } | { do: "check_start"; start: string } | { do: "tidy_up" } };
+export type Taken = Job & { id: string; lease: string; tries: number };
+export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };
+export interface ReadTx {
+  table<N extends keyof Tables>(name: N): ReadTable<Tables[N]>;
+  events: { after(number: number, limit: number): SavedEvent[]; last(): number };
+}
+export interface Tx extends ReadTx {
+  table<N extends keyof Tables>(name: N): Table<Tables[N]>;
+  events: ReadTx["events"] & { add(event: Omit<SavedEvent, "number">): number };
+  jobs: {
+    /** A job with a key that is still waiting is the same job. */
+    add(job: Job): void;
+    take(now: Time, seconds: number): Taken | undefined;
+    /** False if the lease is no longer ours: somebody else has the job now. */
+    done(id: string, lease: string): boolean;
+    again(id: string, lease: string, at: Time): boolean;
+  };
+  /** The run that has this start key; the first one to ask gets it for good. One event starts one run. */
+  claim(startKey: string, run: RunId): RunId;
+  /** M2c */
+  searchKnowledge?(words: string, project: ProjectId | undefined, limit: number): KnowledgeId[];
+}
+
+/** One append-only file per execution (CONTRACTS 8). */
+export interface LogStore {
+  create(execution: ExecutionId): Promise<void>;
+  /** Safely on disk before it answers. The first line must have the position that comes next. */
+  append(execution: ExecutionId, lines: LogLine[]): Promise<void>;
+  /** After the transaction with that position is saved: writes the number beside the log. */
+  confirm(execution: ExecutionId, position: number): Promise<void>;
+  /** At a start: cuts what the database doesn't know. A problem means that the database is an old copy: lock. */
+  compare(execution: ExecutionId, position: number): Promise<Result<null>>;
+  read(execution: ExecutionId, from: number, limit: number): Promise<LogLine[]>;
+  remove(execution: ExecutionId): Promise<void>;
+}
+/** Files the server itself keeps, by id. */
+export interface Files {
+  /** Safely on disk before it answers. */
+  save(id: FileId, data: AsyncIterable<Uint8Array>): Promise<{ hash: string; size: number }>;
+  read(id: FileId): AsyncIterable<Uint8Array>;
+  remove(id: FileId): Promise<void>;
+}
+export interface Clock {
+  now(): Time;
+  newId(): string;
+  /** Runs work later; the answer cancels it. */
+  after(milliseconds: number, work: () => void): () => void;
+}
+export const given = (clock: Clock): Given => ({ now: clock.now(), newId: () => clock.newId() });

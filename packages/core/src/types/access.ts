@@ -1,0 +1,97 @@
+import type { ProjectId, Result, UserId } from "./base";
+import type { Compiled } from "./pipeline";
+import type { Actor } from "./runs";
+
+/** Every action of the app by name. `api.ts` must describe each one, and `AccessTable` must decide on each one, or it doesn't compile. */
+export type Action =
+  | "project.list"
+  | "project.save"
+  | "project.delete"
+  | "pipeline.list"
+  | "pipeline.get"
+  | "pipeline.check"
+  | "pipeline.save"
+  | "pipeline.delete"
+  | "pipeline.examples"
+  | "pipeline.save_inputs"
+  | "start.now"
+  | "start.held"
+  | "start.release"
+  | "run.list"
+  | "run.get"
+  | "run.press"
+  | "run.log"
+  | "run.activity"
+  | "run.files"
+  | "inbox.list"
+  | "inbox.answer"
+  | "inbox.permit"
+  | "inbox.approve"
+  | "inbox.allow_more_work"
+  | "agent.list"
+  | "agent.choices"
+  | "agent.sign_in"
+  | "agent.sign_out"
+  | "agent.save"
+  | "trigger.list"
+  | "trigger.save"
+  | "trigger.delete"
+  | "trigger.switch"
+  | "connection.list"
+  | "connection.save"
+  | "connection.test"
+  | "connection.delete"
+  | "secret.save"
+  | "secret.delete"
+  | "tool.sign_in"
+  | "knowledge.search"
+  | "knowledge.get"
+  | "knowledge.save"
+  | "knowledge.decide"
+  | "knowledge.link"
+  | "chat.list"
+  | "chat.open"
+  | "chat.send"
+  | "chat.stop_turn"
+  | "chat.decide_proposal"
+  | "person.set_up"
+  | "person.me"
+  | "person.sign_in"
+  | "person.sign_out"
+  | "person.pair"
+  | "person.keys"
+  | "person.make_key"
+  | "person.revoke_key"
+  | "system.status"
+  | "system.pause"
+  | "system.stop_everything"
+  | "system.settings"
+  | "system.save_settings"
+  | "system.backup"
+  | "system.audit";
+/** Where a request came in. The same person may do less from some places. */
+export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
+export type Caller = { actor: Actor; entry: Entry };
+export type Verdict = "yes" | "needs_button" | "needs_button_in_app" | "no";
+export type Subject = { project?: ProjectId; owner?: UserId; fields?: string[]; trust?: Trust };
+/** Every action needs a line. An entry that isn't named in it gets "no". */
+export type AccessTable = Record<Action, Partial<Record<Entry, Verdict>>>;
+export interface AccessRules {
+  table: AccessTable;
+  can(caller: Caller, action: Action, on: Subject): Verdict;
+}
+/** Limits that hold for everybody. Asked when saving and again before every start and Resume. */
+export interface PolicyRules {
+  check(compiled: Compiled, context: { project: ProjectId; trust: Trust; images: string[] }): Result<null>;
+}
+
+export type Trust = "trusted" | "untrusted" | "run_as_trusted";
+export type Origin = {
+  starter: "owner" | "trusted_author" | "authenticated" | "stranger" | "chat_rule";
+  code: { none: true } | { repositoryListed: boolean; sameRepository: boolean; onBranch: boolean };
+  text: { by: "trusted" | "stranger" | "unknown" }[];
+};
+/** The lowest of who started it, the code and the text. A failed lookup counts as not trusted. */
+export interface TrustRules {
+  of(origin: Origin): { trust: Trust; because: string };
+}

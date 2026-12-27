@@ -29,15 +29,21 @@ export interface PipelineText {
   /** Keeps comments and order of `previous` where it can, and says which comments would be lost. */
   write(pipeline: Pipeline, previous?: string): { yaml: string; lostComments: string[] };
   compile(pipeline: Pipeline): Result&lt;Compiled&gt;;
+  /** Checks given inputs against the pipeline's rules and fills in defaults. */
+  inputs(pipeline: Pipeline, given: Record&lt;string, Value&gt;): Result&lt;Record&lt;string, Value&gt;&gt;;
+  /** Replaces every `${{ }}`. */
+  fill(text: string, known: Known): Result&lt;string&gt;;
+  /** `false`: skip. A missing field of a step that succeeded is a problem, not `false`. */
+  matches(when: Condition, known: Known): Result&lt;boolean&gt;;
 }</pre></details><details><summary>PipelineEdit <span>M1b</span><small>Adds, moves and changes steps; shows differences</small></summary><pre>/** Changes to a pipeline as plain steps. Used by drag and drop, by proposals of the main agent and to show a difference. */
 export interface PipelineEdit {
   apply(pipeline: Pipeline, edit: Edit): Result&lt;Pipeline&gt;;
   places(pipeline: Pipeline, step: StepName | "new"): Place[];
   difference(from: Pipeline, to: Pipeline): { step?: StepName; field: string; before: unknown; after: unknown }[];
-}</pre></details><details><summary>RunRules <span>M1a</span><small>What happens next in a run, and which buttons are possible</small></summary><pre>/** The engine's rules: old facts and one event in, new facts and jobs out. The models in ../model are replayed against it. */
+}</pre></details><details><summary>RunRules <span>M1a</span><small>What happens next in a run, and which buttons are possible</small></summary><pre>/** The engine's rules: old facts and one event in, new facts and jobs out. The models in plan/model are replayed against it. */
 export interface RunRules {
-  begin(id: RunId, compiled: Compiled, inputs: Record&lt;string, Value&gt;): { facts: RunFacts; jobs: Job[] };
-  next(facts: RunFacts, event: RunEvent, now: Time): Result&lt;{ facts: RunFacts; jobs: Job[] }&gt;;
+  begin(id: RunId, compiled: Compiled, inputs: Record&lt;string, Value&gt;, given: Given): { facts: RunFacts; jobs: RunJob[] };
+  next(facts: RunFacts, event: RunEvent, given: Given): Result&lt;{ facts: RunFacts; jobs: RunJob[] }&gt;;
   /** Every page, bot and the CLI shows exactly these buttons, and none that would be refused. */
   buttons(facts: RunFacts): Button[];
 }</pre></details><details><summary>AgentRules <span>M2a</span><small>What an agent step waits for and is told next</small></summary><pre>/** One agent step: what it waits for and what it is told next. Follows agent.model.ts. */
@@ -47,105 +53,343 @@ export interface AgentRules {
 }</pre></details><details><summary>QueueRules <span>M1a</span><small>Runs with the same concurrency key</small></summary><pre>/** Runs with the same `concurrency` key. Follows queue.model.ts. */
 export interface QueueRules {
   arrive(mode: "cancel_previous" | "queue" | "skip", holder: RunId | undefined, waiting: RunId[], arriving: RunId): { hold: boolean; replace: RunId[]; skip: boolean };
-}</pre></details><details><summary>AccessRules <span>M1a</span><small>Who may do what, and from where</small></summary><pre>export interface AccessRules { table: AccessTable; can(caller: Caller, action: Action, on: Subject): Verdict }</pre></details><details><summary>PolicyRules <span>M1a</span><small>Limits that hold for everybody</small></summary><pre>/** Limits that hold for everybody. Asked when saving and again before every start and Resume. */
-export interface PolicyRules { check(compiled: Compiled, context: { project: ProjectId; trust: Trust; images: string[] }): Result&lt;null&gt; }</pre></details><details><summary>TrustRules <span>M1a</span><small>Trusted or not, by starter, code and text</small></summary><pre>/** The lowest of who started it, the code and the text. A failed lookup counts as not trusted. */
-export interface TrustRules { of(origin: Origin): { trust: Trust; because: string } }</pre></details><details><summary>KnowledgeRules <span>M2c</span><small>From suggested to in use to removed</small></summary><pre>/** Follows knowledge.model.ts. */
+}</pre></details><details><summary>AccessRules <span>M1a</span><small>Who may do what, and from where</small></summary><pre>export interface AccessRules {
+  table: AccessTable;
+  can(caller: Caller, action: Action, on: Subject): Verdict;
+}</pre></details><details><summary>PolicyRules <span>M1a</span><small>Limits that hold for everybody</small></summary><pre>/** Limits that hold for everybody. Asked when saving and again before every start and Resume. */
+export interface PolicyRules {
+  check(compiled: Compiled, context: { project: ProjectId; trust: Trust; images: string[] }): Result&lt;null&gt;;
+}</pre></details><details><summary>TrustRules <span>M1a</span><small>Trusted or not, by starter, code and text</small></summary><pre>/** The lowest of who started it, the code and the text. A failed lookup counts as not trusted. */
+export interface TrustRules {
+  of(origin: Origin): { trust: Trust; because: string };
+}</pre></details><details><summary>KnowledgeRules <span>M2c</span><small>From suggested to in use to removed</small></summary><pre>/** Follows knowledge.model.ts. */
 export interface KnowledgeRules {
   onSuggest(entry: Omit&lt;KnowledgeEntry, "id" | "state" | "version"&gt;, openSuggestions: number, saveByItself: boolean): Result&lt;KnowledgeState&gt;;
   onDecide(state: KnowledgeState, decision: KnowledgeDecision): Result&lt;KnowledgeState&gt;;
 }</pre></details></section><section id="api"><h3><code>api</code> Contracts</h3><p>Everything a client can ask of the server, and what the server tells by itself.</p>
-<p class="meta"><b>Runs in:</b> server and every client. <b>May use:</b> <code>core</code>.</p><details><summary>Operations <span>M1a</span><small>Each operation with what goes in and out</small></summary><pre>/** Every operation. A write also carries a `RequestId` made once per tap (client.ts), so sending it again changes nothing twice. */
-export interface Operations {
-  "project.list": Op&lt;{}, ProjectView[]&gt;; "project.save": Op&lt;{ id?: c.ProjectId; name: string }, ProjectView&gt;; "project.delete": Op&lt;{ id: c.ProjectId }, null&gt;;
-  "pipeline.list": Op&lt;Of&lt;c.ProjectId&gt;, Page&lt;PipelineView&gt;&gt;; "pipeline.get": Op&lt;{ id: c.PipelineId; version?: number }, PipelineView &amp; { yaml: string }&gt;;
-  "pipeline.check": Op&lt;{ project: c.ProjectId; yaml: string }, { problems: c.Problem[] }&gt;;
-  "pipeline.save": Op&lt;{ project: c.ProjectId; id?: c.PipelineId; basedOn?: number; yaml: string }, PipelineView&gt;; "pipeline.delete": Op&lt;{ id: c.PipelineId }, null&gt;;
-  "pipeline.examples": Op&lt;{}, { name: string; about: string; yaml: string }[]&gt;; "pipeline.save_inputs": Op&lt;{ id: c.PipelineId; name: string; values: Record&lt;string, c.Value&gt; | null }, PipelineView&gt;;
-  "start.now": Op&lt;{ pipeline: c.PipelineId; inputs: Record&lt;string, c.Value&gt;; saved?: string }, { run?: c.RunId; waitsFor?: c.AskId }&gt;;
-  "start.held": Op&lt;Of&lt;c.ProjectId&gt;, Page&lt;{ id: string; trigger: c.TriggerId; about: string; at: c.Time }&gt;&gt;; "start.release": Op&lt;{ ids: string[]; start: boolean }, null&gt;;
-  "run.list": Op&lt;Of&lt;c.ProjectId&gt; &amp; { pipeline?: c.PipelineId; state?: c.RunState }, Page&lt;RunLine&gt;&gt;; "run.get": Op&lt;{ id: c.RunId }, RunView&gt;;
-  "run.press": Op&lt;{ id: c.RunId; button: c.ButtonName; step?: c.StepName; basis: string }, RunView&gt;;
-  "run.log": Op&lt;{ execution: c.ExecutionId; from: number }, { lines: c.LogLine[]; next: number; over: boolean; missing?: string }&gt;;
-  "run.activity": Op&lt;{ attempt: c.AttemptId; next?: string }, Page&lt;c.Activity&gt;&gt;; "run.files": Op&lt;{ id: c.RunId }, { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[]&gt;;
-  "inbox.list": Op&lt;Of&lt;c.ProjectId&gt;, Page&lt;Ask&gt;&gt;; "inbox.answer": Op&lt;{ id: c.AskId; text: string }, null&gt;; "inbox.permit": Op&lt;{ id: c.AskId; allow: boolean; basis: string }, null&gt;;
-  "inbox.approve": Op&lt;{ id: c.AskId; approve: boolean; comment?: string; basis: string }, null&gt;; "inbox.allow_more_work": Op&lt;{ id: c.AskId; goOn: boolean }, null&gt;;
-  "agent.list": Op&lt;{}, AgentView[]&gt;; "agent.choices": Op&lt;{ login: c.LoginId; askAgain?: boolean }, { models: Choice[]; at: c.Time }&gt;;
-  "agent.sign_in": Op&lt;{ agent: c.AgentName; login?: c.LoginId }, { terminal: string }&gt;; "agent.sign_out": Op&lt;{ login: c.LoginId }, null&gt;;
-  "agent.save": Op&lt;{ project: c.ProjectId; name: string; fields: Partial&lt;c.AgentStep&gt; }, { name: string; version: number }&gt;;
-  "trigger.list": Op&lt;Of&lt;c.ProjectId&gt;, Page&lt;TriggerView&gt;&gt;; "trigger.save": Op&lt;Omit&lt;TriggerView, "id" | "nextAt" | "problem"&gt; &amp; { id?: c.TriggerId }, TriggerView&gt;; "trigger.delete": Op&lt;{ id: c.TriggerId }, null&gt;; "trigger.switch": Op&lt;{ id: c.TriggerId; on: boolean }, TriggerView&gt;;
-  "connection.list": Op&lt;{}, ConnectionView[]&gt;; "connection.save": Op&lt;{ id?: string; kind: ConnectionView["kind"]; name: string; settings: Record&lt;string, unknown&gt; }, ConnectionView&gt;; "connection.test": Op&lt;{ id: string }, ConnectionView&gt;; "connection.delete": Op&lt;{ id: string }, null&gt;;
-  "secret.save": Op&lt;{ project?: c.ProjectId; name: string; value: string }, ConnectionView&gt;; "secret.delete": Op&lt;{ id: c.SecretId }, null&gt;; "tool.sign_in": Op&lt;{ tool: string }, { terminal: string }&gt;;
-  "knowledge.search": Op&lt;{ project?: c.ProjectId; words?: string; state?: c.KnowledgeState; next?: string }, Page&lt;c.KnowledgeEntry&gt;&gt;; "knowledge.get": Op&lt;{ id: c.KnowledgeId }, c.KnowledgeEntry &amp; { uses: number; helped: number; wrong: number; links: { to: c.KnowledgeId; how: string }[] }&gt;;
-  "knowledge.save": Op&lt;{ id?: c.KnowledgeId; basedOn?: number; entry: Omit&lt;c.KnowledgeEntry, "id" | "state" | "version"&gt; }, c.KnowledgeEntry&gt;; "knowledge.decide": Op&lt;{ ids: c.KnowledgeId[]; decision: c.KnowledgeDecision; reason?: string }, null&gt;; "knowledge.link": Op&lt;{ from: c.KnowledgeId; to: c.KnowledgeId; how: string }, null&gt;;
-  "chat.list": Op&lt;{ next?: string }, Page&lt;Conversation&gt;&gt;; "chat.open": Op&lt;{ id: c.ConversationId } | { kind: "normal" | "closed"; about?: Conversation["about"] }, Conversation &amp; { messages: Message[] }&gt;;
-  "chat.send": Op&lt;{ to: c.ConversationId; text: string }, Message&gt;; "chat.stop_turn": Op&lt;{ id: c.ConversationId }, null&gt;; "chat.decide_proposal": Op&lt;{ id: c.ProposalId; approve: boolean; basis: string }, null&gt;;
-  "person.me": Op&lt;{}, { id: c.UserId; name: string; entry: c.Entry }&gt;; "person.sign_in": Op&lt;{ password: string } | { passkey: unknown }, null&gt;; "person.sign_out": Op&lt;{ everywhere?: boolean }, null&gt;; "person.pair": Op&lt;{ with: "telegram" | "slack" }, { code: string; until: c.Time }&gt;;
-  "person.keys": Op&lt;{}, KeyView[]&gt;; "person.make_key": Op&lt;Omit&lt;KeyView, "id" | "lastUsed"&gt;, { key: string; view: KeyView }&gt;; "person.revoke_key": Op&lt;{ id: string }, null&gt;;
-  "system.status": Op&lt;{}, { version: string; api: number; paused?: { until?: c.Time; note?: string }; locked?: string; problems: c.Problem[] }&gt;; "system.pause": Op&lt;{ project?: c.ProjectId; on: boolean; until?: c.Time; note?: string }, null&gt;; "system.stop_everything": Op&lt;{}, null&gt;;
-  "system.settings": Op&lt;{}, Record&lt;string, unknown&gt;&gt;; "system.save_settings": Op&lt;Record&lt;string, unknown&gt;, null&gt;; "system.backup": Op&lt;{}, { file: c.FileId }&gt;; "system.audit": Op&lt;{ next?: string }, Page&lt;{ at: c.Time; who: string; action: c.Action; about: string }&gt;&gt;;
-}</pre></details><details><summary>LiveEvent <span>M1a</span><small>Numbered news for open pages</small></summary><pre>/** What the server tells open pages by itself. Each has a number, so a client that was away gets what it missed, or `start_over`. */
+<p class="meta"><b>Runs in:</b> server and every client. <b>May use:</b> <code>core</code>.</p><details><summary>Operations <span>M1a</span><small>Each operation with what goes in and out</small></summary><pre>/** Every operation with its question and answer. Doesn't compile if one is missing in `inputs` or `Outputs`. */
+export type Operations = { [A in Action]: { in: z.infer&lt;(typeof inputs)[A]&gt;; out: Outputs[A] } };</pre></details><details><summary>LiveEvent <span>M1a</span><small>Numbered news for open pages</small></summary><pre>/** What the server tells open pages by itself. Each has a number, so a client that was away gets what it missed, or `start_over`. */
 export type LiveEvent = { number: number } &amp; (
-  | { is: "run"; run: RunView } | { is: "log"; execution: c.ExecutionId; lines: c.LogLine[] } | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
-  | { is: "asks"; open: number } | { is: "message"; conversation: c.ConversationId; message: Message } | { is: "changed"; what: "projects" | "pipelines" | "agents" | "triggers" | "connections" | "knowledge" | "system" } | { is: "start_over" });</pre></details></section><section id="client"><h3><code>client</code> Client library</h3><p>Talks to the server: asks, stays up to date, connects again. Knows no React and no browser.</p>
+  | { is: "run"; run: RunView }
+  | { is: "log"; execution: c.ExecutionId; lines: c.LogLine[] }
+  | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
+  | { is: "asks"; open: number }
+  | { is: "message"; conversation: c.ConversationId; message: Message }
+  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "triggers" | "connections" | "knowledge" | "system" }
+  | { is: "start_over" }
+);</pre></details></section><section id="client"><h3><code>client</code> Client library</h3><p>Talks to the server: asks, stays up to date, connects again. Knows no React and no browser.</p>
 <p class="meta"><b>Runs in:</b> browser, phone, desktop, CLI. <b>May use:</b> <code>core</code> <code>api</code>.</p><details><summary>Platform <span>M1a</span><small>What each program brings: requests, storage</small></summary><pre>/** What differs between a browser, a phone and a terminal. Each program brings its own small version. */
 export interface Platform {
-  request(path: string, options: { method: "GET" | "POST"; body?: string }): Promise&lt;{ status: number; body: string }&gt;;
+  request(path: string, options: { method: "GET" | "POST"; body?: string; headers?: Record&lt;string, string&gt; }): Promise&lt;{ status: number; body: string }&gt;;
   /** Ending the loop over it closes the connection. */
   stream(path: string, after: number | undefined): AsyncIterable&lt;{ number: number; data: string }&gt;;
   socket(path: string): Promise&lt;{ send(data: Uint8Array): void; received: AsyncIterable&lt;Uint8Array&gt;; close(): void }&gt;;
   /** Browser: the sign-in cookie, nothing is kept here. CLI: a file only its user can read. Phone: the key store. */
   keep: { get(name: string): Promise&lt;string | undefined&gt;; set(name: string, value: string | undefined): Promise&lt;void&gt; };
   online: { now(): boolean; changed(tell: (online: boolean) =&gt; void): () =&gt; void };
-  newId(): string; now(): c.Time; after(milliseconds: number, work: () =&gt; void): () =&gt; void;
+  newId(): string;
+  now(): c.Time;
+  after(milliseconds: number, work: () =&gt; void): () =&gt; void;
 }</pre></details><details><summary>Calls <span>M1a</span><small>Ask once; a repeat counts once</small></summary><pre>/** Ask once. A write is sent again after a lost connection with the same id, so it counts once. */
-export interface Calls { call&lt;A extends c.Action&gt;(action: A, input: Operations[A]["in"]): Promise&lt;c.Result&lt;Operations[A]["out"]&gt;&gt; }</pre></details><details><summary>Views <span>M1a</span><small>Ask and stay up to date</small></summary><pre>/** Ask and stay up to date. Two places that look at the same thing share one request. */
-export interface Views { watch&lt;A extends c.Action&gt;(action: A, input: Operations[A]["in"]): Watched&lt;Loaded&lt;Operations[A]["out"]&gt;&gt; &amp; { close(): void } }</pre></details><details><summary>LiveLine <span>M1a</span><small>Live news, catches up after a break</small></summary><pre>/** The live line: connects again, asks for what was missed, and renews the views after `start_over`. */
-export interface LiveLine { follow(topics: Topic[], got: (event: LiveEvent) =&gt; void): () =&gt; void; state: Watched&lt;"connected" | "connecting" | "offline"&gt; }</pre></details><details><summary>Transfers <span>M1a</span><small>Downloads and terminals</small></summary><pre>export interface Transfers { download(file: c.FileId): Promise&lt;AsyncIterable&lt;Uint8Array&gt;&gt;; terminal(id: string): Promise&lt;{ type(keys: Uint8Array): void; shown: AsyncIterable&lt;Uint8Array&gt;; close(): void }&gt; }</pre></details><details><summary>Session <span>M1a</span><small>Which server, signed in or not</small></summary><pre>/** Which server, and signed in or not. Refuses a server whose API number it doesn't know. */
-export interface Session { state: Watched&lt;"unknown" | "signed_out" | "signed_in" | "update_needed"&gt;; signIn(proof: Operations["person.sign_in"]["in"] | { key: string }): Promise&lt;c.Result&lt;null&gt;&gt;; signOut(): Promise&lt;void&gt; }</pre></details></section><section id="screens"><h3><code>screens</code> Screens without drawing</h3><p>What each screen knows and can do. Each app only draws it.</p>
+export interface Calls {
+  call&lt;A extends c.Action&gt;(action: A, input: Operations[A]["in"]): Promise&lt;c.Result&lt;Operations[A]["out"]&gt;&gt;;
+}</pre></details><details><summary>Views <span>M1a</span><small>Ask and stay up to date</small></summary><pre>/** Ask and stay up to date. Two places that look at the same thing share one request. */
+export interface Views {
+  watch&lt;A extends c.Action&gt;(action: A, input: Operations[A]["in"]): Watched&lt;Loaded&lt;Operations[A]["out"]&gt;&gt; &amp; { close(): void };
+}</pre></details><details><summary>LiveLine <span>M1a</span><small>Live news, catches up after a break</small></summary><pre>/** The live line: connects again, asks for what was missed, and renews the views after `start_over`. */
+export interface LiveLine {
+  follow(topics: Topic[], got: (event: LiveEvent) =&gt; void): () =&gt; void;
+  state: Watched&lt;"connected" | "connecting" | "offline"&gt;;
+}</pre></details><details><summary>Transfers <span>M1a</span><small>Downloads and terminals</small></summary><pre>export interface Transfers {
+  download(file: c.FileId): Promise&lt;AsyncIterable&lt;Uint8Array&gt;&gt;;
+  terminal(id: string): Promise&lt;{ type(keys: Uint8Array): void; shown: AsyncIterable&lt;Uint8Array&gt;; close(): void }&gt;;
+}</pre></details><details><summary>Session <span>M1a</span><small>Which server, signed in or not</small></summary><pre>/** Which server, and signed in or not. Refuses a server whose API number it doesn't know. */
+export interface Session {
+  state: Watched&lt;"unknown" | "signed_out" | "signed_in" | "update_needed"&gt;;
+  signIn(proof: Operations["person.sign_in"]["in"] | { key: string }): Promise&lt;c.Result&lt;null&gt;&gt;;
+  signOut(): Promise&lt;void&gt;;
+}</pre></details></section><section id="screens"><h3><code>screens</code> Screens without drawing</h3><p>What each screen knows and can do. Each app only draws it.</p>
 <p class="meta"><b>Runs in:</b> browser, phone, desktop. <b>May use:</b> <code>core</code> <code>api</code> <code>client</code>.</p><details><summary>Device <span>M1a</span><small>What only the device can do</small></summary><pre>/** What only the device can do. */
-export interface Device { openLink(url: string): void; saveFile(name: string, data: AsyncIterable&lt;Uint8Array&gt;): Promise&lt;void&gt;; askForPush(): Promise&lt;string | undefined&gt;; copy(text: string): Promise&lt;void&gt;; remember: { get(name: string): string | undefined; set(name: string, value: string): void } }</pre></details><details><summary>HomeScreen <span>M1a</span><small>Projects, pause, stop everything</small></summary><pre>export interface HomeScreen extends Screen&lt;{ projects: Loaded&lt;api.ProjectView[]&gt;; openAsks: number; paused?: string; connection: "connected" | "connecting" | "offline" }&gt; { pause(on: boolean, project?: c.ProjectId): Promise&lt;void&gt;; stopEverything(): Promise&lt;void&gt; }</pre></details><details><summary>RunScreen <span>M1a</span><small>A run, its steps and buttons</small></summary><pre>export interface RunScreen extends Screen&lt;{ run: Loaded&lt;api.RunView&gt;; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string } }&gt; { pick(step?: c.StepName): void; press(button: c.Button): void; confirm(yes: boolean): Promise&lt;c.Result&lt;null&gt;&gt; }</pre></details><details><summary>LogScreen <span>M1a</span><small>Live log and search</small></summary><pre>export interface LogScreen extends Screen&lt;{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[] }&gt; { follow(on: boolean): void; earlier(): void; search(words: string): void }</pre></details><details><summary>EditorScreen <span>M1b</span><small>Pipeline editor with undo</small></summary><pre>/** New, edit, copy, from an example and "apply a proposal" are this one screen. */
-export interface EditorScreen extends Screen&lt;{ drawing: Drawing; picked?: c.StepName; fields: Field[]; yaml: string; yamlBroken?: c.Problem; canUndo: boolean; canRedo: boolean; canSave: boolean; saving: boolean; changedMeanwhile: boolean }&gt; {
-  edit(edit: c.Edit): void; pick(step?: c.StepName): void; set(field: string, value: unknown): void; typeYaml(yaml: string): void; undo(): void; redo(): void;
+export interface Device {
+  openLink(url: string): void;
+  saveFile(name: string, data: AsyncIterable&lt;Uint8Array&gt;): Promise&lt;void&gt;;
+  askForPush(): Promise&lt;string | undefined&gt;;
+  copy(text: string): Promise&lt;void&gt;;
+  remember: { get(name: string): string | undefined; set(name: string, value: string): void };
+}</pre></details><details><summary>HomeScreen <span>M1a</span><small>Projects, pause, stop everything</small></summary><pre>export interface HomeScreen extends Screen&lt;{ projects: Loaded&lt;api.ProjectView[]&gt;; openAsks: number; paused?: string; connection: "connected" | "connecting" | "offline" }&gt; {
+  pause(on: boolean, project?: c.ProjectId): Promise&lt;void&gt;;
+  stopEverything(): Promise&lt;void&gt;;
+}</pre></details><details><summary>RunScreen <span>M1a</span><small>A run, its steps and buttons</small></summary><pre>export interface RunScreen extends Screen&lt;{ run: Loaded&lt;api.RunView&gt;; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string } }&gt; {
+  pick(step?: c.StepName): void;
+  press(button: c.Button): void;
+  confirm(yes: boolean): Promise&lt;c.Result&lt;null&gt;&gt;;
+}</pre></details><details><summary>LogScreen <span>M1a</span><small>Live log and search</small></summary><pre>export interface LogScreen extends Screen&lt;{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[] }&gt; {
+  follow(on: boolean): void;
+  earlier(): void;
+  search(words: string): void;
+}</pre></details><details><summary>EditorScreen <span>M1b</span><small>Pipeline editor with undo</small></summary><pre>/** New, edit, copy, from an example and "apply a proposal" are this one screen. */
+export interface EditorScreen
+  extends Screen&lt;{
+    drawing: Drawing;
+    picked?: c.StepName;
+    fields: Field[];
+    yaml: string;
+    yamlBroken?: c.Problem;
+    canUndo: boolean;
+    canRedo: boolean;
+    canSave: boolean;
+    saving: boolean;
+    changedMeanwhile: boolean;
+  }&gt; {
+  edit(edit: c.Edit): void;
+  pick(step?: c.StepName): void;
+  set(field: string, value: unknown): void;
+  typeYaml(yaml: string): void;
+  undo(): void;
+  redo(): void;
   /** Where a step may be dropped. The drawing layer only finds the nearest one. */
-  places(step: c.StepName | "new"): c.Place[]; insertResultOf(step: c.StepName, field: string): void; askChoicesAgain(): void; save(): Promise&lt;c.Result&lt;c.PipelineId&gt;&gt;;
-}</pre></details><details><summary>InboxScreen <span>M1b</span><small>Questions and approvals</small></summary><pre>export interface InboxScreen extends Screen&lt;{ asks: Loaded&lt;api.Ask[]&gt;; picked?: api.Ask; draft: string }&gt; { pick(id?: c.AskId): void; type(text: string): void; answer(): Promise&lt;c.Result&lt;null&gt;&gt;; decide(yes: boolean, comment?: string): Promise&lt;c.Result&lt;null&gt;&gt; }</pre></details><details><summary>TriggersScreen <span>M1b</span><small>Triggers, schedules, held events</small></summary><pre>export interface TriggersScreen extends Screen&lt;{ triggers: Loaded&lt;api.TriggerView[]&gt;; held: Loaded&lt;api.Page&lt;{ id: string; about: string }&gt;&gt; }&gt; { save(trigger: api.Operations["trigger.save"]["in"]): Promise&lt;c.Result&lt;null&gt;&gt;; switch(id: c.TriggerId, on: boolean): Promise&lt;void&gt;; release(ids: string[], start: boolean): Promise&lt;void&gt; }</pre></details><details><summary>ConnectionsScreen <span>M1b</span><small>Accounts, secrets, tools</small></summary><pre>export interface ConnectionsScreen extends Screen&lt;{ connections: Loaded&lt;api.ConnectionView[]&gt;; agents: Loaded&lt;api.AgentView[]&gt; }&gt; { test(id: string): Promise&lt;void&gt;; signIn(what: { agent: c.AgentName } | { tool: string }): Promise&lt;SignInScreen&gt; }</pre></details><details><summary>SetupScreen <span>M1b</span><small>First start</small></summary><pre>export interface SetupScreen extends Screen&lt;{ steps: { name: string; state: "done" | "now" | "later" | "skipped" }[]; problem?: string }&gt; { next(answers: Record&lt;string, unknown&gt;): Promise&lt;void&gt;; skip(): void }</pre></details><details><summary>ActivityScreen <span>M2a</span><small>What an agent does</small></summary><pre>export interface ActivityScreen extends Screen&lt;{ items: { activity: c.Activity; depth: number; open: boolean }[]; only?: c.ActivityKind[]; errorsOnly: boolean }&gt; { show(only?: c.ActivityKind[]): void; errorsOnly(on: boolean): void; toggle(id: string): void; search(words: string): void }</pre></details><details><summary>SignInScreen <span>M2a</span><small>Terminal for signing in</small></summary><pre>export interface SignInScreen extends Screen&lt;{ done: boolean; link?: string; problem?: string }&gt; { type(keys: Uint8Array): void; shown: AsyncIterable&lt;Uint8Array&gt; }</pre></details><details><summary>KnowledgeScreen <span>M2c</span><small>Entries, search, approve</small></summary><pre>export interface KnowledgeScreen extends Screen&lt;{ entries: Loaded&lt;c.KnowledgeEntry[]&gt;; picked?: c.KnowledgeEntry; marked: c.KnowledgeId[] }&gt; { search(words: string, state?: c.KnowledgeState): void; pick(id?: c.KnowledgeId): void; mark(ids: c.KnowledgeId[]): void; decide(decision: c.KnowledgeDecision, reason?: string): Promise&lt;c.Result&lt;null&gt;&gt;; save(entry: api.Operations["knowledge.save"]["in"]): Promise&lt;c.Result&lt;null&gt;&gt; }</pre></details><details><summary>ChatScreen <span>M4a</span><small>The main agent</small></summary><pre>export interface ChatScreen extends Screen&lt;{ conversation: Loaded&lt;api.Conversation&gt;; messages: api.Message[]; draft: string; working: boolean; notSent: string[] }&gt; { type(text: string): void; send(): Promise&lt;void&gt;; stop(): Promise&lt;void&gt;; decide(proposal: c.ProposalId, yes: boolean): Promise&lt;c.Result&lt;null&gt;&gt; }</pre></details><details><summary>Words <span>M1a</span><small>The same names and colours for states</small></summary><pre>/** The words and colours for states, the same everywhere: "unclear", never "lost". */
-export interface Words { state(state: api.StepView["state"] | c.RunState): { label: string; tone: "quiet" | "busy" | "good" | "bad" | "asks" }; button(button: c.Button): { label: string; explains?: string }; time(from: c.Time, now: c.Time): string }</pre></details></section>
+  places(step: c.StepName | "new"): c.Place[];
+  insertResultOf(step: c.StepName, field: string): void;
+  askChoicesAgain(): void;
+  save(): Promise&lt;c.Result&lt;c.PipelineId&gt;&gt;;
+}</pre></details><details><summary>InboxScreen <span>M1b</span><small>Questions and approvals</small></summary><pre>export interface InboxScreen extends Screen&lt;{ asks: Loaded&lt;api.Ask[]&gt;; picked?: api.Ask; draft: string }&gt; {
+  pick(id?: c.AskId): void;
+  type(text: string): void;
+  answer(): Promise&lt;c.Result&lt;null&gt;&gt;;
+  decide(yes: boolean, comment?: string): Promise&lt;c.Result&lt;null&gt;&gt;;
+}</pre></details><details><summary>TriggersScreen <span>M1b</span><small>Triggers, schedules, held events</small></summary><pre>export interface TriggersScreen extends Screen&lt;{ triggers: Loaded&lt;api.TriggerView[]&gt;; held: Loaded&lt;api.Page&lt;{ id: string; about: string }&gt;&gt; }&gt; {
+  save(trigger: api.Operations["trigger.save"]["in"]): Promise&lt;c.Result&lt;null&gt;&gt;;
+  switch(id: c.TriggerId, on: boolean): Promise&lt;void&gt;;
+  release(ids: string[], start: boolean): Promise&lt;void&gt;;
+}</pre></details><details><summary>ConnectionsScreen <span>M1b</span><small>Accounts, secrets, tools</small></summary><pre>export interface ConnectionsScreen extends Screen&lt;{ connections: Loaded&lt;api.ConnectionView[]&gt;; agents: Loaded&lt;api.AgentView[]&gt; }&gt; {
+  test(id: string): Promise&lt;void&gt;;
+  signIn(what: { agent: c.AgentName } | { tool: string }): Promise&lt;SignInScreen&gt;;
+}</pre></details><details><summary>SetupScreen <span>M1b</span><small>First start</small></summary><pre>export interface SetupScreen extends Screen&lt;{ steps: { name: string; state: "done" | "now" | "later" | "skipped" }[]; problem?: string }&gt; {
+  next(answers: Record&lt;string, unknown&gt;): Promise&lt;void&gt;;
+  skip(): void;
+}</pre></details><details><summary>ActivityScreen <span>M2a</span><small>What an agent does</small></summary><pre>export interface ActivityScreen extends Screen&lt;{ items: { activity: c.Activity; depth: number; open: boolean }[]; only?: c.ActivityKind[]; errorsOnly: boolean }&gt; {
+  show(only?: c.ActivityKind[]): void;
+  errorsOnly(on: boolean): void;
+  toggle(id: string): void;
+  search(words: string): void;
+}</pre></details><details><summary>SignInScreen <span>M2a</span><small>Terminal for signing in</small></summary><pre>export interface SignInScreen extends Screen&lt;{ done: boolean; link?: string; problem?: string }&gt; {
+  type(keys: Uint8Array): void;
+  shown: AsyncIterable&lt;Uint8Array&gt;;
+}</pre></details><details><summary>KnowledgeScreen <span>M2c</span><small>Entries, search, approve</small></summary><pre>export interface KnowledgeScreen extends Screen&lt;{ entries: Loaded&lt;c.KnowledgeEntry[]&gt;; picked?: c.KnowledgeEntry; marked: c.KnowledgeId[] }&gt; {
+  search(words: string, state?: c.KnowledgeState): void;
+  pick(id?: c.KnowledgeId): void;
+  mark(ids: c.KnowledgeId[]): void;
+  decide(decision: c.KnowledgeDecision, reason?: string): Promise&lt;c.Result&lt;null&gt;&gt;;
+  save(entry: api.Operations["knowledge.save"]["in"]): Promise&lt;c.Result&lt;null&gt;&gt;;
+}</pre></details><details><summary>ChatScreen <span>M4a</span><small>The main agent</small></summary><pre>export interface ChatScreen extends Screen&lt;{ conversation: Loaded&lt;api.Conversation&gt;; messages: api.Message[]; draft: string; working: boolean; notSent: string[] }&gt; {
+  type(text: string): void;
+  send(): Promise&lt;void&gt;;
+  stop(): Promise&lt;void&gt;;
+  decide(proposal: c.ProposalId, yes: boolean): Promise&lt;c.Result&lt;null&gt;&gt;;
+}</pre></details><details><summary>Words <span>M1a</span><small>The same names and colours for states</small></summary><pre>/** The words and colours for states, the same everywhere: "unclear", never "lost". */
+export interface Words {
+  state(state: api.StepView["state"] | c.RunState): { label: string; tone: "quiet" | "busy" | "good" | "bad" | "asks" };
+  button(button: c.Button): { label: string; explains?: string };
+  time(from: c.Time, now: c.Time): string;
+}</pre></details></section>
 <h2>The apps</h2><p>Each is small: it starts the client library and draws.</p><section id="apps-web"><h3><code>apps/web</code> App</h3><p>React pages.</p>
 <p class="meta"><b>Runs in:</b> browser, also installed on the phone. <b>May use:</b> <code>core</code> <code>api</code> <code>client</code> <code>screens</code>.</p></section><section id="apps-cli"><h3><code>apps/cli</code> App</h3><p>Commands and scripts.</p>
 <p class="meta"><b>Runs in:</b> your computer. <b>May use:</b> <code>core</code> <code>api</code> <code>client</code>.</p></section><section id="apps-desktop"><h3><code>apps/desktop</code> App</h3><p>A window around the web pages, with system notifications.</p>
 <p class="meta"><b>Runs in:</b> your computer, later. <b>May use:</b> <code>apps/web</code> <code>client</code> <code>screens</code>.</p></section><section id="apps-mobile"><h3><code>apps/mobile</code> App</h3><p>React Native, only if the installed web app isn't enough.</p>
 <p class="meta"><b>Runs in:</b> iPhone and Android, later. <b>May use:</b> <code>core</code> <code>api</code> <code>client</code> <code>screens</code>.</p></section>
 <h2>Server</h2><section id="services"><h3><code>services</code> Server: what it does</h3><p>What the app does. Pages, bots, triggers, the CLI and the main agent all end up here.</p>
-<p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>api</code> <code>ports</code>.</p><details><summary>Door <span>M1a</span><small>The one way in: sign-in, access, input, audit</small></summary><pre>/** The one way in: checks sign-in, input and access, then calls the module, then writes the audit row. */
-export interface Door { handle&lt;A extends c.Action&gt;(who: c.Caller, action: A, input: unknown, request: c.RequestId): Promise&lt;c.Result&lt;Operations[A]["out"]&gt;&gt; }</pre></details><details><summary>Projects <span>M1a</span><small>Projects</small></summary><pre>export interface Projects extends Handles&lt;"project"&gt; {}</pre></details><details><summary>Pipelines <span>M1a</span><small>Pipelines, versions, saved inputs, examples</small></summary><pre>export interface Pipelines extends Handles&lt;"pipeline"&gt; { compiled(id: c.PipelineId, version?: number): c.Result&lt;{ compiled: c.Compiled; version: number; images: string[] }&gt; }</pre></details><details><summary>Starts <span>M1a</span><small>From a wish to a run: inputs, commit, trust, pause, line</small></summary><pre>/** From "something wants a run" to a run or a refusal: inputs, commit, trust, approval, pause, waiting line. */
-export interface Starts extends Handles&lt;"start"&gt; { request(tx: Tx, start: StartRequest): c.Result&lt;{ run?: c.RunId; ask?: c.AskId; held?: true }&gt; }</pre></details><details><summary>Runs <span>M1a</span><small>The engine; the only writer of runs</small></summary><pre>/** The engine. The only one that writes runs, attempts and executions; decides nothing itself but asks `RunRules`. */
-export interface Runs extends Handles&lt;"run"&gt; { create(tx: Tx, start: StartRequest, compiled: c.Compiled, trust: c.Trust): c.RunId; apply(tx: Tx, run: c.RunId, event: c.RunEvent): c.Result&lt;null&gt;; /** At boot, regularly, and after losing the runner. */ reconcile(): Promise&lt;void&gt;; stopAll(tx: Tx): void }</pre></details><details><summary>Inbox <span>M1b</span><small>Everything that waits for a person</small></summary><pre>/** Everything that waits for a person, whatever asked. */
-export interface Inbox extends Handles&lt;"inbox"&gt; { ask(tx: Tx, ask: { run?: c.RunId; attempt?: c.AttemptId; kind: string; text: string; choices?: string[]; mayAnswer: c.UserId[]; until?: c.Time }): c.AskId; close(tx: Tx, ask: c.AskId, why: "answered" | "expired" | "cancelled"): void }</pre></details><details><summary>Agents <span>M2a</span><small>Logins, slots, quota, model lists</small></summary><pre>/** Agent logins, slots, quota, model lists, and the live line to each shim. */
-export interface Agents extends Handles&lt;"agent"&gt; { slot(tx: Tx, agent: c.AgentName, attempt: c.AttemptId): { login: c.LoginId; folder: string } | undefined; release(tx: Tx, attempt: c.AttemptId): void; follow(attempt: c.AttemptId, execution: c.ExecutionId): Promise&lt;void&gt; }</pre></details><details><summary>Triggers <span>M1b</span><small>Events and schedules</small></summary><pre>export interface Triggers extends Handles&lt;"trigger"&gt; { arrived(trigger: c.TriggerId, event: Incoming): c.Result&lt;null&gt;; /** Schedules that are due. */ due(now: c.Time): void }</pre></details><details><summary>Connections <span>M1b</span><small>Accounts, secrets, tools</small></summary><pre>export interface Connections extends Handles&lt;"connection" | "secret" | "tool"&gt; { forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result&lt;{ id: c.SecretId; version: number; as: string }[]&gt; }</pre></details><details><summary>Knowledge <span>M2c</span><small>Search, suggest, approve</small></summary><pre>export interface Knowledge extends Handles&lt;"knowledge"&gt; { forStep(project: c.ProjectId, about: string): c.KnowledgeEntry[]; tool(attempt: c.AttemptId, call: string, input: unknown): Promise&lt;c.Result&lt;unknown&gt;&gt; }</pre></details><details><summary>Chat <span>M4a</span><small>The main agent and its control tools</small></summary><pre>/** Conversations with the main agent, and its control tools. */
-export interface Chat extends Handles&lt;"chat"&gt; { message(conversation: c.ConversationId, from: c.Caller, messageId: string, text: string): c.Result&lt;null&gt;; tool(conversation: c.ConversationId, action: c.Action, input: unknown): Promise&lt;c.Result&lt;unknown&gt;&gt; }</pre></details><details><summary>People <span>M1a</span><small>Sign-in, passkeys, paired accounts, CLI keys</small></summary><pre>export interface People extends Handles&lt;"person"&gt; { callerOf(proof: { cookie?: string; key?: string; paired?: { channel: string; account: string } }, listener: "private" | "public_app" | "local"): c.Result&lt;c.Caller&gt; }</pre></details><details><summary>System <span>M1a</span><small>Status, pause, settings, backup, lock</small></summary><pre>export interface System extends Handles&lt;"system"&gt; { pausedAt(project: c.ProjectId, at: c.Time): boolean }</pre></details><details><summary>Notifier <span>M2a</span><small>Messages to people</small></summary><pre>/** Tells people through their channels, once each, and updates copies that are answered. */
-export interface Notifier { tell(tx: Tx, who: c.UserId, about: { ask?: c.AskId; run?: c.RunId; text: string }): void }</pre></details><details><summary>Live <span>M1a</span><small>News to open pages</small></summary><pre>/** Tells open pages. Reads the saved events, so nothing is announced that a crash could take back. */
-export interface Live { follow(who: c.Caller, topics: Topic[], after?: number): AsyncIterable&lt;LiveEvent&gt; }</pre></details></section><section id="ports"><h3><code>ports</code> Server: what it needs</h3><p>What the services need from outside, so each part can be replaced and tests can use fakes.</p>
-<p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>protocol</code>.</p><details><summary>Store <span>M1a</span><small>Transactions, jobs, events</small></summary><pre>/** Changes and jobs are one transaction. The work must not wait for anything, so a promise isn't accepted. */
-export interface Store { change&lt;T&gt;(work: (tx: Tx) =&gt; T extends Promise&lt;unknown&gt; ? never : T): T; read&lt;T&gt;(work: (tx: Readonly&lt;Tx&gt;) =&gt; T): T; /** A consistent copy for the backup. */ snapshot(to: string): Promise&lt;void&gt; }</pre></details><details><summary>Backend <span>M1a</span><small>The machine that runs steps</small></summary><pre>/** The machine that runs steps. Docker now, other machines and Kubernetes later. */
-export type Backend = RunnerRequests;</pre></details><details><summary>AgentCatalog <span>M2a</span><small>What to start for each agent</small></summary><pre>/** The server's half of an agent: what to start and how to read short answers. The conversation itself runs in the shim (agents.ts). */
+<p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>api</code> <code>ports</code>.</p><details><summary>Door <span>M1a</span><small>The one way in: sign-in, access, input, audit</small></summary><pre>/** The one way in: checks sign-in, input and access, then calls the module, then writes the audit row. A repeated request id gets the first answer again. */
+export interface Door {
+  handle&lt;A extends c.Action&gt;(who: Visitor, action: A, input: unknown, request?: c.RequestId): Promise&lt;c.Result&lt;Operations[A]["out"]&gt;&gt;;
+}</pre></details><details><summary>Projects <span>M1a</span><small>Projects</small></summary><pre>export interface Projects extends Handles&lt;"project"&gt; {}</pre></details><details><summary>Pipelines <span>M1a</span><small>Pipelines, versions, saved inputs, examples</small></summary><pre>export interface Pipelines extends Handles&lt;"pipeline"&gt; {
+  compiled(id: c.PipelineId, version?: number): c.Result&lt;{ compiled: c.Compiled; version: number; images: string[] }&gt;;
+}</pre></details><details><summary>Starts <span>M1a</span><small>From a wish to a run: inputs, commit, trust, pause, line</small></summary><pre>/** From "something wants a run" to a run or a refusal: inputs, commit, trust, approval, pause, waiting line. */
+export interface Starts extends Handles&lt;"start"&gt; {
+  request(tx: Tx, start: StartRequest): c.Result&lt;{ run?: c.RunId; ask?: c.AskId; held?: true }&gt; /** The job `check_start`. */;
+  check(start: string): Promise&lt;void&gt;;
+}</pre></details><details><summary>Runs <span>M1a</span><small>The engine; the only writer of runs</small></summary><pre>/** The engine. The only one that writes runs, attempts and executions; decides nothing itself but asks `RunRules`. */
+export interface Runs extends Handles&lt;"run"&gt; {
+  create(tx: Tx, start: StartRequest, compiled: c.Compiled, trust: c.Trust): c.RunId;
+  apply(tx: Tx, run: c.RunId, event: c.RunEvent): c.Result&lt;null&gt; /** At boot, regularly, and after losing the runner. */;
+  reconcile(): Promise&lt;void&gt; /** Takes jobs until stopped. */;
+  work(): { stop(): Promise&lt;void&gt; };
+  stopAll(tx: Tx): void;
+}</pre></details><details><summary>Inbox <span>M1b</span><small>Everything that waits for a person</small></summary><pre>/** Everything that waits for a person, whatever asked. */
+export interface Inbox extends Handles&lt;"inbox"&gt; {
+  ask(tx: Tx, ask: { run?: c.RunId; attempt?: c.AttemptId; kind: string; text: string; choices?: string[]; mayAnswer: c.UserId[]; until?: c.Time }): c.AskId;
+  close(tx: Tx, ask: c.AskId, why: "answered" | "expired" | "cancelled"): void;
+}</pre></details><details><summary>Agents <span>M2a</span><small>Logins, slots, quota, model lists</small></summary><pre>/** Agent logins, slots, quota, model lists, and the live line to each shim. */
+export interface Agents extends Handles&lt;"agent"&gt; {
+  slot(tx: Tx, agent: c.AgentName, attempt: c.AttemptId): { login: c.LoginId; folder: string } | undefined;
+  release(tx: Tx, attempt: c.AttemptId): void;
+  follow(attempt: c.AttemptId, execution: c.ExecutionId): Promise&lt;void&gt;;
+}</pre></details><details><summary>Triggers <span>M1b</span><small>Events and schedules</small></summary><pre>export interface Triggers extends Handles&lt;"trigger"&gt; {
+  arrived(trigger: c.TriggerId, event: Incoming): c.Result&lt;null&gt; /** Schedules that are due. */;
+  due(now: c.Time): void;
+}</pre></details><details><summary>Connections <span>M1b</span><small>Accounts, secrets, tools</small></summary><pre>export interface Connections extends Handles&lt;"connection" | "secret" | "tool"&gt; {
+  forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result&lt;{ id: c.SecretId; version: number; as: string }[]&gt;;
+}</pre></details><details><summary>Knowledge <span>M2c</span><small>Search, suggest, approve</small></summary><pre>export interface Knowledge extends Handles&lt;"knowledge"&gt; {
+  forStep(project: c.ProjectId, about: string): c.KnowledgeEntry[];
+  tool(attempt: c.AttemptId, call: string, input: unknown): Promise&lt;c.Result&lt;unknown&gt;&gt;;
+}</pre></details><details><summary>Chat <span>M4a</span><small>The main agent and its control tools</small></summary><pre>/** Conversations with the main agent, and its control tools. */
+export interface Chat extends Handles&lt;"chat"&gt; {
+  message(conversation: c.ConversationId, from: c.Caller, messageId: string, text: string): c.Result&lt;null&gt;;
+  tool(conversation: c.ConversationId, action: c.Action, input: unknown): Promise&lt;c.Result&lt;unknown&gt;&gt;;
+}</pre></details><details><summary>People <span>M1a</span><small>Sign-in, passkeys, paired accounts, CLI keys</small></summary><pre>export interface People extends Handles&lt;"person"&gt; {
+  /** Who a cookie belongs to on this listener. Also checks the CSRF value of a write. */
+  callerOf(proof: { cookie?: string; csrf?: string; write: boolean }, listener: Listener): c.Result&lt;c.Caller&gt;;
+  /** The answer of `person.sign_in` and `person.set_up` is only "ok"; the web layer sets this cookie. */
+  open(proof: Operations["person.sign_in"]["in"] | Operations["person.set_up"]["in"], listener: Listener, address: string): Promise&lt;c.Result&lt;{ cookie: string; until: c.Time }&gt;&gt;;
+  close(cookie: string): void;
+  /** Makes the setup code if nobody has signed up yet, to print it in the server's log. */
+  setUpCode(): string | undefined;
+}</pre></details><details><summary>System <span>M1a</span><small>Status, pause, settings, backup, lock</small></summary><pre>export interface System extends Handles&lt;"system"&gt; {
+  pausedAt(project: c.ProjectId, at: c.Time): boolean /** Why the app is locked (CONTRACTS 11.2). */;
+  locked(): string | undefined;
+  lock(reason: string): Promise&lt;void&gt;;
+}</pre></details><details><summary>Notifier <span>M2a</span><small>Messages to people</small></summary><pre>/** Tells people through their channels, once each, and updates copies that are answered. */
+export interface Notifier {
+  tell(tx: Tx, who: c.UserId, about: { ask?: c.AskId; run?: c.RunId; text: string }): void;
+}</pre></details><details><summary>Live <span>M1a</span><small>News to open pages</small></summary><pre>/** Tells open pages. Reads the saved events, so nothing is announced that a crash could take back. */
+export interface Live {
+  follow(who: c.Caller, topics: Topic[], after?: number): AsyncIterable&lt;LiveEvent&gt;;
+}</pre></details></section><section id="ports"><h3><code>ports</code> Server: what it needs</h3><p>What the services need from outside, so each part can be replaced and tests can use fakes.</p>
+<p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>protocol</code>.</p><details><summary>Store <span>M1a</span><small>Transactions, jobs, events</small></summary><pre>export interface Store {
+  change&lt;T&gt;(work: (tx: Tx) =&gt; Now&lt;T&gt;): T;
+  read&lt;T&gt;(work: (tx: ReadTx) =&gt; Now&lt;T&gt;): T;
+  /** Called after a transaction that added events is safely saved. */
+  saved(tell: (upTo: number) =&gt; void): () =&gt; void;
+  /** A consistent copy for the backup. */
+  snapshot(to: string): Promise&lt;void&gt;;
+  close(): void;
+}</pre></details><details><summary>Backend <span>M1a</span><small>The machine that runs steps</small></summary><pre>/** The machine that runs steps. Docker now, other machines and Kubernetes later. */
+export interface Backend extends RunnerRequests {
+  /** Tells when the runner or Docker was lost and is back, so that the engine compares everything again. */
+  connected(tell: (now: boolean) =&gt; void): () =&gt; void;
+}</pre></details><details><summary>AgentCatalog <span>M2a</span><small>What to start for each agent</small></summary><pre>/** The server's half of an agent: what to start and how to read short answers. The conversation itself runs in the shim (agents.ts). */
 export interface AgentCatalog {
-  list(): c.AgentName[]; facts(agent: c.AgentName): DriverFacts;
+  list(): c.AgentName[];
+  facts(agent: c.AgentName): DriverFacts;
   question(agent: c.AgentName, about: "models" | "account"): { command: string[]; read(output: string): c.Result&lt;unknown&gt; };
 }</pre></details><details><summary>EventSource <span>M3</span><small>GitHub, GitLab, HTTP and Gmail events</small></summary><pre>/** Where events come from. */
-export interface EventSource { source: Incoming["source"]; verify(raw: { headers: Record&lt;string, string&gt;; body: Uint8Array }, secret: string): c.Result&lt;Incoming&gt;; /** What was missed while the app was off. */ missed(since: string): Promise&lt;c.Result&lt;{ events: Incoming[]; cursor: string }&gt;&gt; }</pre></details><details><summary>CodeHost <span>M1b</span><small>Repositories, commits, comments</small></summary><pre>/** Where code lives. */
+export interface EventSource {
+  source: Incoming["source"];
+  verify(raw: { headers: Record&lt;string, string&gt;; body: Uint8Array }, secret: string): c.Result&lt;Incoming&gt; /** What was missed while the app was off. */;
+  missed(since: string): Promise&lt;c.Result&lt;{ events: Incoming[]; cursor: string }&gt;&gt;;
+}</pre></details><details><summary>CodeHost <span>M1b</span><small>Repositories, commits, comments</small></summary><pre>/** Where code lives. */
 export interface CodeHost {
-  repository(url: string): Promise&lt;c.Result&lt;{ id: string }&gt;&gt;; commitOf(pr: string): Promise&lt;c.Result&lt;{ commit: string; sourceRepository: string }&gt;&gt;; canWrite(repository: string, author: string): Promise&lt;boolean&gt;;
+  repository(url: string): Promise&lt;c.Result&lt;{ id: string }&gt;&gt;;
+  commitOf(pr: string): Promise&lt;c.Result&lt;{ commit: string; sourceRepository: string }&gt;&gt;;
+  canWrite(repository: string, author: string): Promise&lt;boolean&gt;;
   /** Carries the run's marker, so a repeat updates instead of adding. */
   comment(on: string, text: string, marker: string): Promise&lt;c.Result&lt;null&gt;&gt;;
 }</pre></details><details><summary>Channel <span>M2b</span><small>Telegram, Slack, email, push</small></summary><pre>/** Where people are reached. Only direct messages. */
 export interface Channel {
-  name: "telegram" | "slack" | "email" | "push"; canAnswer: ("question" | "permission" | "approval")[];
+  name: "telegram" | "slack" | "email" | "push";
+  canAnswer: ("question" | "permission" | "approval")[];
   send(to: string, message: { text: string; buttons: { label: string; id: string }[]; link?: string }): Promise&lt;c.Result&lt;{ messageId: string }&gt;&gt;;
   update(messageId: string, text: string): Promise&lt;void&gt;;
   listen(got: (message: { id: string; from: string; text?: string; button?: string; replyTo?: string }) =&gt; Promise&lt;void&gt;): { close(): Promise&lt;void&gt; };
 }</pre></details><details><summary>Vault <span>M1b</span><small>Encrypts secrets, masks logs</small></summary><pre>/** Encrypts and masks. Only the vault ever holds the master key. */
-export interface Vault { seal(value: string): Uint8Array; open(sealed: Uint8Array): string; mask(text: string, secrets: c.SecretId[]): string; recoveryKey(): string }</pre></details><details><summary>Files <span>M1a</span><small>Logs, artifacts, backups</small></summary><pre>export interface Files { save(id: c.FileId, data: AsyncIterable&lt;Uint8Array&gt;): Promise&lt;{ hash: string; size: number }&gt;; read(id: c.FileId, from?: number): AsyncIterable&lt;Uint8Array&gt;; append(id: c.FileId, data: Uint8Array): Promise&lt;void&gt;; remove(id: c.FileId): Promise&lt;void&gt; }</pre></details><details><summary>Clock <span>M1a</span><small>Time and new ids; tests set it</small></summary><pre>export interface Clock { now(): c.Time; newId(): string }</pre></details></section><section id="db"><h3><code>db</code> Server: connections to the outside</h3><p>SQLite and files on disk.</p>
-<p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>ports</code>. <b>Provides:</b> Store, Files.</p></section><section id="backend"><h3><code>backend</code> Server: connections to the outside</h3><p>Talks to the runner. Later also remote machines and Kubernetes.</p>
+export interface Vault {
+  seal(value: string): Uint8Array;
+  open(sealed: Uint8Array): string;
+  mask(text: string, secrets: c.SecretId[]): string;
+  recoveryKey(): string;
+}</pre></details><details><summary>Files <span>M1a</span><small>Files the server keeps</small></summary><pre>/** Files the server itself keeps, by id. */
+export interface Files {
+  /** Safely on disk before it answers. */
+  save(id: FileId, data: AsyncIterable&lt;Uint8Array&gt;): Promise&lt;{ hash: string; size: number }&gt;;
+  read(id: FileId): AsyncIterable&lt;Uint8Array&gt;;
+  remove(id: FileId): Promise&lt;void&gt;;
+}</pre></details><details><summary>LogStore <span>M1a</span><small>One log for each execution</small></summary><pre>/** One append-only file per execution (CONTRACTS 8). */
+export interface LogStore {
+  create(execution: ExecutionId): Promise&lt;void&gt;;
+  /** Safely on disk before it answers. The first line must have the position that comes next. */
+  append(execution: ExecutionId, lines: LogLine[]): Promise&lt;void&gt;;
+  /** After the transaction with that position is saved: writes the number beside the log. */
+  confirm(execution: ExecutionId, position: number): Promise&lt;void&gt;;
+  /** At a start: cuts what the database doesn't know. A problem means that the database is an old copy: lock. */
+  compare(execution: ExecutionId, position: number): Promise&lt;Result&lt;null&gt;&gt;;
+  read(execution: ExecutionId, from: number, limit: number): Promise&lt;LogLine[]&gt;;
+  remove(execution: ExecutionId): Promise&lt;void&gt;;
+}</pre></details><details><summary>Tables <span>M1a</span><small>Every table, and who writes it</small></summary><pre>export interface Tables {
+  /** Projects */
+  projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time };
+  /** Pipelines */
+  pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
+  /** Pipelines. Never changed, except `images`, where a name gets its approved digest. `id` is `&lt;pipeline&gt;/&lt;version&gt;`. */
+  pipeline_versions: { id: string; pipeline: PipelineId; version: number; yaml: string; compiled: Compiled; images: Record&lt;string, { digest?: string; problem?: string }&gt;; by: Actor; at: Time };
+  /** Starts */
+  start_requests: {
+    id: string;
+    pipeline: PipelineId;
+    version: number;
+    inputs: Record&lt;string, Value&gt;;
+    by: Actor;
+    startKey: string;
+    origin: Origin;
+    state: "checking" | "held" | "refused" | "started";
+    run?: RunId;
+    problem?: string;
+    at: Time;
+  };
+  /** Runs. `facts` is the one truth about attempts; `state`, `begin` and `end` repeat it for lists. */
+  runs: {
+    id: RunId;
+    project: ProjectId;
+    pipeline: PipelineId;
+    version: number;
+    startKey: string;
+    by: Actor;
+    trust: Trust;
+    queueKey?: string;
+    facts: RunFacts;
+    state: RunState;
+    begin: Time;
+    end?: Time;
+  };
+  /** Runs. `position` counts the log records stored so far. */
+  executions: {
+    id: ExecutionId;
+    run: RunId;
+    step: StepName;
+    attempt: string;
+    epoch: number;
+    generation: number;
+    facts?: ExecutionFacts;
+    stopReason?: string;
+    position: number;
+    logOver: boolean;
+    logMissing?: string;
+    disposition?: "saved" | "dropped";
+    cleaned: boolean;
+    begin: Time;
+    end?: Time;
+  };
+  /** Runs. Published files of a step; a published one never changes. */
+  generations: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; state: "publishing" | "published" | "taken_back" | "removing" | "removed"; hash?: string; at: Time };
+  /** Runs. What may still need a folder. */
+  pins: { id: string; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
+  /** Runs */
+  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time };
+  /** People. `secret` is Argon2id, made by `Bun.password`. */
+  users: { id: UserId; name: string; secret: string; createdAt: Time };
+  /** People. `id` is the hash of the cookie, never the cookie. */
+  sessions: { id: string; user: UserId; listener: Listener; csrf: string; createdAt: Time; lastUsed: Time; until: Time };
+  /** System. One row for each setting, also `locked` and the setup code. */
+  settings: { id: string; value: unknown };
+  /** Door */
+  audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean };
+  /** Door. The answer of a write, so that the same request id gets the same answer. Kept for a day. */
+  requests: { id: string; action: Action; answer: unknown; at: Time };
+}</pre></details><details><summary>Clock <span>M1a</span><small>Time and new ids; tests set it</small></summary><pre>export interface Clock {
+  now(): Time;
+  newId(): string;
+  /** Runs work later; the answer cancels it. */
+  after(milliseconds: number, work: () =&gt; void): () =&gt; void;
+}</pre></details></section><section id="db"><h3><code>db</code> Server: connections to the outside</h3><p>SQLite and files on disk.</p>
+<p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>ports</code>. <b>Provides:</b> Store, Files, LogStore.</p></section><section id="backend"><h3><code>backend</code> Server: connections to the outside</h3><p>Talks to the runner. Later also remote machines and Kubernetes.</p>
 <p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>protocol</code> <code>ports</code>. <b>Provides:</b> Backend.</p></section><section id="connectors"><h3><code>connectors</code> Server: connections to the outside</h3><p>One folder each: github, gitlab, http, gmail, telegram, slack, email, push.</p>
 <p class="meta"><b>Runs in:</b> server. <b>May use:</b> <code>core</code> <code>ports</code>. <b>Provides:</b> EventSource, CodeHost, Channel.</p></section><section id="agents"><h3><code>agents</code> Server: connections to the outside</h3><p>One folder per CLI: claude, codex, agy, opencode, pi.</p>
 <p class="meta"><b>Runs in:</b> server and agent containers. <b>May use:</b> <code>core</code> <code>protocol</code> <code>ports</code>. <b>Provides:</b> AgentCatalog.</p><details><summary>AgentDriver <span>M2a</span><small>Starts a CLI in the container</small></summary><pre>/** The one interface a new CLI needs. */
@@ -155,24 +399,31 @@ export interface AgentDriver { agent: c.AgentName; start(options: StartOptions):
   /** Null if the CLI can't save what happened so far. */
   save(): Promise&lt;{ session: string; file: string } | null&gt;; close(): Promise&lt;void&gt;;
 }</pre></details></section><section id="apps-server"><h3><code>apps/server</code> Program</h3><p>Puts the server parts together, and turns web requests into calls to the Door.</p>
-<p class="meta"><b>Runs in:</b> its own container. <b>May use:</b> <code>core</code> <code>api</code> <code>ports</code> <code>services</code> <code>db</code> <code>backend</code> <code>connectors</code> <code>agents</code>.</p></section>
+<p class="meta"><b>Runs in:</b> its own container. <b>May use:</b> <code>core</code> <code>api</code> <code>protocol</code> <code>ports</code> <code>services</code> <code>db</code> <code>backend</code> <code>connectors</code> <code>agents</code> <code>installation</code>.</p></section>
 <h2>Running the steps</h2><p>Separate programs, because only the runner may use Docker.</p><section id="protocol"><h3><code>protocol</code> Contracts</h3><p>What server, runner and shim say to each other. Never in a client.</p>
 <p class="meta"><b>Runs in:</b> server, runner, agent containers. <b>May use:</b> <code>core</code>.</p><details><summary>RunnerRequests <span>M1a</span><small>Start, stop, files, logs, images, logins</small></summary><pre>/** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
 export interface RunnerRequests {
-  launch(spec: LaunchSpec): Promise&lt;{ admitted: true } | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "already"; facts?: ExecutionFacts }&gt;;
+  launch(
+    spec: LaunchSpec,
+  ): Promise&lt;
+    | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
+    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" /** False: this is final. */; again: boolean }
+  &gt;;
   /** A fence: confirmed means that it can never start any more. */
   stop(execution: c.ExecutionId, reason: string): Promise&lt;{ confirmed: true }&gt;;
   raise_epoch(to: Epoch): Promise&lt;{ confirmed: true }&gt;;
   block(what: { login?: c.LoginId; secret?: c.SecretId; version: number }): Promise&lt;{ confirmed: true }&gt;;
   lock(reason: string): Promise&lt;{ confirmed: true }&gt;;
   update_mode(on: boolean): Promise&lt;{ quiet: boolean }&gt;;
-  inspect(execution: c.ExecutionId): Promise&lt;ExecutionFacts&gt;;
+  inspect(execution: c.ExecutionId): Promise&lt;ExecutionFacts | null&gt;;
   list(): Promise&lt;ExecutionFacts[]&gt;;
   list_installations(): Promise&lt;{ id: string; roles: string[] }[]&gt;;
   usage(): Promise&lt;{ diskFreeMb: number; memoryFreeMb: number }&gt;;
   collect(execution: c.ExecutionId): Promise&lt;c.Result&lt;{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }&gt;&gt;;
   /** Files are safely on disk before this answers. */
   publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch): Promise&lt;c.Result&lt;{ hash: string }&gt;&gt;;
+  /** Undoes `publish` when the result could not be saved. */
+  take_back(from: c.FileId, to: c.ExecutionId): Promise&lt;c.Result&lt;null&gt;&gt;;
   copy(from: c.FileId, to: c.ExecutionId): Promise&lt;c.Result&lt;null&gt;&gt;;
   delete_files(files: c.FileId[]): Promise&lt;null&gt;;
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped"): Promise&lt;null&gt;;
@@ -182,19 +433,89 @@ export interface RunnerRequests {
   clean_login(login: c.LoginId, folder: string): Promise&lt;null&gt;;
   use_login(login: c.LoginId, folder: string): Promise&lt;null&gt;;
   read_log(execution: c.ExecutionId, from: number): AsyncIterable&lt;c.LogLine&gt;;
+  /** Base64 pieces, one JSON string per line. */
+  read_artifact(file: c.FileId): AsyncIterable&lt;string&gt;;
   read_spool(execution: c.ExecutionId, from: number): AsyncIterable&lt;ShimEvent&gt;;
   connect_shim(execution: c.ExecutionId): Promise&lt;ShimLine&gt;;
   open_terminal(execution: c.ExecutionId): Promise&lt;Terminal&gt;;
-}</pre></details><details><summary>ShimLine <span>M2a</span><small>The line to a working agent</small></summary><pre>export interface ShimLine { send(command: ShimCommand): Promise&lt;{ done: true } | { done: false; why: "too_late" | "turn_active" | "open_question" }&gt;; events(after: number): AsyncIterable&lt;ShimEvent&gt;; close(): void }</pre></details><details><summary>Terminal <span>M2a</span><small>The sign-in terminal</small></summary><pre>export interface Terminal { write(keys: Uint8Array): void; resize(columns: number, rows: number): void; output: AsyncIterable&lt;Uint8Array&gt;; close(): void }</pre></details></section><section id="runner"><h3><code>runner</code> Program</h3><p>The only program with the Docker socket.</p>
+}</pre></details><details><summary>ShimLine <span>M2a</span><small>The line to a working agent</small></summary><pre>export interface ShimLine {
+  send(command: ShimCommand): Promise&lt;{ done: true } | { done: false; why: "too_late" | "turn_active" | "open_question" }&gt;;
+  events(after: number): AsyncIterable&lt;ShimEvent&gt;;
+  close(): void;
+}</pre></details><details><summary>Terminal <span>M2a</span><small>The sign-in terminal</small></summary><pre>export interface Terminal {
+  write(keys: Uint8Array): void;
+  resize(columns: number, rows: number): void;
+  output: AsyncIterable&lt;Uint8Array&gt;;
+  close(): void;
+}</pre></details><details><summary>ProxyRules <span>M1a</span><small>Which step may reach which hosts</small></summary><pre>/** The runner's side. Every call answers only once the rule really holds. */
+export interface ProxyRules {
+  set(rule: ProxyRule): Promise&lt;void&gt;;
+  remove(network: string): Promise&lt;void&gt;;
+  list(): Promise&lt;ProxyRule[]&gt;;
+}</pre></details><details><summary>Installation <span>M1a</span><small>Id and markers, so that volumes are never mixed up</small></summary><pre>export interface Installation {
+  /** The id beside the compose file, handed to each program as `RUNVO_INSTALLATION`. */
+  id: string;
+  /** Compares the marker in a volume. Where it doesn't fit, nothing is written, not even a lock file. */
+  check(volume: VolumeName, folder: string): Promise&lt;Result&lt;null&gt;&gt;;
+  /** Holds the volume for this process until it ends. */
+  hold(volume: VolumeName, folder: string): Promise&lt;Result&lt;null&gt;&gt;;
+  /** Only `./setup`, and only into an empty volume. */
+  mark(volume: VolumeName, folder: string): Promise&lt;Result&lt;null&gt;&gt;;
+}</pre></details></section><section id="runner"><h3><code>runner</code> Running the steps</h3><p>The only program with the Docker socket.</p>
 <p class="meta"><b>Runs in:</b> its own container. <b>May use:</b> <code>core</code> <code>protocol</code>. <b>Provides:</b> RunnerRequests.</p><details><summary>Journal <span>M1a</span><small>Written before Docker is asked</small></summary><pre>/** `runner.db`. Written before Docker is asked. */
-export interface Journal { row(execution: c.ExecutionId): JournalRow | undefined; write(row: JournalRow): void; epoch(owner: string): number; open(): JournalRow[] }</pre></details><details><summary>Gate <span>M1a</span><small>One queue for every start and stop</small></summary><pre>/** One queue for everything that can start or forbid a start. */
-export interface Gate { through&lt;T&gt;(work: () =&gt; Promise&lt;T&gt;): Promise&lt;T&gt;; atBoot(): Promise&lt;void&gt; }</pre></details><details><summary>Containers <span>M1a</span><small>Docker, only what we use</small></summary><pre>/** Docker's Engine API, only what we use. The template is built here, never taken from a request. */
-export interface Containers { create(spec: LaunchSpec): Promise&lt;string&gt;; start(id: string): Promise&lt;void&gt;; signal(id: string, how: "term" | "kill"): Promise&lt;void&gt;; look(id: string): Promise&lt;ContainerFacts&gt;; remove(id: string): Promise&lt;void&gt;; log(id: string, from: number): AsyncIterable&lt;c.LogLine&gt; }</pre></details><details><summary>Images <span>M1a</span><small>Approved images only</small></summary><pre>export interface Images { fetch(name: string): Promise&lt;{ digest: string }&gt;; allow(digests: string[]): void; allowed(digest: string): boolean }</pre></details><details><summary>Networks <span>M1a</span><small>One closed network per step</small></summary><pre>export interface Networks { make(execution: c.ExecutionId, hosts: string[] | "any_public"): Promise&lt;{ name: string }&gt;; remove(execution: c.ExecutionId): Promise&lt;void&gt; }</pre></details><details><summary>StepFiles <span>M1a</span><small>Copies and publishes files</small></summary><pre>/** Files that steps wrote. Read only when quiet, no links followed. */
-export interface StepFiles { prepare(execution: c.ExecutionId, from: c.FileId | "empty"): Promise&lt;void&gt;; publish(execution: c.ExecutionId, as: c.FileId): Promise&lt;{ hash: string }&gt;; remove(files: c.FileId[]): Promise&lt;void&gt;; free(): Promise&lt;number&gt; }</pre></details></section><section id="apps-shim"><h3><code>apps/shim</code> Program</h3><p>Keeps the conversation with the agent.</p>
+export interface Journal {
+  row(execution: c.ExecutionId): JournalRow | undefined;
+  write(row: JournalRow): void;
+  epoch(owner: string): number;
+  open(): JournalRow[];
+}</pre></details><details><summary>Gate <span>M1a</span><small>One queue for every start and stop</small></summary><pre>/** One queue for everything that can start or forbid a start. */
+export interface Gate {
+  through&lt;T&gt;(work: () =&gt; Promise&lt;T&gt;): Promise&lt;T&gt;;
+  atBoot(): Promise&lt;void&gt;;
+}</pre></details><details><summary>Containers <span>M1a</span><small>Docker, only what we use</small></summary><pre>/** Docker's Engine API, only what we use. The template is built here, never taken from a request. */
+export interface Containers {
+  create(spec: LaunchSpec, network: string, mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[]): Promise&lt;string&gt;;
+  start(id: string): Promise&lt;void&gt;;
+  signal(id: string, how: "term" | "kill"): Promise&lt;void&gt;;
+  look(id: string): Promise&lt;ContainerFacts&gt;;
+  remove(id: string): Promise&lt;void&gt;;
+  log(id: string, from: number): AsyncIterable&lt;c.LogLine&gt;;
+}</pre></details><details><summary>Images <span>M1a</span><small>Approved images only</small></summary><pre>export interface Images {
+  look(digest: string): Promise&lt;{ user: string; volumes: string[] }&gt;;
+  fetch(name: string): Promise&lt;{ digest: string }&gt;;
+  allow(digests: string[]): void;
+  allowed(digest: string): boolean;
+}</pre></details><details><summary>Networks <span>M1a</span><small>One closed network per step</small></summary><pre>export interface Networks {
+  /** Journaled first. Ready only when the proxy has confirmed the rules. */
+  make(execution: c.ExecutionId, hosts: string[] | "any_public"): Promise&lt;{ name: string }&gt;;
+  remove(execution: c.ExecutionId): Promise&lt;void&gt;;
+  /** At boot and after the proxy was away: rules again, leftovers gone. */
+  restore(alive: c.ExecutionId[]): Promise&lt;void&gt;;
+}</pre></details><details><summary>StepFiles <span>M1a</span><small>Copies and publishes files</small></summary><pre>/** Files that steps wrote. Read only when quiet, no links followed. */
+export interface StepFiles {
+  /** The mounts of an execution: its own copy, output, artifacts, siblings, and private folders for `/tmp`, home and the image's volumes. */
+  prepare(spec: LaunchSpec, volumes: string[]): Promise&lt;c.Result&lt;{ mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[] }&gt;&gt;;
+  /** Everything the step wrote is safely on disk. Noted together with "ended". */
+  sync(execution: c.ExecutionId): Promise&lt;void&gt;;
+  collect(execution: c.ExecutionId): Promise&lt;c.Result&lt;{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }&gt;&gt;;
+  publish(execution: c.ExecutionId, as: c.FileId): Promise&lt;c.Result&lt;{ hash: string }&gt;&gt;;
+  takeBack(from: c.FileId, to: c.ExecutionId): Promise&lt;c.Result&lt;null&gt;&gt;;
+  copy(from: c.FileId, to: c.ExecutionId): Promise&lt;c.Result&lt;null&gt;&gt;;
+  artifact(file: c.FileId): AsyncIterable&lt;string&gt;;
+  /** The private folders at once, the rest with `cleanup`. */
+  remove(what: { files: c.FileId[] } | { execution: c.ExecutionId; privateOnly: boolean }): Promise&lt;void&gt;;
+}</pre></details><details><summary>Disk <span>M1a</span><small>Measures and guards the space</small></summary><pre>/** Measures and guards the space (CONTRACTS 6). In part 1 it only measures. */
+export interface Disk {
+  free(): Promise&lt;{ mb: number; inodesPercent: number }&gt;;
+  watch(tooFull: (level: "low" | "emergency") =&gt; void): () =&gt; void;
+}</pre></details></section><section id="installation"><h3><code>installation</code> Running the steps</h3><p>Compares the markers in the volumes.</p>
+<p class="meta"><b>Runs in:</b> server, runner, setup. <b>May use:</b> <code>core</code> <code>protocol</code>. <b>Provides:</b> Installation.</p></section><section id="apps-runner"><h3><code>apps/runner</code> Program</h3><p>Starts the runner and its socket.</p>
+<p class="meta"><b>Runs in:</b> its own container. <b>May use:</b> <code>core</code> <code>protocol</code> <code>runner</code> <code>installation</code>.</p></section><section id="apps-setup"><h3><code>apps/setup</code> Program</h3><p>Makes the installation: id, databases, markers.</p>
+<p class="meta"><b>Runs in:</b> once, before the first start. <b>May use:</b> <code>core</code> <code>protocol</code> <code>db</code> <code>runner</code> <code>installation</code>.</p></section><section id="apps-shim"><h3><code>apps/shim</code> Program</h3><p>Keeps the conversation with the agent.</p>
 <p class="meta"><b>Runs in:</b> every agent container. <b>May use:</b> <code>core</code> <code>protocol</code> <code>agents</code>. <b>Provides:</b> ShimLine.</p></section><section id="apps-proxy"><h3><code>apps/proxy</code> Program</h3><p>Lets steps reach only their allowed hosts.</p>
-<p class="meta"><b>Runs in:</b> its own container. <b>May use:</b> <code>protocol</code>.</p></section>
+<p class="meta"><b>Runs in:</b> its own container. <b>May use:</b> <code>core</code> <code>protocol</code>.</p></section>
 </main><script src="plan.js"></script><script>
-const P={"core":["Words and rules. No network, disk, clock or database.","server, browser, phone, desktop, CLI, runner",[]],"api":["Everything a client can ask of the server, and what the server tells by itself.","server and every client",["core"]],"protocol":["What server, runner and shim say to each other. Never in a client.","server, runner, agent containers",["core"]],"ports":["What the services need from outside, so each part can be replaced and tests can use fakes.","server",["core","protocol"]],"services":["What the app does. Pages, bots, triggers, the CLI and the main agent all end up here.","server",["core","api","ports"]],"db":["SQLite and files on disk.","server",["core","ports"]],"backend":["Talks to the runner. Later also remote machines and Kubernetes.","server",["core","protocol","ports"]],"connectors":["One folder each: github, gitlab, http, gmail, telegram, slack, email, push.","server",["core","ports"]],"agents":["One folder per CLI: claude, codex, agy, opencode, pi.","server and agent containers",["core","protocol","ports"]],"runner":["The only program with the Docker socket.","its own container",["core","protocol"]],"client":["Talks to the server: asks, stays up to date, connects again. Knows no React and no browser.","browser, phone, desktop, CLI",["core","api"]],"screens":["What each screen knows and can do. Each app only draws it.","browser, phone, desktop",["core","api","client"]],"apps/server":["Puts the server parts together, and turns web requests into calls to the Door.","its own container",["core","api","ports","services","db","backend","connectors","agents"]],"apps/shim":["Keeps the conversation with the agent.","every agent container",["core","protocol","agents"]],"apps/proxy":["Lets steps reach only their allowed hosts.","its own container",["protocol"]],"apps/cli":["Commands and scripts.","your computer",["core","api","client"]],"apps/web":["React pages.","browser, also installed on the phone",["core","api","client","screens"]],"apps/desktop":["A window around the web pages, with system notifications.","your computer, later",["apps/web","client","screens"]],"apps/mobile":["React Native, only if the installed web app isn't enough.","iPhone and Android, later",["core","api","client","screens"]]};
+const P={"core":["Words and rules. No network, disk, clock or database.","server, browser, phone, desktop, CLI, runner",[]],"api":["Everything a client can ask of the server, and what the server tells by itself.","server and every client",["core"]],"protocol":["What server, runner and shim say to each other. Never in a client.","server, runner, agent containers",["core"]],"ports":["What the services need from outside, so each part can be replaced and tests can use fakes.","server",["core","protocol"]],"services":["What the app does. Pages, bots, triggers, the CLI and the main agent all end up here.","server",["core","api","ports"]],"db":["SQLite and files on disk.","server",["core","ports"]],"backend":["Talks to the runner. Later also remote machines and Kubernetes.","server",["core","protocol","ports"]],"connectors":["One folder each: github, gitlab, http, gmail, telegram, slack, email, push.","server",["core","ports"]],"agents":["One folder per CLI: claude, codex, agy, opencode, pi.","server and agent containers",["core","protocol","ports"]],"runner":["The only program with the Docker socket.","its own container",["core","protocol"]],"installation":["Compares the markers in the volumes.","server, runner, setup",["core","protocol"]],"client":["Talks to the server: asks, stays up to date, connects again. Knows no React and no browser.","browser, phone, desktop, CLI",["core","api"]],"screens":["What each screen knows and can do. Each app only draws it.","browser, phone, desktop",["core","api","client"]],"apps/server":["Puts the server parts together, and turns web requests into calls to the Door.","its own container",["core","api","protocol","ports","services","db","backend","connectors","agents","installation"]],"apps/shim":["Keeps the conversation with the agent.","every agent container",["core","protocol","agents"]],"apps/runner":["Starts the runner and its socket.","its own container",["core","protocol","runner","installation"]],"apps/setup":["Makes the installation: id, databases, markers.","once, before the first start",["core","protocol","db","runner","installation"]],"apps/proxy":["Lets steps reach only their allowed hosts.","its own container",["core","protocol"]],"apps/cli":["Commands and scripts.","your computer",["core","api","client"]],"apps/web":["React pages.","browser, also installed on the phone",["core","api","client","screens"]],"apps/desktop":["A window around the web pages, with system notifications.","your computer, later",["apps/web","client","screens"]],"apps/mobile":["React Native, only if the installed web app isn't enough.","iPhone and Android, later",["core","api","client","screens"]]};
 const n=(id,k,t,s)=>[id,k,t,s], uses=list=>list.flatMap(id=>P[id][2].map(to=>[id,to]));
 diagram("#share",{rows:[{label:"Apps",nodes:[n("apps/web","in","Web","React"),n("apps/desktop","out","Desktop","later"),n("apps/mobile","out","Phone app","later"),n("apps/cli","in","CLI","commands")]},
  {label:"Screens without drawing",nodes:[n("screens","core","screens","state and actions")]},{label:"Client library",nodes:[n("client","core","client","talks to the server")]},

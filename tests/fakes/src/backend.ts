@@ -1,0 +1,138 @@
+import type { ExecutionId, FileId, LogLine } from "@runvo/core";
+import { notBuilt, ok, refuse } from "@runvo/core";
+import type { Backend } from "@runvo/ports";
+import type { ExecutionFacts, LaunchSpec, RunnerRequests } from "@runvo/protocol";
+
+type Execution = { spec: LaunchSpec; facts: ExecutionFacts; log: LogLine[]; output: string; fenced: boolean; files: "none" | "copy" | FileId };
+/** A runner without Docker. A launched script runs until the test calls `end`. It keeps the promises of CONTRACTS 1: one start per launch, Stop is a fence. */
+export function fakeBackend(): Backend & {
+  executions: Map<ExecutionId, Execution>;
+  asked: { request: string; what: unknown[] }[];
+  /** The script writes a line. */
+  say(execution: ExecutionId, text: string, stream?: "out" | "err"): void;
+  end(execution: ExecutionId, how: { success: boolean; output?: string } | "unknown"): void;
+  /** The next answer to this request is lost: "before" it was done, or "after". */
+  lose(request: keyof RunnerRequests, when: "before" | "after"): void;
+  /** Everything fails until it is on again. */
+  power(on: boolean): void;
+} {
+  const executions = new Map<ExecutionId, Execution>();
+  const asked: { request: string; what: unknown[] }[] = [];
+  const epochs = new Map<string, number>();
+  const keys = new Map<string, ExecutionId>();
+  const listeners = new Set<(now: boolean) => void>();
+  const losses: { request: string; when: "before" | "after" }[] = [];
+  let up = true;
+  let lockedBy: string | undefined;
+  const over = (e: Execution, ending: ExecutionFacts["ending"]) => {
+    e.facts = { ...e.facts, state: "over", log: "complete", result: ending?.known && ending.success ? "complete" : "none", ...(ending && { ending }) };
+  };
+  const find = (id: ExecutionId): Execution => {
+    const e = executions.get(id);
+    if (!e) throw new Error(`unknown execution ${id}`);
+    return e;
+  };
+  const answers: Partial<RunnerRequests> = {
+    async launch(spec) {
+      const key = `${spec.owner}/${spec.epoch}/${spec.attempt ?? ""}/${spec.generation}`;
+      const before = executions.get(keys.get(key) ?? spec.execution);
+      if (before) return { admitted: true, facts: before.facts };
+      if (lockedBy) return { admitted: false, why: "locked", again: false };
+      if (spec.epoch < (epochs.get(spec.owner) ?? 0)) return { admitted: false, why: "old_epoch", again: false };
+      keys.set(key, spec.execution);
+      executions.set(spec.execution, { spec, log: [], output: "", fenced: false, files: "copy", facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 } });
+      return { admitted: true };
+    },
+    async stop(id, reason) {
+      const e = executions.get(id);
+      if (e && !e.fenced) {
+        e.fenced = true;
+        if (e.facts.state === "running") over(e, { known: true, success: false, endedBeforeSignal: false, reason });
+      }
+      return { confirmed: true };
+    },
+    async raise_epoch({ owner, epoch }) {
+      epochs.set(owner, Math.max(epoch, epochs.get(owner) ?? 0));
+      return { confirmed: true };
+    },
+    async lock(reason) {
+      lockedBy = reason;
+      for (const e of executions.values()) if (e.facts.state === "running") over(e, { known: true, success: false, endedBeforeSignal: false, reason: "locked" });
+      return { confirmed: true };
+    },
+    inspect: async (id) => executions.get(id)?.facts ?? null,
+    list: async () => [...executions.values()].map((e) => e.facts),
+    usage: async () => ({ diskFreeMb: 100_000, memoryFreeMb: 10_000 }),
+    collect: async (id) => (find(id).facts.state === "over" ? ok({ output: find(id).output, artifacts: [] }) : refuse("unavailable", "It is still running.")),
+    async publish(id, as, epoch) {
+      const e = find(id);
+      if (epoch.epoch < (epochs.get(epoch.owner) ?? 0)) return refuse("changed_meanwhile", "This step was restarted.");
+      if (e.files !== "copy" && e.files !== as) return refuse("invalid", "The files are already elsewhere.");
+      e.files = as;
+      return ok({ hash: `hash of ${as}` });
+    },
+    async take_back(from, to) {
+      const e = find(to);
+      if (e.files === from) e.files = "copy";
+      return ok(null);
+    },
+    copy: async () => ok(null),
+    delete_files: async () => null,
+    async cleanup(id) {
+      const e = executions.get(id);
+      if (e?.facts.state === "running") throw new Error("cleaning up a running execution");
+      return null;
+    },
+    prepare_image: async (name) =>
+      name.includes("missing") ? refuse("not_found", `There is no image ${name}.`) : ok({ digest: `${name.split(":")[0]}@sha256:${"a".repeat(64)}`, user: "", volumes: [] }),
+    set_allowed_images: async () => null,
+    async *read_log(id, from) {
+      yield* find(id).log.slice(from);
+    },
+  };
+  const rest = notBuilt<RunnerRequests>("fake runner");
+  const requests = new Proxy({} as RunnerRequests, {
+    get(_, name: keyof RunnerRequests) {
+      const work = (answers[name] ?? rest[name]) as (...what: unknown[]) => unknown;
+      if (name === "read_log")
+        return (...what: unknown[]) => {
+          if (!up) throw new Error("the runner can't be reached");
+          return work(...what);
+        };
+      return async (...what: unknown[]) => {
+        if (!up) throw new Error("the runner can't be reached");
+        asked.push(structuredClone({ request: name, what }));
+        const at = losses.findIndex((l) => l.request === name);
+        const loss = at < 0 ? undefined : losses.splice(at, 1)[0];
+        if (loss?.when === "before") throw new Error("the connection broke");
+        const answer = await work(...what);
+        if (loss) throw new Error("the connection broke");
+        return structuredClone(answer);
+      };
+    },
+  });
+  const extra = {
+    executions,
+    asked,
+    connected(tell: (now: boolean) => void) {
+      listeners.add(tell);
+      return () => void listeners.delete(tell);
+    },
+    say(id: ExecutionId, text: string, stream: "out" | "err" = "out") {
+      const e = find(id);
+      e.log.push({ at: 0, stream, text, position: e.log.length });
+    },
+    end(id: ExecutionId, how: { success: boolean; output?: string } | "unknown") {
+      const e = find(id);
+      if (e.facts.state !== "running") throw new Error("it isn't running");
+      if (how !== "unknown") e.output = how.output ?? "";
+      over(e, how === "unknown" ? { known: false } : { known: true, success: how.success, endedBeforeSignal: true });
+    },
+    lose: (request: keyof RunnerRequests, when: "before" | "after") => void losses.push({ request, when }),
+    power(on: boolean) {
+      up = on;
+      for (const tell of listeners) tell(on);
+    },
+  };
+  return new Proxy(extra as never, { get: (_, name) => (name in extra ? extra[name as keyof typeof extra] : requests[name as keyof RunnerRequests]) });
+}
