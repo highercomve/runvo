@@ -1,4 +1,4 @@
-import type { QueueRules } from "../types";
+import type { QueueRules, RunId } from "../types";
 
 export const queueRules: QueueRules = {
   arrive(mode, holder, waiting, arriving) {
@@ -11,3 +11,10 @@ export const queueRules: QueueRules = {
     return { hold: !busy, replace: [], skip: false };
   },
 };
+
+export function release(holder: RunId | undefined, waiting: RunId[], done: RunId): { holder: RunId | undefined; waiting: RunId[] } {
+  const rest = waiting.filter((run) => run !== done);
+  if (holder !== undefined && holder !== done) return { holder, waiting: rest };
+  const [next, ...remaining] = rest;
+  return { holder: next, waiting: remaining };
+}

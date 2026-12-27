@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import { id, queueRules as production, type QueueRules, type RunId } from "../../packages/core/src";
+import { id, queueRules as production, type QueueRules, type RunId, release } from "../../packages/core/src";
 import { type Model, replay } from "./replay";
 
 const broken = process.env.RUNVO_BROKEN_QUEUE;
@@ -67,6 +67,46 @@ test("replays every queue-model move across all modes", () => {
         const afterRun = to.runs[i];
         ok(afterRun);
         equal(decision.hold, afterRun.q === "running", "resume hold mismatch");
+        return;
+      }
+
+      if (name.endsWith(" ends well") || name.endsWith(" ends with an error") || name.endsWith(" has really stopped")) {
+        const match = /^run (\d+) /.exec(name);
+        ok(match, `unparsed move: ${name}`);
+        const done = runId(Number(match[1]) - 1);
+        const after = release(holder, waiting, done);
+        const afterHolderIdx = to.runs.findIndex(holds);
+        const afterHolder = afterHolderIdx >= 0 ? runId(afterHolderIdx) : undefined;
+        const afterWaiting = to.runs
+          .map((r, i) => ({ r, i }))
+          .filter(({ r }) => r.q === "waiting")
+          .sort((a, b) => a.r.since - b.r.since)
+          .map(({ i }) => runId(i));
+        equal(after.holder, afterHolder, `${mode}: holder mismatch after ${name}`);
+        deepStrictEqual(after.waiting, afterWaiting, `${mode}: waiting mismatch after ${name}`);
+        return;
+      }
+
+      if (name.startsWith("OWNER: Stop ")) {
+        const i = Number(name.slice(-1)) - 1;
+        const target = runId(i);
+        const wasWaiting = s.runs[i]?.q === "waiting";
+        const afterHolderIdx = to.runs.findIndex(holds);
+        const afterHolder = afterHolderIdx >= 0 ? runId(afterHolderIdx) : undefined;
+        const afterWaiting = to.runs
+          .map((r, idx) => ({ r, idx }))
+          .filter(({ r }) => r.q === "waiting")
+          .sort((a, b) => a.r.since - b.r.since)
+          .map(({ idx }) => runId(idx));
+        if (wasWaiting) {
+          const after = release(holder, waiting, target);
+          equal(after.holder, afterHolder, `${mode}: holder mismatch after stopping waiting ${name}`);
+          deepStrictEqual(after.waiting, afterWaiting, `${mode}: waiting mismatch after stopping waiting ${name}`);
+        } else {
+          // Stopping a running holder keeps it as holder until it really stops.
+          equal(holder, afterHolder, `${mode}: stopping running run must keep holder`);
+          deepStrictEqual(waiting, afterWaiting, `${mode}: stopping running run must keep waiting`);
+        }
       }
     });
     totalSituations += counts.situations;

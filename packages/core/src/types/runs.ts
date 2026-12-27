@@ -36,6 +36,7 @@ export type Attempt = {
   resumeFrom?: AttemptId;
   filesReleased?: boolean;
   keptFiles?: boolean;
+  releaseWhenUnused?: boolean;
 };
 export type RunFacts = {
   id: RunId;
@@ -48,6 +49,9 @@ export type RunFacts = {
   restart?: { step: StepName; steps?: StepName[]; resume: boolean; held?: StepName[] };
   restarting?: StepName;
   restartingSteps?: StepName[];
+  groupWhen?: Record<string, Record<number, { run: boolean; saw: Record<string, unknown>; reason?: string }>>;
+  endedAt?: Time;
+  restartsExpired?: boolean;
 };
 export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway"]);
 export type ButtonName = z.infer<typeof buttonName>;
@@ -61,6 +65,8 @@ export type RunEvent =
   | { is: "ended"; attempt: AttemptId; ending: Ending; powerCut?: boolean; filesUnsafe?: true }
   | { is: "never_started"; attempt: AttemptId; keepFiles?: boolean }
   | { is: "resume_expired"; attempt: AttemptId }
+  | { is: "release_copy"; attempt: AttemptId; reason: "retention" | "disk_full" }
+  | { is: "expire_restart" }
   | { is: "publishing"; attempt: AttemptId }
   | { is: "publish_failed"; attempt: AttemptId; reason: string }
   /** The log and result are durable. `files` is the generation reserved by `publishing`. */

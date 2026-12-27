@@ -66,8 +66,8 @@ export const brokenRules: Broken[] = [
   },
   {
     law: "retry after Stop",
-    before: "!facts.wantStop && !attempt.held && !attempt.stopRequested && !facts.restart && (outcome",
-    after: "!facts.restart && (outcome",
+    before: "!facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome",
+    after: "!willBeReplaced(facts, attempt) && (outcome",
     test: "review",
     matches: "Stop suppresses retry",
   },
