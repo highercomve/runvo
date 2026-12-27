@@ -62,9 +62,12 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
   const renewWhere = (old: (action: string, input: unknown, failed: boolean) => boolean) => {
     for (const query of queries.getQueryCache().getAll()) {
       if (!old(String(query.queryKey[0]), query.queryKey[1], query.state.status === "error")) continue;
-      if (query.state.fetchStatus === "idle") renew(query.queryHash);
-      else again.add(query.queryHash);
+      renewNowOrAfter(query);
     }
+  };
+  const renewNowOrAfter = (query: { queryHash: string; state: { fetchStatus: string } }) => {
+    if (query.state.fetchStatus === "idle") renew(query.queryHash);
+    else again.add(query.queryHash);
   };
 
   const watch: Views["watch"] = <A extends Action>(action: A, input: Operations[A]["in"]) => {
@@ -78,18 +81,29 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
       },
     });
     const view = box<Loaded<Out>>({ is: "loading" });
+    const topic = topicOf(action, input);
     const read = (result: QueryObserverResult<Out, Refused>) => {
       const { data, error } = result;
       // A lost connection keeps what was there; any other refusal means it must not be shown.
       const lost = error?.problems[0]?.code === "unavailable";
       let next: Loaded<Out> = { is: "loading" };
       if (error && !(lost && data !== undefined)) next = { is: "failed", problems: error.problems };
-      else if (data !== undefined) next = { is: "ready", value: data, old: lost || live.behind() };
+      else if (data !== undefined) next = { is: "ready", value: data, old: lost || live.behind(topic) };
       const now = view.now();
       const same = now.is === next.is && (now.is !== "ready" || next.is !== "ready" || (now.value === next.value && now.old === next.old));
       if (!same) view.set(next);
     };
-    const stop = [observer.subscribe(read), live.line.follow([topicOf(action, input)], () => {}), live.line.state.changed(() => read(observer.getCurrentResult()))];
+    const reread = () => read(observer.getCurrentResult());
+    const stop = [
+      live.line.state.changed(reread),
+      live.places.changed(reread),
+      observer.subscribe(read),
+      live.follow(
+        [topic],
+        () => {},
+        () => renewNowOrAfter(observer.getCurrentQuery()),
+      ),
+    ];
     // An answer that another view already has is there at once, without telling.
     read(observer.getCurrentResult());
     return {

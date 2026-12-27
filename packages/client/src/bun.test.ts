@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { opened } from "./browser";
 import { bunPlatform } from "./bun";
 import { cases, run } from "./cases.test";
 import { testServer } from "./server.test";
@@ -35,6 +36,15 @@ test("the key is kept in a file only its user can read, and goes with the live l
   // Another server than ours never gets the key.
   for await (const _ of platform().stream(`${url}/api/live`, undefined));
   (await bunPlatform({ server: url, keepIn }).socket("/api/terminals/t1")).close();
+  // The same host and port, but not the same scheme, is another origin.
+  for await (const _ of bunPlatform({ server: url.replace("http", "https"), keepIn }).stream(`${url}/api/live`, undefined));
   other.stop(true);
-  expect(seen).toEqual(["Bearer good", null, "Bearer good"]);
+  expect(seen).toEqual(["Bearer good", null, "Bearer good", null]);
+});
+
+test("a socket that closes before it opened is an error", async () => {
+  const socket = new WebSocket(`${server.url.replace("http", "ws")}/api/terminals/t1`);
+  const waiting = opened(socket);
+  socket.dispatchEvent(new CloseEvent("close"));
+  await expect(waiting).rejects.toThrow();
 });

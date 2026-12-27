@@ -72,7 +72,7 @@ export function opened(socket: WebSocket): ReturnType<Platform["socket"]> {
   const received = new ReadableStream<Uint8Array>({
     start(out) {
       socket.addEventListener("message", (event) => out.enqueue(typeof event.data === "string" ? new TextEncoder().encode(event.data) : new Uint8Array(event.data)));
-      socket.addEventListener("close", () => out.close());
+      socket.addEventListener("close", () => out.close(), { once: true });
     },
     cancel: () => socket.close(),
   });
@@ -81,8 +81,18 @@ export function opened(socket: WebSocket): ReturnType<Platform["socket"]> {
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) yield chunk.value;
   }
   return new Promise((done, fail) => {
-    socket.addEventListener("error", () => fail(new Error("the connection can't be opened")));
-    socket.addEventListener("open", () => done({ send: (data) => socket.send(new Uint8Array(data)), received: chunks(), close: () => socket.close() }));
+    let open = false;
+    const failed = () => {
+      if (open) return;
+      socket.close();
+      fail(new Error("the connection can't be opened"));
+    };
+    socket.addEventListener("error", failed);
+    socket.addEventListener("close", failed);
+    socket.addEventListener("open", () => {
+      open = true;
+      done({ send: (data) => socket.send(new Uint8Array(data)), received: chunks(), close: () => socket.close() });
+    });
   });
 }
 
@@ -96,7 +106,7 @@ export const browserPlatform = (): Platform => {
   const at = (path: string) => new URL(path, location.href);
   return {
     async request(path, options) {
-      const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), cache: "no-store" });
+      const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), cache: "no-store", redirect: "error" });
       return { status: response.status, body: await response.text() };
     },
     download: (path, headers) => bytes(at(path), headers),

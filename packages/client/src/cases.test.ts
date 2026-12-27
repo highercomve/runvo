@@ -15,7 +15,13 @@ async function until(done: () => boolean) {
 const settle = () => new Promise((next) => setTimeout(next, 100));
 const value = <T>(view: Watched<{ is: string; value?: T }>) => view.now().value;
 
-type Seen = { writes: { action: string; request: string; csrf: boolean; key: boolean }[]; done: number; reads: string[]; streams: { after: string | null; topics: string }[] };
+type Seen = {
+  writes: { action: string; request: string; csrf: boolean; key: boolean }[];
+  done: number;
+  reads: string[];
+  streams: { after: string | null; topics: string }[];
+  keys: [string, string | null][];
+};
 
 async function setUp(server: string, real: Platform) {
   const control = async (what: string, body: unknown = {}): Promise<Seen> => JSON.parse((await real.request(`${server}/test/${what}`, { method: "POST", body: JSON.stringify(body) })).body);
@@ -23,10 +29,33 @@ async function setUp(server: string, real: Platform) {
   await real.keep.set("key", undefined);
   /** Replies of writes to throw away after the server has done the work. */
   const lose = { replies: 0 };
+  const streams: { closed: boolean }[] = [];
+  const kept: (string | undefined)[] = [];
   // Waits are 100 times shorter.
   const platform: Platform = {
     ...real,
     after: (ms, work) => real.after(ms / 100, work),
+    keep: {
+      get: real.keep.get,
+      set(name, value) {
+        kept.push(value);
+        return real.keep.set(name, value);
+      },
+    },
+    stream(path, after) {
+      const events = real.stream(path, after)[Symbol.asyncIterator]();
+      const opened = { closed: false };
+      streams.push(opened);
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: () => events.next(),
+          return: async () => {
+            opened.closed = true;
+            return (await events.return?.()) ?? { done: true, value: undefined };
+          },
+        }),
+      };
+    },
     async request(path, options) {
       const reply = await real.request(path, options);
       if (options.method === "POST" && lose.replies > 0) {
@@ -36,7 +65,7 @@ async function setUp(server: string, real: Platform) {
       return reply;
     },
   };
-  return { client: makeClient(server, platform), control, lose, seen: () => control("seen") };
+  return { client: makeClient(server, platform), server, platform, control, lose, streams, kept, seen: () => control("seen") };
 }
 
 function follow(client: Client) {
@@ -45,6 +74,8 @@ function follow(client: Client) {
   return { got, stop, numbers: () => got.map((e) => `${e.is} ${e.number}`) };
 }
 const changed = { is: "changed", what: "projects" };
+const uuid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+const runTopic = (n: number) => ({ run: uuid(n) as never });
 const save = { name: "Site" };
 
 type Case = (world: Awaited<ReturnType<typeof setUp>>) => Promise<void>;
@@ -199,6 +230,147 @@ export const cases: Record<string, Case> = {
     terminal.close();
   },
 };
+
+Object.assign(cases, {
+  async "a late status answer does not undo a sign-out or a sign-in"({ client, control }) {
+    const line = follow(client);
+    await until(() => client.live.state.now() === "connected");
+    await control("slow_status");
+    await control("cut");
+    await settle();
+    await client.session.signOut();
+    await new Promise((next) => setTimeout(next, 500));
+    equal(client.session.state.now(), "signed_out");
+    line.stop();
+  },
+  async "a key is tried on its own before it is kept or used"({ client, seen, kept }) {
+    await until(() => client.session.state.now() === "signed_in");
+    const [trial] = await Promise.all([client.session.signIn({ key: "bad" }), client.call("project.list", {})]);
+    equal(trial.ok, false);
+    equal(client.session.state.now(), "signed_in");
+    equal(kept, []);
+    equal(
+      (await seen()).keys.filter(([, key]) => key !== null).map(([action]) => action),
+      ["person.me"],
+    );
+    equal((await client.session.signIn({ key: "good" })).ok, true);
+    equal(kept, ["good"]);
+  },
+  async "a handler that throws does not end the live line"({ client, control, seen }) {
+    const fail = () => {
+      throw new Error("a bug in a screen");
+    };
+    client.live.state.changed(fail);
+    const stopFailing = client.live.follow(["overview"], fail);
+    const line = follow(client);
+    await until(() => client.live.state.now() === "connected");
+    await control("tell", changed);
+    await control("tell", changed);
+    await until(() => line.got.length === 2);
+    await settle();
+    equal((await seen()).streams.length, 1);
+    stopFailing();
+    line.stop();
+  },
+  async "every stream that is given up is closed"({ client, control, streams }) {
+    const line = follow(client);
+    await until(() => client.live.state.now() === "connected");
+    await control("junk");
+    await until(() => streams.length === 2 && client.live.state.now() === "connected");
+    await control("cut");
+    await until(() => streams.length === 3 && client.live.state.now() === "connected");
+    line.stop();
+    equal(
+      streams.map((s) => s.closed),
+      [true, true, true],
+    );
+  },
+  async "beyond 20 topics the newest follow is heard and a dropped one comes back"({ client, control, seen }) {
+    const log = client.watch("run.log", { execution: uuid(999) as never, from: 0 });
+    const old = () => {
+      const now = log.now();
+      return now.is === "ready" && now.old;
+    };
+    await until(() => log.now().is === "ready" && client.live.state.now() === "connected");
+    await control("tell", changed);
+    await settle();
+    const heard = async () => (await seen()).streams.at(-1)?.topics ?? "";
+    const reads = async () => (await seen()).reads.filter((r) => r === "run.log").length;
+    const stops = Array.from({ length: 20 }, (_, n) => client.live.follow([runTopic(n)], () => {}));
+    await until(old);
+    stops.push(
+      client.live.follow([runTopic(0)], () => {}),
+      client.live.follow([runTopic(20)], () => {}),
+    );
+    await settle();
+    const full = await heard();
+    equal([full.includes(uuid(0)), full.includes(uuid(20)), full.includes(uuid(999))], [true, true, false]);
+    const before = await reads();
+    for (const stop of stops) stop();
+    await until(() => !old() && client.live.state.now() === "connected");
+    await settle();
+    equal((await heard()).includes(uuid(999)), true);
+    equal(await reads(), before + 1);
+    log.close();
+  },
+  async "after a sign-out an open write gets a new id"({ client, lose, seen }) {
+    lose.replies = 5;
+    await client.call("project.save", save);
+    await client.session.signOut();
+    await client.session.signIn({ password: "right" });
+    equal((await client.call("project.save", save)).ok, true);
+    const writes = (await seen()).writes.filter((w) => w.action === "project.save");
+    equal(new Set(writes.map((w) => w.request)).size, 2);
+  },
+  async "after the server says signed out an open write gets a new id"({ client, control, lose, seen }) {
+    lose.replies = 5;
+    await client.call("project.save", save);
+    await control("sign_out");
+    await client.call("project.list", {});
+    await client.session.signIn({ password: "right" });
+    await client.call("project.save", save);
+    const writes = (await seen()).writes.filter((w) => w.action === "project.save");
+    equal(new Set(writes.map((w) => w.request)).size, 2);
+  },
+  async "the live line is not connected when no line is open"({ client }) {
+    const line = follow(client);
+    await until(() => client.live.state.now() === "connected");
+    line.stop();
+    equal(client.live.state.now(), "connecting");
+    const again = follow(client);
+    await until(() => client.live.state.now() === "connected");
+    await client.session.signOut();
+    equal(client.live.state.now(), "connecting");
+    again.stop();
+  },
+  async "a stale CSRF value is fetched again and the write sent once more"({ client, control, seen }) {
+    await client.call("project.save", save);
+    await control("csrf");
+    equal((await client.call("project.save", { name: "Other" })).ok, true);
+    const writes = (await seen()).writes;
+    equal(
+      writes.map((w) => w.csrf),
+      [true, false, true],
+    );
+    equal(writes[1]?.request, writes[2]?.request);
+  },
+  async "a redirect is refused"({ platform, server }) {
+    const refused = await platform.request(`${server}/api/moved`, { method: "GET" }).then(
+      () => false,
+      () => true,
+    );
+    equal(refused, true);
+  },
+  async "a loaded view shows nothing after a sign-out"({ client }) {
+    await client.call("project.save", save);
+    const view = client.watch("project.list", {});
+    await until(() => view.now().is === "ready");
+    await client.session.signOut();
+    equal(view.now().is === "ready", false);
+    await until(() => view.now().is === "failed");
+    view.close();
+  },
+} satisfies Record<string, Case>);
 
 export async function run(name: string, server: string, platform: Platform) {
   const test = cases[name];

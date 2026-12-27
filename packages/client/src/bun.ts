@@ -9,7 +9,7 @@ export const bunPlatform = ({ server, keepIn }: { server: string; keepIn: string
   const kept = async (): Promise<Record<string, string>> => ((await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
   /** Streams and sockets get no headers from the client, so the key is added here, only towards our server. */
   const proof = async (url: URL): Promise<Record<string, string>> => {
-    const key = url.host === new URL(server).host ? (await kept())[KEY] : undefined;
+    const key = url.origin === new URL(server).origin ? (await kept())[KEY] : undefined;
     return key ? { authorization: `Bearer ${key}` } : {};
   };
   const web = browserPlatform();

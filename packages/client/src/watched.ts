@@ -12,7 +12,16 @@ export function box<T>(first: T): Watched<T> & { set(value: T): void } {
     set(next) {
       if (Object.is(next, value)) return;
       value = next;
-      for (const tell of [...listeners]) tell();
+      for (const tell of [...listeners]) safely(tell);
     },
   };
+}
+
+/** Runs somebody else's handler: its bug must not stop whoever calls it. */
+export function safely(work: () => void) {
+  try {
+    work();
+  } catch {
+    // Nowhere to tell: the client has no log.
+  }
 }

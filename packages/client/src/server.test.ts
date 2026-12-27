@@ -9,10 +9,12 @@ export function testServer(pages: Record<string, Blob> = {}) {
     signedIn: true,
     slow: false,
     down: false,
+    slowStatus: false,
+    csrf: "c1",
     projects: [] as ProjectView[],
     events: [] as string[],
     answers: new Map<string, unknown>(),
-    seen: { writes: [] as object[], done: 0, reads: [] as string[], streams: [] as object[] },
+    seen: { writes: [] as object[], done: 0, reads: [] as string[], streams: [] as object[], keys: [] as [string, string | null][] },
     lines: new Set<ReadableStreamDefaultController<string>>(),
   });
   let now = fresh();
@@ -37,6 +39,10 @@ export function testServer(pages: Record<string, Blob> = {}) {
     if (what === "add") add();
     if (what === "slow") now.slow = true;
     if (what === "api") now.api = body.api;
+    if (what === "slow_status") now.slowStatus = true;
+    if (what === "sign_out") now.signedIn = false;
+    if (what === "csrf") now.csrf = "c2";
+    if (what === "junk") for (const line of now.lines) line.enqueue("data: {\n\n");
     if (what === "down") {
       now.down = body.down;
       cut();
@@ -71,17 +77,23 @@ export function testServer(pages: Record<string, Blob> = {}) {
   const answer = async (action: string, request: Request) => {
     const key = request.headers.get("authorization");
     const signedIn = key ? key === "Bearer good" : now.signedIn;
-    if (action === "system.status") return ok({ api: now.api, signedIn });
+    now.seen.keys.push([action, key]);
+    if (action === "system.status") {
+      // What was true when it was asked, also if the answer takes a while.
+      const answer = ok({ api: now.api, signedIn });
+      if (now.slowStatus) await Bun.sleep(300);
+      return answer;
+    }
     const write = request.method === "POST" ? await request.json() : undefined;
     if (write) {
-      now.seen.writes.push({ action, request: write.request, csrf: request.headers.get(CSRF_HEADER) === "c1", key: key !== null });
-      if (!key && action !== "person.sign_in" && request.headers.get(CSRF_HEADER) !== "c1") return refuse("not_allowed", "No CSRF value.");
+      now.seen.writes.push({ action, request: write.request, csrf: request.headers.get(CSRF_HEADER) === now.csrf, key: key !== null });
+      if (!key && action !== "person.sign_in" && request.headers.get(CSRF_HEADER) !== now.csrf) return refuse("not_allowed", "No CSRF value.");
       const before = now.answers.get(write.request);
       if (before) return before;
     } else now.seen.reads.push(action);
     if (action === "person.sign_in") now.signedIn = write.input.password === "right";
     else if (!signedIn) return refuse("signed_out", "Sign in first.");
-    if (action === "person.me") return ok({ csrf: "c1" });
+    if (action === "person.me") return ok({ csrf: now.csrf });
     if (action === "person.sign_out") now.signedIn = false;
     let value: unknown = null;
     if (action === "project.save") value = add();
@@ -106,6 +118,7 @@ export function testServer(pages: Record<string, Blob> = {}) {
       if (first === "test") return steer(second, request);
       if (first !== "api") return new Response(pages[url.pathname] ?? "<title>test</title>", { headers: { "content-type": pages[url.pathname] ? "text/javascript" : "text/html" } });
       if (second === "files") return third.endsWith("404") ? Response.json(refuse("not_found", "No such file."), { status: 404 }) : new Response(new Uint8Array([0, 255, 10, 128]));
+      if (second === "moved") return Response.redirect("/api/system.status", 302);
       if (second === "live") return live(url);
       if (second === "terminals") return server.upgrade(request, { data: { id: third } }) ? undefined : new Response("", { status: 400 });
       return Response.json(await answer(second, request));

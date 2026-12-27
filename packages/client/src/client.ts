@@ -14,7 +14,10 @@ export const makeClient: MakeClient = (address, platform) => {
   const server = address.replace(/\/$/, "");
   const proof: Proof = {};
   const state = box<ReturnType<Session["state"]["now"]>>("unknown");
+  /** Goes up with each sign-in and sign-out: a status asked before no longer counts. */
+  let changes = 0;
   const signedOut = () => {
+    changes++;
     if (state.now() !== "update_needed") state.set("signed_out");
   };
   const calls = makeCalls(server, platform, proof, signedOut);
@@ -25,9 +28,11 @@ export const makeClient: MakeClient = (address, platform) => {
   let checked: Promise<void> | undefined;
   const check = () => {
     checked ??= ready.then(async () => {
+      const asked = changes;
       const status = await calls.once("system.status", {}, "");
       if (!status?.ok) checked = undefined;
-      else state.set(status.value.api !== API ? "update_needed" : status.value.signedIn ? "signed_in" : "signed_out");
+      else if (status.value.api !== API) state.set("update_needed");
+      else if (asked === changes) state.set(status.value.signedIn ? "signed_in" : "signed_out");
     });
     return checked;
   };
@@ -45,20 +50,19 @@ export const makeClient: MakeClient = (address, platform) => {
     wanted: () => state.now() !== "signed_out" && state.now() !== "update_needed",
     renew: (event) => views.renew(event),
     broke: recheck,
+    restored: () => views.retryFailed(),
   });
   const views = makeViews(call, live);
 
   let before = state.now();
   state.changed(() => {
     const now = state.now();
+    if (now === "signed_out") calls.forget();
     if (now === "signed_out" || now === "update_needed" || before === "signed_out") {
       live.sync();
       views.forget();
     }
     before = now;
-  });
-  live.line.state.changed(() => {
-    if (live.line.state.now() === "connected") views.retryFailed();
   });
   platform.online.changed((online) => {
     live.sync();
@@ -72,19 +76,15 @@ export const makeClient: MakeClient = (address, platform) => {
       await check();
       if (state.now() === "update_needed") return updateNeeded();
       if ("key" in given) {
-        const previous = proof.key;
+        const me = await calls.tryKey(given.key);
+        if (!me.ok) return me;
         proof.key = given.key;
         await platform.keep.set(KEY, given.key);
-        const me = await calls.call("person.me", {});
-        if (!me.ok) {
-          proof.key = previous;
-          await platform.keep.set(KEY, previous);
-          return me;
-        }
       } else {
         const result = await calls.call("person.sign_in", given);
         if (!result.ok) return result;
       }
+      changes++;
       proof.csrf = undefined;
       state.set("signed_in");
       return ok(null);

@@ -25,18 +25,23 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
   /** Writes without a sure answer yet. Asking again for the same thing uses the same id, so it counts once. */
   const open = new Map<string, { id: string; answer?: Promise<unknown> }>();
   const pause = (ms: number) => new Promise<void>((done) => platform.after(ms, done));
+  /** Goes up with each person who leaves. */
+  let left = 0;
 
-  async function once<A extends Action>(action: A, input: Operations[A]["in"], id: string): Promise<Result<Operations[A]["out"]> | undefined> {
+  /** `as` is another proof than the client's own while a key is tried: what the server says about it changes nothing. */
+  async function once<A extends Action>(action: A, input: Operations[A]["in"], id: string, as = proof, again = false): Promise<Result<Operations[A]["out"]> | undefined> {
     const reads = READS.includes(action);
-    const headers = headersOf(proof);
+    const headers = headersOf(as);
+    let csrf: string | undefined;
     if (!reads) headers["content-type"] = "application/json";
-    if (!reads && !proof.key && !BEFORE_SIGN_IN.includes(action)) {
+    if (!reads && !as.key && !BEFORE_SIGN_IN.includes(action)) {
       if (!proof.csrf) {
         const me = await once("person.me", {}, "");
         if (!me?.ok) return me;
         proof.csrf = me.value.csrf;
       }
-      headers[CSRF_HEADER] = proof.csrf;
+      csrf = proof.csrf;
+      headers[CSRF_HEADER] = csrf;
     }
     const path = server + pathOf(action);
     try {
@@ -46,22 +51,33 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
       const answer = answerOf<Operations[A]["out"]>(reply.body);
       // Something in between answered, not the server: as good as lost.
       if (!answer) return reply.status >= 500 ? undefined : refuse("unavailable", "The server's answer can't be read.");
-      const code = answer.ok ? undefined : answer.problems[0]?.code;
+      const code = answer.ok || as !== proof ? undefined : answer.problems[0]?.code;
       if (code === "signed_out" || code === "not_allowed") proof.csrf = undefined;
       if (code === "signed_out") signedOut();
+      // Another sign-in, in another tab, made a new CSRF value: the same write once more.
+      if (code === "not_allowed" && csrf && !again) {
+        const me = await once("person.me", {}, "");
+        if (me?.ok && me.value.csrf !== csrf) {
+          proof.csrf = me.value.csrf;
+          return once(action, input, id, as, true);
+        }
+      }
       return answer;
     } catch {
       return undefined;
     }
   }
 
-  async function send<A extends Action>(action: A, input: Operations[A]["in"], id: string) {
-    for (const wait of WAITS) {
-      const answer = await once(action, input, id);
-      if (answer) return answer;
+  async function send<A extends Action>(action: A, input: Operations[A]["in"], id: string, as = proof) {
+    const mine = left;
+    for (let tries = 0; ; tries++) {
+      // A write of a person who has left is not sent for the next one.
+      if (id && left !== mine) return refuse("signed_out", "You were signed out.");
+      const answer = await once(action, input, id, as);
+      const wait = WAITS[tries];
+      if (answer || wait === undefined) return answer;
       await pause(wait);
     }
-    return once(action, input, id);
   }
 
   const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"]) => {
@@ -71,11 +87,17 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     open.set(name, write);
     write.answer ??= send(action, input, write.id).then((answer) => {
       write.answer = undefined;
-      if (answer) open.delete(name);
+      if (answer && open.get(name) === write) open.delete(name);
       return answer ?? unreachable();
     });
     // The same name means the same action, so the same type of answer.
     return write.answer as Promise<Result<Operations[A]["out"]>>;
   };
-  return { call, once };
+  const tryKey = async (key: string) => (await send("person.me", {}, "", { key })) ?? unreachable();
+  /** Nobody is signed in any more: no open write is taken up again. */
+  const forget = () => {
+    left++;
+    open.clear();
+  };
+  return { call, once, tryKey, forget };
 }
