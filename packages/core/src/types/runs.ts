@@ -22,6 +22,15 @@ export type Attempt = {
   quiet: boolean;
   output?: string;
   files?: FileId;
+  epochConfirmed?: boolean;
+  mayHaveRun?: boolean;
+  stopRequested?: boolean;
+  stopConfirmed?: boolean;
+  publication?: "publishing" | "taking_back";
+  publicationFile?: FileId;
+  resumeUntil?: Time;
+  resumeFrom?: AttemptId;
+  filesReleased?: boolean;
 };
 export type RunFacts = {
   id: RunId;
@@ -31,6 +40,8 @@ export type RunFacts = {
   wantStop: boolean /** Newest attempt of a step last. */;
   attempts: Attempt[] /** Goes up whenever a button could mean something else. */;
   basis: number;
+  restart?: { step: StepName; resume: boolean };
+  restarting?: StepName;
 };
 export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway"]);
 export type ButtonName = z.infer<typeof buttonName>;
@@ -39,13 +50,21 @@ export type RunEvent =
   | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number }
   | { is: "admitted" | "started" | "quiet" | "stop_confirmed" | "epoch_confirmed"; attempt: AttemptId }
   | { is: "refused"; attempt: AttemptId; reason: string; again: boolean }
-  | { is: "ended"; attempt: AttemptId; ending: Ending }
+  /** The execution is quiet and the runner has reported its durable ending. */
+  | { is: "ended"; attempt: AttemptId; ending: Ending; powerCut?: boolean }
+  | { is: "never_started"; attempt: AttemptId; keepFiles?: boolean }
+  | { is: "resume_expired"; attempt: AttemptId }
   | { is: "publishing"; attempt: AttemptId }
+  | { is: "publish_failed"; attempt: AttemptId; reason: string }
+  /** The log and result are durable. `files` is the generation reserved by `publishing`. */
   | { is: "saved"; attempt: AttemptId; output: string; files?: FileId }
   | { is: "not_saved"; attempt: AttemptId; reason: string }
   | { is: "time" };
 /** What must be done after the transaction. Saved together with the change, so a crash can't lose one. */
-export type RunJob = { do: "launch" | "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup"; attempt: AttemptId } | { do: "look_again"; at: Time };
+export type RunJob =
+  | { do: "launch" | "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup" | "release_files"; attempt: AttemptId }
+  | { do: "expire_resume"; attempt: AttemptId; at: Time }
+  | { do: "look_again"; at: Time };
 
 /** The engine's rules: old facts and one event in, new facts and jobs out. The models in plan/model are replayed against it. */
 export interface RunRules {

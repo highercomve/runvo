@@ -25,7 +25,10 @@
         "plan/model/group.model.ts",
         "plan/model/queue.model.ts",
         "plan/model/knowledge.model.ts",
-        "plan/model/checker.ts"
+        "plan/model/checker.ts",
+        "tests/models/replay.ts",
+        "tests/models/run.test.ts",
+        "tests/models/files.test.ts"
       ],
       "timeout_seconds": 300
     }
