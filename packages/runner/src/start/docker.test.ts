@@ -1,0 +1,213 @@
+// With the real Docker. Everything made here has the label runvo-test=R5 and an installation id of its own.
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { LogLine } from "@runvo/core";
+import { fakeNetworks, fakeStepFiles } from "@runvo/fakes";
+import { type LaunchSpec, launchSpec } from "@runvo/protocol";
+import type { RunnerSettings } from "../interfaces";
+import { makeContainers, template } from "./containers";
+import { openDocker, withContainer } from "./docker";
+import { makeGate } from "./gate";
+import { makeImages } from "./images";
+import { createJournal, makeJournal } from "./journal";
+import { makeLockedRunner } from "./locked";
+import { makeRunner } from "./runner";
+
+setDefaultTimeout(60_000);
+const DOCKER = "/var/run/docker.sock";
+const docker = openDocker(DOCKER);
+const folder = mkdtempSync(join(tmpdir(), "runvo-docker-"));
+const { RepoDigests } = await docker.ask<{ RepoDigests: string[] }>("GET", "/images/debian:stable-slim/json");
+const IMAGE = RepoDigests[0] ?? "";
+const settingsOf = (installation: string): RunnerSettings => ({
+  installation,
+  dockerSocket: DOCKER,
+  database: join(folder, `${installation}.db`),
+  filesFolder: folder,
+  filesVolume: "",
+  proxySocket: "",
+  proxyContainer: "",
+  labels: { "runvo-test": "R5" },
+  graceSeconds: 1,
+});
+const settings = settingsOf(Bun.randomUUIDv7());
+const containers = makeContainers(settings, IMAGE);
+const images = makeImages(settings);
+createJournal(settings.database, 1);
+const journal = makeJournal(settings, 1);
+const gate = makeGate({ journal });
+const disk = { free: async () => ({ mb: 1, inodesPercent: 50 }), watch: () => () => {} };
+const runner = makeRunner({ journal, gate, containers, images, networks: fakeNetworks(), files: fakeStepFiles(), disk }, 1);
+await runner.set_allowed_images([IMAGE]);
+
+afterAll(async () => {
+  for (const { id } of await containers.list()) await containers.remove(id);
+  rmSync(folder, { recursive: true, force: true });
+});
+
+let made = 0;
+function specOf(script: string, change: object = {}): LaunchSpec {
+  return launchSpec.parse({
+    owner: "run/build",
+    epoch: 1,
+    execution: Bun.randomUUIDv7(),
+    startKey: "test",
+    generation: ++made,
+    kind: "script",
+    image: IMAGE,
+    script,
+    env: { COLOUR: "blue" },
+    secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "TOKEN", value: "hidden" }],
+    tools: [],
+    files: { from: "empty", siblings: {} },
+    hosts: [],
+    limits: { seconds: 60, cpu: 0.5, memoryMb: 64, diskMb: 10, logMb: 1 },
+    ...change,
+  });
+}
+async function until(check: () => unknown): Promise<void> {
+  for (const end = Date.now() + 20_000; !(await check()); await Bun.sleep(50)) if (Date.now() > end) throw new Error("it didn't happen");
+}
+async function launch(script: string, change: object = {}) {
+  const spec = specOf(script, change);
+  const { execution } = spec;
+  expect(await runner.launch(spec)).toEqual({ admitted: true });
+  await until(async () => (await runner.inspect(execution))?.state !== "possibly_started");
+  return execution;
+}
+async function ending(execution: LaunchSpec["execution"]) {
+  await until(async () => (await runner.inspect(execution))?.state === "over");
+  return (await runner.inspect(execution))?.ending;
+}
+const readAll = (execution: LaunchSpec["execution"], from = 0): Promise<LogLine[]> => Array.fromAsync(runner.read_log(execution, from));
+
+test.concurrent("a script gets its values, has no rights, and its log is read without our marker", async () => {
+  const execution = await launch('echo "$COLOUR $TOKEN"; id -u; grep CapEff /proc/self/status; touch /x 2>/dev/null || echo read-only >&2; exit 3');
+  expect(await ending(execution)).toEqual({ known: true, success: false, endedBeforeSignal: true, reason: "exit code 3" });
+  const log = await readAll(execution);
+  expect(log.filter((line) => line.stream === "out").map((line) => line.text)).toEqual(["blue hidden", "1000", "CapEff:\t0000000000000000"]);
+  expect(log.filter((line) => line.stream === "err").map((line) => line.text)).toEqual(["read-only"]);
+  expect(log.map((line) => line.position)).toEqual([0, 1, 2, 3]);
+  expect(log.every((line) => Math.abs(Date.now() - line.at) < 60_000)).toBe(true);
+});
+test.concurrent("reading the log goes on at a position, also of equal lines, and follows a running script", async () => {
+  const execution = await launch("for i in 1 2 3; do echo same; done; sleep 1; echo last");
+  const log = await readAll(execution, 2);
+  expect(log.map((line) => [line.position, line.text])).toEqual([
+    [2, "same"],
+    [3, "last"],
+  ]);
+  expect(await ending(execution)).toMatchObject({ success: true });
+});
+test.concurrent("whoever stops reading a quiet log isn't kept waiting", async () => {
+  const execution = await launch("echo one; sleep 30");
+  const reading = runner.read_log(execution, 0)[Symbol.asyncIterator]();
+  expect((await reading.next()).value).toMatchObject({ text: "one" });
+  const waiting = reading.next().catch(() => "ended");
+  await reading.return?.();
+  expect(await Promise.race([waiting, Bun.sleep(2000).then(() => "still waiting")])).toBe("ended");
+  await runner.stop(execution, "stopped");
+});
+test.concurrent("a log whose beginning Docker threw away is noticed, and ends the step", async () => {
+  const execution = await launch("i=0; while [ $i -lt 60 ]; do head -c 60000 /dev/zero | tr '\\0' x; echo; i=$((i+1)); done; sleep 30");
+  await until(() =>
+    readAll(execution).then(
+      () => false,
+      (error) => String(error).includes("beginning"),
+    ),
+  );
+  expect(await ending(execution)).toEqual({ known: true, success: false, endedBeforeSignal: false, reason: "log_limit" });
+  expect(await runner.inspect(execution)).toMatchObject({ log: "lost" });
+});
+test.concurrent("a script that ignores the request to end is killed", async () => {
+  const execution = await launch("trap '' TERM; while :; do sleep 0.1; done");
+  await runner.stop(execution, "stopped");
+  expect(await ending(execution)).toEqual({ known: true, success: false, endedBeforeSignal: false, reason: "stopped" });
+});
+test.concurrent("clean-up removes the container", async () => {
+  const execution = await launch("true");
+  await ending(execution);
+  expect((await containers.list()).some((one) => one.execution === execution)).toBe(true);
+  await runner.cleanup(execution, "saved");
+  expect((await containers.list()).some((one) => one.execution === execution)).toBe(false);
+});
+test("the template is closed, and refuses what this version can't do", () => {
+  const spec = specOf("true");
+  const mount = { volume: "files", subpath: "steps/1", at: "/workspace", readOnly: false };
+  const body = template(spec, "net", [mount], { a: "b" });
+  expect(body).toMatchObject({ User: "1000:1000", WorkingDir: "/workspace", Healthcheck: { Test: ["NONE"] }, Labels: { a: "b", "runvo.execution": spec.execution } });
+  expect(body.HostConfig).toMatchObject({ CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, NetworkMode: "net", RestartPolicy: { Name: "no" }, Memory: 64 * 1024 * 1024 });
+  expect(body.HostConfig.Mounts).toEqual([{ Type: "volume", Source: "files", Target: "/workspace", ReadOnly: false, VolumeOptions: { Subpath: "steps/1", NoCopy: true } }]);
+  expect(body.HostConfig).not.toHaveProperty("Privileged");
+  expect(() => template(specOf("true", { kind: "agent" }), "net", [], {})).toThrow("only run script steps");
+  expect(() => template(specOf("true", { tools: ["gh"] }), "net", [], {})).toThrow("tools");
+});
+test.concurrent("a helper container gives its output and leaves nothing", async () => {
+  expect(await containers.helper({ command: ["/bin/sh", "-c", "echo out; echo err >&2"], mounts: [], seconds: 20 })).toEqual({ code: 0, output: "out" });
+  expect(await containers.helper({ command: ["/bin/sh", "-c", "echo err >&2; exit 2"], mounts: [], seconds: 20 })).toEqual({ code: 2, output: "err" });
+  await expect(containers.helper({ command: ["/bin/sh", "-c", "sleep 30"], mounts: [], seconds: 0.5 })).rejects.toThrow();
+});
+test.concurrent("an image that is here is described, one that isn't is refused in words", async () => {
+  expect(await images.look(IMAGE)).toEqual({ user: "", volumes: [] });
+  await expect(images.look(`debian@sha256:${"0".repeat(64)}`)).rejects.toThrow("No such image");
+  await expect(images.look("../containers/json?x=")).rejects.toThrow("isn't the name");
+});
+test.concurrent("fetching an image: a digest, or the reason why not", async () => {
+  // A Docker that fetches nothing: no request leaves this computer.
+  const path = join(folder, "pull.sock");
+  const asked: string[] = [];
+  const server = Bun.serve({
+    unix: path,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith("/images/create")) {
+        const name = url.searchParams.get("fromImage") ?? "";
+        asked.push(name);
+        return new Response(name.startsWith("missing") ? '{"status":"Pulling"}\n{"error":"pull access denied"}\n' : '{"status":"Done"}\n');
+      }
+      if (url.pathname.includes("/images/empty")) return Response.json({ RepoDigests: [`empty@sha256:${"1".repeat(64)}`], Config: {} });
+      if (url.pathname.includes("/images/")) return Response.json({ RepoDigests: [IMAGE], Config: { User: "app", Volumes: { "/data": {} } } });
+      if (url.pathname.endsWith("/containers/create")) return Response.json({ Id: (await request.text()).includes("empty@") ? "empty" : "full" });
+      if (url.pathname.includes("/containers/empty/archive")) return Response.json({ message: "no such file" }, { status: 404 });
+      return new Response();
+    },
+  });
+  const there = makeImages({ ...settings, dockerSocket: path });
+  expect(await there.fetch("some/image")).toEqual({ digest: IMAGE });
+  await expect(there.fetch("missing:1")).rejects.toThrow("pull access denied");
+  await expect(there.fetch("empty")).rejects.toThrow("no /bin/sh");
+  expect(asked).toEqual(["some/image:latest", "missing:1", "empty:latest"]);
+  server.stop(true);
+});
+test.concurrent("without its database the runner stops everything of its installation, and nothing else", async () => {
+  const lost = settingsOf(Bun.randomUUIDv7());
+  const [ours, neighbours] = [makeContainers(lost, IMAGE), makeContainers(settingsOf(Bun.randomUUIDv7()), IMAGE)];
+  const mine = await ours.create(specOf("trap '' TERM; while :; do sleep 0.1; done"), "none", []);
+  const other = await neighbours.create(specOf("sleep 30"), "none", []);
+  await Promise.all([ours.start(mine), neighbours.start(other)]);
+  try {
+    const locked = makeLockedRunner(ours, "The runner's database is missing.", 1);
+    expect(await locked.launch(specOf("true"))).toEqual({ admitted: false, why: "locked", again: false });
+    await until(async () => (await ours.look(mine)).state === "exited");
+    expect(await locked.update_mode(true)).toEqual({ quiet: true });
+    expect((await neighbours.look(other)).state).toBe("running");
+    expect(await locked.list_installations()).toContainEqual({ id: lost.installation, roles: ["execution"] });
+  } finally {
+    await Promise.all([ours.remove(mine), neighbours.remove(other)]);
+  }
+});
+test.concurrent("the sweep removes strays and forgotten helpers of ours, but nothing in use and nothing of another part", async () => {
+  const body = { Image: IMAGE, Cmd: ["true"], Labels: { "runvo-test": "R5", "runvo.installation": settings.installation, "runvo.role": "execution" }, HostConfig: { NetworkMode: "none" } };
+  const make = async (name: string) => (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${name}-${Bun.randomUUIDv7()}`, body)).Id;
+  const [stray, helper, reader] = await Promise.all([containers.create(specOf("true"), "none", []), make("runvo-helper"), make("runvo-reader")]);
+  try {
+    await withContainer(docker, body, async (used) => {
+      for (const id of [stray, helper]) await until(async () => (await containers.look(id)).state === "missing");
+      for (const id of [used, reader]) expect((await containers.look(id)).state).toBe("created");
+    });
+  } finally {
+    await containers.remove(reader);
+  }
+});

@@ -1,0 +1,203 @@
+import { readFile } from "node:fs/promises";
+import type { ExecutionId, LogLine, Time } from "@runvo/core";
+import { LABEL, type LaunchSpec } from "@runvo/protocol";
+import { stepEnvironment, stepWorkingDirectory } from "../files";
+import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
+import { isGone, isLeftover, openDocker, Refused, withContainer } from "./docker";
+
+const EXECUTION = "runvo.execution";
+export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
+  ...settings.labels,
+  [LABEL.installation]: settings.installation,
+  [LABEL.role]: "execution",
+});
+/** Known before Docker answers, so that a container whose `create` had no reply is found. */
+export const nameOf = (execution: ExecutionId): string => `runvo-${execution}`;
+
+export interface RunnerContainers extends Containers {
+  /** Follows the log until the script ends. `begins` gets the time of our marker, or nothing if Docker has thrown it away, and says whether the log is still whole. */
+  log(id: string, from: number, begins?: (at: Time | undefined) => boolean): AsyncIterable<LogLine>;
+  /** The containers of executions, and helpers that a crash left behind. Not what other parts of the runner made for themselves. */
+  list(): Promise<{ id: string; execution?: ExecutionId }[]>;
+  installations(): Promise<{ id: string; roles: string[] }[]>;
+  /** Changes when the machine or Docker was restarted: then an exit code proves nothing. */
+  witness(): Promise<string>;
+}
+
+type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
+const mountsFor = (mounts: Mount[]) =>
+  mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { Subpath: mount.subpath, NoCopy: true } }));
+/** What every container gets that runs something: no rights, no writable system, nothing of the image's own start. */
+const locked = (command: string[]) => ({
+  User: "1000:1000",
+  Entrypoint: command,
+  Cmd: [],
+  Healthcheck: { Test: ["NONE"] },
+});
+const closed = { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, Init: true, RestartPolicy: { Name: "no" }, PidsLimit: 1024 };
+
+const markerOf = (execution: string) => `runvo log of ${execution}`;
+/** The one template for scripts. Nothing in it can be asked for except what `LaunchSpec` names. */
+export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>) {
+  if (spec.kind !== "script" || spec.script === undefined) throw new Refused(501, "This version can only run script steps.");
+  if (spec.tools.length || spec.login) throw new Refused(501, "This version can't give a script tools or logins.");
+  const marker = `echo '${markerOf(spec.execution)}'`;
+  const memory = spec.limits.memoryMb * 1024 * 1024;
+  return {
+    ...locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${spec.script}`]),
+    Image: spec.image,
+    Env: Object.entries({ ...spec.env, ...stepEnvironment, ...Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value])) }).map(([name, value]) => `${name}=${value}`),
+    ...(mounts.some((mount) => mount.at === stepWorkingDirectory) && { WorkingDir: stepWorkingDirectory }),
+    Labels: { ...labels, [EXECUTION]: spec.execution },
+    HostConfig: {
+      ...closed,
+      NetworkMode: network,
+      Mounts: mountsFor(mounts),
+      Memory: memory,
+      MemorySwap: memory,
+      NanoCpus: Math.round(spec.limits.cpu * 1e9),
+      LogConfig: { Type: "json-file", Config: { "max-size": `${spec.limits.logMb}m`, "max-file": "2" } },
+    },
+  };
+}
+
+type Inspected = { State: { Running: boolean; ExitCode: number; StartedAt: string; FinishedAt: string }; Config: { Labels: Record<string, string> } };
+type Listed = { Id: string; Names: string[]; Labels: Record<string, string> }[];
+const filter = (labels: string[]) => encodeURIComponent(JSON.stringify({ label: labels }));
+
+/** `helperImage`: what helper containers run, the runner's own image. */
+export function makeContainers(settings: RunnerSettings, helperImage?: string): RunnerContainers & { helper: StartHelper } {
+  const docker = openDocker(settings.dockerSocket);
+  const labels = labelsOf(settings);
+  const inspect = (id: string) => docker.ask<Inspected>("GET", `/containers/${id}/json`);
+  async function look(id: string): Promise<ContainerFacts> {
+    try {
+      const { State } = await inspect(id);
+      const started = !State.StartedAt.startsWith("0001");
+      if (State.Running) return { id, state: "running", started };
+      if (!started) return { id, state: "created", started };
+      return { id, state: "exited", started, exit: State.ExitCode, endedAt: Date.parse(State.FinishedAt) };
+    } catch (error) {
+      if (isGone(error)) return { id, state: "missing", started: false };
+      throw error;
+    }
+  }
+  return {
+    look,
+    async create(spec, network, mounts) {
+      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels))).Id;
+    },
+    start: async (id) => void (await docker.ask("POST", `/containers/${id}/start`)),
+    async signal(id, how) {
+      try {
+        await docker.ask("POST", `/containers/${id}/kill?signal=${how === "term" ? "SIGTERM" : "SIGKILL"}`);
+      } catch (error) {
+        // 409: it isn't running any more.
+        if (!isGone(error) && !(error instanceof Refused && error.status === 409)) throw error;
+      }
+    },
+    async remove(id) {
+      try {
+        await docker.ask("DELETE", `/containers/${id}?force=1&v=1`);
+      } catch (error) {
+        // 409: Docker is already removing it.
+        if (!isGone(error) && !(error instanceof Refused && error.status === 409)) throw error;
+      }
+      if ((await look(id)).state !== "missing") throw new Error("Docker hasn't removed the container yet.");
+    },
+    log: (id, from, begins = (at) => at !== undefined) =>
+      stoppable(async function* (signal) {
+        const { State, Config } = await inspect(id);
+        if (State.StartedAt.startsWith("0001")) return;
+        const marker = markerOf(Config.Labels[EXECUTION] ?? "");
+        const marked = new Set<string>();
+        let position = 0;
+        for await (const { stream, at, text } of records(await docker.open("GET", `/containers/${id}/logs?stdout=1&stderr=1&timestamps=1&follow=1`, undefined, signal))) {
+          if (marked.size === 0 && !begins(text === marker ? at : undefined)) throw new Error("Docker no longer has the beginning of the log.");
+          if (!marked.has(stream)) marked.add(stream);
+          else if (position++ >= from) yield { at, stream, text, position: position - 1 };
+        }
+      }),
+    async list() {
+      const found = await docker.ask<Listed>("GET", `/containers/json?all=1&filters=${filter(Object.entries(labels).map(([name, value]) => `${name}=${value}`))}`);
+      return found.map((one) => ({ id: one.Id, execution: executionIn(one.Labels), name: one.Names[0]?.slice(1) ?? "" })).filter(({ execution, name }) => execution || isLeftover(name));
+    },
+    async installations() {
+      const roles = new Map<string, Set<string>>();
+      for (const { Labels } of await docker.ask<Listed>("GET", `/containers/json?all=1&filters=${filter([LABEL.installation])}`)) {
+        const id = Labels[LABEL.installation] ?? "";
+        roles.set(id, (roles.get(id) ?? new Set()).add(Labels[LABEL.role] ?? ""));
+      }
+      return [...roles].map(([id, found]) => ({ id, roles: [...found].sort() }));
+    },
+    async witness() {
+      const boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+      if (!settings.proxyContainer) return boot;
+      const proxy = await inspect(settings.proxyContainer).catch((error) => {
+        if (isGone(error)) return undefined;
+        throw error;
+      });
+      return `${boot} ${proxy?.State.StartedAt ?? ""}`;
+    },
+    helper: async ({ command, mounts, seconds }) => {
+      if (!helperImage) throw new Error("No image for helper containers is set.");
+      const body = {
+        ...locked(command),
+        Image: helperImage,
+        Labels: labels,
+        HostConfig: { ...closed, NetworkMode: "none", Mounts: mountsFor(mounts), LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "1" } } },
+      };
+      return withContainer(docker, body, async (id) => {
+        await docker.ask("POST", `/containers/${id}/start`);
+        const { StatusCode } = await docker.ask<{ StatusCode: number }>("POST", `/containers/${id}/wait`, undefined, seconds);
+        const lines: string[] = [];
+        for await (const record of records(await docker.open("GET", `/containers/${id}/logs?stdout=1&stderr=${StatusCode ? 1 : 0}&timestamps=1`))) lines.push(record.text);
+        return { code: StatusCode, output: lines.join("\n") };
+      });
+    },
+  };
+}
+function executionIn(labels: Record<string, string>): ExecutionId | undefined {
+  // Only the runner sets this label, from an id that was checked.
+  const isId = (text: string | undefined): text is ExecutionId => text !== undefined;
+  const found = labels[EXECUTION];
+  return isId(found) ? found : undefined;
+}
+
+/** A generator that waits can't be ended from outside, so whoever stops reading first ends what it waits for. */
+function stoppable<T>(work: (signal: AbortSignal) => AsyncGenerator<T, void>): AsyncIterable<T> {
+  return {
+    [Symbol.asyncIterator]() {
+      const reading = new AbortController();
+      const lines = work(reading.signal);
+      return {
+        next: () => lines.next(),
+        async return() {
+          reading.abort();
+          await lines.return().catch(() => {});
+          return { done: true, value: undefined };
+        },
+      };
+    },
+  };
+}
+
+/** Docker's log stream: 8 bytes with stream and length, then the time and the text. */
+async function* records(answer: Response): AsyncIterable<{ stream: "out" | "err"; at: Time; text: string }> {
+  let rest: Buffer = Buffer.alloc(0);
+  for await (const piece of answer.body ?? []) {
+    rest = Buffer.concat([rest, piece]);
+    let at = 0;
+    while (rest.length - at >= 8) {
+      const end = at + 8 + rest.readUInt32BE(at + 4);
+      if (rest.length < end) break;
+      const text = rest.toString("utf8", at + 8, end).replace(/\n$/, "");
+      if (rest[at] === 3) throw new Error(`Docker can't read the log: ${text}`);
+      const space = text.indexOf(" ");
+      yield { stream: rest[at] === 2 ? "err" : "out", at: Date.parse(text.slice(0, space)), text: text.slice(space + 1) };
+      at = end;
+    }
+    rest = rest.subarray(at);
+  }
+  if (rest.length) throw new Error("Docker's log broke off.");
+}

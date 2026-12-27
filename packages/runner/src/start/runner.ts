@@ -1,0 +1,304 @@
+import { freemem } from "node:os";
+import type { ExecutionId } from "@runvo/core";
+import { notBuilt, reached, refuse } from "@runvo/core";
+import type { ExecutionFacts, LaunchSpec, RunnerRequests } from "@runvo/protocol";
+import type { RunnerParts } from "../interfaces";
+import { nameOf, type RunnerContainers } from "./containers";
+import { isGone, Refused } from "./docker";
+import { makeFollow, pause } from "./follow";
+import { type Entry, fenced, outcomeOf, type RunnerJournal } from "./journal";
+
+export type StartParts = Omit<RunnerParts, "journal" | "containers"> & { journal: RunnerJournal; containers: RunnerContainers };
+type Refusal = Extract<Awaited<ReturnType<RunnerRequests["launch"]>>, { admitted: false }>;
+
+const keyOf = (spec: LaunchSpec): string => `${spec.owner}/${spec.epoch}/${spec.attempt ?? ""}/${spec.generation}`;
+/** Docker may repeat what it was given, so secrets are taken out. */
+const wordsOf = (error: unknown, spec: LaunchSpec): string =>
+  spec.secrets.filter((secret) => secret.value).reduce((text, secret) => text.replaceAll(secret.value, "***"), error instanceof Error ? error.message : String(error));
+/** For these the shim counts the time, since only turns count. */
+const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent", "explainer", "learner"];
+const SWEEP = 5000;
+async function* nothing() {}
+
+export function factsOf(row: Entry): ExecutionFacts {
+  const { execution } = row;
+  const outcome = outcomeOf(row);
+  if (!outcome) return { execution, state: row.ran ? "running" : "possibly_started", log: row.logLost ? "lost" : 0, result: "none", spool: 0 };
+  if (row.state === "fenced_never") return { execution, state: "never_started", why: outcome.why, log: "complete", result: "none", spool: "complete" };
+  if (row.cleaned) return { execution, state: "over", ending: outcome.ending, why: "cleaned up", log: "lost", result: "lost", spool: "lost" };
+  return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: "complete" };
+}
+
+/** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
+export function makeRunner({ journal, gate, containers, images, networks, files, disk }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
+  const follow = makeFollow({ journal, containers, files, graceSeconds, createdSeconds });
+  const beginnings = new Map<ExecutionId, Promise<void>>();
+  let journalBroken = false;
+
+  /** Saves a decision that forbids something, together with the fence of every execution it is about. Goes through the gate. */
+  const forbid = (rows: () => Entry[], reason: string, decision: () => void = () => {}): Promise<{ confirmed: true }> =>
+    gate.through(async () => {
+      const about = rows();
+      try {
+        journal.together(() => {
+          decision();
+          for (const row of about) journal.write(fenced(row, reason));
+        });
+      } catch (error) {
+        journalBroken = true;
+        for (const { containerId, state } of about) if (containerId && state === "start_sent") await containers.signal(containerId, "kill").catch(() => {});
+        throw error;
+      }
+      return { confirmed: true };
+    });
+  const unsent = () => journal.open().filter((row) => row.state === "unknown" || row.state === "created");
+
+  function refusal(spec: LaunchSpec): Refusal | undefined {
+    const no = (why: Refusal["why"], again = false): Refusal => ({ admitted: false, why, again });
+    const startedRun = journal.noted(`start/${spec.startKey}`);
+    if (journal.noted("lock")) return no("locked");
+    // One event starts one run. A second run with its key means that the databases don't belong together.
+    if (startedRun && spec.run && startedRun !== spec.run) return no("locked");
+    if (journalBroken || !journal.hasRoom()) return no("disk_full", true);
+    if (journal.noted("update") && spec.kind !== "account_check") return no("update", true);
+    if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
+    if (usesOf(spec).some((what) => journal.noted(`blocked/${what}`))) return no("blocked");
+    if (spec.login && (journal.noted(`login/${spec.login.id}`) ?? spec.login.folder) !== spec.login.folder) return no("login_changed", true);
+    return undefined;
+  }
+  const usesOf = (spec: LaunchSpec) => [...spec.secrets.map((secret) => `secret/${secret.id}/${secret.version}`), ...(spec.login ? [`login/${spec.login.id}`] : [])];
+
+  function admit(spec: LaunchSpec): void {
+    journal.together(() => {
+      if (spec.run) journal.note(`start/${spec.startKey}`, spec.run);
+      journal.write({
+        execution: spec.execution,
+        key: keyOf(spec),
+        owner: spec.owner,
+        epoch: spec.epoch,
+        state: "unknown",
+        uses: usesOf(spec),
+        ...(spec.login && { loginFolder: spec.login.folder }),
+        ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
+      });
+    });
+  }
+  async function prepare(spec: LaunchSpec): Promise<string> {
+    await restored;
+    if (!images.allowed(spec.image)) throw new Refused(403, "The image isn't approved.");
+    const { volumes } = await images.look(spec.image);
+    const network = await networks.make(spec.execution, spec.hosts);
+    const prepared = await files.prepare(spec, volumes);
+    if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
+    if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
+    reached("runner.before_create");
+    const id = await containers.create(spec, network.name, prepared.value.mounts);
+    reached("runner.created");
+    return id;
+  }
+  /** At most one `start` is ever sent for a container: the row says so before it is sent. */
+  const start = (execution: ExecutionId, id: string): Promise<void> =>
+    gate.through(async () => {
+      const row = journal.row(execution);
+      if (row?.state !== "created") return;
+      const sent: Entry = { ...row, state: "start_sent", sentAt: Date.now() };
+      journal.write(sent);
+      reached("runner.before_start");
+      try {
+        await containers.start(id);
+        reached("runner.started");
+      } catch (error) {
+        // Without a reply it may have started: `follow` finds out. After a refusal it looks once more too, before that counts.
+        if (error instanceof Refused && !isGone(error)) journal.write({ ...fenced(sent, error.message), refused: true });
+      }
+    });
+  async function begin(spec: LaunchSpec): Promise<void> {
+    const { execution } = spec;
+    try {
+      const id = await prepare(spec);
+      const witness = await containers.witness();
+      const row = journal.row(execution);
+      if (row?.state === "unknown") {
+        journal.write({ ...row, state: "created", containerId: id, witness });
+        await start(execution, id);
+      }
+    } catch (error) {
+      const row = journal.row(execution);
+      if (row && row.state !== "start_sent") journal.write(fenced(row, wordsOf(error, spec)));
+    }
+    const row = journal.row(execution);
+    if (row?.state === "fenced_never") await tidy(row).catch(() => {});
+    else void follow(execution);
+  }
+
+  /** What never started leaves nothing behind. Its copy of the files goes with the server's `cleanup`. */
+  async function tidy(row: Entry): Promise<void> {
+    await containers.remove(row.containerId ?? nameOf(row.execution));
+    await networks.remove(row.execution);
+    await files.remove({ execution: row.execution, privateOnly: true });
+    journal.write({ ...row, cleaned: true });
+  }
+  async function sweep(): Promise<void> {
+    for (const row of journal.uncleaned()) if (row.state === "fenced_never" && !beginnings.has(row.execution)) await tidy(row).catch(() => {});
+    // Also finds a container that Docker made long after the runner had given up on it.
+    for (const { id, execution } of await containers.list()) {
+      const row = execution && journal.row(execution);
+      if (!row || row.cleaned) await containers.remove(id).catch(() => {});
+    }
+  }
+  async function keepSweeping(): Promise<void> {
+    for (;;) {
+      await sweep().catch(() => {});
+      await pause(SWEEP);
+    }
+  }
+  /** Networks come back before anything new gets one, however long the proxy is away. Until then a Stop works. */
+  async function restore(): Promise<void> {
+    const alive = journal.open().map((row) => row.execution);
+    for (;;) {
+      try {
+        return await networks.restore(alive);
+      } catch {
+        await pause(1000);
+      }
+    }
+  }
+
+  const known = (execution: ExecutionId): Entry => {
+    const row = journal.row(execution);
+    if (!row) throw new Error("The runner doesn't know this execution.");
+    return row;
+  };
+  const isOver = (execution: ExecutionId) => known(execution).outcome !== undefined;
+
+  images.allow(JSON.parse(journal.noted("images") ?? "[]"));
+  const restored = restore();
+  for (const row of journal.open()) if (row.state === "start_sent" || row.state === "fenced_started") void follow(row.execution);
+  void keepSweeping();
+
+  const later = notBuilt<Pick<RunnerRequests, "auth_session" | "clean_login" | "read_spool" | "connect_shim" | "open_terminal">>("Runner");
+  return {
+    async launch(spec) {
+      const answer = await gate.through(async () => {
+        const before = journal.row(spec.execution) ?? journal.withKey(keyOf(spec));
+        if (before) return { admitted: true as const, facts: factsOf(before) };
+        const refused = refusal(spec);
+        if (!refused) admit(spec);
+        return refused;
+      });
+      if (answer) return answer;
+      const beginning = begin(spec)
+        .catch(() => {})
+        .finally(() => beginnings.delete(spec.execution));
+      beginnings.set(spec.execution, beginning);
+      return { admitted: true };
+    },
+    async stop(execution, reason) {
+      const confirmed = await forbid(() => [journal.row(execution) ?? { execution, key: `never/${execution}`, epoch: 0, state: "unknown" }], reason);
+      reached("runner.stop_noted");
+      return confirmed;
+    },
+    raise_epoch: ({ owner, epoch }) =>
+      forbid(
+        () => journal.open().filter((row) => row.owner === owner && row.epoch < epoch),
+        "replaced",
+        () => journal.note(`epoch/${owner}`, String(Math.max(epoch, journal.epoch(owner)))),
+      ),
+    block({ login, secret, version }) {
+      const blocked = [...(login ? [`login/${login}`] : []), ...(secret ? [`secret/${secret}/${version}`] : [])];
+      return forbid(
+        () => unsent().filter((row) => row.uses?.some((use) => blocked.includes(use))),
+        "It uses a login or secret that is no longer allowed.",
+        () => {
+          for (const what of blocked) journal.note(`blocked/${what}`, "yes");
+        },
+      );
+    },
+    lock: (reason) => forbid(journal.open, "locked", () => journal.note("lock", reason || "locked")),
+    async update_mode(on) {
+      await forbid(
+        () => (on ? unsent() : []),
+        "Runvo is being updated.",
+        () => journal.note("update", on ? "yes" : ""),
+      );
+      return { quiet: journal.open().length === 0 };
+    },
+    async use_login(login, folder) {
+      await forbid(
+        () => unsent().filter((row) => row.uses?.includes(`login/${login}`) && row.loginFolder !== folder),
+        "The login has changed.",
+        () => {
+          journal.note(`login/${login}`, folder);
+          journal.note(`blocked/login/${login}`, "");
+        },
+      );
+      return null;
+    },
+    async inspect(execution) {
+      const row = journal.row(execution);
+      return row ? factsOf(row) : null;
+    },
+    list: async () => journal.uncleaned().map(factsOf),
+    list_installations: () => containers.installations(),
+    usage: async () => ({ diskFreeMb: (await disk.free()).mb, memoryFreeMb: Math.floor(freemem() / 1024 / 1024) }),
+
+    collect: async (execution) => (isOver(execution) ? files.collect(execution) : refuse("unavailable", "It is still running.")),
+    async publish(from, as, { owner, epoch }) {
+      if (!isOver(from)) return refuse("unavailable", "It is still running.");
+      if (epoch < journal.epoch(owner)) return refuse("changed_meanwhile", "This step was restarted.");
+      return files.publish(from, as);
+    },
+    take_back: (from, to) => files.takeBack(from, to),
+    copy: (from, to) => files.copy(from, to),
+    async delete_files(which) {
+      await files.remove({ files: which });
+      return null;
+    },
+    read_artifact: (file) => files.artifact(file),
+    async cleanup(execution) {
+      if (!journal.row(execution)) return null;
+      if (!isOver(execution)) throw new Error("It is still running, so it can't be cleaned up.");
+      reached("runner.cleaning");
+      await beginnings.get(execution);
+      const row = known(execution);
+      await containers.remove(row.containerId ?? nameOf(execution));
+      await networks.remove(execution);
+      await files.remove({ execution, privateOnly: false });
+      journal.write({ ...row, cleaned: true });
+      return null;
+    },
+
+    async prepare_image(name) {
+      try {
+        const { digest } = await images.fetch(name);
+        return { ok: true, value: { digest, ...(await images.look(digest)) } };
+      } catch (error) {
+        if (error instanceof Refused) return refuse("invalid", error.message);
+        throw error;
+      }
+    },
+    async set_allowed_images(digests) {
+      journal.note("images", JSON.stringify(digests));
+      images.allow(digests);
+      return null;
+    },
+
+    read_log(execution, from) {
+      const row = known(execution);
+      if (!row.containerId || row.cleaned || row.state === "fenced_never") return nothing();
+      return containers.log(row.containerId, from, (at) => {
+        const now = known(execution);
+        if (at !== undefined && now.logBegins === undefined) journal.write({ ...now, logBegins: at });
+        const whole = at !== undefined && (now.logBegins ?? at) === at;
+        if (!whole) void forbid(() => [{ ...known(execution), logLost: true }], "log_limit").catch(() => {});
+        return whole;
+      });
+    },
+
+    auth_session: (login, agent) => later.auth_session(login, agent),
+    clean_login: (login, folder) => later.clean_login(login, folder),
+    read_spool: (execution, from) => later.read_spool(execution, from),
+    connect_shim: (execution) => later.connect_shim(execution),
+    open_terminal: (execution) => later.open_terminal(execution),
+  };
+}

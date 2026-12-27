@@ -1,0 +1,132 @@
+import { Database } from "bun:sqlite";
+import { existsSync, renameSync, rmSync } from "node:fs";
+import type { Ending, ExecutionId, Time } from "@runvo/core";
+import type { Journal, JournalRow, RunnerSettings } from "../interfaces";
+
+/** How an execution ended, as it is kept in `outcome`. */
+export type Outcome = { ending?: Ending; why?: string; log: "complete" | "lost"; result: "complete" | "lost" | "none" };
+/** A row with what the runner must still know after a crash. Never a secret's value. */
+export type Entry = JournalRow & {
+  owner?: string;
+  /** `secret/<id>/<version>` and `login/<id>`, for `block`. */
+  uses?: string[];
+  loginFolder?: string;
+  /** After this the runner ends it. Not set where the shim counts. */
+  seconds?: number;
+  sentAt?: Time;
+  /** Docker as it was when the script was last seen running. */
+  witness?: string;
+  ran?: boolean;
+  /** Why it was fenced. */
+  reason?: string;
+  /** Fenced because nobody knows whether it started. */
+  doubt?: boolean;
+  /** Docker answered the `start` with this reason. */
+  refused?: boolean;
+  signalled?: boolean;
+  logBegins?: Time;
+  logLost?: boolean;
+  cleaned?: boolean;
+};
+export interface RunnerJournal extends Journal {
+  row(execution: ExecutionId): Entry | undefined;
+  write(row: Entry): void;
+  open(): Entry[];
+  withKey(key: string): Entry | undefined;
+  /** Every row whose containers and network aren't cleaned up yet. */
+  uncleaned(): Entry[];
+  /** Small facts that count for good: epochs, start keys, the lock, blocks. */
+  noted(name: string): string | undefined;
+  note(name: string, value: string): void;
+  /** All or nothing. */
+  together(work: () => void): void;
+  /** Enough free room inside the file for new work. */
+  hasRoom(): boolean;
+}
+
+const MB = 1024 * 1024;
+const ROOM_MB = 64;
+function free(db: Database): number {
+  using asked = db.prepare<{ bytes: number }, []>("select freelist_count * page_size as bytes from pragma_freelist_count, pragma_page_size");
+  return asked.get()?.bytes ?? 0;
+}
+
+function openDatabase(file: string, create: boolean): Database {
+  const db = new Database(file, { readwrite: true, create });
+  db.exec("pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = full");
+  return db;
+}
+/** Room inside the file and its write-ahead log, so that a Stop can be written on a full disk (CONTRACTS 6). At least a little is written each time, since the log starts empty. */
+function makeRoom(db: Database, mb: number): void {
+  try {
+    db.exec("delete from room");
+    const pieces = Math.max(Math.ceil(mb / 8), Math.ceil(mb - free(db) / MB));
+    db.run("with recursive piece (n) as (select 1 union all select n + 1 from piece where n < ?) insert into room select zeroblob(?) from piece", [pieces, MB]);
+    db.exec("delete from room");
+  } catch {
+    // The disk is full. What room there is must do; `hasRoom` tells.
+  }
+}
+
+/** Only `./setup` creates `runner.db`; opening one that is missing is a problem, not a new one. A finished one is left as it is. */
+export function createJournal(file: string, roomMb = ROOM_MB): void {
+  if (existsSync(file)) return;
+  const unfinished = `${file}.new`;
+  for (const end of ["", "-wal", "-shm"]) rmSync(unfinished + end, { force: true });
+  const db = openDatabase(unfinished, true);
+  db.exec(`create table executions (execution text primary key, key text not null unique, epoch integer not null, state text not null, container text, outcome text, cleaned integer not null, more text not null);
+    create index open_executions on executions (execution) where outcome is null;
+    create index uncleaned_executions on executions (execution) where cleaned = 0;
+    create table notes (name text primary key, value text not null);
+    create table room (x blob)`);
+  makeRoom(db, roomMb);
+  db.close(true);
+  renameSync(unfinished, file);
+}
+
+type Stored = { execution: ExecutionId; key: string; epoch: number; state: JournalRow["state"]; container: string | null; outcome: string | null; cleaned: number; more: string };
+const read = (stored: Stored): Entry => ({
+  ...JSON.parse(stored.more),
+  execution: stored.execution,
+  key: stored.key,
+  epoch: stored.epoch,
+  state: stored.state,
+  cleaned: stored.cleaned === 1,
+  ...(stored.container !== null && { containerId: stored.container }),
+  ...(stored.outcome !== null && { outcome: stored.outcome }),
+});
+
+export function makeJournal(settings: Pick<RunnerSettings, "database">, roomMb = ROOM_MB): RunnerJournal {
+  if (!existsSync(settings.database)) throw new Error("The runner's database is missing.");
+  const db = openDatabase(settings.database, false);
+  makeRoom(db, roomMb);
+  const one = (where: string, value: string) => {
+    const stored = db.query<Stored, [string]>(`select * from executions where ${where} = ?`).get(value);
+    return stored ? read(stored) : undefined;
+  };
+  const all = (where: string) => db.query<Stored, []>(`select * from executions where ${where}`).all().map(read);
+  const noted = (name: string) => db.query<{ value: string }, [string]>("select value from notes where name = ?").get(name)?.value;
+  return {
+    row: (execution) => one("execution", execution),
+    withKey: (key) => one("key", key),
+    open: () => all("outcome is null"),
+    uncleaned: () => all("cleaned = 0"),
+    write({ execution, key, epoch, state, containerId, outcome, cleaned, ...more }) {
+      db.query("insert or replace into executions values (?, ?, ?, ?, ?, ?, ?, ?)").run(execution, key, epoch, state, containerId ?? null, outcome ?? null, cleaned ? 1 : 0, JSON.stringify(more));
+    },
+    noted,
+    note: (name, value) => void db.query("insert or replace into notes values (?, ?)").run(name, value),
+    epoch: (owner) => Number(noted(`epoch/${owner}`) ?? 0),
+    together: (work) => db.transaction(work)(),
+    hasRoom: () => free(db) > (roomMb * MB) / 4,
+  };
+}
+
+/** The row after somebody forbade it to start or to go on. What is over or was forbidden before stays as it is. */
+export function fenced(row: Entry, reason: string): Entry {
+  if (row.outcome !== undefined || row.state === "fenced_started") return row;
+  if (row.state === "start_sent") return { ...row, state: "fenced_started", reason };
+  return { ...row, state: "fenced_never", reason, outcome: written({ why: reason, log: "complete", result: "none" }) };
+}
+export const written = (outcome: Outcome): string => JSON.stringify(outcome);
+export const outcomeOf = (row: Entry): Outcome | undefined => (row.outcome === undefined ? undefined : JSON.parse(row.outcome));
