@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LogLine } from "@runvo/core";
-import { fakeNetworks, fakeStepFiles } from "@runvo/fakes";
+import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
 import { LABEL, type LaunchSpec, launchSpec } from "@runvo/protocol";
 import type { RunnerSettings } from "../interfaces";
 import { makeContainers, nameOf, template } from "./containers";
@@ -38,7 +38,7 @@ const images = makeImages(settings);
 createJournal(settings.database, settings.installation, 1);
 const journal = makeJournal(settings, 1);
 const gate = makeGate({ journal });
-const disk = { free: async () => ({ mb: 1, inodesPercent: 50 }), watch: () => () => {} };
+const disk = fakeDisk(() => 1);
 /** Any service of ours will do: when it was started tells whether Docker ran on. */
 const proxy = (
   await docker.ask<{ Id: string }>("POST", `/containers/create?name=${settings.proxyContainer}`, {

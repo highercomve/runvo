@@ -76,6 +76,9 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     async "run.log"(_who, { execution, from }) {
       const row = store.read((tx) => tx.table("executions").get(execution));
       if (!row) return refuse("not_found", "There is no such log.");
+      if (row.logMissing === "removed by retention") {
+        return ok({ lines: [], next: row.position, over: true, missing: row.logMissing });
+      }
       const begin = from < 0 ? Math.max(0, row.position + from) : from;
       const count = Math.min(LINES, row.position - begin);
       const lines = count > 0 ? await logs.read(execution, begin, count) : [];

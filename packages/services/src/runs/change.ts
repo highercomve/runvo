@@ -1,6 +1,7 @@
 import { type AttemptId, type ExecutionId, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
 import { unfinished } from "../projects";
+import { syncPins } from "../retention";
 
 export type ExecutionFacts = NonNullable<Row<"executions">["facts"]>;
 
@@ -10,7 +11,9 @@ const AFTER_LOG: RunJob["do"][] = ["collect", "cleanup", "release_files"];
 export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jobs: RunJob[], event?: RunEvent) {
   const now = clock.now();
   const { end = now, ...rest } = was;
-  tx.table("runs").replace(was, { ...rest, facts, state: facts.state, ...(!unfinished(facts.state) && { end }) });
+  const next = { ...rest, facts, state: facts.state, ...(!unfinished(facts.state) && { end }) };
+  tx.table("runs").replace(was, next);
+  syncPins(tx, next);
   tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
   addJobs(tx, clock, facts, jobs);
 }

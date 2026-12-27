@@ -59,9 +59,21 @@ export interface StepFiles {
   /** The private folders at once, the rest with `cleanup`. */
   remove(what: { files: c.FileId[] } | { execution: c.ExecutionId; privateOnly: boolean }): Promise<void>;
 }
-/** Measures and guards the space (CONTRACTS 6). In part 1 it only measures. */
+export type DiskLevel = "low" | "emergency" | undefined;
+export type AttemptUsage = { bytes: number; files: number; overLimit: boolean; unreadable?: true };
+/** Measures and guards the space (CONTRACTS 6). */
 export interface Disk {
   free(): Promise<{ mb: number; inodesPercent: number }>;
+  level(): Promise<DiskLevel>;
+  ensureBallast(): Promise<boolean>;
+  dropBallast(): Promise<boolean>;
+  hasBallast(): Promise<boolean>;
+  measureAttempts(executions: c.ExecutionId[], deadlineAt?: number): Promise<Map<c.ExecutionId, AttemptUsage>>;
+  pickVictim(
+    executions: c.ExecutionId[],
+    previous?: Map<c.ExecutionId, AttemptUsage>,
+    deadlineAt?: number,
+  ): Promise<{ victim?: c.ExecutionId; usage: Map<c.ExecutionId, AttemptUsage>; overLimit: c.ExecutionId[]; timedOut?: true }>;
   watch(tooFull: (level: "low" | "emergency") => void): () => void;
 }
 /** What `makeRunner` puts together. Each part has its own folder and its own tests. */

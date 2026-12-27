@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExecutionId, id } from "@runvo/core";
-import { fakeNetworks, fakeStepFiles } from "@runvo/fakes";
+import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
 import { type LaunchSpec, launchSpec } from "@runvo/protocol";
 import type { ContainerFacts, Images } from "../interfaces";
 import { LogProblem, nameOf, type RunnerContainers } from "./containers";
@@ -138,7 +138,7 @@ function setUp() {
   async function boot() {
     const gate = makeGate({ journal });
     await gate.atBoot();
-    const disk = { free: async () => ({ mb: docker.freeMb, inodesPercent: 50 }), watch: () => () => {} };
+    const disk = fakeDisk(() => docker.freeMb);
     return makeRunner({ journal, gate, containers, images, networks, files, disk }, 0.3, 0.6);
   }
   /** An execution as an earlier runner left it. */

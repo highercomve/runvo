@@ -1,6 +1,7 @@
-import { type ExecutionId, type FileId, isCommitSha, isValidGitRef, type PipelineId, type ProjectId, parseRepoUrl, parseSourceCheckResult, trustRules } from "@runvo/core";
+import { type ExecutionId, type FileId, isCommitSha, isValidGitRef, type PipelineId, type ProjectId, parseRepoUrl, parseSourceCheckResult, type StepName, trustRules } from "@runvo/core";
 import type { Clock, Ports, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
+import { syncPins } from "../retention";
 
 const CHECK_TIMEOUT_SECONDS = 15 * 60;
 const MAX_CHECK_ATTEMPTS = 3;
@@ -391,7 +392,19 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
     const run = services.runs.create(tx, { pipeline: current.pipeline, inputs: current.inputs, by: current.by, startKey: current.startKey, origin: current.origin, tapped: true }, compiled, "trusted");
     const runRow = tx.table("runs").get(run);
     if (runRow) {
-      tx.table("runs").replace(runRow, { ...runRow, repo: repoUrl, commit: current.commit, checkoutFile: current.checkoutFile });
+      const updated = { ...runRow, repo: repoUrl, commit: current.commit, checkoutFile: current.checkoutFile };
+      tx.table("runs").replace(runRow, updated);
+      if (current.checkoutFile && !tx.table("generations").get(current.checkoutFile)) {
+        tx.table("generations").add({
+          id: current.checkoutFile,
+          run,
+          step: "checkout" as StepName,
+          execution: (current.checkExecution ?? current.id) as ExecutionId,
+          state: "published",
+          at: ports.clock.now(),
+        });
+      }
+      syncPins(tx, updated);
     }
     tx.table("start_requests").replace(current, { ...current, state: "started", run, checkExecution: undefined, checkAdmitted: false });
   });

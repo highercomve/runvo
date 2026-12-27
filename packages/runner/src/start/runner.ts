@@ -2,7 +2,8 @@ import { freemem } from "node:os";
 import type { ExecutionId } from "@runvo/core";
 import { notBuilt, reached, refuse } from "@runvo/core";
 import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
-import type { RunnerParts } from "../interfaces";
+import { chooseVictim } from "../disk";
+import type { AttemptUsage, DiskLevel, RunnerParts } from "../interfaces";
 import { nameOf, type RunnerContainers } from "./containers";
 import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
@@ -20,6 +21,9 @@ const wordsOf = (error: unknown, spec: LaunchSpec): string =>
 const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent", "explainer", "learner"];
 const SWEEP = 5000;
 const PROXY = 1000;
+const MEASURE_EVERY = 30_000;
+const EMERGENCY_STOP_ALL_MS = 60_000;
+const EMERGENCY_WALK_MS = 2_000;
 async function* nothing() {}
 
 export function factsOf(row: Entry): ExecutionFacts {
@@ -36,6 +40,13 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds });
   const beginnings = new Map<ExecutionId, Promise<void>>();
   let journalBroken = false;
+  let diskLevelNow: DiskLevel;
+  let emergencySince: number | undefined;
+  let emergencyVictim: ExecutionId | undefined;
+  let emergencyVictimAt: number | undefined;
+  let previousUsage: Map<ExecutionId, AttemptUsage> | undefined;
+  let lastUsage: Map<ExecutionId, AttemptUsage> | undefined;
+  let measuring: Promise<void> | undefined;
 
   /** Saves a decision that forbids something, together with the fence of every execution it is about. Goes through the gate. */
   async function forbid(rows: () => Entry[], reason: string, decision: () => void = () => {}): Promise<{ confirmed: true }> {
@@ -66,7 +77,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journal.noted("lock")) return no("locked");
     // One event starts one run. A second run with its key means that the databases don't belong together.
     if (startedRun && spec.run && startedRun !== spec.run) return no("other_run");
-    if (journalBroken || !journal.hasRoom()) return no("disk_full", true);
+    if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (journal.noted("update") && spec.kind !== "account_check") return no("update", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
     if (usesOf(spec).some((what) => journal.noted(`blocked/${what}`))) return no("blocked");
@@ -115,6 +126,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       // A Stop that couldn't be written may be about this one.
       if (journalBroken) throw new Error("The runner couldn't write its journal.");
       if (row?.state !== "created") return;
+      if (diskLevelNow !== undefined) {
+        journal.write(fenced(row, "disk"));
+        return;
+      }
       const sent: Entry = { ...row, state: "start_sent", sentAt: Date.now() };
       journal.write(sent);
       reached("runner.before_start");
@@ -165,6 +180,107 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const row = execution && journal.row(execution);
       if (!row || row.cleaned) await containers.remove(id, execution).catch(() => {});
     }
+    const level = await disk.level().catch(() => diskLevelNow);
+    if (level !== undefined) await handleDisk(level);
+    else {
+      diskLevelNow = undefined;
+      emergencySince = undefined;
+      emergencyVictim = undefined;
+      emergencyVictimAt = undefined;
+    }
+  }
+  async function measureOnce(): Promise<void> {
+    if (measuring) return measuring;
+    measuring = (async () => {
+      const level = await disk.level().catch(() => diskLevelNow);
+      if (level === undefined) await disk.ensureBallast().catch(() => {});
+      const running = journal
+        .open()
+        .filter(isSent)
+        .map((row) => row.execution);
+      if (!running.length) {
+        previousUsage = undefined;
+        lastUsage = undefined;
+        return;
+      }
+      const { usage, overLimit } = await disk.pickVictim(running, lastUsage);
+      previousUsage = lastUsage;
+      lastUsage = usage;
+      if (overLimit.length) await forbid(() => overLimit.flatMap((id) => journal.row(id) ?? []), "disk");
+    })().finally(() => {
+      measuring = undefined;
+    });
+    return measuring;
+  }
+  async function keepMeasuring(): Promise<void> {
+    for (;;) {
+      await measureOnce().catch(() => {});
+      await pause(MEASURE_EVERY);
+    }
+  }
+  async function handleDisk(level: "low" | "emergency"): Promise<void> {
+    diskLevelNow = level;
+    // Never await file removals here: a queued collect helper must not block ballast drop or stopping a step.
+    for (const row of journal.uncleaned()) {
+      if (row.outcome !== undefined) void files.remove({ execution: row.execution, privateOnly: true }).catch(() => {});
+    }
+    if (level !== "emergency") {
+      emergencySince = undefined;
+      emergencyVictim = undefined;
+      emergencyVictimAt = undefined;
+      return;
+    }
+    // Drop ballast and forbid unsent launches/copies immediately.
+    await disk.dropBallast().catch(() => {});
+    await forbid(unsent, "disk");
+    const now = Date.now();
+    emergencySince ??= now;
+    const running = journal.open().filter(isSent);
+    if (!running.length) return;
+    if (now - emergencySince >= EMERGENCY_STOP_ALL_MS) {
+      await forbid(() => journal.open().filter(isSent), "disk");
+      return;
+    }
+    // Wait while any open row is already fenced for "disk" (survives runner restart) and not yet cleaned up, or until 60 s pass.
+    const alreadyFenced = running.find((row) => row.state === "fenced_started" && row.reason === "disk" && !row.cleaned);
+    if (alreadyFenced) {
+      emergencyVictim ??= alreadyFenced.execution;
+      emergencyVictimAt ??= now;
+    }
+    if (emergencyVictim) {
+      const victimRow = journal.row(emergencyVictim);
+      if (victimRow && !victimRow.cleaned && now - (emergencyVictimAt ?? now) < EMERGENCY_STOP_ALL_MS) return;
+      emergencyVictim = undefined;
+      emergencyVictimAt = undefined;
+    }
+    const ids = running.map((row) => row.execution);
+    let victim: ExecutionId | undefined;
+    let overLimit: ExecutionId[] = [];
+    if (measuring) {
+      // A measurement is already running: choose from the last two measurements right away.
+      victim = lastUsage ? chooseVictim(ids, lastUsage, previousUsage) : ids[0];
+    } else {
+      measuring = (async () => {
+        const result = await disk.pickVictim(ids, lastUsage, Date.now() + EMERGENCY_WALK_MS);
+        if (result.timedOut) {
+          victim = lastUsage ? chooseVictim(ids, lastUsage, previousUsage) : ids[0];
+        } else {
+          previousUsage = lastUsage;
+          lastUsage = result.usage;
+          victim = result.victim;
+          overLimit = result.overLimit;
+        }
+      })().finally(() => {
+        measuring = undefined;
+      });
+      await measuring;
+    }
+    const toStop = overLimit.length ? overLimit : victim ? [victim] : ids.slice(0, 1);
+    if (toStop.length) {
+      emergencyVictim = toStop[0];
+      emergencyVictimAt = Date.now();
+      await forbid(() => toStop.flatMap((id) => journal.row(id) ?? []), "disk");
+    }
   }
   async function keepSweeping(): Promise<void> {
     for (;;) {
@@ -206,7 +322,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   const restored = restore();
   for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
   void keepSweeping();
+  void keepMeasuring();
   void watchProxy();
+  disk.watch((level) => void handleDisk(level).catch(() => {}));
 
   const later = notBuilt<Pick<RunnerRequests, "auth_session" | "clean_login" | "read_spool" | "connect_shim" | "open_terminal">>("Runner");
   return {

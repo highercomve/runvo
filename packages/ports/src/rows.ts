@@ -69,15 +69,17 @@ export interface Tables {
     cleaned: boolean;
     /** The step's own files are gone too. */
     filesGone?: boolean;
+    /** True once the log file itself has been deleted after `logMissing` was noted. */
+    logDeleted?: true;
     begin: Time;
     end?: Time;
   };
   /** Runs. Published files of a step; a published one never changes. */
   generations: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; state: "publishing" | "published" | "taken_back" | "removing" | "removed"; hash?: string; at: Time };
   /** Runs. What may still need a folder. */
-  pins: { id: string; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
+  pins: { id: string; run: RunId; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
   /** Runs */
-  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time };
+  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true };
   /** People. `secret` is Argon2id, made by `Bun.password`. */
   users: { id: UserId; name: string; secret: string; createdAt: Time };
   /** People. `id` is the hash of the cookie, never the cookie. */

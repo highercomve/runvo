@@ -99,8 +99,8 @@ export function makeWorld(play: Play = (step) => ({ success: true, output: `from
     return row.facts;
   };
   const rows = () => disk.store.read((tx) => tx.table("executions").find()).reverse();
-  /** Nothing left to do but to forget the kept files one day. */
-  const idle = () => disk.store.everything().jobs.every(({ job }) => job.do === "expire_resume");
+  /** Nothing left to do but future housekeeping (kept files and daily tidy_up). */
+  const idle = () => disk.store.everything().jobs.every(({ job, notBefore }) => job.do === "expire_resume" || (job.do === "tidy_up" && (notBefore ?? 0) > disk.clock.now()));
 
   /** Laws that hold in every world, whatever happened. */
   function broken(): string[] {

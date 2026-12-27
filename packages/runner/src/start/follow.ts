@@ -7,7 +7,7 @@ import { type Entry, fenced, isWhole, type Outcome, type RunnerJournal, written 
 export const pause = (milliseconds: number): Promise<void> => new Promise((done) => setTimeout(done, milliseconds).unref());
 
 /** Reasons of the runner itself. Once noted they count, whatever the script did in its last moment. */
-const OWN_REASONS = ["timeout", "log_limit"];
+const OWN_REASONS = ["timeout", "log_limit", "disk"];
 const BEGINNING = 5000;
 const LOG_TRIES = 20;
 const RESTARTED = "Docker or the computer may have been restarted while this ran, so lines may be missing.";
@@ -172,6 +172,11 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
       } catch {
         // The fence is already saved: send the signal anyway on a full disk.
       }
+    }
+    if (row.reason === "disk") {
+      if (await containers.signal(id, "kill")) seen.signalled = true;
+      reached("runner.signal_sent");
+      return;
     }
     if (seen.killAt === undefined) {
       const delivered = await containers.signal(id, "term");

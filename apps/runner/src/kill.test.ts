@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok } from "@runvo/core";
-import { fakeNetworks, fakeStepFiles } from "@runvo/fakes";
+import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
 import { type ExecutionFacts, LABEL, launchSpec } from "@runvo/protocol";
 import { createJournal, makeContainers, makeGate, makeImages, makeJournal, makeRunner, type RunnerSettings } from "@runvo/runner";
 import { serve } from "./socket";
@@ -31,7 +31,7 @@ async function runnerProgram(folder: string, installation: string): Promise<void
   const gate = makeGate({ journal });
   await gate.atBoot();
   const files = { ...fakeStepFiles(), prepare: async () => ok({ mounts: [{ volume: `runvo-r5-${installation}`, subpath: "", at: "/out", readOnly: false }] }) };
-  const disk = { free: async () => ({ mb: 1, inodesPercent: 50 }), watch: () => () => {} };
+  const disk = fakeDisk(() => 1);
   const runner = makeRunner({ journal, gate, containers: makeContainers(settings), images: makeImages(settings), networks: fakeNetworks(), files, disk }, 1, 3);
   await serve(join(folder, "runner.sock"), runner, [process.getuid?.() ?? -1]);
 }

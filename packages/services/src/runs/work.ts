@@ -3,6 +3,7 @@ import { type Ports, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } fr
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { sendAllowedImages } from "../pipelines";
+import { DAY_MS, syncPins, tidyUp } from "../retention";
 import { apply, type ExecutionFacts, executionOf, mark, unfinishedRuns } from "./change";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
@@ -14,6 +15,7 @@ const PLACES = 50;
 const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "stop", "raise_epoch", "lock_runner"];
 const RECONCILE = 60_000;
 const SOON = 1000;
+const DISK_TIDY_EVERY = 10 * 60_000;
 const REFUSED = {
   old_epoch: "This step was started again meanwhile.",
   blocked: "This step may not start any more.",
@@ -35,6 +37,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   const life: Life = { over: false, connection: 0, ready: false };
   let compared = false;
   let notConnected: (() => void) | undefined;
+  let lastDiskTidyAt = Number.NEGATIVE_INFINITY;
   const { follow, openLog, follows } = makeFollow(ports, life, () => all().system);
 
   function find(run: Row<"runs">["id"], id: AttemptId): Step | undefined {
@@ -54,7 +57,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (spec === "wait") return task.again(SOON);
     const refused = (reason: string, again: boolean) =>
       task.done((tx) => {
-        mark(tx, execution.id, { logOver: true, end: clock.now() });
+        mark(tx, execution.id, { logOver: true, end: clock.now(), ...(!again && { disposition: "dropped" }) });
         apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
       });
     /** Read again: a Stop or a new round may have come while the runner answered. */
@@ -72,6 +75,10 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!answer.admitted) {
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
       if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
+      if (answer.why === "disk_full" && clock.now() - lastDiskTidyAt >= DISK_TIDY_EVERY) {
+        lastDiskTidyAt = clock.now();
+        store.change((tx) => tx.jobs.add({ key: "tidy_up_now", notBefore: clock.now(), job: { do: "tidy_up" } }));
+      }
       return refused(REFUSED[answer.why], answer.again);
     }
     if (answer.facts?.cleaned && stillWanted()) {
@@ -143,8 +150,13 @@ export function makeWork(ports: Ports, all: () => Services) {
     for (const artifact of artifacts) if (!problem && !(await copyArtifact(artifact))) problem = `The file ${artifact.name} can't be saved.`;
     reached("server.result_copied");
     task.done((tx) => {
-      if (problem) return void apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: problem });
       const about = { run: run.id, step: attempt.step, execution: execution.id, at: clock.now() };
+      if (problem) {
+        // Failed collection: note artifacts as removed and schedule tidy_up so both copies are deleted.
+        for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about, removedAt: about.at });
+        if (artifacts.length > 0) tx.jobs.add({ key: "tidy_up_now", notBefore: about.at, job: { do: "tidy_up" } });
+        return void apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: problem });
+      }
       for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about });
       apply(tx, clock, run.id, { is: "publishing", attempt: attempt.id });
       const file = tx
@@ -152,6 +164,8 @@ export function makeWork(ports: Ports, all: () => Services) {
         .get(run.id)
         ?.facts.attempts.find((entry) => entry.id === attempt.id)?.publicationFile;
       if (file) tx.table("generations").add({ id: file, state: "publishing", ...about });
+      const updated = tx.table("runs").get(run.id);
+      if (updated) syncPins(tx, updated);
     });
     reached("server.publish_noted");
   }
@@ -172,6 +186,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (!result.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: result.problems[0]?.text ?? "The files can't be saved." });
       markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash }) });
       apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: result.value.output, ...(file && { files: file }) });
+      const updated = tx.table("runs").get(run.id);
+      if (updated) syncPins(tx, updated);
     });
     reached("server.result_saved");
   }
@@ -228,7 +244,9 @@ export function makeWork(ports: Ports, all: () => Services) {
         await all().starts.check(job.start);
         return task.done();
       case "tidy_up":
-        return task.done();
+        if (all().system.locked() !== undefined) return task.again(RECONCILE);
+        await tidyUp(ports);
+        return task.done((tx) => tx.jobs.add({ key: "tidy_up", notBefore: clock.now() + DAY_MS, job: { do: "tidy_up" } }));
       default: {
         const step = run && find(run, job.attempt);
         return step ? steps[job.do](step, task, "launchVersion" in job ? job.launchVersion : undefined) : task.done();
@@ -370,6 +388,11 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
 
     const notSaved = store.saved(tick);
+    try {
+      store.change((tx) => tx.jobs.add({ key: "tidy_up", job: { do: "tidy_up" } }));
+    } catch {
+      // A full disk or crash at start must not stop the worker loop; the next start adds it.
+    }
     listen();
     nextReconcile = clock.after(RECONCILE, () => void compare());
     tick();

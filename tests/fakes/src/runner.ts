@@ -1,7 +1,7 @@
 import type { ExecutionId } from "@runvo/core";
 import { ok } from "@runvo/core";
 import type { ProxyRule, ProxyRules } from "@runvo/protocol";
-import type { Networks, StepFiles } from "@runvo/runner";
+import type { Disk, Networks, StepFiles } from "@runvo/runner";
 
 /** For the start part of the runner: networks without Docker. */
 export function fakeNetworks(): Networks & { made: Set<ExecutionId>; restored: ExecutionId[][] } {
@@ -35,4 +35,24 @@ export function fakeStepFiles(output = ""): StepFiles {
 export function fakeProxy(): ProxyRules & { rules: Map<string, ProxyRule> } {
   const rules = new Map<string, ProxyRule>();
   return { rules, set: async (rule) => void rules.set(rule.network, rule), remove: async (network) => void rules.delete(network), list: async () => [...rules.values()] };
+}
+export function fakeDisk(freeMb: () => number = () => 1000): Disk {
+  let ballast = false;
+  return {
+    free: async () => ({ mb: freeMb(), inodesPercent: 50 }),
+    level: async () => undefined,
+    ensureBallast: async () => {
+      ballast = true;
+      return true;
+    },
+    dropBallast: async () => {
+      const had = ballast;
+      ballast = false;
+      return had;
+    },
+    hasBallast: async () => ballast,
+    measureAttempts: async () => new Map(),
+    pickVictim: async (executions) => ({ victim: executions[0], usage: new Map(), overLimit: [] }),
+    watch: () => () => {},
+  };
 }

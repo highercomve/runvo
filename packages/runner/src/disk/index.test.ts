@@ -2,8 +2,9 @@ import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ExecutionId } from "@runvo/core";
 import type { RunnerSettings } from "../interfaces";
-import { makeDisk } from "./index";
+import { chooseVictim, makeDisk } from "./index";
 
 const settings: RunnerSettings = {
   installation: "R6",
@@ -50,5 +51,105 @@ test("disk watch reports the current limit crossing and stops when cancelled", a
   } finally {
     stop();
     statfs.mockRestore();
+  }
+});
+
+test("ballast can be created and dropped cleanly", async () => {
+  const folder = await fs.mkdtemp(join(tmpdir(), "runvo-p4-ballast-"));
+  try {
+    const disk = makeDisk({ ...settings, filesFolder: folder }, { ballastMb: 1, ballastFiles: 10, pollMs: 60_000 });
+    expect(await disk.hasBallast()).toBe(false);
+    expect(await disk.ensureBallast()).toBe(true);
+    expect(await disk.hasBallast()).toBe(true);
+    expect(await disk.dropBallast()).toBe(true);
+    expect(await disk.hasBallast()).toBe(false);
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("chooseVictim picks the fastest-growing execution by bytes or inodes", () => {
+  const a = "01890000-0000-7000-8000-000000000001" as ExecutionId;
+  const b = "01890000-0000-7000-8000-000000000002" as ExecutionId;
+  const previous = new Map([
+    [a, { bytes: 500_000, files: 1, overLimit: false }],
+    [b, { bytes: 1000, files: 1, overLimit: false }],
+  ]);
+  const current = new Map([
+    [a, { bytes: 510_000, files: 1, overLimit: false }],
+    [b, { bytes: 1000, files: 50, overLimit: false }],
+  ]);
+  expect(chooseVictim([a, b], current, previous)).toBe(b);
+});
+
+test("measureAttempts flags overLimit when file count or bytes exceed limits", async () => {
+  const folder = await fs.mkdtemp(join(tmpdir(), "runvo-p4-measure-"));
+  try {
+    const id = "01890000-0000-7000-8000-000000000001" as ExecutionId;
+    const attemptDir = join(folder, "attempts", id);
+    await fs.mkdir(attemptDir, { recursive: true });
+    await fs.writeFile(join(attemptDir, "big"), Buffer.alloc(4096));
+    const disk = makeDisk({ ...settings, filesFolder: folder }, { maxStepBytes: 1024, maxStepFiles: 100 });
+    const usage = await disk.measureAttempts([id]);
+    expect(usage.get(id)?.overLimit).toBe(true);
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("item 3: new step absent from previous counts as growth from 0", () => {
+  const oldStep = "01890000-0000-7000-8000-000000000001" as ExecutionId;
+  const newStep = "01890000-0000-7000-8000-000000000002" as ExecutionId;
+  const previous = new Map([[oldStep, { bytes: 100_000, files: 1, overLimit: false }]]);
+  const current = new Map([
+    [oldStep, { bytes: 105_000, files: 1, overLimit: false }],
+    [newStep, { bytes: 80_000, files: 1, overLimit: false }],
+  ]);
+  expect(chooseVictim([oldStep, newStep], current, previous)).toBe(newStep);
+});
+
+test("item 5: unreadable step is chosen first", () => {
+  const normal = "01890000-0000-7000-8000-000000000001" as ExecutionId;
+  const bad = "01890000-0000-7000-8000-000000000002" as ExecutionId;
+  const current = new Map([
+    [normal, { bytes: 999_999, files: 100, overLimit: false }],
+    [bad, { bytes: 0, files: 0, overLimit: false, unreadable: true as const }],
+  ]);
+  expect(chooseVictim([normal, bad], current)).toBe(bad);
+});
+
+test("item 9: sparse files count allocated blocks and hardlinked inodes are counted once", async () => {
+  const folder = await fs.mkdtemp(join(tmpdir(), "runvo-p4-sparse-"));
+  try {
+    const id = "01890000-0000-7000-8000-000000000001" as ExecutionId;
+    const attemptDir = join(folder, "attempts", id);
+    await fs.mkdir(attemptDir, { recursive: true });
+    // Create a 10 MB sparse file (0 allocated blocks) and a hardlink to it.
+    const handle = await fs.open(join(attemptDir, "sparse"), "w");
+    await handle.truncate(10 * 1024 * 1024);
+    await handle.close();
+    await fs.link(join(attemptDir, "sparse"), join(attemptDir, "sparse-link"));
+    const disk = makeDisk({ ...settings, filesFolder: folder }, { maxStepBytes: 1_000_000, maxStepFiles: 100 });
+    const usage = await disk.measureAttempts([id]);
+    const got = usage.get(id);
+    expect(got?.overLimit).toBe(false);
+    expect(got?.bytes).toBeLessThan(100_000);
+    // 1 directory + 1 unique inode for both hardlinks = 2.
+    expect(got?.files).toBe(2);
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("item 16: half a ballast counts as missing", async () => {
+  const folder = await fs.mkdtemp(join(tmpdir(), "runvo-p4-halfballast-"));
+  try {
+    const disk = makeDisk({ ...settings, filesFolder: folder }, { ballastMb: 1, ballastFiles: 5, pollMs: 60_000 });
+    await fs.mkdir(join(folder, ".ballast"), { recursive: true });
+    await fs.writeFile(join(folder, ".ballast", "data"), "x");
+    // Missing `inodes` directory -> must report false.
+    expect(await disk.hasBallast()).toBe(false);
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
   }
 });
