@@ -77,6 +77,8 @@ export interface RunnerRequests {
   inspect(execution: c.ExecutionId): Promise<ExecutionFacts | null>;
   list(): Promise<ExecutionFacts[]>;
   list_installations(): Promise<{ id: string; roles: string[] }[]>;
+  claim_live(firstOriginal: string, originals: string[]): Promise<c.Result<{ container: string }>>;
+  release_live(firstOriginal: string): Promise<null>;
   usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; locked?: string }>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   /** Files are safely on disk before this answers. */
@@ -117,6 +119,8 @@ export const runnerInputs = {
   inspect: z.tuple([execution]),
   list: z.tuple([]),
   list_installations: z.tuple([]),
+  claim_live: z.tuple([z.string().min(1), z.array(z.string().min(1))]),
+  release_live: z.tuple([z.string().min(1)]),
   usage: z.tuple([]),
   collect: z.tuple([execution]),
   publish: z.tuple([execution, file, epoch]),

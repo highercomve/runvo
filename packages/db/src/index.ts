@@ -1,3 +1,20 @@
+export {
+  BACKUP_FORMAT_VERSION,
+  BACKUP_MAGIC,
+  type BackupEntry,
+  type BackupEntryKind,
+  type BackupManifest,
+  type CreateBackupOptions,
+  type CreateBackupResult,
+  cleanupBackupTemps,
+  createBackup,
+  prepareRestoredStore,
+  type RestoreStoreOptions,
+  type RestoreStoreResult,
+  type VerifyBackupOptions,
+  type VerifyBackupResult,
+  verifyBackup,
+} from "./backup";
 export { openFiles } from "./files";
 export { openLogs } from "./logs";
 export { newRecoveryKey, type Recovery, readRecoveryKey, type SealedMaster, sealMaster } from "./recovery";

@@ -18,6 +18,7 @@ import {
   makeStepFiles,
   type RunnerSettings,
 } from "@runvo/runner";
+import { runnerExtraLabels } from "./labels";
 import { outsideAddresses } from "./outside";
 import { serve } from "./socket";
 
@@ -39,7 +40,7 @@ const settings: RunnerSettings = {
   proxySocket: env.RUNVO_PROXY_SOCKET ?? PROXY_SOCKET,
   proxyContainer: needed("RUNVO_PROXY_CONTAINER"),
   // `RUNVO_LABELS`: more labels as JSON, for tests.
-  labels: { ...JSON.parse(env.RUNVO_LABELS ?? "{}"), [LABEL.installation]: installationId, [LABEL.role]: "execution" },
+  labels: { ...runnerExtraLabels(env.RUNVO_LABELS), [LABEL.installation]: installationId, [LABEL.role]: "execution" },
   graceSeconds: 10,
   helperImage: needed("RUNVO_HELPER_IMAGE"),
   ...outsideAddresses(env.RUNVO_OUTSIDE_ADDRESSES),

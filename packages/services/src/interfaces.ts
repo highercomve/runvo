@@ -74,6 +74,9 @@ export interface People extends Handles<"person"> {
 export interface System extends Handles<"system"> {
   pausedAt(project: c.ProjectId, at: c.Time): boolean /** Why the app is locked (CONTRACTS 11.2). */;
   locked(): string | undefined;
+  standby(): { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean } | undefined;
+  configureBackup(options: import("./system/backup").BackupRuntimeOptions): void;
+  ensureLiveClaim(): Promise<boolean>;
   lock(reason: string): Promise<void>;
   problem(key: string, text: string | undefined): void;
 }

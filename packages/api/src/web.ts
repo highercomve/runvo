@@ -34,6 +34,7 @@ export const READS: readonly Action[] = [
   "person.keys",
   "system.status",
   "system.settings",
+  "system.standby",
   "system.audit",
 ];
 export const CSRF_HEADER = "x-runvo-csrf";

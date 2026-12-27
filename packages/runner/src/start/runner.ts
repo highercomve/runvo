@@ -391,6 +391,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     },
     list: async () => journal.uncleaned().map(factsOf),
     list_installations: () => containers.installations(),
+    claim_live: async (firstOriginal, originals) =>
+      journal.noted("lock") !== undefined ? refuse("locked", "This installation is stopped or locked.") : containers.claimLive(firstOriginal, originals),
+    release_live: (firstOriginal) => containers.releaseLive(firstOriginal),
     usage: async () => {
       const locked = journal.noted("lock");
       return {

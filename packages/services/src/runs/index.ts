@@ -4,6 +4,7 @@ import type { Make, Runs } from "../interfaces";
 import { unfinished } from "../projects";
 import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
+import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
 import { addJobs, apply, unfinishedRuns } from "./change";
 import { previewOf, runLine, runView } from "./view";
@@ -112,6 +113,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       const pressed = store.change((tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
+        if (button !== "stop_run" && button !== "stop_step" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
         if (who.key && button !== "stop_run" && button !== "stop_step" && all().system.pausedAt(row.project, clock.now())) return refuse("paused", "Runvo is paused.");
         let shown: RunId | undefined = id;
         let checking: string | undefined;
@@ -172,8 +174,8 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     async "run.log"(_who, { execution, from }) {
       const row = store.read((tx) => tx.table("executions").get(execution));
       if (!row) return refuse("not_found", "There is no such log.");
-      if (row.logMissing === "removed by retention") {
-        return ok({ lines: [], next: row.position, over: true, missing: row.logMissing });
+      if (row.logDeleted) {
+        return ok({ lines: [], next: row.position, over: true, missing: row.logMissing ?? "The log is missing." });
       }
       const begin = from < 0 ? Math.max(0, row.position + from) : from;
       const count = Math.min(LINES, row.position - begin);

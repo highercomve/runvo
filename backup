@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# ./backup [folder]: makes a backup of this Runvo installation (running, locked, or stopped).
+# Prints the path, size, and whether it is sealed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
+DEST_DIR="${1:-$ROOT/backups}"
+
+if [ ! -f "$ENV_FILE" ]; then
+  echo "Runvo is not set up yet. Run ./setup first." >&2
+  exit 1
+fi
+
+RUNVO_INSTALLATION=""
+RUNVO_PROJECT=""
+RUNVO_SERVER_IMAGE=""
+RUNVO_TEST_ID=""
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in ""|\#*) continue ;; esac
+  [[ "$line" == *=* ]] || continue
+  key="${line%%=*}"
+  val="${line#*=}"
+  case "$key" in
+    RUNVO_INSTALLATION) RUNVO_INSTALLATION="$val" ;;
+    RUNVO_PROJECT) RUNVO_PROJECT="$val" ;;
+    RUNVO_SERVER_IMAGE) RUNVO_SERVER_IMAGE="$val" ;;
+    RUNVO_TEST_ID) RUNVO_TEST_ID="$val" ;;
+  esac
+done < "$ENV_FILE"
+
+if [ -z "$RUNVO_INSTALLATION" ]; then
+  echo "RUNVO_INSTALLATION is missing in ${ENV_FILE}." >&2
+  exit 1
+fi
+
+mkdir -p "$DEST_DIR"
+DEST_DIR="$(cd "$DEST_DIR" && pwd)"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+OUT_FILE="${DEST_DIR}/runvo-backup-${STAMP}.rvb"
+TMP_OUT="${DEST_DIR}/.runvo-backup-${STAMP}.$$.tmp"
+trap 'rm -f "$TMP_OUT"' EXIT
+
+SERVER_CID="$(docker ps -q --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --filter "label=com.docker.compose.service=server" | head -n 1 || true)"
+
+if [ -n "$SERVER_CID" ]; then
+  # Running (or locked): ask the running server via its local 0600 unix socket.
+  if ! RESULT="$(docker exec "$SERVER_CID" bun -e '
+    import { verifyBackup } from "./packages/db/src/index.ts";
+    const sock = process.env.RUNVO_BACKUP_SOCKET ?? "/run/runvo/backup.sock";
+    const res = await fetch("http://backup/backup", { unix: sock, method: "POST" });
+    const data = await res.json();
+    if (!data.ok) { console.error(data.problems?.[0]?.text ?? "Backup failed."); process.exit(1); }
+    const verified = verifyBackup(data.value.path, { allowUnsealed: true });
+    if (!verified.ok) { console.error("The new backup could not be verified."); process.exit(1); }
+    console.log([data.value.path, data.value.size, data.value.sealed ? "sealed" : "not sealed", verified.value.manifest.missing?.length ?? 0].join("\t"));
+  ')"; then
+    echo "The running server could not make a backup. Run ./start stop, then ./backup again." >&2
+    exit 1
+  fi
+  IFS=$'\t' read -r REMOTE_PATH SIZE SEALED MISSING <<< "$RESULT"
+  docker cp "${SERVER_CID}:${REMOTE_PATH}" "$TMP_OUT"
+  mv "$TMP_OUT" "$OUT_FILE"
+  docker exec "$SERVER_CID" rm -f "$REMOTE_PATH" >/dev/null 2>&1 || true
+else
+  # Stopped: keep the archive in a container with logging disabled, then copy it out.
+  : "${RUNVO_SERVER_IMAGE:=runvo-${RUNVO_INSTALLATION:0:12}-server:local}"
+  KEY_MOUNT=()
+  TEST_LABEL=()
+  if [ -n "$RUNVO_TEST_ID" ]; then TEST_LABEL=(--label "runvo.test=${RUNVO_TEST_ID}"); fi
+  if docker volume inspect "${RUNVO_INSTALLATION}-keys" >/dev/null 2>&1; then
+    KEY_MOUNT=(-v "${RUNVO_INSTALLATION}-keys:/keys:ro")
+  fi
+  META="${TMP_OUT}.status"
+  BACKUP_CONTAINER="runvo-backup-${RUNVO_INSTALLATION:0:12}-$$"
+  trap 'rm -f "$TMP_OUT" "$META"; docker rm -f "$BACKUP_CONTAINER" >/dev/null 2>&1 || true' EXIT
+  if ! docker run --name "$BACKUP_CONTAINER" --log-driver none \
+    "${TEST_LABEL[@]}" \
+    --label "runvo.installation=${RUNVO_INSTALLATION}" \
+    --label "runvo.role=backup" \
+    -v "${RUNVO_INSTALLATION}-app:/data" \
+    "${KEY_MOUNT[@]}" \
+    -e "RUNVO_INSTALLATION=${RUNVO_INSTALLATION}" \
+    "$RUNVO_SERVER_IMAGE" \
+    bun -e '
+      import { createBackup } from "./packages/db/src/index.ts";
+      import { Database } from "bun:sqlite";
+      import { existsSync } from "node:fs";
+      const outPath = "/tmp/runvo-backup.rvb";
+      const dbPath = "/data/app.db";
+      const res = await createBackup({
+        to: outPath,
+        snapshot: async (to) => {
+          const db = new Database(dbPath, { readwrite: true, create: false });
+          const vacuum = db.prepare("VACUUM INTO ?");
+          try { vacuum.run(to); } finally { vacuum.finalize(); db.close(true); }
+        },
+        filesDir: "/data/files",
+        logsDir: "/data/logs",
+        keysDir: existsSync("/keys") ? "/keys" : undefined,
+        installation: process.env.RUNVO_INSTALLATION,
+      });
+      await Bun.write("/tmp/runvo-backup.status", `${res.sealed ? "sealed" : "not sealed"}\t${res.manifest.missing?.length ?? 0}\n`);
+    ' >/dev/null; then
+    echo "The stopped installation could not be backed up. Run ./start stop, then ./backup again." >&2
+    exit 1
+  fi
+  docker cp "${BACKUP_CONTAINER}:/tmp/runvo-backup.rvb" "$TMP_OUT"
+  docker cp "${BACKUP_CONTAINER}:/tmp/runvo-backup.status" "$META"
+  SIZE="$(stat -c %s "$TMP_OUT")"
+  IFS=$'\t' read -r SEALED MISSING < "$META"
+  mv "$TMP_OUT" "$OUT_FILE"
+fi
+
+echo "Backup: ${OUT_FILE}"
+echo "Size: ${SIZE} bytes"
+echo "Status: ${SEALED}"
+if [ "${MISSING:-0}" -gt 0 ]; then echo "Missing files: ${MISSING}"; fi

@@ -2,10 +2,11 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { connectRunner } from "@runvo/backend";
-import { openFiles, openLogs, openStore, storeProblem } from "@runvo/db";
+import { cleanupBackupTemps, createBackup, openFiles, openLogs, openStore, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
 import { makeServices } from "@runvo/services";
+import { serveBackupSocket } from "./backup-socket";
 import { realClock } from "./clock";
 import { serveLocked } from "./locked";
 import { type At, serve } from "./web";
@@ -33,6 +34,11 @@ async function wrongVolumes(): Promise<{ reason: string; runOk: boolean } | unde
   const installation = openInstallation(installationId);
   const run = await installation.check("run", dirname(socket));
   if (!run.ok) return { reason: run.problems[0]?.text ?? "The run volume does not fit this installation.", runOk: false };
+  const keys = process.env.RUNVO_KEYS;
+  if (keys) {
+    const checked = await installation.check("keys", keys);
+    if (!checked.ok) return { reason: checked.problems[0]?.text ?? "The keys volume does not fit this installation.", runOk: true };
+  }
   const held = await installation.hold("app", data);
   if (!held.ok) return { reason: held.problems[0]?.text ?? "The app volume does not fit this installation.", runOk: true };
   if (!existsSync(join(data, "app.db"))) return { reason: "The app's database is missing.", runOk: true };
@@ -62,9 +68,29 @@ if (wrong !== undefined) {
 }
 
 const store = openStore(join(data, "app.db"), installationId);
+cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
 const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock });
+const filesDir = join(data, "files");
+const logsDir = join(data, "logs");
+const keysDir = process.env.RUNVO_KEYS;
+services.system.configureBackup({
+  backupsDir: env("RUNVO_BACKUPS", join(data, "backups")),
+  ...(installationId ? { installation: installationId } : {}),
+  createBackup: ({ to, now }) =>
+    createBackup({
+      to,
+      snapshot: (snapTo) => store.snapshot(snapTo),
+      filesDir,
+      logsDir,
+      ...(keysDir ? { keysDir } : {}),
+      ...(installationId ? { installation: installationId } : {}),
+      now,
+    }),
+  readOffItems: () => store.readOffItems?.() ?? { secrets: [], connections: [] },
+});
+const backupSocket = serveBackupSocket(env("RUNVO_BACKUP_SOCKET", join(dirname(socket), "backup.sock")), services);
 
 const code = services.people.setUpCode();
 // The one code that is meant to be read in the log.
@@ -79,6 +105,7 @@ const work = services.runs.work();
 
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, async () => {
+    backupSocket.stop();
     for (const server of servers) server.stop();
     await work.stop();
     store.close();

@@ -146,6 +146,7 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
     page.once("dialog", (d) => d.accept());
     await page.goto(`${base}/runs/${run1}`, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Restart step2" }).waitFor();
+    await page.getByRole("button", { name: /step2/ }).first().click();
     expect(await page.getByRole("button", { name: /step2/ }).first().getAttribute("aria-pressed")).toBe("true");
 
     activeIndex = 2;

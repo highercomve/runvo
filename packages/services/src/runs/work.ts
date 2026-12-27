@@ -52,7 +52,7 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   async function launch({ run, attempt, execution }: Step, task: Task, launchVersion?: number) {
     if (!execution || attempt.state !== "starting" || attempt.stopRequested) return task.done();
-    const allowed = () => life.ready && all().system.locked() === undefined;
+    const allowed = () => life.ready && all().system.locked() === undefined && !all().system.standby();
     if (!allowed()) return task.again(SOON);
     const spec = store.read((tx) => launchSpec(tx, run, attempt, execution));
     if (spec === "wait") return task.again(SOON);
@@ -331,6 +331,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         return;
       }
       all().system.problem("runner_version", undefined);
+      if (!(await all().system.ensureLiveClaim())) {
+        if (life.connection === connection) life.ready = false;
+        return;
+      }
       const rows = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => row.facts || row.stopReason);
       for (const row of rows) if (follows(row.id) || (await openLog(row))) open.push(row.id);
       const locked = all().system.locked();

@@ -2,6 +2,7 @@
 // Always runs fast unit checks (refusing uid 0/1000, copied folder refusal).
 // Full Docker lifecycle test runs only when RUNVO_DOCKER=1.
 import { describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -104,6 +105,8 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
     const base = mkdtempSync(join(tmpdir(), "runvo e2e "));
     const install1 = join(base, "install one");
     const install2 = join(base, "install two");
+    const testId = randomBytes(6).toString("hex");
+    const label = `runvo.test=setup-${testId}`;
     const createdIds: string[] = [];
     const createdImages: string[] = [];
     const createdProjects: string[] = [];
@@ -132,7 +135,13 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       }
       if (env.RUNVO_INSTALLATION) {
         createdIds.push(env.RUNVO_INSTALLATION);
-        for (const vol of ["app", "runner", "files", "run", "proxy-run", "tailscale", "outside"]) {
+        const claims = Bun.spawnSync(["docker", "ps", "-aq", "--filter", `label=runvo.installation=${env.RUNVO_INSTALLATION}`, "--filter", "label=runvo.role=live_claim"])
+          .stdout.toString()
+          .trim()
+          .split("\n")
+          .filter(Boolean);
+        if (claims.length) Bun.spawnSync(["docker", "rm", "-f", ...claims]);
+        for (const vol of ["app", "runner", "files", "run", "proxy-run", "tailscale", "outside", "keys"]) {
           Bun.spawnSync(["docker", "volume", "rm", `${env.RUNVO_INSTALLATION}-${vol}`]);
         }
       }
@@ -145,7 +154,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
     };
 
     // Replace tailscale image with a local stand-in (no outside requests).
-    const standinTag = "runvo-r12-ts-standin:local";
+    const standinTag = `runvo-setup-${testId}-ts-standin:local`;
     const standinDir = join(base, "ts standin");
     mkdirSync(standinDir, { recursive: true });
     writeFileSync(
@@ -160,7 +169,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
     );
 
     try {
-      const buildStandin = Bun.spawnSync(["docker", "build", "--label", "runvo-test=R12", "-t", standinTag, standinDir]);
+      const buildStandin = Bun.spawnSync(["docker", "build", "--label", label, "-t", standinTag, standinDir]);
       expect(buildStandin.exitCode).toBe(0);
       createdImages.push(standinTag);
 
@@ -169,7 +178,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       const tSetup0 = Date.now();
       const setup1 = Bun.spawnSync([join(install1, "setup")], {
         cwd: install1,
-        env: { ...process.env, RUNVO_BUILD_LABEL: "runvo-test=R12" },
+        env: { ...process.env, RUNVO_BUILD_LABEL: label },
       });
       const setupMs = Date.now() - tSetup0;
       if (setup1.exitCode !== 0) {
@@ -331,7 +340,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       copyRepo(install2);
       const setup2 = Bun.spawnSync([join(install2, "setup")], {
         cwd: install2,
-        env: { ...process.env, RUNVO_BUILD_LABEL: "runvo-test=R12" },
+        env: { ...process.env, RUNVO_BUILD_LABEL: label },
       });
       expect(setup2.exitCode).toBe(0);
       const env2 = parseEnv(join(install2, ".runvo.env"));

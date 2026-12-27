@@ -8,6 +8,8 @@ type Execution = { spec: LaunchSpec; facts: ExecutionFacts; log: LogLine[]; outp
 export function fakeBackend(): Backend & {
   executions: Map<ExecutionId, Execution>;
   asked: { request: string; what: unknown[] }[];
+  liveClaims: Map<string, string>;
+  runningOriginals: Set<string>;
   /** The script writes a line. */
   say(execution: ExecutionId, text: string, stream?: "out" | "err"): void;
   end(execution: ExecutionId, how: { success: boolean; output?: string } | "unknown"): void;
@@ -21,6 +23,8 @@ export function fakeBackend(): Backend & {
   const epochs = new Map<string, number>();
   const keys = new Map<string, ExecutionId>();
   const startKeys = new Map<string, string | undefined>();
+  const liveClaims = new Map<string, string>();
+  const runningOriginals = new Set<string>();
   const listeners = new Set<(now: boolean) => void>();
   /** Stopped before they were ever launched: they never start. */
   const fencedBefore = new Set<ExecutionId>();
@@ -79,6 +83,19 @@ export function fakeBackend(): Backend & {
       lockedBy = reason;
       for (const e of executions.values()) if (e.facts.state === "running") over(e, { known: true, success: false, endedBeforeSignal: false, reason: "locked" });
       return { confirmed: true };
+    },
+    async claim_live(firstOriginal, originals) {
+      for (const orig of originals) {
+        if (runningOriginals.has(orig)) return refuse("not_allowed", `A container of the original installation (${orig}) is still running on this machine.`);
+      }
+      const holder = liveClaims.get(firstOriginal);
+      if (holder && holder !== "self") return refuse("not_allowed", "Another copy is already live for this installation.");
+      liveClaims.set(firstOriginal, "self");
+      return ok({ container: `runvo-live-${firstOriginal}` });
+    },
+    async release_live(firstOriginal) {
+      if (liveClaims.get(firstOriginal) === "self") liveClaims.delete(firstOriginal);
+      return null;
     },
     inspect: async (id) => executions.get(id)?.facts ?? (fencedBefore.has(id) ? { execution: id, state: "never_started", log: "complete", result: "none", spool: "complete" } : null),
     list: async () => [...executions.values()].map((e) => e.facts),
@@ -140,6 +157,8 @@ export function fakeBackend(): Backend & {
   const extra = {
     executions,
     asked,
+    liveClaims,
+    runningOriginals,
     connected(tell: (now: boolean) => void) {
       listeners.add(tell);
       return () => void listeners.delete(tell);

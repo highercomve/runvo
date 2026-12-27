@@ -10,6 +10,7 @@ export interface Store {
   saved(tell: (upTo: number) => void): () => void;
   /** A consistent copy for the backup. The server pauses while SQLite copies it. */
   snapshot(to: string): Promise<void>;
+  readOffItems?(): { secrets: { id: string; name: string; problem?: string }[]; connections: { id: string; name: string; problem?: string }[] };
   close(): void;
 }
 export type Row<N extends keyof Tables> = Tables[N];

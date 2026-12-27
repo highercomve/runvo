@@ -1,8 +1,9 @@
 // The program "setup": creates the installation state, markers and both databases (CONTRACTS 1).
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, copyFileSync, cpSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok, type Result, reached, refuse } from "@runvo/core";
-import { createStore as defaultCreateStore } from "@runvo/db";
+import { createStore as defaultCreateStore, prepareRestoredStore, verifyBackup } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import type { VolumeName } from "@runvo/protocol";
 import { createJournal as defaultCreateJournal } from "@runvo/runner";
@@ -10,14 +11,24 @@ import { createJournal as defaultCreateJournal } from "@runvo/runner";
 export const STATE_FILE = "installation.json";
 export const APP_DB = "app.db";
 export const RUNNER_DB = "runner.db";
-export const VOLUME_NAMES: readonly VolumeName[] = ["app", "runner", "files", "run"];
+export const VOLUME_NAMES: readonly Exclude<VolumeName, "keys">[] = ["app", "runner", "files", "run"];
 
-export type SetupState = { id: string; ready: boolean };
+export type SetupState = { id: string; ready: boolean; restore?: true };
+
+export type SetupRestoreOptions = {
+  backupFile: string;
+  recoveryKey?: string;
+  allowUnsealed?: boolean;
+  keysDir: string;
+  now?: number;
+};
 
 export type SetupOptions = {
   id: string;
   stateDir: string;
-  volumes: Record<VolumeName, string>;
+  volumes: Record<Exclude<VolumeName, "keys">, string>;
+  keysDir?: string;
+  restore?: SetupRestoreOptions;
   createStore?: (file: string, installation: string) => void;
   createJournal?: (file: string, installation: string) => void;
 };
@@ -54,7 +65,7 @@ export function readSetupState(stateDir: string): Result<SetupState | undefined>
   if (typeof id !== "string" || typeof ready !== "boolean") {
     return refuse("locked", "Installation state file is invalid.");
   }
-  return ok({ id, ready });
+  return ok({ id, ready, ...(parsed && typeof parsed === "object" && "restore" in parsed && parsed.restore === true ? { restore: true } : {}) });
 }
 
 function writeSetupState(stateDir: string, state: SetupState): void {
@@ -98,16 +109,24 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   if (current.value && current.value.id !== id) {
     return refuse("locked", "This folder already belongs to a different installation.");
   }
+  if (options.restore && current.value?.ready) return refuse("invalid", "Restore always needs a new installation folder.");
+  if (options.restore && current.value && !current.value.restore) return refuse("invalid", "This folder was not started as a restore.");
+  if (!options.restore && current.value?.restore && !current.value.ready) return refuse("invalid", "This restore is incomplete. Run ./setup --from again.");
 
   const inst = openInstallation(id);
   const appDb = join(volumes.app, APP_DB);
   const runnerDb = join(volumes.runner, RUNNER_DB);
+  const keysDir = options.keysDir ?? options.restore?.keysDir;
 
   // Already marked ready: verify everything is still intact; never recreate a missing DB or marker.
   if (current.value?.ready) {
     for (const volume of VOLUME_NAMES) {
       const checked = await inst.check(volume, volumes[volume]);
       if (!checked.ok) return checked;
+    }
+    if (keysDir) {
+      const marked = await inst.mark("keys", keysDir);
+      if (!marked.ok) return marked;
     }
     if (!existsSync(appDb)) return refuse("locked", "App database is missing. Installation is locked.");
     if (!existsSync(runnerDb)) return refuse("locked", "Runner database is missing. Installation is locked.");
@@ -124,10 +143,17 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
       if (!checked.ok) return checked;
     }
   }
+  if (keysDir && existsSync(keysDir)) {
+    const entries = readdirSync(keysDir).filter((name) => name !== "lost+found");
+    if (entries.length > 0) {
+      const checked = await inst.check("keys", keysDir);
+      if (!checked.ok) return checked;
+    }
+  }
 
   // Record the id as not-ready before touching any volume.
   if (!current.value) {
-    writeSetupState(stateDir, { id, ready: false });
+    writeSetupState(stateDir, { id, ready: false, ...(options.restore ? { restore: true } : {}) });
   }
 
   // Write markers first so `mark` always enforces empty volumes without exceptions for DB files.
@@ -135,14 +161,75 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
     const marked = await inst.mark(volume, volumes[volume]);
     if (!marked.ok) return marked;
   }
+  if (keysDir) {
+    const marked = await inst.mark("keys", keysDir);
+    if (!marked.ok) return marked;
+  }
   reached("setup.markers");
 
   const createStore = options.createStore ?? defaultCreateStore;
   const createJournal = options.createJournal ?? defaultCreateJournal;
 
-  // Always call both creators while setup is not ready so a half-made database is finished.
-  createStore(appDb, id);
-  reached("setup.first_database");
+  if (options.restore) {
+    const { backupFile, recoveryKey, allowUnsealed, keysDir, now } = options.restore;
+    const staging = mkdtempSync(join(tmpdir(), "runvo-restore-"));
+    try {
+      // A retry uses only volumes whose markers were checked above.
+      if (current.value?.restore) {
+        for (const name of [APP_DB, `${APP_DB}-wal`, `${APP_DB}-shm`, "files", "logs"]) rmSync(join(volumes.app, name), { recursive: true, force: true });
+      }
+      const verified = verifyBackup(backupFile, {
+        ...(recoveryKey ? { recoveryKey } : {}),
+        ...(allowUnsealed ? { allowUnsealed } : {}),
+        extractTo: staging,
+      });
+      if (!verified.ok) return verified;
+
+      const stagedDb = join(staging, "app", APP_DB);
+      const prepared = prepareRestoredStore({
+        database: stagedDb,
+        installation: id,
+        keysDir,
+        manifest: verified.value.manifest,
+        ...(verified.value.recovery ? { recovery: verified.value.recovery } : {}),
+        now: now ?? Date.now(),
+      });
+      if (!prepared.ok) return prepared;
+
+      // Copy into the app volume before publishing: container /tmp can be a different filesystem.
+      const stagedFiles = join(staging, "files");
+      if (existsSync(stagedFiles)) {
+        mkdirSync(join(volumes.app, "files"), { recursive: true, mode: 0o700 });
+        for (const name of readdirSync(stagedFiles)) {
+          cpSync(join(stagedFiles, name), join(volumes.app, "files", name));
+        }
+      }
+      const stagedLogs = join(staging, "logs");
+      if (existsSync(stagedLogs)) {
+        mkdirSync(join(volumes.app, "logs"), { recursive: true, mode: 0o700 });
+        for (const name of readdirSync(stagedLogs)) {
+          cpSync(join(stagedLogs, name), join(volumes.app, "logs", name));
+        }
+      }
+      const besideDb = join(volumes.app, `.restore-${APP_DB}`);
+      copyFileSync(stagedDb, besideDb);
+      const dbFd = openSync(besideDb, "r");
+      try {
+        fsyncSync(dbFd);
+      } finally {
+        closeSync(dbFd);
+      }
+      renameSync(besideDb, appDb);
+      syncDir(volumes.app);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+    reached("setup.first_database");
+  } else {
+    // Always call both creators while setup is not ready so a half-made database is finished.
+    createStore(appDb, id);
+    reached("setup.first_database");
+  }
 
   createJournal(runnerDb, id);
   reached("setup.databases");

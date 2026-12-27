@@ -3,6 +3,7 @@ import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import { unfinished } from "../projects";
 import { apply } from "../runs/change";
 import { filesForStep } from "../runs/launch";
+import { beginRetentionHold, isBackupHoldActive } from "../system/backup";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const LOG_RETENTION_REASON = "removed by retention";
@@ -145,112 +146,118 @@ export async function tidyUp(ports: Pick<Ports, "store" | "backend" | "files" | 
   logsRemoved: number;
 }> {
   const { store, backend, files, logs, clock } = ports;
-  const now = clock.now();
-  const errors: unknown[] = [];
-  let generationsRemoved = 0;
-  let artifactsRemoved = 0;
-  let logsRemoved = 0;
-
-  const { disk } = await backend.usage().catch(() => ({ disk: undefined }));
-  endOld(store, clock, disk === "emergency");
-  eachRun(store, syncPins);
-
-  // 1. Generations
+  if (isBackupHoldActive()) return { generationsRemoved: 0, artifactsRemoved: 0, logsRemoved: 0 };
+  const releaseRetention = beginRetentionHold();
   try {
-    const generationIds = store.change((tx) => {
-      const ids: FileId[] = [];
-      for (const generation of tx.table("generations").find()) {
-        if (generation.state === "removing") {
-          ids.push(generation.id);
-          continue;
-        }
-        if ((generation.state === "published" || generation.state === "taken_back") && (!tx.table("runs").get(generation.run) || !isPinned(tx, generation.id))) {
-          tx.table("generations").replace(generation, { ...generation, state: "removing" });
-          ids.push(generation.id);
-        }
-      }
-      return ids;
-    });
-    if (generationIds.length > 0) {
-      await backend.delete_files(generationIds);
-      store.change((tx) => {
-        for (const id of generationIds) {
-          const row = tx.table("generations").get(id);
-          if (row && row.state === "removing") tx.table("generations").replace(row, { ...row, state: "removed" });
-        }
-      });
-    }
-    generationsRemoved = generationIds.length;
-  } catch (error) {
-    errors.push(error);
-  }
+    const now = clock.now();
+    const errors: unknown[] = [];
+    let generationsRemoved = 0;
+    let artifactsRemoved = 0;
+    let logsRemoved = 0;
 
-  // 2. Artifacts (stored in both server `files` and runner `artifacts/`).
-  try {
-    const artifactIds = store.change((tx) => {
-      const settings = retentionSettings(tx);
-      const artifactCutoff = now - settings.artifactsDays * DAY_MS;
-      const ids: FileId[] = [];
-      for (const artifact of tx.table("artifacts").find()) {
-        if (artifact.removedAt !== undefined) {
-          if (!artifact.deleted) ids.push(artifact.id);
-          continue;
-        }
-        if (artifact.at <= artifactCutoff) {
-          tx.table("artifacts").replace(artifact, { ...artifact, removedAt: now });
-          ids.push(artifact.id);
-        }
-      }
-      return ids;
-    });
-    for (const id of artifactIds) {
-      await files.remove(id);
-    }
-    if (artifactIds.length > 0) {
-      await backend.delete_files(artifactIds);
-      store.change((tx) => {
-        for (const id of artifactIds) {
-          const row = tx.table("artifacts").get(id);
-          if (row && row.removedAt !== undefined && !row.deleted) tx.table("artifacts").replace(row, { ...row, deleted: true });
-        }
-      });
-    }
-    artifactsRemoved = artifactIds.length;
-  } catch (error) {
-    errors.push(error);
-  }
+    const { disk } = await backend.usage().catch(() => ({ disk: undefined }));
+    endOld(store, clock, disk === "emergency");
+    eachRun(store, syncPins);
 
-  // 3. Logs (age-based retention only; LogStore does not expose byte sizes).
-  // Only executions with a final disposition lose their log.
-  try {
-    const logIds = store.change((tx) => {
-      const settings = retentionSettings(tx);
-      const logCutoff = now - settings.logsDays * DAY_MS;
-      const ids: ExecutionId[] = [];
-      for (const execution of tx.table("executions").find({ logOver: true })) {
-        if (execution.logMissing === LOG_RETENTION_REASON) {
-          if (!execution.logDeleted) ids.push(execution.id);
-          continue;
+    // 1. Generations
+    try {
+      const generationIds = store.change((tx) => {
+        const ids: FileId[] = [];
+        for (const generation of tx.table("generations").find()) {
+          if (generation.state === "removing") {
+            ids.push(generation.id);
+            continue;
+          }
+          if ((generation.state === "published" || generation.state === "taken_back") && (!tx.table("runs").get(generation.run) || !isPinned(tx, generation.id))) {
+            tx.table("generations").replace(generation, { ...generation, state: "removing" });
+            ids.push(generation.id);
+          }
         }
-        if (execution.disposition !== undefined && (execution.end ?? execution.begin) <= logCutoff) {
-          tx.table("executions").replace(execution, { ...execution, logMissing: LOG_RETENTION_REASON });
-          ids.push(execution.id);
-        }
-      }
-      return ids;
-    });
-    for (const id of logIds) {
-      await logs.remove(id);
-      store.change((tx) => {
-        const row = tx.table("executions").get(id);
-        if (row && row.logMissing === LOG_RETENTION_REASON && !row.logDeleted) tx.table("executions").replace(row, { ...row, logDeleted: true });
+        return ids;
       });
+      if (generationIds.length > 0) {
+        await backend.delete_files(generationIds);
+        store.change((tx) => {
+          for (const id of generationIds) {
+            const row = tx.table("generations").get(id);
+            if (row && row.state === "removing") tx.table("generations").replace(row, { ...row, state: "removed" });
+          }
+        });
+      }
+      generationsRemoved = generationIds.length;
+    } catch (error) {
+      errors.push(error);
     }
-    logsRemoved = logIds.length;
-  } catch (error) {
-    errors.push(error);
-  }
 
-  if (errors.length > 0) throw errors[0];
-  return { generationsRemoved, artifactsRemoved, logsRemoved };
+    // 2. Artifacts (stored in both server `files` and runner `artifacts/`).
+    try {
+      const artifactIds = store.change((tx) => {
+        const settings = retentionSettings(tx);
+        const artifactCutoff = now - settings.artifactsDays * DAY_MS;
+        const ids: FileId[] = [];
+        for (const artifact of tx.table("artifacts").find()) {
+          if (artifact.removedAt !== undefined) {
+            if (!artifact.deleted) ids.push(artifact.id);
+            continue;
+          }
+          if (artifact.at <= artifactCutoff) {
+            tx.table("artifacts").replace(artifact, { ...artifact, removedAt: now });
+            ids.push(artifact.id);
+          }
+        }
+        return ids;
+      });
+      for (const id of artifactIds) {
+        await files.remove(id);
+      }
+      if (artifactIds.length > 0) {
+        await backend.delete_files(artifactIds);
+        store.change((tx) => {
+          for (const id of artifactIds) {
+            const row = tx.table("artifacts").get(id);
+            if (row && row.removedAt !== undefined && !row.deleted) tx.table("artifacts").replace(row, { ...row, deleted: true });
+          }
+        });
+      }
+      artifactsRemoved = artifactIds.length;
+    } catch (error) {
+      errors.push(error);
+    }
+
+    // 3. Logs (age-based retention only; LogStore does not expose byte sizes).
+    // Only executions with a final disposition lose their log.
+    try {
+      const logIds = store.change((tx) => {
+        const settings = retentionSettings(tx);
+        const logCutoff = now - settings.logsDays * DAY_MS;
+        const ids: ExecutionId[] = [];
+        for (const execution of tx.table("executions").find({ logOver: true })) {
+          if (execution.logMissing === LOG_RETENTION_REASON) {
+            if (!execution.logDeleted) ids.push(execution.id);
+            continue;
+          }
+          if (execution.disposition !== undefined && (execution.end ?? execution.begin) <= logCutoff) {
+            tx.table("executions").replace(execution, { ...execution, logMissing: LOG_RETENTION_REASON });
+            ids.push(execution.id);
+          }
+        }
+        return ids;
+      });
+      for (const id of logIds) {
+        await logs.remove(id);
+        store.change((tx) => {
+          const row = tx.table("executions").get(id);
+          if (row && row.logMissing === LOG_RETENTION_REASON && !row.logDeleted) tx.table("executions").replace(row, { ...row, logDeleted: true });
+        });
+      }
+      logsRemoved = logIds.length;
+    } catch (error) {
+      errors.push(error);
+    }
+
+    if (errors.length > 0) throw errors[0];
+    return { generationsRemoved, artifactsRemoved, logsRemoved };
+  } finally {
+    releaseRetention();
+  }
 }

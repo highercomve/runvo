@@ -116,6 +116,8 @@ function setUp() {
       return [...boxes.keys()].map((id) => ({ id, execution: executionId.parse(id.slice("runvo-".length)) }));
     },
     installations: async () => [],
+    claimLive: async (firstOriginal) => ({ ok: true, value: { container: `runvo-live-${firstOriginal}` } }),
+    releaseLive: async () => null,
     witness: async () => docker.witness,
     proxy: async () => docker.proxy,
   };
@@ -634,6 +636,7 @@ test("item 2c & 9: usage reports protocolVersion and locked reason", async () =>
   expect((await runner.usage()).protocolVersion).toBeGreaterThan(0);
   await runner.lock("database mismatch");
   expect(await runner.usage()).toMatchObject({ locked: "database mismatch" });
+  expect((await runner.claim_live("first-original", ["first-original"])).ok).toBe(false);
 });
 
 test("item 3 witness: runner or proxy restart keeps result when another service stayed up; all restarted or new boot id is unclear", async () => {

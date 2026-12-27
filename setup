@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# ./setup: prepares a Runvo installation (id, free port, Tailscale name, per-installation images,
+# ./setup [--from <backup> [--yes-unsealed] [--recovery-key-fd <fd>]] | ./setup stop <id>
+# Prepares a Runvo installation (id, free port, Tailscale name, per-installation images,
 # labeled external volumes, markers and databases). Safe to run again after being killed at any point.
 set -euo pipefail
 
@@ -8,12 +9,181 @@ ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
 STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
 EXTRA_LABEL="${RUNVO_BUILD_LABEL:-}"
 
-new_id() {
-  if command -v bun >/dev/null 2>&1; then
-    bun -e 'console.log(crypto.randomUUID().replaceAll("-", ""))'
-  else
-    od -An -tx1 -N16 /dev/urandom | tr -d ' \n'
+# `./setup stop <id>`: fence runner for launches, wait until quiet, release live claim, stop services.
+if [ "${1:-}" = "stop" ]; then
+  STOP_ID="${2:-}"
+  if [ -z "$STOP_ID" ]; then
+    echo "Usage: ./setup stop <installation-id>" >&2
+    exit 1
   fi
+  HAS_VOLUMES="$(docker volume ls -q --filter "label=runvo.installation=${STOP_ID}" | head -n 1)"
+  RUNNER_CID="$(docker ps -q --filter "label=runvo.installation=${STOP_ID}" --filter "label=com.docker.compose.service=runner" | head -n 1 || true)"
+  CLAIM_CID="$(docker ps -aq --filter "label=runvo.installation=${STOP_ID}" --filter "label=runvo.role=live_claim" | head -n 1 || true)"
+  if [ -z "$HAS_VOLUMES" ]; then
+    if [ -z "$CLAIM_CID" ]; then echo "There is no installation ${STOP_ID} on this machine." >&2; exit 1; fi
+    OTHERS="$(docker ps -aq --filter "label=runvo.installation=${STOP_ID}" | grep -vx "$CLAIM_CID" || true)"
+    if [ -n "$OTHERS" ]; then echo "Other containers still belong to ${STOP_ID}. Remove them before releasing its claim." >&2; exit 1; fi
+    docker rm "$CLAIM_CID" >/dev/null
+    echo "Released the orphaned live claim of ${STOP_ID}."
+    exit 0
+  fi
+  FIRST_ORIGINAL=""
+  if [ -n "$CLAIM_CID" ]; then FIRST_ORIGINAL="$(docker inspect --format '{{index .Config.Labels "runvo.live"}}' "$CLAIM_CID")"; fi
+  if [ -n "$RUNNER_CID" ]; then
+    docker exec -u 2000:2000 "$RUNNER_CID" bun -e '
+      const sock = process.env.RUNVO_RUNNER_SOCKET ?? "/run/runvo/runner.sock";
+      const ask = async (name, args) => {
+        const res = await fetch(`http://runner/${name}`, {
+          unix: sock,
+          method: "POST",
+          headers: { "content-type": "application/json", "x-runvo-protocol": "1" },
+          body: JSON.stringify(args),
+        });
+        if (!res.ok) throw new Error(`${name} failed with ${res.status}`);
+        return res.json();
+      };
+      await ask("lock", ["Stopped by ./setup stop."]);
+      let allQuiet = false;
+      for (let i = 0; i < 120; i++) {
+        const { quiet } = await ask("update_mode", [true]);
+        if (quiet) { allQuiet = true; break; }
+        await Bun.sleep(250);
+      }
+      if (!allQuiet) { console.error("The installation is not quiet. Its live claim stays held."); process.exit(1); }
+    '
+  else
+    if [ -n "$CLAIM_CID" ]; then
+      echo "The runner is stopped. Start it to fence this installation before releasing its live claim." >&2
+      exit 1
+    fi
+  fi
+  PROJ_CIDS="$(docker ps -q --filter "label=runvo.installation=${STOP_ID}" --filter "label=runvo.role=service" | grep -vx "$RUNNER_CID" || true)"
+  if [ -n "$PROJ_CIDS" ]; then
+    docker stop $PROJ_CIDS >/dev/null
+  fi
+  ACTIVE="$(docker ps -aq --filter "label=runvo.installation=${STOP_ID}" --filter "label=runvo.role=execution" --filter status=running --filter status=created)"
+  if [ -n "$ACTIVE" ]; then
+    echo "Steps are still present. The live claim stays held." >&2
+    exit 1
+  fi
+  if [ -n "$RUNNER_CID" ] && [ -n "$FIRST_ORIGINAL" ]; then
+    docker exec -u 2000:2000 "$RUNNER_CID" bun -e '
+      const res = await fetch("http://runner/release_live", { unix: process.env.RUNVO_RUNNER_SOCKET ?? "/run/runvo/runner.sock", method: "POST", headers: { "content-type": "application/json", "x-runvo-protocol": "1" }, body: JSON.stringify([process.argv[1]]) });
+      if (!res.ok) { console.error("Could not release the live claim."); process.exit(1); }
+    ' "$FIRST_ORIGINAL"
+  fi
+  if [ -n "$RUNNER_CID" ]; then docker stop "$RUNNER_CID" >/dev/null; fi
+  echo "Stopped and fenced installation ${STOP_ID}."
+  exit 0
+fi
+
+RESTORE_FILE=""
+YES_UNSEALED=0
+RECOVERY_KEY_FD=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --from)
+      RESTORE_FILE="${2:-}"
+      [ -n "$RESTORE_FILE" ] || { echo "Missing file path after --from." >&2; exit 1; }
+      shift 2
+      ;;
+    --yes-unsealed)
+      YES_UNSEALED=1
+      shift
+      ;;
+    --recovery-key-fd)
+      RECOVERY_KEY_FD="${2:-}"
+      [ -n "$RECOVERY_KEY_FD" ] || { echo "Missing file descriptor after --recovery-key-fd." >&2; exit 1; }
+      shift 2
+      ;;
+    *)
+      echo "Usage: ./setup [--from <backup> [--yes-unsealed] [--recovery-key-fd <fd>]] | ./setup stop <id>" >&2
+      exit 1
+      ;;
+  esac
+done
+
+RECOVERY_KEY=""
+if [ -n "$RESTORE_FILE" ]; then
+  [ -f "$RESTORE_FILE" ] || { echo "Backup file not found: ${RESTORE_FILE}" >&2; exit 1; }
+  RESTORE_FILE="$(cd "$(dirname "$RESTORE_FILE")" && pwd)/$(basename "$RESTORE_FILE")"
+  if [ -e "$ENV_FILE" ] || [ -e "$STATE_DIR/installation.json" ]; then
+    OLD_ID=""
+    [ ! -f "$ENV_FILE" ] || OLD_ID="$(sed -n 's/^RUNVO_INSTALLATION=//p' "$ENV_FILE" | head -n 1)"
+    STATE_ID=""
+    [ ! -f "$STATE_DIR/installation.json" ] || STATE_ID="$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' "$STATE_DIR/installation.json")"
+    if [ ! -f "$STATE_DIR/installation.json" ] || ! grep -q '"restore":true' "$STATE_DIR/installation.json" || grep -q '"ready":true' "$STATE_DIR/installation.json" || { [ -n "$OLD_ID" ] && [ "$OLD_ID" != "$STATE_ID" ]; }; then
+      echo "Restore needs a new folder. This folder already belongs to an installation." >&2
+      exit 1
+    fi
+    if [ -n "$STATE_ID" ] && [ "${RUNVO_SKIP_DOCKER:-0}" != "1" ]; then
+      if [ -n "$(docker ps -q --filter "label=runvo.installation=${STATE_ID}" --filter "label=runvo.role=service")" ]; then
+        echo "The earlier restore is still working. Wait until it has finished." >&2
+        exit 1
+      fi
+      for vol in app runner files run proxy-run tailscale outside keys; do
+        name="${STATE_ID}-${vol}"
+        owner="$(docker volume inspect --format '{{index .Labels "runvo.installation"}}' "$name" 2>/dev/null || true)"
+        restore_owner="$(docker volume inspect --format '{{index .Labels "runvo.restore"}}' "$name" 2>/dev/null || true)"
+        if [ "$owner" = "$STATE_ID" ] && [ "$restore_owner" = "$STATE_ID" ]; then docker volume rm "$name" >/dev/null; fi
+      done
+    fi
+    rm -f "$ENV_FILE" "$STATE_DIR/installation.json"
+  fi
+  if [ -n "$RECOVERY_KEY_FD" ]; then
+    IFS= read -r -u "$RECOVERY_KEY_FD" RECOVERY_KEY || true
+  elif [ "$YES_UNSEALED" -eq 0 ] && [ -t 0 ]; then
+    printf 'Recovery key (press Enter to continue without one): ' >&2
+    IFS= read -r -s RECOVERY_KEY || true
+    printf '\n' >&2
+  fi
+  # Verify backup completely BEFORE creating any new installation or volume.
+  VERIFY_IMAGE="runvo-restore-verify-$$:local"
+  VERIFY_LABELS=()
+  if [ -n "$EXTRA_LABEL" ]; then VERIFY_LABELS=(--label "$EXTRA_LABEL"); fi
+  docker build "${VERIFY_LABELS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$VERIFY_IMAGE" "$ROOT" >/dev/null
+  RESTORE_DONE=0
+  RESTORE_IMAGES_BUILT=0
+  cleanup_restore_images() {
+    docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true
+    if [ "$RESTORE_DONE" -eq 0 ] && [ "$RESTORE_IMAGES_BUILT" -eq 1 ]; then
+      docker image rm "$HELPER_TAG" "$RUNVO_SETUP_IMAGE" "$RUNVO_RUNNER_IMAGE" "$RUNVO_PROXY_IMAGE" "$RUNVO_SERVER_IMAGE" >/dev/null 2>&1 || true
+    fi
+  }
+  trap cleanup_restore_images EXIT
+  STATUS=0
+  printf '%s\n' "$RECOVERY_KEY" | docker run --rm -i \
+    "${VERIFY_LABELS[@]}" \
+    -v "${RESTORE_FILE}:/restore/backup.rvb:ro" \
+    -e "RUNVO_VERIFY_YES=${YES_UNSEALED}" \
+    "$VERIFY_IMAGE" bun -e '
+    import { verifyBackup } from "./packages/db/src/backup.ts";
+    const key = (await Bun.stdin.text()).trim() || undefined;
+    const allow = process.env.RUNVO_VERIFY_YES === "1";
+    const res = verifyBackup("/restore/backup.rvb", { ...(key ? { recoveryKey: key } : {}), allowUnsealed: allow });
+    if (!res.ok) {
+      for (const p of res.problems) console.error(p.text);
+      process.exit(res.problems[0]?.text?.includes("Nobody can tell") ? 2 : 1);
+    }
+    if (res.value.warning) console.error(`Warning: ${res.value.warning}`);
+  ' || STATUS=$?
+  if [ "$STATUS" -ne 0 ]; then
+    if [ "$STATUS" -eq 2 ] && [ "$YES_UNSEALED" -eq 0 ] && [ -t 0 ]; then
+      printf 'Nobody can tell whether this backup was changed. Continue anyway? [y/N] ' >&2
+      read -r REPLY || true
+      if [ "$REPLY" != "y" ] && [ "$REPLY" != "Y" ]; then
+        echo "Restore cancelled." >&2
+        exit 1
+      fi
+      YES_UNSEALED=1
+    else
+      exit 1
+    fi
+  fi
+fi
+
+new_id() {
+  od -An -tx1 -N16 /dev/urandom | tr -d ' \n'
 }
 
 read_env_file() {
@@ -159,6 +329,10 @@ if [ -f "$ENV_FILE" ]; then
   fi
 else
   RUNVO_INSTALLATION="$(new_id)"
+  if [ -n "$RESTORE_FILE" ]; then
+    mkdir -p "$STATE_DIR"
+    printf '{"id":"%s","ready":false,"restore":true}\n' "$RUNVO_INSTALLATION" > "$STATE_DIR/installation.json"
+  fi
   SHORT="${RUNVO_INSTALLATION:0:12}"
   RUNVO_PROJECT="runvo-${SHORT}"
   RUNVO_PORT="$(find_free_port 8080)"
@@ -181,6 +355,10 @@ else
     printf 'RUNVO_RUNNER_IMAGE=%s\n' "$RUNVO_RUNNER_IMAGE"
     printf 'RUNVO_PROXY_IMAGE=%s\n' "$RUNVO_PROXY_IMAGE"
     printf 'RUNVO_SERVER_IMAGE=%s\n' "$RUNVO_SERVER_IMAGE"
+    if [[ "$EXTRA_LABEL" == runvo.test=* ]]; then
+      printf 'RUNVO_TEST_ID=%s\n' "${EXTRA_LABEL#runvo.test=}"
+      printf 'RUNVO_LABELS={"runvo.test":"%s"}\n' "${EXTRA_LABEL#runvo.test=}"
+    fi
   } > "$TMP_ENV"
   mv "$TMP_ENV" "$ENV_FILE"
 fi
@@ -209,6 +387,7 @@ if [ -n "$EXTRA_LABEL" ]; then
 fi
 
 # Build helper image and record its exact image id (sha256:...) in the env file.
+if [ -n "$RESTORE_FILE" ]; then RESTORE_IMAGES_BUILT=1; fi
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.helper" -t "$HELPER_TAG" "$ROOT/docker"
 HELPER_ID="$(docker image inspect --format '{{.Id}}' "$HELPER_TAG")"
 set_env_var RUNVO_HELPER_IMAGE "$HELPER_ID"
@@ -225,11 +404,12 @@ set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
 
 # Create the installation's labeled external volumes (idempotent).
 # Port and Tailscale name are stored as labels on the app volume so stopped installations are seen.
-for vol in app runner files run proxy-run tailscale outside; do
+for vol in app runner files run proxy-run tailscale outside keys; do
   extra_vol_labels=()
   if [ "$vol" = "app" ]; then
     extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")
   fi
+  if [ -n "$RESTORE_FILE" ]; then extra_vol_labels+=(--label "runvo.restore=${RUNVO_INSTALLATION}"); fi
   docker volume create \
     "${VOL_ARGS[@]}" \
     "${extra_vol_labels[@]}" \
@@ -239,9 +419,19 @@ for vol in app runner files run proxy-run tailscale outside; do
     "${RUNVO_INSTALLATION}-${vol}" >/dev/null
 done
 
+RESTORE_ARGS=()
+if [ -n "$RESTORE_FILE" ]; then
+  RESTORE_ARGS+=(
+    -e "RUNVO_RESTORE_FILE=/restore/backup.rvb"
+    -e "RUNVO_YES_UNSEALED=${YES_UNSEALED}"
+    -v "${RESTORE_FILE}:/restore/backup.rvb:ro"
+  )
+fi
+
 # Run the one-shot setup container to write markers and databases.
-docker run --rm \
+printf '%s\n' "$RECOVERY_KEY" | docker run --rm -i \
   "${RUN_ARGS[@]}" \
+  "${RESTORE_ARGS[@]}" \
   --label "runvo.installation=${RUNVO_INSTALLATION}" \
   --label "runvo.role=service" \
   --label "runvo.home=${ROOT}" \
@@ -252,13 +442,17 @@ docker run --rm \
   -e "RUNVO_FILES_DIR=/volumes/files" \
   -e "RUNVO_RUN_DIR=/volumes/run" \
   -e "RUNVO_PROXY_RUN_DIR=/volumes/proxy-run" \
+  -e "RUNVO_KEYS_DIR=/volumes/keys" \
   -v "${STATE_DIR}:/state" \
   -v "${RUNVO_INSTALLATION}-app:/volumes/app" \
   -v "${RUNVO_INSTALLATION}-runner:/volumes/runner" \
   -v "${RUNVO_INSTALLATION}-files:/volumes/files" \
   -v "${RUNVO_INSTALLATION}-run:/volumes/run" \
   -v "${RUNVO_INSTALLATION}-proxy-run:/volumes/proxy-run" \
+  -v "${RUNVO_INSTALLATION}-keys:/volumes/keys" \
   "$RUNVO_SETUP_IMAGE"
+
+if [ -n "$RESTORE_FILE" ]; then RESTORE_DONE=1; fi
 
 echo "Setup complete: id=${RUNVO_INSTALLATION} port=${RUNVO_PORT} tailscale=${RUNVO_TS_NAME} helper=${HELPER_ID}"
 echo "Next: run ./start"

@@ -311,6 +311,7 @@ export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
   return {
     arrived: () => refuse("unavailable", NOT_YET_KIND),
     due(now, triggerId) {
+      if (all().system.standby()) return;
       if (triggerId) {
         dueOne(triggerId, now);
         return;
@@ -340,6 +341,7 @@ export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
     },
 
     async "trigger.save"(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings }) {
+      if (on && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
       if (kind !== "schedule") return refuse("unavailable", NOT_YET_KIND);
       const parsed = parseScheduleSettings(rawSettings);
       if (!parsed.ok) return parsed;
@@ -388,6 +390,7 @@ export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
     },
 
     async "trigger.switch"(who, { id, on }) {
+      if (on && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
       const now = clock.now();
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);

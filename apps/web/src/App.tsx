@@ -5,6 +5,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, use
 import { useEffect, useMemo, useState } from "react";
 import { BrandLogo, browserTimers, PauseContext } from "./components";
 import { EditorPage } from "./EditorPage";
+import { GoLivePage } from "./GoLivePage";
 import { HomePage } from "./HomePage";
 import { KeysPage } from "./KeysPage";
 import { PipelinePage } from "./PipelinePage";
@@ -40,6 +41,15 @@ function buildRouter(client: Client, device: Device) {
     component: function KeysRoute() {
       const navigate = useNavigate();
       return <KeysPage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+
+  const goLiveRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/go-live",
+    component: function GoLiveRoute() {
+      const navigate = useNavigate();
+      return <GoLivePage client={client} onHome={() => void navigate({ to: "/" })} />;
     },
   });
 
@@ -183,7 +193,7 @@ function buildRouter(client: Client, device: Device) {
   });
 
   return createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, keysRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, keysRoute, goLiveRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
   });
 }
 
@@ -198,6 +208,7 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const paused = rawPaused && !expired ? rawPaused : undefined;
   const stopping = status.is === "ready" ? status.value.stopping : undefined;
   const locked = status.is === "ready" ? status.value.locked : undefined;
+  const standby = status.is === "ready" ? status.value.standby : undefined;
   const problems = status.is === "ready" ? status.value.problems.map((problem) => problem.text) : [];
 
   useEffect(() => {
@@ -209,6 +220,8 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
     ...(paused !== undefined && { paused }),
     ...(stopping !== undefined && { stopping }),
     ...(locked !== undefined && { locked }),
+    ...(standby !== undefined && { standby }),
+    onOpenGoLive: () => void router.navigate({ to: "/go-live" }),
     problems,
     ...(pauseError !== undefined && { pauseError }),
     onResume: () => {

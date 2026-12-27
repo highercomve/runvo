@@ -78,6 +78,8 @@ const table: AccessTable = {
   "system.settings": owner,
   "system.save_settings": inApp,
   "system.backup": inApp,
+  "system.standby": owner,
+  "system.go_live": inApp,
   "system.audit": owner,
 };
 

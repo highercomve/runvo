@@ -1,0 +1,543 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExecutionId, FileId, RunId } from "@runvo/core";
+import { BACKUP_MAGIC, cleanupBackupTemps, createBackup, newRecoveryKey, openFiles, openLogs, prepareRestoredStore, readRecoveryKey, sealMaster, verifyBackup } from "./index";
+import { createStore, openStore } from "./store";
+
+function makeTemp(prefix = "runvo-backup-test-"): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function logLine(position: number, text: string) {
+  return { position, at: 1000 + position, stream: "out" as const, text };
+}
+
+function setupSource(base: string, opts: { withRecovery?: boolean; installation?: string } = {}) {
+  const installation = opts.installation ?? "inst-original-1";
+  const appDir = join(base, "app");
+  const filesDir = join(base, "files");
+  const logsDir = join(base, "logs");
+  const keysDir = join(base, "keys");
+  mkdirSync(appDir, { recursive: true });
+  mkdirSync(filesDir, { recursive: true });
+  mkdirSync(logsDir, { recursive: true });
+  mkdirSync(keysDir, { recursive: true });
+
+  const dbPath = join(appDir, "app.db");
+  const small = 1024 * 1024;
+  createStore(dbPath, installation, small);
+  const store = openStore(dbPath, small, installation);
+  const files = openFiles(filesDir);
+  const logs = openLogs(logsDir);
+
+  let recoveryKey: string | undefined;
+  const masterKey = randomBytes(32);
+  writeFileSync(join(keysDir, "master.1"), masterKey, { mode: 0o600 });
+
+  if (opts.withRecovery) {
+    recoveryKey = newRecoveryKey();
+    const rec = readRecoveryKey(recoveryKey);
+    if (!rec.ok) throw new Error("failed to read recovery key");
+    writeFileSync(join(keysDir, "seal"), rec.value.seal, { mode: 0o600 });
+    store.change((tx) => {
+      tx.table("settings").add({ id: "keys", value: { current: 1 } });
+      tx.table("settings").add({
+        id: "recovery",
+        value: { publicKey: rec.value.publicKey, sealed: sealMaster(masterKey, rec.value.publicKey), version: 1, confirmedAt: 1000 },
+      });
+    });
+  }
+
+  return { installation, appDir, filesDir, logsDir, keysDir, dbPath, store, files, logs, recoveryKey, masterKey };
+}
+
+describe("backup format, verification and restore", () => {
+  test("creates a sealed streaming backup, verifies it, and detects a changed byte anywhere", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base, { withRecovery: true });
+      const artId = "artifact-1" as FileId;
+      const execId = "exec-1" as ExecutionId;
+      await src.files.save(
+        artId,
+        (async function* () {
+          yield Buffer.from("hello artifact data");
+        })(),
+      );
+      await src.logs.create(execId);
+      await src.logs.append(execId, [logLine(0, "line zero"), logLine(1, "line one")]);
+      await src.logs.confirm(execId, 2);
+
+      src.store.change((tx) => {
+        tx.table("artifacts").add({ id: artId, run: "run-1" as RunId, step: "build" as never, execution: execId, name: "out.txt", size: 19, at: 5000 });
+        tx.table("executions").add({
+          id: execId,
+          run: "run-1" as RunId,
+          step: "build" as never,
+          attempt: "att-1",
+          epoch: 1,
+          generation: 1,
+          position: 2,
+          logOver: true,
+          cleaned: true,
+          begin: 1000,
+          end: 2000,
+        });
+      });
+
+      const backupFile = join(base, "out.rvb");
+      const created = await createBackup({
+        to: backupFile,
+        snapshot: (to) => src.store.snapshot(to),
+        filesDir: src.filesDir,
+        logsDir: src.logsDir,
+        keysDir: src.keysDir,
+        installation: src.installation,
+        now: 9000,
+      });
+
+      expect(created.sealed).toBe(true);
+      expect(created.size).toBeGreaterThan(0);
+      expect(created.manifest.version).toBe(2);
+      expect(created.manifest.originals).toEqual([src.installation]);
+      // Keys, runner.db, sessions never in backup
+      expect(created.manifest.files.some((f) => f.name.includes("master") || f.name === "seal" || f.name === "runner.db")).toBe(false);
+
+      // Valid verify with recovery key
+      const verified = verifyBackup(backupFile, { recoveryKey: src.recoveryKey });
+      expect(verified.ok).toBe(true);
+      if (verified.ok) {
+        expect(verified.value.sealVerified).toBe(true);
+        expect(verified.value.manifest.sealed).toBe(true);
+      }
+
+      // Wrong recovery key is refused
+      const otherKey = newRecoveryKey();
+      const wrongKey = verifyBackup(backupFile, { recoveryKey: otherKey });
+      expect(wrongKey.ok).toBe(false);
+
+      // Without recovery key warns, unless allowUnsealed is set
+      const noKey = verifyBackup(backupFile);
+      expect(noKey.ok).toBe(false);
+      expect(noKey.ok ? "" : noKey.problems[0]?.text).toContain("Nobody can tell whether this backup was changed");
+      const noKeyAllowed = verifyBackup(backupFile, { allowUnsealed: true });
+      expect(noKeyAllowed.ok).toBe(true);
+      if (noKeyAllowed.ok) {
+        expect(noKeyAllowed.value.sealVerified).toBe(false);
+        expect(noKeyAllowed.value.warning).toContain("Nobody can tell");
+      }
+
+      // Flipping any byte anywhere in the file is noticed
+      const original = readFileSync(backupFile);
+      for (const offset of [0, 20, Math.floor(original.byteLength / 2), original.byteLength - 10, original.byteLength - 1]) {
+        const corrupted = Buffer.from(original);
+        corrupted[offset] = (corrupted[offset] ?? 0) ^ 0xff;
+        const badPath = join(base, `bad-${offset}.rvb`);
+        writeFileSync(badPath, corrupted);
+        const res = verifyBackup(badPath, { recoveryKey: src.recoveryKey });
+        expect(res.ok).toBe(false);
+      }
+
+      // Trailing garbage is refused
+      const trailingPath = join(base, "trailing.rvb");
+      writeFileSync(trailingPath, Buffer.concat([original, Buffer.from("extra")]));
+      expect(verifyBackup(trailingPath, { recoveryKey: src.recoveryKey }).ok).toBe(false);
+
+      // Truncated file is refused
+      const truncPath = join(base, "trunc.rvb");
+      writeFileSync(truncPath, original.subarray(0, original.byteLength - 5));
+      expect(verifyBackup(truncPath, { recoveryKey: src.recoveryKey }).ok).toBe(false);
+
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("backup while logs are being written captures exactly up to the snapshot position", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base, { withRecovery: false });
+      const execId = "exec-live" as ExecutionId;
+      await src.logs.create(execId);
+      await src.logs.append(execId, [logLine(0, "a"), logLine(1, "b")]);
+      await src.logs.confirm(execId, 2);
+
+      src.store.change((tx) => {
+        tx.table("executions").add({
+          id: execId,
+          run: "run-live" as RunId,
+          step: "build" as never,
+          attempt: "att-live",
+          epoch: 1,
+          generation: 1,
+          position: 2,
+          logOver: false,
+          cleaned: false,
+          begin: 1000,
+        });
+      });
+
+      const backupFile = join(base, "live.rvb");
+      await createBackup({
+        to: backupFile,
+        snapshot: (to) => src.store.snapshot(to),
+        filesDir: src.filesDir,
+        logsDir: src.logsDir,
+        installation: src.installation,
+        onPhase: async (phase) => {
+          if (phase === "files") {
+            // Simulate concurrent log writes AFTER the snapshot was taken
+            await src.logs.append(execId, [logLine(2, "c-after-snapshot"), logLine(3, "d-after-snapshot")]);
+          }
+        },
+      });
+
+      const extractDir = join(base, "extract");
+      const verified = verifyBackup(backupFile, { allowUnsealed: true, extractTo: extractDir });
+      expect(verified.ok).toBe(true);
+
+      const restoredLogs = openLogs(join(extractDir, "logs"));
+      const lines = await restoredLogs.read(execId, 0, 100);
+      expect(lines.map((l) => l.text)).toEqual(["a", "b"]);
+      expect(readFileSync(join(extractDir, "logs", `${execId}.position`), "utf8")).toBe("2\n");
+
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("rejects unsafe paths, unknown kinds, and leaves no half file on failure", async () => {
+    const base = makeTemp();
+    try {
+      // Craft an archive with path traversal entry
+      const evilHeader = JSON.stringify({ kind: "file", name: "../escape", size: 3 });
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(Buffer.byteLength(evilHeader), 0);
+      const evilPath = join(base, "evil.rvb");
+      writeFileSync(evilPath, Buffer.concat([Buffer.from(BACKUP_MAGIC), len, Buffer.from(evilHeader), Buffer.from("abc"), Buffer.alloc(4)]));
+      expect(verifyBackup(evilPath, { allowUnsealed: true }).ok).toBe(false);
+
+      // Craft an archive with unknown kind
+      const unkHeader = JSON.stringify({ kind: "symlink", name: "x", size: 0 });
+      const unkLen = Buffer.alloc(4);
+      unkLen.writeUInt32BE(Buffer.byteLength(unkHeader), 0);
+      const unkPath = join(base, "unk.rvb");
+      writeFileSync(unkPath, Buffer.concat([Buffer.from(BACKUP_MAGIC), unkLen, Buffer.from(unkHeader), Buffer.alloc(4)]));
+      expect(verifyBackup(unkPath, { allowUnsealed: true }).ok).toBe(false);
+
+      // Failure during backup leaves no file at the final path
+      const src = setupSource(base);
+      const target = join(base, "never-created.rvb");
+      await expect(
+        createBackup({
+          to: target,
+          snapshot: (to) => src.store.snapshot(to),
+          filesDir: src.filesDir,
+          logsDir: src.logsDir,
+          onPhase: (phase) => {
+            if (phase === "manifest") throw new Error("simulated disk full");
+          },
+        }),
+      ).rejects.toThrow("simulated disk full");
+      expect(existsSync(target)).toBe(false);
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("prepareRestoredStore recovers master key with recovery key, interrupts runs, clears sessions/jobs/keys/asks, sets standby, keeps originals", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base, { withRecovery: true, installation: "orig-1" });
+      src.store.change((tx) => {
+        tx.table("runs").add({
+          id: "run-active" as RunId,
+          project: "proj-1" as never,
+          pipeline: "pipe-1" as never,
+          version: 1,
+          startKey: "sk-1",
+          by: { user: "u1" as never },
+          trust: "trusted",
+          state: "running",
+          begin: 1000,
+          facts: {
+            id: "run-active" as RunId,
+            compiled: { pipeline: { name: "p", steps: [] }, steps: [] } as never,
+            inputs: {},
+            state: "running",
+            wantStop: false,
+            basis: 1,
+            attempts: [{ id: "att-1" as never, step: "build" as never, epoch: 1, state: "running", held: false, tries: 1, quiet: false, resumeUntil: 999999 }],
+          },
+        });
+        tx.table("sessions").add({ id: "sess-1", user: "u1" as never, listener: "local", csrf: "c", createdAt: 1000, lastUsed: 1000, until: 999999 });
+        tx.table("api_keys").add({ id: "key-1", user: "u1" as never, name: "cli", hash: "h", may: "read", projects: "all", createdAt: 1000 });
+        tx.jobs.add({ key: "j1", job: { do: "tidy_up" } });
+        tx.table("asks").add({ id: "ask-1" as never, kind: "approval", title: "ok?", text: "ok?", mayAnswer: [], basis: "b", state: "open" });
+        tx.table("start_requests").add({
+          id: "sr-1",
+          pipeline: "pipe-1" as never,
+          version: 1,
+          inputs: {},
+          by: { user: "u1" as never },
+          startKey: "sr-1",
+          origin: { starter: "owner", code: { none: true }, text: [] },
+          state: "checking",
+          at: 1000,
+        });
+        tx.table("settings").add({ id: "setup_code", value: "123456" });
+        tx.table("settings").add({ id: "locked", value: "old lock" });
+      });
+      // Add secrets/connections tables to verify restore disables them
+      src.store.close();
+      const raw = new Database(src.dbPath, { readwrite: true });
+      raw.run("CREATE TABLE secrets (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID;");
+      raw.run("CREATE TABLE connections (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID;");
+      const s1 = raw.prepare("INSERT INTO secrets (id, body) VALUES (?, ?)");
+      s1.run("s1", JSON.stringify({ id: "s1", name: "TOKEN", on: true }));
+      s1.finalize();
+      const c1 = raw.prepare("INSERT INTO connections (id, body) VALUES (?, ?)");
+      c1.run("c1", JSON.stringify({ id: "c1", name: "GH", on: true }));
+      c1.finalize();
+      raw.close(true);
+
+      const reopen = openStore(src.dbPath, 1024 * 1024, src.installation);
+      const backupFile = join(base, "full.rvb");
+      await createBackup({
+        to: backupFile,
+        snapshot: (to) => reopen.snapshot(to),
+        filesDir: src.filesDir,
+        logsDir: src.logsDir,
+        keysDir: src.keysDir,
+        installation: src.installation,
+        now: 5000,
+      });
+      reopen.close();
+
+      // Credentials must be absent from the archive itself, including SQLite free pages.
+      const extractSnapshot = join(base, "snapshot-only");
+      const snapshotCheck = verifyBackup(backupFile, { recoveryKey: src.recoveryKey, extractTo: extractSnapshot });
+      expect(snapshotCheck.ok).toBe(true);
+      const snapshotDb = new Database(join(extractSnapshot, "app", "app.db"), { readonly: true });
+      expect(snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM sessions").get()?.count).toBe(0);
+      expect(snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM api_keys").get()?.count).toBe(0);
+      expect(snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM settings WHERE id = 'setup_code'").get()?.count).toBe(0);
+      snapshotDb.close(false);
+      expect(readFileSync(backupFile).includes(Buffer.from("sess-1"))).toBe(false);
+      expect(readFileSync(backupFile).includes(Buffer.from("123456"))).toBe(false);
+
+      // Restore WITH recovery key
+      const extract1 = join(base, "restore-with-key");
+      const keys1 = join(base, "keys-with-key");
+      const v1 = verifyBackup(backupFile, { recoveryKey: src.recoveryKey, extractTo: extract1 });
+      expect(v1.ok).toBe(true);
+      if (!v1.ok) return;
+      const r1 = prepareRestoredStore({
+        database: join(extract1, "app", "app.db"),
+        installation: "new-1",
+        keysDir: keys1,
+        manifest: v1.value.manifest,
+        recovery: v1.value.recovery,
+        now: 6000,
+      });
+      expect(r1.ok).toBe(true);
+      if (r1.ok) {
+        expect(r1.value.recoveryMissing).toBe(false);
+        expect(r1.value.originals).toEqual(["orig-1"]);
+      }
+      expect(readFileSync(join(keys1, "master.1"))).toEqual(src.masterKey);
+
+      const checkDb1 = new Database(join(extract1, "app", "app.db"), { readonly: true });
+      const runRow1 = JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-active'").get()?.body ?? "{}");
+      expect(runRow1.state).toBe("interrupted");
+      expect(runRow1.facts.restartsExpired).toBe(true);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions").get()?.c).toBe(0);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM api_keys").get()?.c).toBe(0);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM jobs").get()?.c).toBe(0);
+      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM asks WHERE id = 'ask-1'").get()?.body ?? "{}").state).toBe("cancelled");
+      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM start_requests WHERE id = 'sr-1'").get()?.body ?? "{}").state).toBe("refused");
+      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false });
+      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM settings WHERE id = 'standby'").get()?.body ?? "{}").value.originals).toEqual(["orig-1"]);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM settings WHERE id = 'locked'").get()?.c).toBe(0);
+      checkDb1.close(false);
+
+      // Restore WITHOUT recovery key -> new master key, secrets marked "Enter it again."
+      const extract2 = join(base, "restore-no-key");
+      const keys2 = join(base, "keys-no-key");
+      const v2 = verifyBackup(backupFile, { allowUnsealed: true, extractTo: extract2 });
+      expect(v2.ok).toBe(true);
+      if (!v2.ok) return;
+      const r2 = prepareRestoredStore({
+        database: join(extract2, "app", "app.db"),
+        installation: "new-2",
+        keysDir: keys2,
+        manifest: v2.value.manifest,
+        now: 6000,
+      });
+      expect(r2.ok).toBe(true);
+      if (r2.ok) expect(r2.value.recoveryMissing).toBe(true);
+      expect(readFileSync(join(keys2, "master.1")).equals(src.masterKey)).toBe(false);
+      expect(existsSync(join(keys2, "seal"))).toBe(false);
+      const checkDb2 = new Database(join(extract2, "app", "app.db"), { readonly: true });
+      expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
+      expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM connections WHERE id = 'c1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
+      checkDb2.close(false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses a backup database from a newer version of Runvo", () => {
+    const base = makeTemp();
+    try {
+      const dbPath = join(base, "future.db");
+      const db = new Database(dbPath, { create: true });
+      db.run("PRAGMA user_version = 999");
+      db.close(true);
+      const res = prepareRestoredStore({
+        database: dbPath,
+        installation: "new-1",
+        keysDir: join(base, "keys"),
+        manifest: { kind: "manifest", version: 1, createdAt: 1, originals: [], files: [], sealed: false },
+        now: 1,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.problems[0]?.text).toContain("newer version of Runvo");
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("unsealed manifest changes are noticed and a recovery key refuses a stripped seal", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base);
+      const file = join(base, "plain.rvb");
+      await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+      const bytes = readFileSync(file);
+      const changed = Buffer.from(bytes);
+      const needle = Buffer.from(src.installation);
+      const index = changed.lastIndexOf(needle);
+      expect(index).toBeGreaterThan(0);
+      changed[index + 5] = 88;
+      const bad = join(base, "changed.rvb");
+      writeFileSync(bad, changed);
+      expect(verifyBackup(bad, { allowUnsealed: true }).ok).toBe(false);
+      expect(verifyBackup(file, { recoveryKey: newRecoveryKey(), allowUnsealed: true }).ok).toBe(false);
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("a missing artifact is recorded without preventing backup", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base);
+      src.store.change((tx) => tx.table("artifacts").add({ id: "missing-artifact" as FileId, run: "run-1" as RunId, step: "s" as never, execution: "e" as ExecutionId, name: "a", size: 1, at: 1 }));
+      const file = join(base, "missing.rvb");
+      const result = await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
+      expect(result.manifest.missing).toEqual(["missing-artifact"]);
+      expect(verifyBackup(file, { allowUnsealed: true }).ok).toBe(true);
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("a missing log is recorded without preventing backup", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base);
+      src.store.change((tx) =>
+        tx.table("executions").add({
+          id: "missing-log" as ExecutionId,
+          run: "run-1" as RunId,
+          step: "s" as never,
+          attempt: "a",
+          epoch: 1,
+          generation: 1,
+          position: 1,
+          logOver: true,
+          cleaned: true,
+          begin: 1,
+        }),
+      );
+      const file = join(base, "missing-log.rvb");
+      const result = await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
+      expect(result.manifest.missing).toEqual(["missing-log"]);
+      const extracted = join(base, "extracted");
+      const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
+      expect(verified.ok).toBe(true);
+      if (verified.ok) {
+        const restored = prepareRestoredStore({
+          database: join(extracted, "app", "app.db"),
+          installation: "restored-log-test",
+          keysDir: join(base, "new-keys"),
+          manifest: verified.value.manifest,
+          now: 2000,
+        });
+        expect(restored.ok).toBe(true);
+        const db = new Database(join(extracted, "app", "app.db"), { readonly: true });
+        const query = db.prepare<{ body: string }, []>("SELECT body FROM executions WHERE id = 'missing-log'");
+        const row = query.get();
+        query.finalize();
+        expect(JSON.parse(row?.body ?? "{}")).toMatchObject({ logDeleted: true, logMissing: "Missing from backup." });
+        db.close(true);
+      }
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("startup cleanup removes temporary files left by a killed backup", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base);
+      const folder = join(base, "backups");
+      mkdirSync(folder);
+      const staleDb = join(folder, ".snapshot-dead.db");
+      const staleArchive = join(folder, ".runvo-backup-dead.tmp");
+      writeFileSync(staleDb, "stale");
+      writeFileSync(staleArchive, "stale");
+      cleanupBackupTemps(folder);
+      expect(existsSync(staleDb)).toBe(false);
+      expect(existsSync(staleArchive)).toBe(false);
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("off items are listed when optional secret tables exist", () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base);
+      expect(src.store.readOffItems?.()).toEqual({ secrets: [], connections: [] });
+      src.store.close();
+      const raw = new Database(src.dbPath, { readwrite: true });
+      raw.run("CREATE TABLE secrets (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID");
+      raw.run("CREATE TABLE connections (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID");
+      const insertSecret = raw.prepare("INSERT INTO secrets VALUES (?, ?)");
+      insertSecret.run("s1", JSON.stringify({ id: "s1", name: "TOKEN", on: false }));
+      insertSecret.finalize();
+      const insertConnection = raw.prepare("INSERT INTO connections VALUES (?, ?)");
+      insertConnection.run("c1", JSON.stringify({ id: "c1", name: "GH", on: false, problem: "Enter it again." }));
+      insertConnection.finalize();
+      raw.close(true);
+      const reopened = openStore(src.dbPath, 1024 * 1024, src.installation);
+      expect(reopened.readOffItems?.()).toEqual({ secrets: [{ id: "s1", name: "TOKEN" }], connections: [{ id: "c1", name: "GH", problem: "Enter it again." }] });
+      reopened.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});

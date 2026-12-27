@@ -106,6 +106,16 @@ export type Page<T> = { items: T[]; next?: string };
 
 export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId };
 
+export type StandbyView = {
+  standby: boolean;
+  backupAt?: c.Time;
+  originals: string[];
+  recoveryMissing?: boolean;
+  missedSchedules: { id: c.TriggerId; pipeline: c.PipelineId; name?: string; nextAt: c.Time }[];
+  offSecrets: { id: string; name: string; problem?: string }[];
+  offConnections: { id: string; name: string; problem?: string }[];
+};
+
 /** The answer of every operation. The questions are in `inputs.ts`. */
 export interface Outputs {
   "project.list": ProjectView[];
@@ -178,13 +188,16 @@ export interface Outputs {
     paused?: { since?: c.Time; until?: c.Time; note?: string };
     stopping?: { left: number; done: boolean; unclear?: number };
     locked?: string;
+    standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
     problems: c.Problem[];
   };
   "system.pause": null;
   "system.stop_everything": null;
   "system.settings": Record<string, unknown>;
   "system.save_settings": null;
-  "system.backup": { file: c.FileId };
+  "system.backup": { file: c.FileId; path: string; size: number; sealed: boolean };
+  "system.standby": StandbyView;
+  "system.go_live": { originals: string[]; claimed: string };
   "system.audit": Page<{ at: c.Time; who: string; action: c.Action; about: string }>;
   "person.set_up": null;
 }

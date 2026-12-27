@@ -78,6 +78,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "system.settings": {},
   "system.save_settings": {},
   "system.backup": {},
+  "system.standby": {},
+  "system.go_live": { confirmOriginalOff: true },
   "system.audit": {},
 };
 

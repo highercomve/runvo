@@ -72,6 +72,8 @@ export type Action =
   | "system.settings"
   | "system.save_settings"
   | "system.backup"
+  | "system.standby"
+  | "system.go_live"
   | "system.audit";
 /** Where a request came in. The same person may do less from some places. */
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";

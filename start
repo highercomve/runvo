@@ -138,6 +138,34 @@ if ! grep -q '"ready":true' "$STATE_FILE" && ! grep -q '"ready": true' "$STATE_F
   exit 1
 fi
 
+# Installations made before the keys volume existed can add an empty one safely.
+# If the database already names a master key, a missing volume is damage, not an upgrade.
+if ! docker volume inspect "${RUNVO_INSTALLATION}-keys" >/dev/null 2>&1; then
+  if [ -n "$(docker ps -q --filter "label=runvo.installation=${RUNVO_INSTALLATION}")" ]; then
+    echo "Stop this installation with ./start stop, then run ./start again to add its keys volume." >&2
+    exit 1
+  fi
+  TEST_LABEL=()
+  if [ -n "${RUNVO_BUILD_LABEL:-}" ]; then TEST_LABEL=(--label "$RUNVO_BUILD_LABEL"); fi
+  KEY_STATUS=0
+  docker run --rm "${TEST_LABEL[@]}" -v "${RUNVO_INSTALLATION}-app:/data" "$RUNVO_SETUP_IMAGE" bun -e '
+    import { Database } from "bun:sqlite";
+    const db = new Database("/data/app.db", { readwrite: true, create: false });
+    const query = db.prepare("SELECT body FROM settings WHERE id = ?");
+    try { if (query.get("keys")) process.exitCode = 2; }
+    finally { query.finalize(); db.close(true); }
+  ' || KEY_STATUS=$?
+  if [ "$KEY_STATUS" -eq 2 ]; then
+    echo "The keys volume is missing from an installation that needs it. Restore a backup into a new folder." >&2
+    exit 1
+  fi
+  if [ "$KEY_STATUS" -ne 0 ]; then
+    echo "Could not check the old installation. Run ./start stop, then ./start again." >&2
+    exit 1
+  fi
+  "$ROOT/setup"
+fi
+
 # Refuse if a project with this installation id already exists from another folder.
 homes="$(docker ps -a --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --format '{{.Label "runvo.home"}}' 2>/dev/null || true)"
 if [ -n "$homes" ]; then

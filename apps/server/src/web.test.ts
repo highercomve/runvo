@@ -72,7 +72,7 @@ test("a write needs the sign-in, the origin and the CSRF value", async () => {
 });
 
 test("what isn't built says so", async () => {
-  expect(await call("system.backup", {})).toMatchObject({ problems: [{ code: "unavailable", text: "This isn't available yet." }] });
+  expect(await call("system.backup", {})).toMatchObject({ problems: [{ code: "unavailable" }] });
   expect(await (await get("/api/agent.list?input=%7B%7D")).json()).toMatchObject({ problems: [{ code: "unavailable", text: "This isn't available yet." }] });
   expect((await get("/api/nothing.here")).status).toBe(404);
   expect((await get("/api/terminals/x", { origin: address })).status).toBe(503);

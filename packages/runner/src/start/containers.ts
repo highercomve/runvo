@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { ExecutionId, LogLine, Time } from "@runvo/core";
+import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time } from "@runvo/core";
 import { LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
@@ -40,6 +40,8 @@ export interface RunnerContainers extends Omit<Containers, "signal"> {
   /** The containers of executions, and helpers that a crash left behind. Not what other parts of the runner made for themselves. */
   list(): Promise<{ id: string; execution?: ExecutionId }[]>;
   installations(): Promise<{ id: string; roles: string[] }[]>;
+  claimLive(firstOriginal: string, originals: string[]): Promise<Result<{ container: string }>>;
+  releaseLive(firstOriginal: string): Promise<null>;
   /** Changes when the machine or Docker was restarted: then an exit code proves nothing. Undefined: nothing can prove that Docker ran on. */
   witness(): Promise<string | undefined>;
   /** Identifies the running proxy container/process, only for restoring network rules after a proxy restart. */
@@ -182,6 +184,53 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
         roles.set(id, (roles.get(id) ?? new Set()).add(Labels[LABEL.role] ?? ""));
       }
       return [...roles].map(([id, found]) => ({ id, roles: [...found].sort() }));
+    },
+    async claimLive(firstOriginal, originals) {
+      if (!helperImage) return refuse("unavailable", "No image for the live claim container is configured.");
+      const claimName = `runvo-live-${firstOriginal}`;
+      // The claim held by this installation stays valid if an old installation
+      // is started by mistake; never turn that mistake into a permanent lock.
+      try {
+        const owned = await inspect(claimName);
+        if (owned.Config.Labels[LABEL.installation] === settings.installation) return ok({ container: owned.Id });
+        const holder = owned.Config.Labels[LABEL.installation] ?? "unknown";
+        return refuse("not_allowed", `Another copy (${holder}) is already live. Run ./setup stop ${holder} on its installation.`);
+      } catch (error) {
+        if (!isGone(error)) throw error;
+      }
+      // Refuse if any container belonging to an original installation runs or is created here.
+      for (const orig of originals) {
+        if (orig === settings.installation) continue;
+        const found = await docker.ask<Listed>("GET", `/containers/json?all=1&filters=${filter([`${LABEL.installation}=${orig}`])}`);
+        for (const c of found) {
+          const info = await look(c.Id);
+          if (info.state === "running" || info.state === "created") {
+            return refuse("not_allowed", `A container of the original installation (${orig}) is still ${info.state} on this machine.`);
+          }
+        }
+      }
+      try {
+        const created = await docker.ask<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(claimName)}`, {
+          ...locked(["/bin/true"]),
+          Image: helperImage,
+          Labels: { ...settings.labels, [LABEL.installation]: settings.installation, [LABEL.role]: "live_claim", "runvo.live": firstOriginal },
+          HostConfig: { ...closed, NetworkMode: "none" },
+        });
+        return ok({ container: created.Id });
+      } catch (error) {
+        if (error instanceof Refused && error.status === 409) {
+          const after = await inspect(claimName);
+          const holder = after.Config.Labels[LABEL.installation] ?? "unknown";
+          if (holder === settings.installation) return ok({ container: after.Id });
+          return refuse("not_allowed", `Another copy (${holder}) is already live. Run ./setup stop ${holder} on its installation.`);
+        }
+        throw error;
+      }
+    },
+    async releaseLive(firstOriginal) {
+      const claimName = `runvo-live-${firstOriginal}`;
+      await removeOurs(docker, claimName, { ...settings.labels, [LABEL.installation]: settings.installation, [LABEL.role]: "live_claim" });
+      return null;
     },
     async proxy() {
       if (!settings.proxyContainer) return undefined;

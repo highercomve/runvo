@@ -3,6 +3,7 @@ import type { Clock, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
+import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
 
 /** The start key of a request. Each key has its own, so that it never gets the start of another caller. */
@@ -57,6 +58,7 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
   const saved = pipeline?.removedAt === undefined ? tx.table("pipeline_versions").get(`${id}/${version ?? pipeline?.version}`) : undefined;
   if (!pipeline || !saved) return refuse("not_found", "There is no such pipeline.");
   if (mustBeVersion !== undefined && mustBeVersion !== pipeline.version) return refuse("changed_meanwhile", "This pipeline was changed meanwhile. Load it again.");
+  if (system.standby()) return refuse("paused", STANDBY_REFUSAL);
   if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
   if (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length) return refuse("unavailable", "Only you can start runs yet.");
   const able = notYet(saved.compiled);

@@ -24,15 +24,18 @@ services:
       RUNVO_PRIVATE_PORT: "8081"
       RUNVO_PRIVATE_ADDRESS: ${RUNVO_PRIVATE_ADDRESS:-}
       RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
+      RUNVO_KEYS: /keys
     ports:
       - "127.0.0.1:${RUNVO_PORT:-8080}:8080"
     volumes:
       - app:/data
       - run:/run/runvo
+      - keys:/keys:ro
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
       runvo.home: ${RUNVO_HOME:-.}
+      runvo.test: ${RUNVO_TEST_ID:-}
     networks:
       - private
 
@@ -57,6 +60,7 @@ services:
       RUNVO_PROXY_SOCKET: /run/runvo-proxy/proxy.sock
       RUNVO_OUTSIDE_FILE: /var/lib/runvo-outside/outside.json
       RUNVO_OUTSIDE_ADDRESSES: ${RUNVO_OUTSIDE_ADDRESSES:-unknown}
+      RUNVO_LABELS: ${RUNVO_LABELS:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - runner:/var/lib/runvo-runner
@@ -71,6 +75,7 @@ services:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
       runvo.home: ${RUNVO_HOME:-.}
+      runvo.test: ${RUNVO_TEST_ID:-}
 
   proxy:
     build:
@@ -95,6 +100,7 @@ services:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
       runvo.home: ${RUNVO_HOME:-.}
+      runvo.test: ${RUNVO_TEST_ID:-}
     networks:
       - outside
 
@@ -123,6 +129,7 @@ services:
       runvo.role: service
       runvo.home: ${RUNVO_HOME:-.}
       runvo.tailscale.name: ${RUNVO_TS_NAME:-runvo}
+      runvo.test: ${RUNVO_TEST_ID:-}
     networks:
       - private
 
@@ -132,11 +139,13 @@ networks:
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
+      runvo.test: ${RUNVO_TEST_ID:-}
   # Shared only by server and Tailscale so Tailscale can reach server:8081.
   private:
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
+      runvo.test: ${RUNVO_TEST_ID:-}
 
 volumes:
   app:
@@ -160,3 +169,6 @@ volumes:
   outside:
     external: true
     name: ${RUNVO_INSTALLATION}-outside
+  keys:
+    external: true
+    name: ${RUNVO_INSTALLATION}-keys

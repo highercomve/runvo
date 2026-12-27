@@ -20,6 +20,8 @@ export const PauseContext = createContext<{
   paused?: PauseBannerInfo;
   stopping?: StoppingInfo;
   locked?: string;
+  standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
+  onOpenGoLive?: () => void;
   problems?: string[];
   pauseError?: string;
   onResume?: () => void;
@@ -187,6 +189,18 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
         {showOffline ? (
           <div role="status" className="border-t px-4 py-1.5 text-xs font-semibold text-center" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
             Offline. This may be out of date.
+          </div>
+        ) : null}
+        {pause.standby ? (
+          <div role="status" className="border-t px-4 py-2 text-sm font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+            <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 break-words">This is a restored copy. Nothing runs until you go live.</span>
+              {pause.onOpenGoLive ? (
+                <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" onClick={pause.onOpenGoLive}>
+                  Go live
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {pause.locked ? (

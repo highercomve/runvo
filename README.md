@@ -38,6 +38,12 @@ Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
 
 You can run more than one Runvo installation on the same Docker host. Each gets its own id, volumes, local port, and Tailscale name (`runvo`, `runvo-2`, and so on). Copying an installation folder and starting the copy is refused so two instances never share the same volumes.
 
+## Back up and restore
+
+Run `./backup` to save this installation in `backups/`, or `./backup <folder>` to choose a folder. The command works while Runvo is running or stopped and reports whether the file is sealed. Keep the file and your recovery key somewhere safe.
+
+To restore, use a fresh copy of the project folder and run `./setup --from <backup-file>`. Enter the recovery key when asked. For a backup without a seal, read the warning before continuing. Then run `./start`. The restored copy starts in standby, so it cannot start steps or schedules yet. Turn off the original with `./setup stop <installation-id>`, then open **Go live** in the restored copy and confirm the original is off.
+
 ## Steps and the internet
 
 Steps can only reach allowed hosts over **HTTPS on port 443**. Plain `http://` requests through the proxy are refused with `405 Method Not Allowed`.

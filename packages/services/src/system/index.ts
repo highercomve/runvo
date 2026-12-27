@@ -1,9 +1,10 @@
 import { API, type Operations } from "@runvo/api";
-import { type Actor, ok, type ProjectId, refuse, type Time } from "@runvo/core";
+import { type Actor, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
 import { stopCheckingStarts } from "../starts/check";
+import { type BackupRuntimeOptions, beginBackupHold, isBackupHoldActive, type StandbyInfo, waitForRetention } from "./backup";
 
 const VERSION = "0.1.0";
 const PAGE = 50;
@@ -105,6 +106,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
   // Only this module writes these settings. Kept in memory, because others ask in the middle of their own transaction.
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
+  let backupOptions: BackupRuntimeOptions | undefined;
   const problems = new Map<string, string>();
   const change = (work: (tx: Tx) => void) => {
     store.change(work);
@@ -151,11 +153,38 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
     if (!project) tx.table("settings").remove(STOP_ALL_KEY);
   };
   const locked = () => saved.get("locked") as string | undefined;
-  const notYet = async () => refuse("unavailable", "This isn't available yet.");
+  const standby = () => saved.get("standby") as StandbyInfo | undefined;
+  const originalsOf = (): string[] => {
+    const raw = saved.get("originals");
+    if (Array.isArray(raw) && raw.every((x) => typeof x === "string") && raw.length > 0) return raw;
+    const sb = standby();
+    if (sb && sb.originals.length > 0) return sb.originals;
+    return backupOptions?.installation ? [backupOptions.installation] : [];
+  };
 
   return {
     pausedAt: (project, at) => scopePausedAt(undefined, at) || scopePausedAt(project, at),
     locked,
+    standby,
+    configureBackup(options: BackupRuntimeOptions) {
+      backupOptions = options;
+    },
+    async ensureLiveClaim() {
+      if (!backupOptions?.installation) return true;
+      if (standby()) return false;
+      const storedOriginals = store.read((tx) => tx.table("settings").get("originals")?.value);
+      const originals = Array.isArray(storedOriginals) && storedOriginals.every((id) => typeof id === "string") && storedOriginals.length > 0 ? storedOriginals : originalsOf();
+      const first = originals[0];
+      if (!first) return false;
+      const claim = await backend.claim_live(first, originals);
+      const reason = claim.ok ? undefined : (claim.problems[0]?.text ?? "Another copy is already live.");
+      if (problems.get("live_claim") !== reason) {
+        if (reason) problems.set("live_claim", reason);
+        else problems.delete("live_claim");
+        store.change((tx) => changed(tx, clock.now(), "system"));
+      }
+      return claim.ok;
+    },
     problem(key, text) {
       if (problems.get(key) === text) return;
       if (text === undefined) problems.delete(key);
@@ -182,13 +211,21 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
       if (!signedIn) return ok(status);
       const paused = pause(pauseId(), clock.now());
       const why = locked();
+      const sb = standby();
       const currentProblems = [...problems.values()].map((text) => ({ code: "unavailable" as const, text }));
       const stopping = store.read((tx) => {
         const record = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
         if (!record) return undefined;
         return countStoppingStatus(tx, record);
       });
-      return ok({ ...status, problems: currentProblems, ...(paused && { paused }), ...(stopping && { stopping }), ...(why !== undefined && { locked: why }) });
+      return ok({
+        ...status,
+        problems: currentProblems,
+        ...(paused && { paused }),
+        ...(stopping && { stopping }),
+        ...(why !== undefined && { locked: why }),
+        ...(sb && { standby: { ...(sb.backupAt !== undefined && { backupAt: sb.backupAt }), originals: sb.originals, ...(sb.recoveryMissing && { recoveryMissing: true }) } }),
+      });
     },
     async "system.pause"(who, { project, on, until, note }) {
       if (project) {
@@ -240,6 +277,79 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
         }),
       );
     },
-    "system.backup": notYet,
+    async "system.backup"() {
+      if (!backupOptions) return refuse("unavailable", "Backups are not configured for this server.");
+      if (isBackupHoldActive()) return refuse("unavailable", "A backup is already running. Wait for it to finish.");
+      const opts = backupOptions;
+      const release = beginBackupHold();
+      try {
+        await waitForRetention();
+        const now = clock.now();
+        const fileId = `backup-${now}-${clock.newId().slice(0, 8)}` as never;
+        const target = `${opts.backupsDir}/runvo-backup-${new Date(now).toISOString().replaceAll(":", "-")}.rvb`;
+        const result = await opts.createBackup({ to: target, now });
+        return ok({ file: fileId, path: result.path, size: result.size, sealed: result.sealed });
+      } catch (error) {
+        return refuse("unavailable", error instanceof Error ? error.message : "Could not create the backup.");
+      } finally {
+        release();
+      }
+    },
+    async "system.standby"() {
+      const sb = standby();
+      const now = clock.now();
+      const missedSchedules = store.read((tx) => {
+        const rows = tx
+          .table("triggers")
+          .find({ kind: "schedule", on: true })
+          .filter((row) => row.removedAt === undefined && row.nextAt !== undefined && row.nextAt < now);
+        return rows.map((row) => ({
+          id: row.id,
+          pipeline: row.pipeline,
+          ...(typeof row.settings.name === "string" && row.settings.name.trim() ? { name: row.settings.name.trim() } : {}),
+          nextAt: row.nextAt as Time,
+        }));
+      });
+      const off = backupOptions?.readOffItems?.() ?? { secrets: [], connections: [] };
+      return ok({
+        standby: sb !== undefined,
+        ...(sb?.backupAt !== undefined && { backupAt: sb.backupAt }),
+        originals: sb?.originals ?? originalsOf(),
+        ...(sb?.recoveryMissing && { recoveryMissing: true }),
+        missedSchedules,
+        offSecrets: off.secrets,
+        offConnections: off.connections,
+      });
+    },
+    async "system.go_live"(who, { confirmOriginalOff }) {
+      const sb = standby();
+      if (!sb) return refuse("invalid", "This installation is already live.");
+      if (!confirmOriginalOff) return refuse("invalid", "Confirm that the original installation is off for good.");
+      const originals = originalsOf();
+      const firstOriginal = originals[0];
+      if (!firstOriginal) return refuse("unavailable", "This installation has no original id recorded.");
+      const claim = await backend.claim_live(firstOriginal, originals);
+      if (!claim.ok) return claim;
+      const now = clock.now();
+      change((tx) => {
+        tx.table("settings").remove("standby");
+        const schedules = tx
+          .table("triggers")
+          .find({ kind: "schedule", on: true })
+          .filter((row) => row.removedAt === undefined);
+        for (const row of schedules) {
+          const parsed = parseScheduleSettings(row.settings);
+          if (!parsed.ok) continue;
+          const next = nextScheduleTime(parsed.value.cron, parsed.value.timeZone, now);
+          if (!next.ok) continue;
+          tx.table("triggers").replace(row, { ...row, ...(next.value !== undefined ? { nextAt: next.value } : { nextAt: undefined }) });
+          if (next.value !== undefined) tx.jobs.add({ key: `schedule_due:${row.id}:${next.value}`, notBefore: next.value, job: { do: "schedule_due", trigger: row.id, at: next.value } });
+        }
+        changed(tx, now, "system", who.actor);
+        changed(tx, now, "triggers", who.actor);
+      });
+      void all().runs.reconcile();
+      return ok({ originals, claimed: claim.value.container });
+    },
   };
 };

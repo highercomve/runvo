@@ -88,6 +88,12 @@ function fakeContainers() {
     async installations() {
       return [];
     },
+    async claimLive(firstOriginal) {
+      return { ok: true, value: { container: `runvo-live-${firstOriginal}` } };
+    },
+    async releaseLive() {
+      return null;
+    },
   };
   return { containers, signals, removed, states };
 }

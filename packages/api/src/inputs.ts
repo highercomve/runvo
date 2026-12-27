@@ -107,6 +107,8 @@ export const inputs = {
   "system.settings": none,
   "system.save_settings": settings,
   "system.backup": none,
+  "system.standby": none,
+  "system.go_live": z.strictObject({ confirmOriginalOff: z.boolean() }),
   "system.audit": z.strictObject(page),
 } satisfies Record<Action, z.ZodType>;
 
