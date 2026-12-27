@@ -1,5 +1,6 @@
 export * from "./door";
 export * from "./interfaces";
+export * from "./jobs";
 export * from "./live";
 export * from "./people";
 export * from "./pipelines";

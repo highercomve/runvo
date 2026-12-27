@@ -26,7 +26,12 @@ export interface Table<R extends { id: string }> extends ReadTable<R> {
   replace(was: R, row: R): boolean;
   remove(id: R["id"]): void;
 }
-export type Job = { key: string; run?: RunId; notBefore?: Time; job: RunJob | { do: "prepare_image"; version: string; image: string } | { do: "check_start"; start: string } | { do: "tidy_up" } };
+export type Job = {
+  key: string;
+  run?: RunId;
+  notBefore?: Time;
+  job: RunJob | { do: "prepare_image"; version: string; image: string } | { do: "check_start"; start: string } | { do: "tidy_up" } | { do: "lock_runner" };
+};
 export type Taken = Job & { id: string; lease: string; tries: number };
 export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };
 export interface ReadTx {

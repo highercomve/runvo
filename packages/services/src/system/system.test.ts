@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { Caller, RequestId, UserId } from "@runvo/core";
 import { fakeBackend, fakeClock, fakeStore } from "@runvo/fakes";
 import type { Ports } from "@runvo/ports";
-import { makeServices } from "..";
+import { jobsOfServices, makeServices } from "..";
 import type { Runs } from "../interfaces";
 
 const who: Caller = { actor: { user: "01890000-0000-7000-8000-000000000009" as UserId }, entry: "app" };
@@ -14,8 +14,19 @@ function start() {
   const make = () => makeServices(ports as Partial<Ports> as Ports);
   const services = make();
   let stopped = 0;
-  services.runs = { stopAll: () => void stopped++ } as Partial<Runs> as Runs;
-  return { ...ports, services, make, stops: () => stopped };
+  let failing = false;
+  services.runs = {
+    stopAll(tx) {
+      stopped++;
+      tx.table("settings").add({ id: "stopped", value: true });
+      // The save of this very transaction fails.
+      if (failing) ports.store.failNext();
+    },
+  } as Partial<Runs> as Runs;
+  const failStop = () => {
+    failing = true;
+  };
+  return { ...ports, services, make, failStop, stops: () => stopped };
 }
 
 test("a pause holds until its end, for the app or one project", async () => {
@@ -39,6 +50,36 @@ test("stop everything pauses and stops the runs", async () => {
   await services.system["system.stop_everything"](who, {}, request);
   expect(services.system.pausedAt("any" as never, clock.now())).toBe(true);
   expect(stops()).toBe(1);
+});
+
+test("a stop that can't be saved leaves neither the pause nor the stop", async () => {
+  const { services, store, clock, make, failStop } = start();
+  failStop();
+  await expect(services.system["system.stop_everything"](who, {}, request)).rejects.toThrow("crash before saving");
+  expect(services.system.pausedAt("any" as never, clock.now())).toBe(false);
+  expect(make().system.pausedAt("any" as never, clock.now())).toBe(false);
+  expect(store.everything().tables.settings?.stopped).toBeUndefined();
+});
+
+test("the runner hears of the lock also after a broken connection and a restart", async () => {
+  const { services, store, clock, backend } = start();
+  backend.lose("lock", "before");
+  await services.system.lock("The database is old.");
+  const [job] = store.everything().jobs;
+  expect(job?.job).toEqual({ do: "lock_runner" });
+  const work = jobsOfServices({ store, clock, backend });
+  backend.lose("lock", "before");
+  await expect(work({ do: "lock_runner" })).rejects.toThrow();
+  await work({ do: "lock_runner" });
+  expect(backend.asked.at(-1)).toEqual({ request: "lock", what: ["The database is old."] });
+  expect(work({ do: "tidy_up" })).toBeUndefined();
+});
+
+test("the lock and its job are saved together", async () => {
+  const { services, store } = start();
+  store.failNext();
+  await expect(services.system.lock("x")).rejects.toThrow();
+  expect([services.system.locked(), store.everything().jobs.length]).toEqual([undefined, 0]);
 });
 
 test("the lock is kept, tells the runner, and says nothing to strangers", async () => {

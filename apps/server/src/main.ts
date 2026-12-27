@@ -24,8 +24,8 @@ const code = services.people.setUpCode();
 // The one code that is meant to be read in the log.
 if (code) console.log(`Setup code, valid for 15 minutes: ${code}`);
 
-const web = { services, store, files, pages: join(import.meta.dir, "../../web/dist") };
-const servers = listeners.map((at) => serve(web, at));
+const web = { services, store, files, pages: join(import.meta.dir, "../../web/dist"), clock: realClock };
+const servers = await Promise.all(listeners.map((at) => serve(web, at)));
 for (const at of listeners) console.log(`Listening for ${at.address}`);
 
 await services.runs.reconcile();
@@ -33,7 +33,7 @@ const work = services.runs.work();
 
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, async () => {
-    for (const server of servers) server.stop(true);
+    for (const server of servers) server.stop();
     await work.stop();
     store.close();
     process.exit(0);

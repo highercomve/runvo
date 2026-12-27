@@ -55,6 +55,16 @@ test("a page that is behind can't save over a newer version", async () => {
   expect(await save("busybox:1", first.value as never)).toMatchObject({ ok: false, problems: [{ code: "changed_meanwhile" }] });
 });
 
+test("an older version shows its own name, number and images", async () => {
+  const { services, project, save } = await start();
+  const first = await save("alpine:3");
+  if (!first.ok) throw new Error("not saved");
+  const { id } = first.value;
+  await services.pipelines["pipeline.save"](who, { project, id, basedOn: 1, yaml: yaml("busybox:1", "Renamed") }, request);
+  expect(await services.pipelines["pipeline.get"](who, { id, version: 1 }, request)).toMatchObject({ ok: true, value: { name: "Build", version: 1, images: [{ name: "alpine:3" }] } });
+  expect(await services.pipelines["pipeline.get"](who, { id }, request)).toMatchObject({ ok: true, value: { name: "Renamed", version: 2, images: [{ name: "busybox:1" }] } });
+});
+
 test("a broken pipeline is explained and not saved", async () => {
   const { services, project, jobs } = await start();
   const checked = await services.pipelines["pipeline.check"](who, { project, yaml: "version: 1\nname: x\nsteps: []\n" }, request);

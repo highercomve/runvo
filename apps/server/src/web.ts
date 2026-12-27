@@ -1,10 +1,12 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { CSRF_HEADER, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
 import { type Action, accessRules, type Caller, ok, type RequestId, type Result, refuse } from "@runvo/core";
-import type { Files, Listener, Store } from "@runvo/ports";
+import type { Clock, Files, Listener, Store } from "@runvo/ports";
 import { originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
 import { page } from "./static";
 
 const BEAT = 15_000;
+const STALL = 60_000;
 const BODY_LIMIT = 5 * 1024 * 1024;
 const SECURITY = {
   "content-security-policy": "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -13,7 +15,7 @@ const SECURITY = {
   "referrer-policy": "no-referrer",
 };
 
-export type Web = { services: Services; store: Store; files: Files; pages: string };
+export type Web = { services: Services; store: Store; files: Files; pages: string; clock: Clock };
 /** One listener: where it listens, and the address people use for it. */
 export type At = { listener: Listener; address: string; port: number; hostname: string };
 
@@ -43,33 +45,89 @@ function cookies(address: string) {
   return { read, set };
 }
 
+/** Every open live line asks here again whether its sign-in still counts. */
+const lines = new Set<() => void>();
+
 /** Sends what `Live` tells as server-sent events, until the page leaves or its sign-in ends. */
-function stream(events: AsyncIterator<{ number: number }>, signedIn: () => boolean): Response {
+function stream(events: AsyncIterator<{ number: number }>, signedIn: () => boolean, clock: Clock): Response {
   const text = new TextEncoder();
-  let beat: ReturnType<typeof setInterval>;
+  let over = false;
+  let stopBeat = () => {};
+  let check = () => {};
   const end = () => {
-    clearInterval(beat);
+    over = true;
+    stopBeat();
+    lines.delete(check);
     void events.return?.();
   };
   const body = new ReadableStream<Uint8Array>({
     start(out) {
-      out.enqueue(text.encode(": open\n\n"));
-      beat = setInterval(() => {
-        if (signedIn()) return out.enqueue(text.encode(": alive\n\n"));
+      check = () => {
+        if (over || signedIn()) return;
         end();
-        out.close();
-      }, BEAT);
+        // An error, so that not even what is still waiting is sent.
+        out.error(new Error("signed out"));
+      };
+      const beat = () => {
+        stopBeat = clock.after(BEAT, () => {
+          check();
+          if (over) return;
+          // None while something is still waiting to be read.
+          if ((out.desiredSize ?? 0) > 0) out.enqueue(text.encode(": alive\n\n"));
+          beat();
+        });
+      };
+      lines.add(check);
+      out.enqueue(text.encode(": open\n\n"));
+      beat();
     },
     async pull(out) {
       const next = await events.next();
-      if (!next.done) out.enqueue(text.encode(`id: ${next.value.number}\ndata: ${JSON.stringify(next.value)}\n\n`));
+      check();
+      if (!over && !next.done) out.enqueue(text.encode(`id: ${next.value.number}\ndata: ${JSON.stringify(next.value)}\n\n`));
     },
     cancel: end,
   });
   return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
 }
 
-export function serve({ services, store, files, pages }: Web, { listener, address, port, hostname }: At) {
+/** Waits until the reader has taken what was written. A reader that takes nothing for a minute is cut off. */
+function drained(out: ServerResponse, clock: Clock): Promise<void> {
+  return new Promise((done) => {
+    const settle = () => {
+      stop();
+      out.off("drain", settle).off("close", settle);
+      done();
+    };
+    const stop = clock.after(STALL, () => out.destroy());
+    out.once("drain", settle).once("close", settle);
+  });
+}
+
+/** `Bun.serve` takes a whole answer into memory, however slowly it is read. `node:http` says when to wait. */
+async function send(response: Response, out: ServerResponse, clock: Clock): Promise<void> {
+  out.writeHead(response.status, Object.fromEntries(response.headers));
+  const reader = response.body?.getReader();
+  if (!reader) return void out.end();
+  out.once("close", () => void reader.cancel().catch(() => {}));
+  // A line that is ended from our side closes at once, also while it waits for the reader.
+  reader.closed.catch(() => out.destroy());
+  for (let part = await reader.read(); !part.done && !out.destroyed; part = await reader.read()) if (!out.write(part.value)) await drained(out, clock);
+  out.end();
+}
+
+async function bodyOf(request: IncomingMessage): Promise<string | undefined> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of request) {
+    size += part.length;
+    // The rest is still read, but not kept: leaving early would break the connection before the answer.
+    if (size <= BODY_LIMIT) parts.push(part);
+  }
+  return size > BODY_LIMIT ? undefined : Buffer.concat(parts).toString();
+}
+
+export async function serve({ services, store, files, pages, clock }: Web, { listener, address, port, hostname }: At) {
   const { door, people, live } = services;
 
   async function handle(request: Request, from: string): Promise<Response> {
@@ -89,7 +147,7 @@ export function serve({ services, store, files, pages }: Web, { listener, addres
       const after = url.searchParams.get("after");
       if (!wanted.success || (after !== null && !/^\d+$/.test(after))) return answer(refuse("invalid", "This request isn't right."));
       const events = live.follow(caller.value, wanted.data, after === null ? undefined : Number(after));
-      return stream(events[Symbol.asyncIterator](), () => callerOf(false).ok);
+      return stream(events[Symbol.asyncIterator](), () => callerOf(false).ok, clock);
     }
     if (url.pathname.startsWith("/api/files/")) {
       const caller = callerOf(false);
@@ -124,7 +182,9 @@ export function serve({ services, store, files, pages }: Web, { listener, addres
     if (caller && !caller.ok && name !== "system.status") return answer(caller);
     const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
     const result = await door.handle(who, name, body.input, id);
-    return answer(result, name === "person.sign_out" && result.ok ? { "set-cookie": jar.set("", 0) } : {});
+    if (name !== "person.sign_out" || !result.ok) return answer(result);
+    for (const check of lines) check();
+    return answer(result, { "set-cookie": jar.set("", 0) });
   }
 
   function download(who: Caller, file: string): Response {
@@ -145,22 +205,37 @@ export function serve({ services, store, files, pages }: Web, { listener, addres
     return new Response(body, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${filename}`, "cache-control": "no-store" } });
   }
 
-  return Bun.serve({
-    port,
-    hostname,
-    maxRequestBodySize: BODY_LIMIT,
-    async fetch(request, server) {
-      // A live line is silent between two beats, longer than Bun waits by itself.
-      if (new URL(request.url).pathname === LIVE_PATH) server.timeout(request, 0);
-      let response: Response;
-      try {
-        response = await handle(request, server.requestIP(request)?.address ?? "unknown");
-      } catch (error) {
-        console.error(new URL(request.url).pathname, error instanceof Error ? error.message : "unknown error");
-        response = answer(refuse("unavailable", "Something went wrong. Try again."));
-      }
-      for (const [header, value] of Object.entries(SECURITY)) response.headers.set(header, value);
-      return response;
+  async function incoming(req: IncomingMessage, out: ServerResponse): Promise<void> {
+    let response: Response;
+    let path = "";
+    try {
+      const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+      path = url.pathname;
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, String(value));
+      const body = req.method === "POST" ? await bodyOf(req) : null;
+      response =
+        body === undefined
+          ? answer(refuse("invalid", "This request is too large."))
+          : await handle(new Request(url, { method: req.method ?? "GET", headers, body }), req.socket.remoteAddress ?? "unknown");
+    } catch (error) {
+      console.error(path, error instanceof Error ? error.message : "unknown error");
+      response = answer(refuse("unavailable", "Something went wrong. Try again."));
+    }
+    for (const [header, value] of Object.entries(SECURITY)) response.headers.set(header, value);
+    await send(response, out, clock);
+  }
+
+  const server = createServer((req, out) => void incoming(req, out).catch(() => out.destroy()));
+  // A live line is silent between two beats, longer than the usual wait.
+  server.timeout = 0;
+  await new Promise<void>((listening) => server.listen(port, hostname, listening));
+  const at = server.address();
+  return {
+    port: typeof at === "object" && at ? at.port : port,
+    stop() {
+      server.close();
+      server.closeAllConnections();
     },
-  });
+  };
 }

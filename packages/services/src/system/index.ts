@@ -1,6 +1,6 @@
 import { API, type Operations } from "@runvo/api";
 import { type Actor, ok, type ProjectId, refuse, type Time } from "@runvo/core";
-import type { ReadTx, Tx } from "@runvo/ports";
+import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
 
@@ -24,6 +24,12 @@ const nameOf = (tx: ReadTx, by?: Actor): string => {
   return "user" in by ? (tx.table("users").get(by.user)?.name ?? by.user) : by.service;
 };
 
+/** Works on the job `lock_runner`. Throws if the runner can't be reached, so that the job is tried again. */
+export async function lockRunner({ store, backend }: Pick<Ports, "store" | "backend">): Promise<void> {
+  const reason = store.read((tx) => tx.table("settings").get("locked")?.value) as string | undefined;
+  if (reason !== undefined) await backend.lock(reason);
+}
+
 export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
   // Only this module writes these settings. Kept in memory, because others ask in the middle of their own transaction.
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
@@ -44,13 +50,15 @@ export const makeSystem: Make<System> = ({ store, clock, backend }, all) => {
     pausedAt: (project, at) => Boolean(pause(pauseId(), at) ?? pause(pauseId(project), at)),
     locked,
     async lock(reason) {
-      // The first reason stays: it is what went wrong.
       change((tx) => {
+        tx.jobs.add({ key: "lock_runner", job: { do: "lock_runner" } });
+        // The first reason stays: it is what went wrong.
         if (tx.table("settings").get("locked")) return;
         put(tx, "locked", reason);
         changed(tx, clock.now(), "system");
       });
-      await backend.lock(reason);
+      // At once if possible; if the runner can't be reached, the job tells it later.
+      await lockRunner({ store, backend }).catch(() => {});
     },
 
     async "system.status"(who) {

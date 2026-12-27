@@ -27,15 +27,16 @@ function lastRunOf(tx: ReadTx, { id, name }: Row<"pipelines">): RunLine | undefi
   return { id: run.id, pipeline: id, name, state: run.state, startedBy, begin: run.begin, ...(run.end !== undefined && { end: run.end }), trust: run.trust };
 }
 
-function view(tx: ReadTx, row: Row<"pipelines">): PipelineView {
-  const images = tx.table("pipeline_versions").get(versionId(row.id, row.version))?.images ?? {};
+/** `shown`: an older version, with its own name and images. */
+function view(tx: ReadTx, row: Row<"pipelines">, shown?: Row<"pipeline_versions">): PipelineView {
+  const { version, images } = shown ?? { version: row.version, images: tx.table("pipeline_versions").get(versionId(row.id, row.version))?.images ?? {} };
   const lastRun = lastRunOf(tx, row);
   return {
     id: row.id,
     project: row.project,
-    name: row.name,
+    name: shown?.compiled.pipeline.name ?? row.name,
     on: row.on,
-    version: row.version,
+    version,
     ...(lastRun && { lastRun }),
     images: Object.entries(images).map(([name, { digest, problem }]) => ({ name, state: digest ? "ready" : problem ? "failed" : "fetching", ...(problem && { problem }) })),
     savedInputs: [],
@@ -120,7 +121,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
       return store.read((tx) => {
         const row = pipelineOf(tx, id);
         const found = row && tx.table("pipeline_versions").get(versionId(id, version ?? row.version));
-        return row && found ? ok({ ...view(tx, row), yaml: found.yaml }) : missing();
+        return row && found ? ok({ ...view(tx, row, found), yaml: found.yaml }) : missing();
       });
     },
     async "pipeline.check"(_who, { project, yaml }) {

@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CSRF_HEADER, LIVE_PATH } from "@runvo/api";
 import type { FileId, RunId } from "@runvo/core";
-import { fakeBackend, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
+import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
 import { realClock } from "./clock";
 import { serve } from "./web";
@@ -16,13 +17,16 @@ writeFileSync(join(pages, "index.html"), "<h1>Runvo</h1>");
 writeFileSync(join(root, "private.txt"), "not a page");
 const store = fakeStore();
 const files = fakeFiles();
-const services = makeServices({ store, files, logs: fakeLogs(), backend: fakeBackend(), clock: realClock });
+const logs = fakeLogs();
+const services = makeServices({ store, files, logs, backend: fakeBackend(), clock: realClock });
+/** Moves only the beats and time limits of the web layer. */
+const clock = fakeClock();
 const address = "http://localhost:8080";
-const server = serve({ services, store, files, pages }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
-const secure = serve({ services, store, files, pages }, { listener: "private", address: "https://runvo.example", port: 0, hostname: "127.0.0.1" });
+const server = await serve({ services, store, files, pages, clock }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
+const secure = await serve({ services, store, files, pages, clock }, { listener: "private", address: "https://runvo.example", port: 0, hostname: "127.0.0.1" });
 afterAll(() => {
-  server.stop(true);
-  secure.stop(true);
+  server.stop();
+  secure.stop();
   rmSync(root, { recursive: true });
 });
 
@@ -80,6 +84,8 @@ test("a broken request gets an answer", async () => {
   const bad = await fetch(url("/api/project.save"), { method: "POST", headers: { origin: address, cookie, [CSRF_HEADER]: csrf }, body: "{" });
   expect(bad.status).toBe(400);
   expect((await get("/api/run.get?input=nonsense")).status).toBe(400);
+  const huge = await post("project.save", { name: "x".repeat(6_000_000) });
+  expect(await huge.json()).toMatchObject({ problems: [{ text: "This request is too large." }] });
 });
 
 test("the live line starts at once and sends what was missed", async () => {
@@ -125,4 +131,86 @@ test("signing out ends the session and clears the cookie", async () => {
   const out = await post("person.sign_out", {});
   expect(out.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
   expect((await get("/api/project.list")).status).toBe(401);
+});
+
+async function signIn(): Promise<{ cookie: string; csrf: string }> {
+  const done = await post("person.sign_in", { password }, { cookie: "" });
+  const session = done.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const me = await (await get("/api/person.me", { cookie: session })).json();
+  return { cookie: session, csrf: me.value.csrf };
+}
+/** A live line that reads everything until the server ends it. */
+async function line(session: string) {
+  const response = await fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D`), { headers: { cookie: session } });
+  return response.text().catch(() => "broken");
+}
+const within = <T>(work: Promise<T>) => Promise.race([work, Bun.sleep(2000).then(() => "still open" as const)]);
+const event = (is: string, about: object = {}, data: object = { what: "system" }) => store.change((tx) => void tx.events.add({ at: 0, about, is, data }));
+
+test("signing out ends the live line at once, also from another session", async () => {
+  const [one, two] = [await signIn(), await signIn()];
+  const own = line(one.cookie);
+  const other = line(two.cookie);
+  await Bun.sleep(50);
+  await post("person.sign_out", {}, { cookie: one.cookie, [CSRF_HEADER]: one.csrf });
+  expect(await within(own)).not.toBe("still open");
+  expect(await within(other)).toBe("still open");
+
+  const third = await signIn();
+  await post("person.sign_out", { everywhere: true }, { cookie: third.cookie, [CSRF_HEADER]: third.csrf });
+  expect(await within(other)).not.toBe("still open");
+});
+
+test("an event isn't written for a session that has ended", async () => {
+  const session = await signIn();
+  const heard = line(session.cookie);
+  await Bun.sleep(50);
+  services.people.close(session.cookie.split("=")[1] ?? "");
+  event("changed");
+  const text = await within(heard);
+  expect(text).not.toBe("still open");
+  expect(text).not.toContain("data:");
+});
+
+test("a reader that doesn't read gets no pile of beats and is cut off after a minute", async () => {
+  const session = await signIn();
+  const execution = realClock.newId() as never;
+  await logs.create(execution);
+  await logs.append(execution, [{ at: 0, stream: "out", text: "x".repeat(8_000_000), position: 0 }]);
+  let text = "";
+  let closed = false;
+  const socket = connect(server.port, "127.0.0.1");
+  socket.on("data", (part) => {
+    text += part;
+  });
+  socket.on("close", () => {
+    closed = true;
+  });
+  const topics = encodeURIComponent(JSON.stringify([{ log: execution }]));
+  socket.write(`GET ${LIVE_PATH}?topics=${topics} HTTP/1.1\r\nHost: x\r\nCookie: ${session.cookie}\r\n\r\n`);
+  await Bun.sleep(100);
+  const fill = async () => {
+    socket.pause();
+    for (let i = 0; i < 3; i++) event("log", { execution }, { from: 0, to: 1 });
+    await Bun.sleep(300);
+  };
+
+  // Three beats are due while nothing is read, then the reader goes on.
+  await fill();
+  for (let i = 0; i < 3; i++) clock.pass(15_000);
+  socket.resume();
+  for (let i = 0; i < 100 && text.length < 24_000_000; i++) await Bun.sleep(20);
+  expect(closed).toBe(false);
+  expect(text.length).toBeGreaterThan(24_000_000);
+  expect(text.split(": alive").length - 1).toBeLessThanOrEqual(1);
+
+  // Now it stays away for more than a minute.
+  text = "";
+  await fill();
+  clock.pass(61_000);
+  await Bun.sleep(100);
+  socket.resume();
+  for (let i = 0; i < 40 && !closed; i++) await Bun.sleep(50);
+  expect(closed).toBe(true);
+  expect(text.length).toBeLessThan(20_000_000);
 });
