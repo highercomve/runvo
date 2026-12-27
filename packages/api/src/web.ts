@@ -34,8 +34,12 @@ export const READS: readonly Action[] = [
   "system.audit",
 ];
 export const CSRF_HEADER = "x-runvo-csrf";
-/** Server-sent events: `id` is the event's number, `data` a `LiveEvent`. A client that was away sends `after=<number>`. A comment line every 15 seconds shows that the line is alive. */
+/** Who asks: a browser by its cookie, the CLI by `Authorization: Bearer <key>`, on every path below too.
+ *  `?topics=<JSON array of Topic>`. Server-sent events: `id` is the event's number, `data` a `LiveEvent`. A client that was away sends `after=<number>`. Without `after` only new events come. The headers are sent at once. A comment line every 15 seconds shows that the line is alive. */
 export const LIVE_PATH = "/api/live";
+/** The bytes as a download (`attachment`), status 200, or a `Result` with its status. */
 export const filePath = (file: string): string => `/api/files/${file}`;
+/** A WebSocket: binary messages with keys from the client, with output from the server. */
+export const terminalPath = (id: string): string => `/api/terminals/${encodeURIComponent(id)}`;
 const status: Record<Problem["code"], number> = { invalid: 400, signed_out: 401, not_allowed: 403, not_found: 404, changed_meanwhile: 409, paused: 409, locked: 423, unavailable: 503 };
 export const statusOf = (result: Result<unknown>): number => (result.ok ? 200 : status[result.problems[0]?.code ?? "unavailable"]);

@@ -1,4 +1,45 @@
-import { notBuilt } from "@runvo/core";
+import { chmod, rename } from "node:fs/promises";
+import { browserPlatform, bytes, closable, opened } from "./browser";
+import { KEY } from "./client";
 import type { Platform } from "./interfaces";
 
-export const bunPlatform = (_: { server: string; keepIn: string }): Platform => notBuilt("Platform");
+/** `keepIn` is a file that only its user can read. */
+export const bunPlatform = ({ server, keepIn }: { server: string; keepIn: string }): Platform => {
+  const at = (path: string) => new URL(path, server);
+  const kept = async (): Promise<Record<string, string>> => ((await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
+  /** Streams and sockets get no headers from the client, so the key is added here, only towards our server. */
+  const proof = async (url: URL): Promise<Record<string, string>> => {
+    const key = url.host === new URL(server).host ? (await kept())[KEY] : undefined;
+    return key ? { authorization: `Bearer ${key}` } : {};
+  };
+  const web = browserPlatform();
+  return {
+    ...web,
+    async request(path, options) {
+      const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), redirect: "error" });
+      return { status: response.status, body: await response.text() };
+    },
+    download: (path, headers) => bytes(at(path), headers),
+    stream: (path, after) => closable(at(path), () => proof(at(path)), after),
+    async socket(path) {
+      const url = at(path);
+      url.protocol = url.protocol.replace("http", "ws");
+      // Bun's sockets take headers, but the DOM's type of `WebSocket`, which wins here, doesn't say so.
+      const socket: WebSocket = Reflect.construct(WebSocket, [url, { headers: await proof(at(path)) }]);
+      return opened(socket);
+    },
+    keep: {
+      get: async (name) => (await kept())[name],
+      async set(name, value) {
+        const all = await kept();
+        if (value === undefined) delete all[name];
+        else all[name] = value;
+        const next = `${keepIn}.new`;
+        await Bun.write(next, JSON.stringify(all), { mode: 0o600 });
+        await chmod(next, 0o600);
+        await rename(next, keepIn);
+      },
+    },
+    online: { now: () => true, changed: () => () => {} },
+  };
+};

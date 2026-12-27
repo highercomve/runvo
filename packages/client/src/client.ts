@@ -1,0 +1,118 @@
+import { API, filePath, type Operations, terminalPath } from "@runvo/api";
+import { type Action, ok, refuse } from "@runvo/core";
+import { headersOf, makeCalls, type Proof } from "./calls";
+import type { Calls, MakeClient, Session, Transfers } from "./interfaces";
+import { makeLiveLine } from "./live";
+import { makeViews } from "./views";
+import { box } from "./watched";
+
+/** The name under which a key is kept. A platform without cookies reads it for its streams and sockets. */
+export const KEY = "key";
+const updateNeeded = () => refuse("unavailable", "This app doesn't fit the server. Update needed.");
+
+export const makeClient: MakeClient = (address, platform) => {
+  const server = address.replace(/\/$/, "");
+  const proof: Proof = {};
+  const state = box<ReturnType<Session["state"]["now"]>>("unknown");
+  const signedOut = () => {
+    if (state.now() !== "update_needed") state.set("signed_out");
+  };
+  const calls = makeCalls(server, platform, proof, signedOut);
+  const ready = platform.keep.get(KEY).then((key) => {
+    proof.key = key;
+  });
+
+  let checked: Promise<void> | undefined;
+  const check = () => {
+    checked ??= ready.then(async () => {
+      const status = await calls.once("system.status", {}, "");
+      if (!status?.ok) checked = undefined;
+      else state.set(status.value.api !== API ? "update_needed" : status.value.signedIn ? "signed_in" : "signed_out");
+    });
+    return checked;
+  };
+  const recheck = () => {
+    checked = undefined;
+    void check();
+  };
+
+  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"]) => {
+    await check();
+    return state.now() === "update_needed" ? updateNeeded() : calls.call(action, input);
+  };
+
+  const live = makeLiveLine(server, platform, {
+    wanted: () => state.now() !== "signed_out" && state.now() !== "update_needed",
+    renew: (event) => views.renew(event),
+    broke: recheck,
+  });
+  const views = makeViews(call, live);
+
+  let before = state.now();
+  state.changed(() => {
+    const now = state.now();
+    if (now === "signed_out" || now === "update_needed" || before === "signed_out") {
+      live.sync();
+      views.forget();
+    }
+    before = now;
+  });
+  live.line.state.changed(() => {
+    if (live.line.state.now() === "connected") views.retryFailed();
+  });
+  platform.online.changed((online) => {
+    live.sync();
+    if (online) recheck();
+  });
+  void check();
+
+  const session: Session = {
+    state,
+    async signIn(given) {
+      await check();
+      if (state.now() === "update_needed") return updateNeeded();
+      if ("key" in given) {
+        const previous = proof.key;
+        proof.key = given.key;
+        await platform.keep.set(KEY, given.key);
+        const me = await calls.call("person.me", {});
+        if (!me.ok) {
+          proof.key = previous;
+          await platform.keep.set(KEY, previous);
+          return me;
+        }
+      } else {
+        const result = await calls.call("person.sign_in", given);
+        if (!result.ok) return result;
+      }
+      proof.csrf = undefined;
+      state.set("signed_in");
+      return ok(null);
+    },
+    async signOut() {
+      await ready;
+      // A key is only forgotten here. A cookie counts as gone once the server says so.
+      if (!proof.key) {
+        const result = await calls.call("person.sign_out", {});
+        if (!result.ok && result.problems[0]?.code !== "signed_out") return;
+      }
+      proof.key = undefined;
+      proof.csrf = undefined;
+      await platform.keep.set(KEY, undefined);
+      signedOut();
+    },
+  };
+
+  const transfers: Transfers = {
+    async download(file) {
+      await ready;
+      return platform.download(server + filePath(file), headersOf(proof));
+    },
+    async terminal(id) {
+      const socket = await platform.socket(`${server}${terminalPath(id)}`);
+      return { type: (keys) => socket.send(keys), shown: socket.received, close: () => socket.close() };
+    },
+  };
+
+  return { call, watch: views.watch, live: live.line, transfers, session };
+};

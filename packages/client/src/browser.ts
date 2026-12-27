@@ -1,4 +1,131 @@
-import { notBuilt } from "@runvo/core";
 import type { Platform } from "./interfaces";
 
-export const browserPlatform = (): Platform => notBuilt("Platform");
+/** The server sends a line every 15 seconds; this much silence means the connection is dead. */
+const SILENCE = 45_000;
+
+/** Server-sent events over `fetch`. The first item, with empty data, says that the line is open. */
+export async function* events(url: URL, headers: Record<string, string>, after: number | undefined, abort: AbortController) {
+  if (after !== undefined) url.searchParams.set("after", String(after));
+  let silent = setTimeout(() => abort.abort(), SILENCE);
+  try {
+    const response = await fetch(url, { headers: { ...headers, accept: "text/event-stream" }, signal: abort.signal, cache: "no-store", redirect: "error" });
+    if (!response.ok || !response.body) throw new Error(`live line refused: ${response.status}`);
+    yield { number: after ?? 0, data: "" };
+    const reader = response.body.getReader();
+    const text = new TextDecoder();
+    let rest = "";
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      clearTimeout(silent);
+      silent = setTimeout(() => abort.abort(), SILENCE);
+      const blocks = (rest + text.decode(chunk.value, { stream: true })).split("\n\n");
+      rest = blocks.pop() ?? "";
+      for (const block of blocks) {
+        const field = (name: string) => block.split("\n").flatMap((line) => (line.startsWith(`${name}:`) ? [line.slice(name.length + 1).replace(/^ /, "")] : []));
+        const data = field("data").join("\n");
+        if (data) yield { number: Number(field("id")[0]), data };
+      }
+    }
+  } finally {
+    clearTimeout(silent);
+    abort.abort();
+  }
+}
+
+/** The bytes of a file. Only the wait for its beginning is limited, since a large file takes its time. */
+export async function bytes(url: URL, headers: Record<string, string>): Promise<AsyncIterable<Uint8Array>> {
+  const abort = new AbortController();
+  const slow = setTimeout(() => abort.abort(), 60_000);
+  const response = await fetch(url, { headers, signal: abort.signal, cache: "no-store", redirect: "error" }).finally(() => clearTimeout(slow));
+  if (!response.ok) {
+    abort.abort();
+    throw new Error(`the file can't be downloaded: ${response.status}`);
+  }
+  return (async function* () {
+    const reader = response.body?.getReader();
+    try {
+      for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) yield part.value;
+    } finally {
+      abort.abort();
+    }
+  })();
+}
+
+/** Ending the loop closes the connection at once, also while it waits for the next event. */
+export function closable(url: URL, headers: () => Promise<Record<string, string>>, after: number | undefined) {
+  const abort = new AbortController();
+  const lines = (async function* () {
+    yield* events(url, await headers(), after, abort);
+  })();
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => lines.next(),
+      return: () => {
+        abort.abort();
+        return lines.return();
+      },
+    }),
+  };
+}
+
+export function opened(socket: WebSocket): ReturnType<Platform["socket"]> {
+  socket.binaryType = "arraybuffer";
+  const received = new ReadableStream<Uint8Array>({
+    start(out) {
+      socket.addEventListener("message", (event) => out.enqueue(typeof event.data === "string" ? new TextEncoder().encode(event.data) : new Uint8Array(event.data)));
+      socket.addEventListener("close", () => out.close());
+    },
+    cancel: () => socket.close(),
+  });
+  async function* chunks() {
+    const reader = received.getReader();
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) yield chunk.value;
+  }
+  return new Promise((done, fail) => {
+    socket.addEventListener("error", () => fail(new Error("the connection can't be opened")));
+    socket.addEventListener("open", () => done({ send: (data) => socket.send(new Uint8Array(data)), received: chunks(), close: () => socket.close() }));
+  });
+}
+
+/** A UUIDv7: the time, then random digits. */
+export function newId(): string {
+  const time = Date.now().toString(16).padStart(12, "0");
+  return `${time.slice(0, 8)}-${time.slice(8)}-7${crypto.randomUUID().slice(15)}`;
+}
+
+export const browserPlatform = (): Platform => {
+  const at = (path: string) => new URL(path, location.href);
+  return {
+    async request(path, options) {
+      const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), cache: "no-store" });
+      return { status: response.status, body: await response.text() };
+    },
+    download: (path, headers) => bytes(at(path), headers),
+    stream: (path, after) => closable(at(path), async () => ({}), after),
+    socket: (path) => {
+      const url = at(path);
+      url.protocol = url.protocol.replace("http", "ws");
+      return opened(new WebSocket(url));
+    },
+    // The sign-in is a cookie that the browser keeps by itself.
+    keep: { get: async () => undefined, set: async () => {} },
+    online: {
+      now: () => navigator.onLine,
+      changed(tell) {
+        const on = () => tell(true);
+        const off = () => tell(false);
+        addEventListener("online", on);
+        addEventListener("offline", off);
+        return () => {
+          removeEventListener("online", on);
+          removeEventListener("offline", off);
+        };
+      },
+    },
+    newId,
+    now: () => Date.now(),
+    after(milliseconds, work) {
+      const timer = setTimeout(work, milliseconds);
+      return () => clearTimeout(timer);
+    },
+  };
+};

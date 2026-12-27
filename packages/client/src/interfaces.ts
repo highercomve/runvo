@@ -5,7 +5,9 @@ import type * as c from "@runvo/core";
 /** What differs between a browser, a phone and a terminal. Each program brings its own small version. */
 export interface Platform {
   request(path: string, options: { method: "GET" | "POST"; body?: string; headers?: Record<string, string> }): Promise<{ status: number; body: string }>;
-  /** Ending the loop over it closes the connection. */
+  /** A file. Throws if the server refuses it; ending the loop stops the transfer. */
+  download(path: string, headers: Record<string, string>): Promise<AsyncIterable<Uint8Array>>;
+  /** The first item has empty `data` and says that the line is open. Ending the loop closes it. */
   stream(path: string, after: number | undefined): AsyncIterable<{ number: number; data: string }>;
   socket(path: string): Promise<{ send(data: Uint8Array): void; received: AsyncIterable<Uint8Array>; close(): void }>;
   /** Browser: the sign-in cookie, nothing is kept here. CLI: a file only its user can read. Phone: the key store. */
