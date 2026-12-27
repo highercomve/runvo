@@ -1,13 +1,38 @@
-import { constants, Database } from "bun:sqlite";
-import { closeSync, fsyncSync, openSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { constants, Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type RunId, reached } from "@runvo/core";
 import type { Job, Page, ReadTx, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 import { replaceFile } from "./disk";
 
-const migrations = ["001.sql"];
+const migrations = ["001.sql", "002.sql"];
 const mib = 1024 * 1024;
-type Query = Database["query"];
+type Query = <R = unknown>(sql: string) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
+
+function queries(db: Database, check: () => void = () => {}): Query {
+  return <R>(sql: string) => {
+    function use<T>(work: (statement: Statement<R, SQLQueryBindings[]>) => T): T {
+      check();
+      const statement = db.prepare<R, SQLQueryBindings[]>(sql);
+      try {
+        try {
+          return work(statement);
+        } finally {
+          statement.finalize();
+        }
+      } catch (error) {
+        if (db.inTransaction && error instanceof Error && "code" in error && error.code === "SQLITE_FULL") db.run("ROLLBACK");
+        throw error;
+      }
+    }
+    return {
+      all: (...args) => use((statement) => statement.all(...args)),
+      get: (...args) => use((statement) => statement.get(...args)),
+      run: (...args) => use((statement) => statement.run(...args)),
+    };
+  };
+}
 type Body = { body: string };
 type JobRow = Body & { id: number; due: number; tries: number };
 
@@ -16,6 +41,7 @@ function transact<T>(db: Database, work: () => T, write: boolean): T {
   db.run(write ? "BEGIN IMMEDIATE" : "BEGIN");
   try {
     const answer = syncAnswer(work());
+    if (!db.inTransaction) throw new Error("The transaction has ended.");
     db.run("COMMIT");
     return answer;
   } catch (error) {
@@ -29,9 +55,10 @@ function decode<T>(body: string): T {
 }
 
 function migrate(db: Database, setup: boolean): void {
-  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+  const query = queries(db);
+  const version = query<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
   if (version > migrations.length) throw new Error("This database needs a newer version of Runvo.");
-  if (!version && (!setup || db.query("SELECT 1 FROM sqlite_schema LIMIT 1").get())) throw new Error("The database has not been set up.");
+  if (!version && (!setup || query("SELECT 1 FROM sqlite_schema LIMIT 1").get())) throw new Error("The database has not been set up.");
   transact(
     db,
     () => {
@@ -45,42 +72,57 @@ function migrate(db: Database, setup: boolean): void {
   );
 }
 
-function reserve(db: Database, file: string, startup: boolean, setup = false): void {
-  // A process may have died between committing the padding and releasing it.
-  if (startup && db.query("SELECT 1 FROM reserve LIMIT 1").get()) db.run("DELETE FROM reserve");
-  const pages = db.query<{ freelist_count: number }, []>("PRAGMA freelist_count").get()?.freelist_count ?? 0;
-  const pageSize = db.query<{ page_size: number }, []>("PRAGMA page_size").get()?.page_size ?? 0;
-  const room = pages * pageSize;
-  const target = 256 * mib;
-  const walSize = startup ? (statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) : target;
-  if (room >= target / 4 && walSize >= target) return;
+function reserve(db: Database, file: string, target: number, startup: boolean, setup = false): void {
+  const query = queries(db);
+  const release = () => {
+    if (query("SELECT 1 FROM reserve LIMIT 1").get()) {
+      db.run("DELETE FROM reserve");
+      db.run("PRAGMA wal_checkpoint(PASSIVE)");
+    }
+  };
+  try {
+    // This may be padding left by a process killed before it could release it.
+    release();
+    if (!target) return;
+    const pages = query<{ freelist_count: number }>("PRAGMA freelist_count").get()?.freelist_count ?? 0;
+    const pageSize = query<{ page_size: number }>("PRAGMA page_size").get()?.page_size ?? 0;
+    const room = pages * pageSize;
+    const walSize = startup ? (statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) : target;
+    if (room >= target / 4 && walSize >= target) return;
 
-  const amount = Math.ceil(Math.max(target - room, walSize < target ? target : 0) / mib);
-  if (!setup) {
-    const disk = statfsSync(dirname(file));
-    if (disk.bavail * disk.bsize < 2 * amount * mib) return;
+    const amount = Math.ceil(Math.max(target - room, walSize < target ? target : 0) / mib);
+    if (!setup) {
+      const disk = statfsSync(dirname(file));
+      if (disk.bavail * disk.bsize < 2 * amount * mib) return;
+    }
+    // Commit the padding so that SQLite allocates both the database and WAL blocks.
+    transact(
+      db,
+      () => {
+        const add = query("INSERT INTO reserve VALUES (zeroblob(?))");
+        for (let i = 0; i < amount; i++) add.run(mib);
+      },
+      true,
+    );
+    db.run("PRAGMA wal_checkpoint(PASSIVE)");
+    release();
+  } catch (error) {
+    try {
+      release();
+    } catch {
+      // A later change or open retries cleanup if the database still cannot write.
+    }
+    if (setup) throw error;
   }
-  // The freelist and WAL keep the space after the padding rows are removed.
-  transact(
-    db,
-    () => {
-      const add = db.query("INSERT INTO reserve VALUES (zeroblob(?))");
-      for (let i = 0; i < amount; i++) add.run(mib);
-    },
-    true,
-  );
-  db.run("PRAGMA wal_checkpoint(PASSIVE)");
-  db.run("DELETE FROM reserve");
-  db.run("PRAGMA wal_checkpoint(PASSIVE)");
 }
 
-function connect(file: string, setup: boolean): Database {
+function connect(file: string, setup: boolean, target: number): Database {
   const db = new Database(file, { readwrite: true, create: false, strict: true });
   try {
     db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1");
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1]));
     migrate(db, setup);
-    reserve(db, file, true, setup);
+    reserve(db, file, target, true, setup);
     return db;
   } catch (error) {
     db.close(true);
@@ -88,13 +130,13 @@ function connect(file: string, setup: boolean): Database {
   }
 }
 
-export function createStore(file: string): void {
+export function createStore(file: string, target = 256 * mib): void {
   try {
     closeSync(openSync(file, "wx", 0o600));
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
   }
-  connect(file, true).close(true);
+  connect(file, true, target).close(true);
   const directory = openSync(dirname(file), "r");
   try {
     fsyncSync(directory);
@@ -104,28 +146,54 @@ export function createStore(file: string): void {
 }
 
 function find<R>(query: Query, name: keyof Tables, where: Partial<R>, page?: Page): R[] {
-  const next = page?.next;
   if (page && page.limit <= 0) return [];
-  const rows = query<Body, [string | null, string | null]>(`SELECT body FROM ${name} WHERE (? IS NULL OR id < ?) ORDER BY id DESC`).iterate(next ?? null, next ?? null);
-  const fields = Object.entries(where).filter(([, value]) => value !== undefined);
-  const found: R[] = [];
-  for (const { body } of rows) {
-    const row = decode<R & Record<string, unknown>>(body);
-    if (fields.every(([field, value]) => Bun.deepEquals(row[field], value))) found.push(row);
-    if (page && found.length >= page.limit) break;
+  const conditions: string[] = [];
+  const params: SQLQueryBindings[] = [];
+  const complex: [string, unknown][] = [];
+  for (const [field, value] of Object.entries(where)) {
+    if (value === undefined) continue;
+    if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(field) || (value !== null && !["string", "number", "boolean"].includes(typeof value))) {
+      complex.push([field, value]);
+      continue;
+    }
+    const path = `'$.${field}'`;
+    const column = field === "id" ? "id" : `json_extract(body, ${path})`;
+    if (typeof value === "string" || typeof value === "number") {
+      conditions.push(`${column} = ?`);
+      if (typeof value === "number" && field !== "id") conditions.push(`json_type(body, ${path}) IN ('integer', 'real')`);
+      params.push(value);
+    } else {
+      conditions.push(`json_type(body, ${path}) = ?`);
+      params.push(value === null ? "null" : value ? "true" : "false");
+    }
   }
-  return found;
+  if (page?.next !== undefined) {
+    conditions.push("id < ?");
+    params.push(page.next);
+  }
+  const filter = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
+  const limit = page && !complex.length ? " LIMIT ?" : "";
+  if (page && limit) params.push(Math.trunc(page.limit));
+  const found = query<Body>(`SELECT body FROM ${name}${filter} ORDER BY id DESC${limit}`)
+    .all(...params)
+    .map(({ body }) => decode<R & Record<string, unknown>>(body))
+    .filter((row) => complex.every(([field, value]) => Bun.deepEquals(row[field], value)));
+  return page && complex.length ? found.slice(0, page.limit) : found;
 }
 
-function table<N extends keyof Tables>(query: Query, name: N): Table<Tables[N]> {
+function table<N extends keyof Tables>(query: Query, name: N, check: () => void): Table<Tables[N]> {
+  check();
   type Row = Tables[N];
   const get = (id: Row["id"]): Row | undefined => {
-    const row = query<Body, [string]>(`SELECT body FROM ${name} WHERE id = ?`).get(id);
+    const row = query<Body>(`SELECT body FROM ${name} WHERE id = ?`).get(id);
     return row ? decode<Row>(row.body) : undefined;
   };
   return {
     get,
-    find: (where = {}, page) => find<Row>(query, name, where, page),
+    find: (where = {}, page) => {
+      check();
+      return find<Row>(query, name, where, page);
+    },
     add: (row) => void query(`INSERT INTO ${name} (id, body) VALUES (?, ?)`).run(row.id, JSON.stringify(row)),
     replace(was, row) {
       if (was.id !== row.id) throw new Error("A row keeps its id.");
@@ -137,16 +205,16 @@ function table<N extends keyof Tables>(query: Query, name: N): Table<Tables[N]> 
   };
 }
 
-function readTx(query: Query): ReadTx {
+function readTx(query: Query, check: () => void): ReadTx {
   return {
     table<N extends keyof Tables>(name: N) {
-      const { get, find } = table(query, name);
+      const { get, find } = table(query, name, check);
       return { get, find };
     },
     events: {
-      last: () => query<{ number: number }, []>("SELECT COALESCE(MAX(number), 0) AS number FROM events").get()?.number ?? 0,
+      last: () => query<{ number: number }>("SELECT COALESCE(MAX(number), 0) AS number FROM events").get()?.number ?? 0,
       after: (number, limit) =>
-        query<Body & { number: number }, [number, number]>("SELECT number, body FROM events WHERE number > ? ORDER BY number LIMIT ?")
+        query<Body & { number: number }>("SELECT number, body FROM events WHERE number > ? ORDER BY number LIMIT ?")
           .all(number, Math.max(0, limit))
           .map((row) => ({ ...decode<Omit<SavedEvent, "number">>(row.body), number: row.number })),
     },
@@ -159,7 +227,7 @@ function jobs(query: Query): Tx["jobs"] {
       query("INSERT INTO jobs (key, body, due) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE key = ? AND lease IS NULL)").run(job.key, JSON.stringify(job), job.notBefore ?? 0, job.key);
     },
     take(now, seconds): Taken | undefined {
-      const job = query<JobRow, [number, number]>("SELECT id, body, due, tries FROM jobs WHERE due <= ? AND until <= ? ORDER BY id LIMIT 1").get(now, now);
+      const job = query<JobRow>("SELECT id, body, due, tries FROM jobs WHERE due <= ? AND until <= ? ORDER BY id LIMIT 1").get(now, now);
       if (!job) return;
       const tries = job.tries + 1;
       const lease = String(tries);
@@ -172,10 +240,10 @@ function jobs(query: Query): Tx["jobs"] {
   };
 }
 
-function changeTx(query: Query): Tx {
-  const read = readTx(query);
+function changeTx(query: Query, check: () => void): Tx {
+  const read = readTx(query, check);
   return {
-    table: (name) => table(query, name),
+    table: (name) => table(query, name, check),
     events: {
       ...read.events,
       add(event) {
@@ -186,43 +254,54 @@ function changeTx(query: Query): Tx {
     jobs: jobs(query),
     claim(key, run): RunId {
       query("INSERT INTO start_keys VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(key, run);
-      const claimed = query<{ run: RunId }, [string]>("SELECT run FROM start_keys WHERE key = ?").get(key);
+      const claimed = query<{ run: RunId }>("SELECT run FROM start_keys WHERE key = ?").get(key);
       if (!claimed) throw new Error("The start key was not saved.");
       return claimed.run;
     },
   };
 }
 
-export function openStore(database: string): Store {
+export function openStore(database: string, target = 256 * mib): Store {
   const file = realpathSync(database);
-  const db = connect(file, false);
+  const db = connect(file, false, target);
   const listeners = new Set<(upTo: number) => void>();
 
-  function transaction<T>(work: (query: Query) => T, write: boolean): T {
-    return transact(
-      db,
-      () => {
-        let active = true;
-        const query: Query = (sql) => {
-          if (!active) throw new Error("The transaction has ended.");
-          return db.query(sql);
-        };
-        try {
-          return work(query);
-        } finally {
-          active = false;
-        }
-      },
-      write,
-    );
+  let inside = false;
+
+  function outside(): void {
+    if (inside) throw new Error("A transaction cannot contain another transaction.");
+  }
+
+  function transaction<T>(work: (query: Query, check: () => void) => T, write: boolean): T {
+    outside();
+    inside = true;
+    try {
+      return transact(
+        db,
+        () => {
+          let active = true;
+          const check = () => {
+            if (!active || !db.inTransaction) throw new Error("The transaction has ended.");
+          };
+          try {
+            return work(queries(db, check), check);
+          } finally {
+            active = false;
+          }
+        },
+        write,
+      );
+    } finally {
+      inside = false;
+    }
   }
 
   return {
     change(work) {
-      if (db.inTransaction) throw new Error("A transaction cannot contain another transaction.");
-      reserve(db, file, false);
-      const saved = transaction((query) => {
-        const tx = changeTx(query);
+      outside();
+      reserve(db, file, target, false);
+      const saved = transaction((query, check) => {
+        const tx = changeTx(query, check);
         const before = tx.events.last();
         const answer = work(tx);
         const last = tx.events.last();
@@ -234,21 +313,33 @@ export function openStore(database: string): Store {
       }
       return saved.answer;
     },
-    read: (work) => transaction((query) => work(readTx(query)), false),
+    read: (work) => transaction((query, check) => work(readTx(query, check)), false),
     saved(tell) {
       listeners.add(tell);
       return () => void listeners.delete(tell);
     },
     async snapshot(to) {
-      if (db.inTransaction) throw new Error("A snapshot cannot run in a transaction.");
+      outside();
       const target = join(realpathSync(dirname(to)), basename(to));
-      if ([file, `${file}-wal`, `${file}-shm`, `${file}-journal`].includes(target)) throw new Error("A snapshot needs a separate file.");
-      await replaceFile(target, async (temporary) => {
-        db.query("VACUUM INTO ?").run(temporary);
-      });
+      const vacant = () => {
+        if (["", "-wal", "-shm", "-journal"].some((suffix) => lstatSync(target + suffix, { throwIfNoEntry: false }))) {
+          throw new Error("A snapshot needs an unused destination.");
+        }
+      };
+      vacant();
+      await replaceFile(
+        target,
+        async (temporary) => {
+          queries(db)("VACUUM INTO ?").run(temporary);
+        },
+        async (temporary, destination) => {
+          vacant();
+          await link(temporary, destination);
+        },
+      );
     },
     close() {
-      if (db.inTransaction) throw new Error("The database cannot close in a transaction.");
+      outside();
       db.close(true);
       listeners.clear();
     },

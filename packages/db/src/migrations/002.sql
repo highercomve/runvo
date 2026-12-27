@@ -1,0 +1,12 @@
+CREATE INDEX runs_project ON runs (json_extract(body, '$.project'), id DESC);
+CREATE INDEX runs_pipeline ON runs (json_extract(body, '$.pipeline'), id DESC);
+CREATE INDEX runs_state ON runs (json_extract(body, '$.state'), id DESC);
+CREATE INDEX runs_queue_key ON runs (json_extract(body, '$.queueKey'), id DESC);
+CREATE INDEX executions_run ON executions (json_extract(body, '$.run'), id DESC);
+CREATE INDEX generations_run ON generations (json_extract(body, '$.run'), id DESC);
+CREATE INDEX pins_file ON pins (json_extract(body, '$.file'), id DESC);
+CREATE INDEX artifacts_run ON artifacts (json_extract(body, '$.run'), id DESC);
+CREATE INDEX pipelines_project ON pipelines (json_extract(body, '$.project'), id DESC);
+CREATE INDEX sessions_user ON sessions (json_extract(body, '$.user'), id DESC);
+CREATE INDEX pipeline_versions_pipeline ON pipeline_versions (json_extract(body, '$.pipeline'), id DESC);
+CREATE INDEX jobs_due ON jobs (due, until, id);

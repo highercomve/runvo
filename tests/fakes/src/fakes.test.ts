@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import type { ExecutionId } from "@runvo/core";
-import { fakeBackend, fakeClient, fakeClock, fakeStore, sampleId, sampleRun } from ".";
-import { storeContract } from "./store.contract";
+import { fakeBackend, fakeClient, fakeClock, fakeLogs, fakeStore, sampleId, sampleRun } from ".";
+import { logsContract, storeContract } from "./store.contract";
 
 storeContract("fake", fakeStore);
+logsContract("fake logs", fakeLogs);
 
 const spec = (n: number, epoch = 1) => ({
   owner: "run/build",

@@ -60,6 +60,38 @@ export function storeContract(name: string, open: () => Store): void {
     expect(find({ name: "odd" })).toEqual([3, 1]);
     expect(find({}, { limit: 2, next: project(4).id })).toEqual([3, 2]);
   });
+  check("reads two pages then saves a write", (store) => {
+    store.change((tx) => {
+      for (const n of [1, 2, 3]) tx.table("projects").add(project(n));
+    });
+    expect(store.read((tx) => tx.table("projects").find({}, { limit: 1 }))).toEqual([project(3)]);
+    expect(store.read((tx) => tx.table("projects").find({}, { limit: 1, next: project(3).id }))).toEqual([project(2)]);
+    store.change((tx) => tx.table("projects").add(project(4)));
+    expect(store.read((tx) => tx.table("projects").get(project(4).id))).toEqual(project(4));
+  });
+  check("rejects nested transactions and escaped transaction handles", (store) => {
+    const table = store.change((tx) => {
+      expect(() => store.read(() => 1)).toThrow();
+      expect(() => store.change(() => 1)).toThrow();
+      return tx.table("projects");
+    });
+    expect(() => table.get(project(1).id)).toThrow();
+    expect(() => table.add(project(1))).toThrow();
+    const read = store.read((tx) => tx.events);
+    expect(() => read.last()).toThrow();
+  });
+  check("closes after many different queries", (store) => {
+    store.change((tx) => {
+      tx.table("projects").add(project(1));
+      tx.events.add({ at: 1, about: {}, is: "made", data: null });
+      tx.jobs.add({ key: "close", job: { do: "tidy_up" } });
+    });
+    store.read((tx) => {
+      tx.table("projects").find({}, { limit: 1 });
+      tx.events.after(0, 5);
+      tx.table("settings").get("missing");
+    });
+  });
   check("gives a job to one taker, and again when the lease has ended", (store) => {
     const take = (now: number) => store.change((tx) => tx.jobs.take(now, 10));
     store.change((tx) => {
@@ -106,3 +138,5 @@ export function storeContract(name: string, open: () => Store): void {
     expect(() => store.change(async () => 1)).toThrow();
   });
 }
+
+export { logsContract } from "./logs.contract";

@@ -1,19 +1,22 @@
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { Files } from "@runvo/ports";
-import { makeFolder, pathFor, removeFile, replaceFile } from "./disk";
+import { pathFor, prepareFolder, removeFile, replaceFile } from "./disk";
 
 export function openFiles(folder: string): Files {
+  const ready = prepareFolder(folder);
+  void ready.catch(() => {});
   return {
     async save(id, data) {
       const file = pathFor(folder, id);
-      await makeFolder(folder);
+      await ready;
       return replaceFile(file, async (temporary) => {
         const hash = new Bun.CryptoHasher("sha256");
         let size = 0;
         await pipeline(
           data,
           async function* (chunks: AsyncIterable<Uint8Array>) {
+            await ready;
             for await (const chunk of chunks) {
               hash.update(chunk);
               size += chunk.byteLength;
@@ -26,8 +29,12 @@ export function openFiles(folder: string): Files {
       });
     },
     async *read(id) {
+      await ready;
       for await (const chunk of createReadStream(pathFor(folder, id))) yield chunk;
     },
-    remove: (id) => removeFile(pathFor(folder, id)),
+    async remove(id) {
+      await ready;
+      await removeFile(pathFor(folder, id));
+    },
   };
 }

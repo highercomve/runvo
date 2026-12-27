@@ -1,4 +1,4 @@
-import { mkdir, open, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readdir, rename, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 
 export function pathFor(folder: string, id: string): string {
@@ -19,14 +19,26 @@ export async function syncFolder(folder: string): Promise<void> {
   }
 }
 
-export async function makeFolder(folder: string): Promise<void> {
+export async function prepareFolder(folder: string): Promise<void> {
   const full = resolve(folder);
-  await mkdir(full, { recursive: true, mode: 0o700 });
-  // Sync ancestors too, since another concurrent call may have just created one.
-  for (let path = full; ; path = dirname(path)) {
-    await syncFolder(path);
-    if (path === dirname(path)) break;
+  const first = await mkdir(full, { recursive: true, mode: 0o700 });
+  if (first) {
+    const parent = dirname(first);
+    for (let path = full; ; path = dirname(path)) {
+      await syncFolder(path);
+      if (path === parent) break;
+    }
   }
+  const leftovers = (await readdir(full)).filter((name) => /^\.[a-zA-Z0-9_-]+(?:\.position)?\.[0-9a-f-]{36}\.tmp$/.test(name));
+  if (!leftovers.length) return;
+  await Promise.all(
+    leftovers.map((name) =>
+      unlink(join(full, name)).catch((error: unknown) => {
+        if (!missing(error)) throw error;
+      }),
+    ),
+  );
+  await syncFolder(full);
 }
 
 export async function removeFile(file: string): Promise<void> {
@@ -42,7 +54,7 @@ export async function removeFile(file: string): Promise<void> {
   }
 }
 
-export async function replaceFile<T>(file: string, write: (temporary: string) => Promise<T>): Promise<T> {
+export async function replaceFile<T>(file: string, write: (temporary: string) => Promise<T>, publish = rename): Promise<T> {
   const folder = dirname(file);
   const temporary = join(folder, `.${basename(file)}.${crypto.randomUUID()}.tmp`);
   await (await open(temporary, "wx", 0o600)).close();
@@ -54,7 +66,10 @@ export async function replaceFile<T>(file: string, write: (temporary: string) =>
     } finally {
       await handle.close();
     }
-    await rename(temporary, file);
+    await publish(temporary, file);
+    await unlink(temporary).catch((error: unknown) => {
+      if (!missing(error)) throw error;
+    });
     await syncFolder(folder);
     return answer;
   } catch (error) {

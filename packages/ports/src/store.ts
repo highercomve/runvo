@@ -8,7 +8,7 @@ export interface Store {
   read<T>(work: (tx: ReadTx) => Now<T>): T;
   /** Called after a transaction that added events is safely saved. */
   saved(tell: (upTo: number) => void): () => void;
-  /** A consistent copy for the backup. */
+  /** A consistent copy for the backup. The server pauses while SQLite copies it. */
   snapshot(to: string): Promise<void>;
   close(): void;
 }
