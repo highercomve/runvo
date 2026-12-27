@@ -120,6 +120,8 @@ dockerTest(
       const [publicStep, listedStep, ...closed] = alive;
       if (!publicStep || !listedStep) throw new Error("Missing test executions");
       const first = await networks.make(publicStep, "any_public");
+      // A step that may reach something is told where its way out is.
+      expect(first.proxy).toMatch(/^http:\/\/10\.213\.\d+\.\d+:3128$/);
       const inspection = JSON.parse(await docker("network", "inspect", "--format", "{{json .}}", first.name));
       expect(inspection.Internal).toBe(true);
       expect(inspection.Options["com.docker.network.bridge.gateway_mode_ipv4"]).toBe("isolated");

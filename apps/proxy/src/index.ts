@@ -1,7 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { chmodSync, readFileSync } from "node:fs";
 import { BlockList, connect, createServer, isIP, isIPv4, type Socket } from "node:net";
-import { PROXY_SOCKET, type ProxyRule, proxyRule } from "@runvo/protocol";
+import { PROXY_PORT, PROXY_SOCKET, type ProxyRule, proxyRule } from "@runvo/protocol";
 import { greeting, greetingLimit } from "./hello";
 
 const blocked = new BlockList();
@@ -235,4 +235,4 @@ function tunnel(client: Socket, head: Buffer, host: string, address: string, lis
   if (client.listenerCount("data") && !client.destroyed) client.resume();
 }
 
-if (import.meta.main) proxyServers().server.listen(3128, "0.0.0.0");
+if (import.meta.main) proxyServers().server.listen(PROXY_PORT, "0.0.0.0");

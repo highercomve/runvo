@@ -99,7 +99,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
     if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
-    const id = await containers.create(spec, network.name, prepared.value.mounts);
+    const id = await containers.create(spec, network.name, prepared.value.mounts, network.proxy);
     reached("runner.created");
     return id;
   }

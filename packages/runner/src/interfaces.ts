@@ -25,7 +25,7 @@ export interface Gate {
 export type ContainerFacts = { id: string; state: "created" | "running" | "exited" | "missing"; started: boolean; exit?: number; endedAt?: c.Time };
 /** Docker's Engine API, only what we use. The template is built here, never taken from a request. */
 export interface Containers {
-  create(spec: LaunchSpec, network: string, mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[]): Promise<string>;
+  create(spec: LaunchSpec, network: string, mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[], proxy?: string): Promise<string>;
   start(id: string): Promise<void>;
   signal(id: string, how: "term" | "kill"): Promise<void>;
   look(id: string): Promise<ContainerFacts>;
@@ -40,7 +40,7 @@ export interface Images {
 }
 export interface Networks {
   /** Journaled first. Ready only when the proxy has confirmed the rules. */
-  make(execution: c.ExecutionId, hosts: string[] | "any_public"): Promise<{ name: string }>;
+  make(execution: c.ExecutionId, hosts: string[] | "any_public"): Promise<{ name: string /** Its address in this network, for a step that may reach anything. */; proxy?: string }>;
   remove(execution: c.ExecutionId): Promise<void>;
   /** At boot and after the proxy was away: rules again, leftovers gone. */
   restore(alive: c.ExecutionId[]): Promise<void>;

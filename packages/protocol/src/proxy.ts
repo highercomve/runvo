@@ -3,6 +3,8 @@ import { id } from "@runvo/core";
 import { z } from "zod";
 
 export const PROXY_SOCKET = "/run/runvo-proxy/proxy.sock";
+/** Where steps reach the proxy in their own network. */
+export const PROXY_PORT = 3128;
 export const proxyRule = z.strictObject({
   /** The network's id, and its subnet: a caller is known by the network it calls from. An unknown one gets nothing. */
   network: z.string(),

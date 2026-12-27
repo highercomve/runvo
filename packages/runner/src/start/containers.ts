@@ -47,8 +47,19 @@ const locked = (command: string[]) => ({
 const closed = { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, Init: true, RestartPolicy: { Name: "no" }, PidsLimit: 1024 };
 
 const markerOf = (execution: string) => `runvo log of ${execution}`;
+/** The usual names, in both spellings, since programs differ in which they read. Without these a step can't find its only way out. */
+function proxyEnvironment(proxy?: string): Record<string, string> {
+  if (!proxy) return {};
+  const names = { https_proxy: proxy, http_proxy: proxy, no_proxy: "localhost,127.0.0.1" };
+  return Object.fromEntries(
+    Object.entries(names).flatMap(([name, value]) => [
+      [name, value],
+      [name.toUpperCase(), value],
+    ]),
+  );
+}
 /** The one template for scripts. Nothing in it can be asked for except what `LaunchSpec` names. */
-export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>) {
+export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string) {
   if (spec.kind !== "script" || spec.script === undefined) throw new Refused(501, "This version can only run script steps.");
   if (spec.tools.length || spec.login) throw new Refused(501, "This version can't give a script tools or logins.");
   const marker = `echo '${markerOf(spec.execution)}'`;
@@ -56,7 +67,9 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
   return {
     ...locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${spec.script}`]),
     Image: spec.image,
-    Env: Object.entries({ ...spec.env, ...stepEnvironment, ...Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value])) }).map(([name, value]) => `${name}=${value}`),
+    Env: Object.entries({ ...spec.env, ...proxyEnvironment(proxy), ...stepEnvironment, ...Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value])) }).map(
+      ([name, value]) => `${name}=${value}`,
+    ),
     ...(mounts.some((mount) => mount.at === stepWorkingDirectory) && { WorkingDir: stepWorkingDirectory }),
     Labels: { ...labels, [EXECUTION]: spec.execution },
     HostConfig: {
@@ -94,8 +107,8 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
   }
   return {
     look,
-    async create(spec, network, mounts) {
-      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels))).Id;
+    async create(spec, network, mounts, proxy) {
+      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels, proxy))).Id;
     },
     start: async (id) => void (await docker.ask("POST", `/containers/${id}/start`)),
     async signal(id, how) {

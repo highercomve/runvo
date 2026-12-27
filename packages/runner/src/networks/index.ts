@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
 import { dirname, join } from "node:path";
 import { type ExecutionId, reached } from "@runvo/core";
-import { LABEL, type ProxyRule, type ProxyRules, proxyRule } from "@runvo/protocol";
+import { LABEL, PROXY_PORT, type ProxyRule, type ProxyRules, proxyRule } from "@runvo/protocol";
 import type { Networks, RunnerSettings } from "../interfaces";
 import { addressInventory, hostAddressReader, readInterval } from "./addresses";
 
@@ -248,7 +248,7 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
         markPresent.run(id, execution);
         await attach(row, id, addresses);
         if (savedHosts !== "[]") watchAddresses();
-        return { name: row.name };
+        return { name: row.name, ...(savedHosts !== "[]" && { proxy: `http://${gateway(row.subnet, 2)}:${PROXY_PORT}` }) };
       });
     },
     remove(execution) {

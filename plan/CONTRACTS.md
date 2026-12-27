@@ -311,6 +311,7 @@ A slot's folder is cleaned after each step and is free only when the cleaner has
 ## 7. Network
 
 - **One Docker network per execution**, internal, `gateway_mode_ipv4=isolated`, no IPv6, holding only the step and the proxy, with a small subnet from a reserved range. *Tested:* without isolated mode a container reached the host.
+- A step with hosts gets the proxy's address as `http_proxy`, `https_proxy` and `no_proxy`, in both spellings. Programs that ignore these names have no network.
 - The proxy knows an execution by the network it calls from. Rules belong to the network's id, must be confirmed before the `start`, and are removed before the subnet is released. An unknown network gets nothing. After a restart of the proxy the runner attaches it again and resends the rules.
 - It goes out over IPv4 only, resolves each name itself and **connects to exactly the address it checked**, for every connection and redirect. Only TLS on 443 unless the owner allowed another port, and the name in the TLS greeting must be the one asked for; none or an encrypted one is refused for hosts on a list. It logs host, bytes and decision.
 - Only public unicast addresses. Exceptions the owner named hold for that pipeline and for trusted runs, or as an approval lists them; the address of a Git server at home is approved with its connection.
