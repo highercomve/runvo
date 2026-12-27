@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "laws": [
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "an-answer-arrives-once"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "an-old-allow-never-counts"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "apps-share-one-library"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "done-means-files-are-safe"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "never-more-often-than-allowed"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "next-step-waits-for-the-group"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "no-end-with-an-open-question"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "no-log-line-twice-or-lost"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "nothing-old-starts-after-a-crash"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "one-run-for-each-key"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "programs-never-approve"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "stop-means-stop"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "strangers-can-do-nothing"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "the-agent-hears-what-may-have-run"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "unclear-waits-for-you"
+    },
+    {
+      "module": ".",
+      "document": "LAWS.md",
+      "law": "you-approve-knowledge"
+    }
+  ]
+}
