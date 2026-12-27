@@ -35,7 +35,7 @@ function stopMeansStop(facts: RunFacts, steps: Attempt[], attempt: Attempt) {
 }
 
 function unclearWaitsForYou(before: RunFacts, facts: RunFacts, event: RunEvent) {
-  if (event.is !== "ended" || (event.ending.known && !event.powerCut)) return;
+  if (event.is !== "ended" || (event.ending.known && !event.powerCut && !event.filesUnsafe)) return;
   const old = before.attempts.find((a) => a.id === event.attempt);
   const ended = facts.attempts.find((a) => a.id === event.attempt);
   if (!old || !ended || !active(old) || old.state === "collecting") return;
@@ -210,7 +210,13 @@ function simulate(seed: number, rounds: number, count: number) {
     } else {
       cell.phase = "done";
       const outcome = pick(5);
-      send({ is: "ended", attempt: attempt.id, ending: outcome === 0 ? { known: false } : { known: true, success: outcome >= 2, endedBeforeSignal: !cell.stopped } });
+      const filesUnsafe = pick(8) === 0;
+      send({
+        is: "ended",
+        attempt: attempt.id,
+        ending: outcome === 0 ? { known: false } : { known: true, success: outcome >= 2, endedBeforeSignal: !cell.stopped },
+        ...(filesUnsafe && { filesUnsafe: true as const }),
+      });
     }
   }
 
@@ -295,6 +301,11 @@ function simulate(seed: number, rounds: number, count: number) {
       everyKeptFileHasAnEnd(current, deliveries, facts);
       if (event.is === "ended" && before.attempts.some((a) => a.id === event.attempt && ["starting", "running"].includes(a.state))) {
         const a = facts.attempts.find((attempt) => attempt.id === event.attempt);
+        if (event.filesUnsafe && a) {
+          equal(a.resumeUntil, undefined, "unsafe files must not be kept for Resume");
+          ok(a.filesReleased, "unsafe files must be released");
+          ok(!runRules.buttons(facts).some((b) => b.name === "resume_step" && b.step === a.step && !a.toleratedBy), "unsafe copy must not offer Resume");
+        }
         if (a && terminalFailure(a) && a.mayHaveRun) ok(cleaned.has(a.id), "ended execution was not cleaned");
       }
       if (events.length > 25) events.shift();

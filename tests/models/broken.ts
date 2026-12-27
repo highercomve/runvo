@@ -80,8 +80,8 @@ export const brokenRules: Broken[] = [
   },
   {
     law: "launch without ready",
-    before: 'attempt.state === "pending" && !attempt.held && ready(steps, attempt));',
-    after: 'attempt.state === "pending" && !attempt.held);',
+    before: 'const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held && ready(facts, steps, attempt));',
+    after: 'const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held);',
     test: "random",
     matches: "random runner preserves the run laws",
   },

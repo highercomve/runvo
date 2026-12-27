@@ -45,8 +45,9 @@ export type RunFacts = {
   wantStop: boolean /** Newest attempt of a step last. */;
   attempts: Attempt[] /** Goes up whenever a button could mean something else. */;
   basis: number;
-  restart?: { step: StepName; resume: boolean; held?: StepName[] };
+  restart?: { step: StepName; steps?: StepName[]; resume: boolean; held?: StepName[] };
   restarting?: StepName;
+  restartingSteps?: StepName[];
 };
 export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway"]);
 export type ButtonName = z.infer<typeof buttonName>;
@@ -57,7 +58,7 @@ export type RunEvent =
   /** Echo `launchVersion` from the launch job so a late refusal cannot settle a later dispatch. */
   | { is: "refused"; attempt: AttemptId; reason: string; again: boolean; launchVersion?: number }
   /** The execution is quiet and the runner has reported its durable ending. */
-  | { is: "ended"; attempt: AttemptId; ending: Ending; powerCut?: boolean }
+  | { is: "ended"; attempt: AttemptId; ending: Ending; powerCut?: boolean; filesUnsafe?: true }
   | { is: "never_started"; attempt: AttemptId; keepFiles?: boolean }
   | { is: "resume_expired"; attempt: AttemptId }
   | { is: "publishing"; attempt: AttemptId }
