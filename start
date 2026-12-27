@@ -138,6 +138,18 @@ if ! grep -q '"ready":true' "$STATE_FILE" && ! grep -q '"ready": true' "$STATE_F
   exit 1
 fi
 
+# Refuse if a project with this installation id already exists from another folder.
+homes="$(docker ps -a --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --format '{{.Label "runvo.home"}}' 2>/dev/null || true)"
+if [ -n "$homes" ]; then
+  while IFS= read -r home; do
+    [ -z "$home" ] && continue
+    if [ "$home" != "$ROOT" ]; then
+      echo "Refusing: installation ${RUNVO_INSTALLATION} already runs from another folder (${home})." >&2
+      exit 1
+    fi
+  done <<< "$homes"
+fi
+
 # Installations made before the keys volume existed can add an empty one safely.
 # If the database already names a master key, a missing volume is damage, not an upgrade.
 if ! docker volume inspect "${RUNVO_INSTALLATION}-keys" >/dev/null 2>&1; then
@@ -164,18 +176,6 @@ if ! docker volume inspect "${RUNVO_INSTALLATION}-keys" >/dev/null 2>&1; then
     exit 1
   fi
   "$ROOT/setup"
-fi
-
-# Refuse if a project with this installation id already exists from another folder.
-homes="$(docker ps -a --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --format '{{.Label "runvo.home"}}' 2>/dev/null || true)"
-if [ -n "$homes" ]; then
-  while IFS= read -r home; do
-    [ -z "$home" ] && continue
-    if [ "$home" != "$ROOT" ]; then
-      echo "Refusing: installation ${RUNVO_INSTALLATION} already runs from another folder (${home})." >&2
-      exit 1
-    fi
-  done <<< "$homes"
 fi
 
 if port_in_use_by_other "$RUNVO_PORT"; then

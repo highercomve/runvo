@@ -57,8 +57,8 @@ export function SchedulesSection({
     <section className="card p-5 flex flex-col gap-4 mt-6" aria-label="Schedules">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h2 className="text-base font-bold m-0">Schedules</h2>
-          <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+          <h2 className="text-base font-bold">Schedules</h2>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>
             Start this pipeline automatically at planned times.
           </p>
         </div>
@@ -77,7 +77,7 @@ export function SchedulesSection({
       </div>
 
       {state.projectPaused ? (
-        <p className="text-xs rounded-lg border px-3 py-2.5 m-0" style={{ borderColor: "var(--asks)", backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)" }} role="status">
+        <p className="text-xs rounded-lg border px-3 py-2.5" style={{ borderColor: "var(--asks)", backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)" }} role="status">
           This project is paused. Schedules start nothing, and skip these times, until you go on.
         </p>
       ) : null}
@@ -86,7 +86,7 @@ export function SchedulesSection({
 
       {state.confirmDelete ? (
         <div className="rounded-lg border p-4 space-y-3 text-sm" style={{ borderColor: "var(--bad)", backgroundColor: "var(--bad-soft)" }} role="alertdialog" aria-label="Confirm delete schedule">
-          <p className="font-semibold m-0" style={{ color: "var(--bad)" }}>
+          <p className="font-semibold" style={{ color: "var(--bad)" }}>
             Delete schedule "
             {showHiddenChars(
               typeof state.confirmDelete.settings.name === "string" && state.confirmDelete.settings.name ? state.confirmDelete.settings.name : describeSchedule(state.confirmDelete.settings),
@@ -230,7 +230,7 @@ export function SchedulesSection({
               </div>
 
               {editing.mode === "every_week" ? (
-                <fieldset className="space-y-1.5 border-0 p-0 m-0">
+                <fieldset className="space-y-1.5 border-0 p-0">
                   <legend className="text-xs font-semibold">Days</legend>
                   <div className="flex flex-wrap gap-2">
                     {WEEKDAYS.map((day) => {
@@ -292,7 +292,7 @@ export function SchedulesSection({
                 <option value="allow">Allow</option>
               </select>
               {hasConcurrencyKey ? (
-                <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+                <p className="text-xs" style={{ color: "var(--muted)" }}>
                   This pipeline has its own concurrency rule, which stays in charge.
                 </p>
               ) : null}
@@ -352,19 +352,13 @@ export function SchedulesSection({
           <div className="rounded border px-3 py-2.5 text-xs space-y-1" style={{ borderColor: "var(--line)" }}>
             <div className="font-semibold">Next 3 times ({showHiddenChars(editing.timeZone)})</div>
             {state.previewProblem ? (
-              <p className="m-0" style={{ color: "var(--bad)" }}>
-                {showHiddenChars(state.previewProblem)}
-              </p>
+              <p style={{ color: "var(--bad)" }}>{showHiddenChars(state.previewProblem)}</p>
             ) : !editing.on ? (
-              <p className="m-0" style={{ color: "var(--muted)" }}>
-                Switched off.
-              </p>
+              <p style={{ color: "var(--muted)" }}>Switched off.</p>
             ) : state.previewTimes.length === 0 ? (
-              <p className="m-0" style={{ color: "var(--muted)" }}>
-                This schedule will never run.
-              </p>
+              <p style={{ color: "var(--muted)" }}>This schedule will never run.</p>
             ) : (
-              <ul className="m-0 pl-4 space-y-0.5" style={{ color: "var(--muted)" }}>
+              <ul className="pl-4 space-y-0.5" style={{ color: "var(--muted)" }}>
                 {state.previewTimes.map((t) => (
                   <li key={t}>{formatScheduleTime(t, editing.timeZone)}</li>
                 ))}
@@ -384,13 +378,13 @@ export function SchedulesSection({
       ) : null}
 
       {state.items.is === "loading" ? (
-        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
           Loading schedules...
         </p>
       ) : state.items.is === "failed" ? (
         <ProblemsList problems={state.items.problems} title="Could not load schedules" />
       ) : items.length === 0 && !editing ? (
-        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
           No schedules yet.
         </p>
       ) : (

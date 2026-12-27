@@ -139,15 +139,15 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
     >
       <div className="flex flex-col gap-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight m-0">Connections and secrets</h1>
-          <p className="text-sm m-0 mt-1" style={{ color: "var(--muted)" }}>
+          <h1 className="text-2xl font-bold tracking-tight">Connections and secrets</h1>
+          <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
             Values are shown only while you type them.
           </p>
         </div>
         <ProblemsList problems={problems} />
         {confirmConnection ? (
           <div role="alertdialog" tabIndex={-1} aria-label={`Confirm ${confirmConnection.action} connection`} className="card p-4 flex flex-col gap-3">
-            <p className="m-0 text-sm">
+            <p className="text-sm">
               {confirmConnection.action === "delete" ? "Delete" : "Switch off"} {showHiddenChars(confirmConnection.row.name)}? Used by:{" "}
               {confirmConnection.row.usedBy.map(({ name }) => showHiddenChars(name)).join(", ") || "No pipelines"}. Checks using it will stop.
             </p>
@@ -163,7 +163,7 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
         ) : null}
         {replaceConnection ? (
           <div role="alertdialog" tabIndex={-1} aria-label="Confirm replacing connection" className="card p-4 flex flex-col gap-3">
-            <p className="m-0 text-sm">Replace {showHiddenChars(connectionName)}? New repository checks will use the new token.</p>
+            <p className="text-sm">Replace {showHiddenChars(connectionName)}? New repository checks will use the new token.</p>
             <div className="flex gap-2">
               <button type="button" className="btn btn-danger min-h-11" onClick={() => void saveConnection(true)}>
                 Replace connection
@@ -174,6 +174,50 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
             </div>
           </div>
         ) : null}
+        <section aria-label="Saved connections" className="flex flex-col gap-3">
+          <h2 className="font-semibold">Connections</h2>
+          {connections.length ? (
+            connections.map((row) => (
+              <div key={row.id} className="card p-4 flex flex-col gap-3">
+                <div>
+                  <h3 className="font-semibold break-all">{showHiddenChars(row.name)}</h3>
+                  <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>
+                    {row.kind === "gitlab" ? "GitLab" : "GitHub"} · {row.on ? "On" : "Off"} · {row.state}
+                    {row.account ? ` · ${showHiddenChars(row.account)}` : ""} · Used by: {row.usedBy.map(({ name }) => showHiddenChars(name)).join(", ") || "No pipelines"}
+                  </p>
+                  {row.problem ? <p className="text-sm mt-1 break-words">{row.problem}</p> : null}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn min-h-11"
+                    onClick={() => {
+                      setConnectionId(row.id);
+                      setConnectionName(row.name);
+                      setConnectionKind(row.kind === "gitlab" ? "gitlab" : "github");
+                      setAddress(row.address ?? "");
+                      setToken("");
+                      document.getElementById("connection-token")?.focus();
+                    }}
+                  >
+                    Replace token
+                  </button>
+                  <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void actConnection(row, "test")}>
+                    Test
+                  </button>
+                  <button type="button" className="btn min-h-11" disabled={busy} onClick={() => (row.on ? setConfirmConnection({ row, action: "off" }) : void actConnection(row, "on"))}>
+                    {row.on ? "Switch off" : "Switch on"}
+                  </button>
+                  <button type="button" className="btn btn-danger min-h-11" onClick={() => setConfirmConnection({ row, action: "delete" })}>
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          ) : (
+            <p className="text-sm">No connections saved yet.</p>
+          )}
+        </section>
         <form
           className="card p-4 flex flex-col gap-3"
           onSubmit={(event) => {
@@ -182,9 +226,9 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
           }}
           autoComplete="off"
         >
-          <h2 className="font-semibold m-0">Add or replace a connection</h2>
+          <h2 className="font-semibold">Add or replace a connection</h2>
           {notice === "Connection saved." ? (
-            <p role="status" className="m-0 text-sm">
+            <p role="status" className="text-sm">
               {notice}
             </p>
           ) : null}
@@ -234,53 +278,9 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
             </button>
           ) : null}
         </form>
-        <section aria-label="Saved connections" className="flex flex-col gap-3">
-          <h2 className="font-semibold m-0">Connections</h2>
-          {connections.length ? (
-            connections.map((row) => (
-              <div key={row.id} className="card p-4 flex flex-col gap-3">
-                <div>
-                  <h3 className="font-semibold m-0 break-all">{showHiddenChars(row.name)}</h3>
-                  <p className="text-xs m-0 mt-1" style={{ color: "var(--muted)" }}>
-                    {row.kind} · {row.on ? "On" : "Off"} · {row.state}
-                    {row.account ? ` · ${showHiddenChars(row.account)}` : ""} · Used by: {row.usedBy.map(({ name }) => showHiddenChars(name)).join(", ") || "No pipelines"}
-                  </p>
-                  {row.problem ? <p className="text-sm m-0 mt-1 break-words">{row.problem}</p> : null}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="btn min-h-11"
-                    onClick={() => {
-                      setConnectionId(row.id);
-                      setConnectionName(row.name);
-                      setConnectionKind(row.kind === "gitlab" ? "gitlab" : "github");
-                      setAddress(row.address ?? "");
-                      setToken("");
-                      document.getElementById("connection-token")?.focus();
-                    }}
-                  >
-                    Replace token
-                  </button>
-                  <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void actConnection(row, "test")}>
-                    Test
-                  </button>
-                  <button type="button" className="btn min-h-11" disabled={busy} onClick={() => (row.on ? setConfirmConnection({ row, action: "off" }) : void actConnection(row, "on"))}>
-                    {row.on ? "Switch off" : "Switch on"}
-                  </button>
-                  <button type="button" className="btn btn-danger min-h-11" onClick={() => setConfirmConnection({ row, action: "delete" })}>
-                    Delete
-                  </button>
-                </div>
-              </div>
-            ))
-          ) : (
-            <p className="text-sm m-0">No connections saved yet.</p>
-          )}
-        </section>
         {confirm ? (
           <div role="alertdialog" tabIndex={-1} aria-label={`Confirm ${confirm.action} secret`} className="card p-4 flex flex-col gap-3">
-            <p className="m-0 text-sm">
+            <p className="text-sm">
               {confirm.action === "delete" ? "Delete" : "Switch off"} {showHiddenChars(confirm.row.name)}? Used by: {pipelineNames(confirm.row)}. Running steps that have it will stop.
               {confirm.action === "delete" && fallsBack(confirm.row) ? ` ${pipelineNames(confirm.row)} will use the installation secret of the same name.` : ""}
               {confirm.action === "delete" ? " Runs from the last 14 days keep an encrypted copy, only to hide the value in logs." : ""}
@@ -297,7 +297,7 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
         ) : null}
         {replaceSecret ? (
           <div role="alertdialog" tabIndex={-1} aria-label="Confirm replacing secret" className="card p-4 flex flex-col gap-3">
-            <p className="m-0 text-sm">Replace {showHiddenChars(name)}? The saved value will change for new steps.</p>
+            <p className="text-sm">Replace {showHiddenChars(name)}? The saved value will change for new steps.</p>
             <div className="flex gap-2">
               <button type="button" className="btn btn-danger min-h-11" onClick={() => void save(true)}>
                 Replace secret
@@ -308,51 +308,14 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
             </div>
           </div>
         ) : null}
-        <form
-          className="card p-4 flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-          autoComplete="off"
-        >
-          <h2 className="font-semibold m-0">Add or replace a secret</h2>
-          {notice === "Secret saved." ? (
-            <p role="status" className="m-0 text-sm">
-              {notice}
-            </p>
-          ) : null}
-          <label htmlFor="secret-name" className="text-sm">
-            Environment variable name
-          </label>
-          <input id="secret-name" className="input min-h-11" value={name} onChange={(event) => setName(event.target.value.toUpperCase())} autoComplete="off" placeholder="API_TOKEN" required />
-          <label htmlFor="secret-project" className="text-sm">
-            Available to
-          </label>
-          <select id="secret-project" className="input min-h-11" value={project} onChange={(event) => setProject(event.target.value)}>
-            <option value="">Every project</option>
-            {projects.map((item) => (
-              <option key={item.id} value={item.id}>
-                {showHiddenChars(item.name)}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="secret-value" className="text-sm">
-            Value
-          </label>
-          <textarea id="secret-value" className="input min-h-24" value={value} onChange={(event) => setValue(event.target.value)} autoComplete="off" spellCheck={false} required />
-          <button className="btn btn-primary min-h-11 self-start" type="submit" disabled={busy}>
-            Save secret
-          </button>
-        </form>
         <section aria-label="Saved secrets" className="flex flex-col gap-3">
-          <h2 className="font-semibold m-0">Secrets</h2>
+          <h2 className="font-semibold">Secrets</h2>
           {items.length ? (
             items.map((row) => (
               <div key={row.id} className="card p-4 flex flex-col gap-3">
                 <div>
-                  <h3 className="font-semibold m-0 break-all">{showHiddenChars(row.name)}</h3>
-                  <p className="text-xs m-0 mt-1" style={{ color: "var(--muted)" }}>
+                  <h3 className="font-semibold break-all">{showHiddenChars(row.name)}</h3>
+                  <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>
                     {projectName(row.project)} · Version {row.version} · {row.on ? "On" : "Off"} · Used by: {pipelineNames(row)}
                   </p>
                 </div>
@@ -379,9 +342,46 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
               </div>
             ))
           ) : (
-            <p className="text-sm m-0">No secrets saved yet.</p>
+            <p className="text-sm">No secrets saved yet.</p>
           )}
         </section>
+        <form
+          className="card p-4 flex flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+          autoComplete="off"
+        >
+          <h2 className="font-semibold">Add or replace a secret</h2>
+          {notice === "Secret saved." ? (
+            <p role="status" className="text-sm">
+              {notice}
+            </p>
+          ) : null}
+          <label htmlFor="secret-name" className="text-sm">
+            Environment variable name
+          </label>
+          <input id="secret-name" className="input min-h-11" value={name} onChange={(event) => setName(event.target.value.toUpperCase())} autoComplete="off" placeholder="API_TOKEN" required />
+          <label htmlFor="secret-project" className="text-sm">
+            Available to
+          </label>
+          <select id="secret-project" className="input min-h-11" value={project} onChange={(event) => setProject(event.target.value)}>
+            <option value="">Every project</option>
+            {projects.map((item) => (
+              <option key={item.id} value={item.id}>
+                {showHiddenChars(item.name)}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="secret-value" className="text-sm">
+            Value
+          </label>
+          <textarea id="secret-value" className="input min-h-24" value={value} onChange={(event) => setValue(event.target.value)} autoComplete="off" spellCheck={false} required />
+          <button className="btn btn-primary min-h-11 self-start" type="submit" disabled={busy}>
+            Save secret
+          </button>
+        </form>
       </div>
     </PageShell>
   );

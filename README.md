@@ -50,7 +50,7 @@ Steps can only reach allowed hosts over **HTTPS on port 443**. Plain `http://` r
 
 ## Use code from a repository
 
-To let a pipeline check out code, add the repository address (`https://host/owner/name`) under **Repositories Runvo may use** on the project page. Only listed public repositories are allowed for now. Then set `workspace` in your pipeline YAML:
+To let a pipeline check out code, add the repository address (`https://host/owner/name`) under **Repositories Runvo may use** on the project page. For a private repository, first save a token under **Connections and secrets** (GitHub or GitLab, with permission to read that repository) and use the name of that connection instead of `public`. Then set `workspace` in your pipeline YAML:
 
 ```yaml
 version: 1
@@ -65,6 +65,25 @@ steps:
     image: alpine:3
     run: ls -la
 ```
+
+## Use a secret
+
+Save it under **Connections and secrets**, for one project or for all. A step gets only the secrets it names, as environment variables:
+
+```yaml
+steps:
+  - id: publish
+    type: script
+    image: alpine:3
+    secrets: [API_TOKEN]
+    run: ./publish.sh
+```
+
+The value is encrypted, never shown again, and hidden in logs, results and the names of saved files. Your script can still send it anywhere it may connect to, so give it only to steps you trust. The content of files that a step saves is not changed: don't write a secret into them.
+
+## Save your recovery key
+
+Open **Recovery key** in the app and save the key somewhere outside this computer. It seals your backups, and only with it does a restored copy get your secrets back. Runvo shows it once.
 
 ## Private address with Tailscale
 

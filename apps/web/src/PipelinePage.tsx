@@ -198,8 +198,8 @@ export function PipelinePage({
         <ProjectPauseBanner client={client} projectId={projectId} />
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight m-0">{showHiddenChars(state.name)}</h1>
-            <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+            <h1 className="text-2xl font-bold tracking-tight">{showHiddenChars(state.name)}</h1>
+            <p className="text-sm" style={{ color: "var(--muted)" }}>
               {state.version !== undefined ? `Version ${state.version}` : "Not saved yet"}
               {state.dirty ? " · Unsaved changes" : ""}
             </p>
@@ -263,7 +263,7 @@ export function PipelinePage({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <section className="lg:col-span-7 space-y-2" aria-label="Pipeline drawing">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold m-0">Drawing</h2>
+              <h2 className="text-sm font-semibold">Drawing</h2>
               <span className="text-xs" style={{ color: "var(--muted)" }}>
                 Read-only preview
               </span>
@@ -279,8 +279,8 @@ export function PipelinePage({
 
           <section className="lg:col-span-5 card p-4 space-y-4 h-fit">
             <div>
-              <h2 className="text-base font-bold m-0">Start with inputs</h2>
-              <p className="text-xs m-0 mt-0.5" style={{ color: "var(--muted)" }}>
+              <h2 className="text-base font-bold">Start with inputs</h2>
+              <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
                 {state.dirty
                   ? "Save your changes before starting a run."
                   : state.pipelineId
@@ -290,7 +290,7 @@ export function PipelinePage({
             </div>
 
             {state.savedInputs.length > 0 ? (
-              <fieldset className="space-y-2 border-0 p-0 m-0 mb-4 min-w-0" aria-label="Saved inputs">
+              <fieldset className="space-y-2 border-0 p-0 mb-4 min-w-0" aria-label="Saved inputs">
                 <div className="flex flex-wrap gap-1.5">
                   {state.savedInputs.map((preset) => (
                     <div key={preset.name} className="inline-flex items-center rounded-lg border overflow-hidden" style={{ borderColor: preset.complete ? "var(--line)" : "var(--asks)" }}>
@@ -329,7 +329,7 @@ export function PipelinePage({
                     className="rounded-lg border p-3 space-y-2 text-xs"
                     style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}
                   >
-                    <p className="font-semibold m-0" style={{ color: "var(--bad)" }}>
+                    <p className="font-semibold" style={{ color: "var(--bad)" }}>
                       Delete saved inputs "{showHiddenChars(confirmDeletePreset)}"?
                     </p>
                     <div className="flex flex-wrap gap-2">

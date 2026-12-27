@@ -290,7 +290,8 @@ test.skipIf(!enabled)(
         stderr: "pipe",
       });
       let setupContainer = "";
-      for (let i = 0; i < 200; i++) {
+      // The images are built first, which can take a while.
+      while (first.exitCode === null) {
         setupContainer = docker(["ps", "-q", "--filter", `label=${label}`, "--filter", "label=runvo.role=service"])
           .stdout.toString()
           .trim();

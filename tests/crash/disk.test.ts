@@ -172,6 +172,8 @@ class DiskLab extends WebLab {
       "--env",
       "RUNVO_DATA=/disk/app",
       "--env",
+      `RUNVO_KEYS=${this.env.RUNVO_KEYS_DIR}`,
+      "--env",
       `RUNVO_RUNNER_SOCKET=${this.socket}`,
       "--env",
       "RUNVO_BIND=0.0.0.0",

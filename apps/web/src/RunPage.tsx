@@ -50,12 +50,12 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
   };
   return (
     <section className="card p-4 space-y-3" aria-label={`Approval for ${step.name}`}>
-      <h3 className="text-base font-semibold m-0">Approval</h3>
-      <p className="text-sm m-0 whitespace-pre-wrap break-words">{showHiddenChars(message)}</p>
+      <h3 className="text-base font-semibold">Approval</h3>
+      <p className="text-sm whitespace-pre-wrap break-words">{showHiddenChars(message)}</p>
       {shown.map((item) => (
         <div key={item.name} className="rounded border p-2 text-sm" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
           <span className="font-medium">{showHiddenChars(item.name)}</span>
-          <pre className="m-0 mt-1 whitespace-pre-wrap break-words font-mono text-xs">{showHiddenChars(item.value)}</pre>
+          <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">{showHiddenChars(item.value)}</pre>
         </div>
       ))}
       {approval.shortened && !whole ? (
@@ -66,21 +66,21 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
           </button>
         </div>
       ) : null}
-      <dl className="m-0 text-sm space-y-1">
+      <dl className="text-sm space-y-1">
         {(approval.facts ?? []).map((fact) => (
           <div key={fact.name} className="flex gap-2">
             <dt className="font-semibold shrink-0">{fact.name}</dt>
-            <dd className="m-0 break-all">{showHiddenChars(fact.value)}</dd>
+            <dd className="break-all">{showHiddenChars(fact.value)}</dd>
           </div>
         ))}
       </dl>
       {approval.until !== undefined ? (
-        <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+        <p className="text-xs" style={{ color: "var(--muted)" }}>
           Expires {new Date(approval.until).toLocaleString()}
         </p>
       ) : null}
       {approval.answer ? (
-        <p className="text-sm m-0">
+        <p className="text-sm">
           {approval.answer === "approved" ? "Approved" : "Rejected"} by {showHiddenChars(approval.by ?? "a person")}
           {approval.at !== undefined ? ` · ${new Date(approval.at).toLocaleString()}` : ""}
           {approval.comment ? ` · ${showHiddenChars(approval.comment)}` : ""}
@@ -102,7 +102,7 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
         </>
       ) : null}
       {error ? (
-        <p role="alert" className="text-sm m-0" style={{ color: "var(--bad)" }}>
+        <p role="alert" className="text-sm" style={{ color: "var(--bad)" }}>
           {showHiddenChars(error)}
         </p>
       ) : null}
@@ -347,7 +347,7 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
   return (
     <section className="card p-4 space-y-3" aria-label="Artifacts">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-bold uppercase tracking-wide m-0" style={{ color: "var(--muted)" }}>
+        <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
           Artifacts
         </h2>
         {files ? (
@@ -360,11 +360,11 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
       {loadProblems.length > 0 ? <ProblemsList problems={loadProblems} title="Could not load artifacts" /> : null}
 
       {files === undefined && loadProblems.length === 0 ? (
-        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
           Loading artifacts...
         </p>
       ) : files && files.length === 0 ? (
-        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
           No artifacts yet.
         </p>
       ) : files ? (
@@ -406,20 +406,17 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
             </button>
           </div>
           {loadingPreview ? (
-            <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+            <p className="text-xs" style={{ color: "var(--muted)" }}>
               Loading preview...
             </p>
           ) : previewError ? (
-            <p className="text-xs m-0 font-medium" style={{ color: "var(--bad)" }}>
+            <p className="text-xs font-medium" style={{ color: "var(--bad)" }}>
               {showHiddenChars(previewError)}
             </p>
           ) : previewKind === "image" ? (
             <img src={artifactUrl(previewFile.id)} alt={previewFile.name} className="max-w-full max-h-96 rounded border" style={{ borderColor: "var(--line)" }} />
           ) : (
-            <pre
-              className="text-xs font-mono m-0 p-2 rounded border overflow-x-auto max-h-80 whitespace-pre-wrap break-words"
-              style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}
-            >
+            <pre className="text-xs font-mono p-2 rounded border overflow-x-auto max-h-80 whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
               {showHiddenChars(previewText ?? "")}
             </pre>
           )}
@@ -436,10 +433,10 @@ function DiskUseCard({ run, files }: { run: api.RunView; files: RunFile[] }) {
 
   return (
     <section className="card p-4 space-y-1" aria-label="Disk use">
-      <h2 className="text-sm font-bold uppercase tracking-wide m-0" style={{ color: "var(--muted)" }}>
+      <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
         Disk use
       </h2>
-      <p className="text-sm m-0">
+      <p className="text-sm">
         {run.filesDeleted ? (
           <span style={{ color: "var(--muted)" }}>Files deleted.</span>
         ) : (
@@ -474,7 +471,7 @@ function ConfirmBox({ text, label, disabled, onConfirm, onCancel }: { text: stri
       className="rounded-lg border p-4 space-y-3"
       style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
     >
-      <p id={descId} className="text-sm font-semibold m-0 break-words">
+      <p id={descId} className="text-sm font-semibold break-words">
         {showHiddenChars(text)}
       </p>
       <div className="flex flex-wrap gap-2">
@@ -654,10 +651,10 @@ export function RunPage({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight m-0 break-words min-w-0">{breakableName(showHiddenChars(run.name))}</h1>
+              <h1 className="text-2xl font-bold tracking-tight break-words min-w-0">{breakableName(showHiddenChars(run.name))}</h1>
               <StateBadge state={run.state} />
             </div>
-            <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+            <p className="text-sm" style={{ color: "var(--muted)" }}>
               Started by {run.startedBy.startsWith("schedule ") ? `the ${showHiddenChars(run.startedBy)}` : showHiddenChars(run.startedBy)} · {words.time(run.begin, Date.now())}
               {run.end !== undefined ? ` · took ${formatDuration(run.begin, run.end)}` : ""} · v{run.version}
               {run.trust !== "trusted" ? ` · ${run.trust}` : ""}
@@ -675,7 +672,7 @@ export function RunPage({
         <CheckingBanner checking={restartCheck.checking} offline={restartCheck.offline} error={restartCheck.error} onStop={() => restartCheck.stop()} onRetry={() => restartCheck.clearError()} />
 
         {decided ? (
-          <p ref={decidedRef} tabIndex={-1} role="status" className="text-sm font-semibold m-0">
+          <p ref={decidedRef} tabIndex={-1} role="status" className="text-sm font-semibold">
             {showHiddenChars(decided)}
           </p>
         ) : null}
@@ -729,7 +726,7 @@ export function RunPage({
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <section className="lg:col-span-5 space-y-2.5 min-w-0" aria-label="Steps">
-            <h2 className="text-sm font-bold uppercase tracking-wide m-0" style={{ color: "var(--muted)" }}>
+            <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
               Steps
             </h2>
             <DrawingView drawing={state.drawing} run={run} picked={pickedName} onPick={pickStep} />
@@ -745,7 +742,7 @@ export function RunPage({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <h2 className="text-sm font-bold tracking-wide m-0 break-words min-w-0" style={{ color: "var(--muted)" }}>
+                <h2 className="text-sm font-bold tracking-wide break-words min-w-0" style={{ color: "var(--muted)" }}>
                   {pickedStep ? breakableName(showHiddenChars(pickedStep.name)) : "Log"}
                 </h2>
                 {pickedStep ? <StateBadge state={pickedStep.state} /> : null}
@@ -811,20 +808,20 @@ export function RunPage({
               <section className="card p-4 space-y-2" aria-label="Skip reason">
                 <div className="text-sm font-semibold">{showHiddenChars(describeSkip(pickedStep).summary)}</div>
                 {describeSkip(pickedStep).seen.length > 0 ? (
-                  <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                  <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                     {describeSkip(pickedStep).seen.map((entry) => (
                       <div key={entry.key} className="contents">
                         <dt className="font-mono" style={{ color: "var(--muted)" }}>
                           {showHiddenChars(entry.key)}
                         </dt>
-                        <dd className="m-0 font-mono break-words">{showHiddenChars(entry.value)}</dd>
+                        <dd className="font-mono break-words">{showHiddenChars(entry.value)}</dd>
                       </div>
                     ))}
                   </dl>
                 ) : null}
               </section>
             ) : pickedStep?.reason ? (
-              <p className="text-sm m-0" style={{ color: "var(--bad)" }}>
+              <p className="text-sm" style={{ color: "var(--bad)" }}>
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}

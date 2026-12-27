@@ -442,7 +442,7 @@ export function EditorCanvas({
 
       {drawing.rows.length === 0 ? (
         <div className="ed-empty">
-          <p className="m-0">No steps yet. Drag Script here or press +.</p>
+          <p>No steps yet. Drag Script here or press +.</p>
         </div>
       ) : null}
 

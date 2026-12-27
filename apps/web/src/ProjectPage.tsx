@@ -28,10 +28,10 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
   return (
     <section ref={sectionRef} id="trusted-repos" aria-labelledby="trusted-repos-heading" className="space-y-3 scroll-mt-16">
       <div className="space-y-1">
-        <h2 id="trusted-repos-heading" className="text-lg font-bold tracking-tight m-0">
+        <h2 id="trusted-repos-heading" className="text-lg font-bold tracking-tight">
           Repositories Runvo may use
         </h2>
-        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
           Pipelines of this project may only get code from these. Public repositories only for now.
         </p>
       </div>
@@ -44,21 +44,21 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
         ) : null}
 
         {state?.loadProblem ? (
-          <p role="alert" className="text-sm m-0 font-medium" style={{ color: "var(--bad)" }}>
+          <p role="alert" className="text-sm font-medium" style={{ color: "var(--bad)" }}>
             {showHiddenChars(state.loadProblem)}
           </p>
         ) : null}
 
         {!state || state.loading ? (
-          <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
             Loading repositories...
           </p>
         ) : repos.length === 0 ? (
-          <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
             No repositories listed yet.
           </p>
         ) : (
-          <ul className="m-0 p-0 list-none divide-y" style={{ borderColor: "var(--line)" }}>
+          <ul className="p-0 list-none divide-y" style={{ borderColor: "var(--line)" }}>
             {repos.map((repo) => (
               <li key={repo} className="py-2.5 flex items-center justify-between gap-2" style={{ borderColor: "var(--line)" }}>
                 <span className="font-mono text-sm break-all min-w-0">{showHiddenChars(repo)}</span>
@@ -91,7 +91,7 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
             </button>
           </div>
           {state?.problem ? (
-            <p id="trusted-repo-problem" role="alert" className="text-xs m-0 font-medium break-words" style={{ color: "var(--bad)" }}>
+            <p id="trusted-repo-problem" role="alert" className="text-xs font-medium break-words" style={{ color: "var(--bad)" }}>
               {showHiddenChars(state.problem)}
             </p>
           ) : null}
@@ -183,8 +183,8 @@ export function ProjectPage({
 
         {showPauseForm && !projectPause ? (
           <form onSubmit={(e) => void submitProjectPause(e)} className="card p-4 space-y-3" aria-label="Pause this project">
-            <p className="text-sm font-semibold m-0">Pause this project</p>
-            <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+            <p className="text-sm font-semibold">Pause this project</p>
+            <p className="text-xs" style={{ color: "var(--muted)" }}>
               Starts you tap yourself still work. Automatic starts in this project wait until you go on or the end time passes.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -216,7 +216,7 @@ export function ProjectPage({
 
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-2xl font-bold tracking-tight m-0">Pipelines</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Pipelines</h1>
             <div className="flex flex-wrap items-center gap-2">
               {!projectPause ? (
                 <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)}>
@@ -236,8 +236,8 @@ export function ProjectPage({
             <ProblemsList problems={pipelinesView.problems} title="Could not load pipelines" />
           ) : pipelinesView.value.items.length === 0 ? (
             <div className="card p-6 text-center space-y-3">
-              <p className="font-semibold m-0">No pipelines yet</p>
-              <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+              <p className="font-semibold">No pipelines yet</p>
+              <p className="text-sm" style={{ color: "var(--muted)" }}>
                 Write a YAML pipeline to get started.
               </p>
               <button type="button" className="btn btn-primary" onClick={onNewPipeline}>
@@ -271,7 +271,7 @@ export function ProjectPage({
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-lg font-bold tracking-tight m-0">Recent runs</h2>
+          <h2 className="text-lg font-bold tracking-tight">Recent runs</h2>
           {runsView.is === "loading" ? (
             <p className="text-sm" style={{ color: "var(--muted)" }}>
               Loading runs...

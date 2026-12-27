@@ -31,7 +31,7 @@ function ChoiceField({ field, id, onSet, onAskAgain }: { field: Extract<Field, {
     const reason = field.choices.problems[0]?.text ?? "Could not load choices.";
     return (
       <div className="space-y-1.5">
-        <p className="text-xs m-0" style={{ color: "var(--bad)" }}>
+        <p className="text-xs" style={{ color: "var(--bad)" }}>
           {showHiddenChars(reason)}
         </p>
         <button type="button" className="btn ed-btn-sm" onClick={onAskAgain}>
@@ -523,7 +523,7 @@ export function EditorFields({
   return (
     <div className="space-y-2">
       <div className="flex items-baseline justify-between gap-2 pb-1">
-        <h2 className="text-base font-bold m-0 break-words min-w-0">{showHiddenChars(title)}</h2>
+        <h2 className="text-base font-bold break-words min-w-0">{showHiddenChars(title)}</h2>
         {subtitle ? (
           <span className="text-xs shrink-0" style={{ color: "var(--muted)" }}>
             {subtitle}

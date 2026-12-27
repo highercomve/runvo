@@ -280,7 +280,7 @@ export function App({ client, device }: { client: Client; device: Device }) {
     return (
       <main className="min-h-screen flex flex-col items-center justify-center gap-3 p-4">
         <BrandLogo height={30} />
-        <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
           Connecting...
         </p>
       </main>
@@ -292,8 +292,8 @@ export function App({ client, device }: { client: Client; device: Device }) {
       <main className="min-h-screen flex items-center justify-center p-4">
         <div className="card max-w-sm p-6 text-center space-y-2">
           <BrandLogo height={28} />
-          <h1 className="text-lg font-bold m-0">Update needed</h1>
-          <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          <h1 className="text-lg font-bold">Update needed</h1>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
             This page does not match the server version. Reload or update the app.
           </p>
         </div>

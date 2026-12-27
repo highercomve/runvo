@@ -120,8 +120,8 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
     >
       <div className="space-y-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight m-0">Keys</h1>
-          <p className="text-sm m-0 mt-0.5" style={{ color: "var(--muted)" }}>
+          <h1 className="text-2xl font-bold tracking-tight">Keys</h1>
+          <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
             Create limited keys for the command line. A key can never approve, permit, answer, change settings, or read a secret.
           </p>
         </div>
@@ -131,8 +131,8 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
         {createdKey ? (
           <section aria-label="New key" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
             <div>
-              <p className="text-sm font-semibold m-0">Copy this key now. It is shown only once.</p>
-              <p className="text-xs m-0 mt-0.5">{showHiddenChars(createdKey.name)}</p>
+              <p className="text-sm font-semibold">Copy this key now. It is shown only once.</p>
+              <p className="text-xs mt-0.5">{showHiddenChars(createdKey.name)}</p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
               <input type="text" readOnly aria-label="Generated API key" value={createdKey.key} className="input font-mono text-sm flex-1 min-h-[44px]" onFocus={(e) => e.currentTarget.select()} />
@@ -148,7 +148,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
 
         {revoking ? (
           <div role="alertdialog" aria-label="Confirm revoke key" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>
-            <p className="text-sm font-semibold m-0" style={{ color: "var(--bad)" }}>
+            <p className="text-sm font-semibold" style={{ color: "var(--bad)" }}>
               Revoke &ldquo;{showHiddenChars(revoking.name)}&rdquo;? It stops working immediately, including any open live watch.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -163,7 +163,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
         ) : null}
 
         <form onSubmit={makeKey} className="card p-4 space-y-4">
-          <h2 className="text-base font-semibold m-0">Make a key</h2>
+          <h2 className="text-base font-semibold">Make a key</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
               <label htmlFor="key-name" className="text-sm font-medium">
@@ -182,7 +182,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
             </div>
           </div>
 
-          <fieldset className="space-y-2 border-0 p-0 m-0">
+          <fieldset className="space-y-2 border-0 p-0">
             <legend className="text-sm font-medium mb-1">Projects</legend>
             <div className="flex flex-wrap gap-4">
               <label className="inline-flex items-center gap-2 text-sm min-h-[44px] cursor-pointer">
@@ -196,7 +196,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
             </div>
             {scope === "chosen" ? (
               projectList.length === 0 ? (
-                <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+                <p className="text-xs" style={{ color: "var(--muted)" }}>
                   No projects available yet.
                 </p>
               ) : (
@@ -220,7 +220,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
         </form>
 
         <section className="space-y-3" aria-label="Existing keys">
-          <h2 className="text-base font-semibold m-0">Your keys</h2>
+          <h2 className="text-base font-semibold">Your keys</h2>
           {keys.is === "loading" ? (
             <p className="text-sm" style={{ color: "var(--muted)" }}>
               Loading keys...
@@ -229,13 +229,13 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
             <ProblemsList problems={keys.problems} title="Could not load keys" />
           ) : keys.value.length === 0 ? (
             <div className="card p-6 text-center space-y-1">
-              <p className="font-semibold m-0">No keys yet</p>
-              <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+              <p className="font-semibold">No keys yet</p>
+              <p className="text-sm" style={{ color: "var(--muted)" }}>
                 Make a key above to sign in with the command line.
               </p>
             </div>
           ) : (
-            <ul className="space-y-2 list-none p-0 m-0">
+            <ul className="space-y-2 list-none p-0">
               {keys.value.map((key) => (
                 <li key={key.id} className="card p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="min-w-0 space-y-1">

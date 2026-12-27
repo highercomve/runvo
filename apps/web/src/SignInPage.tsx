@@ -50,7 +50,7 @@ export function SignInPage({ client, needsSetUp = false }: { client: Client; nee
       <div className="card w-full max-w-sm p-6 space-y-5">
         <div className="flex flex-col items-center gap-2 text-center">
           <BrandLogo height={34} />
-          <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
             {needsSetUp ? "Set up your owner account to get started." : "Sign in to manage your pipelines and runs."}
           </p>
         </div>

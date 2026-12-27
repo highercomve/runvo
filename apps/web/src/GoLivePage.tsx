@@ -43,11 +43,11 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
   return (
     <PageShell onHome={onHome} breadcrumbs={<span>Go live</span>}>
       <div className="flex flex-col gap-4 max-w-2xl">
-        <h1 className="text-xl font-bold m-0">Go live</h1>
+        <h1 className="text-xl font-bold">Go live</h1>
         {done ? (
           <div role="status" className="rounded-lg border px-4 py-3 text-sm flex flex-col gap-2" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>
-            <p className="font-semibold m-0">This installation is live.</p>
-            <p className="m-0">Schedules now continue from now. Live claim: {showHiddenChars(done.claimed)}.</p>
+            <p className="font-semibold">This installation is live.</p>
+            <p>Schedules now continue from now. Live claim: {showHiddenChars(done.claimed)}.</p>
             <div>
               <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={onHome}>
                 Back to overview
@@ -57,14 +57,14 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
         ) : null}
 
         {view.is === "loading" ? (
-          <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
             Loading standby details...
           </p>
         ) : view.is === "failed" ? (
           <ProblemsList problems={view.problems} />
         ) : !view.value.standby ? (
           <div className="card p-4 flex flex-col gap-2">
-            <p className="text-sm font-medium m-0">This installation is already live.</p>
+            <p className="text-sm font-medium">This installation is already live.</p>
             <div>
               <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={onHome}>
                 Back to overview
@@ -78,24 +78,24 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
               className="rounded-lg border px-4 py-3 text-sm flex flex-col gap-1"
               style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
             >
-              <p className="font-semibold m-0">This is a restored copy.</p>
-              <p className="m-0">
+              <p className="font-semibold">This is a restored copy.</p>
+              <p>
                 Nothing runs until you go live.
                 {view.value.backupAt !== undefined ? ` Backup from ${new Date(view.value.backupAt).toLocaleString()}.` : ""}
               </p>
-              {view.value.recoveryMissing ? <p className="m-0 font-medium">Restored without the recovery key. Secrets and connections must be entered again.</p> : null}
+              {view.value.recoveryMissing ? <p className="font-medium">Restored without the recovery key. Secrets and connections must be entered again.</p> : null}
             </div>
 
             <section className="card p-4 flex flex-col gap-2" aria-labelledby="missed-schedules-heading">
-              <h2 id="missed-schedules-heading" className="text-base font-semibold m-0">
+              <h2 id="missed-schedules-heading" className="text-base font-semibold">
                 Missed schedules ({view.value.missedSchedules.length})
               </h2>
               {view.value.missedSchedules.length === 0 ? (
-                <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+                <p className="text-sm" style={{ color: "var(--muted)" }}>
                   No schedules were missed since the backup.
                 </p>
               ) : (
-                <ul className="list-none p-0 m-0 flex flex-col gap-2">
+                <ul className="list-none p-0 flex flex-col gap-2">
                   {view.value.missedSchedules.map((sched) => (
                     <li key={sched.id} className="text-sm flex flex-wrap justify-between gap-2 border-b pb-2 last:border-b-0 last:pb-0" style={{ borderColor: "var(--line)" }}>
                       <span className="font-medium break-words">{sched.name ? showHiddenChars(sched.name) : showHiddenChars(sched.id)}</span>
@@ -104,21 +104,21 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
                   ))}
                 </ul>
               )}
-              <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+              <p className="text-xs" style={{ color: "var(--muted)" }}>
                 Missed schedules will not run automatically.
               </p>
             </section>
 
             <section className="card p-4 flex flex-col gap-2" aria-labelledby="off-items-heading">
-              <h2 id="off-items-heading" className="text-base font-semibold m-0">
+              <h2 id="off-items-heading" className="text-base font-semibold">
                 Switched off ({view.value.offSecrets.length + view.value.offConnections.length})
               </h2>
               {view.value.offSecrets.length === 0 && view.value.offConnections.length === 0 ? (
-                <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+                <p className="text-sm" style={{ color: "var(--muted)" }}>
                   No secrets or connections are switched off.
                 </p>
               ) : (
-                <ul className="list-none p-0 m-0 flex flex-col gap-2">
+                <ul className="list-none p-0 flex flex-col gap-2">
                   {view.value.offSecrets.map((s) => (
                     <li key={`s-${s.id}`} className="text-sm flex flex-wrap justify-between gap-2">
                       <span>Secret: {showHiddenChars(s.name)}</span>

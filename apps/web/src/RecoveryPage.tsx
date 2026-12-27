@@ -66,14 +66,14 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
     >
       <div className="flex flex-col gap-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight m-0">Recovery key</h1>
-          <p className="text-sm m-0 mt-1" style={{ color: "var(--muted)" }}>
+          <h1 className="text-2xl font-bold tracking-tight">Recovery key</h1>
+          <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
             Keep this key somewhere safe. It is shown once and opens your secrets after a restore.
           </p>
         </div>
         <ProblemsList problems={problems} />
         {confirmed ? (
-          <p role="status" className="text-sm m-0">
+          <p role="status" className="text-sm">
             Recovery key saved.
           </p>
         ) : null}
@@ -86,7 +86,7 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
         </form>
         {key ? (
           <section aria-label="New recovery key" className="card p-4 flex flex-col gap-3">
-            <p className="font-semibold m-0">Save this key now. It will not be shown again.</p>
+            <p className="font-semibold">Save this key now. It will not be shown again.</p>
             <textarea aria-label="Recovery key shown once" className="input font-mono min-h-40 w-full break-all" rows={8} readOnly value={key} onFocus={(event) => event.currentTarget.select()} />
             <div className="flex flex-wrap gap-2">
               <button type="button" className="btn min-h-11" onClick={() => void navigator.clipboard.writeText(key)}>

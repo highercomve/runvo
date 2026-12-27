@@ -126,8 +126,8 @@ export function HomePage({
         ) : null}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight m-0">Projects</h1>
-            <p className="text-sm m-0 mt-0.5" style={{ color: "var(--muted)" }}>
+            <h1 className="text-2xl font-bold tracking-tight">Projects</h1>
+            <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
               {openAsks > 0 ? `${openAsks} waiting for your answer` : "All clear"}
             </p>
           </div>
@@ -145,8 +145,8 @@ export function HomePage({
 
         {showPauseForm && !paused ? (
           <form onSubmit={(e) => void submitPause(e)} className="card p-4 space-y-3" aria-label="Pause everything">
-            <p className="text-sm font-semibold m-0">Pause everything</p>
-            <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+            <p className="text-sm font-semibold">Pause everything</p>
+            <p className="text-xs" style={{ color: "var(--muted)" }}>
               Starts you tap yourself still work. Everything else waits until you go on or the end time passes.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -176,7 +176,7 @@ export function HomePage({
 
         {confirmStop ? (
           <div role="alertdialog" aria-label="Confirm stop everything" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>
-            <p className="text-sm font-semibold m-0" style={{ color: "var(--bad)" }}>
+            <p className="text-sm font-semibold" style={{ color: "var(--bad)" }}>
               {runningCount > 0
                 ? `Stop ${runningCount} running ${runningCount === 1 ? "run" : "runs"} and all checks right now? This also pauses everything until you go on.`
                 : "Stop all live work right now? No runs are running, and everything will be paused until you go on."}
@@ -203,8 +203,8 @@ export function HomePage({
 
         {inbox.is === "ready" && inbox.value.items.some((ask) => ask.kind === "approval" && ask.run) ? (
           <section className="card p-4 space-y-2" aria-label="Waiting for you">
-            <h2 className="text-lg font-semibold m-0">Waiting for you</h2>
-            <ul className="m-0 p-0 list-none space-y-2">
+            <h2 className="text-lg font-semibold">Waiting for you</h2>
+            <ul className="p-0 list-none space-y-2">
               {inbox.value.items
                 .filter((ask) => ask.kind === "approval" && ask.run)
                 .map((ask) => (
@@ -226,8 +226,8 @@ export function HomePage({
           <ProblemsList problems={state.projects.problems} title="Could not load projects" />
         ) : state.projects.value.length === 0 ? (
           <div className="card p-6 text-center space-y-2">
-            <p className="font-semibold m-0">No projects yet</p>
-            <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+            <p className="font-semibold">No projects yet</p>
+            <p className="text-sm" style={{ color: "var(--muted)" }}>
               Create your first project below to add a pipeline.
             </p>
           </div>

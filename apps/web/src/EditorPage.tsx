@@ -284,8 +284,8 @@ export function EditorPage({
         {state.commentsAtRisk.length > 0 ? (
           <div role="alert" className="ed-banner ed-banner-asks">
             <div className="min-w-0">
-              <p className="font-semibold m-0">This change would remove {state.commentsAtRisk.length === 1 ? "a comment" : `${state.commentsAtRisk.length} comments`} from the YAML.</p>
-              <p className="text-xs font-mono m-0 mt-1 truncate">{state.commentsAtRisk.join(" · ")}</p>
+              <p className="font-semibold">This change would remove {state.commentsAtRisk.length === 1 ? "a comment" : `${state.commentsAtRisk.length} comments`} from the YAML.</p>
+              <p className="text-xs font-mono mt-1 truncate">{state.commentsAtRisk.join(" · ")}</p>
             </div>
             <div className="flex gap-2 shrink-0">
               <button type="button" className="btn ed-btn-sm btn-danger" onClick={() => screen.confirmCommentLoss(true)}>
@@ -399,7 +399,7 @@ export function EditorPage({
               >
                 Redo
               </button>
-              <fieldset className="ed-seg m-0 p-0" aria-label="Editor view">
+              <fieldset className="ed-seg p-0" aria-label="Editor view">
                 <button type="button" aria-pressed={view === "drawing"} onClick={() => setView("drawing")}>
                   Drawing
                 </button>
@@ -474,7 +474,7 @@ export function EditorPage({
                       </span>
                     </div>
                   ) : (
-                    <p className="text-xs m-0 font-medium" style={{ color: "var(--good)" }}>
+                    <p className="text-xs font-medium" style={{ color: "var(--good)" }}>
                       Valid YAML
                     </p>
                   )}
