@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, renameSync, rmSync } from "node:fs";
 import type { Ending, ExecutionId, Time } from "@runvo/core";
 import type { Journal, JournalRow, RunnerSettings } from "../interfaces";
 
@@ -13,6 +13,7 @@ export type Entry = JournalRow & {
   loginFolder?: string;
   /** After this the runner ends it. Not set where the shim counts. */
   seconds?: number;
+  logMb?: number;
   sentAt?: Time;
   /** Docker as it was when the script was last seen running. */
   witness?: string;
@@ -26,6 +27,8 @@ export type Entry = JournalRow & {
   signalled?: boolean;
   logBegins?: Time;
   logLost?: boolean;
+  /** Why lines may be missing, for a person. */
+  logGap?: string;
   cleaned?: boolean;
 };
 export interface RunnerJournal extends Journal {
@@ -68,8 +71,22 @@ function makeRoom(db: Database, mb: number): void {
   }
 }
 
+/** In the header of the file, where a plain read finds it: SQLite can't open a file without touching what lies beside it. */
+const markOf = (installation: string): number => Bun.hash.crc32(installation) | 0;
+/** Why this isn't the journal of this installation, if so. Writes nothing. */
+export function journalProblem({ database, installation }: Pick<RunnerSettings, "database" | "installation">): string | undefined {
+  if (!existsSync(database)) return "The runner's database is missing.";
+  const header = Buffer.alloc(100);
+  const file = openSync(database, "r");
+  const length = readSync(file, header);
+  closeSync(file);
+  // SQLite keeps `application_id` at byte 68.
+  const fits = length === header.length && header.toString("latin1", 0, 15) === "SQLite format 3" && header.readInt32BE(68) === markOf(installation);
+  return fits ? undefined : "The runner's database has no installation id or belongs to another installation.";
+}
+
 /** Only `./setup` creates `runner.db`; opening one that is missing is a problem, not a new one. A finished one is left as it is. */
-export function createJournal(file: string, roomMb = ROOM_MB): void {
+export function createJournal(file: string, installation: string, roomMb = ROOM_MB): void {
   if (existsSync(file)) return;
   const unfinished = `${file}.new`;
   for (const end of ["", "-wal", "-shm"]) rmSync(unfinished + end, { force: true });
@@ -78,7 +95,9 @@ export function createJournal(file: string, roomMb = ROOM_MB): void {
     create index open_executions on executions (execution) where outcome is null;
     create index uncleaned_executions on executions (execution) where cleaned = 0;
     create table notes (name text primary key, value text not null);
-    create table room (x blob)`);
+    create table room (x blob);
+    pragma application_id = ${markOf(installation)}`);
+  db.run("insert into notes values ('installation', ?)", [installation]);
   makeRoom(db, roomMb);
   db.close(true);
   renameSync(unfinished, file);
@@ -96,8 +115,9 @@ const read = (stored: Stored): Entry => ({
   ...(stored.outcome !== null && { outcome: stored.outcome }),
 });
 
-export function makeJournal(settings: Pick<RunnerSettings, "database">, roomMb = ROOM_MB): RunnerJournal {
-  if (!existsSync(settings.database)) throw new Error("The runner's database is missing.");
+export function makeJournal(settings: Pick<RunnerSettings, "database" | "installation">, roomMb = ROOM_MB): RunnerJournal {
+  const problem = journalProblem(settings);
+  if (problem) throw new Error(problem);
   const db = openDatabase(settings.database, false);
   makeRoom(db, roomMb);
   const one = (where: string, value: string) => {
@@ -122,6 +142,13 @@ export function makeJournal(settings: Pick<RunnerSettings, "database">, roomMb =
   };
 }
 
+/** Notes when the log began, and says whether it still begins there. `at`: the time of our marker, or nothing if Docker has thrown it away. */
+export function isWhole(journal: RunnerJournal, execution: ExecutionId, at: Time | undefined): boolean {
+  const row = journal.row(execution);
+  if (!row || at === undefined) return false;
+  if (row.logBegins === undefined) journal.write({ ...row, logBegins: at });
+  return (row.logBegins ?? at) === at;
+}
 /** The row after somebody forbade it to start or to go on. What is over or was forbidden before stays as it is. */
 export function fenced(row: Entry, reason: string): Entry {
   if (row.outcome !== undefined || row.state === "fenced_started") return row;

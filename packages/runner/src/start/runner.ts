@@ -6,11 +6,12 @@ import type { RunnerParts } from "../interfaces";
 import { nameOf, type RunnerContainers } from "./containers";
 import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
-import { type Entry, fenced, outcomeOf, type RunnerJournal } from "./journal";
+import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal } from "./journal";
 
 export type StartParts = Omit<RunnerParts, "journal" | "containers"> & { journal: RunnerJournal; containers: RunnerContainers };
 type Refusal = Extract<Awaited<ReturnType<RunnerRequests["launch"]>>, { admitted: false }>;
 
+const isSent = (row: Entry): boolean => row.state === "start_sent" || row.state === "fenced_started";
 const keyOf = (spec: LaunchSpec): string => `${spec.owner}/${spec.epoch}/${spec.attempt ?? ""}/${spec.generation}`;
 /** Docker may repeat what it was given, so secrets are taken out. */
 const wordsOf = (error: unknown, spec: LaunchSpec): string =>
@@ -21,36 +22,41 @@ const SWEEP = 5000;
 async function* nothing() {}
 
 export function factsOf(row: Entry): ExecutionFacts {
-  const { execution } = row;
+  const { execution, logGap } = row;
   const outcome = outcomeOf(row);
-  if (!outcome) return { execution, state: row.ran ? "running" : "possibly_started", log: row.logLost ? "lost" : 0, result: "none", spool: 0 };
+  if (!outcome) return { execution, state: row.ran ? "running" : "possibly_started", log: row.logLost ? "lost" : 0, result: "none", spool: 0, logGap };
   if (row.state === "fenced_never") return { execution, state: "never_started", why: outcome.why, log: "complete", result: "none", spool: "complete" };
-  if (row.cleaned) return { execution, state: "over", ending: outcome.ending, why: "cleaned up", log: "lost", result: "lost", spool: "lost" };
-  return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: "complete" };
+  if (row.cleaned) return { execution, state: "over", ending: outcome.ending, why: "cleaned up", log: "lost", result: "lost", spool: "lost", cleaned: true, logGap };
+  return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: "complete", logGap };
 }
 
 /** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
 export function makeRunner({ journal, gate, containers, images, networks, files, disk }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
-  const follow = makeFollow({ journal, containers, files, graceSeconds, createdSeconds });
+  const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds });
   const beginnings = new Map<ExecutionId, Promise<void>>();
   let journalBroken = false;
 
   /** Saves a decision that forbids something, together with the fence of every execution it is about. Goes through the gate. */
-  const forbid = (rows: () => Entry[], reason: string, decision: () => void = () => {}): Promise<{ confirmed: true }> =>
-    gate.through(async () => {
-      const about = rows();
+  async function forbid(rows: () => Entry[], reason: string, decision: () => void = () => {}): Promise<{ confirmed: true }> {
+    const failure = await gate.through(async () => {
+      let about: Entry[] = [];
       try {
+        about = rows();
         journal.together(() => {
           decision();
           for (const row of about) journal.write(fenced(row, reason));
         });
       } catch (error) {
         journalBroken = true;
-        for (const { containerId, state } of about) if (containerId && state === "start_sent") await containers.signal(containerId, "kill").catch(() => {});
-        throw error;
+        return { error, running: about.filter((row) => row.state === "start_sent") };
       }
-      return { confirmed: true };
+      return undefined;
     });
+    if (!failure) return { confirmed: true };
+    // It isn't confirmed, but it stops what it can.
+    await Promise.allSettled(failure.running.map(({ containerId }) => containerId && containers.signal(containerId, "kill")));
+    throw failure.error;
+  }
   const unsent = () => journal.open().filter((row) => row.state === "unknown" || row.state === "created");
 
   function refusal(spec: LaunchSpec): Refusal | undefined {
@@ -58,7 +64,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const startedRun = journal.noted(`start/${spec.startKey}`);
     if (journal.noted("lock")) return no("locked");
     // One event starts one run. A second run with its key means that the databases don't belong together.
-    if (startedRun && spec.run && startedRun !== spec.run) return no("locked");
+    if (startedRun && spec.run && startedRun !== spec.run) return no("other_run");
     if (journalBroken || !journal.hasRoom()) return no("disk_full", true);
     if (journal.noted("update") && spec.kind !== "account_check") return no("update", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
@@ -80,6 +86,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         uses: usesOf(spec),
         ...(spec.login && { loginFolder: spec.login.folder }),
         ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
+        logMb: spec.limits.logMb,
       });
     });
   }
@@ -97,9 +104,11 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     return id;
   }
   /** At most one `start` is ever sent for a container: the row says so before it is sent. */
-  const start = (execution: ExecutionId, id: string): Promise<void> =>
+  const start = (spec: LaunchSpec, id: string): Promise<void> =>
     gate.through(async () => {
-      const row = journal.row(execution);
+      const row = journal.row(spec.execution);
+      // A Stop that couldn't be written may be about this one.
+      if (journalBroken) throw new Error("The runner couldn't write its journal.");
       if (row?.state !== "created") return;
       const sent: Entry = { ...row, state: "start_sent", sentAt: Date.now() };
       journal.write(sent);
@@ -109,7 +118,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         reached("runner.started");
       } catch (error) {
         // Without a reply it may have started: `follow` finds out. After a refusal it looks once more too, before that counts.
-        if (error instanceof Refused && !isGone(error)) journal.write({ ...fenced(sent, error.message), refused: true });
+        if (error instanceof Refused && !isGone(error)) journal.write({ ...fenced(sent, wordsOf(error, spec)), refused: true });
       }
     });
   async function begin(spec: LaunchSpec): Promise<void> {
@@ -120,7 +129,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const row = journal.row(execution);
       if (row?.state === "unknown") {
         journal.write({ ...row, state: "created", containerId: id, witness });
-        await start(execution, id);
+        await start(spec, id);
       }
     } catch (error) {
       const row = journal.row(execution);
@@ -128,22 +137,27 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     }
     const row = journal.row(execution);
     if (row?.state === "fenced_never") await tidy(row).catch(() => {});
-    else void follow(execution);
+    else if (row && isSent(row)) void follow(execution);
   }
 
   /** What never started leaves nothing behind. Its copy of the files goes with the server's `cleanup`. */
   async function tidy(row: Entry): Promise<void> {
-    await containers.remove(row.containerId ?? nameOf(row.execution));
+    await containers.remove(row.containerId ?? nameOf(row.execution), row.execution);
     await networks.remove(row.execution);
     await files.remove({ execution: row.execution, privateOnly: true });
     journal.write({ ...row, cleaned: true });
   }
   async function sweep(): Promise<void> {
+    // When the journal couldn't be written for a moment, a row may be left that nobody takes care of any more.
+    await gate.through(async () => {
+      for (const row of unsent()) if (!beginnings.has(row.execution)) journal.write(fenced(row, "The runner gave up on it before it could start."));
+    });
+    for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
     for (const row of journal.uncleaned()) if (row.state === "fenced_never" && !beginnings.has(row.execution)) await tidy(row).catch(() => {});
     // Also finds a container that Docker made long after the runner had given up on it.
     for (const { id, execution } of await containers.list()) {
       const row = execution && journal.row(execution);
-      if (!row || row.cleaned) await containers.remove(id).catch(() => {});
+      if (!row || row.cleaned) await containers.remove(id, execution).catch(() => {});
     }
   }
   async function keepSweeping(): Promise<void> {
@@ -173,7 +187,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
 
   images.allow(JSON.parse(journal.noted("images") ?? "[]"));
   const restored = restore();
-  for (const row of journal.open()) if (row.state === "start_sent" || row.state === "fenced_started") void follow(row.execution);
+  for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
   void keepSweeping();
 
   const later = notBuilt<Pick<RunnerRequests, "auth_session" | "clean_login" | "read_spool" | "connect_shim" | "open_terminal">>("Runner");
@@ -183,15 +197,16 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         const before = journal.row(spec.execution) ?? journal.withKey(keyOf(spec));
         if (before) return { admitted: true as const, facts: factsOf(before) };
         const refused = refusal(spec);
-        if (!refused) admit(spec);
-        return refused;
+        if (refused) return refused;
+        admit(spec);
+        // Still inside the gate, so that the sweep never takes it for forgotten.
+        const beginning = begin(spec)
+          .catch(() => {})
+          .finally(() => beginnings.delete(spec.execution));
+        beginnings.set(spec.execution, beginning);
+        return { admitted: true as const };
       });
-      if (answer) return answer;
-      const beginning = begin(spec)
-        .catch(() => {})
-        .finally(() => beginnings.delete(spec.execution));
-      beginnings.set(spec.execution, beginning);
-      return { admitted: true };
+      return answer;
     },
     async stop(execution, reason) {
       const confirmed = await forbid(() => [journal.row(execution) ?? { execution, key: `never/${execution}`, epoch: 0, state: "unknown" }], reason);
@@ -261,7 +276,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       reached("runner.cleaning");
       await beginnings.get(execution);
       const row = known(execution);
-      await containers.remove(row.containerId ?? nameOf(execution));
+      await containers.remove(row.containerId ?? nameOf(execution), execution);
       await networks.remove(execution);
       await files.remove({ execution, privateOnly: keep === "files" });
       journal.write({ ...row, cleaned: true });
@@ -287,9 +302,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const row = known(execution);
       if (!row.containerId || row.cleaned || row.state === "fenced_never") return nothing();
       return containers.log(row.containerId, from, (at) => {
-        const now = known(execution);
-        if (at !== undefined && now.logBegins === undefined) journal.write({ ...now, logBegins: at });
-        const whole = at !== undefined && (now.logBegins ?? at) === at;
+        const whole = isWhole(journal, execution, at);
         if (!whole) void forbid(() => [{ ...known(execution), logLost: true }], "log_limit").catch(() => {});
         return whole;
       });

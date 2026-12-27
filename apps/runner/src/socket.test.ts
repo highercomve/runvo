@@ -26,14 +26,15 @@ test("requests are checked, problems are answered in words", async () => {
   const path = join(folder, "requests.sock");
   const socket = await serve(path, fakeBackend(), [me]);
   expect(await (await post(path, "stop", [execution, "stopped"])).json()).toEqual({ confirmed: true });
-  expect(await (await post(path, "inspect", [execution])).json()).toBeNull();
+  expect(await (await post(path, "inspect", [Bun.randomUUIDv7()])).json()).toBeNull();
   const wrong = await post(path, "launch", [{ image: "secret-looking-text" }]);
   expect(wrong.status).toBe(400);
   expect(await wrong.text()).not.toContain("secret-looking-text");
   expect((await post(path, "toString", [])).status).toBe(404);
   expect((await fetch("http://runner/list", { unix: path })).status).toBe(404);
-  const unknown = await post(path, "collect", [execution]);
-  expect([unknown.status, await unknown.json()]).toEqual([500, { error: `unknown execution ${execution}` }]);
+  const nobody = Bun.randomUUIDv7();
+  const unknown = await post(path, "collect", [nobody]);
+  expect([unknown.status, await unknown.json()]).toEqual([500, { error: `unknown execution ${nobody}` }]);
   socket.close();
 });
 test("a stream has a line per value, breaks off on a problem, and ends when the reader leaves", async () => {

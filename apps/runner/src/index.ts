@@ -1,11 +1,23 @@
 // The program "runner".
-import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Problem } from "@runvo/core";
 import { openInstallation } from "@runvo/installation";
 import type { RunnerRequests } from "@runvo/protocol";
 import { LABEL, PROXY_SOCKET, RUNNER_SOCKET } from "@runvo/protocol";
-import { connectProxy, makeContainers, makeDisk, makeGate, makeImages, makeJournal, makeLockedRunner, makeNetworks, makeRunner, makeStepFiles, type RunnerSettings } from "@runvo/runner";
+import {
+  connectProxy,
+  journalProblem,
+  makeContainers,
+  makeDisk,
+  makeGate,
+  makeImages,
+  makeJournal,
+  makeLockedRunner,
+  makeNetworks,
+  makeRunner,
+  makeStepFiles,
+  type RunnerSettings,
+} from "@runvo/runner";
 import { outsideAddresses } from "./outside";
 import { serve } from "./socket";
 
@@ -47,10 +59,12 @@ async function start(): Promise<RunnerRequests> {
     const fits = await installation.check(volume, folder);
     if (!fits.ok) return locked(wordsOf(fits));
   }
+  // Before the lock file, so that nothing at all is written.
+  const wrong = journalProblem(settings);
+  if (wrong) return locked(wrong);
   // Another runner that is still alive is no reason to stop its work: this one just ends.
   const held = await installation.hold("runner", runnerFolder);
   if (!held.ok) throw new Error(wordsOf(held));
-  if (!existsSync(settings.database)) return locked("The runner's database is missing.");
   const parts = {
     journal: makeJournal(settings),
     containers,

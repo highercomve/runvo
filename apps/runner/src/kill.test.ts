@@ -23,7 +23,7 @@ async function runnerProgram(folder: string, installation: string): Promise<void
     filesFolder: folder,
     filesVolume: "",
     proxySocket: "",
-    proxyContainer: "",
+    proxyContainer: `runvo-r5-proxy-${installation}`,
     labels: { "runvo-test": "R5" },
     graceSeconds: 1,
   };
@@ -58,21 +58,41 @@ async function lab(image: string, kills: number, cleanUps: (() => Promise<unknow
   const installation = Bun.randomUUIDv7();
   const volume = `runvo-r5-${installation}`;
   const own = `label=${LABEL.installation}=${installation}`;
-  const left = async () => (await run("docker", "ps", "-aq", "--no-trunc", "--filter", own)).split("\n").filter(Boolean);
+  const left = async () => (await run("docker", "ps", "-aq", "--no-trunc", "--filter", own, "--filter", `label=${LABEL.role}=execution`)).split("\n").filter(Boolean);
   const inVolume = (script: string) => run("docker", "run", "--rm", "--network", "none", "--label", "runvo-test=R5", "-v", `${volume}:/out`, image, "sh", "-c", script);
   let runner: Bun.Subprocess | undefined;
   let docker: Bun.Server<undefined> | undefined;
   cleanUps.push(async () => {
     runner?.kill("SIGKILL");
     await docker?.stop(true);
-    const ids = await left();
-    if (ids.length) await run("docker", "rm", "-f", ...ids);
+    const ids = [...(await left()), `runvo-r5-proxy-${installation}`];
+    await run("docker", "rm", "-f", ...ids);
     await run("docker", "volume", "rm", "-f", volume);
     rmSync(folder, { recursive: true, force: true });
   });
   await run("docker", "volume", "create", "--label", "runvo-test=R5", volume);
   await inVolume("chmod 777 /out");
-  createJournal(join(folder, "runner.db"), 1);
+  // Its start time tells the runner that Docker ran on.
+  await run(
+    "docker",
+    "run",
+    "-d",
+    "--init",
+    "--network",
+    "none",
+    "--name",
+    `runvo-r5-proxy-${installation}`,
+    "--label",
+    "runvo-test=R5",
+    "--label",
+    own.slice(6),
+    "--label",
+    `${LABEL.role}=service`,
+    image,
+    "sleep",
+    "900",
+  );
+  createJournal(join(folder, "runner.db"), installation, 1);
 
   // Docker as the runner sees it: 12% of the requests come late, 12% of the replies never.
   let chaos = true;

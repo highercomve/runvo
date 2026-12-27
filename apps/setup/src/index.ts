@@ -19,7 +19,7 @@ export type SetupOptions = {
   stateDir: string;
   volumes: Record<VolumeName, string>;
   createStore?: (file: string) => void;
-  createJournal?: (file: string) => void;
+  createJournal?: (file: string, installation: string) => void;
 };
 
 export type SetupOutcome = {
@@ -144,7 +144,7 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   createStore(appDb);
   reached("setup.first_database");
 
-  createJournal(runnerDb);
+  createJournal(runnerDb, id);
   reached("setup.databases");
 
   writeSetupState(stateDir, { id, ready: true });

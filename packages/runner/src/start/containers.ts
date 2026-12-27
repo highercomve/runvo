@@ -3,7 +3,7 @@ import type { ExecutionId, LogLine, Time } from "@runvo/core";
 import { LABEL, type LaunchSpec } from "@runvo/protocol";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
-import { isGone, isLeftover, openDocker, Refused, withContainer } from "./docker";
+import { isGone, isLeftover, openDocker, Refused, removeOurs, withContainer } from "./docker";
 
 const EXECUTION = "runvo.execution";
 export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
@@ -14,14 +14,24 @@ export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation
 /** Known before Docker answers, so that a container whose `create` had no reply is found. */
 export const nameOf = (execution: ExecutionId): string => `runvo-${execution}`;
 
-export interface RunnerContainers extends Containers {
+/** Docker itself reports a problem with the log. */
+export class LogProblem extends Error {}
+export interface RunnerContainers extends Omit<Containers, "signal"> {
+  /** False: it wasn't running any more, so the signal reached nothing. */
+  signal(id: string, how: "term" | "kill"): Promise<boolean>;
+  /** Only what has our labels, and that of this execution. Anything else under that id or name counts as absent. */
+  remove(id: string, execution?: ExecutionId): Promise<void>;
+  /** Reads along until the script ends or has written more than this. */
+  wroteMoreThan(id: string, bytes: number): Promise<boolean>;
+  /** The first record Docker still has: the time of our marker, or nothing if it isn't the marker. Undefined while there is none at all. */
+  beginning(id: string): Promise<{ at?: Time } | undefined>;
   /** Follows the log until the script ends. `begins` gets the time of our marker, or nothing if Docker has thrown it away, and says whether the log is still whole. */
   log(id: string, from: number, begins?: (at: Time | undefined) => boolean): AsyncIterable<LogLine>;
   /** The containers of executions, and helpers that a crash left behind. Not what other parts of the runner made for themselves. */
   list(): Promise<{ id: string; execution?: ExecutionId }[]>;
   installations(): Promise<{ id: string; roles: string[] }[]>;
-  /** Changes when the machine or Docker was restarted: then an exit code proves nothing. */
-  witness(): Promise<string>;
+  /** Changes when the machine or Docker was restarted: then an exit code proves nothing. Undefined: nothing can prove that Docker ran on. */
+  witness(): Promise<string | undefined>;
 }
 
 type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
@@ -61,7 +71,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
   };
 }
 
-type Inspected = { State: { Running: boolean; ExitCode: number; StartedAt: string; FinishedAt: string }; Config: { Labels: Record<string, string> } };
+type Inspected = { Id: string; State: { Running: boolean; ExitCode: number; StartedAt: string; FinishedAt: string }; Config: { Labels: Record<string, string> } };
 type Listed = { Id: string; Names: string[]; Labels: Record<string, string> }[];
 const filter = (labels: string[]) => encodeURIComponent(JSON.stringify({ label: labels }));
 
@@ -70,11 +80,11 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
   const docker = openDocker(settings.dockerSocket);
   const labels = labelsOf(settings);
   const inspect = (id: string) => docker.ask<Inspected>("GET", `/containers/${id}/json`);
-  async function look(id: string): Promise<ContainerFacts> {
+  async function look(id: string): Promise<ContainerFacts & { startedAt?: string }> {
     try {
       const { State } = await inspect(id);
       const started = !State.StartedAt.startsWith("0001");
-      if (State.Running) return { id, state: "running", started };
+      if (State.Running) return { id, state: "running", started, ...(started && { startedAt: State.StartedAt }) };
       if (!started) return { id, state: "created", started };
       return { id, state: "exited", started, exit: State.ExitCode, endedAt: Date.parse(State.FinishedAt) };
     } catch (error) {
@@ -91,19 +101,36 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
     async signal(id, how) {
       try {
         await docker.ask("POST", `/containers/${id}/kill?signal=${how === "term" ? "SIGTERM" : "SIGKILL"}`);
+        return true;
       } catch (error) {
         // 409: it isn't running any more.
-        if (!isGone(error) && !(error instanceof Refused && error.status === 409)) throw error;
+        if (isGone(error) || (error instanceof Refused && error.status === 409)) return false;
+        throw error;
       }
     },
-    async remove(id) {
+    remove: (id, execution) => removeOurs(docker, id, { ...labels, ...(execution && { [EXECUTION]: execution }) }),
+    async wroteMoreThan(id, bytes) {
+      const reading = new AbortController();
+      let written = 0;
       try {
-        await docker.ask("DELETE", `/containers/${id}?force=1&v=1`);
-      } catch (error) {
-        // 409: Docker is already removing it.
-        if (!isGone(error) && !(error instanceof Refused && error.status === 409)) throw error;
+        for await (const { text } of records(await docker.open("GET", `/containers/${id}/logs?stdout=1&stderr=1&timestamps=1&follow=1`, undefined, reading.signal))) {
+          written += Buffer.byteLength(text) + 1;
+          if (written > bytes) return true;
+        }
+        return false;
+      } finally {
+        reading.abort();
       }
-      if ((await look(id)).state !== "missing") throw new Error("Docker hasn't removed the container yet.");
+    },
+    async beginning(id) {
+      const marker = markerOf((await inspect(id)).Config.Labels[EXECUTION] ?? "");
+      const reading = new AbortController();
+      try {
+        for await (const { text, at } of records(await docker.open("GET", `/containers/${id}/logs?stdout=1&stderr=1&timestamps=1`, undefined, reading.signal))) return text === marker ? { at } : {};
+        return undefined;
+      } finally {
+        reading.abort();
+      }
     },
     log: (id, from, begins = (at) => at !== undefined) =>
       stoppable(async function* (signal) {
@@ -131,13 +158,11 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
       return [...roles].map(([id, found]) => ({ id, roles: [...found].sort() }));
     },
     async witness() {
-      const boot = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
-      if (!settings.proxyContainer) return boot;
-      const proxy = await inspect(settings.proxyContainer).catch((error) => {
-        if (isGone(error)) return undefined;
-        throw error;
-      });
-      return `${boot} ${proxy?.State.StartedAt ?? ""}`;
+      if (!settings.proxyContainer) return undefined;
+      const [boot, info, proxy] = await Promise.all([readFile("/proc/sys/kernel/random/boot_id", "utf8"), docker.ask<{ LiveRestoreEnabled: boolean }>("GET", "/info"), look(settings.proxyContainer)]);
+      // With live-restore our services run on while Docker is away.
+      if (info.LiveRestoreEnabled || proxy.state !== "running" || !proxy.startedAt) return undefined;
+      return `${boot.trim()} ${proxy.startedAt}`;
     },
     helper: async ({ command, mounts, seconds }) => {
       if (!helperImage) throw new Error("No image for helper containers is set.");
@@ -192,7 +217,7 @@ async function* records(answer: Response): AsyncIterable<{ stream: "out" | "err"
       const end = at + 8 + rest.readUInt32BE(at + 4);
       if (rest.length < end) break;
       const text = rest.toString("utf8", at + 8, end).replace(/\n$/, "");
-      if (rest[at] === 3) throw new Error(`Docker can't read the log: ${text}`);
+      if (rest[at] === 3) throw new LogProblem(`Docker can't read the log: ${text}`);
       const space = text.indexOf(" ");
       yield { stream: rest[at] === 2 ? "err" : "out", at: Date.parse(text.slice(0, space)), text: text.slice(space + 1) };
       at = end;

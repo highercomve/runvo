@@ -7,7 +7,7 @@ import { type ExecutionId, id } from "@runvo/core";
 import { fakeNetworks, fakeStepFiles } from "@runvo/fakes";
 import { type LaunchSpec, launchSpec } from "@runvo/protocol";
 import type { ContainerFacts, Images } from "../interfaces";
-import { nameOf, type RunnerContainers } from "./containers";
+import { LogProblem, nameOf, type RunnerContainers } from "./containers";
 import { Refused } from "./docker";
 import { makeGate } from "./gate";
 import { createJournal, type Entry, makeJournal } from "./journal";
@@ -16,6 +16,7 @@ import { makeRunner } from "./runner";
 setDefaultTimeout(60_000);
 const folder = mkdtempSync(join(tmpdir(), "runvo-table-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
+const executionId = id<"execution">();
 const fileId = id<"file">().parse(Bun.randomUUIDv7());
 const IMAGE = `debian@sha256:${"a".repeat(64)}`;
 
@@ -40,9 +41,27 @@ function specOf(change: object = {}): LaunchSpec {
 }
 
 function setUp() {
-  const boxes = new Map<string, { state: ContainerFacts["state"]; exit?: number; execution?: ExecutionId }>();
+  type Box = { state: ContainerFacts["state"]; exit?: number; endedAt?: number; wrote?: number; begins?: number | "gone" | "unreadable" };
+  const boxes = new Map<string, Box>();
   const asked: string[] = [];
-  const docker = { witness: "boot 1", up: true, create: async () => {}, start: async (id: string) => void boxes.set(id, { ...boxes.get(id), state: "running" }), term: true };
+  const docker: {
+    looked?: () => void;
+    witness?: string;
+    freeMb: number;
+    up: boolean;
+    create(): Promise<void>;
+    start(id: string): Promise<void>;
+    term: boolean;
+    signal(id: string): Promise<boolean | undefined>;
+  } = {
+    signal: async () => undefined,
+    witness: "boot 1",
+    freeMb: 1000,
+    up: true,
+    create: async () => {},
+    start: async (id: string) => void boxes.set(id, { ...boxes.get(id), state: "running" }),
+    term: true,
+  };
   const reach = () => {
     if (!docker.up) throw new Error("connection refused");
   };
@@ -51,7 +70,7 @@ function setUp() {
       asked.push("create");
       const id = nameOf(spec.execution);
       await docker.create();
-      boxes.set(id, { state: "created", execution: spec.execution });
+      boxes.set(id, { state: "created" });
       return id;
     },
     async start(id) {
@@ -61,12 +80,16 @@ function setUp() {
     async signal(id, how) {
       reach();
       asked.push(how);
+      const answer = await docker.signal(id);
+      if (answer !== undefined) return answer;
       if (how === "kill" || docker.term) boxes.set(id, { ...boxes.get(id), state: "exited", exit: 137 });
+      return true;
     },
     async look(id) {
       reach();
       const box = boxes.get(id);
-      return { id, state: box?.state ?? "missing", started: box?.state === "running" || box?.state === "exited", exit: box?.exit };
+      docker.looked?.();
+      return { id, state: box?.state ?? "missing", started: box?.state === "running" || box?.state === "exited", exit: box?.exit, endedAt: box?.endedAt };
     },
     async remove(id) {
       reach();
@@ -74,9 +97,20 @@ function setUp() {
       boxes.delete(id);
     },
     async *log() {},
+    wroteMoreThan: async (id, bytes) => {
+      reach();
+      while (boxes.get(id)?.state === "running" && (boxes.get(id)?.wrote ?? 0) <= bytes) await Bun.sleep(20);
+      return (boxes.get(id)?.wrote ?? 0) > bytes;
+    },
+    async beginning(id) {
+      reach();
+      if (boxes.get(id)?.begins === "unreadable") throw new LogProblem("unexpected EOF");
+      const begins = boxes.get(id)?.begins ?? 1;
+      return typeof begins === "number" ? { at: begins } : {};
+    },
     async list() {
       reach();
-      return [...boxes].map(([id, { execution }]) => ({ id, execution }));
+      return [...boxes.keys()].map((id) => ({ id, execution: executionId.parse(id.slice("runvo-".length)) }));
     },
     installations: async () => [],
     witness: async () => docker.witness,
@@ -91,8 +125,8 @@ function setUp() {
     allowed: (digest) => approved.includes(digest),
   };
   const database = join(folder, `${Bun.randomUUIDv7()}.db`);
-  createJournal(database, 1);
-  const journal = makeJournal({ database }, 1);
+  createJournal(database, "installation-1", 1);
+  const journal = makeJournal({ database, installation: "installation-1" }, 1);
   journal.note("images", JSON.stringify([IMAGE]));
   const networks = fakeNetworks();
   const files = fakeStepFiles();
@@ -100,15 +134,15 @@ function setUp() {
   async function boot() {
     const gate = makeGate({ journal });
     await gate.atBoot();
-    const disk = { free: async () => ({ mb: 1, inodesPercent: 50 }), watch: () => () => {} };
+    const disk = { free: async () => ({ mb: docker.freeMb, inodesPercent: 50 }), watch: () => () => {} };
     return makeRunner({ journal, gate, containers, images, networks, files, disk }, 0.3, 0.6);
   }
   /** An execution as an earlier runner left it. */
-  function left(state: Entry["state"], box?: ContainerFacts["state"], more: Partial<Entry> = {}, exit?: number): ExecutionId {
+  function left(state: Entry["state"], box?: ContainerFacts["state"], more: Partial<Entry> = {}, exit?: number, extra: Partial<Box> = {}): ExecutionId {
     const { execution } = specOf();
     const containerId = state === "unknown" ? undefined : nameOf(execution);
     journal.write({ execution, key: execution, epoch: 1, owner: "run/build", state, containerId, witness: "boot 1", ...more });
-    if (box) boxes.set(nameOf(execution), { state: box, exit, execution });
+    if (box) boxes.set(nameOf(execution), { state: box, exit, ...extra });
     return execution;
   }
   return { boxes, asked, docker, journal, networks, files, boot, left };
@@ -128,7 +162,7 @@ test.concurrent("fenced, no start sent: quiet, and removed also when it appears 
   expect(await runner.inspect(execution)).toMatchObject({ state: "never_started", why: "stopped" });
   expect(await runner.launch(specOf({ execution }))).toMatchObject({ admitted: true, facts: { state: "never_started" } });
   await until(() => t.journal.row(execution)?.cleaned);
-  t.boxes.set(nameOf(execution), { state: "created", execution });
+  t.boxes.set(nameOf(execution), { state: "created" });
   await until(() => t.boxes.size === 0);
   expect(t.asked).not.toContain("start");
 });
@@ -317,7 +351,7 @@ test.concurrent("a blocked secret, a login that moved on and the start key of an
   if (login.login) await runner.use_login(login.login.id, "new");
   expect(await runner.launch(login)).toEqual({ admitted: false, why: "login_changed", again: true });
   await runner.launch(specOf({ generation: 4, startKey: "hook/1", run: Bun.randomUUIDv7() }));
-  expect(await runner.launch(specOf({ generation: 5, startKey: "hook/1", run: Bun.randomUUIDv7() }))).toEqual({ admitted: false, why: "locked", again: false });
+  expect(await runner.launch(specOf({ generation: 5, startKey: "hook/1", run: Bun.randomUUIDv7() }))).toEqual({ admitted: false, why: "other_run", again: false });
 });
 test.concurrent("an image that isn't approved never runs, and approvals outlive the runner", async () => {
   const t = setUp();
@@ -350,5 +384,155 @@ test.concurrent("clean-up needs quiet, removes everything and can be repeated", 
   await runner.cleanup(spec.execution, "saved", "nothing");
   await runner.cleanup(spec.execution, "saved", "nothing");
   expect(t.boxes.size + t.networks.made.size).toBe(0);
-  expect(await runner.launch(spec)).toMatchObject({ admitted: true, facts: { state: "over", why: "cleaned up" } });
+  expect(await runner.launch(spec)).toMatchObject({ admitted: true, facts: { state: "over", cleaned: true } });
+});
+
+test.concurrent("after a Stop that couldn't be written nothing starts that was admitted before, and it doesn't stay open", async () => {
+  const t = setUp();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  t.docker.create = () => promise;
+  const runner = await t.boot();
+  const spec = specOf();
+  await runner.launch(spec);
+  await until(() => t.asked.includes("create"));
+  const { together } = t.journal;
+  t.journal.together = () => {
+    throw new Error("disk full");
+  };
+  await expect(runner.stop(spec.execution, "stopped")).rejects.toThrow("disk full");
+  t.journal.together = together;
+  resolve();
+  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started" });
+  await until(() => t.boxes.size === 0);
+  expect(t.asked).not.toContain("start");
+});
+test.concurrent("when a lock can't be written everything gets its signal, also while Docker is slow and the gate stays free", async () => {
+  const t = setUp();
+  const all = [t.left("start_sent", "running"), t.left("start_sent", "running")];
+  const runner = await t.boot();
+  const signalled: string[] = [];
+  t.docker.signal = (id) => {
+    signalled.push(id);
+    return new Promise(() => {});
+  };
+  const { together } = t.journal;
+  t.journal.together = () => {
+    throw new Error("disk full");
+  };
+  void runner.lock("a reason").catch(() => {});
+  await until(() => signalled.length === 2);
+  t.journal.together = together;
+  expect(signalled.sort()).toEqual(all.map(nameOf).sort());
+  expect(await Promise.race([runner.stop(specOf().execution, "stopped"), Bun.sleep(2000)])).toEqual({ confirmed: true });
+});
+test.concurrent("what was never started and is prepared by nobody is fenced and cleaned, also when that couldn't be written at first", async () => {
+  const t = setUp();
+  const runner = await t.boot();
+  const spec = specOf();
+  const { write } = t.journal;
+  t.docker.create = async () => {
+    t.journal.write = () => {
+      throw new Error("disk full");
+    };
+    setTimeout(() => {
+      t.journal.write = write;
+    }, 300);
+    throw new Error("no reply");
+  };
+  await runner.launch(spec);
+  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started" });
+  await until(() => t.journal.row(spec.execution)?.cleaned);
+});
+test.concurrent("a script that ended by itself just before the signal keeps its result", async () => {
+  const t = setUp();
+  t.docker.signal = async (id) => {
+    t.boxes.set(id, { ...t.boxes.get(id), state: "exited", exit: 0 });
+    return false;
+  };
+  const execution = t.left("fenced_started", "running", { reason: "stopped" });
+  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: true, success: true, endedBeforeSignal: true } });
+});
+test.concurrent("but one that got a signal before a crash of the runner stays stopped, when the next one comes too late", async () => {
+  const t = setUp();
+  t.docker.signal = async (id) => {
+    t.boxes.set(id, { ...t.boxes.get(id), state: "exited", exit: 0 });
+    return false;
+  };
+  const execution = t.left("fenced_started", "running", { reason: "stopped", signalled: true });
+  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { success: false, reason: "stopped" } });
+});
+test.concurrent("a script over its log limit is ended, and is no success if it ends first", async () => {
+  const t = setUp();
+  const tooMuch = 2 * 1024 * 1024;
+  const running = t.left("start_sent", "running", { logMb: 1 }, undefined, { wrote: tooMuch });
+  const ended = t.left("start_sent", "exited", { logMb: 1 }, 0, { wrote: tooMuch });
+  const within = t.left("start_sent", "exited", { logMb: 3 }, 0, { wrote: tooMuch });
+  const runner = await t.boot();
+  expect(await over(runner, running)).toMatchObject({ log: "complete", ending: { known: true, success: false, endedBeforeSignal: false, reason: "log_limit" } });
+  expect(await over(runner, ended)).toMatchObject({ log: "complete", ending: { known: true, success: false, reason: "log_limit" } });
+  expect(await over(runner, within)).toMatchObject({ log: "complete", ending: { success: true } });
+});
+test.concurrent("a log without its beginning is never a success, also when the script wrote our marker again", async () => {
+  const t = setUp();
+  const gone = t.left("start_sent", "exited", { logMb: 1 }, 0, { begins: "gone" });
+  const forged = t.left("start_sent", "exited", { logMb: 1, logBegins: 5 }, 0, { begins: 6 });
+  const running = t.left("start_sent", "running", { logMb: 1 }, undefined, { begins: "gone" });
+  const runner = await t.boot();
+  for (const execution of [gone, forged, running]) expect(await over(runner, execution)).toMatchObject({ log: "lost", ending: { known: true, success: false, reason: "log_limit" } });
+});
+test.concurrent("a timeout counts when it was noted, or when the script ended after its deadline", async () => {
+  const t = setUp();
+  const now = Date.now();
+  const noted = t.left("fenced_started", "exited", { reason: "timeout" }, 0);
+  const late = t.left("start_sent", "exited", { seconds: 10, sentAt: now - 20_000 }, 0, { endedAt: now - 9000 });
+  const inTime = t.left("start_sent", "exited", { seconds: 10, sentAt: now - 20_000 }, 0, { endedAt: now - 11_000 });
+  const runner = await t.boot();
+  for (const execution of [noted, late]) expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: false, reason: "timeout" } });
+  expect(await over(runner, inTime)).toMatchObject({ ending: { success: true } });
+});
+test.concurrent("when nothing proves that Docker ran on, the ending isn't known", async () => {
+  const t = setUp();
+  t.docker.witness = undefined;
+  const execution = t.left("start_sent", "exited", { witness: undefined }, 0);
+  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: false }, result: "lost" });
+});
+test.concurrent("the refusal of a start never shows a secret", async () => {
+  const t = setUp();
+  t.docker.start = async () => {
+    throw new Refused(500, "can't run with hunter2");
+  };
+  const runner = await t.boot();
+  const spec = specOf({ secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "TOKEN", value: "hunter2" }] });
+  await runner.launch(spec);
+  expect(JSON.stringify(await over(runner, spec.execution))).not.toContain("hunter2");
+});
+
+test.concurrent("a look during which Docker was restarted counts for nothing", async () => {
+  const t = setUp();
+  const execution = t.left("start_sent", "running", { ran: true });
+  const state = t.boxes.get(nameOf(execution));
+  // It says "running" from before the restart; the restart ends the script; the next question already meets the new Docker.
+  t.docker.looked = () => {
+    t.docker.looked = undefined;
+    t.docker.witness = "boot 2";
+    t.boxes.set(nameOf(execution), { ...state, state: "exited", exit: 0 });
+  };
+  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: false }, result: "lost" });
+  expect(t.journal.row(execution)?.witness).toBe("boot 1");
+});
+test.concurrent("a log that may have gaps says why: after a restart, on a full disk, when Docker can't read it", async () => {
+  const t = setUp();
+  const restarted = t.left("start_sent", "exited", { ran: true, witness: "boot 0" }, 0);
+  const unreadable = t.left("start_sent", "exited", { ran: true }, 0, { begins: "unreadable" });
+  const fine = t.left("start_sent", "exited", { ran: true }, 0);
+  const runner = await t.boot();
+  expect(await over(runner, restarted)).toMatchObject({ log: "complete", logGap: expect.stringContaining("restarted") });
+  expect(await over(runner, unreadable)).toMatchObject({ log: "lost", logGap: expect.stringContaining("problem with the log"), ending: { success: true } });
+  expect((await over(runner, fine))?.logGap).toBeUndefined();
+  t.docker.freeMb = 0;
+  const full = specOf();
+  await runner.launch(full);
+  await until(async () => (await runner.inspect(full.execution))?.logGap);
+  t.boxes.set(nameOf(full.execution), { state: "exited", exit: 0 });
+  expect(await over(runner, full.execution)).toMatchObject({ ending: { success: true }, logGap: expect.stringContaining("disk was full") });
 });

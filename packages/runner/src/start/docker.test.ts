@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LogLine } from "@runvo/core";
 import { fakeNetworks, fakeStepFiles } from "@runvo/fakes";
-import { type LaunchSpec, launchSpec } from "@runvo/protocol";
+import { LABEL, type LaunchSpec, launchSpec } from "@runvo/protocol";
 import type { RunnerSettings } from "../interfaces";
-import { makeContainers, template } from "./containers";
+import { makeContainers, nameOf, template } from "./containers";
 import { openDocker, withContainer } from "./docker";
 import { makeGate } from "./gate";
 import { makeImages } from "./images";
@@ -28,22 +28,33 @@ const settingsOf = (installation: string): RunnerSettings => ({
   filesFolder: folder,
   filesVolume: "",
   proxySocket: "",
-  proxyContainer: "",
+  proxyContainer: `runvo-r5-proxy-${installation}`,
   labels: { "runvo-test": "R5" },
   graceSeconds: 1,
 });
 const settings = settingsOf(Bun.randomUUIDv7());
 const containers = makeContainers(settings, IMAGE);
 const images = makeImages(settings);
-createJournal(settings.database, 1);
+createJournal(settings.database, settings.installation, 1);
 const journal = makeJournal(settings, 1);
 const gate = makeGate({ journal });
 const disk = { free: async () => ({ mb: 1, inodesPercent: 50 }), watch: () => () => {} };
+/** Any service of ours will do: when it was started tells whether Docker ran on. */
+const proxy = (
+  await docker.ask<{ Id: string }>("POST", `/containers/create?name=${settings.proxyContainer}`, {
+    Image: IMAGE,
+    Cmd: ["sleep", "600"],
+    Labels: { "runvo-test": "R5", [LABEL.installation]: settings.installation, [LABEL.role]: "service" },
+    HostConfig: { NetworkMode: "none", Init: true },
+  })
+).Id;
+await docker.ask("POST", `/containers/${proxy}/start`);
 const runner = makeRunner({ journal, gate, containers, images, networks: fakeNetworks(), files: fakeStepFiles(), disk }, 1);
 await runner.set_allowed_images([IMAGE]);
 
 afterAll(async () => {
   for (const { id } of await containers.list()) await containers.remove(id);
+  await docker.ask("DELETE", `/containers/${proxy}?force=1&v=1`);
   rmSync(folder, { recursive: true, force: true });
 });
 
@@ -110,16 +121,19 @@ test.concurrent("whoever stops reading a quiet log isn't kept waiting", async ()
   expect(await Promise.race([waiting, Bun.sleep(2000).then(() => "still waiting")])).toBe("ended");
   await runner.stop(execution, "stopped");
 });
-test.concurrent("a log whose beginning Docker threw away is noticed, and ends the step", async () => {
-  const execution = await launch("i=0; while [ $i -lt 60 ]; do head -c 60000 /dev/zero | tr '\\0' x; echo; i=$((i+1)); done; sleep 30");
-  await until(() =>
-    readAll(execution).then(
-      () => false,
-      (error) => String(error).includes("beginning"),
-    ),
-  );
-  expect(await ending(execution)).toEqual({ known: true, success: false, endedBeforeSignal: false, reason: "log_limit" });
+test.concurrent("a script over its log limit fails, also while somebody reads all of it", async () => {
+  // 1.5 MB in long lines: Docker still has all of it.
+  const execution = await launch("sleep 0.5; i=0; while [ $i -lt 25 ]; do head -c 60000 /dev/zero | tr '\\0' x; echo; i=$((i+1)); done");
+  const reading = readAll(execution).catch(() => []);
+  expect(await ending(execution)).toMatchObject({ known: true, success: false, reason: "log_limit" });
+  expect((await reading).length).toBeGreaterThan(0);
+});
+test.concurrent("a log whose beginning Docker threw away is noticed without a reader, and is no success", async () => {
+  // Few characters in many lines: within the limit, but more than Docker keeps.
+  const execution = await launch("yes | head -n 60000");
+  expect(await ending(execution)).toMatchObject({ known: true, success: false, reason: "log_limit" });
   expect(await runner.inspect(execution)).toMatchObject({ log: "lost" });
+  await expect(readAll(execution)).rejects.toThrow("beginning");
 });
 test.concurrent("a script that ignores the request to end is killed", async () => {
   const execution = await launch("trap '' TERM; while :; do sleep 0.1; done");
@@ -210,4 +224,49 @@ test.concurrent("the sweep removes strays and forgotten helpers of ours, but not
   } finally {
     await containers.remove(reader);
   }
+});
+test.concurrent("a container of somebody else under our name stays, also in the clean-up", async () => {
+  const { execution } = specOf("true");
+  const make = async (name: string, labels: object) =>
+    (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${name}`, { Image: IMAGE, Cmd: ["true"], Labels: { "runvo-test": "R5", ...labels }, HostConfig: { NetworkMode: "none" } })).Id;
+  const other = specOf("true").execution;
+  const foreign = [await make(nameOf(execution), {}), await make(nameOf(other), { [LABEL.installation]: settings.installation, [LABEL.role]: "service", "runvo.execution": other })];
+  try {
+    for (const one of [execution, other]) {
+      await runner.stop(one, "stopped");
+      await runner.cleanup(one, "saved", "nothing");
+      await containers.remove(nameOf(one), one);
+    }
+    for (const id of foreign) expect((await containers.look(id)).state).toBe("created");
+  } finally {
+    for (const id of foreign) await docker.ask("DELETE", `/containers/${id}?force=1&v=1`);
+  }
+});
+test.concurrent("only a Docker without live-restore and a running service of ours prove anything", async () => {
+  const path = join(folder, "witness.sock");
+  const now = { live: false, started: "2026-12-27T10:00:00Z", running: true };
+  const server = Bun.serve({
+    unix: path,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname.endsWith("/info")) return Response.json({ LiveRestoreEnabled: now.live });
+      if (pathname.endsWith("/none/json")) return Response.json({ message: "no such container" }, { status: 404 });
+      return Response.json({ Id: "p", State: { Running: now.running, StartedAt: now.started }, Config: { Labels: {} } });
+    },
+  });
+  const witness = (proxyContainer = "proxy") => makeContainers({ ...settings, dockerSocket: path, proxyContainer }).witness();
+  const first = await witness();
+  expect(first).toContain(now.started);
+  expect(await witness("none")).toBeUndefined();
+  expect(await witness("")).toBeUndefined();
+  now.live = true;
+  expect(await witness()).toBeUndefined();
+  now.live = false;
+  now.started = "0001-01-01T00:00:00Z";
+  expect(await witness()).toBeUndefined();
+  now.started = "2026-12-27T10:00:01Z";
+  expect(await witness()).not.toBe(first);
+  now.running = false;
+  expect(await witness()).toBeUndefined();
+  server.stop(true);
 });

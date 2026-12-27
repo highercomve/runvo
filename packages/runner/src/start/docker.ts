@@ -9,6 +9,25 @@ export class Refused extends Error {
 }
 export const isGone = (error: unknown): boolean => error instanceof Refused && error.status === 404;
 
+/** Removes a container only if it is ours: a name alone proves nothing. Ends without an error only when ours is gone. */
+export async function removeOurs(docker: Docker, name: string, labels: Record<string, string>): Promise<void> {
+  const find = () =>
+    docker.ask<{ Id: string; Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${name}/json`).catch((error) => {
+      if (isGone(error)) return undefined;
+      throw error;
+    });
+  const isOurs = (found: Awaited<ReturnType<typeof find>>) => found !== undefined && Object.entries(labels).every(([label, value]) => found.Config.Labels?.[label] === value);
+  const found = await find();
+  if (!found || !isOurs(found)) return;
+  try {
+    await docker.ask("DELETE", `/containers/${found.Id}?force=1&v=1`);
+  } catch (error) {
+    // 409: Docker is already removing it.
+    if (!isGone(error) && !(error instanceof Refused && error.status === 409)) throw error;
+  }
+  if (isOurs(await find())) throw new Error("Docker hasn't removed the container yet.");
+}
+
 export type Docker = {
   ask<T = null>(method: string, path: string, body?: unknown, seconds?: number): Promise<T>;
   open(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response>;
@@ -51,7 +70,7 @@ const HELPER = "runvo-helper-";
 /** A helper container that no longer belongs to anything this process does. */
 export const isLeftover = (name: string): boolean => name.startsWith(HELPER) && !temporaries.has(name);
 /** Makes a container that belongs to no execution and removes it again, whatever happens. */
-export async function withContainer<T>(docker: Docker, body: object, work: (id: string) => Promise<T>): Promise<T> {
+export async function withContainer<T>(docker: Docker, body: { Labels: Record<string, string>; [more: string]: unknown }, work: (id: string) => Promise<T>): Promise<T> {
   const name = `${HELPER}${crypto.randomUUID()}`;
   temporaries.add(name);
   try {
@@ -59,7 +78,7 @@ export async function withContainer<T>(docker: Docker, body: object, work: (id: 
     return await work(made.Id);
   } finally {
     // What can't be removed now is found by the sweep.
-    await docker.ask("DELETE", `/containers/${name}?force=1&v=1`).catch(() => {});
+    await removeOurs(docker, name, body.Labels).catch(() => {});
     temporaries.delete(name);
   }
 }
