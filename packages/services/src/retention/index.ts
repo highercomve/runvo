@@ -1,5 +1,8 @@
-import type { ExecutionId, FileId, RunFacts } from "@runvo/core";
+import type { AttemptId, ExecutionId, FileId } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import { unfinished } from "../projects";
+import { apply } from "../runs/change";
+import { filesForStep } from "../runs/launch";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const LOG_RETENTION_REASON = "removed by retention";
@@ -29,13 +32,29 @@ export function retentionSettings(tx: ReadTx): RetentionSettings {
   };
 }
 
-function stepIndex(facts: RunFacts, step: string): number {
-  return facts.compiled.steps.findIndex((entry) => entry.step.id === step);
-}
+/** Whether a step of this run may still begin and so needs its input: it isn't over, or Restart is still offered. */
+const mayBeginAgain = ({ state, facts }: Row<"runs">): boolean => unfinished(state) || !facts.restartsExpired;
 
-/** Single plug-in point for when ended runs stop offering Restart (another task adds that rule). */
-export function canRestartLater(_run: Row<"runs">): boolean {
-  return true;
+/** An ended run offers Restart for this long. */
+const RESTART_DAYS = 14;
+const KEPT_COPIES = 3;
+
+/** Takes away buttons whose files are too old, too many or, in an emergency, the oldest. The rules release the files together with the button. */
+function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean): void {
+  let oldest: { run: Row<"runs">["id"]; attempt: AttemptId; until: number } | undefined;
+  eachRun(store, (tx, run) => {
+    if (!unfinished(run.state) && !run.facts.restartsExpired && (run.end ?? run.begin) + RESTART_DAYS * DAY_MS <= clock.now()) apply(tx, clock, run.id, { is: "expire_restart" });
+    const kept = new Map<string, number>();
+    for (const attempt of (tx.table("runs").get(run.id)?.facts.attempts ?? []).toReversed()) {
+      if (attempt.resumeUntil === undefined || attempt.filesReleased) continue;
+      const count = (kept.get(attempt.step) ?? 0) + 1;
+      kept.set(attempt.step, count);
+      if (count > KEPT_COPIES) apply(tx, clock, run.id, { is: "release_copy", attempt: attempt.id, reason: "retention" });
+      else if (!unfinished(run.state) && (!oldest || attempt.resumeUntil < oldest.until)) oldest = { run: run.id, attempt: attempt.id, until: attempt.resumeUntil };
+    }
+  });
+  const last = oldest;
+  if (emergency && last) store.change((tx) => apply(tx, clock, last.run, { is: "release_copy", attempt: last.attempt, reason: "disk_full" }));
 }
 
 /** Keeps `pins` in sync with what a run currently needs. Call inside the same transaction as the run/generation change. */
@@ -75,27 +94,15 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
       add(`genpub:${generation.id}`, { file: generation.id, by: generation.execution, reason: "publishing" });
     }
   }
-  if (run.checkoutFile) {
-    const needsCheckout = facts.compiled.steps.some(({ step }, idx) => {
-      if (step.type !== "script" || step.workspace === "none") return false;
-      const before = facts.compiled.steps.slice(0, idx).map((entry) => facts.attempts.findLast((a) => a.step === entry.step.id));
-      const hasEarlierFiles = before.some((a) => a?.state === "succeeded" && a.files !== undefined);
-      if (hasEarlierFiles) return false;
-      const cur = facts.attempts.findLast((a) => a.step === step.id);
-      return canRestartLater(run) || !cur || cur.state === "pending" || cur.state === "starting" || cur.state === "running" || cur.state === "collecting";
-    });
-    if (needsCheckout) add(`checkout:${run.checkoutFile}`, { file: run.checkoutFile, by: "checkout", reason: "input" });
-  }
-  if (canRestartLater(run)) {
-    const totalSteps = facts.compiled.steps.length;
-    for (const { step } of facts.compiled.steps) {
-      const idx = stepIndex(facts, step.id);
-      if (idx < 0 || idx >= totalSteps - 1) continue;
-      const latestWithFiles = facts.attempts.findLast((attempt) => attempt.step === step.id && attempt.files !== undefined);
-      if (latestWithFiles?.files) {
-        const nextStep = facts.compiled.steps[idx + 1]?.step.id ?? step.id;
-        add(`input:${latestWithFiles.files}`, { file: latestWithFiles.files, by: nextStep, reason: "input" });
-      }
+  for (const { step } of mayBeginAgain(run) ? facts.compiled.steps : []) {
+    if (step.type !== "script" || step.workspace === "none") continue;
+    const { from, siblings } = filesForStep(facts, step, run.checkoutFile);
+    if (from !== "empty" && from !== "none") {
+      if (from === run.checkoutFile) add(`checkout:${from}`, { file: from, by: "checkout", reason: "input" });
+      else add(`input:${from}`, { file: from, by: step.id, reason: "input" });
+    }
+    for (const [siblingStep, file] of Object.entries(siblings)) {
+      add(`sibling:${step.id}:${siblingStep}:${file}`, { file, by: step.id, reason: "sibling" });
     }
   }
 
@@ -114,13 +121,13 @@ export function isPinned(tx: ReadTx, file: FileId | ExecutionId): boolean {
   return tx.table("pins").find({ file }, { limit: 1 }).length > 0;
 }
 
-/** Syncs pins for all runs in batches of 200 so no single transaction holds every run. */
-function syncAllPins(store: Ports["store"]): void {
+/** In batches, so that no single transaction holds every run. */
+function eachRun(store: Ports["store"], work: (tx: Tx, run: Row<"runs">) => void): void {
   let next: string | undefined;
   for (;;) {
     const last = store.change((tx) => {
       const runs = tx.table("runs").find({}, { limit: BATCH, ...(next && { next }) });
-      for (const run of runs) syncPins(tx, run);
+      for (const run of runs) work(tx, run);
       return runs.length === BATCH ? runs.at(-1)?.id : undefined;
     });
     if (!last) break;
@@ -141,7 +148,9 @@ export async function tidyUp(ports: Pick<Ports, "store" | "backend" | "files" | 
   let artifactsRemoved = 0;
   let logsRemoved = 0;
 
-  syncAllPins(store);
+  const { disk } = await backend.usage().catch(() => ({ disk: undefined }));
+  endOld(store, clock, disk === "emergency");
+  eachRun(store, syncPins);
 
   // 1. Generations
   try {

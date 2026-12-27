@@ -16,7 +16,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
   async "start.get"(_who, { id }) {
     const row = ports.store.read((tx) => tx.table("start_requests").get(id));
     if (!row) return refuse("not_found", "There is no such start request.");
-    const state = row.state === "held" ? "checking" : row.state;
+    const state = row.state === "held" ? "checking" : row.state === "skipped" ? "refused" : row.state;
     return ok({
       state,
       ...(row.problem && { problem: row.problem }),

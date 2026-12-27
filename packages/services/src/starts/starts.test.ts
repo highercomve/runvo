@@ -55,10 +55,7 @@ test("the same tap, sent again, is the same run; another tap is another one", as
 });
 
 test("what the engine can't do yet is refused in words, and leaves nothing behind", async () => {
-  const group = "  - id: both\n    parallel:\n      - { id: a, type: script, image: a, run: ls }\n      - { id: b, type: script, image: a, run: ls }\n";
   const cases = {
-    "Parallel steps": pipeline(group),
-    concurrency: `${pipeline(script("one"))}concurrency: { key: x, on_conflict: queue }\n`,
     'connection "public"': `${pipeline(script("one"))}workspace: { connection: github, repo: "${REPO}", ref: main }\n`,
     Approval: pipeline("  - { id: ask, type: approval, message: Go on }\n"),
     "secrets or tools": pipeline(script("one", "    secrets: [KEY]\n")),
@@ -300,4 +297,34 @@ test("restart_run on a checked pipeline returns checking id instead of not_found
   const pressed = await world.services.runs["run.press"](who, { id: run.id, button: "restart_run", basis: String(run.facts.basis) }, request("again1"));
   expect(pressed.ok).toBe(true);
   if (pressed.ok) expect(pressed.value.checking).toBe("again:again1");
+});
+
+test("repo start with concurrency skip checks key after checkout, refuses via start.get, and deletes checkout file", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\nconcurrency: { key: shared, on_conflict: skip }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+
+  const origLaunch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await origLaunch(spec);
+    if (spec.kind === "source_check") {
+      world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+      world.runner.end(spec.execution, { success: true, output: "" });
+    } else if (spec.kind === "checkout") {
+      world.runner.end(spec.execution, { success: true, output: "" });
+    }
+    return answer;
+  };
+
+  expect(await world.now("first-repo")).toEqual({ ok: true, value: { checking: "page:first-repo" } });
+  await drainChecks(world, world.services, "page:first-repo");
+  expect(world.runs()).toHaveLength(1);
+
+  expect(await world.now("second-repo")).toEqual({ ok: true, value: { checking: "page:second-repo" } });
+  await drainChecks(world, world.services, "page:second-repo");
+  expect(world.runs()).toHaveLength(1);
+  expect(await world.get("page:second-repo")).toMatchObject({ ok: true, value: { state: "refused", problem: expect.stringContaining("Skipped") } });
+  const secondReq = world.store.read((tx) => tx.table("start_requests").get("page:second-repo"));
+  expect(secondReq?.checkoutFile).toBeTruthy();
+  expect(world.runner.asked.some((a) => a.request === "delete_files" && JSON.stringify(a.what).includes(secondReq?.checkoutFile ?? ""))).toBe(true);
 });

@@ -2,6 +2,7 @@ import { ok, type RunId, reached, refuse, runRules } from "@runvo/core";
 import { given } from "@runvo/ports";
 import type { Make, Runs } from "../interfaces";
 import { unfinished } from "../projects";
+import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
 import { byOwner, startRun } from "../starts/request";
 import { addJobs, apply, unfinishedRuns } from "./change";
 import { previewOf, runLine, runView } from "./view";
@@ -26,20 +27,66 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       if (!project || version === undefined) throw new Error("a run needs its pipeline and its start request");
       const { facts, jobs } = runRules.begin(id, compiled, inputs, given(clock));
       const begin = clock.now();
-      tx.table("runs").add({ id, project, pipeline, version, startKey, by, trust, facts, state: facts.state, begin });
+      const key = queueKeyOf(pipeline, compiled, inputs);
+      const queueKey = key.ok ? key.value : undefined;
+      let queueState: "holder" | "waiting" | undefined;
+      let queueSeq: number | undefined;
+      let hold = true;
+      if (queueKey !== undefined && compiled.pipeline.concurrency) {
+        const arrived = arriveQueue(
+          tx,
+          clock,
+          queueKey,
+          compiled.pipeline.concurrency.on_conflict,
+          id,
+          (holder) => {
+            apply(tx, clock, holder.id, { is: "tap", button: "stop_run", by: { service: "app", id: "concurrency" }, basis: holder.facts.basis });
+          },
+          (waited) => {
+            apply(tx, clock, waited.id, { is: "tap", button: "stop_run", by: { service: "app", id: "concurrency" }, basis: waited.facts.basis }, { holdJobs: true });
+          },
+        );
+        hold = arrived.hold;
+        queueState = hold ? "holder" : "waiting";
+        queueSeq = arrived.seq;
+      }
+      tx.table("runs").add({
+        id,
+        project,
+        pipeline,
+        version,
+        startKey,
+        by,
+        trust,
+        ...(queueKey !== undefined && { queueKey }),
+        ...(queueState && { queueState }),
+        ...(queueSeq !== undefined && { queueSeq }),
+        facts,
+        state: hold ? facts.state : "queued",
+        begin,
+      });
       tx.events.add({ at: begin, about: { run: id, project }, is: "run", data: null, by });
-      addJobs(tx, clock, facts, jobs);
+      if (hold) addJobs(tx, clock, facts, jobs);
       return id;
     },
     stopAll(tx) {
-      for (const { id, facts } of unfinishedRuns(tx)) apply(tx, clock, id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: facts.basis });
+      for (const row of unfinishedRuns(tx)) {
+        if (row.queueState === "waiting") {
+          const { queueState: _, ...rest } = row;
+          tx.table("runs").replace(row, { ...rest, state: "stopped", end: clock.now() });
+          apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis }, { holdJobs: true });
+        } else {
+          apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis });
+        }
+      }
     },
 
     async "run.list"(_who, { project, pipeline, state, next }) {
       return ok(
         store.read((tx) => {
           const rows = tx.table("runs").find({ project, pipeline, state }, { limit: PAGE + 1, ...(next && { next }) });
-          const items = rows.slice(0, PAGE).map((row) => runLine(tx, row));
+          const holders = new Map<string, { id: RunId; name: string }>();
+          const items = rows.slice(0, PAGE).map((row) => runLine(tx, row, holders));
           const last = rows.length > PAGE ? items.at(-1)?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -64,8 +111,44 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           if (started.value.checking) checking = started.value.checking;
           else shown = started.value.run;
         } else {
-          const done = apply(tx, clock, id, { is: "tap", button, by: who.actor, basis: basis === String(row.facts.basis) ? row.facts.basis : -1, ...(step && { step }) });
-          if (!done.ok) return done;
+          const event = { is: "tap" as const, button, by: who.actor, basis: basis === String(row.facts.basis) ? row.facts.basis : -1, ...(step && { step }) };
+          const takesKey = (button === "resume_run" || button === "resume_step" || button === "restart_step") && row.queueKey !== undefined && row.queueState !== "holder";
+          if (button === "stop_run" && row.queueState === "waiting") {
+            const { queueState: _, ...rest } = row;
+            tx.table("runs").replace(row, { ...rest, state: "stopped", end: clock.now() });
+            const done = apply(tx, clock, id, event, { holdJobs: true });
+            if (!done.ok) return done;
+            advanceQueue(tx, clock, row.queueKey);
+          } else if (takesKey && row.queueKey !== undefined) {
+            const done = apply(tx, clock, id, event, { holdJobs: true });
+            if (!done.ok) return done;
+            // Resume always queues and never replaces a newer run.
+            const arrived = arriveQueue(
+              tx,
+              clock,
+              row.queueKey,
+              "queue",
+              id,
+              () => {},
+              () => {},
+            );
+            const updated = tx.table("runs").get(id);
+            if (updated) {
+              tx.table("runs").replace(updated, {
+                ...updated,
+                queueState: arrived.hold ? "holder" : "waiting",
+                queueSeq: arrived.seq,
+                state: arrived.hold ? updated.facts.state : "queued",
+              });
+              if (arrived.hold) {
+                const now = clock.now();
+                tx.jobs.add({ key: `look_again:${id}:${now}`, run: id, notBefore: now, job: { do: "look_again", at: now } });
+              }
+            }
+          } else {
+            const done = apply(tx, clock, id, event);
+            if (!done.ok) return done;
+          }
         }
         const now = shown && tx.table("runs").get(shown);
         return now ? ok({ ...runView(tx, now), ...(checking && { checking }) }) : missing();

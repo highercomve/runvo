@@ -1,6 +1,20 @@
-import { type ExecutionId, type FileId, isCommitSha, isValidGitRef, type PipelineId, type ProjectId, parseRepoUrl, parseSourceCheckResult, type StepName, trustRules } from "@runvo/core";
+import {
+  type ExecutionId,
+  type FileId,
+  isCommitSha,
+  isValidGitRef,
+  type PipelineId,
+  type ProjectId,
+  parseRepoUrl,
+  parseSourceCheckResult,
+  queueRules,
+  type RunId,
+  type StepName,
+  trustRules,
+} from "@runvo/core";
 import type { Clock, Ports, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
+import { queueKeyOf, queueLine } from "../queue";
 import { syncPins } from "../retention";
 
 const CHECK_TIMEOUT_SECONDS = 15 * 60;
@@ -388,6 +402,39 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
         checkAdmitted: false,
       });
       return;
+    }
+    const queueKey = queueKeyOf(current.pipeline, compiled, current.inputs);
+    if (!queueKey.ok) {
+      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
+      tx.table("start_requests").replace(current, {
+        ...current,
+        state: "refused",
+        problem: queueKey.problems[0]?.text ?? "Invalid concurrency key.",
+        checkExecution: undefined,
+        checkAdmitted: false,
+      });
+      return;
+    }
+    if (queueKey.value !== undefined && compiled.pipeline.concurrency?.on_conflict === "skip") {
+      const { holder, waiting } = queueLine(tx, queueKey.value);
+      const decision = queueRules.arrive(
+        "skip",
+        holder?.id,
+        waiting.map((run) => run.id),
+        current.startKey as RunId,
+      );
+      if (decision.skip) {
+        const problem = "Skipped because another run with the same key is already running or waiting.";
+        if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
+        tx.table("start_requests").replace(current, {
+          ...current,
+          state: "refused",
+          problem,
+          checkExecution: undefined,
+          checkAdmitted: false,
+        });
+        return;
+      }
     }
     const run = services.runs.create(tx, { pipeline: current.pipeline, inputs: current.inputs, by: current.by, startKey: current.startKey, origin: current.origin, tapped: true }, compiled, "trusted");
     const runRow = tx.table("runs").get(run);

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Attempt, AttemptId, Caller, ExecutionId, FileId, PipelineId, ProjectId, RequestId, RunId, StepName, UserId } from "@runvo/core";
+import { runRules } from "@runvo/core";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "..";
 import { makeWork } from "../runs/work";
@@ -22,6 +23,8 @@ function makePorts() {
   return { store: fakeStore(), backend: fakeBackend(), files: fakeFiles(), logs: fakeLogs(), clock: fakeClock() };
 }
 
+const script = (id: string) => ({ type: "script" as const, id: id as StepName, run: `echo ${id}`, image: "alpine", retry: 0, continue_on_error: false, replay_safe: false });
+
 function twoStepRun(attempts: Attempt[], state: "running" | "succeeded" | "failed" | "stopped" = "running", id: RunId = RUN) {
   return {
     id,
@@ -32,14 +35,14 @@ function twoStepRun(attempts: Attempt[], state: "running" | "succeeded" | "faile
     by: { user: USER },
     trust: "trusted" as const,
     state,
-    begin: 0,
+    begin: fakeClock().now(),
     facts: {
       id,
       compiled: {
-        pipeline: { version: 1 as const, name: "test", steps: [] },
+        pipeline: { version: 1 as const, name: "test", steps: [script("build"), script("test")] },
         steps: [
-          { step: { type: "script" as const, id: "build" as StepName, run: "echo build", image: "alpine", retry: 0, continue_on_error: false, replay_safe: false }, after: [] },
-          { step: { type: "script" as const, id: "test" as StepName, run: "echo test", image: "alpine", retry: 0, continue_on_error: false, replay_safe: false }, after: ["build"] },
+          { step: script("build"), after: [] },
+          { step: script("test"), after: ["build"] },
         ],
       },
       inputs: {},
@@ -241,4 +244,67 @@ test("checkoutFile is pinned while run exists and deleted via still-to-delete wh
   expect((await tidyUp(ports)).generationsRemoved).toBe(1);
   expect(store.read((tx) => tx.table("generations").get(checkoutFile)?.state)).toBe("removed");
   expect(backend.asked.filter((a) => a.request === "delete_files")).toHaveLength(1);
+});
+
+const failedTry = (n: number, end: number): Attempt => ({
+  id: `01890000-0000-7000-8000-0000000003${String(n).padStart(2, "0")}` as AttemptId,
+  step: "test" as StepName,
+  epoch: n,
+  tries: 0,
+  state: "failed",
+  quiet: true,
+  held: false,
+  mayHaveRun: true,
+  resumeUntil: end + 14 * DAY_MS + n,
+});
+
+test("a finished run offers Restart for 14 days, then its input goes too", async () => {
+  const ports = makePorts();
+  const { store, clock } = ports;
+  const build: Attempt = { id: "01890000-0000-7000-8000-000000000101" as AttemptId, step: "build" as StepName, epoch: 1, tries: 0, state: "succeeded", quiet: true, held: false, files: FILE_1 };
+  const done: Attempt = { ...build, id: "01890000-0000-7000-8000-000000000102" as AttemptId, step: "test" as StepName, files: undefined };
+  store.change((tx) => {
+    tx.table("runs").add({ ...twoStepRun([build, done], "succeeded"), end: clock.now() });
+    tx.table("generations").add({ id: FILE_1, run: RUN, step: "build" as StepName, execution: EXEC_1, state: "published", at: clock.now() });
+  });
+  const restarts = () =>
+    store.read((tx) => {
+      const run = tx.table("runs").get(RUN);
+      return run ? runRules.buttons(run.facts).filter((button) => button.name === "restart_step").length : 0;
+    });
+  clock.pass(13 * DAY_MS);
+  expect((await tidyUp(ports)).generationsRemoved).toBe(0);
+  expect(restarts()).toBe(2);
+  clock.pass(DAY_MS);
+  expect((await tidyUp(ports)).generationsRemoved).toBe(1);
+  expect(restarts()).toBe(0);
+});
+
+test("only the latest 3 failed tries keep their files; an emergency takes the oldest one more", async () => {
+  const ports = makePorts();
+  const { store, clock } = ports;
+  const kept = () =>
+    store.read((tx) =>
+      tx
+        .table("runs")
+        .get(RUN)
+        ?.facts.attempts.filter((attempt) => !attempt.filesReleased && attempt.state === "failed")
+        .map((attempt) => attempt.epoch),
+    );
+  store.change((tx) =>
+    tx.table("runs").add({
+      ...twoStepRun(
+        [1, 2, 3, 4, 5].map((n) => failedTry(n, clock.now())),
+        "failed",
+      ),
+      end: clock.now(),
+    }),
+  );
+  await tidyUp(ports);
+  expect(kept()).toEqual([3, 4, 5]);
+  const usage = ports.backend.usage;
+  await tidyUp({ ...ports, backend: { ...ports.backend, usage: async () => ({ ...(await usage()), disk: "low" as const }) } });
+  expect(kept()).toEqual([3, 4, 5]);
+  await tidyUp({ ...ports, backend: { ...ports.backend, usage: async () => ({ ...(await usage()), disk: "emergency" as const }) } });
+  expect(kept()).toEqual([4, 5]);
 });

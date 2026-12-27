@@ -4,7 +4,7 @@ import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
-import { apply, type ExecutionFacts, executionOf, mark, unfinishedRuns } from "./change";
+import { apply, type ExecutionFacts, executionOf, hasSlot, mark, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
 
@@ -15,7 +15,8 @@ const PLACES = 50;
 const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "stop", "raise_epoch", "lock_runner"];
 const RECONCILE = 60_000;
 const SOON = 1000;
-const DISK_TIDY_EVERY = 10 * 60_000;
+/** One kept copy goes each time while the disk is in an emergency, and the disk is measured in between. */
+const DISK_TIDY_EVERY = 60_000;
 const REFUSED = {
   old_epoch: "This step was started again meanwhile.",
   blocked: "This step may not start any more.",
@@ -57,7 +58,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (spec === "wait") return task.again(SOON);
     const refused = (reason: string, again: boolean) =>
       task.done((tx) => {
-        mark(tx, execution.id, { logOver: true, end: clock.now(), ...(!again && { disposition: "dropped" }) });
+        mark(tx, execution.id, { logOver: true, end: clock.now(), slotAt: undefined, waitReason: undefined, ...(!again && { disposition: "dropped" }) });
         apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
       });
     /** Read again: a Stop or a new round may have come while the runner answered. */
@@ -66,6 +67,21 @@ export function makeWork(ports: Ports, all: () => Services) {
       return now?.state === "starting" && !now.stopRequested && now.launchVersion === attempt.launchVersion;
     };
     if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
+    const slot = store.change((tx) => {
+      const current = tx.table("executions").get(execution.id);
+      const now = tx
+        .table("runs")
+        .get(run.id)
+        ?.facts.attempts.find((entry) => entry.id === attempt.id);
+      if (!current || now?.state !== "starting" || now.stopRequested || now.launchVersion !== attempt.launchVersion) return "skip" as const;
+      if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
+      if (!hasSlot(tx, current)) return "wait" as const;
+      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined });
+      return "proceed" as const;
+    });
+    if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
+    // The job ends here: whatever frees a slot adds it again.
+    if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: `Waiting for a free script slot (${scriptLimit(tx)} run at a time).` }));
     await ports.logs.create(execution.id);
     // The connection may have broken meanwhile. Nothing may come between this and the request.
     if (!allowed()) return task.again(SOON);
@@ -102,7 +118,9 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!execution) return task.done();
     await backend.stop(execution.id, "stopped");
     task.done((tx) => {
-      mark(tx, execution.id, { stopReason: "stopped" });
+      const current = tx.table("executions").get(execution.id);
+      const waitingForSlot = current && current.slotAt === undefined && current.facts === undefined;
+      mark(tx, execution.id, { stopReason: "stopped", ...(waitingForSlot && { waitReason: undefined, slotAt: undefined }) });
       apply(tx, clock, run.id, { is: "stop_confirmed", attempt: attempt.id });
     });
     void follow(execution.id);
@@ -213,7 +231,9 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (!execution.logOver) return task.again(SOON);
       await backend.cleanup(execution.id, disposition, wanted ? "files" : "nothing");
     }
-    task.done((tx) => mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition }));
+    task.done((tx) => {
+      mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition, slotAt: undefined, waitReason: undefined });
+    });
   }
 
   const steps: { [J in StepJob]: (step: Step, task: Task, launchVersion?: number) => Promise<void> | void } = {
@@ -312,6 +332,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (!life.ready) await sendAllowedImages({ store, backend });
       // What was told on an earlier connection says nothing about this one.
       if (life.connection === connection) life.ready = true;
+      // Freed slots do this by themselves; this is for a limit that was raised.
+      store.change(startWaiting);
     } catch {
       // The runner can't be reached. Nothing changes and nothing starts until it is back.
       if (life.connection === connection) life.ready = false;

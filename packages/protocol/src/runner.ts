@@ -77,7 +77,7 @@ export interface RunnerRequests {
   inspect(execution: c.ExecutionId): Promise<ExecutionFacts | null>;
   list(): Promise<ExecutionFacts[]>;
   list_installations(): Promise<{ id: string; roles: string[] }[]>;
-  usage(): Promise<{ diskFreeMb: number; memoryFreeMb: number; protocolVersion: number; locked?: string }>;
+  usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; locked?: string }>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   /** Files are safely on disk before this answers. */
   publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch): Promise<c.Result<{ hash: string }>>;

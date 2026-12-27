@@ -124,3 +124,143 @@ for (const [name, story] of Object.entries(stories)) {
     for (const each of [25, 31, 40]) expect((await tell(story, (life) => (life < 12 ? each + life : Number.POSITIVE_INFINITY))).lives).toBeGreaterThan(1);
   }, 60_000);
 }
+
+/** Multi-run / limit kill harness: kills the server at `killedAt`, restarts, and verifies final state and invariants. */
+async function tellMany(
+  yaml: string,
+  count: number,
+  expected: { states: RunFacts["state"][]; launches: number },
+  kills: (life: number) => number,
+  settings?: Record<string, unknown>,
+): Promise<{ points: number }> {
+  const world = makeWorld();
+  const setupProgram = world.live();
+  const id = await savePipeline(setupProgram, yaml);
+  if (settings) await setupProgram.services.system["system.save_settings"](who, settings, request("settings"));
+  let lives = 0;
+  let program = world.live(kills(lives++));
+  const first = program;
+  world.boot(program);
+  const runs: (RunId | undefined)[] = Array.from({ length: count }, () => undefined);
+  const owner = async () => {
+    if (program.dead) {
+      program = world.live(kills(lives++));
+      world.boot(program);
+    }
+    for (let i = 0; i < count; i++) {
+      if (runs[i]) continue;
+      void program.services.starts["start.now"](who, { pipeline: id, inputs: {} }, request(`start-${i}`)).then(
+        (answer) => {
+          if (answer.ok && answer.value.run) runs[i] = answer.value.run;
+        },
+        () => {},
+      );
+    }
+  };
+  const ended = await world.pass(1500, () => runs.every((r): r is RunId => r !== undefined) && runs.every((r) => r !== undefined && over(world.facts(r))) && world.idle(), owner);
+  if (!ended) throw new Error(`it hangs: ${JSON.stringify(runs.map((r) => (r ? world.facts(r).state : "none")))}`);
+  expect(world.broken()).toEqual([]);
+  const finalStates = runs.map((r) => (r ? world.store.read((tx) => tx.table("runs").get(r))?.state : undefined)).sort();
+  expect(finalStates).toEqual([...expected.states].sort());
+  expect(world.runner.executions.size).toBe(expected.launches);
+  return { points: first.points };
+}
+
+const groupStory: Story = {
+  yaml: pipeline(`  - id: checks\n    parallel:\n      - { id: a, type: script, image: alpine:3, run: ./a.sh }\n      - { id: b, type: script, image: alpine:3, run: ./b.sh }\n`, script("after")),
+  state: "succeeded",
+  steps: ["succeeded", "succeeded", "succeeded"],
+  launches: { a: 1, b: 1, after: 1 },
+};
+
+test("parallel group: killed at every point", async () => {
+  const { points } = await tell(groupStory, () => Number.POSITIVE_INFINITY);
+  expect(points).toBeGreaterThan(20);
+  for (let at = 1; at <= points; at++) {
+    try {
+      await tell(groupStory, (life) => (life === 0 ? at : Number.POSITIVE_INFINITY));
+    } catch (cause) {
+      throw new Error(`group killed at point ${at} of ${points}: ${cause}`, { cause });
+    }
+  }
+}, 60_000);
+
+const queueYaml = (mode: "queue" | "cancel_previous") => `${pipeline(script("one"))}concurrency: { key: shared, on_conflict: ${mode} }\n`;
+
+test("queue mode (2 runs): killed at every point", async () => {
+  const expected = { states: ["succeeded", "succeeded"] as RunFacts["state"][], launches: 2 };
+  const { points } = await tellMany(queueYaml("queue"), 2, expected, () => Number.POSITIVE_INFINITY);
+  expect(points).toBeGreaterThan(10);
+  for (let at = 1; at <= points; at++) {
+    try {
+      await tellMany(queueYaml("queue"), 2, expected, (life) => (life === 0 ? at : Number.POSITIVE_INFINITY));
+    } catch (cause) {
+      throw new Error(`queue killed at point ${at} of ${points}: ${cause}`, { cause });
+    }
+  }
+}, 60_000);
+
+test("replace mode (2 runs): killed at every point", async () => {
+  const yaml = queueYaml("cancel_previous");
+  const check = async (at: number) => {
+    const world = makeWorld();
+    const setupProgram = world.live();
+    const id = await savePipeline(setupProgram, yaml);
+    let lives = 0;
+    let program = world.live(lives++ === 0 ? at : Number.POSITIVE_INFINITY);
+    const first = program;
+    world.boot(program);
+    let r1: RunId | undefined;
+    let r2: RunId | undefined;
+    const owner = async () => {
+      if (program.dead) {
+        program = world.live(Number.POSITIVE_INFINITY);
+        world.boot(program);
+      }
+      if (!r1) {
+        void program.services.starts["start.now"](who, { pipeline: id, inputs: {} }, request("start-1")).then(
+          (answer) => {
+            if (answer.ok && answer.value.run) r1 = answer.value.run;
+          },
+          () => {},
+        );
+      } else if (!r2 && world.runner.executions.size >= 1) {
+        void program.services.starts["start.now"](who, { pipeline: id, inputs: {} }, request("start-2")).then(
+          (answer) => {
+            if (answer.ok && answer.value.run) r2 = answer.value.run;
+          },
+          () => {},
+        );
+      }
+    };
+    const ended = await world.pass(1500, () => r1 !== undefined && r2 !== undefined && over(world.facts(r1)) && over(world.facts(r2)) && world.idle(), owner);
+    if (!ended || !r1 || !r2) throw new Error("replace hangs");
+    expect(world.broken()).toEqual([]);
+    const run2 = r2;
+    const s2 = world.store.read((tx) => tx.table("runs").get(run2))?.state;
+    expect(s2).toBe("succeeded");
+    return first.points;
+  };
+  const points = await check(Number.POSITIVE_INFINITY);
+  expect(points).toBeGreaterThan(10);
+  for (let at = 1; at <= points; at++) {
+    try {
+      await check(at);
+    } catch (cause) {
+      throw new Error(`replace killed at point ${at} of ${points}: ${cause}`, { cause });
+    }
+  }
+}, 60_000);
+
+test("script limit (maxScripts: 1 with parallel group): killed at every point", async () => {
+  const expected = { states: ["succeeded"] as RunFacts["state"][], launches: 3 };
+  const { points } = await tellMany(groupStory.yaml, 1, expected, () => Number.POSITIVE_INFINITY, { maxScripts: 1 });
+  expect(points).toBeGreaterThan(10);
+  for (let at = 1; at <= points; at++) {
+    try {
+      await tellMany(groupStory.yaml, 1, expected, (life) => (life === 0 ? at : Number.POSITIVE_INFINITY), { maxScripts: 1 });
+    } catch (cause) {
+      throw new Error(`limit killed at point ${at} of ${points}: ${cause}`, { cause });
+    }
+  }
+}, 60_000);

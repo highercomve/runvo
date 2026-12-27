@@ -1,6 +1,7 @@
-import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, type Result, type RunId, refuse, type Value } from "@runvo/core";
+import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type Result, type RunId, refuse, type Value } from "@runvo/core";
 import type { Clock, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
+import { queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
 
 /** A start by a tap of the person who asks, with nobody else's code or text. */
@@ -16,9 +17,7 @@ function notYet({ pipeline, steps }: Compiled): Result<null> {
   if (pipeline.workspace && pipeline.workspace.connection !== "public") {
     return refuse("unavailable", `Only connection "public" is supported yet; "${pipeline.workspace.connection}" can't run yet.`);
   }
-  if (pipeline.concurrency) return no('Pipelines with "concurrency"');
-  for (const { step, group } of steps) {
-    if (group) return no("Parallel steps", step.id);
+  for (const { step } of steps) {
     if (step.type !== "script") return no(step.type === "agent" ? "Agent steps" : "Approval steps", step.id);
     if (step.secrets?.length || step.tools?.length) return no("Steps with secrets or tools", step.id);
     if (step.resources?.memory && !memoryMb(step.resources.memory)) return refuse("invalid", 'Write the memory like "512m" or "2g".', { step: step.id, field: "resources.memory" });
@@ -47,6 +46,7 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
   if (before?.run) return ok({ run: before.run });
   if (before?.state === "checking") return ok({ checking: before.id });
   if (before?.state === "refused") return refuse("unavailable", before.problem ?? "This start was refused.");
+  if (before?.state === "skipped") return refuse("not_allowed", before.problem ?? "Skipped because another run with the same key is already running or waiting.");
 
   const pipeline = tx.table("pipelines").get(id);
   const saved = pipeline?.removedAt === undefined ? tx.table("pipeline_versions").get(`${id}/${version ?? pipeline?.version}`) : undefined;
@@ -82,6 +82,23 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
     });
     tx.jobs.add({ key: `check_start:${startKey}`, job: { do: "check_start", start: startKey } });
     return ok({ checking: startKey });
+  }
+
+  const queueKey = queueKeyOf(id, saved.compiled, inputs.value);
+  if (!queueKey.ok) return queueKey;
+  if (queueKey.value !== undefined && saved.compiled.pipeline.concurrency?.on_conflict === "skip") {
+    const { holder, waiting } = queueLine(tx, queueKey.value);
+    const decision = queueRules.arrive(
+      "skip",
+      holder?.id,
+      waiting.map((run) => run.id),
+      startKey as RunId,
+    );
+    if (decision.skip) {
+      const problem = "Skipped because another run with the same key is already running or waiting.";
+      tx.table("start_requests").add({ id: startKey, pipeline: id, version: saved.version, inputs: inputs.value, by, startKey, origin, state: "skipped", problem, at: clock.now() });
+      return refuse("not_allowed", problem);
+    }
   }
 
   const request = { id: startKey, pipeline: id, version: saved.version, inputs: inputs.value, by, startKey, origin, state: "checking" as const, at: clock.now() };

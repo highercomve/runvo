@@ -393,7 +393,13 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     list_installations: () => containers.installations(),
     usage: async () => {
       const locked = journal.noted("lock");
-      return { diskFreeMb: (await disk.free()).mb, memoryFreeMb: Math.floor(freemem() / 1024 / 1024), protocolVersion: RUNNER_PROTOCOL_VERSION, ...(locked !== undefined && { locked }) };
+      return {
+        diskFreeMb: (await disk.free()).mb,
+        ...(diskLevelNow && { disk: diskLevelNow }),
+        memoryFreeMb: Math.floor(freemem() / 1024 / 1024),
+        protocolVersion: RUNNER_PROTOCOL_VERSION,
+        ...(locked !== undefined && { locked }),
+      };
     },
 
     collect: async (execution) => (isOver(execution) ? files.collect(execution) : refuse("unavailable", "It is still running.")),

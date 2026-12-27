@@ -32,12 +32,42 @@ function environment(step: ScriptStep, facts: RunFacts): Result<Record<string, s
   return fits.ok ? ok(env) : fits;
 }
 
-/** The files of the last step before this one that has any, or the run's checked-out repository. */
-function filesBefore(facts: RunFacts, step: ScriptStep, checkoutFile?: LaunchSpec["files"]["from"]): LaunchSpec["files"]["from"] {
-  if (step.workspace === "none") return "none";
-  const names = facts.compiled.steps.map((entry) => entry.step.id);
-  const before = names.slice(0, names.indexOf(step.id)).map((name) => facts.attempts.findLast((attempt) => attempt.step === name));
-  return before.findLast((attempt) => attempt?.state === "succeeded" && attempt.files)?.files ?? checkoutFile ?? "empty";
+/** Computes `files.from` and `files.siblings` for a step, respecting parallel groups (CONTRACTS §4). */
+export function filesForStep(facts: RunFacts, step: ScriptStep, checkoutFile?: LaunchSpec["files"]["from"]): Pick<LaunchSpec["files"], "from" | "siblings"> {
+  if (step.workspace === "none") return { from: "none", siblings: {} };
+  const items = facts.compiled.pipeline.steps;
+  const itemIndex = items.findIndex((item) => ("parallel" in item ? item.parallel.some((member) => member.id === step.id) : item.id === step.id));
+  const latest = (name: string) => facts.attempts.findLast((attempt) => attempt.step === name);
+  const baseOf = (index: number): LaunchSpec["files"]["from"] => {
+    for (let i = index - 1; i >= 0; i--) {
+      const item = items[i];
+      if (!item) continue;
+      if ("parallel" in item) {
+        const publisher = item.parallel.find((member) => "publish" in member && member.publish);
+        if (publisher) {
+          const attempt = latest(publisher.id);
+          if (attempt?.state === "succeeded" && attempt.files) return attempt.files;
+        }
+        continue;
+      }
+      const attempt = latest(item.id);
+      if (attempt?.state === "succeeded" && attempt.files) return attempt.files;
+    }
+    return checkoutFile ?? "empty";
+  };
+  const from = itemIndex < 0 ? (checkoutFile ?? "empty") : baseOf(itemIndex);
+  const siblings: LaunchSpec["files"]["siblings"] = {};
+  const previous = itemIndex > 0 ? items[itemIndex - 1] : undefined;
+  if (previous && "parallel" in previous) {
+    for (const member of previous.parallel) {
+      const attempt = latest(member.id);
+      if (!attempt?.files) continue;
+      const toleratedFailure =
+        attempt.state === "failed" && attempt.toleratedBy !== undefined && "service" in attempt.toleratedBy && attempt.toleratedBy.service === "app" && attempt.toleratedBy.id === "continue_on_error";
+      if (attempt.state === "succeeded" || toleratedFailure) siblings[member.id] = attempt.files;
+    }
+  }
+  return { from, siblings };
 }
 
 /** What the runner is asked to start. Made only from saved facts, so it is the same each time. "wait": the image is still being fetched. */
@@ -67,7 +97,7 @@ export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, che
     env: env.value,
     secrets: [],
     tools: [],
-    files: { from: filesBefore(facts, step, checkoutFile), ...(goOnWith && { goOnWith }), siblings: {} },
+    files: { ...filesForStep(facts, step, checkoutFile), ...(goOnWith && { goOnWith }) },
     hosts: step.network ?? "any_public",
     limits: { seconds: milliseconds / 1000, cpu: step.resources?.cpu ?? LIMITS.cpu, memoryMb: memory, diskMb: LIMITS.diskMb, logMb: LIMITS.logMb },
   });

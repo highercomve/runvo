@@ -18,7 +18,7 @@ export interface Tables {
     by: Actor;
     startKey: string;
     origin: Origin;
-    state: "checking" | "held" | "refused" | "started";
+    state: "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
     problem?: string;
     repo?: string;
@@ -46,6 +46,8 @@ export interface Tables {
     repo?: string;
     commit?: string;
     checkoutFile?: FileId;
+    queueState?: "holder" | "waiting" | "replaced";
+    queueSeq?: number;
     facts: RunFacts;
     state: RunState;
     begin: Time;
@@ -71,6 +73,10 @@ export interface Tables {
     filesGone?: boolean;
     /** True once the log file itself has been deleted after `logMissing` was noted. */
     logDeleted?: true;
+    /** Set while this execution holds a global script slot. */
+    slotAt?: Time;
+    /** Shown while this execution waits for a free script slot. */
+    waitReason?: string;
     begin: Time;
     end?: Time;
   };
