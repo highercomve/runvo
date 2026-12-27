@@ -678,6 +678,7 @@ Decided by the lead, where reviewers differed or the owner's wishes weighed more
 - 2026-12-26: the owner builds learning steps and pipelines in the visual editor. The app gives the tools (MCP), a good knowledge database and pages to see and edit it (section 5.10).
 - 2026-12-26: saved inputs and "pause everything" (section 4.6).
 - 2026-12-27: the app is called Runvo (until draft 66: Harnessnitor, still the name of the folder and in M0). The logo is in `brand/`.
+- 2026-12-27: [lawgate](https://github.com/pantacor/lawgate) guards what the app must always do. The laws are in `LAWS.md`; only the owner agrees to them or changes them. Each milestone adds its laws, tied to the real code as it is built.
 - 2026-12-27: the code has layers with defined modules and interfaces. One library is shared by server, CLI and UI, so that web, phone and desktop can be different presentations of the same code (LAYERS.md).
 
 ## 15. Later: a company with several users

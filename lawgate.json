@@ -1,0 +1,33 @@
+{
+  "product": "Runvo",
+  "modules": [
+    {
+      "path": ".",
+      "language": "external",
+      "laws": "LAWS.md",
+      "machines": false,
+      "test_command": [
+        "bun",
+        "tests/laws/run.ts",
+        "{report}"
+      ],
+      "test_files": [
+        "tests/laws/run.ts",
+        "tests/laws/laws.test.ts",
+        "tests/laws/laws.ts",
+        "tests/laws/model.ts",
+        "tests/laws/bite.ts",
+        "tests/layers/layers.ts",
+        "plan/interfaces/layers.ts",
+        "plan/model/run.model.ts",
+        "plan/model/agent.model.ts",
+        "plan/model/files.model.ts",
+        "plan/model/group.model.ts",
+        "plan/model/queue.model.ts",
+        "plan/model/knowledge.model.ts",
+        "plan/model/checker.ts"
+      ],
+      "timeout_seconds": 300
+    }
+  ]
+}

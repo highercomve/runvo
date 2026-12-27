@@ -18,6 +18,10 @@ Runvo runs pipelines of scripts and AI agents in Docker. The plan is in `plan/`:
 - Texts for people: short, plain English. A `lost` step is called "unclear".
 - No secret, token or cookie in a log, an error or a test.
 
+## Laws
+- `LAWS.md` holds the rules that only the owner changes. Read it before you start. `bun run laws` (needs Go) checks them: each law must hold, and a broken case of each must be noticed. The lead runs it before every commit.
+- Never edit `LAWS.md`, `LAWS.lock`, `lawgate.json`, `tests/laws` or `plan/model` to make your change pass. If a law stands in your way, stop and say so.
+
 ## Tests
 - `bun:test`, beside the code. Test what a user or another part can see, not the inside. Fakes are in `@runvo/fakes`; a missing ability of a fake is reported, not built around.
 - A test that can't fail is worse than none: see it fail once.
