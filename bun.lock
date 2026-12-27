@@ -18,6 +18,17 @@
         "vite": "^8.4.6",
       },
     },
+    "apps/cli": {
+      "name": "@runvo/cli",
+      "bin": {
+        "runvo": "./src/main.ts",
+      },
+      "dependencies": {
+        "@runvo/api": "workspace:*",
+        "@runvo/client": "workspace:*",
+        "@runvo/core": "workspace:*",
+      },
+    },
     "apps/proxy": {
       "name": "@runvo/app-proxy",
       "dependencies": {
@@ -294,6 +305,8 @@
     "@runvo/app-web": ["@runvo/app-web@workspace:apps/web"],
 
     "@runvo/backend": ["@runvo/backend@workspace:packages/backend"],
+
+    "@runvo/cli": ["@runvo/cli@workspace:apps/cli"],
 
     "@runvo/client": ["@runvo/client@workspace:packages/client"],
 

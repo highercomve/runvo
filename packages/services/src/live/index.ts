@@ -2,6 +2,7 @@ import type { LiveEvent, Topic } from "@runvo/api";
 import type { Caller, ExecutionId, RequestId, RunId } from "@runvo/core";
 import type { SavedEvent } from "@runvo/ports";
 import type { Live, Make } from "../interfaces";
+import { allowsProject } from "../people";
 
 /** A client that is further behind asks for everything again. */
 const TOO_FAR = 1000;
@@ -29,11 +30,19 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
     if (saved.is === "log") {
       const { execution } = about;
       if (!execution || !wantsLog(topics, execution) || data?.from === undefined || data.to === undefined) return undefined;
-      if (store.read((tx) => tx.table("executions").get(execution)?.logMissing)) return undefined;
+      const meta = store.read((tx) => {
+        const exec = tx.table("executions").get(execution);
+        if (exec?.logMissing) return undefined;
+        return { project: about.project ?? (exec ? tx.table("runs").get(exec.run)?.project : undefined) };
+      });
+      if (!meta || (who.key && who.key.projects !== "all" && (!meta.project || !allowsProject(who, meta.project)))) return undefined;
       return { number, is: "log", execution, lines: await logs.read(execution, data.from, data.to - data.from) };
     }
     if (!about.run || !wantsRun(topics, about.run)) return undefined;
-    const run = await all().runs["run.get"](who, { id: about.run }, clock.newId() as RequestId);
+    const runId = about.run;
+    const project = about.project ?? store.read((tx) => tx.table("runs").get(runId)?.project);
+    if (who.key && who.key.projects !== "all" && (!project || !allowsProject(who, project))) return undefined;
+    const run = await all().runs["run.get"](who, { id: runId }, clock.newId() as RequestId);
     return run.ok ? { number, is: "run", run: run.value } : undefined;
   }
 

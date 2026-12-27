@@ -435,12 +435,13 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
     const current = tx.table("start_requests").get(startId);
     if (current?.state !== "checking" || current.run) return;
     const pipeline = tx.table("pipelines").get(current.pipeline);
-    if (current.checkStopping || !pipeline || pipeline.removedAt !== undefined) {
+    const paused = pipeline && current.untapped && services.system.pausedAt(pipeline.project, ports.clock.now());
+    if (current.checkStopping || !pipeline || pipeline.removedAt !== undefined || paused) {
       if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
       tx.table("start_requests").replace(current, {
         ...current,
         state: "refused",
-        problem: current.checkStopping ? "Stopped." : "The pipeline was deleted.",
+        problem: current.checkStopping ? "Stopped." : paused ? "Runvo is paused." : "The pipeline was deleted.",
         checkExecution: undefined,
         checkAdmitted: false,
       });

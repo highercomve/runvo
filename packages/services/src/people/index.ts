@@ -10,9 +10,12 @@ const CODE_TRIES = 5;
 const PASSWORD_TRIES = 10;
 type Code = { hash: string; until: number; tries: number };
 
+const KEY_PREFIX = "runvo_";
 const hash = (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex");
 /** The id of the session row that belongs to a cookie. */
 export const sessionId = (cookie: string): string => hash(cookie);
+/** Whether a CLI key allows seeing this project. */
+export const allowsProject = (who: Caller, project: string): boolean => !who.key || who.key.projects === "all" || who.key.projects.some((id) => id === project);
 /** For private actions and WebSockets: `Origin` must be exactly the address of the listener. */
 export const originAllowed = (origin: string | undefined, address: string): boolean => origin === new URL(address).origin;
 /** The first user; in v1 the only one who may do anything. */
@@ -20,6 +23,8 @@ export const ownerOf = (tx: ReadTx) => tx.table("users").find().at(-1);
 
 export const makePeople: Make<People> = ({ store, clock }) => {
   const failed = new Map<string, number[]>();
+  /** Apart from passwords, so that a forgotten program with an old key never keeps its owner out. */
+  const wrongKeys = new Map<string, number[]>();
   const isSetUp = (tx: ReadTx): boolean => Boolean(ownerOf(tx) || tx.table("settings").get("owner_set_up"));
 
   const audit = (tx: Tx, action: "person.sign_in" | "person.set_up", listener: Listener, address: string, by?: Actor) =>
@@ -108,6 +113,29 @@ export const makePeople: Make<People> = ({ store, clock }) => {
       if (now - found.lastUsed > MINUTE) store.change((tx) => void tx.table("sessions").replace(found, { ...found, lastUsed: now }));
       return ok({ actor: { user: found.user }, entry: listener === "public_app" ? "public_app" : "app" });
     },
+    callerByKey(key, listener, address) {
+      if (listener === "public_app") return refuse("signed_out", "Keys only work on the machine itself or the private address.");
+      const now = clock.now();
+      const found = key.startsWith(KEY_PREFIX)
+        ? store.read((tx) => {
+            const row = tx.table("api_keys").find({ hash: hash(key) }, { limit: 1 })[0];
+            return row && tx.table("users").get(row.user) ? row : undefined;
+          })
+        : undefined;
+      if (!found) {
+        const recent = (wrongKeys.get(address) ?? []).filter((at) => at > now - CODE_LIFE);
+        if (recent.length >= PASSWORD_TRIES) return refuse("not_allowed", "Too many attempts. Try again in 15 minutes.");
+        wrongKeys.set(address, [...recent, now]);
+        return refuse("signed_out", "This key doesn't work.");
+      }
+      if (found.lastUsed === undefined || now - found.lastUsed > MINUTE) {
+        store.change((tx) => {
+          const current = tx.table("api_keys").get(found.id);
+          if (current) tx.table("api_keys").replace(current, { ...current, lastUsed: now });
+        });
+      }
+      return ok({ actor: { user: found.user }, entry: "cli", key: { id: found.id, name: found.name, may: found.may, projects: found.projects } });
+    },
     close(cookie) {
       store.change((tx) => tx.table("sessions").remove(sessionId(cookie)));
     },
@@ -138,8 +166,46 @@ export const makePeople: Make<People> = ({ store, clock }) => {
     "person.set_up": onlyByPage,
     "person.sign_in": onlyByPage,
     "person.pair": notYet,
-    "person.keys": notYet,
-    "person.make_key": notYet,
-    "person.revoke_key": notYet,
+    async "person.keys"(who) {
+      const user = userOf(who);
+      if (!user) return refuse("signed_out", "Please sign in.");
+      return ok(
+        store.read((tx) =>
+          tx
+            .table("api_keys")
+            .find({ user })
+            .map(({ id, name, may, projects, lastUsed }) => ({ id, name, may, projects, ...(lastUsed !== undefined && { lastUsed }) })),
+        ),
+      );
+    },
+    async "person.make_key"(who, { name, may, projects }) {
+      const user = userOf(who);
+      if (!user) return refuse("signed_out", "Please sign in.");
+      const key = `${KEY_PREFIX}${clock.secret()}`;
+      const id = clock.newId();
+      const createdAt = clock.now();
+      const chosen = projects === "all" ? "all" : [...new Set(projects)];
+      if (chosen !== "all" && chosen.length === 0) return refuse("invalid", "Choose at least one project or all projects.", { field: "projects" });
+      return store.change((tx) => {
+        if (chosen !== "all") {
+          for (const project of chosen) {
+            const row = tx.table("projects").get(project);
+            if (!row || row.removedAt !== undefined) return refuse("not_found", "There is no such project.");
+          }
+        }
+        tx.table("api_keys").add({ id, user, name, hash: hash(key), may, projects: chosen, createdAt });
+        return ok({ key, view: { id, name, may, projects: chosen } });
+      });
+    },
+    async "person.revoke_key"(who, { id }) {
+      const user = userOf(who);
+      if (!user) return refuse("signed_out", "Please sign in.");
+      return store.change((tx) => {
+        const row = tx.table("api_keys").get(id);
+        if (!row || row.user !== user) return refuse("not_found", "There is no such key.");
+        tx.table("api_keys").remove(id);
+        return ok(null);
+      });
+    },
   };
 };

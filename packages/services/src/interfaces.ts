@@ -63,6 +63,8 @@ export interface Chat extends Handles<"chat"> {
 export interface People extends Handles<"person"> {
   /** Who a cookie belongs to on this listener. Also checks the CSRF value of a write. */
   callerOf(proof: { cookie?: string; csrf?: string; write: boolean }, listener: Listener): c.Result<c.Caller>;
+  /** Who a CLI key (`Authorization: Bearer`) belongs to. Never on the public address. Wrong keys are limited per address, apart from passwords. */
+  callerByKey(key: string, listener: Listener, address: string): c.Result<c.Caller>;
   /** The answer of `person.sign_in` and `person.set_up` is only "ok"; the web layer sets this cookie. */
   open(proof: Operations["person.sign_in"]["in"] | Operations["person.set_up"]["in"], listener: Listener, address: string): Promise<c.Result<{ cookie: string; until: c.Time }>>;
   close(cookie: string): void;

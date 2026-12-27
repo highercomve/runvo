@@ -68,16 +68,16 @@ const table: AccessTable = {
   "person.sign_in": owner,
   "person.sign_out": owner,
   "person.pair": { app: "yes" },
-  "person.keys": { ...owner, cli: "yes" },
+  "person.keys": owner,
   "person.make_key": owner,
   "person.revoke_key": owner,
   "system.status": { ...read, ...bots },
   "system.pause": { ...button, ...bots },
   "system.stop_everything": { ...button, ...bots },
-  "system.settings": { ...owner, cli: "yes" },
+  "system.settings": owner,
   "system.save_settings": inApp,
   "system.backup": inApp,
-  "system.audit": { ...owner, cli: "yes" },
+  "system.audit": owner,
 };
 
 /** The only changes the main agent may propose with a button in any channel. */
@@ -85,6 +85,9 @@ const small: Partial<Record<Action, string[]>> = {
   "pipeline.save": ["name", "prompt", "timeout", "retry", "interaction.timeout", "notify", "on"],
   "trigger.save": ["time", "on"],
 };
+
+/** What a key for chosen projects may do without naming one: these answers contain only its projects, or nothing of any project. */
+const FOR_ANY_KEY: readonly Action[] = ["project.list", "pipeline.list", "pipeline.examples", "run.list", "person.me", "system.status"];
 
 // A person is the owner or nobody. A service acts only for the owner who set it up, and only from its own entry.
 function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
@@ -100,6 +103,10 @@ function can(caller: Caller, action: Action, on: Subject): Verdict {
   const { entry } = caller;
   // "Continue anyway" is an approval: never for a program.
   if (action === "run.press" && on.fields?.includes("continue_anyway") && (entry === "cli" || entry === "main_agent")) return "no";
+  if (entry === "cli" && caller.key) {
+    if (caller.key.may === "read" && (action === "start.now" || action === "run.press")) return "no";
+    if (caller.key.projects !== "all" && !(on.project ? caller.key.projects.includes(on.project) : FOR_ANY_KEY.includes(action))) return "no";
+  }
   const onlySmall = on.fields?.length && on.fields.every((field) => small[action]?.includes(field));
   if (entry === "main_agent" && onlySmall) return "needs_button";
   return table[action][entry] ?? "no";

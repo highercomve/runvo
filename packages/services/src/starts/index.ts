@@ -2,22 +2,18 @@ import { ok, reached, refuse } from "@runvo/core";
 import type { Make, Starts } from "../interfaces";
 import { savedInputsOf } from "../pipelines";
 import { checkStart } from "./check";
-import { byOwner, startRun } from "./request";
+import { byOwner, startKeyOf, startRun } from "./request";
 
 export const makeStarts: Make<Starts> = (ports, all) => ({
   request: (tx, start) => startRun(tx, ports.clock, all(), start),
   check: (start) => checkStart(ports, all(), start),
 
   async "start.now"(who, { pipeline, inputs, saved, version }, request) {
-    const startKey = `page:${request}`;
+    const startKey = startKeyOf("page", who, request);
     const started = ports.store.change((tx) => {
-      const before = tx.table("start_requests").get(startKey);
-      if (before?.run) return ok({ run: before.run });
-      if (before?.state === "checking") return ok({ checking: before.id });
-      if (before?.state === "refused") return refuse("unavailable", before.problem ?? "This start was refused.");
-      if (before?.state === "skipped") return refuse("not_allowed", before.problem ?? "Skipped because another run with the same key is already running or waiting.");
       let resolvedInputs = inputs;
-      if (saved !== undefined) {
+      // A repeated request gets its first answer, also when the set has gone meanwhile.
+      if (saved !== undefined && !tx.table("start_requests").get(startKey)) {
         const stored = savedInputsOf(tx, pipeline).find((entry) => entry.name === saved)?.values;
         if (!stored) return refuse("not_found", `There is no saved input set "${saved}".`);
         const merged = Object.create(null) as Record<string, (typeof inputs)[string]>;

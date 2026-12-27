@@ -217,3 +217,43 @@ test("a reader that doesn't read gets no pile of beats and is cut off after a mi
   expect(closed).toBe(true);
   expect(text.length).toBeLessThan(20_000_000);
 });
+
+test("a Bearer key works without cookie or CSRF, and revoking it ends its open live line", async () => {
+  const session = await signIn();
+  const made = await (await post("person.make_key", { name: "CLI", may: "read_and_run", projects: "all" }, { cookie: session.cookie, [CSRF_HEADER]: session.csrf })).json();
+  expect(made.ok).toBe(true);
+  const { key, view } = made.value;
+  expect(key.startsWith("runvo_")).toBe(true);
+
+  const res = await get("/api/project.list", { cookie: "", authorization: `Bearer ${key}` });
+  expect(res.status).toBe(200);
+
+  const liveRes = fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D`), { headers: { authorization: `Bearer ${key}` } }).then((r) => r.text().catch(() => "broken"));
+  await Bun.sleep(50);
+  await post("person.revoke_key", { id: view.id }, { cookie: session.cookie, [CSRF_HEADER]: session.csrf });
+  expect(await within(liveRes)).not.toBe("still open");
+  expect((await get("/api/project.list", { cookie: "", authorization: `Bearer ${key}` })).status).toBe(401);
+});
+
+test("a key for chosen projects downloads only their files, and can't tell others from none", async () => {
+  const session = await signIn();
+  const owner = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
+  const own = (await (await post("project.save", { name: "Own" }, owner)).json()).value.id;
+  const { key } = (await (await post("person.make_key", { name: "Files", may: "read", projects: [own] }, owner)).json()).value;
+  const file = "01890000-0000-7000-8000-00000000f001" as FileId;
+  const run = "01890000-0000-7000-8000-00000000f002" as RunId;
+  const place = (project: string) =>
+    store.change((tx) => {
+      tx.table("runs").remove(run);
+      tx.table("runs").add({ id: run, project } as never);
+    });
+  await files.save(file, (async function* () {})());
+  store.change((tx) => tx.table("artifacts").add({ id: file, run, step: "s", name: "a.txt", size: 0 } as never));
+  const load = (id: string) => get(`/api/files/${id}`, { cookie: "", authorization: `Bearer ${key}` });
+  place("another");
+  const [other, none] = [await load(file), await load("01890000-0000-7000-8000-00000000f003")];
+  expect([other.status, await other.text()]).toEqual([none.status, await none.text()]);
+  expect(other.status).toBe(404);
+  place(own);
+  expect((await load(file)).status).toBe(200);
+});

@@ -5,7 +5,7 @@ import { type FormEvent, useState } from "react";
 import { browserTimers, PageShell, ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
 
-export function HomePage({ client, device, onOpenProject }: { client: Client; device: Device; onOpenProject: (id: c.ProjectId) => void }) {
+export function HomePage({ client, device, onOpenProject, onOpenKeys }: { client: Client; device: Device; onOpenProject: (id: c.ProjectId) => void; onOpenKeys: () => void }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -83,7 +83,10 @@ export function HomePage({ client, device, onOpenProject }: { client: Client; de
             />
             {connection === "connected" ? "Live" : connection === "offline" ? "Offline" : "Connecting"}
           </span>
-          <button type="button" className="btn text-sm" onClick={() => void signOut()}>
+          <button type="button" className="btn text-sm min-h-[44px]" onClick={onOpenKeys}>
+            Keys
+          </button>
+          <button type="button" className="btn text-sm min-h-[44px]" onClick={() => void signOut()}>
             Sign out
           </button>
         </>

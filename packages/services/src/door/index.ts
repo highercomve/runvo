@@ -1,5 +1,6 @@
 import { inputs, type Operations, READS } from "@runvo/api";
-import { type Action, accessRules, type Caller, ok, type RequestId, type Result, refuse } from "@runvo/core";
+import { type Action, accessRules, type Caller, type ExecutionId, ok, type PipelineId, type ProjectId, type RequestId, type Result, type RunId, refuse } from "@runvo/core";
+import type { ReadTx } from "@runvo/ports";
 import type { Door, Make, Services, Visitor } from "../interfaces";
 import { ownerOf, sessionId } from "../people";
 
@@ -9,6 +10,9 @@ const OPEN: readonly Action[] = ["person.set_up", "person.sign_in", "system.stat
 
 /** What still works while the app is locked (CONTRACTS 11.2): looking, signing in and out, and a backup. */
 const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign_in", "person.sign_out", "system.backup"];
+
+/** Kept instead of the answer with a new key, which is shown once and never stored. */
+const KEY_SHOWN = refuse("changed_meanwhile", "This key was already made and is shown only once. Revoke it and make a new one.");
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -50,12 +54,44 @@ function aboutOf(input: unknown): string {
   return typeof found === "string" && UUID.test(found) ? found : "";
 }
 
+/** The project that a request is about. Unknown for whatever isn't named here, and a key for chosen projects is then refused. */
+function projectOf(tx: ReadTx, action: Action, input: object): ProjectId | undefined {
+  const fields = new Map<string, unknown>(Object.entries(input));
+  const id = String(fields.get("id"));
+  const ofRun = (run: RunId | undefined) => (run ? tx.table("runs").get(run)?.project : undefined);
+  const ofPipeline = (pipeline: PipelineId | undefined) => (pipeline ? tx.table("pipelines").get(pipeline)?.project : undefined);
+  switch (action) {
+    case "project.trusted_repos.get":
+    case "pipeline.check":
+    case "pipeline.list":
+    case "run.list":
+      return fields.get("project") as ProjectId | undefined;
+    case "pipeline.get":
+      return ofPipeline(id as PipelineId);
+    case "start.now":
+      return ofPipeline(fields.get("pipeline") as PipelineId);
+    case "start.get":
+      return ofPipeline(tx.table("start_requests").get(id)?.pipeline);
+    case "run.get":
+    case "run.press":
+    case "run.files":
+      return ofRun(id as RunId);
+    case "run.log":
+      return ofRun(tx.table("executions").get(fields.get("execution") as ExecutionId)?.run);
+    default:
+      return undefined;
+  }
+}
+
+/** What a key for chosen projects may not see looks the same as what doesn't exist. */
+export const beyondKey = () => refuse("not_found", "There is no such thing, or this key can't see it.");
+
 export const makeDoor: Make<Door> = ({ store, clock }, all) => {
   /** Writes that are still running, so that a repeat waits for the first answer. */
   const running = new Map<string, { action: Action; answer: Promise<unknown> }>();
 
   function record(who: Caller, action: Action, input: unknown, allowed: boolean) {
-    store.change((tx) => tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: aboutOf(input), allowed }));
+    store.change((tx) => tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: aboutOf(input), allowed, ...(who.key && { key: who.key.name }) }));
   }
 
   function check<A extends Action>(who: Visitor, action: A, input: unknown): Result<Operations[A]["in"]> {
@@ -67,11 +103,17 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
       return refuse("invalid", field ? `"${field}" isn't right.` : "This request isn't right.", field ? { field } : undefined);
     }
     if (!who.caller) return ok(parsed.data);
-    const owner = store.read(ownerOf)?.id;
+    const { owner, project } = store.read((tx) => ({
+      owner: ownerOf(tx)?.id,
+      project: projectOf(tx, action, parsed.data as object),
+    }));
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
-    const verdict = accessRules.can(who.caller, action, { ...(owner && { owner }), ...(typeof button === "string" && { fields: [button] }) });
+    const subject = { ...(owner && { owner }), ...(project && { project }), ...(typeof button === "string" && { fields: [button] }) };
+    const verdict = accessRules.can(who.caller, action, subject);
     if (verdict === "yes") return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
+    const { key } = who.caller;
+    if (key && accessRules.can({ ...who.caller, key: { ...key, projects: "all" } }, action, subject) === "yes") return beyondKey();
     return refuse("not_allowed", verdict === "no" ? "You aren't allowed to do this." : "This needs your approval first.");
   }
 
@@ -91,7 +133,8 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
     // A stranger can't make us store anything.
     if (!who.caller) return call(who, action, input, request);
     const { caller } = who;
-    const id = `${"user" in caller.actor ? caller.actor.user : `${caller.actor.service}/${caller.actor.id}`}:${request}`;
+    // Keys act for their owner, but never get the answer of another caller.
+    const id = `${caller.key ? `key/${caller.key.id}` : "user" in caller.actor ? caller.actor.user : `${caller.actor.service}/${caller.actor.id}`}:${request}`;
     const before =
       running.get(id) ??
       store.change((tx) => {
@@ -115,7 +158,7 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
         throw error;
       }
       record(caller, action, input, true);
-      store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: result }));
+      store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: action === "person.make_key" && result.ok ? KEY_SHOWN : result }));
       return result;
     })().finally(() => running.delete(id));
     running.set(id, { action, answer });

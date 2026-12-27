@@ -1,0 +1,108 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { chromium } from "@playwright/test";
+
+const distDir = join(import.meta.dir, "../dist");
+const p1 = "01900000-0000-7000-8000-000000000001";
+const p2 = "01900000-0000-7000-8000-000000000002";
+
+const mime = (path: string) => {
+  if (path.endsWith(".html")) return "text/html; charset=utf-8";
+  if (path.endsWith(".js")) return "application/javascript; charset=utf-8";
+  if (path.endsWith(".css")) return "text/css; charset=utf-8";
+  if (path.endsWith(".svg")) return "image/svg+xml";
+  if (path.endsWith(".png")) return "image/png";
+  if (path.endsWith(".ico")) return "image/x-icon";
+  if (path.endsWith(".webmanifest")) return "application/manifest+json";
+  return "application/octet-stream";
+};
+
+function startMockServer() {
+  let keys: { id: string; name: string; may: "read" | "read_and_run"; projects: string[] | "all"; lastUsed?: number }[] = [
+    { id: "k-existing", name: "Build box", may: "read_and_run", projects: [p1], lastUsed: Date.now() - 60_000 },
+  ];
+  const ok = (value: unknown) => Response.json({ ok: true, value });
+  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/api/live") {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(": open\n\n"));
+          },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+      }
+      if (url.pathname.startsWith("/api/")) {
+        const action = url.pathname.slice(5);
+        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "csrf" });
+        if (action === "project.list") {
+          return ok([
+            { id: p1, name: "Alpha", paused: false, running: 0, asks: 0 },
+            { id: p2, name: "Beta", paused: false, running: 0, asks: 0 },
+          ]);
+        }
+        if (action === "person.keys") return ok(keys);
+        if (action === "person.make_key") {
+          const body = (await req.json()) as { input: { name: string; may: "read" | "read_and_run"; projects: string[] | "all" } };
+          const view = { id: `k-${Date.now()}`, name: body.input.name, may: body.input.may, projects: body.input.projects };
+          keys = [view, ...keys];
+          return ok({ key: "runvo_test_only_key_value_123456", view });
+        }
+        if (action === "person.revoke_key") {
+          const body = (await req.json()) as { input: { id: string } };
+          keys = keys.filter((k) => k.id !== body.input.id);
+          return ok(null);
+        }
+        return refuse("unavailable", `${action} not mocked`, 503);
+      }
+      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const file = Bun.file(filePath);
+      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+    },
+  });
+  return server;
+}
+
+for (const viewport of [
+  { width: 1200, height: 800 },
+  { width: 390, height: 844 },
+]) {
+  test(`Keys page works at ${viewport.width}px: open from home, make, copy once, list, revoke with confirm`, async () => {
+    const server = startMockServer();
+    const browser = await chromium.launch();
+    try {
+      const ctx = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, colorScheme: "light" });
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${server.port}/`);
+
+      await page.getByRole("button", { name: "Keys" }).click();
+      await page.getByRole("heading", { name: "Keys", exact: true }).waitFor();
+      await page.getByText("Build box").waitFor();
+      await page.getByText(/Last used/).waitFor();
+
+      await page.getByLabel("Name").fill("Laptop");
+      await page.getByRole("button", { name: "Make key" }).click();
+      await page.getByText("Copy this key now. It is shown only once.").waitFor();
+      expect(await page.getByLabel("Generated API key").inputValue()).toBe("runvo_test_only_key_value_123456");
+
+      await page.getByRole("button", { name: "Done" }).click();
+      expect(await page.getByLabel("Generated API key").count()).toBe(0);
+
+      await page.getByRole("button", { name: "Revoke Build box" }).click();
+      await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor();
+      await page.getByRole("button", { name: "Yes, revoke key" }).click();
+      await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor({ state: "detached" });
+      await page.getByText("Build box", { exact: true }).waitFor({ state: "detached" });
+    } finally {
+      await browser.close();
+      server.stop();
+    }
+  });
+}

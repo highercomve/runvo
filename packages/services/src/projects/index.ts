@@ -1,6 +1,7 @@
 import { ok, type ProjectId, parseRepoUrl, type RunState, refuse } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import type { Make, Projects } from "../interfaces";
+import { allowsProject } from "../people";
 import { savedInputsKey } from "../pipelines";
 import { trustedReposKey } from "../starts/check";
 import { changed } from "../system";
@@ -29,13 +30,13 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
   };
 
   return {
-    async "project.list"() {
+    async "project.list"(who) {
       return ok(
         store.read((tx) =>
           tx
             .table("projects")
             .find()
-            .filter((row) => row.removedAt === undefined)
+            .filter((row) => row.removedAt === undefined && allowsProject(who, row.id))
             .map((row) => view(tx, row)),
         ),
       );

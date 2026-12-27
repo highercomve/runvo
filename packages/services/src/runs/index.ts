@@ -3,7 +3,7 @@ import { given } from "@runvo/ports";
 import type { Make, Runs } from "../interfaces";
 import { unfinished } from "../projects";
 import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
-import { byOwner, startRun } from "../starts/request";
+import { byOwner, startKeyOf, startRun } from "../starts/request";
 import { addJobs, apply, unfinishedRuns } from "./change";
 import { previewOf, runLine, runView } from "./view";
 import { makeWork } from "./work";
@@ -83,10 +83,11 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       }
     },
 
-    async "run.list"(_who, { project, pipeline, state, next }) {
+    async "run.list"(who, { project, pipeline, state, next }) {
       return ok(
         store.read((tx) => {
-          const rows = tx.table("runs").find({ project, pipeline, state }, { limit: PAGE + 1, ...(next && { next }) });
+          const chosen = !project && who.key && who.key.projects !== "all" ? who.key.projects : [project];
+          const rows = chosen.flatMap((one) => tx.table("runs").find({ project: one, pipeline, state }, { limit: PAGE + 1, ...(next && { next }) })).sort((a, b) => (a.id < b.id ? 1 : -1));
           const holders = new Map<string, { id: RunId; name: string }>();
           const items = rows.slice(0, PAGE).map((row) => runLine(tx, row, holders));
           const last = rows.length > PAGE ? items.at(-1)?.id : undefined;
@@ -104,11 +105,12 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       const pressed = store.change((tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
+        if (who.key && button !== "stop_run" && button !== "stop_step" && all().system.pausedAt(row.project, clock.now())) return refuse("paused", "Runvo is paused.");
         let shown: RunId | undefined = id;
         let checking: string | undefined;
         if (button === "restart_run") {
           if (unfinished(row.state)) return refuse("not_allowed", "This run isn't over yet.");
-          const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: `again:${request}`, ...byOwner(who) }, row.version);
+          const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: startKeyOf("again", who, request), ...byOwner(who) }, row.version);
           if (!started.ok) return started;
           if (started.value.checking) checking = started.value.checking;
           else shown = started.value.run;

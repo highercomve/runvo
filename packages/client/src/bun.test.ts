@@ -42,6 +42,24 @@ test("the key is kept in a file only its user can read, and goes with the live l
   expect(seen).toEqual(["Bearer good", null, "Bearer good", null]);
 });
 
+test("a client goes on with its own key when another one is kept meanwhile", async () => {
+  await platform().keep.set("key", "first");
+  const seen: (string | null)[] = [];
+  const other = Bun.serve({
+    port: 0,
+    fetch(request) {
+      seen.push(request.headers.get("authorization"));
+      return new Response("", { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  const mine = bunPlatform({ server: `http://127.0.0.1:${other.port}`, keepIn });
+  expect(await mine.keep.get("key")).toBe("first");
+  await platform().keep.set("key", "second");
+  for await (const _ of mine.stream("/api/live", undefined));
+  other.stop(true);
+  expect(seen).toEqual(["Bearer first"]);
+});
+
 test("a socket that closes before it opened is an error", async () => {
   const socket = new WebSocket(`${server.url.replace("http", "ws")}/api/terminals/t1`);
   const waiting = opened(socket);

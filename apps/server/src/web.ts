@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { CSRF_HEADER, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
 import { type Action, accessRules, type Caller, ok, type RequestId, type Result, refuse } from "@runvo/core";
 import type { Clock, Files, Listener, Store } from "@runvo/ports";
-import { originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
+import { beyondKey, originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
 import { page } from "./static";
 
 const BEAT = 15_000;
@@ -134,10 +134,13 @@ export async function serve({ services, store, files, pages, clock }: Web, { lis
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) return request.method === "GET" ? page(pages, url.pathname) : noSuch();
     const jar = cookies(address);
-    const cookie = jar.read(request);
+    const auth = request.headers.get("authorization");
+    const bearer = auth?.startsWith("Bearer ") ? auth.slice(7).trim() : undefined;
+    const cookie = bearer === undefined ? jar.read(request) : undefined;
     const csrf = request.headers.get(CSRF_HEADER) ?? undefined;
     const sameOrigin = originAllowed(request.headers.get("origin") ?? undefined, address);
-    const callerOf = (write: boolean): Result<Caller> => people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
+    const callerOf = (write: boolean): Result<Caller> =>
+      bearer !== undefined ? people.callerByKey(bearer, listener, from) : people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
     const wrongOrigin = () => answer(refuse("not_allowed", "This request came from another address."));
 
     if (url.pathname === LIVE_PATH) {
@@ -177,20 +180,24 @@ export async function serve({ services, store, files, pages, clock }: Web, { lis
     }
 
     if (write && cookie && !sameOrigin) return wrongOrigin();
-    const caller = cookie ? callerOf(write) : undefined;
-    // Anybody may ask for the status, also with a cookie that no longer counts.
+    const caller = bearer !== undefined || cookie ? callerOf(write) : undefined;
+    // Anybody may ask for the status, also with a cookie or key that no longer counts.
     if (caller && !caller.ok && name !== "system.status") return answer(caller);
     const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
     const result = await door.handle(who, name, body.input, id);
+    if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) for (const check of lines) check();
     if (name !== "person.sign_out" || !result.ok) return answer(result);
-    for (const check of lines) check();
     return answer(result, { "set-cookie": jar.set("", 0) });
   }
 
   function download(who: Caller, file: string): Response {
     const id = fileId.safeParse(file);
-    const { artifact, owner } = store.read((tx) => ({ artifact: id.success ? tx.table("artifacts").get(id.data) : undefined, owner: ownerOf(tx)?.id }));
-    if (accessRules.can(who, "run.files", { ...(owner && { owner }) }) !== "yes") return answer(refuse("not_allowed", "You aren't allowed to do this."));
+    const { artifact, project, owner } = store.read((tx) => {
+      const found = id.success ? tx.table("artifacts").get(id.data) : undefined;
+      return { artifact: found, project: found ? tx.table("runs").get(found.run)?.project : undefined, owner: ownerOf(tx)?.id };
+    });
+    if (accessRules.can(who, "run.files", { ...(owner && { owner }), ...(project && { project }) }) !== "yes")
+      return answer(who.key ? beyondKey() : refuse("not_allowed", "You aren't allowed to do this."));
     if (!artifact || artifact.removedAt !== undefined) return answer(refuse("not_found", "There is no such file."));
     const parts = files.read(artifact.id)[Symbol.asyncIterator]();
     const body = new ReadableStream<Uint8Array>({

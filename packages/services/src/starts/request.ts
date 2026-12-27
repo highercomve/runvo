@@ -1,14 +1,17 @@
-import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type Result, type RunId, refuse, type Value } from "@runvo/core";
+import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type RequestId, type Result, type RunId, refuse, type Value } from "@runvo/core";
 import type { Clock, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
 
-/** A start by a tap of the person who asks, with nobody else's code or text. */
-export const byOwner = ({ actor }: Caller): Pick<StartRequest, "by" | "origin" | "tapped"> => ({
+/** The start key of a request. Each key has its own, so that it never gets the start of another caller. */
+export const startKeyOf = (what: "page" | "again", { key }: Caller, request: RequestId): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
+
+/** A start by the person who asks, with nobody else's code or text. A key is a program and no tap: a pause refuses it. */
+export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "origin" | "tapped"> => ({
   by: actor,
   origin: { starter: "user" in actor ? "owner" : "authenticated", code: { none: true }, text: [] },
-  tapped: true,
+  tapped: !key,
 });
 
 /** What a pipeline may say, but the engine can't do yet. */
@@ -78,6 +81,7 @@ export function startRun(tx: Tx, clock: Clock, { runs, system }: Services, start
       state: "checking",
       repo: workspace.value.repo,
       ref: workspace.value.ref,
+      ...(!tapped && { untapped: true }),
       at: clock.now(),
     });
     tx.jobs.add({ key: `check_start:${startKey}`, job: { do: "check_start", start: startKey } });

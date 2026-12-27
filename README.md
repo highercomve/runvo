@@ -73,6 +73,44 @@ The app starts even before you sign in to Tailscale. Until then, it listens on l
 5. **Open the private address:** `https://runvo.<your network>.ts.net` (or `runvo-2` for a second installation). The first time can take a few seconds while the certificate is created.
    - If you see `DNS_PROBE_FINISHED_NXDOMAIN`, check that MagicDNS is on and Tailscale is turned on for your phone. Toggle Tailscale off and on, or set Android's *Private DNS* to Automatic.
 
+## Use the command line
+
+Create a limited key in the web app under **Keys**, then connect once (the key is stored in `~/.config/runvo/` with mode `600`):
+
+```sh
+runvo connect https://runvo.<your network>.ts.net
+```
+
+You can also pass the key on standard input:
+
+```sh
+runvo connect https://runvo.<your network>.ts.net < key.txt
+```
+
+Common commands:
+
+```sh
+runvo projects
+runvo pipelines [project]
+runvo check pipeline.yaml
+runvo start <pipeline> --input name=value --watch
+runvo runs [project]
+runvo watch <run>
+runvo stop <run>
+runvo resume <run>
+runvo restart <run>
+```
+
+Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` only stops watching; the run keeps going on the server.
+
+The exit code is 0 only if the command worked, and with `watch` or `--watch` only if the run succeeded. While Runvo or the project is paused, a key can stop runs, but not start, resume or restart them. Without `https://`, only `http://localhost` is accepted, so that nobody can read your key on the way.
+
+To build a single binary:
+
+```sh
+bun build --compile apps/cli/src/main.ts --outfile runvo
+```
+
 ## Update
 
 Get the new version, build it, and start it. Your projects and runs stay.

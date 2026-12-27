@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { BrandLogo, browserTimers, PauseContext } from "./components";
 import { EditorPage } from "./EditorPage";
 import { HomePage } from "./HomePage";
+import { KeysPage } from "./KeysPage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
 import { RunPage } from "./RunPage";
@@ -21,7 +22,18 @@ function buildRouter(client: Client, device: Device) {
     path: "/",
     component: function HomeRoute() {
       const navigate = useNavigate();
-      return <HomePage client={client} device={device} onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })} />;
+      return (
+        <HomePage client={client} device={device} onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })} onOpenKeys={() => void navigate({ to: "/keys" })} />
+      );
+    },
+  });
+
+  const keysRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/keys",
+    component: function KeysRoute() {
+      const navigate = useNavigate();
+      return <KeysPage client={client} onHome={() => void navigate({ to: "/" })} />;
     },
   });
 
@@ -165,7 +177,7 @@ function buildRouter(client: Client, device: Device) {
   });
 
   return createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
+    routeTree: rootRoute.addChildren([indexRoute, keysRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
   });
 }
 

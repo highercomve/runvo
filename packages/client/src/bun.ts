@@ -7,9 +7,15 @@ import type { Platform } from "./interfaces";
 export const bunPlatform = ({ server, keepIn }: { server: string; keepIn: string }): Platform => {
   const at = (path: string) => new URL(path, server);
   const kept = async (): Promise<Record<string, string>> => ((await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
+  /** Read once: another program may keep a key for another server in the file meanwhile. */
+  let own: Promise<string | undefined> | undefined;
+  const ownKey = () => {
+    own ??= kept().then((all) => all[KEY]);
+    return own;
+  };
   /** Streams and sockets get no headers from the client, so the key is added here, only towards our server. */
   const proof = async (url: URL): Promise<Record<string, string>> => {
-    const key = url.origin === new URL(server).origin ? (await kept())[KEY] : undefined;
+    const key = url.origin === new URL(server).origin ? await ownKey() : undefined;
     return key ? { authorization: `Bearer ${key}` } : {};
   };
   const web = browserPlatform();
@@ -29,8 +35,9 @@ export const bunPlatform = ({ server, keepIn }: { server: string; keepIn: string
       return opened(socket);
     },
     keep: {
-      get: async (name) => (await kept())[name],
+      get: async (name) => (name === KEY ? ownKey() : (await kept())[name]),
       async set(name, value) {
+        if (name === KEY) own = Promise.resolve(value);
         const all = await kept();
         if (value === undefined) delete all[name];
         else all[name] = value;

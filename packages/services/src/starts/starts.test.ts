@@ -93,6 +93,26 @@ test("a pause holds what nobody tapped, and a stranger's start is refused", asyn
   expect(await now()).toMatchObject({ ok: true });
 });
 
+test("a pause during the check of the repository refuses the start of a key, not that of a person", async () => {
+  const world = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`);
+  const project = world.project;
+  const key = { ...who, entry: "cli" as const, key: { id: "k", name: "Job", may: "read_and_run" as const, projects: "all" as const } };
+  configureRepo(world.store, project, [REPO]);
+  const launch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await launch(spec);
+    if (spec.kind === "source_check") world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+    if (spec.kind === "source_check" || spec.kind === "checkout") world.runner.end(spec.execution, { success: true, output: "" });
+    return answer;
+  };
+  await world.now("tap");
+  expect(await world.services.starts["start.now"](key, { pipeline: world.id, inputs: {} }, request("job"))).toEqual({ ok: true, value: { checking: "page:k:job" } });
+  await world.services.system["system.pause"](who, { on: true, project }, request("pause"));
+  for (const id of ["page:tap", "page:k:job"]) await drainChecks(world, world.services, id);
+  expect(await world.get("page:k:job")).toMatchObject({ value: { state: "refused", problem: "Runvo is paused." } });
+  expect(await world.get("page:tap")).toMatchObject({ value: { state: "started" } });
+});
+
 test("unlisted repository is refused by trust rules and visible via start.get", async () => {
   const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
   const world = await start(yaml);

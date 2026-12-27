@@ -1,0 +1,13 @@
+{
+  "name": "@runvo/cli",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "runvo": "./src/main.ts"
+  },
+  "dependencies": {
+    "@runvo/api": "workspace:*",
+    "@runvo/client": "workspace:*",
+    "@runvo/core": "workspace:*"
+  }
+}

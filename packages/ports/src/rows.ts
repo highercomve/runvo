@@ -32,6 +32,8 @@ export interface Tables {
     checkAdmitted?: boolean;
     checkPublished?: boolean;
     checkStopping?: boolean;
+    /** Asked by a key: a pause also refuses it at the end of the check. */
+    untapped?: true;
     at: Time;
   };
   /** Runs. `facts` is the one truth about attempts; `state`, `begin` and `end` repeat it for lists. */
@@ -93,10 +95,12 @@ export interface Tables {
   users: { id: UserId; name: string; secret: string; createdAt: Time };
   /** People. `id` is the hash of the cookie, never the cookie. */
   sessions: { id: string; user: UserId; listener: Listener; csrf: string; createdAt: Time; lastUsed: Time; until: Time };
+  /** People. `hash` is SHA-256 of the CLI key, never the key itself. */
+  api_keys: { id: string; user: UserId; name: string; hash: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; createdAt: Time; lastUsed?: Time };
   /** System. One row for each setting, also `locked` and the setup code. */
   settings: { id: string; value: unknown };
   /** Door */
-  audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean };
+  audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean /** The name of the key that asked. */; key?: string };
   /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */
   requests: { id: string; action: Action; answer: unknown; at: Time };
 }

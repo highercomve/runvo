@@ -74,7 +74,9 @@ export type Action =
   | "system.audit";
 /** Where a request came in. The same person may do less from some places. */
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
-export type Caller = { actor: Actor; entry: Entry };
+/** The scope of a CLI key, carried on the caller when authenticated by `Authorization: Bearer`. */
+export type KeyScope = { id: string; name: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all" };
+export type Caller = { actor: Actor; entry: Entry; key?: KeyScope };
 export type Verdict = "yes" | "needs_button" | "needs_button_in_app" | "no";
 export type Subject = { project?: ProjectId; owner?: UserId; fields?: string[]; trust?: Trust };
 /** Every action needs a line. An entry that isn't named in it gets "no". */

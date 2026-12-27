@@ -2,6 +2,7 @@ import type { PipelineView, RunLine } from "@runvo/api";
 import { type Actor, type Compiled, ok, type PipelineId, type ProjectId, pipelineText, type Result, refuse, type Value } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Make, Pipelines } from "../interfaces";
+import { allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
 import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
@@ -129,13 +130,13 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
       });
     },
 
-    async "pipeline.list"(_who, { project, next }) {
+    async "pipeline.list"(who, { project, next }) {
       return ok(
         store.read((tx) => {
           const rows = tx
             .table("pipelines")
             .find({ ...(project && { project }) })
-            .filter((row) => row.removedAt === undefined && (!next || row.id < next));
+            .filter((row) => row.removedAt === undefined && allowsProject(who, row.project) && (!next || row.id < next));
           const items = rows.slice(0, PAGE).map((row) => view(tx, row));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
