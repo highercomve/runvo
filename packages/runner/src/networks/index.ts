@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { type ExecutionId, reached } from "@runvo/core";
-import { type ProxyRule, type ProxyRules, proxyRule } from "@runvo/protocol";
+import { LABEL, type ProxyRule, type ProxyRules, proxyRule } from "@runvo/protocol";
 import type { Networks, RunnerSettings } from "../interfaces";
 import { addressInventory, hostAddressReader, readInterval } from "./addresses";
 
@@ -59,7 +59,7 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
   const reserve = db.query("INSERT INTO execution_networks (execution, name, subnet, hosts) VALUES (?, ?, ?, ?)");
   const cached = db.query<{ addresses: string; readAt: number }, []>("SELECT addresses, readAt FROM host_addresses").get();
   const save = db.query("INSERT OR REPLACE INTO host_addresses (slot, addresses, readAt) VALUES (1, ?, ?)");
-  const labels = { ...settings.labels, installation: settings.installation, role: "execution" };
+  const labels = { ...settings.labels, [LABEL.installation]: settings.installation, [LABEL.role]: "execution" };
   const reader = hostAddressReader(docker, labels, settings.helperImage);
   const inventory = addressInventory(
     now,
@@ -106,7 +106,7 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
     const path = `/containers/${encodeURIComponent(settings.proxyContainer)}/json`;
     const response = await checked(await docker(path), "inspect the proxy");
     const container: ProxyContainer = await response.json();
-    const required = { ...settings.labels, installation: settings.installation, role: "service" };
+    const required = { ...settings.labels, [LABEL.installation]: settings.installation, [LABEL.role]: "service" };
     if (!Object.entries(required).every(([key, value]) => container.Config.Labels?.[key] === value)) {
       throw new Error("Docker proxy is outside this installation");
     }

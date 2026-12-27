@@ -13,3 +13,6 @@ export interface Installation {
   mark(volume: VolumeName, folder: string): Promise<Result<null>>;
 }
 export type OpenInstallation = (id: string) => Installation;
+/** On every container, network and volume of ours. The runner touches only what has its installation id and the role `execution`. */
+export const LABEL = { installation: "runvo.installation", role: "runvo.role" } as const;
+export type Role = "service" | "execution";

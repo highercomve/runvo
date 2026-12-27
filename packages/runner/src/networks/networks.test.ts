@@ -28,13 +28,13 @@ dockerTest(
     const root = resolve(import.meta.dir, "../../../..");
     mkdirSync(controlFolder);
     closeSync(openSync(database, "wx"));
-    const labels = ["--filter", "label=runvo-test=R7", "--filter", `label=installation=${installation}`];
+    const labels = ["--filter", "label=runvo-test=R7", "--filter", `label=runvo.installation=${installation}`];
     const listing = (...filters: string[]) => docker("network", "ls", "-q", "--no-trunc", ...labels, ...filters);
-    const executions = () => listing("--filter", "label=role=execution");
+    const executions = () => listing("--filter", "label=runvo.role=execution");
     const name = `runvo-r7-proxy-${installation}`;
     let proxyContainer: string | undefined;
     try {
-      const serviceNetwork = await docker("network", "create", "--internal", "--label=runvo-test=R7", `--label=installation=${installation}`, "--label=role=service", name);
+      const serviceNetwork = await docker("network", "create", "--internal", "--label=runvo-test=R7", `--label=runvo.installation=${installation}`, "--label=runvo.role=service", name);
       proxyContainer = await docker(
         "run",
         "-d",
@@ -44,8 +44,8 @@ dockerTest(
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         "--label=runvo-test=R7",
-        `--label=installation=${installation}`,
-        "--label=role=service",
+        `--label=runvo.installation=${installation}`,
+        "--label=runvo.role=service",
         "--user=1000:1000",
         "--name",
         name,

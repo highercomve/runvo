@@ -7,3 +7,7 @@ m0/bin/
 test-results/
 laws-report/
 apps/web/screenshots/
+
+# Made by ./setup
+.runvo.env
+.runvo/
