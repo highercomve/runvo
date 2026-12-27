@@ -33,6 +33,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "run.activity": { attempt: id },
   "run.files": { id },
   "inbox.list": {},
+  "inbox.get": { id },
   "inbox.answer": { id, text: "t" },
   "inbox.permit": { id, allow: true, basis: "1" },
   "inbox.approve": { id, approve: true, basis: "1" },
@@ -134,7 +135,7 @@ test("bad input, a write without a request id and a part that isn't there are re
   const { door, visitor, owner } = await start();
   expect(await door.handle(visitor(owner), "project.save", { name: "" }, request(1))).toMatchObject({ ok: false, problems: [{ code: "invalid", at: { field: "name" } }] });
   expect(code(await door.handle(visitor(owner), "project.save", { name: "p" }))).toBe("invalid");
-  expect(code(await door.handle(visitor(owner), "inbox.list", {}))).toBe("unavailable");
+  expect(code(await door.handle(visitor(owner), "inbox.list", {}))).toBe("ok");
 });
 
 test("a repeated request id gets the first answer, also while the first still runs, for a day", async () => {

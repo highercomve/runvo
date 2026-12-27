@@ -112,6 +112,34 @@ async function touchDrag(cdp: CDPSession, from: { x: number; y: number }, to: { 
   });
 }
 
+test("Approval can be added and dragged at desktop and phone sizes", async () => {
+  const { server, base } = startServer();
+  const browser = await chromium.launch();
+  try {
+    for (const width of [1200, 390]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: width === 390 ? "dark" : "light", hasTouch: width === 390 });
+      const page = await context.newPage();
+      await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+      await page.locator('[data-step-card="first"]').waitFor();
+      await page.locator('[data-ed-palette="approval"]').click();
+      await page.locator('[data-step-card="approval"]').waitFor();
+      expect(await page.getByLabel("Question").inputValue()).toBe("Go on?");
+      const palette = await page.locator('[data-ed-palette="approval"]').boundingBox();
+      const first = await page.locator('[data-step-card="first"]').boundingBox();
+      if (!palette || !first) throw new Error("Missing approval drag targets");
+      const from = { x: palette.x + palette.width / 2, y: palette.y + palette.height / 2 };
+      const to = { x: first.x + first.width / 2, y: first.y + first.height + 16 };
+      if (width === 390) await touchDrag(await context.newCDPSession(page), from, to);
+      else await mouseDrag(page, from, to);
+      await page.locator('[data-step-card="approval-2"]').waitFor();
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 25_000);
+
 test("1200 px mouse drag builds two steps and parallel group, checks saved YAML, remove/undo banner hides on edit", async () => {
   const { server, base, savedInputs } = startServer();
   const browser = await chromium.launch();

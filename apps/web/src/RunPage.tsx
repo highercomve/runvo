@@ -23,6 +23,93 @@ const ROW_HEIGHT = 20;
 const OVERSCAN = 20;
 const FINAL_STATES = new Set(["succeeded", "failed", "stopped", "replaced", "lost", "skipped"]);
 
+function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.StepView; onDecided?: (text: string) => void }) {
+  const approval = step.approval;
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const [whole, setWhole] = useState<{ message: string; shown: { name: string; value: string }[] } | undefined>();
+  if (!approval) return null;
+  const { message, shown } = whole ?? approval;
+  const showAll = async () => {
+    const result = await client.call("inbox.get", { id: approval.id });
+    if (result.ok) setWhole(result.value);
+    setError(result.ok ? undefined : (result.problems[0]?.text ?? "Could not load the texts."));
+  };
+  const decide = async (approve: boolean) => {
+    if (!approval.basis || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await client.call("inbox.approve", { id: approval.id, basis: approval.basis, approve, ...(comment.trim() && { comment: comment.trim() }) });
+      if (result.ok) onDecided?.(`${step.name}: ${approve ? "approved" : "rejected"}.`);
+      else setError(result.problems[0]?.text ?? "Could not save the decision.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="card p-4 space-y-3" aria-label={`Approval for ${step.name}`}>
+      <h3 className="text-base font-semibold m-0">Approval</h3>
+      <p className="text-sm m-0 whitespace-pre-wrap break-words">{showHiddenChars(message)}</p>
+      {shown.map((item) => (
+        <div key={item.name} className="rounded border p-2 text-sm" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
+          <span className="font-medium">{showHiddenChars(item.name)}</span>
+          <pre className="m-0 mt-1 whitespace-pre-wrap break-words font-mono text-xs">{showHiddenChars(item.value)}</pre>
+        </div>
+      ))}
+      {approval.shortened && !whole ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>Long texts are cut here.</span>
+          <button type="button" className="btn min-h-11" onClick={() => void showAll()}>
+            Show everything
+          </button>
+        </div>
+      ) : null}
+      <dl className="m-0 text-sm space-y-1">
+        {(approval.facts ?? []).map((fact) => (
+          <div key={fact.name} className="flex gap-2">
+            <dt className="font-semibold shrink-0">{fact.name}</dt>
+            <dd className="m-0 break-all">{showHiddenChars(fact.value)}</dd>
+          </div>
+        ))}
+      </dl>
+      {approval.until !== undefined ? (
+        <p className="text-xs m-0" style={{ color: "var(--muted)" }}>
+          Expires {new Date(approval.until).toLocaleString()}
+        </p>
+      ) : null}
+      {approval.answer ? (
+        <p className="text-sm m-0">
+          {approval.answer === "approved" ? "Approved" : "Rejected"} by {showHiddenChars(approval.by ?? "a person")}
+          {approval.at !== undefined ? ` · ${new Date(approval.at).toLocaleString()}` : ""}
+          {approval.comment ? ` · ${showHiddenChars(approval.comment)}` : ""}
+        </p>
+      ) : step.state === "waiting_input" ? (
+        <>
+          <label htmlFor={`approval-comment-${approval.id}`} className="block text-sm font-medium">
+            Comment (optional)
+          </label>
+          <textarea id={`approval-comment-${approval.id}`} className="textarea w-full" value={comment} onChange={(event) => setComment(event.target.value)} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-primary min-h-11" disabled={busy || !approval.basis} onClick={() => void decide(true)}>
+              Approve
+            </button>
+            <button type="button" className="btn btn-danger min-h-11" disabled={busy || !approval.basis} onClick={() => void decide(false)}>
+              Reject
+            </button>
+          </div>
+        </>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-sm m-0" style={{ color: "var(--bad)" }}>
+          {showHiddenChars(error)}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 function LogPanel({ client, device, executionId, ended }: { client: Client; device: Device; executionId: c.ExecutionId; ended: boolean }) {
   const { screen, state } = useScreen(() => openLog(client, device, executionId), [client, device, executionId]);
   const [query, setQuery] = useState("");
@@ -454,6 +541,12 @@ export function RunPage({
   }, [client, pipelineIdForProject]);
   const liveState = useWatched(client.live.state);
   const problemRef = useRef<HTMLDivElement>(null);
+  const [decided, setDecided] = useState<string | undefined>();
+  const decidedRef = useRef<HTMLParagraphElement>(null);
+  // The approval that had the focus is gone: tell what was decided, and keep the place on the page.
+  useEffect(() => {
+    if (decided) decidedRef.current?.focus();
+  }, [decided]);
   const lastTargetRef = useRef<"run" | "step">("run");
 
   const hasProblems = (state?.problems.length ?? 0) > 0;
@@ -506,6 +599,9 @@ export function RunPage({
     lastButtonRef.current?.focus();
   };
 
+  const stayHere = () => {
+    if (pickedName !== undefined) screen?.pick(pickedName);
+  };
   const pickStep = (name: c.StepName) => {
     screen?.pick(name);
     const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -578,6 +674,18 @@ export function RunPage({
 
         <CheckingBanner checking={restartCheck.checking} offline={restartCheck.offline} error={restartCheck.error} onStop={() => restartCheck.stop()} onRetry={() => restartCheck.clearError()} />
 
+        {decided ? (
+          <p ref={decidedRef} tabIndex={-1} role="status" className="text-sm font-semibold m-0">
+            {showHiddenChars(decided)}
+          </p>
+        ) : null}
+
+        {run.steps
+          .filter((step) => step.state === "waiting_input" && step.approval)
+          .map((step) => (
+            <ApprovalPanel key={step.approval?.id} client={client} step={step} onDecided={setDecided} />
+          ))}
+
         {run.state === "queued" || run.waitingFor ? (
           <div
             role="status"
@@ -627,7 +735,14 @@ export function RunPage({
             <DrawingView drawing={state.drawing} run={run} picked={pickedName} onPick={pickStep} />
           </section>
 
-          <section ref={stepPanelRef} className="lg:col-span-7 space-y-3 min-w-0 scroll-mt-16">
+          <section
+            ref={stepPanelRef}
+            className="lg:col-span-7 space-y-3 min-w-0 scroll-mt-16"
+            // Whoever reads or uses this step must not be taken to another one.
+            onPointerDownCapture={stayHere}
+            onWheelCapture={stayHere}
+            onKeyDownCapture={stayHere}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <h2 className="text-sm font-bold tracking-wide m-0 break-words min-w-0" style={{ color: "var(--muted)" }}>
@@ -713,9 +828,10 @@ export function RunPage({
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}
+            {pickedStep?.approval && pickedStep.state !== "waiting_input" ? <ApprovalPanel key={pickedStep.approval.id} client={client} step={pickedStep} /> : null}
             {executionId ? (
               <LogPanel client={client} device={device} executionId={executionId} ended={stepEnded} />
-            ) : pickedStep?.state === "skipped" ? null : (
+            ) : pickedStep?.state === "skipped" || pickedStep?.approval ? null : (
               <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
                 {stepEnded ? "This step ended without output." : "This step has not started yet."}
               </div>

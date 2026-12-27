@@ -57,7 +57,6 @@ test("the same tap, sent again, is the same run; another tap is another one", as
 test("what the engine can't do yet is refused in words, and leaves nothing behind", async () => {
   const cases = {
     'connection "public"': `${pipeline(script("one"))}workspace: { connection: github, repo: "${REPO}", ref: main }\n`,
-    Approval: pipeline("  - { id: ask, type: approval, message: Go on }\n"),
     "secrets or tools": pipeline(script("one", "    secrets: [KEY]\n")),
     memory: pipeline(script("one", "    resources: { memory: lots }\n")),
   };

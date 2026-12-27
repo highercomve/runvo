@@ -26,6 +26,7 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
     pipeline: services.pipelines,
     start: services.starts,
     run: services.runs,
+    inbox: services.inbox,
     person: services.people,
     system: services.system,
   };

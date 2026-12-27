@@ -3,7 +3,7 @@ import type { Drawing, EditorScreen } from "@runvo/screens";
 import { showHiddenChars } from "@runvo/screens";
 import { Fragment, useEffect, useRef, useState } from "react";
 
-export type DragSource = { kind: "new" } | { kind: "step"; step: c.StepName; title: string };
+export type DragSource = { kind: "new"; type: "script" | "approval" } | { kind: "step"; step: c.StepName; title: string };
 
 function samePlace(a: c.Place, b: c.Place): boolean {
   if (typeof a === "string" || typeof b === "string") return a === b;
@@ -52,6 +52,10 @@ export function uniqueStepId(drawing: Drawing, prefix = "script"): c.StepName {
 
 export function makeScriptStep(drawing: Drawing): c.Step {
   return { id: uniqueStepId(drawing, "script"), type: "script", image: "alpine:3", run: "echo hello" };
+}
+
+export function makeApprovalStep(drawing: Drawing): c.Step {
+  return { id: uniqueStepId(drawing, "approval"), type: "approval", message: "Go on?" };
 }
 
 function parsePlaceElement(el: Element): c.Place | undefined {
@@ -125,7 +129,7 @@ export function EditorCanvas({
   const applyDrop = (source: DragSource, place: c.Place) => {
     onClearNotice();
     if (source.kind === "new") {
-      const step = makeScriptStep(screen.now().drawing);
+      const step = source.type === "approval" ? makeApprovalStep(screen.now().drawing) : makeScriptStep(screen.now().drawing);
       screen.edit({ do: "add", step, at: place });
       if (hasStep(screen.now().drawing, step.id)) {
         onPick(step.id);
@@ -241,9 +245,16 @@ export function EditorCanvas({
   useEffect(() => {
     const onPaletteDown = (e: PointerEvent) => {
       if (disabled || e.button !== 0 || activeDragRef.current) return;
-      const target = e.target instanceof Element ? e.target.closest('[data-ed-palette="script"]') : null;
+      const target = e.target instanceof Element ? e.target.closest('[data-ed-palette="script"], [data-ed-palette="approval"]') : null;
       if (!target) return;
-      activeDragRef.current = { pointerId: e.pointerId, source: { kind: "new" }, startX: e.clientX, startY: e.clientY, lastY: e.clientY, started: false };
+      activeDragRef.current = {
+        pointerId: e.pointerId,
+        source: { kind: "new", type: target.getAttribute("data-ed-palette") === "approval" ? "approval" : "script" },
+        startX: e.clientX,
+        startY: e.clientY,
+        lastY: e.clientY,
+        started: false,
+      };
     };
     document.addEventListener("pointerdown", onPaletteDown);
     return () => document.removeEventListener("pointerdown", onPaletteDown);
@@ -511,7 +522,7 @@ export function EditorCanvas({
 
       {drag && ghostPos ? (
         <div className="ed-ghost ed-card ed-script" style={{ left: ghostPos.x - 48, top: ghostPos.y - 22 }} aria-hidden="true">
-          <b className="ed-card-title">{drag.kind === "new" ? "Script" : showHiddenChars(drag.title)}</b>
+          <b className="ed-card-title">{drag.kind === "new" ? (drag.type === "approval" ? "Approval" : "Script") : showHiddenChars(drag.title)}</b>
         </div>
       ) : null}
     </div>

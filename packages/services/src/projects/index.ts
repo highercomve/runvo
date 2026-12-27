@@ -14,7 +14,6 @@ export function projectOf(tx: ReadTx, id: ProjectId): Row<"projects"> | undefine
 
 export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
   const missing = () => refuse("not_found", "There is no such project.");
-  // `asks` stays 0 until the Inbox is built.
   const view = (tx: ReadTx, { id, name }: Row<"projects">) => {
     const now = clock.now();
     const raw = tx.table("settings").get(`pause:${id}`)?.value as { since?: number; until?: number; note?: string } | undefined;
@@ -25,7 +24,7 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
       paused: all().system.pausedAt(id, now),
       ...(pause && { pause }),
       running: tx.table("runs").find({ project: id, state: "running" }).length,
-      asks: 0,
+      asks: tx.table("asks").find({ project: id, state: "open" }).length,
     };
   };
 

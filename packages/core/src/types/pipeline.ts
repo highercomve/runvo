@@ -89,7 +89,8 @@ export interface PipelineText {
   /** Checks given inputs against the pipeline's rules and fills in defaults. */
   inputs(pipeline: Pipeline, given: Record<string, Value>): Result<Record<string, Value>>;
   /** Replaces every `${{ }}`. */
-  fill(text: string, known: Known): Result<string>;
+  /** `empty` stands where a value is missing or empty. */
+  fill(text: string, known: Known, empty?: string): Result<string>;
   /** `false`: skip. A missing field of a step that succeeded is a problem, not `false`. */
   matches(when: Condition, known: Known): Result<boolean>;
 }

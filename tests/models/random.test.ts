@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import type { Attempt, AttemptId, Button, RunEvent, RunFacts, RunJob, ScriptStep } from "../../packages/core/src";
+import { type Attempt, type AttemptId, type Button, id, pipelineText, type RunEvent, type RunFacts, type RunJob, type ScriptStep } from "../../packages/core/src";
 import { driver, entry, fixture, latest, owner, runRules } from "./replay";
 
 type Cell = { attempt: Attempt; phase: "queued" | "live" | "done"; stopped: boolean; reads: AttemptId[] };
@@ -369,5 +369,37 @@ test("seeded resumes of tolerated steps name and reset every follower twice", ()
         equal(reset.state, "pending");
       }
     }
+  }
+});
+
+test("random approval groups stay open until the approval is closed", () => {
+  const parsed = pipelineText.read(
+    'version: 1\nname: approval group\nsteps:\n  - id: pair\n    parallel:\n      - { id: gate, type: approval, message: "Go?" }\n      - { id: work, type: script, image: alpine, run: "false" }\n',
+  );
+  if (!parsed.ok) throw new Error("Could not parse approval group");
+  const compiled = pipelineText.compile(parsed.value);
+  if (!compiled.ok) throw new Error("Could not compile approval group");
+  for (let seed = 1; seed <= 100; seed++) {
+    let serial = 1;
+    const given = { now: seed * 1000, newId: () => `01890f3d-4f4a-7000-8000-${String(serial++).padStart(12, "0")}` };
+    let facts: RunFacts = runRules.begin(id<"run">().parse(given.newId()), compiled.value, {}, given).facts;
+    const move = (event: RunEvent) => {
+      const result = runRules.next(facts, event, given);
+      if (!result.ok) throw new Error("Approval move failed");
+      facts = result.value.facts;
+    };
+    move({ is: "time" });
+    move({ is: "time" });
+    const work = facts.attempts.find((attempt) => attempt.step === "work");
+    if (!work) throw new Error("No script");
+    if (seed % 2) move({ is: "ended", attempt: work.id, ending: { known: true, success: false, endedBeforeSignal: true } });
+    else {
+      move({ is: "tap", button: "stop_step", step: "work", by: owner, basis: facts.basis });
+      move({ is: "ended", attempt: work.id, ending: { known: false } });
+    }
+    equal(facts.state, "waiting");
+    equal(facts.endedAt, undefined);
+    move({ is: "tap", button: "stop_run", by: owner, basis: facts.basis });
+    ok(facts.attempts.every((attempt) => attempt.state !== "waiting_input"));
   }
 });

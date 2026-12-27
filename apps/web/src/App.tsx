@@ -23,7 +23,13 @@ function buildRouter(client: Client, device: Device) {
     component: function HomeRoute() {
       const navigate = useNavigate();
       return (
-        <HomePage client={client} device={device} onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })} onOpenKeys={() => void navigate({ to: "/keys" })} />
+        <HomePage
+          client={client}
+          device={device}
+          onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })}
+          onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onOpenKeys={() => void navigate({ to: "/keys" })}
+        />
       );
     },
   });

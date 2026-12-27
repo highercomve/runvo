@@ -21,7 +21,8 @@ function notYet({ pipeline, steps }: Compiled): Result<null> {
     return refuse("unavailable", `Only connection "public" is supported yet; "${pipeline.workspace.connection}" can't run yet.`);
   }
   for (const { step } of steps) {
-    if (step.type !== "script") return no(step.type === "agent" ? "Agent steps" : "Approval steps", step.id);
+    if (step.type === "agent") return no("Agent steps", step.id);
+    if (step.type === "approval") continue;
     if (step.secrets?.length || step.tools?.length) return no("Steps with secrets or tools", step.id);
     if (step.resources?.memory && !memoryMb(step.resources.memory)) return refuse("invalid", 'Write the memory like "512m" or "2g".', { step: step.id, field: "resources.memory" });
   }

@@ -1,6 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CSRF_HEADER, LIVE_PATH } from "@runvo/api";
@@ -177,45 +176,45 @@ test("a reader that doesn't read gets no pile of beats and is cut off after a mi
   const execution = realClock.newId() as never;
   await logs.create(execution);
   await logs.append(execution, [{ at: 0, stream: "out", text: "x".repeat(8_000_000), position: 0 }]);
-  let text = "";
-  let closed = false;
-  const socket = connect(server.port, "127.0.0.1");
-  socket.on("data", (part) => {
-    text += part;
-  });
-  socket.on("close", () => {
-    closed = true;
-  });
   const topics = encodeURIComponent(JSON.stringify([{ log: execution }]));
-  socket.write(`GET ${LIVE_PATH}?topics=${topics} HTTP/1.1\r\nHost: x\r\nCookie: ${session.cookie}\r\n\r\n`);
-  await Bun.sleep(100);
-  const fill = async () => {
-    socket.pause();
-    for (let i = 0; i < 3; i++) event("log", { execution }, { from: 0, to: 1 });
-    await Bun.sleep(300);
-  };
+  // A program of its own that is really stopped: a paused socket of Bun sometimes goes on reading.
+  const got = join(root, "got");
+  const code = `const fs = require("node:fs"); const out = fs.openSync(process.argv[1], "w");
+    const answer = await fetch(process.argv[2], { headers: { cookie: process.argv[3] } });
+    try { for await (const part of answer.body) fs.writeSync(out, part); } catch {}`;
+  const reader = Bun.spawn([process.execPath, "-e", code, got, url(`${LIVE_PATH}?topics=${topics}`), session.cookie]);
+  try {
+    const text = () => (existsSync(got) ? readFileSync(got, "utf8") : "");
+    for (let i = 0; i < 100 && !text().includes(": open"); i++) await Bun.sleep(20);
+    const fill = async () => {
+      reader.kill("SIGSTOP");
+      for (let i = 0; i < 3; i++) event("log", { execution }, { from: 0, to: 1 });
+      await Bun.sleep(300);
+    };
 
-  // Three beats are due while nothing is read, then the reader goes on.
-  await fill();
-  for (let i = 0; i < 3; i++) clock.pass(15_000);
-  socket.resume();
-  for (let i = 0; i < 100 && text.length < 24_000_000; i++) await Bun.sleep(20);
-  expect(closed).toBe(false);
-  expect(text.length).toBeGreaterThan(24_000_000);
-  expect(text.split(": alive").length - 1).toBeLessThanOrEqual(1);
+    // Three beats are due while nothing is read, then the reader goes on.
+    await fill();
+    for (let i = 0; i < 3; i++) clock.pass(15_000);
+    reader.kill("SIGCONT");
+    for (let i = 0; i < 100 && statSync(got).size < 24_000_000; i++) await Bun.sleep(20);
+    expect(reader.exitCode).toBe(null);
+    expect(text().length).toBeGreaterThan(24_000_000);
+    expect(text().split(": alive").length - 1).toBeLessThanOrEqual(1);
 
-  // Now it stays away for more than a minute.
-  text = "";
-  await fill();
-  // On a busy computer the wait for the reader begins late, so more than one minute passes.
-  for (let i = 0; i < 20; i++) {
-    clock.pass(61_000);
-    await Bun.sleep(100);
+    // Now it stays away for more than a minute.
+    const before = statSync(got).size;
+    await fill();
+    // On a busy computer the wait for the reader begins late, so more than one minute passes.
+    for (let i = 0; i < 5; i++) {
+      clock.pass(61_000);
+      await Bun.sleep(100);
+    }
+    reader.kill("SIGCONT");
+    expect(await Promise.race([reader.exited, Bun.sleep(3000).then(() => "still open")])).toBe(0);
+    expect(statSync(got).size - before).toBeLessThan(20_000_000);
+  } finally {
+    reader.kill("SIGKILL");
   }
-  socket.resume();
-  for (let i = 0; i < 40 && !closed; i++) await Bun.sleep(50);
-  expect(closed).toBe(true);
-  expect(text.length).toBeLessThan(20_000_000);
 });
 
 test("a Bearer key works without cookie or CSRF, and revoking it ends its open live line", async () => {

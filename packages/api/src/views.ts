@@ -35,6 +35,20 @@ export type StepView = {
   continuedAnyway: boolean;
   when?: { run: boolean; saw: Record<string, unknown> };
   executions: c.ExecutionId[];
+  approval?: {
+    id: c.AskId;
+    message: string;
+    shown: { name: string; value: string }[];
+    /** Long texts are cut. `inbox.get` gives all of it. */
+    shortened?: boolean;
+    facts: { name: string; value: string }[];
+    until?: c.Time;
+    answer?: "approved" | "rejected";
+    comment?: string;
+    by?: string;
+    at?: c.Time;
+    basis?: string;
+  };
 };
 /** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
 export type RunView = RunLine & {
@@ -116,6 +130,8 @@ export interface Outputs {
   "run.activity": Page<c.Activity>;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
   "inbox.list": Page<Ask>;
+  /** An approval with its whole texts, exactly as they were asked. */
+  "inbox.get": { message: string; shown: { name: string; value: string }[] };
   "inbox.answer": null;
   "inbox.permit": null;
   "inbox.approve": null;

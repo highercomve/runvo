@@ -1,4 +1,4 @@
-import { pipelineText } from "../pipeline";
+import { parseDuration, pipelineText } from "../pipeline";
 import { type Attempt, type Button, type Given, id, type Known, ok, type RunEvent, type RunFacts, type RunJob, type RunRules, refuse, type ScriptStep } from "../types";
 
 const attemptId = id<"attempt">();
@@ -6,7 +6,7 @@ const fileId = id<"file">();
 const retention = 14 * 24 * 60 * 60 * 1000;
 const tryLimit = (step: ScriptStep | undefined) => step?.retry ?? (step?.replay_safe ? 2 : 0);
 const good = (attempt: Attempt) => attempt.state === "succeeded" || attempt.state === "skipped" || attempt.toleratedBy !== undefined;
-const active = (attempt: Attempt) => attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting";
+const active = (attempt: Attempt) => attempt.state === "starting" || attempt.state === "running" || attempt.state === "waiting_input" || attempt.state === "collecting";
 const failed = (attempt: Attempt) => attempt.state === "failed" || attempt.state === "lost";
 const blocked = (attempt: Attempt) => !good(attempt) && (failed(attempt) || attempt.state === "stopped");
 const current = (facts: RunFacts) =>
@@ -77,7 +77,7 @@ function buttons(facts: RunFacts): Button[] {
     !steps.some(active) &&
     !hasReadyPending(facts, steps) &&
     (facts.wantStop || blockers.length > 0 || steps.some((entry) => entry.held)) &&
-    blockers.every(canResume)
+    blockers.every((attempt) => !(entryOf(facts, attempt.step)?.step.type === "approval" && failed(attempt)) && canResume(attempt))
   ) {
     add(
       "resume_run",
@@ -94,11 +94,21 @@ function buttons(facts: RunFacts): Button[] {
   }
   for (const attempt of steps) {
     if ((!attempt.held || restartList.includes(attempt.step)) && stoppable(attempt)) add("stop_step", attempt);
-    if (failed(attempt) && attempt.when?.run !== false && !attempt.toleratedBy && !attempt.held && !facts.wantStop && mayBegin && !facts.restarting) add("continue_anyway", attempt);
+    if (
+      failed(attempt) &&
+      entryOf(facts, attempt.step)?.step.type !== "approval" &&
+      attempt.when?.run !== false &&
+      !attempt.toleratedBy &&
+      !attempt.held &&
+      !facts.wantStop &&
+      mayBegin &&
+      !facts.restarting
+    )
+      add("continue_anyway", attempt);
     if (mayBegin && attempt.state !== "pending" && ready(facts, steps, attempt)) add("restart_step", attempt, runningAgain(facts, steps, attempt.step));
     const reruns = failed(attempt) || attempt.state === "stopped";
     const resumable = reruns ? (attempt.toleratedBy ? attempt.resumeUntil !== undefined : canResume(attempt)) : good(attempt) && attempt.held;
-    if (mayBegin && !facts.restarting && resumable && ready(facts, steps, attempt)) {
+    if (mayBegin && !facts.restarting && resumable && entryOf(facts, attempt.step)?.step.type !== "approval" && ready(facts, steps, attempt)) {
       add(
         "resume_step",
         attempt,
@@ -112,7 +122,10 @@ function buttons(facts: RunFacts): Button[] {
 
 function state(facts: RunFacts): RunFacts["state"] {
   const steps = current(facts);
-  if (facts.restart || facts.restarting || facts.attempts.some((attempt) => !attempt.quiet) || steps.some(active)) return "running";
+  if (facts.restart || facts.restarting || facts.attempts.some((attempt) => !attempt.quiet) || steps.some((attempt) => active(attempt) && attempt.state !== "waiting_input")) return "running";
+  // A step that starts next: the run must not count as over in between, or it would give its concurrency key away.
+  if (hasReadyPending(facts, steps)) return "running";
+  if (steps.some((attempt) => attempt.state === "waiting_input")) return "waiting";
   if (facts.wantStop || steps.some((attempt) => attempt.held)) return "stopped";
   if (steps.some((attempt) => blocked(attempt) && attempt.state !== "stopped")) return "failed";
   if (steps.some((attempt) => attempt.state === "stopped")) return "stopped";
@@ -183,6 +196,9 @@ function stopSiblings(facts: RunFacts, attempt: Attempt, groupId: string, now: n
       sibling.state = "stopped";
       delete sibling.nextTryAt;
       if (sibling.resumeFrom) keep(sibling, now, jobs);
+    } else if (sibling.state === "waiting_input") {
+      sibling.state = "stopped";
+      sibling.reason = "Stopped.";
     } else if (active(sibling) && !sibling.quiet && !sibling.stopRequested) {
       sibling.stopRequested = true;
       jobs.push({ do: "stop", attempt: sibling.id });
@@ -250,6 +266,9 @@ function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefi
       attempt.state = "stopped";
       delete attempt.nextTryAt;
       if (attempt.resumeFrom) keep(attempt, now, jobs);
+    } else if (attempt.state === "waiting_input") {
+      attempt.state = "stopped";
+      attempt.reason = "Stopped.";
     } else if (active(attempt) && !attempt.quiet && !attempt.stopRequested) {
       attempt.stopRequested = true;
       jobs.push({ do: "stop", attempt: attempt.id });
@@ -433,8 +452,8 @@ function decideGroupWhen(facts: RunFacts, attempt: Attempt, groupId: string, job
 function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
   const entry = entryOf(facts, attempt.step);
   const step = entry?.step;
-  if (step?.type !== "script") {
-    finish(facts, attempt, "failed", "Only script steps can run here.", given, jobs);
+  if (!step || step.type === "agent") {
+    finish(facts, attempt, "failed", "Agent steps can't run yet.", given, jobs);
     return;
   }
   if (entry?.group && !attempt.when && !decideGroupWhen(facts, attempt, entry.group, jobs)) return;
@@ -453,6 +472,33 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
       attempt.state = "skipped";
       return;
     }
+  }
+  if (step.type === "approval") {
+    const known = knownValues(facts);
+    const message = pipelineText.fill(step.message, known, "(empty)");
+    const shown = step.show?.map((name) => ({ name, filled: pipelineText.fill(`\${{ ${name} }}`, known, "(empty)") })) ?? [];
+    const problem = !message.ok ? message.problems[0]?.text : shown.find((item) => !item.filled.ok)?.filled;
+    if (!message.ok || shown.some((item) => !item.filled.ok)) {
+      finish(
+        facts,
+        attempt,
+        "failed",
+        typeof problem === "string" ? problem : problem && !problem.ok ? (problem.problems[0]?.text ?? "Could not fill in the approval.") : "Could not fill in the approval.",
+        given,
+        jobs,
+      );
+      return;
+    }
+    const timeout = parseDuration(step.interaction?.timeout ?? "7d");
+    const until = given.now + (timeout ?? 7 * 86_400_000);
+    attempt.approval = {
+      message: message.value,
+      shown: shown.map((item) => ({ name: item.name, value: item.filled.ok ? item.filled.value : "" })),
+      until,
+    };
+    attempt.state = "waiting_input";
+    jobs.push({ do: "expire_approval", attempt: attempt.id, at: until });
+    return;
   }
   attempt.state = "starting";
   attempt.mayHaveRun = true;
@@ -506,6 +552,25 @@ function releaseCopy(facts: RunFacts, event: Extract<RunEvent, { is: "release_co
 function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" | "expire_restart" | "release_copy" }>, given: Given, jobs: RunJob[]) {
   const attempt = facts.attempts.find((entry) => entry.id === event.attempt);
   if (!attempt) return;
+  if (event.is === "approval_decided" || event.is === "approval_expired") {
+    if (attempt.state !== "waiting_input" || !attempt.approval) return;
+    if (event.is === "approval_expired" && (attempt.approval.until === undefined || given.now < attempt.approval.until)) return;
+    if (event.is === "approval_decided" && attempt.approval.until !== undefined && given.now >= attempt.approval.until) {
+      finish(facts, attempt, "failed", "Expired.", given, jobs);
+      return;
+    }
+    if (event.is === "approval_expired") {
+      finish(facts, attempt, "failed", "Expired.", given, jobs);
+      return;
+    }
+    const answer = event.approve ? "approved" : "rejected";
+    attempt.approval = { ...attempt.approval, answer, by: event.by, at: given.now, ...(event.comment !== undefined && { comment: event.comment }) };
+    attempt.output = JSON.stringify({ answer, comment: event.comment ?? "", by: "user" in event.by ? event.by.user : event.by.id, at: given.now });
+    const step = entryOf(facts, attempt.step)?.step;
+    if (event.approve || (step?.type === "approval" && step.on_reject === "continue")) attempt.state = "succeeded";
+    else finish(facts, attempt, "failed", "Rejected.", given, jobs);
+    return;
+  }
   if (event.is === "refused" && event.launchVersion !== undefined && event.launchVersion !== attempt.launchVersion) return;
   if (event.is === "resume_expired" && attempt.resumeUntil !== undefined && attempt.resumeUntil <= given.now && !(facts.restart?.resume && restartRoots(facts.restart).includes(attempt.step))) {
     delete attempt.resumeUntil;

@@ -27,6 +27,7 @@ export type Action =
   | "run.activity"
   | "run.files"
   | "inbox.list"
+  | "inbox.get"
   | "inbox.answer"
   | "inbox.permit"
   | "inbox.approve"

@@ -12,7 +12,7 @@ const TICK = 500;
 const LEASE_SECONDS = 10;
 /** Places for jobs that ask the runner for something that may take long. All others are worked on at once, so nothing holds up a Stop. */
 const PLACES = 50;
-const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "stop", "raise_epoch", "lock_runner"];
+const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "expire_approval", "stop", "raise_epoch", "lock_runner"];
 const RECONCILE = 60_000;
 const SOON = 1000;
 /** One kept copy goes each time while the disk is in an emergency, and the disk is measured in between. */
@@ -29,7 +29,7 @@ const REFUSED = {
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number): void };
-type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume">;
+type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval">;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
 export function makeWork(ports: Ports, all: () => Services) {
@@ -253,6 +253,8 @@ export function makeWork(ports: Ports, all: () => Services) {
         return task.done((tx) => run && void apply(tx, clock, run, { is: "time" }));
       case "expire_resume":
         return task.done((tx) => run && void apply(tx, clock, run, { is: "resume_expired", attempt: job.attempt }));
+      case "expire_approval":
+        return task.done((tx) => run && void apply(tx, clock, run, { is: "approval_expired", attempt: job.attempt }));
       // Jobs of other modules. Each may be repeated, and throws if it must be tried again.
       case "prepare_image":
       case "lock_runner":

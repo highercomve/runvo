@@ -1,4 +1,4 @@
-import { type Attempt, envFits, type Known, ok, parseDuration, pipelineText, type Result, type RunFacts, refuse, type ScriptStep } from "@runvo/core";
+import { type Attempt, type Compiled, envFits, type Known, ok, parseDuration, pipelineText, type Result, type RunFacts, refuse, type ScriptStep } from "@runvo/core";
 import type { Backend, ReadTx, Row } from "@runvo/ports";
 import { executionOf } from "./change";
 
@@ -33,6 +33,10 @@ function environment(step: ScriptStep, facts: RunFacts): Result<Record<string, s
 }
 
 /** Failed, and allowed to by `continue_on_error`; not by somebody's "Continue anyway". */
+/** The group or script whose files and results the item at `index` gets: approvals in between have none. */
+const workBefore = (items: Compiled["pipeline"]["steps"], index: number) =>
+  items.slice(0, index).findLast((item) => ("parallel" in item ? item.parallel : [item]).some((step) => step.type !== "approval"));
+
 const mayHaveFailed = (attempt: Attempt | undefined) =>
   attempt?.state === "failed" && attempt.toleratedBy !== undefined && "service" in attempt.toleratedBy && attempt.toleratedBy.id === "continue_on_error";
 
@@ -61,7 +65,7 @@ export function filesForStep(facts: RunFacts, step: ScriptStep, checkoutFile?: L
   };
   const from = itemIndex < 0 ? (checkoutFile ?? "empty") : baseOf(itemIndex);
   const siblings: LaunchSpec["files"]["siblings"] = {};
-  const previous = itemIndex > 0 ? items[itemIndex - 1] : undefined;
+  const previous = workBefore(items, itemIndex);
   if (previous && "parallel" in previous) {
     for (const member of previous.parallel) {
       const attempt = latest(member.id);
@@ -83,7 +87,10 @@ export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, che
   if (!env.ok) return env;
   delete env.value.RUNVO_FAILED_SIBLINGS;
   const items = facts.compiled.pipeline.steps;
-  const group = items[items.findIndex((item) => ("parallel" in item ? item.parallel.some((member) => member.id === step.id) : item.id === step.id)) - 1];
+  const group = workBefore(
+    items,
+    items.findIndex((item) => ("parallel" in item ? item.parallel.some((member) => member.id === step.id) : item.id === step.id)),
+  );
   const failed = group && "parallel" in group ? group.parallel.filter(({ id }) => mayHaveFailed(facts.attempts.findLast((entry) => entry.step === id))) : [];
   if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.map(({ id }) => id).join(",");
   const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);

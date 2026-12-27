@@ -4,7 +4,7 @@ import { type Device, findHiddenChars, openEditor, showHiddenChars } from "@runv
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageShell, ProblemsList, ProjectName } from "./components";
-import { type DragSource, EditorCanvas, makeScriptStep } from "./EditorCanvas";
+import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep } from "./EditorCanvas";
 import { EditorFields } from "./EditorFields";
 import { useScreen, useWatched } from "./useScreen";
 
@@ -334,8 +334,24 @@ export function EditorPage({
               <button type="button" className="ed-pal ed-agent" disabled title="Comes later" aria-label="Agent — Comes later">
                 Agent <small className="ed-later">Comes later</small>
               </button>
-              <button type="button" className="ed-pal ed-approval" disabled title="Comes later" aria-label="Approval — Comes later">
-                Approval <small className="ed-later">Comes later</small>
+              <button
+                type="button"
+                data-ed-palette="approval"
+                className="ed-pal ed-approval"
+                title="Drag into the pipeline, or press to add at the end"
+                disabled={Boolean(state.yamlBroken)}
+                onClick={() => {
+                  if (justDraggedRef.current) return;
+                  setRemovedNotice(undefined);
+                  const step = makeApprovalStep(state.drawing);
+                  screen.edit({ do: "add", step, at: "last" });
+                  if (screen.now().drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))) {
+                    screen.pick(step.id);
+                    setLiveMessage(`Added ${step.id} last.`);
+                  } else setLiveMessage(screen.now().problems[0]?.text ?? "Could not add step.");
+                }}
+              >
+                + Approval
               </button>
             </div>
 

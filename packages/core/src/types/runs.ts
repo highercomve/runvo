@@ -25,6 +25,7 @@ export type Attempt = {
   when?: { run: boolean; saw: Record<string, unknown> };
   quiet: boolean;
   output?: string;
+  approval?: { message: string; shown: { name: string; value: string }[]; until?: Time; answer?: "approved" | "rejected"; comment?: string; by?: Actor; at?: Time };
   files?: FileId;
   epochConfirmed?: boolean;
   mayHaveRun?: boolean;
@@ -69,6 +70,8 @@ export type RunEvent =
   | { is: "resume_expired"; attempt: AttemptId }
   | { is: "release_copy"; attempt: AttemptId; reason: "retention" | "disk_full" }
   | { is: "expire_restart" }
+  | { is: "approval_decided"; attempt: AttemptId; approve: boolean; comment?: string; by: Actor }
+  | { is: "approval_expired"; attempt: AttemptId }
   | { is: "publishing"; attempt: AttemptId }
   | { is: "publish_failed"; attempt: AttemptId; reason: string }
   /** The log and result are durable. `files` is the generation reserved by `publishing`. */
@@ -80,7 +83,8 @@ export type RunJob =
   | { do: "launch"; attempt: AttemptId; launchVersion?: number }
   | { do: "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup" | "release_files"; attempt: AttemptId }
   | { do: "expire_resume"; attempt: AttemptId; at: Time }
-  | { do: "look_again"; at: Time };
+  | { do: "look_again"; at: Time }
+  | { do: "expire_approval"; attempt: AttemptId; at: Time };
 
 /** The engine's rules: old facts and one event in, new facts and jobs out. The models in plan/model are replayed against it. */
 export interface RunRules {

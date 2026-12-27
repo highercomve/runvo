@@ -289,7 +289,7 @@ export function PipelinePage({
             </div>
 
             {state.savedInputs.length > 0 ? (
-              <fieldset className="space-y-2 border-0 p-0 m-0 min-w-0" aria-label="Saved inputs">
+              <fieldset className="space-y-2 border-0 p-0 m-0 mb-4 min-w-0" aria-label="Saved inputs">
                 <div className="flex flex-wrap gap-1.5">
                   {state.savedInputs.map((preset) => (
                     <div key={preset.name} className="inline-flex items-center rounded-lg border overflow-hidden" style={{ borderColor: preset.complete ? "var(--line)" : "var(--asks)" }}>

@@ -120,54 +120,36 @@ function formatValue(val: unknown): string {
   return JSON.stringify(val);
 }
 
-/** Replaces every `${{ }}` expression in `text` using `known`. */
-export function fillTemplate(text: string, known: Known): Result<string> {
+function refValue(ref: Ref, known: Known): Result<string> {
+  // Optional inputs not given resolve to empty text.
+  if (ref.kind === "input") return ok(Object.hasOwn(known.inputs, ref.name) ? String(known.inputs[ref.name]) : "");
+  const st = Object.hasOwn(known.steps, ref.step) ? known.steps[ref.step] : undefined;
+  if (!st) return refuse("invalid", `Unknown step "${ref.step}"`);
+  if (ref.kind === "status") return ok(st.status);
+  // Every output of a step whose status isn't `succeeded` is empty text.
+  if (st.status !== "succeeded") return ok("");
+  if (ref.path.length === 0) return ok(st.output);
+  const obj = readJsonObject(st.output);
+  const hit = obj && readPath(obj, ref.path);
+  return ok(hit?.found ? formatValue(hit.value) : "");
+}
+
+/** Replaces every `${{ }}` expression in `text` using `known`. `empty` stands where a value is missing or empty. */
+export function fillTemplate(text: string, known: Known, empty = ""): Result<string> {
   const scanned = scanTemplate(text);
   if (!scanned.ok) return scanned;
   let out = "";
   const problems: Problem[] = [];
-
   for (const token of scanned.value) {
     if (token.kind === "text") {
       out += token.value;
       continue;
     }
     const parsed = parseRef(token.raw);
-    if (!parsed.ok) {
-      problems.push(...parsed.problems);
-      continue;
-    }
-    const ref = parsed.value;
-    if (ref.kind === "input") {
-      // Optional inputs not given resolve to empty text.
-      if (Object.hasOwn(known.inputs, ref.name)) {
-        out += String(known.inputs[ref.name]);
-      }
-      continue;
-    }
-    const st = Object.hasOwn(known.steps, ref.step) ? known.steps[ref.step] : undefined;
-    if (!st) {
-      problems.push({ code: "invalid", text: `Unknown step "${ref.step}"` });
-      continue;
-    }
-    if (ref.kind === "status") {
-      out += st.status;
-      continue;
-    }
-    // Every output of a step whose status isn't `succeeded` is empty text.
-    if (st.status !== "succeeded") {
-      continue;
-    }
-    if (ref.path.length === 0) {
-      out += st.output;
-      continue;
-    }
-    const obj = readJsonObject(st.output);
-    if (!obj) continue;
-    const hit = readPath(obj, ref.path);
-    if (hit.found) out += formatValue(hit.value);
+    const value = parsed.ok ? refValue(parsed.value, known) : parsed;
+    if (value.ok) out += value.value || empty;
+    else problems.push(...value.problems);
   }
-
   return problems.length > 0 ? { ok: false, problems } : ok(out);
 }
 

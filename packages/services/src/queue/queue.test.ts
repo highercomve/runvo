@@ -214,6 +214,21 @@ test("Continue anyway on a finished run waits for the run that has the key now",
   expect(live(b)).toEqual([]);
 });
 
+test("Restart in a group that failed keeps the key until the step is over", async () => {
+  const group = `  - id: pair\n    parallel:\n${(script("one") + script("two")).replace(/^ {2}/gm, "      ")}`;
+  const { world, run, press, live } = await setup("queue", (_, time) => (time === 1 ? { success: false } : "never"), group);
+  const a = await run("a");
+  expect(await world.pass(200, () => world.facts(a).state === "failed")).toBe(true);
+  await press(a, "restart_step", "one");
+  const b = await run("b");
+  expect(await world.pass(200, () => live(a).length === 1)).toBe(true);
+  await world.pass(100, () => false);
+  expect(live(a)).toEqual(["one"]);
+  expect(live(b)).toEqual([]);
+  await press(a, "stop_run");
+  expect(await world.pass(200, () => live(b).length === 2)).toBe(true);
+});
+
 test("stopping a step of a waiting run starts nothing of that run", async () => {
   const group = `  - id: pair\n    parallel:\n${(script("one") + script("two")).replace(/^ {2}/gm, "      ")}`;
   const { world, run, press, live, view } = await setup("queue", undefined, group);

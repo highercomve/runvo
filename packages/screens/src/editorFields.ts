@@ -55,7 +55,7 @@ export const scriptFields = [
 export const approvalFields = [
   describe("message", "Question", "code", "What it asks"),
   describe("show", "Show the results of", "list", "What it asks"),
-  describe("on_reject", "If you reject", "choice", "What it asks"),
+  describe("on_reject", "If you reject", "choice", "What it asks", "When rejection continues, a later step should check this approval's answer."),
   ...interaction.filter((field) => field.name !== "interaction.permissions"),
 ];
 export const groupFields = [describe("when", "Only if", "condition", "When it runs"), describe("fail_fast", "Stop others if one fails", "switch", "When it runs")];

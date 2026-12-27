@@ -56,6 +56,32 @@ test("parallel members get the group input files, and the next step gets them as
   expect(v.groups).toEqual({ checks: { state: "succeeded" } });
 });
 
+for (const gates of ["one", "a group of"]) {
+  test(`${gates} approval between a group and its follower keeps sibling files`, async () => {
+    const gate = '{ id: gate, type: approval, message: "Go?" }';
+    const yaml = pipeline(
+      script("prep"),
+      `  - id: checks\n    parallel:\n      - { id: a, type: script, image: alpine:3, run: ./a.sh, continue_on_error: true }\n      - { id: b, type: script, image: alpine:3, run: ./b.sh }\n`,
+      gates === "one" ? `  - ${gate}\n` : `  - id: people\n    parallel:\n      - ${gate}\n      - ${gate.replace("gate", "gate2")}\n`,
+      script("after"),
+    );
+    const { world, start, services } = await setup(yaml, (step) => ({ success: step !== "a" }));
+    const actor = who.actor;
+    if ("user" in actor) world.store.change((tx) => tx.table("users").add({ id: actor.user, name: "Sam", secret: "", createdAt: world.clock.now() }));
+    const started = await start("through-gate");
+    if (!started.ok || !started.value.run) throw new Error("No run");
+    const run = started.value.run;
+    const open = () => world.store.read((tx) => tx.table("asks").find({ run, state: "open" }));
+    expect(await world.pass(200, () => open().length === (gates === "one" ? 1 : 2))).toBe(true);
+    for (const ask of open()) expect((await services.inbox["inbox.approve"](who, { id: ask.id, basis: ask.basis, approve: true }, request(`yes-${ask.step}`))).ok).toBe(true);
+    expect(await world.pass(200, () => world.facts(run).state === "succeeded")).toBe(true);
+    const a = publishedFile(world.launched("a")[0]?.files);
+    const b = publishedFile(world.launched("b")[0]?.files);
+    expect(world.launched("after")[0]?.spec.files.siblings).toEqual({ a, b });
+    expect(world.launched("after")[0]?.spec.env.RUNVO_FAILED_SIBLINGS).toBe("a");
+  });
+}
+
 test("publish: true promotes that member's files to base; failed publisher keeps group input", async () => {
   const okWorld = await setup(groupYaml("        publish: true\n"));
   const s1 = await okWorld.start("r1");

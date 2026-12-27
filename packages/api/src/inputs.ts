@@ -46,6 +46,7 @@ export const inputs = {
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
   "run.files": z.strictObject({ id: run }),
   "inbox.list": z.strictObject(perProject),
+  "inbox.get": z.strictObject({ id: ask }),
   "inbox.answer": z.strictObject({ id: ask, text: z.string().min(1) }),
   "inbox.permit": z.strictObject({ id: ask, allow: z.boolean(), basis: z.string() }),
   "inbox.approve": z.strictObject({ id: ask, approve: z.boolean(), comment: z.string().optional(), basis: z.string() }),

@@ -1,4 +1,5 @@
 export * from "./door";
+export * from "./inbox";
 export * from "./interfaces";
 export * from "./jobs";
 export * from "./live";
@@ -11,6 +12,7 @@ export * from "./system";
 
 import type { Ports } from "@runvo/ports";
 import { makeDoor } from "./door";
+import { makeInbox } from "./inbox";
 import type { Services } from "./interfaces";
 import { makeLive } from "./live";
 import { makePeople } from "./people";
@@ -29,6 +31,7 @@ export function makeServices(ports: Ports): Services {
     pipelines: makePipelines(ports, all),
     starts: makeStarts(ports, all),
     runs: makeRuns(ports, all),
+    inbox: makeInbox(ports, all),
     people: makePeople(ports, all),
     system: makeSystem(ports, all),
     live: makeLive(ports, all),

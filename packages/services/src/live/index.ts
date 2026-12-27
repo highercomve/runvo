@@ -27,6 +27,16 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
     const { number, about } = saved;
     const data = saved.data as { what?: Extract<LiveEvent, { is: "changed" }>["what"]; from?: number; to?: number } | null;
     if (saved.is === "changed") return data?.what && { number, is: "changed", what: data.what };
+    if (saved.is === "asks" && topics.includes("overview")) {
+      const open = store.read(
+        (tx) =>
+          tx
+            .table("asks")
+            .find({ state: "open" })
+            .filter((ask) => "user" in who.actor && ask.mayAnswer.includes(who.actor.user)).length,
+      );
+      return { number, is: "asks", open };
+    }
     if (saved.is === "log") {
       const { execution } = about;
       if (!execution || !wantsLog(topics, execution) || data?.from === undefined || data.to === undefined) return undefined;

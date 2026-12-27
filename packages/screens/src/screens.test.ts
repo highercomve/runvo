@@ -143,7 +143,7 @@ test("openHome loads projects, tracks live asks, pauses, stops everything, and s
   home.close();
 });
 
-test("openRun keeps picked step stable when run advances and keeps confirm basis", async () => {
+test("openRun follows the busy step until a person picks one, and keeps confirm basis", async () => {
   let current = sampleRun({ basis: "7" });
   const client = fakeClient({
     "run.get": () => ok(current),
@@ -160,7 +160,7 @@ test("openRun keeps picked step stable when run advances and keeps confirm basis
   // Auto-picks the running step ("test")
   expect(screen.now().picked).toBe("test");
 
-  // Run advances: test finishes, publish starts running -> picked MUST STAY "test"!
+  // Run advances: test finishes, publish starts running -> the page goes along
   const [step0, step1, step2] = current.steps;
   expect(step0 && step1 && step2).toBeDefined();
   if (!step0 || !step1 || !step2) return;
@@ -170,7 +170,20 @@ test("openRun keeps picked step stable when run advances and keeps confirm basis
   });
   client.tell({ number: 1, is: "run", run: current });
   await flush();
-  expect(screen.now().picked).toBe("test");
+  expect(screen.now().picked).toBe("publish");
+
+  // Publish ends and nothing else is busy -> it stays
+  current = { ...current, steps: [step0, { ...step1, state: "succeeded" }, { ...step2, state: "failed" }] };
+  client.tell({ number: 2, is: "run", run: current });
+  await flush();
+  expect(screen.now().picked).toBe("publish");
+
+  // A step picked by a person stays, also when another one is busy
+  screen.pick(step0.name);
+  current = { ...current, steps: [step0, { ...step1, state: "running" }, step2] };
+  client.tell({ number: 3, is: "run", run: current });
+  await flush();
+  expect(screen.now().picked).toBe("prepare");
 
   const restartBtn = current.buttons[1];
   expect(restartBtn).toBeDefined();
@@ -184,7 +197,7 @@ test("openRun keeps picked step stable when run advances and keeps confirm basis
 
   // Run advances to basis 9 while confirmation is open
   current = sampleRun({ steps: [{ ...step0, state: "lost" }, step1, step2], basis: "9" });
-  client.tell({ number: 2, is: "run", run: current });
+  client.tell({ number: 4, is: "run", run: current });
   await flush();
 
   expect(screen.now().drawing.rows[0]?.steps[0]?.state).toBe("lost");

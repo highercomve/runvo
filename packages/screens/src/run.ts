@@ -6,8 +6,13 @@ import { buildDrawing, describeRunsAgain } from "./drawing";
 import type { OpenScreen, RunScreen } from "./interfaces";
 import { words } from "./words";
 
-function chooseInitialStep(run: api.RunView): c.StepName | undefined {
-  return run.steps.find((s) => s.state === "running" || s.state === "waiting_input" || s.state === "lost")?.name ?? run.steps[0]?.name;
+const needsEyes = (step: api.RunView["steps"][number]) => step.state === "running" || step.state === "waiting_input" || step.state === "lost";
+
+/** Follows the work: stays on a step while it is busy, then goes to the next busy one. */
+function followedStep(run: api.RunView, before: c.StepName | undefined): c.StepName | undefined {
+  const last = run.steps.find((s) => s.name === before);
+  if (last && needsEyes(last)) return last.name;
+  return (run.steps.find(needsEyes) ?? last ?? run.steps.find((s) => s.state === "failed") ?? run.steps[0])?.name;
 }
 
 function confirmTextFor(button: c.Button, run: api.RunView): string {
@@ -39,6 +44,7 @@ export type RunHooks = {
 export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0], _device: Parameters<OpenScreen<c.RunId, RunScreen>>[1], runId: c.RunId, hooks?: RunHooks): RunScreen {
   const view = client.watch("run.get", { id: runId });
   let picked: c.StepName | undefined;
+  let pickedByPerson = false;
   let pendingConfirm: { button: c.Button; text: string; basis: string } | undefined;
   let problems: c.Problem[] = [];
   let closed = false;
@@ -56,8 +62,8 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
   };
 
   const ensurePicked = (run: api.RunView) => {
-    if (picked !== undefined && run.steps.some((s) => s.name === picked)) return;
-    picked = chooseInitialStep(run);
+    if (pickedByPerson && run.steps.some((s) => s.name === picked)) return;
+    picked = followedStep(run, picked);
   };
 
   const readState = () => {
@@ -113,6 +119,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
     changed: state.changed,
     pick(step) {
       picked = step;
+      pickedByPerson = true;
       update();
     },
     press(button) {
@@ -126,6 +133,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
       }
       const needsLostConfirm = button.name === "continue_anyway" && watched.value.steps.find((s) => s.name === button.step)?.state === "lost";
       if (button.runsAgain.length > 0 || button.warning || needsLostConfirm) {
+        pickedByPerson = true; // the question must not move away while it is read
         pendingConfirm = { button, text: confirmTextFor(button, watched.value), basis: watched.value.basis };
         update();
       } else {

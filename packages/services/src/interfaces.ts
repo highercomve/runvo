@@ -87,6 +87,6 @@ export interface Live {
 }
 
 /** The modules of M1a. */
-export type Services = { door: Door; projects: Projects; pipelines: Pipelines; starts: Starts; runs: Runs; people: People; system: System; live: Live };
+export type Services = { door: Door; projects: Projects; pipelines: Pipelines; starts: Starts; runs: Runs; inbox: Inbox; people: People; system: System; live: Live };
 /** Each module is made from the ports; it finds the others through `all()`, and only after everything is made. */
 export type Make<M> = (ports: Ports, all: () => Services) => M;

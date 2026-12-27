@@ -32,6 +32,7 @@ const table: AccessTable = {
   "run.activity": read,
   "run.files": read,
   "inbox.list": { ...read, ...bots },
+  "inbox.get": { ...read, ...bots },
   "inbox.answer": { ...button, ...bots, email_link: "yes" },
   "inbox.permit": { ...owner, ...bots },
   "inbox.approve": { ...owner, ...bots },

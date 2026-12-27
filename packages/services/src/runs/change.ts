@@ -1,4 +1,5 @@
-import { type AttemptId, type ExecutionId, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
+import { createHash } from "node:crypto";
+import { type AttemptId, type ExecutionId, id, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
 import { unfinished } from "../projects";
 import { advanceQueue } from "../queue";
@@ -17,6 +18,7 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   const finished = !waiting && !unfinished(facts.state);
   const next = { ...rest, facts, state, ...(finished && { end }) };
   tx.table("runs").replace(was, next);
+  syncApprovals(tx, clock, next);
   syncPins(tx, next);
   tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
   if (tx.table("settings").get("stop_all")) {
@@ -24,6 +26,73 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   }
   addJobs(tx, clock, facts, jobs);
   if (was.queueKey) advanceQueue(tx, clock, was.queueKey);
+}
+
+function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
+  const current = run.facts.compiled.steps.map(({ step }) => run.facts.attempts.findLast((entry) => entry.step === step.id)).filter((entry) => entry !== undefined);
+  for (const attempt of current) {
+    const askId = id<"ask">().parse(attempt.id);
+    const before = tx.table("asks").get(askId);
+    if (attempt.state === "waiting_input" && attempt.approval && !before) {
+      const approval = attempt.approval;
+      const next = run.facts.compiled.steps.filter((entry) => entry.after.includes(attempt.step)).map((entry) => entry.step.id);
+      const starter = "user" in run.by ? (tx.table("users").get(run.by.user)?.name ?? run.by.user) : run.by.service;
+      const files = tx
+        .table("artifacts")
+        .find({ run: run.id })
+        .filter((file) => file.removedAt === undefined)
+        .map((file) => file.name);
+      const parts = {
+        message: approval.message,
+        results: approval.shown,
+        facts: [
+          { name: "Started by", value: starter },
+          ...(run.commit ? [{ name: "Commit", value: run.commit }] : []),
+          { name: "Saved files", value: files.length ? files.join(", ") : "None" },
+          ...(next.length ? [{ name: "Next", value: next.join(", ") }] : []),
+        ],
+      };
+      const basis = createHash("sha256")
+        .update(JSON.stringify([askId, parts]))
+        .digest("hex");
+      const mayAnswer = tx
+        .table("users")
+        .find()
+        .map((user) => user.id);
+      tx.table("asks").add({
+        id: askId,
+        run: run.id,
+        attempt: attempt.id,
+        step: attempt.step,
+        project: run.project,
+        kind: "approval",
+        title: attempt.step,
+        text: approval.message,
+        parts,
+        mayAnswer,
+        ...(approval.until !== undefined && { until: approval.until }),
+        basis,
+        state: "open",
+      });
+      tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "asks", data: null });
+    } else if (before?.state === "open" && attempt.state !== "waiting_input") {
+      const approval = attempt.approval;
+      tx.table("asks").replace(before, {
+        ...before,
+        state: approval?.answer ? "answered" : attempt.reason === "Expired." ? "expired" : "cancelled",
+        ...(approval?.answer && { answer: approval.answer }),
+        ...(approval?.comment !== undefined && { comment: approval.comment }),
+        ...(approval?.by && { by: approval.by }),
+        ...(approval?.at !== undefined && { at: approval.at }),
+      });
+      tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "asks", data: null });
+    }
+  }
+  for (const ask of tx.table("asks").find({ run: run.id, state: "open" })) {
+    if (current.some((attempt) => attempt.id === ask.attempt)) continue;
+    tx.table("asks").replace(ask, { ...ask, state: "cancelled" });
+    tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "asks", data: null });
+  }
 }
 
 export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {

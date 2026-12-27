@@ -3,10 +3,23 @@ import type * as c from "@runvo/core";
 import { type Device, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
 import { browserTimers, PageShell, ProblemsList } from "./components";
-import { useScreen } from "./useScreen";
+import { useScreen, useWatch } from "./useScreen";
 
-export function HomePage({ client, device, onOpenProject, onOpenKeys }: { client: Client; device: Device; onOpenProject: (id: c.ProjectId) => void; onOpenKeys: () => void }) {
+export function HomePage({
+  client,
+  device,
+  onOpenProject,
+  onOpenRun,
+  onOpenKeys,
+}: {
+  client: Client;
+  device: Device;
+  onOpenProject: (id: c.ProjectId) => void;
+  onOpenRun: (id: c.RunId) => void;
+  onOpenKeys: () => void;
+}) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
+  const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
@@ -169,6 +182,23 @@ export function HomePage({ client, device, onOpenProject, onOpenKeys }: { client
         ) : null}
 
         <ProblemsList problems={[...(state?.problems ?? []), ...problems]} />
+
+        {inbox.is === "ready" && inbox.value.items.some((ask) => ask.kind === "approval" && ask.run) ? (
+          <section className="card p-4 space-y-2" aria-label="Waiting for you">
+            <h2 className="text-lg font-semibold m-0">Waiting for you</h2>
+            <ul className="m-0 p-0 list-none space-y-2">
+              {inbox.value.items
+                .filter((ask) => ask.kind === "approval" && ask.run)
+                .map((ask) => (
+                  <li key={ask.id}>
+                    <button type="button" className="btn min-h-11 w-full text-left break-all min-w-0" onClick={() => ask.run && onOpenRun(ask.run)}>
+                      {showHiddenChars(ask.title)} · {showHiddenChars(ask.text.split("\n")[0] ?? "Approval")}
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </section>
+        ) : null}
 
         {!state || state.projects.is === "loading" ? (
           <p className="text-sm" style={{ color: "var(--muted)" }}>

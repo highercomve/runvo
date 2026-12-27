@@ -1,5 +1,25 @@
 // Every table of `app.db` in M1a, and the one service that writes it. Later milestones add theirs.
-import type { Action, Actor, Compiled, Entry, ExecutionId, FileId, Origin, PipelineId, ProjectId, RunFacts, RunId, RunState, StepName, Time, Trust, UserId, Value } from "@runvo/core";
+import type {
+  Action,
+  Actor,
+  AskId,
+  AttemptId,
+  Compiled,
+  Entry,
+  ExecutionId,
+  FileId,
+  Origin,
+  PipelineId,
+  ProjectId,
+  RunFacts,
+  RunId,
+  RunState,
+  StepName,
+  Time,
+  Trust,
+  UserId,
+  Value,
+} from "@runvo/core";
 import type { ExecutionFacts } from "@runvo/protocol";
 
 export interface Tables {
@@ -55,6 +75,27 @@ export interface Tables {
     state: RunState;
     begin: Time;
     end?: Time;
+  };
+  /** Inbox. The exact approval text and basis are immutable for one attempt. */
+  asks: {
+    id: AskId;
+    run?: RunId;
+    attempt?: AttemptId;
+    step?: StepName;
+    project?: ProjectId;
+    kind: "approval" | "question" | "permission" | "work_limit" | "finish" | "knowledge" | "start" | "sign_in" | "unclear";
+    title: string;
+    text: string;
+    parts?: { message: string; results: { name: string; value: string }[]; facts: { name: string; value: string }[] };
+    choices?: string[];
+    mayAnswer: UserId[];
+    until?: Time;
+    basis: string;
+    state: "open" | "answered" | "expired" | "cancelled";
+    answer?: "approved" | "rejected";
+    comment?: string;
+    by?: Actor;
+    at?: Time;
   };
   /** Runs. `position` counts the log records stored so far. */
   executions: {
