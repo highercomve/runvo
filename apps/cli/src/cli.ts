@@ -205,6 +205,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return show(compiled.ok ? ok({ ok: true, name: compiled.value.pipeline.name }) : compiled, ({ name }) => [`OK: ${name}`]);
   }
 
+  let updating = false;
+  const onMaintenance = () => {
+    if (updating) return;
+    updating = true;
+    void io.stderr("Runvo is being updated. Waiting for it to come back.\n");
+  };
+
   if (command === "connect") {
     const server = serverOf(wanted);
     if (!server.ok) return fail(io, server.problems, json);
@@ -213,13 +220,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     if (!key) return fail(io, [{ text: "No key was given." }], json);
     // The key kept until now belongs to another server, so it isn't read here.
     const keep = { get: async () => undefined, set: async () => saveConnection(dir, { address, key }) };
-    const signedIn = await makeClient(address, { ...bunPlatform({ server: address, keepIn: connectionFile(dir) }), keep }).session.signIn({ key });
+    const signedIn = await makeClient(address, { ...bunPlatform({ server: address, keepIn: connectionFile(dir), onMaintenance }), keep }).session.signIn({ key });
     return show(signedIn.ok ? ok({ ok: true, address }) : signedIn, () => [`Connected to ${address}`]);
   }
 
   const kept = await readConnection(dir);
   if (!kept) return fail(io, [{ text: "Not connected. Run: runvo connect <address>" }], json);
-  const client = makeClient(kept.address, bunPlatform({ server: kept.address, keepIn: connectionFile(dir) }));
+  const client = makeClient(kept.address, bunPlatform({ server: kept.address, keepIn: connectionFile(dir), onMaintenance }));
 
   if (command === "projects") return show(await client.call("project.list", {}), (projects) => projects.map((project) => `${project.id}  ${project.name}${project.paused ? "  (paused)" : ""}`));
 

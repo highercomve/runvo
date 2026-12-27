@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
-import { closeSync, existsSync, openSync, readSync, renameSync, rmSync } from "node:fs";
-import type { Ending, ExecutionId, Time } from "@runvo/core";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { type Ending, type ExecutionId, reached, type Time } from "@runvo/core";
 import type { Journal, JournalRow, RunnerSettings } from "../interfaces";
 
 /** How an execution ended, as it is kept in `outcome`. */
@@ -54,6 +55,55 @@ function free(db: Database): number {
   return asked.get()?.bytes ?? 0;
 }
 
+const migrationsDir = join(import.meta.dir, "migrations");
+const migrations = existsSync(migrationsDir)
+  ? readdirSync(migrationsDir)
+      .filter((name) => /^\d{3}\.sql$/.test(name))
+      .sort()
+  : [];
+const runnerSchema = migrations.length;
+function schemaOf(db: Database): number {
+  using query = db.prepare<{ user_version: number }, []>("PRAGMA user_version");
+  return query.get()?.user_version ?? 0;
+}
+function bringJournalUpToDate(db: Database, updating = false): void {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    // Additive migrations leave older runner versions able to use the journal.
+    for (const file of migrations.slice(schemaOf(db))) db.exec(readFileSync(join(migrationsDir, file), "utf8"));
+    if (schemaOf(db) < runnerSchema) db.exec(`PRAGMA user_version = ${runnerSchema}`);
+    if (updating) reached("update.runner_inside");
+    db.exec("COMMIT");
+  } catch (error) {
+    if (db.inTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function runnerVersion(file: string): number {
+  const db = new Database(file, { readonly: true });
+  try {
+    return schemaOf(db);
+  } finally {
+    db.close(true);
+  }
+}
+
+export function migrateJournal(settings: Pick<RunnerSettings, "database" | "installation">): void {
+  const problem = journalProblem(settings);
+  if (problem) throw new Error(problem);
+  const db = openDatabase(settings.database, false);
+  try {
+    if (schemaOf(db) < runnerSchema) {
+      reached("update.runner_before");
+      bringJournalUpToDate(db, true);
+      reached("update.runner_after");
+    }
+  } finally {
+    db.close(true);
+  }
+}
+
 function openDatabase(file: string, create: boolean): Database {
   const db = new Database(file, { readwrite: true, create });
   db.exec("pragma locking_mode = exclusive; pragma journal_mode = wal; pragma synchronous = full");
@@ -64,7 +114,7 @@ function makeRoom(db: Database, mb: number): void {
   try {
     db.exec("delete from room");
     const pieces = Math.max(Math.ceil(mb / 8), Math.ceil(mb - free(db) / MB));
-    db.run("with recursive piece (n) as (select 1 union all select n + 1 from piece where n < ?) insert into room select zeroblob(?) from piece", [pieces, MB]);
+    db.run("with recursive piece (n) as (select 1 union all select n + 1 from piece where n < ?) insert into room (x) select zeroblob(?) from piece", [pieces, MB]);
     db.exec("delete from room");
   } catch {
     // The disk is full. What room there is must do; `hasRoom` tells.
@@ -97,7 +147,8 @@ export function createJournal(file: string, installation: string, roomMb = ROOM_
     create table notes (name text primary key, value text not null);
     create table room (x blob);
     pragma application_id = ${markOf(installation)}`);
-  db.run("insert into notes values ('installation', ?)", [installation]);
+  db.run("insert into notes (name, value) values ('installation', ?)", [installation]);
+  bringJournalUpToDate(db);
   makeRoom(db, roomMb);
   db.close(true);
   renameSync(unfinished, file);
@@ -118,6 +169,7 @@ const read = (stored: Stored): Entry => ({
 export function makeJournal(settings: Pick<RunnerSettings, "database" | "installation">, roomMb = ROOM_MB): RunnerJournal {
   const problem = journalProblem(settings);
   if (problem) throw new Error(problem);
+  if (runnerVersion(settings.database) < runnerSchema) throw new Error("Run ./update to update the runner database.");
   const db = openDatabase(settings.database, false);
   makeRoom(db, roomMb);
   const one = (where: string, value: string) => {
@@ -132,10 +184,19 @@ export function makeJournal(settings: Pick<RunnerSettings, "database" | "install
     open: () => all("outcome is null"),
     uncleaned: () => all("cleaned = 0"),
     write({ execution, key, epoch, state, containerId, outcome, cleaned, ...more }) {
-      db.query("insert or replace into executions values (?, ?, ?, ?, ?, ?, ?, ?)").run(execution, key, epoch, state, containerId ?? null, outcome ?? null, cleaned ? 1 : 0, JSON.stringify(more));
+      db.query("insert or replace into executions (execution, key, epoch, state, container, outcome, cleaned, more) values (?, ?, ?, ?, ?, ?, ?, ?)").run(
+        execution,
+        key,
+        epoch,
+        state,
+        containerId ?? null,
+        outcome ?? null,
+        cleaned ? 1 : 0,
+        JSON.stringify(more),
+      );
     },
     noted,
-    note: (name, value) => void db.query("insert or replace into notes values (?, ?)").run(name, value),
+    note: (name, value) => void db.query("insert or replace into notes (name, value) values (?, ?)").run(name, value),
     epoch: (owner) => Number(noted(`epoch/${owner}`) ?? 0),
     together: (work) => db.transaction(work)(),
     hasRoom: () => free(db) > (roomMb * MB) / 4,

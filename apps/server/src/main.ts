@@ -10,6 +10,7 @@ import { makeServices } from "@runvo/services";
 import { serveBackupSocket } from "./backup-socket";
 import { realClock } from "./clock";
 import { serveLocked } from "./locked";
+import { serveMaintenance, updateStatus } from "./update";
 import { type At, serve } from "./web";
 
 const uid = process.getuid?.();
@@ -26,6 +27,11 @@ const port = Number(env("RUNVO_PORT", "8080"));
 const listeners: At[] = [{ listener: "local", address: env("RUNVO_ADDRESS", `http://localhost:${port}`), port, hostname }];
 const privateAddress = process.env.RUNVO_PRIVATE_ADDRESS;
 if (privateAddress) listeners.push({ listener: "private", address: privateAddress, port: Number(env("RUNVO_PRIVATE_PORT", "8081")), hostname });
+
+if (process.env.RUNVO_MAINTENANCE === "1") {
+  for (const at of listeners) serveMaintenance(at);
+  await new Promise(() => {});
+}
 
 const pages = join(import.meta.dir, "../../web/dist");
 const socket = env("RUNVO_RUNNER_SOCKET", RUNNER_SOCKET);
@@ -104,7 +110,7 @@ services.system.configureBackup({
       now,
     }),
 });
-const backupSocket = serveBackupSocket(env("RUNVO_BACKUP_SOCKET", join(dirname(socket), "backup.sock")), services);
+const backupSocket = serveBackupSocket(env("RUNVO_BACKUP_SOCKET", join(dirname(socket), "backup.sock")), services, (action) => updateStatus({ store, clock: realClock, backend }, services, action));
 
 const code = services.people.setUpCode();
 // The one code that is meant to be read in the log.

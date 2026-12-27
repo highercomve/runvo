@@ -12,3 +12,5 @@ apps/web/screenshots/
 .runvo.env
 .runvo/
 /runvo
+
+/backups/

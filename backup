@@ -36,14 +36,15 @@ fi
 
 mkdir -p "$DEST_DIR"
 DEST_DIR="$(cd "$DEST_DIR" && pwd)"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+STAMP="${RUNVO_BACKUP_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
+[[ "$STAMP" =~ ^[0-9TZ-]+$ ]] || exit 1
 OUT_FILE="${DEST_DIR}/runvo-backup-${STAMP}.rvb"
 TMP_OUT="${DEST_DIR}/.runvo-backup-${STAMP}.$$.tmp"
 trap 'rm -f "$TMP_OUT"' EXIT
 
 SERVER_CID="$(docker ps -q --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --filter "label=com.docker.compose.service=server" | head -n 1 || true)"
 
-if [ -n "$SERVER_CID" ]; then
+if [ -n "$SERVER_CID" ] && [ "${RUNVO_BACKUP_OFFLINE:-0}" != 1 ]; then
   # Running (or locked): ask the running server via its local 0600 unix socket.
   if ! RESULT="$(docker exec "$SERVER_CID" bun -e '
     import { verifyBackup } from "./packages/db/src/index.ts";
@@ -60,7 +61,6 @@ if [ -n "$SERVER_CID" ]; then
   fi
   IFS=$'\t' read -r REMOTE_PATH SIZE SEALED MISSING <<< "$RESULT"
   docker cp "${SERVER_CID}:${REMOTE_PATH}" "$TMP_OUT"
-  mv "$TMP_OUT" "$OUT_FILE"
   docker exec "$SERVER_CID" rm -f "$REMOTE_PATH" >/dev/null 2>&1 || true
 else
   # Stopped: keep the archive in a container with logging disabled, then copy it out.
@@ -81,7 +81,7 @@ else
     -v "${RUNVO_INSTALLATION}-app:/data" \
     "${KEY_MOUNT[@]}" \
     -e "RUNVO_INSTALLATION=${RUNVO_INSTALLATION}" \
-    "$RUNVO_SERVER_IMAGE" \
+    "${RUNVO_BACKUP_IMAGE:-$RUNVO_SERVER_IMAGE}" \
     bun -e '
       import { createBackup } from "./packages/db/src/index.ts";
       import { Database } from "bun:sqlite";
@@ -109,9 +109,18 @@ else
   docker cp "${BACKUP_CONTAINER}:/tmp/runvo-backup.status" "$META"
   SIZE="$(stat -c %s "$TMP_OUT")"
   IFS=$'\t' read -r SEALED MISSING < "$META"
-  mv "$TMP_OUT" "$OUT_FILE"
 fi
 
+if [ "${RUNVO_BACKUP_REQUIRE_SEAL:-0}" = 1 ] && [ "$SEALED" != sealed ]; then
+  exit 2
+fi
+if [ "${RUNVO_BACKUP_OFFLINE:-0}" = 1 ] && [ "${MISSING:-0}" -gt 0 ]; then
+  echo "The backup is missing files. Check the installation before updating." >&2
+  exit 1
+fi
+sync "$TMP_OUT"
+mv "$TMP_OUT" "$OUT_FILE"
+sync "$DEST_DIR"
 echo "Backup: ${OUT_FILE}"
 echo "Size: ${SIZE} bytes"
 echo "Status: ${SEALED}"

@@ -154,6 +154,7 @@ export function HomePage({
       }
     >
       <div className="space-y-6">
+        {state?.updating && <p role="status">Runvo is being updated.</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn text-sm min-h-11" onClick={onOpenSecrets}>
             Connections and secrets

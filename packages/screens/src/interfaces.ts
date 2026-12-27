@@ -38,6 +38,7 @@ export interface HomeScreen
     projects: Loaded<api.ProjectView[]>;
     openAsks: number;
     runningCount: number;
+    updating?: true;
     paused?: string;
     pauseInfo?: { since?: c.Time; until?: c.Time; note?: string };
     stopping?: { left: number; done: boolean; unclear?: number };

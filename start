@@ -150,6 +150,22 @@ if [ -n "$homes" ]; then
   done <<< "$homes"
 fi
 
+# The update owns the services and the databases until the new version is ready.
+exec 9>"$STATE_DIR/update.lock"
+if ! flock -n 9 || [ -f "$STATE_DIR/update" ]; then
+  echo "Run ./update to finish the update." >&2
+  exit 1
+fi
+TEST_LABEL=()
+if [ -n "${RUNVO_BUILD_LABEL:-}" ]; then TEST_LABEL=(--label "$RUNVO_BUILD_LABEL"); fi
+test_id="$(sed -n 's/^RUNVO_TEST_ID=//p' "$ENV_FILE" | tail -n 1)"
+if [ -n "$test_id" ]; then TEST_LABEL=(--label "runvo.test=$test_id"); fi
+: "${RUNVO_SETUP_IMAGE:=runvo-${RUNVO_INSTALLATION:0:12}-setup:local}"
+if [ -f "$ROOT/docker/schemas.sh" ]; then
+  . "$ROOT/docker/schemas.sh"
+  check_schemas "$RUNVO_SETUP_IMAGE" "${TEST_LABEL[@]}"
+fi
+
 # Installations made before the keys volume existed can add an empty one safely.
 # If the database already names a master key, a missing volume is damage, not an upgrade.
 if ! docker volume inspect "${RUNVO_INSTALLATION}-keys" >/dev/null 2>&1; then
@@ -157,8 +173,6 @@ if ! docker volume inspect "${RUNVO_INSTALLATION}-keys" >/dev/null 2>&1; then
     echo "Stop this installation with ./start stop, then run ./start again to add its keys volume." >&2
     exit 1
   fi
-  TEST_LABEL=()
-  if [ -n "${RUNVO_BUILD_LABEL:-}" ]; then TEST_LABEL=(--label "$RUNVO_BUILD_LABEL"); fi
   KEY_STATUS=0
   docker run --rm "${TEST_LABEL[@]}" -v "${RUNVO_INSTALLATION}-app:/data" "$RUNVO_SETUP_IMAGE" bun -e '
     import { Database } from "bun:sqlite";

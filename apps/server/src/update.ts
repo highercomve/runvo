@@ -1,0 +1,66 @@
+import { id, refuse } from "@runvo/core";
+import type { Ports } from "@runvo/ports";
+import type { Services } from "@runvo/services";
+import type { At } from "./web";
+
+export const updating = "Runvo is being updated.";
+const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="refresh" content="3"><title>${updating}</title>
+<body style="color-scheme:light dark;font:16px/1.5 system-ui;max-width:36rem;margin:4rem auto;padding:0 1rem">
+<h1>${updating}</h1><p>This page will reload when Runvo is ready.</p></body></html>`;
+
+export function serveMaintenance({ port, hostname }: Pick<At, "port" | "hostname">) {
+  return Bun.serve({
+    port,
+    hostname,
+    fetch(request) {
+      const headers = { "retry-after": "3", "cache-control": "no-store", "x-runvo-maintenance": "1" };
+      const acceptsPage = request.method === "GET" && request.headers.get("accept")?.includes("text/html");
+      if (acceptsPage)
+        return new Response(page, {
+          status: 503,
+          headers: { ...headers, "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" },
+        });
+      return Response.json(refuse("unavailable", updating), { status: 503, headers });
+    },
+  });
+}
+
+/** Only the local owner-facing socket calls this. The runner remains the authority on what is still busy. */
+export async function updateStatus({ store, clock, backend }: Pick<Ports, "store" | "clock" | "backend">, services: Services, action: string) {
+  const on = action !== "finish";
+  store.change((tx) => {
+    const settings = tx.table("settings");
+    const present = settings.get("update");
+    if (on === Boolean(present)) return;
+    if (on) settings.add({ id: "update", value: true });
+    else settings.remove("update");
+    tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "system" } });
+  });
+  if (!on) return [];
+  const pending = await backend.list();
+  const work = store.read((tx) =>
+    pending.map(({ execution, state }) => {
+      const row = tx.table("executions").get(execution);
+      const run = row && tx.table("runs").get(row.run);
+      const start =
+        !run &&
+        tx
+          .table("start_requests")
+          .find({ state: "checking" })
+          .find((entry) => entry.checkExecution === execution);
+      const pipeline = start ? tx.table("pipelines").get(start.pipeline) : undefined;
+      return { execution, run, active: state === "running" || state === "possibly_started", name: run?.facts.compiled.pipeline.name ?? pipeline?.name ?? execution };
+    }),
+  );
+  if (action === "stop") {
+    const who = { actor: { service: "app", id: "update" }, entry: "service" } as const;
+    const active = work.filter((entry) => entry.active);
+    for (const runId of new Set(active.flatMap(({ run }) => (run ? [run.id] : [])))) {
+      const run = store.read((tx) => tx.table("runs").get(runId));
+      if (run && !run.facts.wantStop) await services.runs["run.press"](who, { id: runId, button: "stop_run", basis: String(run.facts.basis) }, id<"request">().parse(clock.newId()));
+    }
+    for (const { execution, run } of active) if (!run) await backend.stop(execution, "stopped");
+  }
+  return [...new Set(work.map(({ name }) => name))];
+}

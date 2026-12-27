@@ -23,6 +23,7 @@ export function testServer(page = 3) {
   const answers: Record<string, (input: Record<string, unknown>) => unknown> = {};
   let state: RunState = "running";
   let valid = true;
+  let maintaining = false;
   /** Called when a live line is asked for, before it is open: what happens here is told to nobody. */
   let connecting = (_time: number) => {};
 
@@ -48,6 +49,9 @@ export function testServer(page = 3) {
   const world = {
     seen,
     answers,
+    maintenance(on: boolean) {
+      maintaining = on;
+    },
     cut,
     open: () => lines.size,
     revoke() {
@@ -82,6 +86,7 @@ export function testServer(page = 3) {
     port: 0,
     idleTimeout: 0,
     async fetch(request) {
+      if (maintaining) return Response.json({ ok: false, problems: [{ code: "unavailable", text: "Runvo is being updated." }] }, { status: 503, headers: { "x-runvo-maintenance": "1" } });
       const url = new URL(request.url);
       const action = url.pathname.slice(5);
       const key = request.headers.get("authorization");

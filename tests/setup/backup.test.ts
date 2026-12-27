@@ -1,6 +1,6 @@
 // Docker lifecycle tests for backup, restore and isolation (plan/TESTS.md rows 15, 36, 58).
 // Runs only when RUNVO_DOCKER_TESTS=1 (or RUNVO_DOCKER=1). All created resources carry a unique label and are removed.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,6 +10,8 @@ import { runSetup } from "../../apps/setup/src/index";
 import { createBackup, newRecoveryKey, openFiles, openLogs, readRecoveryKey, sealMaster, verifyBackup } from "../../packages/db/src/index";
 import { createStore, openStore } from "../../packages/db/src/store";
 import { openVault } from "../../packages/db/src/vault";
+
+setDefaultTimeout(30_000);
 
 const runDocker = process.env.RUNVO_DOCKER_TESTS === "1" || process.env.RUNVO_DOCKER === "1";
 

@@ -4,7 +4,7 @@ import { KEY } from "./client";
 import type { Platform } from "./interfaces";
 
 /** `keepIn` is a file that only its user can read. */
-export const bunPlatform = ({ server, keepIn }: { server: string; keepIn: string }): Platform => {
+export const bunPlatform = ({ server, keepIn, onMaintenance }: { server: string; keepIn: string; onMaintenance?: () => void }): Platform => {
   const at = (path: string) => new URL(path, server);
   const kept = async (): Promise<Record<string, string>> => ((await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
   /** Read once: another program may keep a key for another server in the file meanwhile. */
@@ -22,11 +22,16 @@ export const bunPlatform = ({ server, keepIn }: { server: string; keepIn: string
   return {
     ...web,
     async request(path, options) {
-      const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), redirect: "error" });
-      return { status: response.status, body: await response.text() };
+      for (;;) {
+        const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), redirect: "error" });
+        if (!onMaintenance || response.status !== 503 || response.headers.get("x-runvo-maintenance") !== "1") return { status: response.status, body: await response.text() };
+        await response.body?.cancel();
+        onMaintenance();
+        await Bun.sleep(3000);
+      }
     },
     download: (path, headers) => bytes(at(path), headers),
-    stream: (path, after) => closable(at(path), () => proof(at(path)), after),
+    stream: (path, after) => closable(at(path), () => proof(at(path)), after, onMaintenance),
     async socket(path) {
       const url = at(path);
       url.protocol = url.protocol.replace("http", "ws");

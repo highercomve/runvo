@@ -386,6 +386,16 @@ if [ -n "$EXTRA_LABEL" ]; then
   VOL_ARGS+=(--label "$EXTRA_LABEL")
 fi
 
+# A finished installation gets a new version with ./update: only that changes its databases.
+if [ -f "$STATE_DIR/update" ]; then
+  echo "Run ./update to finish the update." >&2
+  exit 1
+fi
+if grep -Eq '"ready":[[:space:]]*true' "$STATE_DIR/installation.json" 2>/dev/null; then
+  . "$ROOT/docker/schemas.sh"
+  check_schemas "$RUNVO_SETUP_IMAGE" "${RUN_ARGS[@]}"
+fi
+
 # Build helper image and record its exact image id (sha256:...) in the env file.
 if [ -n "$RESTORE_FILE" ]; then RESTORE_IMAGES_BUILT=1; fi
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.helper" -t "$HELPER_TAG" "$ROOT/docker"

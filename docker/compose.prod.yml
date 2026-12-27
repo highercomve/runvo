@@ -19,6 +19,7 @@ services:
       RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
       RUNVO_DATA: /data
       RUNVO_KEYS: /keys
+      RUNVO_MAINTENANCE: ${RUNVO_MAINTENANCE:-0}
       RUNVO_BIND: "0.0.0.0"
       RUNVO_PORT: "8080"
       RUNVO_ADDRESS: http://localhost:${RUNVO_PORT:-8080}

@@ -1,0 +1,447 @@
+#!/usr/bin/env bash
+# Bring an installation to the version in this folder.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
+STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
+STATE="$STATE_DIR/update"
+PLAN="$STATE_DIR/update-plan"
+CANCEL="$STATE_DIR/update-cancel"
+
+die() { echo "$*" >&2; exit 1; }
+env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; }
+save() {
+  local file="$1" temp="$1.tmp.$$"
+  shift
+  printf '%s\n' "$@" > "$temp"
+  sync "$temp"
+  mv "$temp" "$file"
+  sync "$STATE_DIR"
+}
+
+stop_runs=0 allow_unsealed=0 cancel=0
+for option in "$@"; do
+  case "$option" in
+    --stop-runs) stop_runs=1 ;;
+    --without-recovery-key) allow_unsealed=1 ;;
+    cancel) cancel=1 ;;
+    *) die "Usage: ./update [--stop-runs] [--without-recovery-key] or ./update cancel" ;;
+  esac
+done
+[ -f "$ENV_FILE" ] && [ -f "$STATE_DIR/installation.json" ] || die "Run ./setup first."
+grep -Eq '"ready":[[:space:]]*true' "$STATE_DIR/installation.json" || die "Setup did not finish. Run ./setup again."
+state_mount="$(cd "$STATE_DIR" && pwd)"
+id="$(env_value RUNVO_INSTALLATION)"
+project="$(env_value RUNVO_PROJECT)"
+home="$(env_value RUNVO_HOME)"
+[[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && -n "$project" ]] || die "This installation has no valid id or project."
+[ -z "$home" ] || [ "$home" = "$ROOT" ] || die "This installation belongs to $home. Run ./update there."
+exec 9>"$STATE_DIR/update.lock"
+if ! flock -n 9; then
+  if [ "$cancel" -eq 1 ] && [ -f "$STATE" ]; then
+    ! grep -Eqx "install|opened" "$STATE" || die "The new version is being installed. Run ./update to finish."
+    save "$CANCEL" requested
+    echo "Cancellation requested."
+    exit 0
+  fi
+  die "Another start or update is running."
+fi
+
+compose() {
+  docker compose -p "$project" -f "$ROOT/docker/compose.prod.yml" --env-file "$ENV_FILE" "$@"
+}
+# A server that keeps failing counts as started, but nobody can ask it anything.
+started() {
+  docker ps -q --filter "label=runvo.installation=$id" --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" "${@:2}"
+}
+service() { started "$1" --filter status=running; }
+homes="$(docker ps -a --filter "label=runvo.installation=$id" --format '{{.Label "runvo.home"}}')"
+while IFS= read -r owner; do
+  [ -z "$owner" ] || [ "$owner" = "$ROOT" ] || die "This installation already runs from another folder."
+done <<< "$homes"
+
+labels=(--label "runvo.installation=$id" --label runvo.role=update)
+test_id="$(env_value RUNVO_TEST_ID)"
+if [ -n "$test_id" ]; then labels+=(--label "runvo.test=$test_id"); fi
+save_phase() {
+  save "$STATE" "$1"
+  if [ -n "$test_id" ] && [ "${RUNVO_TEST_UPDATE_PAUSE:-}" = "$1" ]; then
+    printf 'Update test paused at %s.\n' "$1"
+    while :; do
+      sleep 1
+    done
+  fi
+}
+
+build_labels=()
+if [ -n "$test_id" ]; then build_labels+=(--label "runvo.test=$test_id"); fi
+
+image() { printf 'runvo-%s-%s:%s' "${id:0:12}" "$1" "$tag"; }
+versions='
+  count() { find "$1" -maxdepth 1 -name "[0-9][0-9][0-9].sql" 2>/dev/null | wc -l; }
+  count /app/packages/db/src/migrations
+  count /app/packages/runner/src/start/migrations
+'
+db() {
+  local volume="$1" action="$2" name="runvo-${id:0:12}-update-$1"
+  shift 2
+  local user=()
+  if [ "$volume" = app ] && [ "$action" != keys ]; then user=(--user 2000:2000); fi
+  if [ "$(docker inspect --type container -f '{{.State.Running}}' "$name" 2>/dev/null || true)" = true ]; then
+    docker wait "$name" >/dev/null
+  fi
+  # One that was created but never started, after an interruption.
+  docker rm "$name" >/dev/null 2>&1 || true
+  [ "$(docker volume inspect -f '{{index .Labels "runvo.installation"}}' "$id-$volume")" = "$id" ] || die "The $volume volume does not belong to this installation."
+  docker run --rm --name "$name" --network none "${labels[@]}" "${user[@]}" -e "RUNVO_INSTALLATION=$id" \
+    --mount "type=volume,source=$id-$volume,target=/volume" "$@" "$(image setup)" bun apps/setup/src/update.ts "$volume" "$action"
+}
+ask_runner() {
+  [ -n "$(service runner)" ] || die "The runner is not running. Run ./update again."
+  docker exec -u 2000:2000 "$(service runner)" bun -e '
+    const ask = async (method, args) => {
+      const response = await fetch("http://runner/" + method, { unix: process.env.RUNVO_RUNNER_SOCKET ?? "/run/runvo/runner.sock",
+        method: "POST", headers: { "content-type": "application/json", "x-runvo-protocol": "1" },
+        body: JSON.stringify(args), signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error("The runner could not " + method + ".");
+      return response.json();
+    };
+    const fail = (text) => { console.error(text); process.exit(1); };
+    switch (process.argv[1]) {
+      case "check": {
+        const usage = await ask("usage", []);
+        if (usage.locked) fail("This installation is stopped or locked: " + usage.locked);
+        if (usage.protocolVersion !== 1) fail("The runner and the update use different protocol versions.");
+        break;
+      }
+      case "on": await ask("update_mode", [true]); break;
+      case "off": await ask("update_mode", [false]); break;
+      // Without a server nobody can collect what has finished. The new server does it.
+      case "drain-alone":
+      case "stop-alone":
+      case "drain":
+      case "stop": {
+        const [action, alone] = process.argv[1].split("-");
+        const rows = await ask("list", []);
+        if ((alone || !rows.length) && (await ask("update_mode", [true])).quiet) { console.log("quiet"); break; }
+        if (action === "stop") for (const row of rows) {
+          if (row.state === "running" || row.state === "possibly_started") await ask("stop", [row.execution, "stopped"]);
+        }
+        console.log(rows.map((row) => row.execution).join(", ") || "runner cleanup");
+      }
+    }
+  ' "$1"
+}
+ask_server() {
+  docker exec "$(service server)" bun -e '
+    import { existsSync } from "node:fs";
+    const action = process.argv[1];
+    const socket = process.env.RUNVO_BACKUP_SOCKET ?? "/run/runvo/backup.sock";
+    if (!existsSync(socket)) process.exit(44);
+    const response = await fetch("http://local/update/" + action, { unix: socket, method: "POST", signal: AbortSignal.timeout(20000) });
+    if (response.status === 404) process.exit(44);
+    if (!response.ok) process.exit(1);
+    console.log((await response.json()).map((name) => name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => "[U+" + char.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "]")).join(", "));
+  ' "$1"
+}
+keys() {
+  local role
+  if role="$(docker volume inspect -f '{{index .Labels "runvo.role"}}' "$id-keys" 2>/dev/null)"; then
+    [ "$role" = update-keys ] || return 0
+    db app keys --mount "type=volume,source=$id-keys,target=/keys"
+    return
+  fi
+  db app check-keys
+  docker volume create "${labels[@]}" --label runvo.role=update-keys "$id-keys" >/dev/null
+  db app keys --mount "type=volume,source=$id-keys,target=/keys"
+}
+# Images of other versions, which nothing uses any more. Docker keeps one that a container still needs.
+remove_unused_images() {
+  local name
+  while IFS= read -r name; do
+    # The env file names the helper by its id, not by this tag.
+    if [ "$name" = "$(image helper)" ] || grep -Fxq -e "RUNVO_SETUP_IMAGE=$name" -e "RUNVO_RUNNER_IMAGE=$name" -e "RUNVO_PROXY_IMAGE=$name" -e "RUNVO_SERVER_IMAGE=$name" "$ENV_FILE"; then continue; fi
+    docker image rm "$name" >/dev/null 2>&1 || true
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^runvo-${id:0:12}-(helper|setup|runner|proxy|server):" || true)
+}
+finish_server() {
+  local status=0
+  ask_server finish >/dev/null || status=$?
+  [ "$status" -eq 0 ] || [ "$status" -eq 44 ]
+}
+need_key="Open Recovery key in Runvo, make and confirm a key, then run ./update again. To continue with an unsealed backup, use ./update --without-recovery-key."
+has_recovery_key() {
+  docker volume inspect "$id-keys" >/dev/null 2>&1 &&
+    docker run --rm --network none "${labels[@]}" --mount "type=volume,source=$id-keys,target=/keys,readonly" "$(image setup)" test -f /keys/seal
+}
+finish() {
+  rm -f "$STATE" "$CANCEL"
+  rm -f "$PLAN"
+  sync "$STATE_DIR"
+}
+
+build_images() {
+  # Hash the build inputs, including new migrations in a working copy.
+  tag="$(cd "$ROOT" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=node_modules --exclude=dist -cf - packages apps tests/fakes docker package.json bun.lock | sha256sum | cut -c1-24)"
+  local part context
+  for part in helper setup runner proxy server; do
+    context="$ROOT"
+    if [ "$part" = helper ]; then context="$ROOT/docker"; fi
+    if docker image inspect "$(image "$part")" >/dev/null 2>&1; then continue; fi
+    echo "Building the new $part image."
+    docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.$part" -t "$(image "$part")" "$context"
+  done
+  readarray -t wanted < <(docker run --rm --network none "${labels[@]}" "$(image setup)" sh -c "$versions")
+  target_app="${wanted[0]:?Could not check the new app version.}"
+  target_runner="${wanted[1]:?Could not check the new runner version.}"
+}
+save_plan() {
+  save "$PLAN" "$1 $old_app $old_runner $2 $3 $was_server $was_runner $was_proxy $stamp $app_changed"
+}
+
+if [ ! -f "$STATE" ]; then
+  [ "$cancel" -eq 0 ] || { echo "There is no update to cancel."; exit 0; }
+  rm -f "$CANCEL"
+  build_images
+  was_server=0 was_runner=0 was_proxy=0 app_changed=0
+  if [ -n "$(started proxy)" ]; then was_proxy=1; fi
+  if [ -n "$(started server)" ]; then was_server=1; fi
+  if [ -n "$(started runner)" ]; then was_runner=1; fi
+  # A running server holds its database. One that keeps failing may not answer.
+  old_app=""
+  if [ -n "$(service server)" ]; then old_app="$(docker exec "$(service server)" sh -c "$versions" 2>/dev/null | sed -n '1p')" || true; fi
+  [[ "$old_app" =~ ^[0-9]+$ ]] || old_app="$(db app version)"
+  if [ -n "$(service runner)" ]; then
+    old_runner="$(docker exec "$(service runner)" sh -c "$versions" | tail -n 1)"
+  else
+    old_runner="$(db runner version)"
+  fi
+  [ "$old_app" -le "$target_app" ] || die "This database needs a newer version of Runvo."
+  # Before any work is stopped. The backup checks it again.
+  if [ "$old_app" -lt "$target_app" ] || [ "$old_runner" -lt "$target_runner" ]; then
+    [ "$allow_unsealed" -eq 1 ] || has_recovery_key || die "$need_key"
+  fi
+  stamp="$(date -u +%Y%m%dT%H%M%S)-$$"
+  save_plan "$tag" "$target_app" "$target_runner"
+  save_phase drain
+fi
+read -r tag old_app old_runner target_app target_runner was_server was_runner was_proxy stamp app_changed < "$PLAN"
+planned="$tag" planned_app="$target_app" planned_runner="$target_runner"
+phase="$(cat "$STATE")" opened=0
+if [ "$phase" = opened ]; then phase=install opened=1; fi
+if ! docker image inspect "$(image setup)" >/dev/null 2>&1 && { [ "$cancel" -eq 1 ] || [ -f "$CANCEL" ]; }; then
+  # Only to work on the databases. The plan stays, so that the next update still sees a newer folder.
+  build_images
+fi
+
+# After this point the old version cannot come back.
+too_late() {
+  if [ "$phase" = install ] || [ "$app_changed" -eq 1 ]; then return 0; fi
+  if [ "$phase" != app ]; then return 1; fi
+  local current
+  current="$(db app version)" || die "Could not check the app database. Run ./update or ./update cancel again."
+  [[ "$current" =~ ^[0-9]+$ ]] || die "Could not read the app database version."
+  [ "$current" -gt "$old_app" ]
+}
+cancel_update() {
+  # From here on only the cancellation goes on, also after a crash.
+  save "$CANCEL" requested
+  trap 'echo "Run ./update cancel to finish."; exit 130' INT
+  echo "Cancelling the update."
+  if [ "$phase" != drain ]; then
+    compose stop server
+    keys
+  fi
+  if [ "$was_server" -eq 0 ]; then
+    compose stop server
+    db app finish
+  fi
+  if [ -z "$(service runner)" ]; then compose up -d --wait --wait-timeout 60 runner; fi
+  ask_runner off
+  if [ "$was_server" -eq 1 ]; then
+    if ! { [ -n "$(service server)" ] || compose up -d --wait --wait-timeout 60 --no-deps server; } || ! finish_server; then
+      echo "The server does not answer. See ./start logs server."
+      compose stop server
+      db app finish
+      compose up -d --no-deps server || true
+    fi
+  fi
+  if [ "$was_runner" -eq 0 ]; then compose stop runner; fi
+  if [ "$was_proxy" -eq 0 ]; then compose stop proxy; fi
+  finish
+  echo "Update cancelled."
+}
+cancel_if_requested() {
+  if [ ! -f "$CANCEL" ]; then return; fi
+  if too_late; then
+    rm -f "$CANCEL"
+    echo "The new version is already being installed. Finishing the update."
+    return
+  fi
+  cancel_update
+  exit 0
+}
+interrupted() {
+  if too_late; then echo "Run ./update to finish."; else cancel_update; fi
+  exit 130
+}
+trap interrupted INT
+if [ "$cancel" -eq 1 ]; then
+  if too_late; then die "The new version is being installed. Run ./update to finish."; fi
+  cancel_update
+  exit 0
+fi
+cancel_if_requested
+
+# The folder may have a newer version than the update that was interrupted.
+build_images
+if [ "$tag" != "$planned" ]; then
+  least="$old_app"
+  if [ "$phase" = app ] || [ "$phase" = install ]; then
+    if [ "$planned_app" -gt "$old_app" ] && too_late; then app_changed=1; fi
+  fi
+  if [ "$app_changed" -eq 1 ]; then least="$planned_app"; fi
+  [ "$target_app" -ge "$least" ] || die "This database needs a newer version of Runvo."
+  if [ "$opened" -eq 1 ]; then
+    phase=drain
+  elif [ "$phase" = install ] && { [ "$target_app" -gt "$planned_app" ] || [ "$target_runner" -gt "$planned_runner" ]; }; then
+    phase=maintenance
+  elif [ "$phase" = app ]; then
+    phase=runner
+  fi
+  stamp="$(date -u +%Y%m%dT%H%M%S)-$$"
+  # The new tag comes last: after an interruption this part starts again.
+  save_plan "$planned" "$planned_app" "$planned_runner"
+  save "$STATE" "$phase"
+  save_plan "$tag" "$target_app" "$target_runner"
+fi
+
+after_drain() {
+  if [ "$old_app" -lt "$target_app" ] || [ "$old_runner" -lt "$target_runner" ]; then phase=maintenance; else phase=install; fi
+  save_phase "$phase"
+}
+runner_image="$(env_value RUNVO_RUNNER_IMAGE)"
+# Without its image a stopped runner cannot be asked. Then Docker says whether something is still running.
+if [ "$phase" = drain ] && [ -z "$(service runner)" ] && ! docker image inspect "${runner_image:-runvo-runner:local}" >/dev/null 2>&1; then
+  [ -z "$(docker ps -q --filter "label=runvo.installation=$id" --filter label=runvo.role=execution)" ] || die "A step is still running. Wait for its end, then run ./update again."
+  compose stop server
+  after_drain
+fi
+if [ "$phase" = drain ]; then
+  echo "Waiting for running work to finish."
+  if [ -z "$(service runner)" ]; then compose up -d --wait --wait-timeout 60 runner; fi
+  if ! ask_runner check; then
+    if ! too_late; then cancel_update; fi
+    exit 1
+  fi
+  ask_runner on
+  # A stopped installation may still have executions to recover after an earlier shutdown.
+  # Only the server can collect the results of what has finished.
+  silent=0
+  if [ "$(ask_runner drain)" != quiet ] && [ -z "$(service server)" ]; then
+    keys
+    compose up -d --wait --wait-timeout 60 --no-deps server || silent=15
+  fi
+  action=drain
+  if [ "$stop_runs" -eq 1 ]; then action=stop; fi
+  while :; do
+    cancel_if_requested
+    names="" status=0
+    if [ -z "$(service server)" ]; then status=1; else names="$(ask_server "$action")" || status=$?; fi
+    case "$status" in
+      0) silent=0; waiting="$(ask_runner drain)" ;;
+      44) silent=0; waiting="$(ask_runner "$action")" ;;
+      *)
+        # A server that restarts gets half a minute to come back.
+        silent=$((silent + 1))
+        waiting="$(ask_runner drain)"
+        if [ "$silent" -eq 16 ]; then echo "The server does not answer. Going on without it."; fi
+        if [ "$silent" -gt 15 ]; then waiting="$(ask_runner "$action-alone")"; fi ;;
+    esac
+    [ "$waiting" != quiet ] || break
+    echo "Waiting for ${names:-$waiting}."
+    sleep 2
+  done
+  cancel_if_requested
+  after_drain
+fi
+
+if [ "$phase" = maintenance ]; then
+  echo "Putting Runvo in maintenance mode."
+  compose stop server runner
+  keys
+  if [ "$was_server" -eq 1 ]; then
+    RUNVO_SERVER_IMAGE="$(image server)" RUNVO_MAINTENANCE=1 compose up -d --wait --wait-timeout 60 --no-deps server
+  fi
+  cancel_if_requested
+  echo "Making a backup before changing the databases."
+  if [ "$allow_unsealed" -eq 1 ]; then
+    echo "Without a recovery key, a restore cannot recover saved secrets or verify an unsealed backup."
+  fi
+  backup_status=0
+  RUNVO_BACKUP_OFFLINE=1 RUNVO_BACKUP_IMAGE="$(image server)" RUNVO_BACKUP_REQUIRE_SEAL="$((1 - allow_unsealed))" RUNVO_BACKUP_STAMP="$stamp" "$ROOT/backup" || backup_status=$?
+  if [ "$backup_status" -eq 2 ]; then
+    if ! too_late; then cancel_update; fi
+    die "$need_key"
+  fi
+  [ "$backup_status" -eq 0 ] || die "The backup failed. Run ./update again or ./update cancel."
+  cancel_if_requested
+  phase=runner
+  save_phase "$phase"
+fi
+
+if [ "$phase" = runner ]; then
+  echo "Updating the runner database."
+  db runner migrate
+  cancel_if_requested
+  phase=app
+  save_phase "$phase"
+fi
+if [ "$phase" = app ]; then
+  echo "Updating the app database."
+  migration_status=0
+  db app migrate --mount "type=bind,source=$state_mount,target=/update-state,readonly" || migration_status=$?
+  if [ "$migration_status" -eq 3 ]; then cancel_update; exit 0; fi
+  [ "$migration_status" -eq 0 ] || die "Could not update the app database. Run ./update again."
+  if [ -f "$CANCEL" ]; then
+    if ! too_late; then cancel_update; exit 0; fi
+    rm -f "$CANCEL"
+    echo "The app database has changed. Finishing the update."
+  fi
+  phase=install
+  save_phase "$phase"
+fi
+
+[ "$phase" = install ] || die "The update state is unreadable."
+trap 'echo "Run ./update to finish."; exit 130' INT
+echo "Starting the new version."
+if ! docker volume inspect "$id-keys" >/dev/null 2>&1; then compose stop server; fi
+keys
+helper="$(docker image inspect --format '{{.Id}}' "$(image helper)")"
+{
+  sed -e '/^RUNVO_\(HELPER\|SETUP\|RUNNER\|PROXY\|SERVER\)_IMAGE=/d' -e '$a\' "$ENV_FILE"
+  printf 'RUNVO_HELPER_IMAGE=%s\n' "$helper"
+  for part in setup runner proxy server; do printf 'RUNVO_%s_IMAGE=%s\n' "${part^^}" "$(image "$part")"; done
+} > "$ENV_FILE.update"
+sync "$ENV_FILE.update"
+mv "$ENV_FILE.update" "$ENV_FILE"
+sync "$(dirname "$ENV_FILE")"
+broken="The new version did not start. See ./start logs. Run ./update to try again, or after git pull when a repaired version exists."
+compose up -d --wait --wait-timeout 60 runner || die "$broken"
+ask_runner check
+if [ "$was_server" -eq 1 ]; then
+  compose up -d --wait --wait-timeout 60 --no-deps server || die "$broken"
+  ask_server finish >/dev/null
+else
+  compose stop server
+  db app finish
+fi
+# From here on runs may start.
+save "$STATE" opened
+ask_runner off
+if [ "$was_runner" -eq 0 ]; then compose stop runner; fi
+if [ "$was_proxy" -eq 0 ]; then compose stop proxy; fi
+if [ -n "$(service tailscale)" ]; then compose up -d --no-deps tailscale; fi
+finish
+remove_unused_images
+echo "Runvo is up to date."

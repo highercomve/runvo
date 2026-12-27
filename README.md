@@ -144,14 +144,18 @@ To run Runvo on a single cloud VM (private through Tailscale), or to move your i
 
 ## Update
 
-Get the new version, build it, and start it. Your projects and runs stay.
+From your installation folder, get the new version and run the update.
 
 ```sh
 git pull
-./start stop
-./setup
-./start
+./update
 ```
+
+Runvo builds the new images, waits for active work to finish, and holds new launches in the queue. Use `./update --stop-runs` to stop active work and proceed. You can also update a stopped installation.
+
+When the databases need to change, Runvo enters maintenance and saves a backup in `backups/`. Confirm a key on the **Recovery key** page before updating. To proceed with an unsealed backup, use `./update --without-recovery-key`. A restore from that backup cannot recover saved secrets or verify the backup's authenticity.
+
+Run `./update` again after a crash or power loss. Press Ctrl+C or run `./update cancel` to cancel before the app database changes. After that, finish with `./update`. To go back to an earlier version, restore the backup into a new installation.
 
 ## Logs and stop
 

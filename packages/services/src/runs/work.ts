@@ -29,7 +29,7 @@ const REFUSED = {
 };
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
-type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number): void };
+type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
 type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval">;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
@@ -113,6 +113,9 @@ export function makeWork(ports: Ports, all: () => Services) {
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
+      if (answer.why === "update") {
+        return task.again(SOON, (tx) => mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, waitReason: REFUSED.update }));
+      }
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
       if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
       if (answer.why === "disk_full" && clock.now() - lastDiskTidyAt >= DISK_TIDY_EVERY) {
@@ -411,7 +414,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       };
       const task: Task = {
         done: (work) => end((tx) => void (tx.jobs.done(taken.id, taken.lease) && work?.(tx))),
-        again: (milliseconds) => end((tx) => void tx.jobs.again(taken.id, taken.lease, clock.now() + milliseconds)),
+        again: (milliseconds, work) => end((tx) => void (tx.jobs.again(taken.id, taken.lease, clock.now() + milliseconds) && work?.(tx))),
       };
       const needsPlace = !AT_ONCE.includes(taken.job.do);
       if (needsPlace && places === 0) await new Promise<void>((done) => waiting.push(done));

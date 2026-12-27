@@ -24,7 +24,13 @@ export type Point =
   | "runner.cleaning"
   | "setup.first_database"
   | "setup.databases"
-  | "setup.markers";
+  | "setup.markers"
+  | "update.app_before"
+  | "update.app_inside"
+  | "update.app_after"
+  | "update.runner_before"
+  | "update.runner_inside"
+  | "update.runner_after";
 let hook: ((point: Point) => void) | undefined;
 /** Called by the code at each place. */
 export const reached = (point: Point): void => hook?.(point);

@@ -294,6 +294,7 @@ describe("backup format, verification and restore", () => {
         });
         tx.table("settings").add({ id: "setup_code", value: "123456" });
         tx.table("settings").add({ id: "locked", value: "old lock" });
+        tx.table("settings").add({ id: "update", value: true });
       });
       // Rows to verify that restore switches them off
       src.store.close();
@@ -363,7 +364,7 @@ describe("backup format, verification and restore", () => {
       expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM start_requests WHERE id = 'sr-1'").get()?.body ?? "{}").state).toBe("refused");
       expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false });
       expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM settings WHERE id = 'standby'").get()?.body ?? "{}").value.originals).toEqual(["orig-1"]);
-      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM settings WHERE id = 'locked'").get()?.c).toBe(0);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM settings WHERE id IN ('locked', 'update')").get()?.c).toBe(0);
       checkDb1.close(false);
 
       // Restore WITHOUT recovery key -> new master key, secrets marked "Enter it again."

@@ -202,6 +202,7 @@ export interface Outputs {
     version: string;
     api: number;
     needsSetUp: boolean;
+    updating?: true;
     signedIn: boolean;
     paused?: { since?: c.Time; until?: c.Time; note?: string };
     stopping?: { left: number; done: boolean; unclear?: number };

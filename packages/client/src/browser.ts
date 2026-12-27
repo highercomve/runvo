@@ -4,11 +4,12 @@ import type { Platform } from "./interfaces";
 const SILENCE = 45_000;
 
 /** Server-sent events over `fetch`. The first item, with empty data, says that the line is open. */
-export async function* events(url: URL, headers: Record<string, string>, after: number | undefined, abort: AbortController) {
+export async function* events(url: URL, headers: Record<string, string>, after: number | undefined, abort: AbortController, onMaintenance?: () => void) {
   if (after !== undefined) url.searchParams.set("after", String(after));
   let silent = setTimeout(() => abort.abort(), SILENCE);
   try {
     const response = await fetch(url, { headers: { ...headers, accept: "text/event-stream" }, signal: abort.signal, cache: "no-store", redirect: "error" });
+    if (response.status === 503 && response.headers.get("x-runvo-maintenance") === "1") onMaintenance?.();
     if (!response.ok || !response.body) throw new Error(`live line refused: ${response.status}`);
     yield { number: after ?? 0, data: "" };
     const reader = response.body.getReader();
@@ -51,10 +52,10 @@ export async function bytes(url: URL, headers: Record<string, string>): Promise<
 }
 
 /** Ending the loop closes the connection at once, also while it waits for the next event. */
-export function closable(url: URL, headers: () => Promise<Record<string, string>>, after: number | undefined) {
+export function closable(url: URL, headers: () => Promise<Record<string, string>>, after: number | undefined, onMaintenance?: () => void) {
   const abort = new AbortController();
   const lines = (async function* () {
-    yield* events(url, await headers(), after, abort);
+    yield* events(url, await headers(), after, abort, onMaintenance);
   })();
   return {
     [Symbol.asyncIterator]: () => ({

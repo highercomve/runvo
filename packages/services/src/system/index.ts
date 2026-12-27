@@ -204,7 +204,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
     },
 
     async "system.status"(who) {
-      const needsSetUp = store.read((tx) => !ownerOf(tx) && !tx.table("settings").get("owner_set_up"));
+      const { needsSetUp, updating } = store.read((tx) => {
+        const settings = tx.table("settings");
+        return { needsSetUp: !ownerOf(tx) && !settings.get("owner_set_up"), updating: settings.get("update")?.value === true };
+      });
       const signedIn = "user" in who.actor;
       const status: Operations["system.status"]["out"] = { version: VERSION, api: API, needsSetUp, signedIn, problems: [], recoveryConfirmed: false };
       // A stranger learns nothing about the state of the app.
@@ -220,6 +223,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       });
       return ok({
         ...status,
+        ...(updating && { updating: true as const }),
         recoveryConfirmed: Boolean((saved.get("recovery") as { confirmedAt?: Time } | undefined)?.confirmedAt),
         problems: currentProblems,
         ...(paused && { paused }),

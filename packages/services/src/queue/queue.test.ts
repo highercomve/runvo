@@ -256,3 +256,28 @@ test("a try that was due earlier doesn't start a run that waits in line, and a r
   await world.pass(300, () => false);
   expect(live(a)).toEqual([]);
 });
+
+test("row 60: a queued launch waits through an update and keeps the same attempt", async () => {
+  let updating = true;
+  let execution: ExecutionId | undefined;
+  const { world, run, live, view } = await setup("queue", undefined, undefined, (backend) => ({
+    async launch(spec) {
+      if (!updating) return backend.launch(spec);
+      execution ??= spec.execution;
+      return { admitted: false, why: "update", again: true };
+    },
+  }));
+  const a = await run("during-update");
+  const b = await run("behind-first");
+  const attempt = world.facts(a).attempts[0]?.id;
+  await world.pass(30, () => false);
+  expect(execution).toBeDefined();
+  expect(live(a)).toEqual([]);
+  expect((await view(b)).waitingFor?.id).toBe(a);
+  expect(world.facts(a).attempts[0]?.tries).toBe(0);
+  updating = false;
+  expect(await world.pass(15, () => live(a).length === 1)).toBe(true);
+  expect(execOf(world, a)).toBe(must(execution, "the waiting execution"));
+  expect(world.facts(a).attempts[0]?.id).toBe(attempt);
+  expect(live(b)).toEqual([]);
+});

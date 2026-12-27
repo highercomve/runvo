@@ -300,7 +300,14 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     if (!launched.admitted) {
       if (launched.again) {
         store.change((tx) => {
-          updateRequest(tx, startId, { reason: launched.why === "disk_full" ? DISK_LOW : `The ${step === "source_check" ? "source check" : "checkout"} is waiting for the runner.` });
+          updateRequest(tx, startId, {
+            reason:
+              launched.why === "update"
+                ? "Runvo is being updated."
+                : launched.why === "disk_full"
+                  ? DISK_LOW
+                  : `The ${step === "source_check" ? "source check" : "checkout"} is waiting for the runner.`,
+          });
           scheduleCheck(tx, clock, startId);
         });
         return;
@@ -335,6 +342,21 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     const why = "The runner has cleaned up a start check that the database still wants.";
     await services.system.lock(why);
     return refuseStart(ports, startId, why, { checkExecution: undefined, checkAdmitted: false });
+  }
+
+  if (facts.state === "never_started" && facts.why === "Runvo is being updated.") {
+    store.change((tx) => {
+      const current = tx.table("start_requests").get(startId);
+      if (current?.state !== "checking" || current.checkStopping || current.checkExecution !== execution) return;
+      enqueueCleanup(tx, execution, "dropped");
+      updateRequest(tx, startId, {
+        checkExecution: clock.newId() as ExecutionId,
+        checkAdmitted: false,
+        reason: facts.why,
+      });
+      scheduleCheck(tx, clock, startId);
+    });
+    return;
   }
 
   if (step === "source_check") {

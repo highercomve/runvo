@@ -68,6 +68,7 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
       projects,
       openAsks,
       runningCount,
+      ...(status.is === "ready" && status.value.updating && { updating: true as const }),
       ...(paused !== undefined && { paused }),
       ...(pauseInfo !== undefined && { pauseInfo }),
       ...(stopping !== undefined && { stopping }),

@@ -102,6 +102,19 @@ test("names and ids find pipelines on every page; a name that fits two is refuse
   expect((await runvo(["pipelines", "Gamma"])).code).toBe(1);
 });
 
+test("the CLI waits for maintenance and resumes the command", async () => {
+  server.maintenance(true);
+  const result = await runvo(["projects", "--json"], {
+    during: async () => {
+      await Bun.sleep(150);
+      server.maintenance(false);
+    },
+  });
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out)).toBeArray();
+  expect(result.err).toBe("Runvo is being updated. Waiting for it to come back.\n");
+});
+
 test("inputs are sent as the types the pipeline asks for", async () => {
   server.answers["start.now"] = () => ({ run: RUN });
   const started = await runvo(["start", "Deploy", "--input", "count=3", "--input=dry=true", "--input", "note=5=6"]);

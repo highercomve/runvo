@@ -77,8 +77,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journal.noted("lock")) return no("locked");
     // One event starts one run. A second run with its key means that the databases don't belong together.
     if (startedRun && spec.run && startedRun !== spec.run) return no("other_run");
-    if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (journal.noted("update") && spec.kind !== "account_check") return no("update", true);
+    if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
     if (usesOf(spec).some((what) => journal.noted(`blocked/${what}`))) return no("blocked");
     if (spec.login && (journal.noted(`login/${spec.login.id}`) ?? spec.login.folder) !== spec.login.folder) return no("login_changed", true);
@@ -372,7 +372,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         "Runvo is being updated.",
         () => journal.note("update", on ? "yes" : ""),
       );
-      return { quiet: journal.open().length === 0 };
+      return { quiet: journal.open().length === 0 && beginnings.size === 0 };
     },
     async use_login(login, folder) {
       await forbid(

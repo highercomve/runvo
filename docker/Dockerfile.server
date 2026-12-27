@@ -33,6 +33,6 @@ USER 2000:2000
 EXPOSE 8080 8081
 
 HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=10 \
-  CMD ["bun", "-e", "const r = await fetch('http://127.0.0.1:' + (process.env.RUNVO_PORT ?? '8080') + '/api/person.me'); process.exit(r.status === 200 || r.status === 401 ? 0 : 1);"]
+  CMD ["bun", "-e", "const r = await fetch('http://127.0.0.1:' + (process.env.RUNVO_PORT ?? '8080') + '/api/person.me'); process.exit(r.status === 200 || r.status === 401 || r.headers.get('x-runvo-maintenance') === '1' ? 0 : 1);"]
 
 CMD ["bun", "apps/server/src/main.ts"]

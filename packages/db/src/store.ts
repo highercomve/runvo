@@ -1,12 +1,17 @@
 import { constants, Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type RunId, reached } from "@runvo/core";
 import type { Job, Page, ReadTx, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 import { replaceFile } from "./disk";
 
-const migrations = ["001.sql", "002.sql", "003.sql", "004.sql", "006.sql", "007.sql", "008.sql", "009.sql", "010.sql"];
+const migrationsDir = join(import.meta.dir, "migrations");
+const migrations = readdirSync(migrationsDir)
+  .filter((name) => /^\d{3}\.sql$/.test(name))
+  .sort();
+const appSchema = migrations.length;
+const versionOf = (db: Database) => queries(db)<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
 const mib = 1024 * 1024;
 type Query = <R = unknown>(sql: string) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
 
@@ -68,23 +73,53 @@ export function storeProblem(database: string, installation: string): string | u
   return fits ? undefined : "The app's database has no installation id or belongs to another installation.";
 }
 
-function migrate(db: Database, setup: boolean, installation?: string): void {
-  const query = queries(db);
-  const version = query<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
-  if (version > migrations.length) throw new Error("This database needs a newer version of Runvo.");
-  if (!version && (!setup || query("SELECT 1 FROM sqlite_schema LIMIT 1").get())) throw new Error("The database has not been set up.");
+function migrate(db: Database, setup: boolean, installation?: string, beforeCommit?: () => void): void {
   transact(
     db,
     () => {
-      for (const [index, file] of migrations.entries()) {
-        if (index < version) continue;
-        db.run(readFileSync(`${import.meta.dir}/migrations/${file}`, "utf8"));
-        db.run(`PRAGMA user_version = ${index + 1}`);
-      }
+      const version = versionOf(db);
+      checkVersion(version, true);
+      if (!version && (!setup || queries(db)("SELECT 1 FROM sqlite_schema LIMIT 1").get())) throw new Error("The database has not been set up.");
+      for (const file of migrations.slice(version)) db.run(readFileSync(join(migrationsDir, file), "utf8"));
+      db.run(`PRAGMA user_version = ${appSchema}`);
+      if (!setup) reached("update.app_inside");
+      beforeCommit?.();
       if (setup && installation !== undefined) db.run(`PRAGMA application_id = ${markOf(installation)}`);
     },
     true,
   );
+}
+
+function checkVersion(version: number, allowOlder: boolean): void {
+  if (version > appSchema) throw new Error("This database needs a newer version of Runvo.");
+  if (version < appSchema && !allowOlder) throw new Error("Run ./update to update the app database.");
+}
+
+export function appVersion(file: string): number {
+  const db = new Database(file, { readonly: true });
+  try {
+    return versionOf(db);
+  } finally {
+    db.close(true);
+  }
+}
+
+export function migrateApp(file: string, installation?: string, beforeCommit?: () => void): void {
+  if (installation !== undefined) {
+    const problem = storeProblem(file, installation);
+    if (problem) throw new Error(problem);
+  }
+  const db = new Database(file, { readwrite: true, create: false });
+  try {
+    db.run("PRAGMA synchronous = FULL");
+    if (versionOf(db) !== appSchema) {
+      reached("update.app_before");
+      migrate(db, false, undefined, beforeCommit);
+      reached("update.app_after");
+    }
+  } finally {
+    db.close(true);
+  }
 }
 
 function reserve(db: Database, file: string, target: number, startup: boolean, setup = false): void {
@@ -134,9 +169,11 @@ function reserve(db: Database, file: string, target: number, startup: boolean, s
 function connect(file: string, setup: boolean, target: number, installation?: string): Database {
   const db = new Database(file, { readwrite: true, create: false, strict: true });
   try {
+    if (!setup) checkVersion(versionOf(db), false);
     db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1");
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1]));
-    migrate(db, setup, installation);
+    if (setup) migrate(db, true, installation);
+    else db.run("BEGIN EXCLUSIVE; COMMIT");
     reserve(db, file, target, true, setup);
     return db;
   } catch (error) {
@@ -150,6 +187,11 @@ export function createStore(file: string, installation?: string, target = 256 * 
     closeSync(openSync(file, "wx", 0o600));
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    const version = appVersion(file);
+    if (version > 0) {
+      checkVersion(version, false);
+      return;
+    }
   }
   connect(file, true, target, installation).close(true);
   const directory = openSync(dirname(file), "r");

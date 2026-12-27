@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { ok, type Result, refuse, type Time } from "@runvo/core";
 import type { Recovery, SealedMaster } from "./recovery";
 import { readRecoveryKey } from "./recovery";
-import { openStore } from "./store";
+import { migrateApp } from "./store";
 
 /** Format header for Runvo backup v2. */
 export const BACKUP_MAGIC = "RUNVO-BACKUP-2\n";
@@ -301,7 +301,8 @@ function readSealKeyIfConfirmed(db: Database, keysDir?: string): Buffer | undefi
   const sealPath = join(keysDir, "seal");
   if (!existsSync(sealPath)) return undefined;
   const key = readFileSync(sealPath);
-  return key.byteLength === 32 ? key : undefined;
+  const hash = readJsonRow<{ value?: string }>(db, "settings", "seal_hash")?.value;
+  return key.byteLength === 32 && (hash === undefined || createHash("sha256").update(key).digest("hex") === hash) ? key : undefined;
 }
 
 /**
@@ -781,8 +782,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
 
   // 2. Migrate older versions (refuses newer versions with "This database needs a newer version of Runvo.").
   try {
-    const store = openStore(database, 0);
-    store.close();
+    migrateApp(database);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not migrate the backup database.";
     return refuse("invalid", message);
@@ -923,6 +923,8 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       db.run("DELETE FROM settings WHERE id = 'setup_code'");
       db.run("DELETE FROM settings WHERE id = 'stop_all'");
       db.run("DELETE FROM settings WHERE id = 'locked'");
+      // A backup made during an update carries its mark.
+      db.run("DELETE FROM settings WHERE id = 'update'");
 
       // Cancel open approvals/asks
       if (tableExists(db, "asks")) {
