@@ -1,8 +1,8 @@
 import { lookup } from "node:dns/promises";
-import { chmodSync } from "node:fs";
+import { chmodSync, readFileSync } from "node:fs";
 import { BlockList, connect, createServer, isIP, isIPv4, type Socket } from "node:net";
 import { PROXY_SOCKET, type ProxyRule, proxyRule } from "@runvo/protocol";
-import { greeting } from "./hello";
+import { greeting, greetingLimit } from "./hello";
 
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -25,7 +25,15 @@ for (const [address, prefix] of [
 
 const hostname = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const timeoutMs = 10_000;
-const maxConnections = 2048;
+const maxConnections = 50 * 256;
+
+function connectionLimit(): number {
+  const limit = /^Max open files\s+(\d+|unlimited)/m.exec(readFileSync("/proc/self/limits", "utf8"))?.[1];
+  if (!limit || limit === "unlimited") return maxConnections;
+  const available = Math.max(0, Math.floor((Number(limit) - 64) / 2));
+  if (available < maxConnections) console.warn(`Proxy open-file limit ${limit} lowers capacity to ${available} connections`);
+  return Math.min(available, maxConnections);
+}
 const maxPerNetwork = 256;
 
 function subnet(value: string): BlockList | undefined {
@@ -37,7 +45,8 @@ function subnet(value: string): BlockList | undefined {
 }
 
 function proxyServers() {
-  const rules = new Map<string, { rule: ProxyRule; range: BlockList; never: BlockList; clients: Set<Socket> }>();
+  const rules = new Map<string, { rule: ProxyRule; range: BlockList; never: BlockList; clients: Map<Socket, string | undefined> }>();
+  const capacity = connectionLimit();
   const open = new Map<Socket, string | undefined>();
   const counts = new Map<string, number>();
   const lookups = new Map<string, number>();
@@ -52,7 +61,7 @@ function proxyServers() {
   function remove(id: string) {
     const previous = rules.get(id);
     rules.delete(id);
-    for (const client of previous?.clients ?? []) client.destroy();
+    for (const client of previous?.clients.keys() ?? []) client.destroy();
   }
   const control = Bun.serve({
     unix: PROXY_SOCKET,
@@ -66,11 +75,18 @@ function proxyServers() {
           const rule = parsed.data;
           const range = subnet(rule.subnet);
           if (!range || !rule.never.every(isIP)) return new Response("Invalid proxy addresses", { status: 400 });
-          if (JSON.stringify(rules.get(rule.network)?.rule) !== JSON.stringify(rule)) {
-            const never = new BlockList();
-            for (const address of rule.never) never.addAddress(address, isIPv4(address) ? "ipv4" : "ipv6");
+          const previous = rules.get(rule.network);
+          const never = new BlockList();
+          for (const address of rule.never) never.addAddress(address, isIPv4(address) ? "ipv4" : "ipv6");
+          if (previous && previous.rule.subnet === rule.subnet && previous.rule.execution === rule.execution && JSON.stringify(previous.rule.hosts) === JSON.stringify(rule.hosts)) {
+            previous.rule = rule;
+            previous.never = never;
+            for (const [client, address] of previous.clients) {
+              if (address && never.check(address)) client.destroy();
+            }
+          } else {
             remove(rule.network);
-            rules.set(rule.network, { rule, range, never, clients: new Set() });
+            rules.set(rule.network, { rule, range, never, clients: new Map() });
           }
           return new Response(null, { status: 204 });
         }
@@ -91,7 +107,7 @@ function proxyServers() {
     // Each step subnet has one proxy address, even before its rule is restored.
     const group = client.localAddress ?? "";
     const count = counts.get(group) ?? 0;
-    if (open.size >= maxConnections || count >= maxPerNetwork) {
+    if (open.size >= capacity || count >= maxPerNetwork) {
       client.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n", () => client.destroy());
       return;
     }
@@ -131,19 +147,13 @@ function proxyServers() {
       console.info(JSON.stringify({ host: name, bytes: 0, decision: "refused" }));
       client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () => client.destroy());
     }
-    if (
-      !match ||
-      open.get(client) !== match.rule.network ||
-      !name ||
-      lookingUp >= maxConnections ||
-      (match.rule.hosts !== "any_public" && !match.rule.hosts.some((entry) => entry.toLowerCase() === name))
-    ) {
+    if (!match || open.get(client) !== match.rule.network || !name || lookingUp >= capacity || (match.rule.hosts !== "any_public" && !match.rule.hosts.some((entry) => entry.toLowerCase() === name))) {
       return deny();
     }
     const network = match.rule.network;
     const pending = lookups.get(network) ?? 0;
     if (pending >= maxPerNetwork) return deny();
-    match.clients.add(client);
+    match.clients.set(client, undefined);
     client.once("close", () => match.clients.delete(client));
     lookingUp++;
     lookups.set(network, pending + 1);
@@ -162,8 +172,9 @@ function proxyServers() {
         }),
       ]);
       if (client.destroyed || !isIPv4(address) || blocked.check(address) || match.never.check(address) || rules.get(match.rule.network) !== match) return deny();
+      match.clients.set(client, address);
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      tunnel(client, head, name, address, match.rule.hosts !== "any_public", () => rules.get(match.rule.network) === match);
+      tunnel(client, head, name, address, match.rule.hosts !== "any_public", () => rules.get(match.rule.network) === match && !match.never.check(address));
     } catch {
       deny();
     } finally {
@@ -174,7 +185,9 @@ function proxyServers() {
 }
 
 function tunnel(client: Socket, head: Buffer, host: string, address: string, listed: boolean, current: () => boolean): void {
-  let input = Buffer.alloc(0);
+  const input = Buffer.allocUnsafe(greetingLimit);
+  const readGreeting = greeting(listed);
+  let length = 0;
   const timeout = setTimeout(() => refuse(), timeoutMs);
   client.once("close", () => clearTimeout(timeout));
   function refuse() {
@@ -182,10 +195,13 @@ function tunnel(client: Socket, head: Buffer, host: string, address: string, lis
     client.destroy();
   }
   function first(chunk: Buffer) {
-    if (input.length + chunk.length > 131072) return refuse();
-    input = Buffer.concat([input, chunk]);
-    const name = greeting(input, listed);
-    if (name === null) return;
+    const copied = chunk.copy(input, length);
+    length += copied;
+    const name = readGreeting(input.subarray(0, length));
+    if (name === null) {
+      if (length === greetingLimit) refuse();
+      return;
+    }
     clearTimeout(timeout);
     client.off("data", first);
     if (name !== host || !current()) return refuse();
@@ -198,7 +214,8 @@ function tunnel(client: Socket, head: Buffer, host: string, address: string, lis
         return;
       }
       connected = true;
-      upstream.write(input);
+      upstream.write(input.subarray(0, length));
+      if (copied < chunk.length) upstream.write(chunk.subarray(copied));
       upstream.pipe(client);
       client.pipe(upstream);
     });

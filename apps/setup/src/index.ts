@@ -63,7 +63,8 @@ function writeSetupState(stateDir: string, state: SetupState): void {
   const data = `${JSON.stringify(state)}\n`;
   let fd: number | undefined;
   try {
-    fd = openSync(temp, "wx", 0o600);
+    // Only an id, and `./start` reads it as an ordinary user.
+    fd = openSync(temp, "wx", 0o644);
     writeSync(fd, data);
     fsyncSync(fd);
     closeSync(fd);

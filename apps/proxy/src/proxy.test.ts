@@ -31,16 +31,19 @@ test("reads a TLS hostname across records and refuses an encrypted listed greeti
   const body = hello("Allowed.Test");
   const first = record(body.subarray(0, 15));
   const second = record(body.subarray(15));
-  expect(greeting(first, true)).toBeNull();
-  expect(greeting(Buffer.concat([first, second]), true)).toBe("allowed.test");
-  expect(greeting(record(hello("allowed.test", true)), true)).toBe("");
-  expect(greeting(Buffer.from("GET / HTTP/1.1\r\n"), true)).toBe("");
+  const read = greeting(true);
+  expect(read(first)).toBeNull();
+  expect(read(Buffer.concat([first, second]))).toBe("allowed.test");
+  expect(greeting(true)(record(hello("allowed.test", true)))).toBe("");
+  expect(greeting(true)(Buffer.from("GET / HTTP/1.1\r\n"))).toBe("");
+  const tooMany = Buffer.concat([...body.subarray(0, 16)].map((byte) => record(Buffer.from([byte]))).concat(record(body.subarray(16))));
+  expect(greeting(true)(tooMany)).toBe("");
 });
 
 const dockerTest = process.env.RUNVO_DOCKER === "1" ? test : test.skip;
 
 async function docker(...args: string[]): Promise<string> {
-  const job = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(30_000) });
+  const job = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(args.includes("rm") ? 60_000 : 30_000) });
   const [code, out, error] = await Promise.all([job.exited, new Response(job.stdout).text(), new Response(job.stderr).text()]);
   if (code !== 0) throw new Error(`Docker ${args[0]} failed (${code}) ${error.trim()}`);
   return out.trim();
@@ -53,7 +56,7 @@ dockerTest(
       .flat()
       .find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
     if (!lan) throw new Error("A LAN address is required for this Docker test");
-    const lanService = Bun.serve({ hostname: lan, port: 0, fetch: () => new Response("LAN service") });
+    const lanService = Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response("LAN service") });
     const folder = mkdtempSync(join(tmpdir(), "runvo-r7-proxy-"));
     const holders = join(folder, "holders");
     const socket = join(folder, "proxy.sock");
@@ -63,10 +66,13 @@ dockerTest(
     const containers: string[] = [];
     const networks: string[] = [];
     const sandbox = ["--pull=never", "--user=1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", ...label];
+    const errors: unknown[] = [];
     try {
       for (let index = 0; index < 2; index++) {
         networks.push(await docker("network", "create", ...label, "--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated", "--subnet", `10.214.${index}.0/28`, `${run}-${index}`));
       }
+      const transit = await docker("network", "create", ...label, "--internal", "--subnet", "11.213.0.0/28", `${run}-transit`);
+      networks.push(transit);
       const [stepNetwork, neighborNetwork] = networks;
       if (!stepNetwork || !neighborNetwork) throw new Error("Missing test network");
       const proxy = await docker(
@@ -78,7 +84,7 @@ dockerTest(
         "--ip=10.214.0.2",
         "--add-host=private.test:127.0.0.1",
         "--add-host=gate.test:1.0.0.1",
-        "--add-host=public.test:1.1.1.1",
+        "--add-host=public.test:11.213.0.3",
         `--add-host=lan.test:${lan}`,
         "-v",
         `${root}:/work:ro`,
@@ -89,6 +95,23 @@ dockerTest(
         "/work/apps/proxy/src/index.ts",
       );
       containers.push(proxy);
+      await docker("network", "connect", transit, proxy);
+      containers.push(
+        await docker(
+          "run",
+          "-d",
+          ...sandbox,
+          "--network",
+          transit,
+          "--ip=11.213.0.3",
+          "--sysctl=net.ipv4.ip_unprivileged_port_start=0",
+          "--entrypoint=bun",
+          "harnessnitor-m0",
+          "-e",
+          'import { createServer } from "node:net"; createServer(c=>c.on("data",()=>c.write("relay"))).listen(443,"0.0.0.0")',
+        ),
+      );
+
       await docker("network", "connect", "--ip", "10.214.1.2", neighborNetwork, proxy);
       const neighbor = await docker(
         "run",
@@ -153,9 +176,47 @@ dockerTest(
       expect(await probe("10.214.0.2", 3128, "private.test:443")).toBe("403");
       expect(await probe("10.214.0.2", 3128, "gate.test:443")).toBe("403");
       expect(await probe("10.214.0.2", 3128, "public.test:443", record(hello("other.test")).toString("hex"))).toBe("greeting closed");
+      expect(await probe("10.214.0.2", 3128, "public.test:443", record(hello("public.test")).toString("hex"))).toBe("relayed");
+      const waitFor = async (name: string) => {
+        for (let retry = 0; retry < 100 && !existsSync(join(folder, name)); retry++) await Bun.sleep(20);
+        expect(existsSync(join(folder, name))).toBe(true);
+      };
+      await docker(
+        "exec",
+        "-d",
+        client,
+        "bun",
+        "-e",
+        `
+        import { connect } from "node:net";
+        import { existsSync, writeFileSync } from "node:fs";
+        const socket = connect(3128, "10.214.0.2", () => socket.write("CONNECT public.test:443 HTTP/1.1\\r\\n\\r\\n"));
+        socket.setTimeout(8000, () => socket.destroy());
+        socket.on("error", () => socket.destroy());
+        socket.once("close", () => writeFileSync("/test/tunnel-closed", ""));
+        socket.once("data", () => {
+          socket.write(Buffer.from("${record(hello("public.test")).toString("hex")}", "hex"));
+          socket.once("data", async () => {
+            writeFileSync("/test/tunnel-ready", "");
+            while (!existsSync("/test/tunnel-continue") && !socket.destroyed) await Bun.sleep(20);
+            if (socket.destroyed) return;
+            socket.once("data", () => writeFileSync("/test/tunnel-survived", ""));
+            socket.write("still connected");
+          });
+        });
+      `,
+      );
+      await waitFor("tunnel-ready");
+      expect((await request("PUT", "", { ...rule, never: [...rule.never, "192.0.2.2"] })).status).toBe(204);
+      await Bun.write(join(folder, "tunnel-continue"), "");
+      await waitFor("tunnel-survived");
+      expect((await request("PUT", "", { ...rule, never: [...rule.never, "11.213.0.3"] })).status).toBe(204);
+      await waitFor("tunnel-closed");
+      expect((await request("PUT", "", rule)).status).toBe(204);
+
       expect(await docker("logs", proxy)).toContain('{"host":"public.test","bytes":0,"decision":"refused"}');
       expect(await docker("exec", proxy, "bun", "-e", 'console.log(await fetch("http://10.214.1.3:8099").then(r=>r.text()))')).toBe("ready");
-      expect(await probe("10.214.0.1", 3128)).toBe("closed");
+      expect(await probe("10.214.0.1", Number(lanService.url.port))).toBe("closed");
       expect(await probe("10.214.1.3", 8099)).toBe("closed");
       expect(await probe("10.214.1.2", 3128)).toBe("closed");
       expect((await request("DELETE", `/${stepNetwork}`)).status).toBe(204);
@@ -171,7 +232,7 @@ dockerTest(
       expect(await probe("10.214.0.2", 3128, "public.test:443")).toBe("403");
       expect((await request("PUT", "", rule)).status).toBe(204);
       expect(await probe("10.214.0.2", 3128, "public.test:443")).toBe("200");
-      expect(await (await fetch(lanService.url, { proxy: "", signal: AbortSignal.timeout(3000) })).text()).toBe("LAN service");
+      expect(await (await fetch(`http://${lan}:${lanService.port}`, { proxy: "", signal: AbortSignal.timeout(3000) })).text()).toBe("LAN service");
       expect((await request("PUT", "", { ...rule, hosts: "any_public" })).status).toBe(204);
       expect(await probe("10.214.0.2", 3128, "lan.test:443")).toBe("403");
       expect(await probe("10.214.0.2", 3128, `lan.test:${lanService.port}`)).toBe("403");
@@ -199,15 +260,19 @@ dockerTest(
       expect(existsSync(holders)).toBe(true);
       expect(await probe("10.214.0.2", 3128, "public.test:443")).toBe("503");
       expect(await probe("10.214.1.2", 3128, "public.test:443", "", neighbor)).toBe("200");
+    } catch (error) {
+      errors.push(error);
     } finally {
       lanService.stop(true);
+      if (containers.length) await docker("rm", "-f", ...containers).catch((error) => errors.push(error));
+      if (networks.length) await docker("network", "rm", ...networks).catch((error) => errors.push(error));
       try {
-        if (containers.length) await docker("rm", "-f", ...containers);
-        if (networks.length) await docker("network", "rm", ...networks);
-      } finally {
         rmSync(folder, { recursive: true, force: true });
+      } catch (error) {
+        errors.push(error);
       }
     }
+    if (errors.length) throw errors[0];
   },
-  150_000,
+  180_000,
 );

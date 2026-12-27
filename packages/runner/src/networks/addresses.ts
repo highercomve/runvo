@@ -1,4 +1,4 @@
-import { isIP } from "node:net";
+import { isIP, isIPv4 } from "node:net";
 
 export const readInterval = 10 * 60 * 1000;
 export const maxAge = 24 * 60 * 60 * 1000;
@@ -14,28 +14,26 @@ export function addressInventory(now: () => number, read: () => Promise<string[]
       attempted = time;
       const addresses = await read().catch(() => undefined);
       if (Array.isArray(addresses) && addresses.length && addresses.every((address) => typeof address === "string" && isIP(address))) {
-        snapshot = { addresses: [...new Set(addresses)].sort(), readAt: now() };
-        save(snapshot);
+        const ipv4 = [...new Set(addresses.filter(isIPv4))].sort();
+        if (ipv4.length) {
+          snapshot = { addresses: ipv4, readAt: now() };
+          save(snapshot);
+        }
       }
     }
-    return snapshot && now() - snapshot.readAt <= maxAge ? snapshot.addresses : undefined;
+    if (!snapshot || now() - snapshot.readAt > maxAge) return;
+    const ipv4 = snapshot.addresses.filter(isIPv4);
+    if (ipv4.length) return ipv4;
   };
 }
 
-// In the host network namespace both proc files expose the host's interface addresses.
+// In the host network namespace proc exposes the host's IPv4 addresses.
 const readProc = String.raw`
 import { readFile } from "node:fs/promises";
 const timeout = setTimeout(() => process.exit(1), 10000);
 const fib = await readFile("/proc/net/fib_trie", "utf8");
 const ipv4 = Array.from(fib.matchAll(/\|-- ([0-9.]+)\s+\/32 host LOCAL/g), ([, ip]) => ip);
-let ipv6 = [];
-try {
-  ipv6 = (await readFile("/proc/net/if_inet6", "utf8")).split("\n").filter(Boolean)
-    .map(line => line.slice(0, 32).match(/.{4}/g).join(":"));
-} catch (error) {
-  if (error.code !== "ENOENT") throw error;
-}
-console.log(JSON.stringify([...new Set([...ipv4, ...ipv6])]));
+console.log(JSON.stringify([...new Set(ipv4)]));
 clearTimeout(timeout);
 `;
 

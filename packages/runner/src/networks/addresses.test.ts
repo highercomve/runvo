@@ -21,10 +21,10 @@ test("address inventory retries every ten minutes and stops using a day-old fail
   expect(readings).toBe(1);
   time = readInterval;
   response = ["192.0.2.4", "::1", "192.0.2.4"];
-  expect(await inventory()).toEqual(["192.0.2.4", "::1"]);
+  expect(await inventory()).toEqual(["192.0.2.4"]);
   response = undefined;
   time += maxAge - 1;
-  expect(await inventory()).toEqual(["192.0.2.4", "::1"]);
+  expect(await inventory()).toEqual(["192.0.2.4"]);
   time += 2;
   expect(await inventory()).toBeUndefined();
   time += readInterval;

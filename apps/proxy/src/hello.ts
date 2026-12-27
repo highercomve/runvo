@@ -1,27 +1,33 @@
 // null means the client has more to send. An empty string means the greeting is refused.
-export function greeting(input: Buffer, listed: boolean): string | null {
+export const greetingLimit = 32 * 1024;
+
+export function greeting(listed: boolean) {
   const chunks: Buffer[] = [];
   let offset = 0;
   let size = 0;
   let length = 0;
-  while (offset + 5 <= input.length) {
-    if (input[offset] !== 22 || input[offset + 1] !== 3) return "";
-    const end = offset + 5 + input.readUInt16BE(offset + 3);
-    const record = input.subarray(offset + 5, end);
-    if (end === offset + 5 || end - offset - 5 > 16384) return "";
-    if (end > input.length) return null;
-    chunks.push(record);
-    size += record.length;
-    offset = end;
-    if (!length && size >= 4) {
-      const header = Buffer.concat(chunks, 4);
-      if (header[0] !== 1) return "";
-      length = 4 + header.readUIntBE(1, 3);
-      if (length > 65536) return "";
+  return (input: Buffer): string | null => {
+    while (offset + 5 <= input.length) {
+      if (chunks.length === 16) return "";
+      if (input[offset] !== 22 || input[offset + 1] !== 3) return "";
+      const end = offset + 5 + input.readUInt16BE(offset + 3);
+      const record = input.subarray(offset + 5, end);
+      if (end === offset + 5 || end - offset - 5 > 16384) return "";
+      if (end > greetingLimit) return "";
+      if (end > input.length) return null;
+      chunks.push(record);
+      size += record.length;
+      offset = end;
+      if (!length && size >= 4) {
+        const header = Buffer.concat(chunks, 4);
+        if (header[0] !== 1) return "";
+        length = 4 + header.readUIntBE(1, 3);
+        if (length > greetingLimit) return "";
+      }
+      if (length && size >= length) return serverName(Buffer.concat(chunks, length), listed);
     }
-    if (length && size >= length) return serverName(Buffer.concat(chunks, length), listed);
-  }
-  return null;
+    return offset >= greetingLimit || chunks.length === 16 ? "" : null;
+  };
 }
 
 function serverName(hello: Buffer, listed: boolean): string {
