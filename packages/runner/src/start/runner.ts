@@ -255,7 +255,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return null;
     },
     read_artifact: (file) => files.artifact(file),
-    async cleanup(execution) {
+    async cleanup(execution, _disposition, keep) {
       if (!journal.row(execution)) return null;
       if (!isOver(execution)) throw new Error("It is still running, so it can't be cleaned up.");
       reached("runner.cleaning");
@@ -263,7 +263,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const row = known(execution);
       await containers.remove(row.containerId ?? nameOf(execution));
       await networks.remove(execution);
-      await files.remove({ execution, privateOnly: false });
+      await files.remove({ execution, privateOnly: keep === "files" });
       journal.write({ ...row, cleaned: true });
       return null;
     },

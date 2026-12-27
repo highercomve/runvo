@@ -1,4 +1,96 @@
-import { notBuilt } from "@runvo/core";
+import { ok, type RunId, reached, refuse, runRules } from "@runvo/core";
+import { given } from "@runvo/ports";
 import type { Make, Runs } from "../interfaces";
+import { unfinished } from "../projects";
+import { byOwner, startRun } from "../starts/request";
+import { addJobs, apply, unfinishedRuns } from "./change";
+import { previewOf, runLine, runView } from "./view";
+import { makeWork } from "./work";
 
-export const makeRuns: Make<Runs> = () => notBuilt("Runs");
+const PAGE = 50;
+const LINES = 1000;
+
+export const makeRuns: Make<Runs> = (ports, all) => {
+  const { store, logs, clock } = ports;
+  const missing = () => refuse("not_found", "There is no such run.");
+
+  return {
+    ...makeWork(ports, all),
+    apply: (tx, run, event) => apply(tx, clock, run, event),
+    create(tx, { pipeline, inputs, by, startKey }, compiled, trust) {
+      const id = clock.newId() as RunId;
+      const first = tx.claim(startKey, id);
+      if (first !== id) return first;
+      const project = tx.table("pipelines").get(pipeline)?.project;
+      const version = tx.table("start_requests").get(startKey)?.version;
+      if (!project || version === undefined) throw new Error("a run needs its pipeline and its start request");
+      const { facts, jobs } = runRules.begin(id, compiled, inputs, given(clock));
+      const begin = clock.now();
+      tx.table("runs").add({ id, project, pipeline, version, startKey, by, trust, facts, state: facts.state, begin });
+      tx.events.add({ at: begin, about: { run: id, project }, is: "run", data: null, by });
+      addJobs(tx, clock, facts, jobs);
+      return id;
+    },
+    stopAll(tx) {
+      for (const { id, facts } of unfinishedRuns(tx)) apply(tx, clock, id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: facts.basis });
+    },
+
+    async "run.list"(_who, { project, pipeline, state, next }) {
+      return ok(
+        store.read((tx) => {
+          const rows = tx.table("runs").find({ project, pipeline, state }, { limit: PAGE + 1, ...(next && { next }) });
+          const items = rows.slice(0, PAGE).map((row) => runLine(tx, row));
+          const last = rows.length > PAGE ? items.at(-1)?.id : undefined;
+          return { items, ...(last && { next: last }) };
+        }),
+      );
+    },
+    async "run.get"(_who, { id }) {
+      return store.read((tx) => {
+        const row = tx.table("runs").get(id);
+        return row ? ok(runView(tx, row)) : missing();
+      });
+    },
+    async "run.press"(who, { id, button, step, basis }, request) {
+      const pressed = store.change((tx) => {
+        const row = tx.table("runs").get(id);
+        if (!row) return missing();
+        let shown: RunId | undefined = id;
+        if (button === "restart_run") {
+          if (unfinished(row.state)) return refuse("not_allowed", "This run isn't over yet.");
+          const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: `again:${request}`, ...byOwner(who) }, row.version);
+          if (!started.ok) return started;
+          shown = started.value.run;
+        } else {
+          const done = apply(tx, clock, id, { is: "tap", button, by: who.actor, basis: basis === String(row.facts.basis) ? row.facts.basis : -1, ...(step && { step }) });
+          if (!done.ok) return done;
+        }
+        const now = shown && tx.table("runs").get(shown);
+        return now ? ok(runView(tx, now)) : missing();
+      });
+      if (pressed.ok) reached(button === "restart_run" ? "server.start_saved" : button === "stop_run" || button === "stop_step" ? "server.stop_saved" : "server.restart_saved");
+      return pressed;
+    },
+    async "run.log"(_who, { execution, from }) {
+      const row = store.read((tx) => tx.table("executions").get(execution));
+      if (!row) return refuse("not_found", "There is no such log.");
+      const begin = from < 0 ? Math.max(0, row.position + from) : from;
+      const count = Math.min(LINES, row.position - begin);
+      const lines = count > 0 ? await logs.read(execution, begin, count) : [];
+      const next = begin + lines.length;
+      return ok({ lines, next, over: row.logOver && next >= row.position, ...(row.logMissing && { missing: row.logMissing }) });
+    },
+    // Only agents have activity, and there are none yet.
+    "run.activity": async () => ok({ items: [] }),
+    async "run.files"(_who, { id }) {
+      return store.read((tx) => {
+        if (!tx.table("runs").get(id)) return missing();
+        const kept = tx
+          .table("artifacts")
+          .find({ run: id })
+          .filter((file) => file.removedAt === undefined);
+        return ok(kept.reverse().map((file) => ({ id: file.id, step: file.step, name: file.name, size: file.size, preview: previewOf(file.name) })));
+      });
+    },
+  };
+};

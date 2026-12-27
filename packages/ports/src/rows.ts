@@ -52,7 +52,10 @@ export interface Tables {
     logOver: boolean;
     logMissing?: string;
     disposition?: "saved" | "dropped";
+    /** Container and network are gone. */
     cleaned: boolean;
+    /** The step's own files are gone too. */
+    filesGone?: boolean;
     begin: Time;
     end?: Time;
   };

@@ -213,7 +213,7 @@ test.concurrent("while Docker can't be reached nothing is released, and a Stop s
   expect(await runner.stop(execution, "stopped")).toEqual({ confirmed: true });
   await Bun.sleep(400);
   expect(await runner.inspect(execution)).toMatchObject({ state: "running" });
-  await expect(runner.cleanup(execution, "saved")).rejects.toThrow("still running");
+  await expect(runner.cleanup(execution, "saved", "nothing")).rejects.toThrow("still running");
   t.docker.up = true;
   expect(await over(runner, execution)).toMatchObject({ ending: { success: false, reason: "stopped" } });
 });
@@ -344,11 +344,11 @@ test.concurrent("clean-up needs quiet, removes everything and can be repeated", 
   const spec = specOf();
   await runner.launch(spec);
   await until(() => t.boxes.get(nameOf(spec.execution))?.state === "running");
-  await expect(runner.cleanup(spec.execution, "saved")).rejects.toThrow("still running");
+  await expect(runner.cleanup(spec.execution, "saved", "nothing")).rejects.toThrow("still running");
   t.boxes.set(nameOf(spec.execution), { state: "exited", exit: 0 });
   await over(runner, spec.execution);
-  await runner.cleanup(spec.execution, "saved");
-  await runner.cleanup(spec.execution, "saved");
+  await runner.cleanup(spec.execution, "saved", "nothing");
+  await runner.cleanup(spec.execution, "saved", "nothing");
   expect(t.boxes.size + t.networks.made.size).toBe(0);
   expect(await runner.launch(spec)).toMatchObject({ admitted: true, facts: { state: "over", why: "cleaned up" } });
 });

@@ -73,7 +73,8 @@ export interface RunnerRequests {
   take_back(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   delete_files(files: c.FileId[]): Promise<null>;
-  cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped"): Promise<null>;
+  /** Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
+  cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
   prepare_image(name: string): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
   set_allowed_images(digests: string[]): Promise<null>;
   auth_session(login: c.LoginId, agent: c.AgentName): Promise<{ execution: c.ExecutionId; folder: string }>;
@@ -110,7 +111,7 @@ export const runnerInputs = {
   take_back: z.tuple([file, execution]),
   copy: z.tuple([file, execution]),
   delete_files: z.tuple([z.array(file)]),
-  cleanup: z.tuple([execution, z.enum(["saved", "dropped"])]),
+  cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
   prepare_image: z.tuple([z.string()]),
   set_allowed_images: z.tuple([z.array(z.string())]),
   auth_session: z.tuple([login, z.string()]),

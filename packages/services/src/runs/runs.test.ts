@@ -1,0 +1,312 @@
+import { expect, test } from "bun:test";
+import type { ExecutionId, FileId, PipelineId, RunId } from "@runvo/core";
+import { ok, refuse } from "@runvo/core";
+import type { Backend, Clock } from "@runvo/ports";
+import { makeWorld, type Play, pipeline, request, savePipeline, script, who } from "./world.test";
+
+const FILE = "01900000-0000-7000-8000-00000000000f" as FileId;
+type World = ReturnType<typeof makeWorld>;
+
+async function start(yaml: string, play?: Play, change?: (backend: Backend, clock: Clock) => Partial<Backend>, inputs = {}) {
+  const world = makeWorld(play, change);
+  const program = world.live();
+  const { services } = program;
+  const id = await savePipeline(program, yaml);
+  world.boot(program);
+  const started = await services.starts["start.now"](who, { pipeline: id, inputs }, request("start"));
+  if (!started.ok || !started.value.run) throw new Error(JSON.stringify(started));
+  const run = started.value.run;
+  const until = async (state: string) => {
+    if (!(await world.pass(400, () => world.facts(run).state === state))) throw new Error(`still ${world.facts(run).state}`);
+  };
+  const press = async (button: "stop_run" | "resume_run" | "restart_run" | "restart_step" | "continue_anyway", step?: string) =>
+    services.runs["run.press"](who, { id: run, button, basis: String(world.facts(run).basis), ...(step && { step }) }, request(`press ${button}`));
+  const view = async ({ runs } = services, id: RunId = run) => {
+    const answer = await runs["run.get"](who, { id }, request("get"));
+    if (!answer.ok) throw new Error("no view");
+    return answer.value;
+  };
+  return { world, services, program, pipeline: id, run, until, press, view };
+}
+const execution = (world: World, step: string) => world.rows().find((row) => row.step === step)?.id as ExecutionId;
+
+test("each step gets its values, and the files of the step before it", async () => {
+  const env = (name: string, value: string) => `    env:\n      ${name}: \${{ ${value} }}\n`;
+  const one = script("one", `${env("WHO", "inputs.who")}    timeout: 5m\n`);
+  const two = script("two", `${env("SAID", "steps.one.output")}    resources: { memory: 512m, cpu: 1 }\n`);
+  const yaml = `${pipeline(one, two, script("three", "    workspace: none\n"))}inputs:\n  who: { type: string, default: Ada }\n`;
+  const { world, until, view } = await start(yaml);
+  await until("succeeded");
+  const [first, second, third] = ["one", "two", "three"].map((step) => world.launched(step)[0]);
+  expect(first?.spec).toMatchObject({ env: { WHO: "Ada" }, files: { from: "empty" }, hosts: "any_public", limits: { seconds: 300 }, image: `alpine@sha256:${"a".repeat(64)}` });
+  expect(second?.spec).toMatchObject({ env: { SAID: "from one" }, files: { from: first?.files }, limits: { memoryMb: 512, cpu: 1 } });
+  expect(third?.spec).toMatchObject({ files: { from: "none" } });
+  expect(await view()).toMatchObject({
+    state: "succeeded",
+    end: expect.any(Number),
+    steps: [{ state: "succeeded", executions: [first?.spec.execution] }, { state: "succeeded" }, { state: "succeeded" }],
+    buttons: expect.arrayContaining([{ name: "restart_run", runsAgain: [] }]),
+  });
+});
+
+test("a lost answer changes nothing", async () => {
+  for (const name of ["launch", "collect", "publish", "cleanup"] as const) {
+    for (const when of ["before", "after"] as const) {
+      const { world, until } = await start(pipeline(script("one"), script("two")));
+      world.runner.lose(name, when);
+      await until("succeeded");
+      await world.pass(100, world.idle);
+      expect(world.runner.executions.size).toBe(2);
+      expect(world.broken()).toEqual([]);
+    }
+  }
+});
+
+test("while the runner is away nothing changes, and then it goes on", async () => {
+  const { world, run, until, press } = await start(pipeline(script("one"), script("two")), (step) => (step === "one" ? { success: true } : "never"));
+  await world.pass(400, () => world.facts(run).attempts[1]?.state === "running");
+  world.runner.power(false);
+  await press("stop_run");
+  await world.pass(200, () => false);
+  expect(world.facts(run)).toMatchObject({ state: "running", attempts: [{ state: "succeeded" }, { state: "running" }] });
+  const before = world.runner.asked.length;
+  world.runner.power(true);
+  await until("stopped");
+  // Every open Stop is sent before anything else that could start something.
+  expect(world.runner.asked[before]?.request).toBe("stop");
+  expect(world.broken()).toEqual([]);
+});
+
+test("files that a power cut may have shortened are no success, and nothing runs again without a tap", async () => {
+  const cut = (runner: Backend): Partial<Backend> => ({
+    async inspect(id) {
+      const facts = await runner.inspect(id);
+      return facts?.state === "over" ? { ...facts, log: "lost", result: "lost" } : facts;
+    },
+  });
+  const { world, run, services, until, press, view } = await start(pipeline(script("one"), script("two")), undefined, cut);
+  await until("failed");
+  await world.pass(50, () => false);
+  expect((await view()).steps).toMatchObject([{ state: "lost" }, { state: "waiting" }]);
+  expect(world.runner.executions.size).toBe(1);
+  expect(await services.runs["run.log"](who, { execution: execution(world, "one"), from: 0 }, request("log"))).toMatchObject({ ok: true, value: { over: true, missing: expect.any(String) } });
+  // Its files stay for Resume, and only a person may accept it.
+  expect(world.runner.asked.filter((asked) => asked.request === "cleanup").map((asked) => asked.what[2])).toEqual(["files"]);
+  expect(await press("continue_anyway", "one")).toMatchObject({ ok: true });
+  await world.pass(400, () => world.facts(run).attempts[1]?.state === "lost");
+  expect(world.launched("two")).toHaveLength(1);
+});
+
+test("a step that the runner has forgotten is unclear, and fenced first", async () => {
+  const { world, run, until } = await start(
+    pipeline(script("one")),
+    () => "never",
+    (runner) => ({ inspect: async (id) => (await runner.inspect(id)) && null }),
+  );
+  await until("failed");
+  expect(world.facts(run).attempts[0]?.state).toBe("lost");
+  expect(world.runner.asked.some((asked) => asked.request === "stop")).toBe(true);
+});
+
+const withArtifact = (pieces: string[], size: number) => (runner: Backend) => ({
+  collect: async (id: ExecutionId) => {
+    const found = await runner.collect(id);
+    return found.ok ? ok({ ...found.value, artifacts: [{ id: FILE, name: "report.txt", size }] }) : found;
+  },
+  async *read_artifact() {
+    for (const piece of pieces) yield Buffer.from(piece).toString("base64");
+  },
+});
+
+test("artifacts are kept before the result counts", async () => {
+  const { world, services, run, until } = await start(pipeline(script("one")), undefined, withArtifact(["all ", "good"], 8));
+  await until("succeeded");
+  expect(await services.runs["run.files"](who, { id: run }, request("files"))).toEqual(ok([{ id: FILE, step: "one", name: "report.txt", size: 8, preview: "text" }]));
+  const kept: Uint8Array[] = [];
+  for await (const piece of world.files.read(FILE)) kept.push(piece);
+  expect(Buffer.concat(kept).toString()).toBe("all good");
+});
+
+test("an artifact that isn't whole fails the step", async () => {
+  const { until, view, services, run } = await start(pipeline(script("one")), undefined, withArtifact(["all "], 8));
+  await until("failed");
+  expect((await view()).steps).toMatchObject([{ state: "failed", reason: "The file report.txt can't be saved." }]);
+  expect(await services.runs["run.files"](who, { id: run }, request("files"))).toEqual(ok([]));
+});
+
+test("files that can't be published go back, and the step has failed", async () => {
+  const { world, until, view } = await start(pipeline(script("one"), script("two")), undefined, () => ({ publish: async () => refuse("unavailable", "The disk is full.") }));
+  await until("failed");
+  expect((await view()).steps).toMatchObject([{ state: "failed", reason: "The disk is full." }, { state: "waiting" }]);
+  expect(world.runner.asked.some((asked) => asked.request === "take_back")).toBe(true);
+  expect(Object.values(world.store.everything().tables.generations ?? {})).toMatchObject([{ state: "taken_back" }]);
+});
+
+test("a refusal that isn't final is tried again and uses up no try", async () => {
+  let full = true;
+  const { world, until } = await start(pipeline(script("one")), undefined, (runner) => ({
+    async launch(spec) {
+      if (!full) return runner.launch(spec);
+      full = false;
+      return { admitted: false, why: "disk_full", again: true };
+    },
+  }));
+  await until("succeeded");
+  expect(world.runner.executions.size).toBe(1);
+});
+
+test("a step waits for its image, and one that can't be fetched is refused with its reason", async () => {
+  let arrived = () => {};
+  const fetched = new Promise<void>((done) => (arrived = done));
+  const { world, run, until } = await start(pipeline(script("one")), undefined, (runner) => ({ prepare_image: (name) => fetched.then(() => runner.prepare_image(name)) }));
+  await world.pass(50, () => false);
+  expect(world.facts(run).attempts[0]?.state).toBe("starting");
+  expect(world.runner.executions.size).toBe(0);
+  arrived();
+  await until("succeeded");
+
+  const other = makeWorld();
+  const program = other.live();
+  other.boot(program);
+  const id = await savePipeline(program, pipeline(script("one")).replace("alpine", "missing"));
+  await other.pass(20, () => false);
+  expect(await program.services.starts["start.now"](who, { pipeline: id, inputs: {} }, request("a"))).toMatchObject({
+    ok: false,
+    problems: [{ text: expect.stringContaining("There is no image missing:3.") }],
+  });
+});
+
+test("a job that takes longer than its lease is still done once", async () => {
+  let asked = 0;
+  const { until } = await start(pipeline(script("one")), undefined, (runner, clock) => ({
+    async collect(id) {
+      asked++;
+      await new Promise<void>((done) => void clock.after(25_000, done));
+      return runner.collect(id);
+    },
+  }));
+  await until("succeeded");
+  // Once to collect, once to publish.
+  expect(asked).toBe(2);
+});
+
+test("a log opens at its end, and pages hear about each new line and each change", async () => {
+  const { world, services, run, until } = await start(pipeline(script("one")));
+  await until("succeeded");
+  const log = (from: number) => services.runs["run.log"](who, { execution: execution(world, "one"), from }, request("log"));
+  expect(await log(0)).toMatchObject({ ok: true, value: { lines: [{ text: "one 1" }, { text: "one 2" }, { text: "one 3" }], next: 3, over: true } });
+  expect(await log(-1)).toMatchObject({ ok: true, value: { lines: [{ text: "one 3" }], next: 3 } });
+  expect(await log(-1000)).toMatchObject({ ok: true, value: { lines: [{ position: 0 }, {}, {}] } });
+  const events = world.store.everything().events;
+  const lines = events.filter((event) => event.is === "log" && event.about.execution === execution(world, "one")).map((event) => event.data as { from: number; to: number });
+  expect(lines[0]?.from).toBe(0);
+  expect(lines.at(-1)?.to).toBe(3);
+  expect(lines.slice(1).every((next, i) => next.from === lines[i]?.to)).toBe(true);
+  expect(events.some((event) => event.is === "run" && event.about.run === run)).toBe(true);
+});
+
+test("a database that is older than a log locks the app, and nothing starts", async () => {
+  const { world, program, run } = await start(pipeline(script("one"), script("two")), () => "never");
+  await world.pass(400, () => (world.rows()[0]?.position ?? 0) > 1);
+  program.dead = true;
+  world.store.change((tx) => {
+    const row = tx.table("executions").find()[0];
+    if (row) tx.table("executions").replace(row, { ...row, position: 0 });
+  });
+  const next = world.live();
+  world.boot(next);
+  await world.pass(50, () => false);
+  expect(next.services.system.locked()).toBe("The database is older than the log.");
+  expect(world.runner.asked.some((asked) => asked.request === "lock")).toBe(true);
+  expect(world.runner.executions.size).toBe(1);
+  expect(world.facts(run).attempts[1]?.state).toBe("pending");
+});
+
+test("Stop everything stops each run", async () => {
+  const { world, services, pipeline: id, until } = await start(pipeline(script("one")), () => "never");
+  await services.starts["start.now"](who, { pipeline: id, inputs: {} }, request("second"));
+  await world.pass(400, () => world.runner.executions.size === 2);
+  await services.system["system.stop_everything"](who, {}, request("all"));
+  await until("stopped");
+  await world.pass(50, () => false);
+  expect(await services.runs["run.list"](who, {}, request("list"))).toMatchObject({ ok: true, value: { items: [{ state: "stopped" }, { state: "stopped" }] } });
+});
+
+test("a run that is over can be started as a new one, with the same inputs and version", async () => {
+  const yaml = `${pipeline(script("one"))}inputs:\n  who: { type: string }\n`;
+  const { world, services, run, pipeline: id, press, view, until } = await start(yaml, undefined, undefined, { who: "Ada" });
+  expect(await press("restart_run")).toMatchObject({ ok: false });
+  await until("succeeded");
+  const saved = await services.pipelines["pipeline.get"](who, { id }, request("g"));
+  if (!saved.ok) throw new Error("no pipeline");
+  await services.pipelines["pipeline.save"](who, { project: saved.value.project, id, basedOn: 1, yaml: pipeline(script("other")) }, request("s2"));
+  const again = await press("restart_run");
+  if (!again.ok) throw new Error("not started");
+  expect(again.value).toMatchObject({ version: 1, inputs: { who: "Ada" }, steps: [{ name: "one" }] });
+  expect(again.value.id).not.toBe(run);
+  // The same tap, sent twice, is one run.
+  expect(await press("restart_run")).toMatchObject({ ok: true, value: { id: again.value.id } });
+  await world.pass(400, () => world.facts(again.value.id).state === "succeeded");
+  expect((await view(services, again.value.id)).state).toBe("succeeded");
+});
+
+test("a button of an old page is refused, Stop never is", async () => {
+  const { world, services, run, until } = await start(pipeline(script("one")), () => "never");
+  await world.pass(400, () => world.facts(run).attempts[0]?.state === "running");
+  const press = (button: "restart_step" | "stop_run", basis: string) => services.runs["run.press"](who, { id: run, button, basis, ...(button === "restart_step" && { step: "one" }) }, request(button));
+  expect(await press("restart_step", "")).toMatchObject({ ok: false, problems: [{ code: "changed_meanwhile" }] });
+  expect(await press("stop_run", "old")).toMatchObject({ ok: true });
+  await until("stopped");
+});
+
+test("kept files are given up after 14 days", async () => {
+  const { world, program, until, view } = await start(pipeline(script("one")), () => ({ success: false }));
+  await until("failed");
+  await world.pass(20, world.idle);
+  const cleaned = () => world.runner.asked.filter((asked) => asked.request === "cleanup").map((asked) => asked.what[2]);
+  // The container doesn't wait, the files do.
+  expect(cleaned()).toEqual(["files"]);
+  // Off for two weeks, since the clock would call a living program every half second.
+  program.dead = true;
+  world.clock.pass(14 * 24 * 60 * 60_000);
+  const next = world.live();
+  world.boot(next);
+  await world.pass(50, () => cleaned().length > 1);
+  expect(cleaned()).toEqual(["files", "nothing"]);
+  expect((await view(next.services)).buttons.map((button) => button.name)).not.toContain("resume_run");
+});
+
+test("after the end of the program nothing is saved any more", async () => {
+  const world = makeWorld(() => "never");
+  const program = world.live();
+  const id = (await savePipeline(program, pipeline(script("one")))) as PipelineId;
+  await program.services.runs.reconcile();
+  const work = program.services.runs.work();
+  await program.services.starts["start.now"](who, { pipeline: id, inputs: {} }, request("start"));
+  await world.pass(20, () => false);
+  await work.stop();
+  const before = JSON.stringify(world.store.everything());
+  await world.pass(20, () => false);
+  expect(JSON.stringify(world.store.everything())).toBe(before);
+});
+
+test("while its log is still being read a finished step is collecting, and the next one waits", async () => {
+  let goOn = () => {};
+  const gate = new Promise<void>((done) => (goOn = done));
+  const { world, run, until } = await start(pipeline(script("one"), script("two")), undefined, (runner) => ({
+    async *read_log(id, from) {
+      const over = (await runner.inspect(id))?.state === "over";
+      for await (const line of runner.read_log(id, from)) {
+        if (over && line.position === 2) await gate;
+        yield line;
+      }
+      if (over) await gate;
+    },
+  }));
+  await world.pass(100, () => false);
+  expect(world.facts(run).attempts.map((attempt) => attempt.state)).toEqual(["collecting", "pending"]);
+  expect(world.runner.asked.some((asked) => asked.request === "collect" || asked.request === "publish")).toBe(false);
+  goOn();
+  await until("succeeded");
+  expect(world.broken()).toEqual([]);
+});

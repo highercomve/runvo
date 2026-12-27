@@ -175,7 +175,7 @@ async function lab(image: string, kills: number, cleanUps: (() => Promise<unknow
           await Bun.sleep(60);
         }
         done.push({ owner, execution, facts, quietAt: Date.now() });
-        await ask("cleanup", execution, "saved");
+        await ask("cleanup", execution, "saved", "nothing");
         if (facts.state === "over" || interrupted) break;
       }
     }

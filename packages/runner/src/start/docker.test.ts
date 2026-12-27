@@ -130,7 +130,7 @@ test.concurrent("clean-up removes the container", async () => {
   const execution = await launch("true");
   await ending(execution);
   expect((await containers.list()).some((one) => one.execution === execution)).toBe(true);
-  await runner.cleanup(execution, "saved");
+  await runner.cleanup(execution, "saved", "nothing");
   expect((await containers.list()).some((one) => one.execution === execution)).toBe(false);
 });
 test("the template is closed, and refuses what this version can't do", () => {

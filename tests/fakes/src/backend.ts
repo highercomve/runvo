@@ -21,6 +21,8 @@ export function fakeBackend(): Backend & {
   const epochs = new Map<string, number>();
   const keys = new Map<string, ExecutionId>();
   const listeners = new Set<(now: boolean) => void>();
+  /** Stopped before they were ever launched: they never start. */
+  const fencedBefore = new Set<ExecutionId>();
   const losses: { request: string; when: "before" | "after" }[] = [];
   let up = true;
   let lockedBy: string | undefined;
@@ -38,6 +40,7 @@ export function fakeBackend(): Backend & {
       const before = executions.get(keys.get(key) ?? spec.execution);
       if (before) return { admitted: true, facts: before.facts };
       if (lockedBy) return { admitted: false, why: "locked", again: false };
+      if (fencedBefore.has(spec.execution)) return { admitted: true, facts: { execution: spec.execution, state: "never_started", why: "stopped", log: "complete", result: "none", spool: "complete" } };
       if (spec.epoch < (epochs.get(spec.owner) ?? 0)) return { admitted: false, why: "old_epoch", again: false };
       keys.set(key, spec.execution);
       executions.set(spec.execution, { spec, log: [], output: "", fenced: false, files: "copy", facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 } });
@@ -45,6 +48,7 @@ export function fakeBackend(): Backend & {
     },
     async stop(id, reason) {
       const e = executions.get(id);
+      if (!e) fencedBefore.add(id);
       if (e && !e.fenced) {
         e.fenced = true;
         if (e.facts.state === "running") over(e, { known: true, success: false, endedBeforeSignal: false, reason });
@@ -60,7 +64,7 @@ export function fakeBackend(): Backend & {
       for (const e of executions.values()) if (e.facts.state === "running") over(e, { known: true, success: false, endedBeforeSignal: false, reason: "locked" });
       return { confirmed: true };
     },
-    inspect: async (id) => executions.get(id)?.facts ?? null,
+    inspect: async (id) => executions.get(id)?.facts ?? (fencedBefore.has(id) ? { execution: id, state: "never_started", log: "complete", result: "none", spool: "complete" } : null),
     list: async () => [...executions.values()].map((e) => e.facts),
     usage: async () => ({ diskFreeMb: 100_000, memoryFreeMb: 10_000 }),
     collect: async (id) => (find(id).facts.state === "over" ? ok({ output: find(id).output, artifacts: [] }) : refuse("unavailable", "It is still running.")),

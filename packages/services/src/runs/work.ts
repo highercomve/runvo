@@ -1,0 +1,330 @@
+import { type Attempt, type AttemptId, type FileId, type RunJob, reached } from "@runvo/core";
+import type { Ports, Row, Taken, Tx } from "@runvo/ports";
+import type { Services } from "../interfaces";
+import { jobsOfServices } from "../jobs";
+import { apply, type ExecutionFacts, executionOf, mark, unfinishedRuns } from "./change";
+import { type Life, makeFollow } from "./follow";
+import { launchSpec } from "./launch";
+
+const TICK = 500;
+const LEASE_SECONDS = 10;
+const AT_ONCE = 50;
+const RECONCILE = 60_000;
+const SOON = 1000;
+const REFUSED = {
+  old_epoch: "This step was started again meanwhile.",
+  blocked: "This step may not start any more.",
+  update: "Runvo is being updated.",
+  login_changed: "The login has changed.",
+  disk_full: "The disk is full.",
+  locked: "The app is locked.",
+};
+type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
+/** A job that is being worked on. `done` ends it together with what it changes. */
+type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number): void };
+type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume">;
+
+/** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
+export function makeWork(ports: Ports, all: () => Services) {
+  const { store, files, backend, clock } = ports;
+  const theirs = jobsOfServices(ports);
+  const life: Life = { over: false, ready: false };
+  const { follow, openLog, follows } = makeFollow(ports, life, () => all().system);
+
+  function find(run: Row<"runs">["id"], id: AttemptId): Step | undefined {
+    return store.read((tx) => {
+      const row = tx.table("runs").get(run);
+      const attempt = row?.facts.attempts.find((entry) => entry.id === id);
+      const execution = executionOf(tx, id);
+      return row && attempt && { run: row, attempt, ...(execution && { execution }) };
+    });
+  }
+
+  async function launch({ run, attempt, execution }: Step, task: Task) {
+    if (!execution || attempt.state !== "starting" || attempt.stopRequested) return task.done();
+    if (!life.ready || all().system.locked() !== undefined) return task.again(SOON);
+    const spec = store.read((tx) => launchSpec(tx, run, attempt, execution));
+    if (spec === "wait") return task.again(SOON);
+    const refused = (reason: string, again: boolean) =>
+      task.done((tx) => {
+        mark(tx, execution.id, { logOver: true, end: clock.now() });
+        apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again });
+      });
+    if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
+    await ports.logs.create(execution.id);
+    reached("server.launch_saved");
+    const answer = await backend.launch(spec.value);
+    reached("server.launch_sent");
+    if (!answer.admitted) {
+      const now = find(run.id, attempt.id)?.attempt;
+      // Nobody has restarted this step here, but the runner knows a newer round.
+      if (answer.why === "old_epoch" && now?.state === "starting") await all().system.lock("The runner knows a newer round of a step than the database.");
+      return refused(REFUSED[answer.why], answer.again);
+    }
+    const facts: ExecutionFacts = answer.facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 };
+    task.done((tx) => {
+      // Only noted as accepted. `follow` looks for itself.
+      mark(tx, execution.id, { facts: { ...facts, state: "possibly_started" } });
+      apply(tx, clock, run.id, { is: "admitted", attempt: attempt.id });
+    });
+    void follow(execution.id);
+  }
+
+  async function stop({ run, attempt, execution }: Step, task: Task) {
+    if (!execution) return task.done();
+    await backend.stop(execution.id, "stopped");
+    task.done((tx) => {
+      mark(tx, execution.id, { stopReason: "stopped" });
+      apply(tx, clock, run.id, { is: "stop_confirmed", attempt: attempt.id });
+    });
+    void follow(execution.id);
+  }
+
+  /** From here on nothing of an earlier round of this step can start, and what runs is told to stop. */
+  async function endOldRounds({ run, attempt }: Step) {
+    await backend.raise_epoch({ owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch });
+    const old = store.read((tx) => tx.table("executions").find({ run: run.id, step: attempt.step })).filter((entry) => entry.epoch < attempt.epoch && !entry.logOver);
+    for (const { id } of old) await backend.stop(id, "restarted");
+    return old;
+  }
+
+  async function raiseEpoch(step: Step, task: Task) {
+    const old = await endOldRounds(step);
+    task.done((tx) => {
+      for (const { id } of old) mark(tx, id, { stopReason: "restarted" });
+      apply(tx, clock, step.run.id, { is: "epoch_confirmed", attempt: step.attempt.id });
+    });
+    for (const { id } of old) void follow(id);
+  }
+
+  /** False if the file can't be written. A broken connection throws, so that the job is tried again. */
+  async function copyArtifact({ id, size }: { id: FileId; size: number }): Promise<boolean> {
+    for (let left = 3; left > 0; left--) {
+      let broken: unknown;
+      async function* pieces() {
+        try {
+          for await (const piece of backend.read_artifact(id)) yield new Uint8Array(Buffer.from(piece, "base64"));
+        } catch (error) {
+          broken = error;
+          throw error;
+        }
+      }
+      try {
+        if ((await files.save(id, pieces())).size === size) return true;
+      } catch {
+        if (broken) throw broken;
+      }
+    }
+    return false;
+  }
+
+  async function collect({ run, attempt, execution }: Step, task: Task) {
+    if (!execution || attempt.state !== "collecting" || attempt.publication) return task.done();
+    await follow(execution.id);
+    const found = await backend.collect(execution.id);
+    const artifacts = found.ok ? found.value.artifacts : [];
+    let problem = found.ok ? undefined : (found.problems[0]?.text ?? "The result can't be read.");
+    for (const artifact of artifacts) if (!problem && !(await copyArtifact(artifact))) problem = `The file ${artifact.name} can't be saved.`;
+    reached("server.result_copied");
+    task.done((tx) => {
+      if (problem) return void apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: problem });
+      const about = { run: run.id, step: attempt.step, execution: execution.id, at: clock.now() };
+      for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about });
+      apply(tx, clock, run.id, { is: "publishing", attempt: attempt.id });
+      const file = tx
+        .table("runs")
+        .get(run.id)
+        ?.facts.attempts.find((entry) => entry.id === attempt.id)?.publicationFile;
+      if (file) tx.table("generations").add({ id: file, state: "publishing", ...about });
+    });
+    reached("server.publish_noted");
+  }
+
+  function markFiles(tx: Tx, id: FileId | undefined, fields: Partial<Row<"generations">>) {
+    const row = id && tx.table("generations").get(id);
+    if (row) tx.table("generations").replace(row, { ...row, ...fields });
+  }
+
+  async function publish({ run, attempt, execution }: Step, task: Task) {
+    if (!execution || attempt.publication !== "publishing") return task.done();
+    const file = attempt.publicationFile;
+    const epoch = { owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch };
+    const moved = file ? await backend.publish(execution.id, file, epoch) : undefined;
+    reached("server.published");
+    const result = moved?.ok === false ? moved : await backend.collect(execution.id);
+    task.done((tx) => {
+      if (!result.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: result.problems[0]?.text ?? "The files can't be saved." });
+      markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash }) });
+      apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: result.value.output, ...(file && { files: file }) });
+    });
+    reached("server.result_saved");
+  }
+
+  async function takeBack({ run, attempt, execution }: Step, task: Task) {
+    if (!execution || attempt.publication !== "taking_back") return task.done();
+    const file = attempt.publicationFile;
+    const back = file ? await backend.take_back(file, execution.id) : undefined;
+    // Until the files are back nothing can go on with them.
+    if (back?.ok === false) throw new Error("the files can't be taken back");
+    task.done((tx) => {
+      markFiles(tx, file, { state: "taken_back" });
+      apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: attempt.reason ?? "The files can't be saved." });
+    });
+  }
+
+  /** Container and network go at once, the step's own files only when Resume can't need them any more. `release_files` comes back here. */
+  async function cleanUp({ run, attempt, execution }: Step, task: Task) {
+    const wanted = !attempt.filesReleased && (attempt.resumeUntil !== undefined || run.facts.attempts.some((entry) => entry.resumeFrom === attempt.id));
+    if (!execution || execution.filesGone || (execution.cleaned && wanted)) return task.done();
+    const disposition = attempt.state === "replaced" ? "dropped" : "saved";
+    if (execution.facts || execution.stopReason) {
+      await follow(execution.id);
+      await backend.cleanup(execution.id, disposition, wanted ? "files" : "nothing");
+    }
+    task.done((tx) => mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition }));
+  }
+
+  const steps: { [J in StepJob]: (step: Step, task: Task) => Promise<void> | void } = {
+    launch,
+    stop,
+    raise_epoch: raiseEpoch,
+    collect,
+    publish,
+    take_back: takeBack,
+    cleanup: cleanUp,
+    release_files: cleanUp,
+  };
+
+  async function perform({ run, job }: Taken, task: Task): Promise<void> {
+    switch (job.do) {
+      case "look_again":
+        return task.done((tx) => run && void apply(tx, clock, run, { is: "time" }));
+      case "expire_resume":
+        return task.done((tx) => run && void apply(tx, clock, run, { is: "resume_expired", attempt: job.attempt }));
+      // Jobs of other modules. Each may be repeated, and throws if it must be tried again.
+      case "prepare_image":
+      case "lock_runner":
+        await theirs(job);
+        return task.done();
+      case "check_start":
+        await all().starts.check(job.start);
+        return task.done();
+      case "tidy_up":
+        return task.done();
+      default: {
+        const step = run && find(run, job.attempt);
+        return step ? steps[job.do](step, task) : task.done();
+      }
+    }
+  }
+
+  /** Tells the runner every Stop and new round that it hasn't confirmed. Their jobs note the answer. */
+  async function sendFences() {
+    for (const run of store.read(unfinishedRuns)) {
+      for (const attempt of run.facts.attempts) {
+        if (attempt.epochConfirmed === false) await endOldRounds({ run, attempt });
+        const execution = attempt.stopRequested && !attempt.stopConfirmed && !attempt.quiet ? find(run.id, attempt.id)?.execution : undefined;
+        if (execution) await backend.stop(execution.id, "stopped");
+      }
+    }
+  }
+
+  async function reconcile(): Promise<void> {
+    let open: Row<"executions">[] = [];
+    try {
+      open = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => (row.facts || row.stopReason) && !follows(row.id));
+      for (const row of open) if (!follows(row.id) && !(await openLog(row))) return;
+      const locked = all().system.locked();
+      if (locked !== undefined) await backend.lock(locked);
+      await sendFences();
+      if (!life.ready) {
+        const versions = store.read((tx) => tx.table("pipeline_versions").find());
+        await backend.set_allowed_images([...new Set(versions.flatMap(({ images }) => Object.values(images).flatMap(({ digest }) => digest ?? [])))]);
+      }
+      life.ready = true;
+    } catch {
+      // The runner can't be reached. Nothing changes and nothing starts until it is back.
+      life.ready = false;
+    }
+    for (const { id } of open) void follow(id);
+  }
+
+  function work() {
+    const running = new Map<string, Taken>();
+    let nextTick = () => {};
+    let nextReconcile = () => {};
+
+    async function start(taken: Taken) {
+      running.set(taken.id, taken);
+      let open = true;
+      const end = (work: (tx: Tx) => void) => {
+        if (life.over || !open) return;
+        store.change(work);
+        open = false;
+      };
+      const task: Task = {
+        done: (work) => end((tx) => void (tx.jobs.done(taken.id, taken.lease) && work?.(tx))),
+        again: (milliseconds) => end((tx) => void tx.jobs.again(taken.id, taken.lease, clock.now() + milliseconds)),
+      };
+      try {
+        await perform(taken, task);
+      } catch (error) {
+        // Most often the runner is away for a moment. The job stays until it works.
+        if (taken.tries === 5) console.error(`The job ${taken.job.do} doesn't work yet: ${error instanceof Error ? error.message : "unknown"}`);
+        try {
+          task.again(Math.min(15_000, 250 * 2 ** taken.tries));
+        } catch {
+          // Not even this can be saved. The lease ends, and then the job is taken again.
+        }
+      }
+      running.delete(taken.id);
+      tick();
+    }
+    function take() {
+      try {
+        return store.change((tx) => tx.jobs.take(clock.now(), LEASE_SECONDS));
+      } catch {
+        // The database can't be written just now, for example on a full disk. The next tick tries again.
+        return undefined;
+      }
+    }
+    function tick() {
+      nextTick();
+      if (life.over) return;
+      nextTick = clock.after(TICK, tick);
+      while (running.size < AT_ONCE) {
+        const taken = take();
+        if (!taken) return;
+        const mine = running.get(taken.id);
+        // It takes longer than its lease: whoever works on it goes on with the new one.
+        if (mine) mine.lease = taken.lease;
+        else void start(taken);
+      }
+    }
+    async function compare() {
+      nextReconcile();
+      if (life.over) return;
+      nextReconcile = clock.after(RECONCILE, () => void compare());
+      await reconcile();
+    }
+
+    const notSaved = store.saved(tick);
+    const notConnected = backend.connected((now) => {
+      if (now) void compare();
+      else life.ready = false;
+    });
+    nextReconcile = clock.after(RECONCILE, () => void compare());
+    tick();
+    return {
+      /** Doesn't wait for the runner: what isn't saved yet is simply done again after the next start. */
+      async stop() {
+        life.over = true;
+        nextTick();
+        nextReconcile();
+        notSaved();
+        notConnected();
+      },
+    };
+  }
+  return { reconcile, work };
+}
