@@ -13,8 +13,7 @@
     "@runvo/db": "workspace:*",
     "@runvo/backend": "workspace:*",
     "@runvo/installation": "workspace:*",
-    "@runvo/protocol": "workspace:*",
-    "hono": "5.0.6"
+    "@runvo/protocol": "workspace:*"
   },
   "devDependencies": {
     "@runvo/fakes": "workspace:*"

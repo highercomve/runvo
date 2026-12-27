@@ -1,4 +1,85 @@
-import { notBuilt } from "@runvo/core";
+import type { LiveEvent, Topic } from "@runvo/api";
+import type { Caller, ExecutionId, RequestId, RunId } from "@runvo/core";
+import type { SavedEvent } from "@runvo/ports";
 import type { Live, Make } from "../interfaces";
 
-export const makeLive: Make<Live> = () => notBuilt("Live");
+/** A client that is further behind asks for everything again. */
+const TOO_FAR = 1000;
+const BATCH = 100;
+
+const wantsRun = (topics: Topic[], run: RunId) => topics.some((topic) => topic === "overview" || ("run" in topic && topic.run === run));
+const wantsLog = (topics: Topic[], execution: ExecutionId) => topics.some((topic) => typeof topic === "object" && "log" in topic && topic.log === execution);
+
+/**
+ * What the writers of events must keep to:
+ * `changed` with `data.what`; `log` with `about.execution` and `data` `{ from, to }`, the positions of the new lines;
+ * every other event with `about.run` sends that run as it is now.
+ */
+export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
+  const waiting = new Set<() => void>();
+  store.saved(() => {
+    for (const wake of waiting) wake();
+    waiting.clear();
+  });
+
+  async function eventOf(saved: SavedEvent, who: Caller, topics: Topic[]): Promise<LiveEvent | undefined> {
+    const { number, about } = saved;
+    const data = saved.data as { what?: Extract<LiveEvent, { is: "changed" }>["what"]; from?: number; to?: number } | null;
+    if (saved.is === "changed") return data?.what && { number, is: "changed", what: data.what };
+    if (saved.is === "log") {
+      const { execution } = about;
+      if (!execution || !wantsLog(topics, execution) || data?.from === undefined || data.to === undefined) return undefined;
+      if (store.read((tx) => tx.table("executions").get(execution)?.logMissing)) return undefined;
+      return { number, is: "log", execution, lines: await logs.read(execution, data.from, data.to - data.from) };
+    }
+    if (!about.run || !wantsRun(topics, about.run)) return undefined;
+    const run = await all().runs["run.get"](who, { id: about.run }, clock.newId() as RequestId);
+    return run.ok ? { number, is: "run", run: run.value } : undefined;
+  }
+
+  return {
+    follow(who, topics, after) {
+      // Taken now, so that nothing saved before the first `next` is missed.
+      const last = store.read((tx) => tx.events.last());
+      let cursor = after ?? last;
+      const behind = cursor > last || last - cursor > TOO_FAR || (store.read((tx) => tx.events.after(cursor, 1))[0]?.number ?? cursor + 1) > cursor + 1;
+      return {
+        [Symbol.asyncIterator]() {
+          let closed = false;
+          let wake = () => {};
+          async function* events(): AsyncGenerator<LiveEvent, undefined> {
+            if (behind) {
+              cursor = last;
+              yield { number: last, is: "start_over" };
+            }
+            while (!closed) {
+              // Listening before reading, so that a save during the read isn't missed.
+              const more = new Promise<void>((done) => {
+                wake = done;
+                waiting.add(done);
+              });
+              const batch = store.read((tx) => tx.events.after(cursor, BATCH));
+              for (const saved of batch) {
+                cursor = saved.number;
+                const event = await eventOf(saved, who, topics);
+                if (event) yield event;
+              }
+              if (!batch.length) await more;
+              waiting.delete(wake);
+            }
+          }
+          const found = events();
+          return {
+            next: () => found.next(),
+            return() {
+              closed = true;
+              waiting.delete(wake);
+              wake();
+              return found.return(undefined);
+            },
+          };
+        },
+      };
+    },
+  };
+};

@@ -1,2 +1,2 @@
-// The program "server". Built by its task.
-export {};
+export * from "./clock";
+export * from "./web";

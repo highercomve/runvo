@@ -1,0 +1,166 @@
+import { CSRF_HEADER, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
+import { type Action, accessRules, type Caller, ok, type RequestId, type Result, refuse } from "@runvo/core";
+import type { Files, Listener, Store } from "@runvo/ports";
+import { originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
+import { page } from "./static";
+
+const BEAT = 15_000;
+const BODY_LIMIT = 5 * 1024 * 1024;
+const SECURITY = {
+  "content-security-policy": "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+};
+
+export type Web = { services: Services; store: Store; files: Files; pages: string };
+/** One listener: where it listens, and the address people use for it. */
+export type At = { listener: Listener; address: string; port: number; hostname: string };
+
+const isAction = (name: string): name is Action => Object.hasOwn(inputs, name);
+const answer = (result: Result<unknown>, headers: Record<string, string> = {}) => Response.json(result, { status: statusOf(result), headers });
+const noSuch = () => answer(refuse("not_found", "There is no such address."));
+
+function parse(text: string | null): unknown {
+  try {
+    return JSON.parse(text ?? "{}");
+  } catch {
+    return undefined;
+  }
+}
+
+function cookies(address: string) {
+  const secure = address.startsWith("https:");
+  // Without https there is no `__Host-`; the port keeps two installations on localhost apart.
+  const name = secure ? "__Host-runvo" : `runvo-${new URL(address).port}`;
+  const set = (value: string, until: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Expires=${new Date(until).toUTCString()}${secure ? "; Secure" : ""}`;
+  const read = (request: Request) =>
+    request.headers
+      .get("cookie")
+      ?.split(/;\s*/)
+      .find((part) => part.startsWith(`${name}=`))
+      ?.slice(name.length + 1) || undefined;
+  return { read, set };
+}
+
+/** Sends what `Live` tells as server-sent events, until the page leaves or its sign-in ends. */
+function stream(events: AsyncIterator<{ number: number }>, signedIn: () => boolean): Response {
+  const text = new TextEncoder();
+  let beat: ReturnType<typeof setInterval>;
+  const end = () => {
+    clearInterval(beat);
+    void events.return?.();
+  };
+  const body = new ReadableStream<Uint8Array>({
+    start(out) {
+      out.enqueue(text.encode(": open\n\n"));
+      beat = setInterval(() => {
+        if (signedIn()) return out.enqueue(text.encode(": alive\n\n"));
+        end();
+        out.close();
+      }, BEAT);
+    },
+    async pull(out) {
+      const next = await events.next();
+      if (!next.done) out.enqueue(text.encode(`id: ${next.value.number}\ndata: ${JSON.stringify(next.value)}\n\n`));
+    },
+    cancel: end,
+  });
+  return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+}
+
+export function serve({ services, store, files, pages }: Web, { listener, address, port, hostname }: At) {
+  const { door, people, live } = services;
+
+  async function handle(request: Request, from: string): Promise<Response> {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) return request.method === "GET" ? page(pages, url.pathname) : noSuch();
+    const jar = cookies(address);
+    const cookie = jar.read(request);
+    const csrf = request.headers.get(CSRF_HEADER) ?? undefined;
+    const sameOrigin = originAllowed(request.headers.get("origin") ?? undefined, address);
+    const callerOf = (write: boolean): Result<Caller> => people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
+    const wrongOrigin = () => answer(refuse("not_allowed", "This request came from another address."));
+
+    if (url.pathname === LIVE_PATH) {
+      const caller = callerOf(false);
+      if (!caller.ok) return answer(caller);
+      const wanted = topics.safeParse(parse(url.searchParams.get("topics") ?? "[]"));
+      const after = url.searchParams.get("after");
+      if (!wanted.success || (after !== null && !/^\d+$/.test(after))) return answer(refuse("invalid", "This request isn't right."));
+      const events = live.follow(caller.value, wanted.data, after === null ? undefined : Number(after));
+      return stream(events[Symbol.asyncIterator](), () => callerOf(false).ok);
+    }
+    if (url.pathname.startsWith("/api/files/")) {
+      const caller = callerOf(false);
+      if (!caller.ok) return answer(caller);
+      return download(caller.value, url.pathname.slice("/api/files/".length));
+    }
+    if (url.pathname.startsWith("/api/terminals/")) {
+      if (!sameOrigin) return wrongOrigin();
+      const caller = callerOf(false);
+      return answer(caller.ok ? refuse("unavailable", "Terminals aren't available yet.") : caller);
+    }
+
+    const name = url.pathname.slice("/api/".length);
+    if (!isAction(name)) return noSuch();
+    const write = !READS.includes(name);
+    if (request.method !== (write ? "POST" : "GET")) return noSuch();
+    const body = write ? parse(await request.text()) : { input: parse(url.searchParams.get("input")) };
+    if (typeof body !== "object" || body === null || !("input" in body)) return answer(refuse("invalid", "This request can't be read."));
+    const id = "request" in body && typeof body.request === "string" && body.request.length <= 100 ? (body.request as RequestId) : undefined;
+
+    if (name === "person.sign_in" || name === "person.set_up") {
+      if (!sameOrigin) return wrongOrigin();
+      const proof = inputs[name].safeParse(body.input);
+      if (!proof.success) return answer(refuse("invalid", name === "person.sign_in" ? "Give your password." : "Give the setup code, a name and a password of at least 12 characters."));
+      const opened = await people.open(proof.data, listener, from);
+      return opened.ok ? answer(ok(null), { "set-cookie": jar.set(opened.value.cookie, opened.value.until) }) : answer(opened);
+    }
+
+    if (write && cookie && !sameOrigin) return wrongOrigin();
+    const caller = cookie ? callerOf(write) : undefined;
+    // Anybody may ask for the status, also with a cookie that no longer counts.
+    if (caller && !caller.ok && name !== "system.status") return answer(caller);
+    const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
+    const result = await door.handle(who, name, body.input, id);
+    return answer(result, name === "person.sign_out" && result.ok ? { "set-cookie": jar.set("", 0) } : {});
+  }
+
+  function download(who: Caller, file: string): Response {
+    const id = fileId.safeParse(file);
+    const { artifact, owner } = store.read((tx) => ({ artifact: id.success ? tx.table("artifacts").get(id.data) : undefined, owner: ownerOf(tx)?.id }));
+    if (accessRules.can(who, "run.files", { ...(owner && { owner }) }) !== "yes") return answer(refuse("not_allowed", "You aren't allowed to do this."));
+    if (!artifact || artifact.removedAt !== undefined) return answer(refuse("not_found", "There is no such file."));
+    const parts = files.read(artifact.id)[Symbol.asyncIterator]();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(out) {
+        const part = await parts.next();
+        if (part.done) out.close();
+        else out.enqueue(part.value);
+      },
+      cancel: () => void parts.return?.(),
+    });
+    const filename = encodeURIComponent(artifact.name);
+    return new Response(body, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${filename}`, "cache-control": "no-store" } });
+  }
+
+  return Bun.serve({
+    port,
+    hostname,
+    maxRequestBodySize: BODY_LIMIT,
+    async fetch(request, server) {
+      // A live line is silent between two beats, longer than Bun waits by itself.
+      if (new URL(request.url).pathname === LIVE_PATH) server.timeout(request, 0);
+      let response: Response;
+      try {
+        response = await handle(request, server.requestIP(request)?.address ?? "unknown");
+      } catch (error) {
+        console.error(new URL(request.url).pathname, error instanceof Error ? error.message : "unknown error");
+        response = answer(refuse("unavailable", "Something went wrong. Try again."));
+      }
+      for (const [header, value] of Object.entries(SECURITY)) response.headers.set(header, value);
+      return response;
+    },
+  });
+}

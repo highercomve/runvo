@@ -34,7 +34,7 @@ memories; automatic switching to another agent when quota ends; importing skills
 | Area | Choice | Why, and what was rejected |
 |---|---|---|
 | Runtime | Bun, one version pinned in every image | Requested. Built-in SQLite and test runner |
-| HTTP API | Hono + Zod; one own list of operations that server and clients share ([LAYERS.md](LAYERS.md)) | Web-standard and small. Hono's own typed client would make every app depend on the server's code |
+| HTTP API | Bun's own server + Zod; one own list of operations that server and clients share ([LAYERS.md](LAYERS.md)) | With one list, a web framework has nothing left to do |
 | UI | React 19 + Vite, TanStack Router, Query (its core, in the client library), Tailwind + shadcn/ui | Private dashboard: no need for TanStack Start's server rendering |
 | Pipeline editor | Drag and drop in our own columns and rows (`dnd-kit`, or plain pointer events as in the prototype); CodeMirror 6 for YAML | A free canvas such as React Flow allows drawings that aren't valid pipelines, and is poor on phones. Monaco is heavy and poor on phones |
 | Database | `bun:sqlite`, WAL, `synchronous=FULL`, SQL files for migrations | One process writes `app.db`. No Drizzle: the services see only a small table interface (`packages/ports`), so it would add a layer nobody uses. The volume must be a local disk |

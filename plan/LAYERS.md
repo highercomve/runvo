@@ -37,7 +37,7 @@ An interface may change when its module is built; the layer rules below may not,
 
 ## Decisions
 
-- **Own small contract instead of Hono's typed client.** Hono's client takes its types from the server's code, so every app would depend on the server. Hono stays as the web layer in `apps/server`. Requests are `POST /api/<action>`, live news one stream per client.
+- **Own small contract instead of Hono's typed client.** Hono's client takes its types from the server's code, so every app would depend on the server. With the own list there was nothing left for Hono to do, so `apps/server` uses Bun's server directly. Requests are `POST /api/<action>`, live news one stream per client.
 - **TanStack Query** is used through its core without React, inside `client` for `Views`. TanStack Router stays in `apps/web`.
 - **Older apps.** Web comes with the server and always fits. CLI, desktop and phone can be older, so `system.status` gives an API number, and a client that doesn't fit says "update needed" instead of guessing.
 - **The CLI comes in M1b** and proves early that the library really is shared: list, check and save pipelines, start, watch, stop, resume, restart. It signs in with a key made in the app, limited to *read* or *read and run* and to chosen projects, and revocable. **It can't answer permissions or approvals, change secrets or make keys**, since any program on the computer, also an agent, could use it. It reaches the app at its private address only.

@@ -1,4 +1,164 @@
-import { notBuilt } from "@runvo/core";
+import type { PipelineView, RunLine } from "@runvo/api";
+import { type Actor, type Compiled, ok, type PipelineId, type ProjectId, pipelineText, type Result, refuse } from "@runvo/core";
+import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Make, Pipelines } from "../interfaces";
+import { projectOf, unfinished } from "../projects";
+import { changed } from "../system";
+import { examples } from "./examples";
 
-export const makePipelines: Make<Pipelines> = () => notBuilt("Pipelines");
+const PAGE = 50;
+type Images = Row<"pipeline_versions">["images"];
+const versionId = (pipeline: PipelineId, version: number): string => `${pipeline}/${version}`;
+
+function compile(yaml: string): Result<Compiled> {
+  const read = pipelineText.read(yaml);
+  return read.ok ? pipelineText.compile(read.value) : read;
+}
+
+function pipelineOf(tx: ReadTx, id: PipelineId): Row<"pipelines"> | undefined {
+  const row = tx.table("pipelines").get(id);
+  return row?.removedAt === undefined ? row : undefined;
+}
+
+function lastRunOf(tx: ReadTx, { id, name }: Row<"pipelines">): RunLine | undefined {
+  const run = tx.table("runs").find({ pipeline: id }, { limit: 1 })[0];
+  if (!run) return undefined;
+  const startedBy = "user" in run.by ? (tx.table("users").get(run.by.user)?.name ?? run.by.user) : run.by.service;
+  return { id: run.id, pipeline: id, name, state: run.state, startedBy, begin: run.begin, ...(run.end !== undefined && { end: run.end }), trust: run.trust };
+}
+
+function view(tx: ReadTx, row: Row<"pipelines">): PipelineView {
+  const images = tx.table("pipeline_versions").get(versionId(row.id, row.version))?.images ?? {};
+  const lastRun = lastRunOf(tx, row);
+  return {
+    id: row.id,
+    project: row.project,
+    name: row.name,
+    on: row.on,
+    version: row.version,
+    ...(lastRun && { lastRun }),
+    images: Object.entries(images).map(([name, { digest, problem }]) => ({ name, state: digest ? "ready" : problem ? "failed" : "fetching", ...(problem && { problem }) })),
+    savedInputs: [],
+  };
+}
+
+/** An image that was approved for the version before keeps its digest; every other one is fetched by a job. */
+function imagesOf(tx: Tx, version: string, compiled: Compiled, before: Images): Images {
+  const names = new Set(compiled.steps.flatMap(({ step }) => (step.type === "script" ? [step.image] : [])));
+  const images: Images = {};
+  for (const name of names) {
+    const digest = before[name]?.digest;
+    images[name] = digest ? { digest } : {};
+    if (!digest) tx.jobs.add({ key: `prepare_image:${version}:${name}`, job: { do: "prepare_image", version, image: name } });
+  }
+  return images;
+}
+
+/** Works on the job `prepare_image`. Throws if the runner can't be reached, so that the job is tried again. */
+export async function prepareImage({ store, backend, clock }: Pick<Ports, "store" | "backend" | "clock">, version: string, image: string): Promise<void> {
+  if (!store.read((tx) => tx.table("pipeline_versions").get(version)?.images[image]?.digest)) {
+    const answer = await backend.prepare_image(image);
+    store.change((tx) => {
+      const row = tx.table("pipeline_versions").get(version);
+      if (!row) return;
+      const found = answer.ok ? { digest: answer.value.digest } : { problem: answer.problems[0]?.text ?? "The image can't be fetched." };
+      tx.table("pipeline_versions").replace(row, { ...row, images: { ...row.images, [image]: found } });
+      changed(tx, clock.now(), "pipelines");
+    });
+  }
+  const digests = store.read((tx) =>
+    tx
+      .table("pipeline_versions")
+      .find()
+      .flatMap((row) => Object.values(row.images).flatMap(({ digest }) => digest ?? [])),
+  );
+  await backend.set_allowed_images([...new Set(digests)]);
+}
+
+export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
+  const missing = () => refuse("not_found", "There is no such pipeline.");
+  const noProject = () => refuse("not_found", "There is no such project.");
+
+  function save(tx: Tx, by: Actor, project: ProjectId, yaml: string, compiled: Compiled, before?: Row<"pipelines">) {
+    const id = before?.id ?? (clock.newId() as PipelineId);
+    const version = (before?.version ?? 0) + 1;
+    const row = { id, project, name: compiled.pipeline.name, on: before?.on ?? true, version };
+    const old = before && tx.table("pipeline_versions").get(versionId(id, before.version));
+    const images = imagesOf(tx, versionId(id, version), compiled, old?.images ?? {});
+    tx.table("pipeline_versions").add({ id: versionId(id, version), pipeline: id, version, yaml, compiled, images, by, at: clock.now() });
+    if (before) tx.table("pipelines").replace(before, row);
+    else tx.table("pipelines").add(row);
+    changed(tx, clock.now(), "pipelines", by);
+    return ok(view(tx, row));
+  }
+
+  return {
+    compiled(id, version) {
+      return store.read((tx) => {
+        const row = pipelineOf(tx, id);
+        const found = row && tx.table("pipeline_versions").get(versionId(id, version ?? row.version));
+        if (!found) return missing();
+        const approved = Object.entries(found.images).flatMap(([name, { digest }]) => (digest ? [name] : []));
+        return ok({ compiled: found.compiled, version: found.version, images: approved });
+      });
+    },
+
+    async "pipeline.list"(_who, { project, next }) {
+      return ok(
+        store.read((tx) => {
+          const rows = tx
+            .table("pipelines")
+            .find({ ...(project && { project }) })
+            .filter((row) => row.removedAt === undefined && (!next || row.id < next));
+          const items = rows.slice(0, PAGE).map((row) => view(tx, row));
+          const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
+          return { items, ...(last && { next: last }) };
+        }),
+      );
+    },
+    async "pipeline.get"(_who, { id, version }) {
+      return store.read((tx) => {
+        const row = pipelineOf(tx, id);
+        const found = row && tx.table("pipeline_versions").get(versionId(id, version ?? row.version));
+        return row && found ? ok({ ...view(tx, row), yaml: found.yaml }) : missing();
+      });
+    },
+    async "pipeline.check"(_who, { project, yaml }) {
+      if (!store.read((tx) => projectOf(tx, project))) return noProject();
+      const checked = compile(yaml);
+      return ok({ problems: checked.ok ? [] : checked.problems });
+    },
+    async "pipeline.save"(who, { project, id, basedOn, yaml }) {
+      const checked = compile(yaml);
+      if (!checked.ok) return checked;
+      return store.change((tx) => {
+        if (!projectOf(tx, project)) return noProject();
+        const before = id && pipelineOf(tx, id);
+        if (id && (!before || before.project !== project)) return missing();
+        if (before && before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");
+        return save(tx, who.actor, project, yaml, checked.value, before);
+      });
+    },
+    async "pipeline.delete"(who, { id }) {
+      return store.change((tx) => {
+        const row = pipelineOf(tx, id);
+        if (!row) return missing();
+        if (
+          tx
+            .table("runs")
+            .find({ pipeline: id })
+            .some((run) => unfinished(run.state))
+        )
+          return refuse("changed_meanwhile", "A run of this pipeline isn't over. Stop it first.");
+        tx.table("pipelines").replace(row, { ...row, removedAt: clock.now() });
+        changed(tx, clock.now(), "pipelines", who.actor);
+        return ok(null);
+      });
+    },
+    async "pipeline.examples"() {
+      return ok(examples);
+    },
+    // There is no table for saved inputs yet.
+    "pipeline.save_inputs": async () => refuse("unavailable", "Saved inputs aren't available yet."),
+  };
+};
