@@ -28,7 +28,12 @@
         "plan/model/checker.ts",
         "tests/models/replay.ts",
         "tests/models/run.test.ts",
-        "tests/models/files.test.ts"
+        "tests/models/files.test.ts",
+        "tests/models/random.test.ts",
+        "tests/models/rules.test.ts",
+        "tests/models/review.test.ts",
+        "tests/models/broken.test.ts",
+        "tests/models/broken.ts"
       ],
       "timeout_seconds": 300
     }

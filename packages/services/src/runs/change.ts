@@ -17,7 +17,9 @@ export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {
   for (const job of jobs) {
     const attempt = "attempt" in job ? facts.attempts.find((entry) => entry.id === job.attempt) : undefined;
     // The execution gets its id here, so that a repeated request to the runner is always the same one.
-    if (job.do === "launch" && attempt) {
+    const before = executionOf(tx, attempt?.id);
+    if (job.do === "launch" && before) mark(tx, before.id, { logOver: false, end: undefined });
+    else if (job.do === "launch" && attempt) {
       tx.table("executions").add({
         id: clock.newId() as ExecutionId,
         run: facts.id,
@@ -32,7 +34,7 @@ export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {
       });
     }
     const at = "at" in job ? job.at : undefined;
-    tx.jobs.add({ key: [job.do, attempt?.id ?? facts.id, at].join(":"), run: facts.id, ...(at !== undefined && { notBefore: at }), job });
+    tx.jobs.add({ key: [job.do, attempt?.id ?? facts.id, at ?? ("launchVersion" in job ? job.launchVersion : undefined)].join(":"), run: facts.id, ...(at !== undefined && { notBefore: at }), job });
   }
 }
 

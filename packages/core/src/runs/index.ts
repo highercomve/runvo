@@ -24,9 +24,9 @@ const fresh = (step: string, given: Given, epoch = 1, tries = 0): Attempt => ({
   held: false,
 });
 const ready = (steps: Attempt[], attempt: Attempt) => steps.slice(0, steps.indexOf(attempt)).every((entry) => good(entry) && !entry.held);
-const runningAgain = (steps: Attempt[], step: string) =>
+const runningAgain = (facts: RunFacts, steps: Attempt[], step: string) =>
   suffix(steps, step)
-    .filter((entry) => entry.mayHaveRun)
+    .filter((entry) => facts.attempts.some((old) => old.step === entry.step && old.epoch === entry.epoch && old.mayHaveRun))
     .map((entry) => entry.step);
 const firstBlocked = (steps: Attempt[]) => steps.find(blocked);
 const canResume = (attempt: Attempt) => attempt.resumeUntil !== undefined || (!attempt.mayHaveRun && !attempt.filesReleased);
@@ -43,14 +43,19 @@ function buttons(facts: RunFacts): Button[] {
 
   const blocker = firstBlocked(steps);
   if (!facts.restart && !facts.restarting && !steps.some(active) && (facts.wantStop || blocker || steps.some((entry) => entry.held)) && (!blocker || canResume(blocker))) {
-    add("resume_run", undefined, blocker ? runningAgain(steps, blocker.step) : [], blocker?.mayHaveRun ? "Runs again from the beginning on its saved files." : undefined);
+    add("resume_run", undefined, blocker ? runningAgain(facts, steps, blocker.step) : [], blocker?.mayHaveRun ? "Runs again from the beginning on its saved files." : undefined);
   }
   for (const attempt of steps) {
-    if (!attempt.held && stoppable(attempt)) add("stop_step", attempt);
-    if (failed(attempt) && !attempt.toleratedBy && !attempt.held && !facts.wantStop && !facts.restart && !facts.restarting) add("continue_anyway", attempt);
-    if (!facts.restart && attempt.state !== "pending" && ready(steps, attempt)) add("restart_step", attempt, runningAgain(steps, attempt.step));
+    if ((!attempt.held || facts.restart?.step === attempt.step) && stoppable(attempt)) add("stop_step", attempt);
+    if (failed(attempt) && attempt.when?.run !== false && !attempt.toleratedBy && !attempt.held && !facts.wantStop && !facts.restart && !facts.restarting) add("continue_anyway", attempt);
+    if (!facts.restart && attempt.state !== "pending" && ready(steps, attempt)) add("restart_step", attempt, runningAgain(facts, steps, attempt.step));
     if (!facts.restart && !facts.restarting && (blocked(attempt) || (good(attempt) && attempt.held)) && ready(steps, attempt) && (good(attempt) || canResume(attempt))) {
-      add("resume_step", attempt, blocked(attempt) ? runningAgain(steps, attempt.step) : [], attempt.mayHaveRun && blocked(attempt) ? "Runs again from the beginning on its saved files." : undefined);
+      add(
+        "resume_step",
+        attempt,
+        blocked(attempt) ? runningAgain(facts, steps, attempt.step) : [],
+        attempt.mayHaveRun && blocked(attempt) ? "Runs again from the beginning on its saved files." : undefined,
+      );
     }
   }
   return result;
@@ -68,7 +73,13 @@ function release(attempt: Attempt, jobs: RunJob[]) {
   if (attempt.filesReleased) return;
   attempt.filesReleased = true;
   delete attempt.resumeUntil;
-  jobs.push({ do: "release_files", attempt: attempt.id });
+  if (attempt.mayHaveRun || attempt.keptFiles) jobs.push({ do: "release_files", attempt: attempt.id });
+}
+
+function releaseSource(facts: RunFacts, attempt: Attempt, jobs: RunJob[]) {
+  const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
+  delete attempt.resumeFrom;
+  if (source) release(source, jobs);
 }
 
 function keep(attempt: Attempt, now: number, jobs: RunJob[]) {
@@ -87,34 +98,44 @@ function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | 
   const limit = step?.type === "script" ? (step.retry ?? (replaySafe ? 2 : 0)) : 0;
   if (!facts.wantStop && !attempt.held && !attempt.stopRequested && !facts.restart && (outcome === "failed" || (outcome === "lost" && replaySafe)) && attempt.tries < limit) {
     release(attempt, jobs);
-    facts.attempts.push(fresh(attempt.step, given, attempt.epoch, attempt.tries + 1));
-  } else if (outcome === "failed" && step?.type === "script" && step.continue_on_error && !attempt.held && !facts.wantStop && !facts.restart) {
+    const next = fresh(attempt.step, given, attempt.epoch, attempt.tries + 1);
+    next.resumeFrom = attempt.resumeFrom;
+    next.when = attempt.when;
+    delete attempt.resumeFrom;
+    facts.attempts.push(next);
+  } else if (outcome === "failed" && step?.type === "script" && step.continue_on_error && !attempt.held && !attempt.stopRequested && !facts.wantStop && !facts.restart) {
     attempt.toleratedBy = { service: "app", id: "continue_on_error" };
-  } else if (attempt.mayHaveRun) keep(attempt, given.now, jobs);
+    release(attempt, jobs);
+    releaseSource(facts, attempt, jobs);
+  } else {
+    if (attempt.mayHaveRun && outcome !== "lost") releaseSource(facts, attempt, jobs);
+    if (attempt.mayHaveRun || attempt.resumeFrom) keep(attempt, given.now, jobs);
+  }
   if (attempt.mayHaveRun) jobs.push({ do: "cleanup", attempt: attempt.id });
-  const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
-  if (source) release(source, jobs);
 }
 
-function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefined, jobs: RunJob[]) {
+function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefined, now: number, jobs: RunJob[]) {
   if (!facts.restart && (target ? target.held : facts.wantStop)) return;
-  const canceling = facts.restart !== undefined;
+  const canceled = facts.restart;
   delete facts.restart;
+  for (const attempt of steps) {
+    if (canceled?.held?.includes(attempt.step)) attempt.held = true;
+    if (canceled?.resume && canceled.step === attempt.step && attempt.resumeUntil !== undefined && attempt.resumeUntil <= now) {
+      jobs.push({ do: "expire_resume", attempt: attempt.id, at: now });
+    }
+  }
   if (!target) facts.wantStop = true;
-  else if (
-    active(target) ||
-    target.state === "pending" ||
-    (canceling &&
-      good(target) &&
-      suffix(steps, target.step)
-        .slice(1)
-        .every((entry) => entry.state === "pending"))
-  )
-    target.held = true;
+  else if (canceled && good(target)) {
+    const following = suffix(steps, target.step).slice(1);
+    if (following.every((entry) => entry.state === "pending")) target.held = true;
+    else target = following.find((entry) => active(entry) || entry.state === "pending") ?? target;
+  }
+  if (target && (active(target) || target.state === "pending")) target.held = true;
   for (const attempt of target ? [target] : steps) {
     if (attempt.state === "pending" && ready(steps, attempt) && !facts.restarting) {
       attempt.state = "stopped";
       delete attempt.nextTryAt;
+      if (attempt.resumeFrom) keep(attempt, now, jobs);
     } else if (active(attempt) && !attempt.quiet && !attempt.stopRequested) {
       attempt.stopRequested = true;
       jobs.push({ do: "stop", attempt: attempt.id });
@@ -122,20 +143,22 @@ function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefi
   }
 }
 
-function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, jobs: RunJob[]) {
+function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, now: number, jobs: RunJob[]) {
   const stop = event.button === "stop_run" || event.button === "stop_step";
   if (!stop && event.basis !== facts.basis) return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
   const steps = current(facts);
   const target = steps.find((attempt) => attempt.step === event.step);
   if (stop && ((event.button === "stop_run" && event.step === undefined) || (event.button === "stop_step" && target))) {
-    requestStop(facts, steps, target, jobs);
+    requestStop(facts, steps, target, now, jobs);
     return ok(null);
   }
   if (!buttons(facts).some((button) => button.name === event.button && button.step === event.step)) return refuse("not_allowed", "That action is no longer available.");
   if (event.button === "continue_anyway" && target) target.toleratedBy = event.by;
   if (event.button === "restart_step" && target) {
-    facts.restart = { step: target.step, resume: false };
-    for (const attempt of suffix(steps, target.step)) attempt.held = false;
+    const affected = suffix(steps, target.step);
+    facts.restart = { step: target.step, resume: false, held: affected.filter((attempt) => attempt.held).map((attempt) => attempt.step) };
+    facts.wantStop = false;
+    for (const attempt of affected) attempt.held = false;
   }
   if (event.button === "resume_run" || event.button === "resume_step") {
     const blocker = target ?? firstBlocked(steps);
@@ -159,9 +182,15 @@ function beginRestart(facts: RunFacts, given: Given, jobs: RunJob[]) {
   for (const old of suffix(current(facts), request.step)) {
     const attempt = fresh(old.step, given, old.epoch + 1);
     attempt.epochConfirmed = false;
-    if (request.resume && old.step === request.step) attempt.resumeFrom = old.resumeUntil !== undefined ? old.id : old.resumeFrom;
+    if (request.resume && old.step === request.step) {
+      attempt.resumeFrom = old.resumeFrom ?? (old.resumeUntil !== undefined && (old.mayHaveRun || old.keptFiles) ? old.id : undefined);
+      if (attempt.resumeFrom) {
+        delete old.resumeFrom;
+        delete old.resumeUntil;
+      }
+    }
+    if (active(old) && old.quiet) jobs.push({ do: "cleanup", attempt: old.id });
     if (active(old) || old.state === "pending") old.state = "replaced";
-    if (old.id === attempt.resumeFrom) delete old.resumeUntil;
     facts.attempts.push(attempt);
     jobs.push({ do: "raise_epoch", attempt: attempt.id });
   }
@@ -173,22 +202,28 @@ function pastFence(facts: RunFacts, steps: Attempt[]) {
   return suffix(steps, facts.restarting).every((attempt) => attempt.epochConfirmed !== false && facts.attempts.every((old) => old.step !== attempt.step || old.epoch >= attempt.epoch || old.quiet));
 }
 
-function endRestart(facts: RunFacts, steps: Attempt[], jobs: RunJob[]) {
+function endRestart(facts: RunFacts, steps: Attempt[], now: number, jobs: RunJob[]) {
   const target = steps.find((attempt) => attempt.step === facts.restarting);
   if (!target || !pastFence(facts, steps)) return false;
   for (const attempt of suffix(steps, target.step)) {
     for (const old of facts.attempts) {
-      if (old.step === attempt.step && old.epoch < attempt.epoch && old.id !== attempt.resumeFrom && (old.mayHaveRun || old.resumeUntil !== undefined)) release(old, jobs);
+      if (old.step === attempt.step && old.epoch < attempt.epoch && old.id !== attempt.resumeFrom) {
+        if (old.mayHaveRun || old.keptFiles || old.resumeUntil !== undefined) release(old, jobs);
+        releaseSource(facts, old, jobs);
+      }
     }
   }
-  if (facts.wantStop || target.held) target.state = "stopped";
+  if (facts.wantStop || target.held) {
+    target.state = "stopped";
+    if (target.resumeFrom) keep(target, now, jobs);
+  }
   delete facts.restarting;
   return true;
 }
 
-function due(facts: RunFacts, steps: Attempt[], now: number) {
+function waitingToLaunch(facts: RunFacts, steps: Attempt[]) {
   if (facts.wantStop || facts.restart || facts.restarting) return undefined;
-  return steps.find((attempt) => attempt.state === "pending" && !attempt.held && ready(steps, attempt) && (attempt.nextTryAt ?? now) <= now);
+  return steps.find((attempt) => attempt.state === "pending" && !attempt.held && ready(steps, attempt));
 }
 
 function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
@@ -197,7 +232,7 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
     finish(facts, attempt, "failed", "Only script steps can run here.", given, jobs);
     return;
   }
-  if (step.when) {
+  if (step.when && !attempt.when) {
     const known: Known = { inputs: facts.inputs, steps: {} };
     for (const old of current(facts)) {
       if (old.state === "succeeded" || old.state === "failed" || old.state === "lost" || old.state === "skipped") {
@@ -205,7 +240,13 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
       }
     }
     const match = pipelineText.matches(step.when, known);
-    if (!match.ok) return finish(facts, attempt, "failed", match.problems[0]?.text ?? "Could not check the step condition.", given, jobs);
+    attempt.when = { run: match.ok && match.value, saw: { inputs: { ...known.inputs }, steps: known.steps } };
+    if (!match.ok) {
+      attempt.state = "failed";
+      attempt.reason = match.problems[0]?.text ?? "Could not check the step condition.";
+      releaseSource(facts, attempt, jobs);
+      return;
+    }
     if (!match.value) {
       attempt.state = "skipped";
       return;
@@ -214,23 +255,28 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
   attempt.state = "starting";
   attempt.mayHaveRun = true;
   attempt.quiet = false;
+  attempt.launchVersion = (attempt.launchVersion ?? 0) + 1;
   delete attempt.nextTryAt;
-  jobs.push({ do: "launch", attempt: attempt.id });
+  jobs.push({ do: "launch", attempt: attempt.id, launchVersion: attempt.launchVersion });
 }
 
 function tick(facts: RunFacts, given: Given, jobs: RunJob[]) {
   if (beginRestart(facts, given, jobs)) return;
   const steps = current(facts);
-  if (endRestart(facts, steps, jobs)) return;
-  const attempt = due(facts, steps, given.now);
-  if (attempt) start(facts, attempt, given, jobs);
+  if (endRestart(facts, steps, given.now, jobs)) return;
+  const attempt = waitingToLaunch(facts, steps);
+  if (!attempt) return;
+  if (attempt.nextTryAt !== undefined && attempt.nextTryAt > given.now) jobs.push({ do: "look_again", at: attempt.nextTryAt });
+  else start(facts, attempt, given, jobs);
 }
 
 function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" }>, given: Given, jobs: RunJob[]) {
   const attempt = facts.attempts.find((entry) => entry.id === event.attempt);
   if (!attempt) return;
+  if (event.is === "refused" && event.launchVersion !== undefined && event.launchVersion !== attempt.launchVersion) return;
   if (event.is === "resume_expired" && attempt.resumeUntil !== undefined && attempt.resumeUntil <= given.now && !(facts.restart?.resume && facts.restart.step === attempt.step)) {
     release(attempt, jobs);
+    releaseSource(facts, attempt, jobs);
   }
   const job = (work: "collect" | "publish" | "take_back" | "cleanup") => jobs.push({ do: work, attempt: attempt.id });
   if (event.is === "epoch_confirmed" && attempt.epochConfirmed === false) attempt.epochConfirmed = true;
@@ -247,26 +293,29 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
   if (event.is === "never_started" && (attempt.state === "starting" || attempt.state === "running")) {
     attempt.mayHaveRun = false;
     attempt.quiet = true;
-    attempt.state = facts.wantStop || attempt.held ? "stopped" : "replaced";
     job("cleanup");
-    if (attempt.state === "stopped" && event.keepFiles) keep(attempt, given.now, jobs);
-    if (attempt.state === "replaced") {
+    if (facts.wantStop || attempt.held || attempt.stopRequested) {
+      attempt.state = "stopped";
+      attempt.keptFiles = event.keepFiles;
+      if (event.keepFiles || attempt.resumeFrom) keep(attempt, given.now, jobs);
+    } else {
       const next = fresh(attempt.step, given, attempt.epoch, attempt.tries);
       next.resumeFrom = attempt.resumeFrom;
-      facts.attempts.push(next);
+      next.when = attempt.when;
+      next.neverStarted = Math.min((attempt.neverStarted ?? 0) + 1, 6);
+      next.nextTryAt = given.now + next.neverStarted * 10_000;
+      facts.attempts[facts.attempts.indexOf(attempt)] = next;
+      jobs.push({ do: "look_again", at: next.nextTryAt });
     }
   }
   if (event.is === "refused" && attempt.state === "starting") {
     attempt.quiet = true;
     attempt.mayHaveRun = false;
-    if (event.again && !facts.wantStop && !attempt.held) {
-      attempt.state = "replaced";
-      const next = fresh(attempt.step, given, attempt.epoch, attempt.tries);
-      next.resumeFrom = attempt.resumeFrom;
-      next.nextTryAt = given.now + 60_000;
-      facts.attempts.push(next);
-      jobs.push({ do: "look_again", at: next.nextTryAt });
-    } else finish(facts, attempt, facts.wantStop || attempt.held ? "stopped" : "failed", event.reason, given, jobs);
+    if (event.again && !facts.wantStop && !attempt.held && !attempt.stopRequested) {
+      attempt.state = "pending";
+      attempt.nextTryAt = given.now + 60_000;
+      jobs.push({ do: "look_again", at: attempt.nextTryAt });
+    } else finish(facts, attempt, facts.wantStop || attempt.held || attempt.stopRequested ? "stopped" : "failed", event.reason, given, jobs);
   }
   if (event.is === "ended" && (attempt.state === "starting" || attempt.state === "running")) {
     const { ending } = event;
@@ -300,14 +349,14 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
     delete attempt.publication;
     delete attempt.publicationFile;
     job("cleanup");
-    const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
-    if (source) release(source, jobs);
+    releaseSource(facts, attempt, jobs);
   }
 }
 
 function schedule(facts: RunFacts, given: Given, jobs: RunJob[]) {
   const steps = current(facts);
-  if ((facts.restart && !publicationBusy(facts, facts.restart.step)) || pastFence(facts, steps) || due(facts, steps, given.now)) {
+  const pending = waitingToLaunch(facts, steps);
+  if ((facts.restart && !publicationBusy(facts, facts.restart.step)) || pastFence(facts, steps) || (pending && (pending.nextTryAt ?? given.now) <= given.now)) {
     jobs.push({ do: "look_again", at: given.now });
   }
 }
@@ -326,7 +375,7 @@ export const runRules: RunRules = {
     const next: RunFacts = { ...facts, attempts: facts.attempts.map((attempt) => ({ ...attempt })) };
     const jobs: RunJob[] = [];
     if (event.is === "tap") {
-      const result = tap(next, event, jobs);
+      const result = tap(next, event, given.now, jobs);
       if (!result.ok) return result;
     } else if (event.is === "time") tick(next, given, jobs);
     else observe(next, event, given, jobs);

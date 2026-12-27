@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { runRules } from "../../packages/core/src";
-import { driver, entry, fixture, latest, owner } from "./replay";
+import { driver, entry, fixture, latest, owner, runRules } from "./replay";
 
 test("a restart waits for the later step's fence and its quiet execution", () => {
   const { given, begin, names } = fixture();
@@ -79,4 +78,19 @@ test("an open page stays valid while a step only goes on, and not when its butto
   expect(d.facts.basis).toBe(seen);
   d.ended(first, "bad");
   expect(d.facts.basis).not.toBe(seen);
+});
+
+test("a quiet restart still waits for epoch confirmation", () => {
+  const f = fixture();
+  const first = entry(f.names, 0);
+  const d = driver(f.begin().facts, f.given);
+  d.time();
+  d.ended(latest(d.facts, first), "bad");
+  d.tap("restart_step", first);
+  d.time();
+  d.time();
+  expect(d.facts.restarting).toBe(first);
+  d.confirm(f.names);
+  d.time();
+  expect(d.facts.restarting).toBeUndefined();
 });

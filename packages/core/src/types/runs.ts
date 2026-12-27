@@ -19,6 +19,10 @@ export type Attempt = {
   toleratedBy?: Actor;
   tries: number;
   nextTryAt?: Time;
+  /** Distinguishes replies to repeated dispatches of the same launch key. */
+  launchVersion?: number;
+  neverStarted?: number;
+  when?: { run: boolean; saw: Record<string, unknown> };
   quiet: boolean;
   output?: string;
   files?: FileId;
@@ -31,6 +35,7 @@ export type Attempt = {
   resumeUntil?: Time;
   resumeFrom?: AttemptId;
   filesReleased?: boolean;
+  keptFiles?: boolean;
 };
 export type RunFacts = {
   id: RunId;
@@ -40,7 +45,7 @@ export type RunFacts = {
   wantStop: boolean /** Newest attempt of a step last. */;
   attempts: Attempt[] /** Goes up whenever a button could mean something else. */;
   basis: number;
-  restart?: { step: StepName; resume: boolean };
+  restart?: { step: StepName; resume: boolean; held?: StepName[] };
   restarting?: StepName;
 };
 export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway"]);
@@ -49,7 +54,8 @@ export type Button = { name: ButtonName; step?: StepName /** Steps that started 
 export type RunEvent =
   | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number }
   | { is: "admitted" | "started" | "quiet" | "stop_confirmed" | "epoch_confirmed"; attempt: AttemptId }
-  | { is: "refused"; attempt: AttemptId; reason: string; again: boolean }
+  /** Echo `launchVersion` from the launch job so a late refusal cannot settle a later dispatch. */
+  | { is: "refused"; attempt: AttemptId; reason: string; again: boolean; launchVersion?: number }
   /** The execution is quiet and the runner has reported its durable ending. */
   | { is: "ended"; attempt: AttemptId; ending: Ending; powerCut?: boolean }
   | { is: "never_started"; attempt: AttemptId; keepFiles?: boolean }
@@ -62,7 +68,8 @@ export type RunEvent =
   | { is: "time" };
 /** What must be done after the transaction. Saved together with the change, so a crash can't lose one. */
 export type RunJob =
-  | { do: "launch" | "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup" | "release_files"; attempt: AttemptId }
+  | { do: "launch"; attempt: AttemptId; launchVersion?: number }
+  | { do: "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup" | "release_files"; attempt: AttemptId }
   | { do: "expire_resume"; attempt: AttemptId; at: Time }
   | { do: "look_again"; at: Time };
 

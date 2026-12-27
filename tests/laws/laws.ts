@@ -17,9 +17,13 @@ async function start(args: string[]): Promise<string | undefined> {
 /** How many setups each model has. The large ones are checked side by side. */
 const SETUPS: Record<string, number> = { agent: 4, files: 4 };
 /** Models whose every move is also made with the real functions. */
-const REPLAYED: Record<string, string[]> = { run: ["replays every"], files: [0, 1, 2, 3].map((setup) => `in setup ${setup}`) };
-async function replay(model: string, name: string): Promise<string | undefined> {
-  const job = Bun.spawn(["bun", "test", `tests/models/${model}.test.ts`, "-t", name], { cwd: join(import.meta.dir, "../.."), stdout: "ignore", stderr: "pipe" });
+const REPLAYED: Record<string, [file: string, test?: string][]> = {
+  // Also: random events against these laws, and copies of the rules that are broken on purpose.
+  run: [["run"], ["random"], ["rules"], ["review"], ["broken"]],
+  files: [0, 1, 2, 3].map((setup) => ["files", `in setup ${setup}`]),
+};
+async function replay(file: string, name?: string): Promise<string | undefined> {
+  const job = Bun.spawn(["bun", "test", `tests/models/${file}.test.ts`, ...(name ? ["-t", name] : [])], { cwd: join(import.meta.dir, "../.."), stdout: "ignore", stderr: "pipe" });
   const text = await new Response(job.stderr).text();
   return (await job.exited) ? `the real rules differ from the model: ${text.slice(0, 2000)}` : undefined;
 }
@@ -29,9 +33,9 @@ function byModel(model: string, rule: string): Law {
     holds() {
       const found =
         running.get(model) ??
-        Promise.all(Array.from({ length: SETUPS[model] ?? 1 }, (_, i) => start([model, SETUPS[model] ? String(i) : "all"])).concat((REPLAYED[model] ?? []).map((name) => replay(model, name)))).then(
-          (wrong) => wrong.find(Boolean),
-        );
+        Promise.all(
+          Array.from({ length: SETUPS[model] ?? 1 }, (_, i) => start([model, SETUPS[model] ? String(i) : "all"])).concat((REPLAYED[model] ?? []).map(([file, name]) => replay(file, name))),
+        ).then((wrong) => wrong.find(Boolean));
       running.set(model, found);
       return found;
     },

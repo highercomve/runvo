@@ -40,7 +40,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     });
   }
 
-  async function launch({ run, attempt, execution }: Step, task: Task) {
+  async function launch({ run, attempt, execution }: Step, task: Task, launchVersion?: number) {
     if (!execution || attempt.state !== "starting" || attempt.stopRequested) return task.done();
     if (!life.ready || all().system.locked() !== undefined) return task.again(SOON);
     const spec = store.read((tx) => launchSpec(tx, run, attempt, execution));
@@ -48,7 +48,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     const refused = (reason: string, again: boolean) =>
       task.done((tx) => {
         mark(tx, execution.id, { logOver: true, end: clock.now() });
-        apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again });
+        apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
       });
     if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
     await ports.logs.create(execution.id);
@@ -184,7 +184,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     task.done((tx) => mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition }));
   }
 
-  const steps: { [J in StepJob]: (step: Step, task: Task) => Promise<void> | void } = {
+  const steps: { [J in StepJob]: (step: Step, task: Task, launchVersion?: number) => Promise<void> | void } = {
     launch,
     stop,
     raise_epoch: raiseEpoch,
@@ -213,7 +213,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         return task.done();
       default: {
         const step = run && find(run, job.attempt);
-        return step ? steps[job.do](step, task) : task.done();
+        return step ? steps[job.do](step, task, "launchVersion" in job ? job.launchVersion : undefined) : task.done();
       }
     }
   }

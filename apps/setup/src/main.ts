@@ -1,5 +1,5 @@
 // CLI entrypoint for `apps/setup`. Invoked by `./setup` (or inside the setup container).
-import { chmodSync, chownSync, readdirSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { runSetup } from "./index";
 
@@ -37,6 +37,12 @@ if (typeof process.getuid === "function" && process.getuid() === 0 && Number.isI
   }
   chownSync(volumes.run, 0, serverUid);
   chmodSync(volumes.run, 0o2770);
+  // The proxy makes its socket here itself. Only it and the runner (root) can use the folder.
+  const proxyRun = process.env.RUNVO_PROXY_RUN_DIR ?? "/volumes/proxy-run";
+  if (existsSync(proxyRun)) {
+    chownSync(proxyRun, 2001, 2001);
+    chmodSync(proxyRun, 0o700);
+  }
 }
 
 console.log(result.value.alreadyReady ? `Installation ${id} is already ready.` : `Installation ${id} is ready.`);

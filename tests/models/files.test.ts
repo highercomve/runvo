@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import { deepStrictEqual, equal } from "node:assert/strict";
-import { type Attempt, id, type RunFacts, runRules } from "../../packages/core/src";
-import { days14, driver, entry, fixture, latest, type Model, replay } from "./replay";
+import { type Attempt, id, type RunFacts, type RunJob } from "../../packages/core/src";
+import { days14, driver, entry, fixture, latest, type Model, modelDriver, replay, runRules } from "./replay";
 
 type Situation = {
   p: "preparing" | "running" | "publishing" | "takingBack" | "restarting" | "ok" | "failed" | "stopped" | "lost";
@@ -58,10 +58,26 @@ for (const [index, setup] of SETUPS.entries()) {
     let oldFirst: Attempt | undefined;
     let oldSecond: Attempt | undefined;
 
-    function project(facts: RunFacts, expected: Situation) {
+    function runState(s: Situation): RunFacts["state"] {
+      if (s.want || s.p === "restarting" || s.next === "runs" || s.next === "ending" || ["preparing", "running", "publishing", "takingBack"].includes(s.p)) return "running";
+      if (s.held || s.p === "stopped") return "stopped";
+      if (s.p === "failed" || s.p === "lost" || s.next === "lost") return "failed";
+      return s.next === "done" ? "succeeded" : "running";
+    }
+
+    const mayHaveRun = (s: Situation) => s.p !== "restarting" && !(s.p === "stopped" && s.c === "none");
+
+    function project(facts: RunFacts, expected: Situation, tries = setup.retry - expected.tries) {
       const main = latest(facts, first);
       const next = latest(facts, second);
       const stoppedBeforeLaunch = expected.p === "preparing" && expected.held && main.state === "stopped";
+      equal(facts.state, stoppedBeforeLaunch ? "stopped" : runState(expected));
+      equal(main.tries, expected.p === "restarting" ? 0 : tries);
+      equal(main.quiet, stoppedBeforeLaunch || (expected.p !== "preparing" && expected.p !== "running"));
+      equal(Boolean(main.mayHaveRun), !stoppedBeforeLaunch && mayHaveRun(expected));
+      equal(Boolean(next.mayHaveRun), ["runs", "done", "lost"].includes(expected.next));
+      equal(main.epochConfirmed !== false, expected.p !== "restarting");
+      equal(next.epochConfirmed !== false, expected.p !== "restarting");
       equal(main.state, stoppedBeforeLaunch ? "stopped" : states[expected.p], "first step");
       equal(next.state, nextStates[expected.next], "next step");
       equal(main.held, expected.held, "first step hold");
@@ -92,8 +108,10 @@ for (const [index, setup] of SETUPS.entries()) {
         main.held = s.held;
         main.stopRequested = s.stop;
         main.quiet = s.p !== "preparing" && s.p !== "running";
-        main.mayHaveRun = s.dir >= 0 && s.p !== "restarting";
-        main.tries = setup.retry - s.tries;
+        main.mayHaveRun = mayHaveRun(s);
+        main.keptFiles = s.p === "stopped" && s.c === "none" && s.dir >= 0;
+        main.filesReleased = main.keptFiles && !s.canResume;
+        main.tries = s.p === "restarting" ? 0 : setup.retry - s.tries;
         if (s.canResume && s.dir >= 0) main.resumeUntil = given.now + days14;
         if (s.p === "publishing" || s.p === "takingBack") {
           main.publication = s.p === "publishing" ? "publishing" : "taking_back";
@@ -116,13 +134,18 @@ for (const [index, setup] of SETUPS.entries()) {
         }
         before = {
           ...initial,
+          state: s.p === "preparing" ? "running" : runState(s),
           restart: s.want ? { step: first, resume: false } : undefined,
           restarting: s.p === "restarting" ? first : undefined,
           attempts: [...(oldFirst ? [oldFirst] : []), ...(oldSecond ? [oldSecond] : []), main, next],
         };
       }
 
-      const d = driver(before, given);
+      const d = modelDriver(before, given, names);
+      const expected: RunJob[] = [];
+      const work = (type: "release_files" | "raise_epoch" | "launch" | "stop" | "cleanup" | "collect" | "publish" | "take_back", ...attempts: Attempt[]) => {
+        expected.push(...attempts.map((attempt): RunJob => (type === "launch" ? { do: "launch", attempt: attempt.id, launchVersion: 1 } : { do: type, attempt: attempt.id })));
+      };
       const main = latest(before, first);
       const next = latest(before, second);
       switch (name) {
@@ -131,6 +154,9 @@ for (const [index, setup] of SETUPS.entries()) {
           break;
         case "app: it never started, so it is stopped":
           d.event({ is: "never_started", attempt: main.id, keepFiles: s.d[s.dir]?.whole === "disk" });
+          work("cleanup", main);
+          equal(Boolean(latest(d.facts, first).mayHaveRun), false);
+          if (s.d[s.dir]?.whole === "disk") expected.push({ do: "expire_resume", attempt: main.id, at: given.now + days14 });
           break;
         case "app: nobody knows how it ended":
           d.ended(main, "unknown", true);
@@ -143,88 +169,114 @@ for (const [index, setup] of SETUPS.entries()) {
           break;
         case "app: notes where the files will go":
           d.ended(main, "ok");
-          d.work("collect", [main]);
+          work("collect", main);
           d.publish(first);
-          d.work("publish", [main]);
+          work("publish", main);
           break;
         case "disk: a result file can't be written for good":
           d.event({ is: "publish_failed", attempt: main.id, reason: "Could not save an artifact." });
-          d.work("take_back", [main]);
+          work("take_back", main);
           break;
         case "app: saves “failed”, the files are back":
           d.event({ is: "not_saved", attempt: main.id, reason: "Could not save an artifact." });
           break;
         case "app: saves the result, and the next step is ready":
           d.save(first);
+          work("cleanup", main);
           if (!s.want && d.jobs.some((job) => job.do === "look_again") !== (to.next === "due")) throw new Error("The next launch was scheduled at the wrong time.");
           break;
         case "next step: starts, and reads the files":
           d.time();
-          d.work("launch", [next]);
+          work("launch", next);
           d.event({ is: "started", attempt: next.id });
           break;
         case "next step: ends":
           d.ended(next, "ok");
           d.publish(second);
           d.save(second);
+          work("collect", next);
+          work("publish", next);
+          work("cleanup", next);
           break;
         case "next step: has really ended":
         case "runner: kills the old one": {
           const old = name.startsWith("next") ? oldSecond : oldFirst;
           if (!old) throw new Error("Missing replaced execution.");
           d.event({ is: "quiet", attempt: old.id });
-          d.work("release_files", []);
+          work("cleanup", old);
           break;
         }
         case "app: begins the new round":
           d.time();
-          d.work("raise_epoch", [latest(d.facts, first), latest(d.facts, second)]);
-          d.work("release_files", []);
+          work("raise_epoch", latest(d.facts, first), latest(d.facts, second));
+          equal(latest(d.facts, first).epochConfirmed, false);
+          equal(latest(d.facts, second).epochConfirmed, false);
           break;
         case "app: the old round is over":
           d.confirm(names);
           d.time();
-          if (oldFirst) d.work("release_files", [oldFirst]);
+          if (oldFirst) work("release_files", oldFirst);
           d.time();
+          if (!s.held) work("launch", latest(d.facts, first));
+          equal(latest(d.facts, first).epochConfirmed, true);
+          equal(latest(d.facts, second).epochConfirmed, true);
           break;
         case "time: 14 days pass":
           d.event({ is: "resume_expired", attempt: main.id }, given.now + days14);
-          d.work("release_files", [main]);
+          work("release_files", main);
           break;
         case "OWNER: Stop":
           d.tap("stop_step", first);
-          if (s.p === "running" && !s.stop) d.work("stop", [main]);
+          if ((s.p === "running" || s.p === "preparing") && !s.stop) work("stop", main);
+          if (s.p === "ok" && s.want && s.next === "runs") work("stop", next);
           break;
         case "OWNER: Restart":
           d.tap("restart_step", first);
-          d.work("raise_epoch", []);
           break;
         case "OWNER: Resume":
           d.tap("resume_step", first);
           if (s.p !== "ok") {
             d.time();
+            work("raise_epoch", latest(d.facts, first), latest(d.facts, second));
             d.confirm(names);
             d.time();
-            if (s.dir >= 0) equal(latest(d.facts, first).resumeFrom, main.id);
+            equal(latest(d.facts, first).resumeFrom, s.dir >= 0 ? main.id : undefined);
             d.time();
+            work("launch", latest(d.facts, first));
           }
           break;
         case "OWNER: Restart the next step":
           d.tap("restart_step", second);
           d.time();
+          work("raise_epoch", latest(d.facts, second));
           d.confirm([second]);
           d.time();
+          work("release_files", next);
           break;
         default:
           if (!name.startsWith("POWER CUT")) throw new Error(`Unrecognized files-model move ${name}`);
-          if (s.next === "runs") d.ended(next, "unknown", true);
+          if (s.next === "runs") {
+            d.ended(next, "unknown", true);
+            expected.push({ do: "expire_resume", attempt: next.id, at: given.now + days14 });
+            work("cleanup", next);
+          }
       }
-      if (to.p === "preparing" && to.tries < s.tries) {
-        equal(latest(d.facts, first).tries, setup.retry - to.tries);
-        d.work("release_files", [main]);
-        d.time();
+      if (["app: nobody knows how it ended", "app: saves “stopped”", "app: saves “failed”", "app: saves “failed”, the files are back"].includes(name)) {
+        const retries = to.p === "preparing" && to.tries < s.tries;
+        if (retries) work("release_files", main);
+        else expected.push({ do: "expire_resume", attempt: main.id, at: given.now + days14 });
+        work("cleanup", main);
+        if (retries) {
+          d.time();
+          work("launch", latest(d.facts, first));
+        }
       }
-      project(d.facts, to);
+      const freshRound = name === "app: the old round is over" || (name === "OWNER: Resume" && s.p !== "ok");
+      project(d.facts, to, freshRound ? 0 : setup.retry - to.tries);
+      deepStrictEqual(
+        d.jobs.filter((job) => job.do !== "look_again"),
+        expected,
+      );
     });
     equal(counts.situations, entry(expectedCounts, index));
   }, 120_000);

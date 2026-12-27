@@ -163,6 +163,7 @@ docker run --rm \
   -v "${RUNVO_INSTALLATION}-runner:/volumes/runner" \
   -v "${RUNVO_INSTALLATION}-files:/volumes/files" \
   -v "${RUNVO_INSTALLATION}-run:/volumes/run" \
+  -v "${RUNVO_INSTALLATION}-proxy-run:/volumes/proxy-run" \
   "$SETUP_IMAGE"
 
 echo "Setup complete: id=${RUNVO_INSTALLATION} port=${RUNVO_PORT} tailscale=${RUNVO_TS_NAME} helper=${HELPER_ID}"
