@@ -32,6 +32,8 @@ export type Attempt = {
   stopConfirmed?: boolean;
   publication?: "publishing" | "taking_back";
   publicationFile?: FileId;
+  /** A final tolerated failure waits for its safe files to be published. */
+  failedAfterPublish?: string;
   resumeUntil?: Time;
   resumeFrom?: AttemptId;
   filesReleased?: boolean;

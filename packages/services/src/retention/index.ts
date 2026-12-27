@@ -79,11 +79,14 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
     }
     if (attempt.resumeUntil !== undefined && !attempt.filesReleased) {
       const execution = executionByAttempt.get(attempt.id);
-      if (execution) add(`resume:${attempt.id}`, { file: execution.id, by: attempt.id, reason: "resume", until: attempt.resumeUntil });
+      const file = attempt.files ?? execution?.id;
+      if (file) add(`resume:${attempt.id}`, { file, by: attempt.id, reason: "resume", until: attempt.resumeUntil });
     }
     if (attempt.resumeFrom) {
+      const previous = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
       const source = executionByAttempt.get(attempt.resumeFrom);
-      if (source) add(`resumeFrom:${attempt.id}`, { file: source.id, by: attempt.id, reason: "resume" });
+      const file = previous?.filesReleased ? undefined : (previous?.files ?? source?.id);
+      if (file) add(`resumeFrom:${attempt.id}`, { file, by: attempt.id, reason: "resume" });
     }
   }
 

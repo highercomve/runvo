@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PipelineId, Point, RunId } from "@runvo/core";
 import { closeOpenLabs, docker, labs, until, value } from "./lab";
@@ -525,3 +525,58 @@ row("row 45 · a failed result write after rename puts the generation back", asy
   await lab.step(run, "next", "succeeded");
   expect(lab.startsOf(run, "next")).toHaveLength(1);
 });
+
+test("row 44 · tolerated parallel failure publishes a sibling copy, including a failed publisher", async () => {
+  await labs(async () => {
+    const lab = new WebLab();
+    lab.env.RUNVO_LABELS = JSON.stringify({ "runvo-test": "T44" });
+    lab.labels.splice(0, 2, "--label", "runvo-test=T44");
+    lab.filters.splice(0, 2, "--filter", "label=runvo-test=T44");
+    try {
+      await lab.prepare();
+      await lab.server();
+      for (const publish of [false, true]) {
+        const steps =
+          step("prep", "echo input > shared") +
+          group(
+            "pair",
+            step(
+              "a",
+              `test "$(cat shared)" = input; if [ -f mine ]; then test "$(cat mine)" = owned; echo resumed; exit 0; fi; echo owned > mine; ${waitForRelease}; printf hidden > "$RUNVO_OUTPUT"; exit 17`,
+              `    continue_on_error: true\n${publish ? "    publish: true\n" : ""}`,
+            ),
+            step("b", waitForRelease),
+          ) +
+          step(
+            "after",
+            `test "$(cat shared)" = input; test "$(cat /siblings/a/mine)" = owned; if [ "$RUNVO_FAILED_SIBLINGS" = a ]; then test ! -e mine; test -z "$COPIED"; else test ${publish ? "-e" : "! -e"} mine; fi`,
+            outputEnv("a"),
+          );
+        const run = await begin(lab, steps);
+        await lab.step(run, "prep", "succeeded");
+        const a = await lab.step(run, "a", "running");
+        lab.arm("server", "server.publish_noted");
+        await lab.release(a.executions[0]);
+        await killed(lab, "server.publish_noted");
+        await lab.server();
+        await lab.step(run, "a", "failed");
+        const copies = readdirSync(join(lab.env.RUNVO_FILES_FOLDER, "generations")).filter((file) => existsSync(join(lab.env.RUNVO_FILES_FOLDER, "generations", file, "workspace", "mine")));
+        expect(copies.length).toBeGreaterThan(0);
+        const b = await lab.step(run, "b", "running");
+        expect(lab.startsOf(run, "after")).toHaveLength(0);
+        await lab.release(b.executions[0]);
+        await lab.step(run, "after", "succeeded");
+        expect(lab.startsOf(run, "a")).toHaveLength(1);
+        expect(lab.startsOf(run, "after")).toHaveLength(1);
+        await lab.press(run, "resume_step", "a");
+        await lab.step(run, "a", "succeeded");
+        await lab.step(run, "after", "succeeded");
+        expect(lab.startsOf(run, "a")).toHaveLength(2);
+        expect(lab.startsOf(run, "b")).toHaveLength(1);
+        expect(lab.startsOf(run, "after")).toHaveLength(2);
+      }
+    } finally {
+      await lab.close();
+    }
+  });
+}, 360_000);

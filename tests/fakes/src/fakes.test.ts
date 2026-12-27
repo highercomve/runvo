@@ -38,6 +38,16 @@ test("fake backend: an old epoch is refused, a stop is final", async () => {
   await backend.stop(spec(1).execution, "stopped");
   expect((await backend.inspect(spec(1).execution))?.ending).toMatchObject({ known: true, success: false });
 });
+test("fake backend: a published copy cannot be resumed by execution id", async () => {
+  const backend = fakeBackend();
+  await backend.launch(spec(1));
+  backend.end(spec(1).execution, { success: false });
+  const file = sampleId<"file">(1);
+  expect((await backend.publish(spec(1).execution, file, { owner: spec(1).owner, epoch: 1 })).ok).toBe(true);
+  const next = spec(2, 2);
+  const answer = await backend.launch({ ...next, files: { from: "empty", siblings: {}, goOnWith: spec(1).execution } });
+  expect(answer).toMatchObject({ admitted: true, facts: { state: "never_started", why: "The step's input files are missing." } });
+});
 test("fake clock runs timers in order", () => {
   const clock = fakeClock(0);
   const seen: number[] = [];

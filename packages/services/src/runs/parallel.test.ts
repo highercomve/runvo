@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
-import type { FileId, RunId } from "@runvo/core";
+import { type FileId, type RunId, refuse } from "@runvo/core";
+import type { Backend, Clock } from "@runvo/ports";
+import { DAY_MS, tidyUp } from "../retention";
 import { makeWorld, type Play, pipeline, request, savePipeline, script, who } from "../runs/world.test";
+import { apply } from "./change";
 
 const must = <T>(value: T | undefined, label: string): T => {
   if (value === undefined) throw new Error(`missing ${label}`);
@@ -11,8 +14,8 @@ const publishedFile = (value: "none" | "copy" | FileId | undefined): FileId => {
   return value;
 };
 
-async function setup(yaml: string, play: Play = () => ({ success: true }), settings?: Record<string, unknown>) {
-  const world = makeWorld(play);
+async function setup(yaml: string, play: Play = () => ({ success: true }), settings?: Record<string, unknown>, change?: (backend: Backend, clock: Clock) => Partial<Backend>) {
+  const world = makeWorld(play, change);
   const program = world.live();
   const id = await savePipeline(program, yaml);
   if (settings) await program.services.system["system.save_settings"](who, settings, request("settings"));
@@ -47,6 +50,7 @@ test("parallel members get the group input files, and the next step gets them as
   expect(world.launched("a")[0]?.spec.files).toEqual({ from: prep, siblings: {} });
   expect(world.launched("b")[0]?.spec.files).toEqual({ from: prep, siblings: {} });
   expect(after?.spec.files).toEqual({ from: prep, siblings: { a, b } });
+  expect(after?.spec.env.RUNVO_FAILED_SIBLINGS).toBeUndefined();
 
   const v = await view(run);
   expect(v.groups).toEqual({ checks: { state: "succeeded" } });
@@ -69,10 +73,107 @@ test("publish: true promotes that member's files to base; failed publisher keeps
   const r2 = s2.value.run;
   expect(await failWorld.world.pass(400, () => failWorld.world.facts(r2).state === "succeeded")).toBe(true);
   const prep2 = publishedFile(failWorld.world.launched("prep")[0]?.files);
+  const a2 = publishedFile(failWorld.world.launched("a")[0]?.files);
   const b2 = publishedFile(failWorld.world.launched("b")[0]?.files);
   const after2 = failWorld.world.launched("after")[0];
   expect(after2?.spec.files.from).toBe(prep2);
-  expect(after2?.spec.files.siblings).toEqual({ b: b2 });
+  expect(after2?.spec.files.siblings).toEqual({ a: a2, b: b2 });
+  expect(after2?.spec.env.RUNVO_FAILED_SIBLINGS).toBe("a");
+  const failed = failWorld.world.facts(r2).attempts.findLast((attempt) => attempt.step === "a");
+  expect(failed).toMatchObject({ state: "failed", reason: "The script failed.", files: a2, toleratedBy: { service: "app", id: "continue_on_error" } });
+  expect(failed?.output).toBeUndefined();
+  const pins = failWorld.world.store.read((tx) => tx.table("pins").find({ run: r2, by: "after" }));
+  expect(pins.map(({ file, reason }) => ({ file, reason }))).toContainEqual({ file: a2, reason: "sibling" });
+});
+
+test("a tolerated failed member shares its copy without replacing the group input", async () => {
+  const { world, start } = await setup(groupYaml("        continue_on_error: true\n"), (step) => (step === "a" ? { success: false, output: "ignored" } : { success: true }));
+  const started = await start("r3");
+  if (!started.ok || !started.value.run) throw new Error(JSON.stringify(started));
+  const run = started.value.run;
+  expect(await world.pass(400, () => world.facts(run).state === "succeeded")).toBe(true);
+  const prep = publishedFile(world.launched("prep")[0]?.files);
+  const a = publishedFile(world.launched("a")[0]?.files);
+  expect(world.launched("after")).toHaveLength(1);
+  expect(world.launched("after")[0]?.spec.files).toMatchObject({ from: prep, siblings: { a } });
+  expect(world.launched("after")[0]?.spec.env.RUNVO_FAILED_SIBLINGS).toBe("a");
+});
+
+test("a failed sibling copy falls back to no files and still starts the follower", async () => {
+  const { world, start } = await setup(
+    groupYaml("        continue_on_error: true\n"),
+    (step) => (step === "a" ? { success: false } : { success: true }),
+    undefined,
+    (backend) => ({ publish: (execution, file, epoch) => (epoch.owner.endsWith("/a") ? Promise.resolve(refuse("unavailable", "Copy failed.")) : backend.publish(execution, file, epoch)) }),
+  );
+  const started = await start("r4");
+  if (!started.ok || !started.value.run) throw new Error(JSON.stringify(started));
+  const run = started.value.run;
+  expect(await world.pass(400, () => world.facts(run).state === "succeeded")).toBe(true);
+  expect(world.launched("after")).toHaveLength(1);
+  expect(world.launched("after")[0]?.spec.files.siblings).toHaveProperty("b");
+  expect(world.launched("after")[0]?.spec.files.siblings.a).toBeUndefined();
+  expect(world.launched("after")[0]?.spec.env.RUNVO_FAILED_SIBLINGS).toBe("a");
+  expect(world.facts(run).attempts.findLast((attempt) => attempt.step === "a")).toMatchObject({
+    state: "failed",
+    reason: "The script failed.",
+    toleratedBy: { service: "app", id: "continue_on_error" },
+  });
+});
+
+test("Resume of the failed member and Restart of its sibling or follower rerun only their dependents", async () => {
+  const { world, start, services } = await setup(groupYaml("        continue_on_error: true\n"), (step, time) => (step === "a" && time === 2 ? "never" : { success: step !== "a" || time > 1 }));
+  const started = await start("restart");
+  if (!started.ok || !started.value.run) throw new Error(JSON.stringify(started));
+  const run = started.value.run;
+  expect(await world.pass(400, () => world.facts(run).state === "succeeded")).toBe(true);
+  const oldFile = publishedFile(world.launched("a")[0]?.files);
+  const pinsForOld = () => world.store.read((tx) => tx.table("pins").find({ file: oldFile }));
+  expect(pinsForOld().map((pin) => pin.reason)).toContain("resume");
+  const press = async (button: "resume_step" | "restart_step", step: string) => {
+    const answer = await services.runs["run.press"](who, { id: run, button, step, basis: String(world.facts(run).basis) }, request(`${button}-${step}`));
+    expect(answer.ok).toBe(true);
+  };
+  await press("resume_step", "a");
+  expect(await world.pass(400, () => world.launched("a").length === 2 && world.facts(run).attempts.findLast((attempt) => attempt.step === "a")?.state === "running")).toBe(true);
+  expect(pinsForOld().map((pin) => pin.reason)).toContain("resume");
+  const resumed = world.launched("a")[1];
+  if (!resumed) throw new Error("missing resumed execution");
+  expect(resumed.spec.files).toMatchObject({ from: oldFile });
+  expect(resumed.spec.files.goOnWith).toBeUndefined();
+  world.runner.end(resumed.spec.execution, { success: true });
+  expect(await world.pass(400, () => world.facts(run).state === "succeeded" && world.launched("after").length === 2)).toBe(true);
+  expect(pinsForOld()).toHaveLength(0);
+  expect([world.launched("a").length, world.launched("b").length, world.launched("after").length]).toEqual([2, 1, 2]);
+  await press("restart_step", "b");
+  expect(await world.pass(400, () => world.facts(run).state === "succeeded" && world.launched("after").length === 3)).toBe(true);
+  expect([world.launched("a").length, world.launched("b").length, world.launched("after").length]).toEqual([2, 2, 3]);
+  await press("restart_step", "after");
+  expect(await world.pass(400, () => world.facts(run).state === "succeeded" && world.launched("after").length === 4)).toBe(true);
+  expect([world.launched("a").length, world.launched("b").length, world.launched("after").length]).toEqual([2, 2, 4]);
+});
+
+test("failed sibling copy pins expire after 14 days and release_copy frees them early", async () => {
+  for (const early of [false, true]) {
+    const { world, start } = await setup(groupYaml("        continue_on_error: true\n"), (step) => ({ success: step !== "a" }));
+    const started = await start(`pin-${early}`);
+    if (!started.ok || !started.value.run) throw new Error(JSON.stringify(started));
+    const run = started.value.run;
+    expect(await world.pass(400, () => world.facts(run).state === "succeeded" && world.idle())).toBe(true);
+    const file = publishedFile(world.launched("a")[0]?.files);
+    const pins = () => world.store.read((tx) => tx.table("pins").find({ file }));
+    expect(pins().map((pin) => pin.reason)).toContain("resume");
+    expect(pins().map((pin) => pin.reason)).toContain("sibling");
+    if (early) {
+      const attempt = world.facts(run).attempts.findLast((entry) => entry.step === "a");
+      if (!attempt) throw new Error("missing failed attempt");
+      world.store.change((tx) => apply(tx, world.clock, run, { is: "release_copy", attempt: attempt.id, reason: "retention" }));
+    } else {
+      const later = { ...world.clock, now: () => world.clock.now() + 14 * DAY_MS };
+      await tidyUp({ store: world.store, backend: world.runner, files: world.files, logs: world.logs, clock: later });
+    }
+    expect(pins()).toHaveLength(0);
+  }
 });
 
 test("generations are pinned by syncPins while a step needs them", async () => {

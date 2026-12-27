@@ -32,6 +32,10 @@ function environment(step: ScriptStep, facts: RunFacts): Result<Record<string, s
   return fits.ok ? ok(env) : fits;
 }
 
+/** Failed, and allowed to by `continue_on_error`; not by somebody's "Continue anyway". */
+const mayHaveFailed = (attempt: Attempt | undefined) =>
+  attempt?.state === "failed" && attempt.toleratedBy !== undefined && "service" in attempt.toleratedBy && attempt.toleratedBy.id === "continue_on_error";
+
 /** Computes `files.from` and `files.siblings` for a step, respecting parallel groups (CONTRACTS §4). */
 export function filesForStep(facts: RunFacts, step: ScriptStep, checkoutFile?: LaunchSpec["files"]["from"]): Pick<LaunchSpec["files"], "from" | "siblings"> {
   if (step.workspace === "none") return { from: "none", siblings: {} };
@@ -62,9 +66,7 @@ export function filesForStep(facts: RunFacts, step: ScriptStep, checkoutFile?: L
     for (const member of previous.parallel) {
       const attempt = latest(member.id);
       if (!attempt?.files) continue;
-      const toleratedFailure =
-        attempt.state === "failed" && attempt.toleratedBy !== undefined && "service" in attempt.toleratedBy && attempt.toleratedBy.service === "app" && attempt.toleratedBy.id === "continue_on_error";
-      if (attempt.state === "succeeded" || toleratedFailure) siblings[member.id] = attempt.files;
+      if (attempt.state === "succeeded" || (mayHaveFailed(attempt) && !attempt.filesReleased)) siblings[member.id] = attempt.files;
     }
   }
   return { from, siblings };
@@ -79,7 +81,14 @@ export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, che
   if (!image.digest) return image.problem ? refuse("unavailable", `The image ${step.image} can't be fetched: ${image.problem}`) : "wait";
   const env = environment(step, facts);
   if (!env.ok) return env;
-  const goOnWith = executionOf(tx, attempt.resumeFrom)?.id;
+  delete env.value.RUNVO_FAILED_SIBLINGS;
+  const items = facts.compiled.pipeline.steps;
+  const group = items[items.findIndex((item) => ("parallel" in item ? item.parallel.some((member) => member.id === step.id) : item.id === step.id)) - 1];
+  const failed = group && "parallel" in group ? group.parallel.filter(({ id }) => mayHaveFailed(facts.attempts.findLast((entry) => entry.step === id))) : [];
+  if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.map(({ id }) => id).join(",");
+  const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
+  const resumeFile = source?.filesReleased ? undefined : source?.files;
+  const goOnWith = resumeFile ? undefined : executionOf(tx, attempt.resumeFrom)?.id;
   const memory = memoryMb(step.resources?.memory ?? LIMITS.memory);
   const milliseconds = parseDuration(step.timeout ?? LIMITS.timeout);
   if (!memory || !milliseconds) return refuse("invalid", "The limits of this step can't be read.");
@@ -97,7 +106,7 @@ export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, che
     env: env.value,
     secrets: [],
     tools: [],
-    files: { ...filesForStep(facts, step, checkoutFile), ...(goOnWith && { goOnWith }) },
+    files: { ...filesForStep(facts, step, checkoutFile), ...(resumeFile ? { from: resumeFile } : goOnWith ? { goOnWith } : {}) },
     hosts: step.network ?? "any_public",
     limits: { seconds: milliseconds / 1000, cpu: step.resources?.cpu ?? LIMITS.cpu, memoryMb: memory, diskMb: LIMITS.diskMb, logMb: LIMITS.logMb },
   });

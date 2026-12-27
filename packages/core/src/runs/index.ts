@@ -1,9 +1,10 @@
 import { pipelineText } from "../pipeline";
-import { type Attempt, type Button, type Given, id, type Known, ok, type RunEvent, type RunFacts, type RunJob, type RunRules, refuse } from "../types";
+import { type Attempt, type Button, type Given, id, type Known, ok, type RunEvent, type RunFacts, type RunJob, type RunRules, refuse, type ScriptStep } from "../types";
 
 const attemptId = id<"attempt">();
 const fileId = id<"file">();
 const retention = 14 * 24 * 60 * 60 * 1000;
+const tryLimit = (step: ScriptStep | undefined) => step?.retry ?? (step?.replay_safe ? 2 : 0);
 const good = (attempt: Attempt) => attempt.state === "succeeded" || attempt.state === "skipped" || attempt.toleratedBy !== undefined;
 const active = (attempt: Attempt) => attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting";
 const failed = (attempt: Attempt) => attempt.state === "failed" || attempt.state === "lost";
@@ -189,14 +190,15 @@ function stopSiblings(facts: RunFacts, attempt: Attempt, groupId: string, now: n
 
 function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | "stopped", reason: string, given: Given, jobs: RunJob[], filesUnsafe = false) {
   attempt.state = outcome;
-  attempt.reason = reason;
+  attempt.reason = attempt.failedAfterPublish ?? reason;
+  delete attempt.failedAfterPublish;
   attempt.quiet = true;
   delete attempt.publication;
   delete attempt.publicationFile;
   const entry = entryOf(facts, attempt.step);
   const step = entry?.step;
   const replaySafe = step?.type === "script" && step.replay_safe;
-  const limit = step?.type === "script" ? (step.retry ?? (replaySafe ? 2 : 0)) : 0;
+  const limit = tryLimit(step?.type === "script" ? step : undefined);
   if (!facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome === "failed" || (outcome === "lost" && replaySafe)) && attempt.tries < limit) {
     release(attempt, jobs);
     const next = fresh(attempt.step, given, attempt.epoch, attempt.tries + 1);
@@ -557,8 +559,25 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
     attempt.quiet = true;
     if (event.powerCut || event.filesUnsafe || (!ending.known && !stopping)) finish(facts, attempt, "lost", "The step's result is unclear.", given, jobs, event.filesUnsafe);
     else if (!ending.known || (stopping && !ending.endedBeforeSignal)) finish(facts, attempt, "stopped", "Stopped.", given, jobs, event.filesUnsafe);
-    else if (!ending.success) finish(facts, attempt, "failed", ending.reason ?? "The script failed.", given, jobs, event.filesUnsafe);
-    else {
+    else if (!ending.success) {
+      const entry = entryOf(facts, attempt.step);
+      const step = entry?.step;
+      const limit = tryLimit(step?.type === "script" ? step : undefined);
+      if (
+        entry?.group &&
+        step?.type === "script" &&
+        step.continue_on_error &&
+        step.workspace !== "none" &&
+        !event.filesUnsafe &&
+        attempt.tries >= limit &&
+        !stopping &&
+        !willBeReplaced(facts, attempt)
+      ) {
+        attempt.failedAfterPublish = ending.reason ?? "The script failed.";
+        attempt.state = "collecting";
+        job("collect");
+      } else finish(facts, attempt, "failed", ending.reason ?? "The script failed.", given, jobs, event.filesUnsafe);
+    } else {
       attempt.state = "collecting";
       job("collect");
     }
@@ -577,6 +596,11 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
   }
   if (event.is === "not_saved" && attempt.publication !== "publishing") finish(facts, attempt, "failed", event.reason, given, jobs);
   if (event.is === "saved" && attempt.publication === "publishing" && event.files === attempt.publicationFile) {
+    if (attempt.failedAfterPublish !== undefined) {
+      attempt.files = event.files;
+      finish(facts, attempt, "failed", attempt.failedAfterPublish, given, jobs);
+      return;
+    }
     attempt.state = "succeeded";
     attempt.output = event.output;
     attempt.files = event.files;

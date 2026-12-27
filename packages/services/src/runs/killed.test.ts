@@ -6,7 +6,7 @@ import type { Backend, Clock } from "@runvo/ports";
 import { makeWorld, type Play, pipeline, request, savePipeline, script, who } from "./world.test";
 
 type Tap = { when(facts: RunFacts): boolean; button: ButtonName; step?: string; took(facts: RunFacts): boolean };
-type Story = { yaml: string; play?: Play; taps?: Tap[]; slow?: boolean; state: RunFacts["state"]; steps: string[]; launches: Record<string, number> };
+type Story = { yaml: string; play?: Play; taps?: Tap[]; slow?: boolean; state: RunFacts["state"]; steps: string[]; launches: Record<string, number>; toleratedSibling?: string };
 const latest = (facts: RunFacts, step: string) => facts.attempts.findLast((attempt) => attempt.step === step);
 const over = (facts: RunFacts) => facts.state !== "queued" && facts.state !== "running";
 
@@ -55,6 +55,11 @@ async function tell(story: Story, kills: (life: number) => number): Promise<{ po
   expect(world.broken()).toEqual([]);
   expect({ state: facts.state, steps: story.steps.map((_, i) => latest(facts, facts.compiled.steps[i]?.step.id ?? "")?.state) }).toEqual({ state: story.state, steps: story.steps as never });
   expect(Object.fromEntries(Object.keys(story.launches).map((step) => [step, world.launched(step).length]))).toEqual(story.launches);
+  if (story.toleratedSibling) {
+    const file = world.launched(story.toleratedSibling).at(-1)?.files;
+    if (!file || file === "none" || file === "copy") throw new Error("missing published sibling copy");
+    expect(world.launched("after")[0]?.spec.files.siblings[story.toleratedSibling]).toBe(file);
+  }
   expect(world.store.read((tx) => tx.table("runs").find())).toHaveLength(1);
   return { points: first.points, lives };
 }
@@ -63,6 +68,17 @@ const yaml = pipeline(script("one"), script("two"));
 const running = (step: string) => (facts: RunFacts) => latest(facts, step)?.state === "running";
 const stopRun: Tap = { when: running("one"), button: "stop_run", took: (facts) => facts.wantStop };
 const stories: Record<string, Story> = {
+  "tolerated parallel failure after retry": {
+    yaml: pipeline(
+      `  - id: checks\n    parallel:\n      - { id: a, type: script, image: alpine:3, run: ./a.sh, retry: 1, continue_on_error: true }\n      - { id: b, type: script, image: alpine:3, run: ./b.sh }\n`,
+      script("after"),
+    ),
+    play: (step) => ({ success: step !== "a" }),
+    state: "succeeded",
+    steps: ["failed", "succeeded", "succeeded"],
+    launches: { a: 2, b: 1, after: 1 },
+    toleratedSibling: "a",
+  },
   "two steps, one after the other": { yaml, state: "succeeded", steps: ["succeeded", "succeeded"], launches: { one: 1, two: 1 } },
   "a step that fails is tried again once": {
     yaml: pipeline(script("one", "    retry: 1\n"), script("two")),

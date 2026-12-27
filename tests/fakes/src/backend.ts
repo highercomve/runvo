@@ -44,6 +44,19 @@ export function fakeBackend(): Backend & {
       if (startKeys.has(spec.startKey) && startKeys.get(spec.startKey) !== spec.run) return { admitted: false, why: "other_run", again: false };
       if (fencedBefore.has(spec.execution)) return { admitted: true, facts: { execution: spec.execution, state: "never_started", why: "stopped", log: "complete", result: "none", spool: "complete" } };
       if (spec.epoch < (epochs.get(spec.owner) ?? 0)) return { admitted: false, why: "old_epoch", again: false };
+      if (spec.files.goOnWith && executions.get(spec.files.goOnWith)?.files !== "copy") {
+        const facts: ExecutionFacts = {
+          execution: spec.execution,
+          state: "never_started",
+          why: "The step's input files are missing.",
+          final: true,
+          log: "complete",
+          result: "none",
+          spool: "complete",
+        };
+        executions.set(spec.execution, { spec, log: [], output: "", fenced: true, files: "none", facts });
+        return { admitted: true, facts };
+      }
       keys.set(key, spec.execution);
       startKeys.set(spec.startKey, spec.run);
       executions.set(spec.execution, { spec, log: [], output: "", fenced: false, files: "copy", facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 } });
@@ -85,10 +98,13 @@ export function fakeBackend(): Backend & {
     },
     copy: async () => ok(null),
     delete_files: async () => null,
-    async cleanup(id) {
+    async cleanup(id, _disposition, keep) {
       const e = executions.get(id);
       if (e?.facts.state === "running") throw new Error("cleaning up a running execution");
-      if (e) e.facts = { ...e.facts, log: "lost", result: "lost", spool: "lost", cleaned: true };
+      if (e) {
+        e.facts = { ...e.facts, log: "lost", result: "lost", spool: "lost", cleaned: true };
+        if (keep !== "files" && e.files === "copy") e.files = "none";
+      }
       return null;
     },
     prepare_image: async (name) =>

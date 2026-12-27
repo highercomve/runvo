@@ -136,6 +136,17 @@ function checkPhase(c: Setup, facts: RunFacts, s: Situation) {
   }
 }
 
+// The group model treats a final failure as one move; production saves its copy before settling it.
+function saveToleratedFailure(d: ReturnType<typeof driver>) {
+  const attempt = latest(d.facts, "first");
+  equal(attempt.state, "collecting");
+  deepStrictEqual(d.jobs.filter((job) => job.do === "collect").at(-1), { do: "collect", attempt: attempt.id });
+  d.publish("first");
+  deepStrictEqual(d.jobs.filter((job) => job.do === "publish").at(-1), { do: "publish", attempt: attempt.id });
+  d.save("first");
+  equal(latest(d.facts, "first").state, "failed");
+}
+
 test("replays every group-model move across all setups", () => {
   let totalSituations = 0;
   for (const c of SETUPS) {
@@ -244,6 +255,7 @@ test("replays every group-model move across all setups", () => {
         const attempt = latest(before, step);
         d.ended(attempt, "bad");
         const willRetry = attempt.tries < (i === 0 ? c.retry : 0) && !s.wantStop && !attempt.held && !attempt.stopRequested;
+        if (!willRetry && i === 0 && c.mayFail && !s.wantStop && !attempt.held && !attempt.stopRequested) saveToleratedFailure(d);
         if (willRetry) {
           const retried = latest(d.facts, step);
           equal(retried.state, "pending");
@@ -442,6 +454,7 @@ test("row 51: last member fails with retry and continue_on_error, next step star
 
   // Final failure of first is tolerated by continue_on_error -> third launches once.
   d.ended(latest(d.facts, "first"), "bad");
+  saveToleratedFailure(d);
   ok(latest(d.facts, "first").toleratedBy);
   d.jobs.length = 0;
   d.time();
@@ -491,6 +504,7 @@ test("row 71: when on skipped step, tolerated failure (including not), and missi
   d.time();
   d.time();
   d.ended(latest(d.facts, "first"), "bad");
+  saveToleratedFailure(d);
   ok(latest(d.facts, "first").toleratedBy);
   d.ended(latest(d.facts, "second"), "ok");
   d.publish("second");
@@ -522,6 +536,7 @@ test("row 38: resume of a tolerated group member while its sibling runs and afte
   const first = latest(d.facts, "first");
   const second = latest(d.facts, "second");
   d.ended(first, "bad");
+  saveToleratedFailure(d);
   ok(latest(d.facts, "first").toleratedBy);
   // While second is still running, Resume on first is offered and never names second.
   const whileRunning = runRules.buttons(d.facts).find((b) => b.name === "resume_step" && b.step === "first");
@@ -542,6 +557,7 @@ test("row 38: resume of a tolerated group member while its sibling runs and afte
 
   // Now fail first again (tolerated), let second, third, fourth finish.
   d.ended(latest(d.facts, "first"), "bad");
+  saveToleratedFailure(d);
   d.ended(second, "ok");
   d.publish("second");
   d.save("second");
@@ -747,6 +763,7 @@ test("item 5: expiring resume of a tolerated member keeps its files while a live
   const first = latest(d.facts, "first");
   const second = latest(d.facts, "second");
   d.ended(first, "bad");
+  saveToleratedFailure(d);
   ok(latest(d.facts, "first").toleratedBy);
   ok(latest(d.facts, "first").resumeUntil);
   d.ended(second, "ok");
