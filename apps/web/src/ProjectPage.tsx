@@ -1,0 +1,129 @@
+import type { Client } from "@runvo/client";
+import type * as c from "@runvo/core";
+import { words } from "@runvo/screens";
+import { PageShell, ProblemsList, StateBadge } from "./components";
+import { useWatch } from "./useScreen";
+
+export function ProjectPage({
+  client,
+  projectId,
+  onHome,
+  onOpenPipeline,
+  onNewPipeline,
+  onOpenRun,
+}: {
+  client: Client;
+  projectId: c.ProjectId;
+  onHome: () => void;
+  onOpenPipeline: (id: c.PipelineId) => void;
+  onNewPipeline: () => void;
+  onOpenRun: (id: c.RunId) => void;
+}) {
+  const pipelinesView = useWatch(() => client.watch("pipeline.list", { project: projectId }), [client, projectId]);
+  const runsView = useWatch(() => client.watch("run.list", { project: projectId }), [client, projectId]);
+
+  return (
+    <PageShell
+      onHome={onHome}
+      breadcrumbs={
+        <>
+          <span>/</span>
+          <span className="font-semibold" style={{ color: "var(--ink)" }}>
+            Project
+          </span>
+        </>
+      }
+      right={
+        <button type="button" className="btn btn-primary text-sm" onClick={onNewPipeline}>
+          New pipeline
+        </button>
+      }
+    >
+      <div className="space-y-8">
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-2xl font-bold tracking-tight m-0">Pipelines</h1>
+            <button type="button" className="btn text-sm" onClick={onHome}>
+              All projects
+            </button>
+          </div>
+          {pipelinesView.is === "loading" ? (
+            <p className="text-sm" style={{ color: "var(--muted)" }}>
+              Loading pipelines...
+            </p>
+          ) : pipelinesView.is === "failed" ? (
+            <ProblemsList problems={pipelinesView.problems} title="Could not load pipelines" />
+          ) : pipelinesView.value.items.length === 0 ? (
+            <div className="card p-6 text-center space-y-3">
+              <p className="font-semibold m-0">No pipelines yet</p>
+              <p className="text-sm m-0" style={{ color: "var(--muted)" }}>
+                Write a YAML pipeline to get started.
+              </p>
+              <button type="button" className="btn btn-primary" onClick={onNewPipeline}>
+                New pipeline
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {pipelinesView.value.items.map((pipeline) => (
+                <button key={pipeline.id} type="button" onClick={() => onOpenPipeline(pipeline.id)} className="card p-4 text-left space-y-2 cursor-pointer hover:opacity-95">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold truncate">{pipeline.name}</span>
+                    <span className="text-xs shrink-0" style={{ color: "var(--muted)" }}>
+                      v{pipeline.version}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs" style={{ color: "var(--muted)" }}>
+                    {pipeline.lastRun ? (
+                      <>
+                        <StateBadge state={pipeline.lastRun.state} />
+                        <span>{words.time(pipeline.lastRun.begin, Date.now())}</span>
+                      </>
+                    ) : (
+                      <span>No runs yet</span>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold tracking-tight m-0">Recent runs</h2>
+          {runsView.is === "loading" ? (
+            <p className="text-sm" style={{ color: "var(--muted)" }}>
+              Loading runs...
+            </p>
+          ) : runsView.is === "failed" ? (
+            <ProblemsList problems={runsView.problems} title="Could not load runs" />
+          ) : runsView.value.items.length === 0 ? (
+            <p className="text-sm" style={{ color: "var(--muted)" }}>
+              No runs yet.
+            </p>
+          ) : (
+            <div className="card divide-y" style={{ borderColor: "var(--line)" }}>
+              {runsView.value.items.map((run) => (
+                <button
+                  key={run.id}
+                  type="button"
+                  onClick={() => onOpenRun(run.id)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:opacity-90"
+                  style={{ borderColor: "var(--line)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm truncate">{run.name}</div>
+                    <div className="text-xs" style={{ color: "var(--muted)" }}>
+                      by {run.startedBy} · {words.time(run.begin, Date.now())}
+                    </div>
+                  </div>
+                  <StateBadge state={run.state} />
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </PageShell>
+  );
+}

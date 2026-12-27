@@ -1,2 +1,2 @@
-// The web app. Built by its task.
-export {};
+export { App } from "./App";
+export { browserDevice } from "./device";
