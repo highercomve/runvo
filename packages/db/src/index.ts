@@ -1,5 +1,6 @@
 export { openFiles } from "./files";
 export { openLogs } from "./logs";
+export { newRecoveryKey, type Recovery, readRecoveryKey, type SealedMaster, sealMaster } from "./recovery";
 export { storeProblem } from "./store";
 
 import { createStore as create, openStore as open } from "./store";
