@@ -149,7 +149,6 @@ row("row 14 · simulated machine power loss just after publishing complete files
   expect(lab.startsOf(run, "next")).toHaveLength(1);
 });
 
-// Part 2: parallel steps can't run yet. `bun test --todo` runs it anyway.
 row(
   "row 17 · Restart leaves an already running parallel sibling alone",
   async (lab) => {
@@ -169,7 +168,7 @@ row(
     expect(lab.startsOf(run, "sibling")).toHaveLength(1);
     expect(lab.startsOf(run, "next")).toHaveLength(1);
   },
-  test.todo,
+  test.concurrent,
 );
 
 row("row 18 · reconnect logs with repeated lines and timestamps going backwards", async (lab) => {

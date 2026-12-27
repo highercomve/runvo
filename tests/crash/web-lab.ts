@@ -9,7 +9,7 @@ import { Lab, until, value } from "./lab";
 export const waitForRelease = "while [ ! -f /workspace/c1-release ]; do sleep 0.1; done; rm /workspace/c1-release";
 
 export class WebLab extends Lab {
-  private address = "";
+  protected address = "";
   private cookie = "";
   private readonly keepIn = join(this.root, "client.json");
   readonly writes: { path: string; request: string }[] = [];
@@ -44,7 +44,7 @@ export class WebLab extends Lab {
       return { status: response.status, body: await response.text() };
     },
   });
-  async server() {
+  async server(locked = false) {
     await this.kill("server");
     const relaySocket = join(this.env.RUNVO_RUN_DIR, "backend.sock");
     this.runnerRelay ??= Bun.serve({
@@ -73,9 +73,10 @@ export class WebLab extends Lab {
     this.address = `http://127.0.0.1:${port}`;
     await until("server listener", async () => {
       if (job.exitCode !== null || job.signalCode !== null) throw new Error((await this.outcome("server")).err || "Server exited during startup.");
-      return (await fetch(`${this.address}/api/system.status`, { signal: AbortSignal.timeout(1_000) }).catch(() => undefined))?.ok ? true : undefined;
+      const response = await fetch(`${this.address}/api/system.status`, { signal: AbortSignal.timeout(1_000) }).catch(() => undefined);
+      return response && (locked || response.ok) ? true : undefined;
     });
-    if (!this.cookie) value(await this.client.session.signIn({ password: "C1 disposable owner password" }));
+    if (!locked && !this.cookie) value(await this.client.session.signIn({ password: "C1 disposable owner password" }));
   }
   override async close() {
     await this.runnerRelay?.stop(true);

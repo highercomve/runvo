@@ -10,7 +10,7 @@ import { createJournal } from "../../packages/runner/src";
 const repo = resolve(import.meta.dir, "../..");
 const DOCKER = "/var/run/docker.sock";
 const HELPER = "harnessnitor-m0";
-const LABEL_C1 = "runvo-test=C1";
+const TEST_LABEL = "C1";
 
 export function slots(count: number) {
   let active = 0;
@@ -30,7 +30,7 @@ export function slots(count: number) {
     }
   };
 }
-export const labs = slots(4);
+export const labs = slots(2);
 const openLabs = new Set<Lab>();
 let interrupting = false;
 async function interrupt() {
@@ -84,27 +84,33 @@ export class Lab {
   readonly proxy = `c1-${this.installation}`;
   readonly socket = join(this.root, "run", "runner.sock");
   readonly proxySocket = join(this.root, "proxy", "proxy.sock");
-  readonly env = {
-    PATH: process.env.PATH,
-    RUNVO_INSTALLATION: this.installation,
-    RUNVO_STATE_DIR: join(this.root, "state"),
-    RUNVO_APP_DIR: join(this.root, "app"),
-    RUNVO_RUNNER_DIR: join(this.root, "runner"),
-    RUNVO_FILES_DIR: join(this.root, "files"),
-    RUNVO_RUN_DIR: join(this.root, "run"),
-    RUNVO_RUNNER_FOLDER: join(this.root, "runner"),
-    RUNVO_FILES_FOLDER: join(this.root, "files"),
-    RUNVO_FILES_VOLUME: this.installation,
-    RUNVO_RUNNER_SOCKET: this.socket,
-    RUNVO_SERVER_USER: String(process.getuid?.() ?? -1),
-    RUNVO_DOCKER_SOCKET: join(this.root, "docker.sock"),
-    RUNVO_PROXY_SOCKET: this.proxySocket,
-    RUNVO_PROXY_CONTAINER: this.proxy,
-    RUNVO_LABELS: JSON.stringify({ "runvo-test": "C1" }),
-    RUNVO_HELPER_IMAGE: HELPER,
-  };
-  readonly labels = ["--label", LABEL_C1, "--label", `${LABEL.installation}=${this.installation}`];
-  readonly filters = ["--filter", `label=${LABEL_C1}`, "--filter", `label=${LABEL.installation}=${this.installation}`];
+  get env() {
+    return {
+      PATH: process.env.PATH,
+      RUNVO_INSTALLATION: this.installation,
+      RUNVO_STATE_DIR: join(this.root, "state"),
+      RUNVO_APP_DIR: join(this.root, "app"),
+      RUNVO_RUNNER_DIR: join(this.root, "runner"),
+      RUNVO_FILES_DIR: join(this.root, "files"),
+      RUNVO_RUN_DIR: join(this.root, "run"),
+      RUNVO_RUNNER_FOLDER: join(this.root, "runner"),
+      RUNVO_FILES_FOLDER: join(this.root, "files"),
+      RUNVO_FILES_VOLUME: this.installation,
+      RUNVO_RUNNER_SOCKET: this.socket,
+      RUNVO_SERVER_USER: String(process.getuid?.() ?? -1),
+      RUNVO_DOCKER_SOCKET: join(this.root, "docker.sock"),
+      RUNVO_PROXY_SOCKET: this.proxySocket,
+      RUNVO_PROXY_CONTAINER: this.proxy,
+      RUNVO_LABELS: JSON.stringify({ "runvo-test": this.testLabel }),
+      RUNVO_HELPER_IMAGE: HELPER,
+    };
+  }
+  get labels() {
+    return ["--label", `runvo-test=${this.testLabel}`, "--label", `${LABEL.installation}=${this.installation}`];
+  }
+  get filters() {
+    return ["--filter", `label=runvo-test=${this.testLabel}`, "--filter", `label=${LABEL.installation}=${this.installation}`];
+  }
   private procs = new Map<Program, { job: Bun.Subprocess; err: Promise<string> }>();
   private relay?: Bun.Server<undefined>;
   private closing?: Promise<void>;
@@ -115,7 +121,9 @@ export class Lab {
   readonly starts: string[] = [];
   image = "";
   reply: Reply = (_, next) => next();
-  constructor() {
+  readonly testLabel: string;
+  constructor(testLabel = TEST_LABEL) {
+    this.testLabel = testLabel;
     if (interrupting) {
       rmSync(this.root, { recursive: true, force: true });
       throw new Error("C1 was interrupted.");
@@ -224,12 +232,12 @@ export class Lab {
     if (!response.ok) throw new Error("Proxy rules are unavailable.");
     return response.json();
   }
-  arm(program: Program, point: Point) {
+  arm(program: Program, point: Point | "runner.before_signal") {
     const file = join(this.root, `${program}.arm`);
     rmSync(`${file}.hit`, { force: true });
     writeFileSync(file, point);
   }
-  async hit(program: Program, point: Point) {
+  async hit(program: Program, point: Point | "runner.before_signal") {
     const file = join(this.root, `${program}.arm.hit`);
     await until(point, () => (existsSync(file) && readFileSync(file, "utf8") === point ? true : undefined), 60_000);
   }
