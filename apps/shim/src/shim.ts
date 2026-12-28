@@ -164,7 +164,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   async function carryOut(command: ShimCommand): Promise<{ answer: ShimAnswer; callLimit?: number; leave?: number }> {
     const no = (why: Extract<ShimAnswer, { done: false }>["why"]) => ({ answer: { done: false, why } as const });
     await ready.promise;
-    if (closing || !session) return no("too_late");
+    // After `cut` nothing is noted any more, so the server would send it once more.
+    if (closing || cut || !session) return no("too_late");
     if (command.do === "decide") {
       if (!progress.permissions.has(command.ask)) return no("too_late");
       progress.pass(Date.now());

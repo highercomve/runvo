@@ -11,6 +11,8 @@ const folder = process.env.LAB ?? "";
 const fake = join(import.meta.dir, "../../../packages/agents/src/claude/fake-claude.ts");
 /** Stands for the program that changes the user, and writes down what it could see. */
 const changeUser = ["sh", "-c", 'cat /proc/$$/environ /proc/$$/cmdline > "$LAB/changer"; exec "$@"', "sh"];
+/** A CLI that takes its time to end when it is asked to. */
+const slow = process.env.LAB_SLOW ? ["sh", "-c", 'trap "" TERM; "$0" "$@"; exit $?'] : [];
 const mark = `LAB_AGENT=${folder}\0`;
 onPoint((point) => {
   const armed = join(folder, "kill-at");
@@ -23,7 +25,7 @@ const shim = startShim({
   workspace: join(folder, "workspace"),
   drivers,
   spawn: (command, { cwd, env }) =>
-    spawnWith(changeUser)(process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [process.execPath, fake, ...command.slice(1)] : command, {
+    spawnWith(changeUser)(process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [...slow, process.execPath, fake, ...command.slice(1)] : command, {
       cwd,
       env: { ...env, CLAUDE_CONFIG_DIR: join(folder, "home"), LAB_AGENT: folder },
     }),

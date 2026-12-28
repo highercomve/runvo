@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // For tests: speaks stream-json as Claude Code 2.1.358 does, without a login or a provider. Each line of a message is something to do; see `steps`.
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { linesOf, parse } from "./messages";
 
@@ -19,6 +19,17 @@ mkdirSync(folder, { recursive: true });
 const keep = (value: object) => appendFileSync(file, `${JSON.stringify(value)}\n`);
 // What it was started with, for the tests.
 appendFileSync(join(folder, "..", "starts"), `${JSON.stringify(args)}\n`);
+
+// For tests in real containers: all that it hears is kept in the folder of the login. The n-th message it ever got plays the n-th turn, whatever it says.
+const { FAKE_HEARD, FAKE_TURNS } = process.env;
+const heard = FAKE_HEARD && join(folder, "../..", `heard-${FAKE_HEARD}`);
+const scriptOf = (message: string) => {
+  if (!heard || !FAKE_TURNS) return message;
+  const count = readFileSync(heard, "utf8")
+    .split("\n")
+    .filter((line) => field(parse(line), "type") === "user").length;
+  return String(field(parse(FAKE_TURNS), String(count - 1)) ?? "say done");
+};
 
 let number = 0;
 let stop = Promise.withResolvers<"stop" | "done">();
@@ -209,12 +220,14 @@ if (args.includes("--resume") && !existsSync(file)) {
 for await (const text of linesOf(Bun.stdin.stream())) {
   const value = parse(text);
   const kind = field(value, "type");
+  if (heard) appendFileSync(heard, `${text}\n`);
   if (kind === "user") {
     const uuid = String(field(value, "uuid"));
     const content = field(value, "message", "content", "0", "text");
     keep({ type: "user", uuid, message: { role: "user", content } });
     unseen.push({ uuid, content: String(content) });
-    line = line.then(() => turn(String(content), uuid));
+    const script = scriptOf(String(content));
+    line = line.then(() => turn(script, uuid));
   } else if (kind === "control_response") {
     const from = String(field(value, "response", "request_id"));
     say({ type: "control_response", response: field(value, "response") });

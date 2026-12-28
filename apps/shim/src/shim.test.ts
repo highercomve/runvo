@@ -184,6 +184,19 @@ test("SIGTERM ends the CLI in the middle of a turn, and nothing claims that it e
   expect(at.agents()).toEqual([]);
 });
 
+test("a message that comes while the shim is being stopped isn't given to the CLI: nobody would know of it, and it would be sent again", async () => {
+  const at = lab();
+  const shim = at.start({ LAB_SLOW: "1" });
+  const server = await line(at.folder);
+  await until("it is ready", () => at.count("ready") === 1);
+  shim.kill("SIGTERM");
+  await Bun.sleep(500);
+  server.send({ do: "message", text: "say Too late" });
+  expect(await shim.exited).toBe(143);
+  expect(at.count("turn_began")).toBe(0);
+  expect(at.given("Too late")).toBe(0);
+});
+
 test("a checkpoint says that the conversation is saved, and ends", async () => {
   const at = lab();
   const shim = at.start();

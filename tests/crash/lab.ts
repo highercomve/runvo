@@ -242,12 +242,16 @@ export class Lab {
     const file = join(this.root, `${program}.arm.hit`);
     await until(point, () => (existsSync(file) && readFileSync(file, "utf8") === point ? true : undefined), 60_000);
   }
+  protected commandOf(_program: Program, args: string[], _env: Record<string, string | undefined>) {
+    return ["bun", ...args];
+  }
   launchProgram(program: Program, file: string, args: string[] = [], extra: Record<string, string> = {}) {
     if (interrupting || this.closing) throw new Error("C1 is closing.");
     const mutant = process.env.RUNVO_C1_MUTATION;
     const preload = mutant ? ["--preload", join(import.meta.dir, "mutation.ts")] : [];
-    const job = Bun.spawn(["bun", ...preload, "--preload", join(import.meta.dir, "point.ts"), resolve(repo, file), ...args], {
-      env: { ...this.env, ...extra, ...(mutant && { RUNVO_C1_MUTATION: mutant }), RUNVO_C1_ARM: join(this.root, `${program}.arm`) },
+    const env = { ...this.env, ...extra, ...(mutant && { RUNVO_C1_MUTATION: mutant }), RUNVO_C1_ARM: join(this.root, `${program}.arm`) };
+    const job = Bun.spawn(this.commandOf(program, [...preload, "--preload", join(import.meta.dir, "point.ts"), resolve(repo, file), ...args], env), {
+      env,
       stdout: "ignore",
       stderr: "pipe",
     });
