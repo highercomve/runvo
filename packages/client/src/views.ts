@@ -25,6 +25,7 @@ const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
   projects: ["project."],
   pipelines: ["pipeline."],
   agents: ["agent."],
+  skills: ["skill."],
   triggers: ["trigger.", "start."],
   connections: ["connection."],
   knowledge: ["knowledge."],

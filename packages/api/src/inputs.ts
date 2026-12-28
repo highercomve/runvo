@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { agentStep, buttonName, id, knowledgeKind, knowledgeState, runState, stepName, values } from "@runvo/core";
+import { agentStep, buttonName, id, knowledgeKind, knowledgeState, runState, skillFile, stepName, values } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -65,6 +65,15 @@ export const inputs = {
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.save": z.strictObject({ project, name, fields: agentStep.partial() }),
+  "skill.list": none,
+  "skill.get": z.strictObject({ id: z.uuid() }),
+  "skill.save": z.strictObject({
+    id: z.uuid().optional(),
+    revision: z.string().optional(),
+    files: z.array(skillFile),
+  }),
+  "skill.switch": z.strictObject({ id: z.uuid(), on: z.boolean() }),
+  "skill.delete": z.strictObject({ id: z.uuid() }),
   "trigger.list": z.strictObject(perProject),
   "trigger.save": z.strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule"]), on: z.boolean(), settings }),
   "trigger.delete": z.strictObject({ id: trigger }),

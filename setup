@@ -137,7 +137,7 @@ if [ -n "$RESTORE_FILE" ]; then
         echo "The earlier restore is still working. Wait until it has finished." >&2
         exit 1
       fi
-      for vol in app runner files run proxy-run tailscale outside keys "${agent_clis[@]/#/agent-home-}"; do
+      for vol in app runner files run proxy-run tailscale outside keys agent-shared "${agent_clis[@]/#/agent-home-}"; do
         name="${STATE_ID}-${vol}"
         owner="$(docker volume inspect --format '{{index .Labels "runvo.installation"}}' "$name" 2>/dev/null || true)"
         restore_owner="$(docker volume inspect --format '{{index .Labels "runvo.restore"}}' "$name" 2>/dev/null || true)"
@@ -480,7 +480,7 @@ set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
 
 # Create the installation's labeled external volumes (idempotent).
 # Port and Tailscale name are stored as labels on the app volume so stopped installations are seen.
-for vol in app runner files run proxy-run tailscale outside keys; do
+for vol in app runner files run proxy-run tailscale outside keys agent-shared; do
   extra_vol_labels=()
   if [ "$vol" = "app" ]; then
     extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")
@@ -522,6 +522,7 @@ printf '%s\n' "$RECOVERY_KEY" | docker run --rm -i \
   -e "RUNVO_FILES_DIR=/volumes/files" \
   -e "RUNVO_RUN_DIR=/volumes/run" \
   -e "RUNVO_KEYS_DIR=/volumes/keys" \
+  -e "RUNVO_AGENT_SHARED_FOLDER=/volumes/agent-shared" \
   -e "RUNVO_PROXY_RUN_DIR=/volumes/proxy-run" \
   -v "${STATE_DIR}:/state" \
   -v "${RUNVO_INSTALLATION}-app:/volumes/app" \
@@ -529,6 +530,7 @@ printf '%s\n' "$RECOVERY_KEY" | docker run --rm -i \
   -v "${RUNVO_INSTALLATION}-files:/volumes/files" \
   -v "${RUNVO_INSTALLATION}-run:/volumes/run" \
   -v "${RUNVO_INSTALLATION}-keys:/volumes/keys" \
+  -v "${RUNVO_INSTALLATION}-agent-shared:/volumes/agent-shared" \
   -v "${RUNVO_INSTALLATION}-proxy-run:/volumes/proxy-run" \
   "$RUNVO_SETUP_IMAGE"
 

@@ -330,3 +330,29 @@ test("the previous app database migrates with its saved data and opens with brow
     store.close();
   }
 });
+
+test("an app database from before shared skills migrates and reopens with the owner's data", () => {
+  const file = fresh();
+  const old = new Database(file);
+  try {
+    const dir = join(import.meta.dir, "migrations");
+    const previous = readdirSync(dir)
+      .filter((name) => /^\d{3}\.sql$/.test(name) && name < "013.sql")
+      .sort();
+    for (const migration of previous) old.run(readFileSync(join(dir, migration), "utf8"));
+    old.run(`PRAGMA user_version = ${previous.length}`);
+    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", ["owner_set_up", '{"id":"owner_set_up","value":true}']);
+  } finally {
+    old.close(true);
+  }
+
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    expect(store.read((tx) => tx.table("settings").get("owner_set_up")?.value)).toBe(true);
+    expect(store.read((tx) => tx.table("skills").find())).toEqual([]);
+    expect(store.read((tx) => tx.table("skill_revisions").find())).toEqual([]);
+  } finally {
+    store.close();
+  }
+});

@@ -146,6 +146,7 @@ export function fakeBackend(): Backend & {
     prepare_image: async (name) =>
       name.includes("missing") ? refuse("not_found", `There is no image ${name}.`) : ok({ digest: `${name.split(":")[0]}@sha256:${"a".repeat(64)}`, user: "", volumes: [] }),
     set_allowed_images: async () => null,
+    tidy_skills: async () => null,
     async connect_shim(id) {
       const shim = shims.get(id);
       if (!shim || find(id).facts.state !== "running") throw new Error("The agent connection is unavailable.");

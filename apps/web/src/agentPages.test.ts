@@ -173,6 +173,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
         attempt,
         state: "lost",
         model: "claude-sonnet-4",
+        skills: ["review", "notes"],
         calls: 12,
         callLimit: 500,
         inDoubt: [{ kind: "answer", text: "deploy to staging" }],
@@ -329,6 +330,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
       await page.goto(`${server.url}runs/${run1}`);
       await page.getByText("claude-sonnet-4").waitFor();
       await page.getByText("12 of 500").waitFor();
+      await page.getByText("Skills review, notes", { exact: true }).waitFor();
       await page.getByText("What may already have happened").waitFor();
       await page.getByText("Send my answer again").waitFor();
       await page.getByText("Go on without it").waitFor();

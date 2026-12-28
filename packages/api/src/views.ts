@@ -24,6 +24,7 @@ export type RunLine = {
   waitingFor?: { id: c.RunId; name: string };
 };
 export type StepView = {
+  skills?: string[];
   name: c.StepName;
   attempt?: c.AttemptId;
   state: c.AttemptState | "waiting";
@@ -193,6 +194,11 @@ export interface Outputs {
   "agent.accept": null;
   "agent.sign_out": null;
   "agent.save": { name: string; version: number };
+  "skill.list": c.SkillInfo[];
+  "skill.get": c.Skill;
+  "skill.save": { id: string };
+  "skill.switch": null;
+  "skill.delete": null;
   "trigger.list": Page<TriggerView>;
   "trigger.save": TriggerView;
   "trigger.delete": null;
@@ -262,6 +268,6 @@ export type LiveEvent = { number: number } & (
   | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
   | { is: "asks"; open: number }
   | { is: "message"; conversation: c.ConversationId; message: Message }
-  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "triggers" | "connections" | "knowledge" | "system" }
+  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "skills" | "triggers" | "connections" | "knowledge" | "system" }
   | { is: "start_over" }
 );

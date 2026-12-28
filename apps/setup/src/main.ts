@@ -30,6 +30,7 @@ const result = await runSetup({
   id,
   stateDir,
   volumes,
+  sharedFolder: process.env.RUNVO_AGENT_SHARED_FOLDER,
   ...(restoreFile ? { restore: { backupFile: restoreFile, ...(recoveryKey ? { recoveryKey } : {}), allowUnsealed } } : {}),
 });
 if (!result.ok) {

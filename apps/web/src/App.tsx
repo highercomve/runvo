@@ -17,6 +17,7 @@ import { RecoveryPage } from "./RecoveryPage";
 import { RunPage } from "./RunPage";
 import { SecretsPage } from "./SecretsPage";
 import { SignInPage } from "./SignInPage";
+import { SkillsPage } from "./SkillsPage";
 import { TerminalSignInPage } from "./TerminalSignInPage";
 import { useWatch, useWatched } from "./useScreen";
 
@@ -108,7 +109,23 @@ function buildRouter(client: Client, device: Device) {
     path: "/agents",
     component: function AgentsRoute() {
       const navigate = useNavigate();
-      return <AgentsPage client={client} onHome={() => void navigate({ to: "/" })} onOpenTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })} />;
+      return (
+        <AgentsPage
+          client={client}
+          onHome={() => void navigate({ to: "/" })}
+          onOpenSkills={() => void navigate({ to: "/agents/skills" })}
+          onOpenTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })}
+        />
+      );
+    },
+  });
+
+  const skillsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/skills",
+    component: function SkillsRoute() {
+      const navigate = useNavigate();
+      return <SkillsPage client={client} onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents" })} />;
     },
   });
 
@@ -274,6 +291,7 @@ function buildRouter(client: Client, device: Device) {
       goLiveRoute,
       inboxRoute,
       agentsRoute,
+      skillsRoute,
       terminalSignInRoute,
       projectRoute,
       newPipelineRoute,

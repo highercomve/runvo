@@ -55,6 +55,7 @@ function stepView({ step }: Compiled["steps"][number], { facts }: Run, execution
   const ask = asks.find((item) => item.attempt === attempt?.id);
   const own = executions.filter((entry) => entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
+  const used = own.findLast((entry) => entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started");
   const state = !attempt || attempt.state === "pending" ? "waiting" : attempt.state;
   const signIn = step.type === "agent" && state === "starting" && asks.some((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
   const reason =
@@ -71,6 +72,7 @@ function stepView({ step }: Compiled["steps"][number], { facts }: Run, execution
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
+    ...(used?.skills?.entries.length && { skills: used.skills.entries.map(({ name }) => name) }),
     ...(attempt && agentView(step, attempt, current?.activity?.calls ?? 0, asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && item.state === "answered").length)),
     ...(attempt?.when && { when: attempt.when }),
     ...(attempt?.approval && {

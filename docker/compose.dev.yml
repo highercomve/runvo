@@ -43,6 +43,7 @@ services:
       RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
       RUNVO_RUNNER_FOLDER: /var/lib/runvo-runner
       RUNVO_FILES_FOLDER: /var/lib/runvo-files
+      RUNVO_AGENT_SHARED_FOLDER: /var/lib/runvo-agent-shared
       RUNVO_FILES_VOLUME: ${RUNVO_INSTALLATION}-files
       RUNVO_PROXY_CONTAINER: ${RUNVO_PROJECT:-runvo-dev}-proxy
       RUNVO_HELPER_IMAGE: ${RUNVO_HELPER_IMAGE:-runvo-helper:local}
@@ -63,6 +64,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - runner:/var/lib/runvo-runner
       - files:/var/lib/runvo-files
+      - agent-shared:/var/lib/runvo-agent-shared
       - run:/run/runvo
       - proxy-run:/run/runvo-proxy
       - outside:/var/lib/runvo-outside:ro
@@ -143,6 +145,9 @@ volumes:
   outside:
     external: true
     name: ${RUNVO_INSTALLATION}-outside
+  agent-shared:
+    external: true
+    name: ${RUNVO_INSTALLATION}-agent-shared
   agent-home-claude:
     external: true
     name: ${RUNVO_INSTALLATION}-agent-home-claude

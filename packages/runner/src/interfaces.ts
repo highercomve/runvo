@@ -89,6 +89,7 @@ export type RunnerSettings = {
   labels: Record<string, string>;
   graceSeconds: number;
   helperImage?: string;
+  sharedFolder?: string;
   agent?: { homes: Record<string, { image: string; homeFolder: string }>; runFolder: string; serverGroup: number };
   outsideAddresses?: string[];
 };

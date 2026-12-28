@@ -11,7 +11,7 @@ import { createJournal as defaultCreateJournal } from "@runvo/runner";
 export const STATE_FILE = "installation.json";
 export const APP_DB = "app.db";
 export const RUNNER_DB = "runner.db";
-export const VOLUME_NAMES: readonly VolumeName[] = ["app", "runner", "files", "run", "keys"];
+export const VOLUME_NAMES = ["app", "runner", "files", "run", "keys"] as const satisfies readonly VolumeName[];
 
 export type SetupState = { id: string; ready: boolean; restore?: true };
 
@@ -25,7 +25,8 @@ export type SetupRestoreOptions = {
 export type SetupOptions = {
   id: string;
   stateDir: string;
-  volumes: Record<VolumeName, string>;
+  volumes: Record<(typeof VOLUME_NAMES)[number], string>;
+  sharedFolder?: string;
   restore?: SetupRestoreOptions;
   createStore?: (file: string, installation: string) => void;
   createJournal?: (file: string, installation: string) => void;
@@ -94,11 +95,11 @@ function writeSetupState(stateDir: string, state: SetupState): void {
 /**
  * Initializes or resumes an installation.
  * Safe to kill at any point: markers are written into empty volumes first, then app.db,
- * then runner.db, and `ready: true` is written last. Once ready, a missing database or
- * marker always locks the installation.
+ * then runner.db, and `ready: true` is written last. Once ready, missing database
+ * files and database volume markers lock the installation.
  */
 export async function runSetup(options: SetupOptions): Promise<Result<SetupOutcome>> {
-  const { id, stateDir, volumes } = options;
+  const { id, stateDir, volumes, sharedFolder } = options;
   if (!VALID_ID.test(id)) return refuse("invalid", "Installation id must contain only letters, numbers, dots, hyphens or underscores.");
 
   mkdirSync(stateDir, { recursive: true });
@@ -112,14 +113,16 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   if (!options.restore && current.value?.restore && !current.value.ready) return refuse("invalid", "This restore is incomplete. Run ./setup --from again.");
 
   const inst = openInstallation(id);
+  const folders = VOLUME_NAMES.map<[VolumeName, string]>((volume) => [volume, volumes[volume]]);
+  if (sharedFolder) folders.push(["agent-shared", sharedFolder]);
   const appDb = join(volumes.app, APP_DB);
   const runnerDb = join(volumes.runner, RUNNER_DB);
 
-  // Already marked ready: verify everything is still intact; never recreate a missing DB or marker.
+  // Already marked ready: verify existing data before initializing new volumes.
   if (current.value?.ready) {
-    for (const volume of VOLUME_NAMES) {
-      if (volume === "keys") continue;
-      const checked = await inst.check(volume, volumes[volume]);
+    for (const [volume, folder] of folders) {
+      if (volume === "keys" || volume === "agent-shared") continue;
+      const checked = await inst.check(volume, folder);
       if (!checked.ok) return checked;
     }
     if (!existsSync(appDb)) return refuse("locked", "App database is missing. Installation is locked.");
@@ -142,12 +145,15 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
       const marked = await inst.mark("keys", volumes.keys);
       if (!marked.ok) return marked;
     }
+    if (sharedFolder) {
+      const marked = await inst.mark("agent-shared", sharedFolder);
+      if (!marked.ok) return marked;
+    }
     return ok({ id, alreadyReady: true });
   }
 
   // Preflight every volume before writing anything so a foreign/non-empty volume leaves all others untouched.
-  for (const volume of VOLUME_NAMES) {
-    const folder = volumes[volume];
+  for (const [volume, folder] of folders) {
     if (!existsSync(folder)) return refuse("locked", `Volume folder for "${volume}" does not exist.`);
     const entries = readdirSync(folder).filter((name) => name !== "lost+found" && !name.startsWith(".runvo-installation.tmp."));
     if (entries.length > 0) {
@@ -162,8 +168,8 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   }
 
   // Write markers first so `mark` always enforces empty volumes without exceptions for DB files.
-  for (const volume of VOLUME_NAMES) {
-    const marked = await inst.mark(volume, volumes[volume]);
+  for (const [volume, folder] of folders) {
+    const marked = await inst.mark(volume, folder);
     if (!marked.ok) return marked;
   }
   reached("setup.markers");

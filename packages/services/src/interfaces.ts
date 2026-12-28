@@ -116,6 +116,7 @@ export type Services = {
   runs: Runs;
   inbox: Inbox;
   agents: Agents;
+  skills: Handles<"skill">;
   people: People;
   system: System;
   triggers: Triggers;

@@ -38,7 +38,10 @@ afterEach(() => {
 describe("runSetup", () => {
   test("creates markers, both databases and marks installation ready", async () => {
     const ws = workspace();
-    const res = await runSetup({ id: "inst-1", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    const sharedFolder = join(ws.root, "vol-agent-shared");
+    Bun.spawnSync(["mkdir", sharedFolder]);
+    const options = { id: "inst-1", stateDir: ws.stateDir, volumes: ws.volumes, sharedFolder, createJournal: fakeJournal };
+    const res = await runSetup(options);
     expect(res).toEqual({ ok: true, value: { id: "inst-1", alreadyReady: false } });
     expect(readSetupState(ws.stateDir)).toEqual({ ok: true, value: { id: "inst-1", ready: true } });
     expect(existsSync(join(ws.volumes.app, APP_DB))).toBe(true);
@@ -49,10 +52,23 @@ describe("runSetup", () => {
       expect((await inst.check(name, folder)).ok).toBe(true);
     }
 
-    // Running again reports alreadyReady without error.
-    const again = await runSetup({ id: "inst-1", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    expect((await inst.check("agent-shared", sharedFolder)).ok).toBe(true);
+    const again = await runSetup(options);
     expect(again).toEqual({ ok: true, value: { id: "inst-1", alreadyReady: true } });
+    unlinkSync(join(sharedFolder, ".runvo-installation"));
+    writeFileSync(join(sharedFolder, "foreign"), "Do not use this volume");
+    expect(await runSetup(options)).toMatchObject({ ok: false, problems: [{ code: "locked" }] });
   }, 60_000);
+
+  test("updates a ready installation by marking its new empty shared skills volume", async () => {
+    const ws = workspace();
+    const options = { id: "inst-shared-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal };
+    expect((await runSetup(options)).ok).toBe(true);
+    const sharedFolder = join(ws.root, "vol-agent-shared");
+    Bun.spawnSync(["mkdir", sharedFolder]);
+    expect(await runSetup({ ...options, sharedFolder })).toEqual({ ok: true, value: { id: options.id, alreadyReady: true } });
+    expect((await openInstallation(options.id).check("agent-shared", sharedFolder)).ok).toBe(true);
+  });
 
   test("updates a ready installation by marking a new empty keys volume", async () => {
     const ws = workspace();

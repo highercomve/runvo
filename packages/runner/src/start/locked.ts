@@ -50,6 +50,7 @@ export function makeLockedRunner(containers: Pick<RunnerContainers, "list" | "lo
     cleanup: no,
     prepare_image: no,
     set_allowed_images: no,
+    tidy_skills: no,
     auth_session: no,
     clean_login: no,
     use_login: no,

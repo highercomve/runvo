@@ -144,6 +144,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         state: "unknown",
         uses: usesOf(spec),
         ...(cli && { cli }),
+        ...(spec.skills && { skills: spec.skills.hash }),
         ...(signIn ? { signIn: true } : spec.ask ? { cliQuestion: true } : {}),
         ...(spec.agent && { agent: true, session: session ?? spec.execution }),
         ...(spec.login && { loginFolder: spec.login.folder }),
@@ -545,6 +546,16 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return row ? factsOf(row) : null;
     },
     list: async () => journal.uncleaned().map(factsOf),
+    async tidy_skills(keep) {
+      if (!agents?.shared) return null;
+      const containersUsing = (await containers.list()).flatMap(({ skills }) => (skills ? [skills] : []));
+      await agents.shared.tidy(() => {
+        const preparing = [...beginnings.keys()].flatMap((execution) => journal.row(execution)?.skills ?? []);
+        const inUse = journal.uncleaned().flatMap(({ skills }) => (skills ? [skills] : []));
+        return new Set([...keep, ...containersUsing, ...preparing, ...inUse]);
+      });
+      return null;
+    },
     list_installations: () => containers.installations(),
     claim_live: async (firstOriginal, originals) =>
       journal.noted("lock") !== undefined ? refuse("locked", "This installation is stopped or locked.") : containers.claimLive(firstOriginal, originals),

@@ -13,7 +13,7 @@ const STATE_INFO: Record<api.AgentView["state"], { label: string; bg: string; co
   other_account: { label: "Other account", bg: "var(--asks-soft)", color: "var(--asks-ink)", border: "var(--asks)" },
 };
 
-export function AgentsPage({ client, onHome, onOpenTerminal }: { client: Client; onHome: () => void; onOpenTerminal: (terminalId: string) => void }) {
+export function AgentsPage({ client, onHome, onOpenTerminal, onOpenSkills }: { client: Client; onHome: () => void; onOpenSkills: () => void; onOpenTerminal: (terminalId: string) => void }) {
   const { screen, state } = useScreen(() => openAgents(client), [client]);
   const [confirmSignOut, setConfirmSignOut] = useState<api.AgentView | undefined>();
 
@@ -43,11 +43,16 @@ export function AgentsPage({ client, onHome, onOpenTerminal }: { client: Client;
       }
     >
       <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Agents</h1>
-          <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-            Sign in to each CLI with your own subscription. Models come straight from each CLI.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">Agents</h1>
+            <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
+              Sign in to each CLI with your own subscription. Models come straight from each CLI.
+            </p>
+          </div>
+          <button type="button" className="btn min-h-[44px]" onClick={onOpenSkills}>
+            Skills
+          </button>
         </div>
 
         {state?.problems && state.problems.length > 0 ? <ProblemsList problems={state.problems} /> : null}

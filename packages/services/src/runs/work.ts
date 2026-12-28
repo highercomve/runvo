@@ -7,6 +7,7 @@ import { jobsOfServices } from "../jobs";
 import { sendPush } from "../notifications";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
+import { activeSkillSnapshots, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
@@ -56,6 +57,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   let compared = false;
   let notConnected: (() => void) | undefined;
   let lastDiskTidyAt = Number.NEGATIVE_INFINITY;
+  let tidyingSkills = false;
   const { follow, openLog, follows } = makeFollow(ports, life, all);
 
   function find(run: Row<"runs">["id"], id: AttemptId): Step | undefined {
@@ -107,7 +109,13 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (!chosen.ok) return chosen;
       if (chosen.value.length) mark(tx, current.id, { secretRefs: chosen.value });
       const login = current.agent !== undefined && readyLogin(tx, current.agent);
-      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined, notStarted: undefined, ...(login && { login }) });
+      const prior = current.agent && lastThatRan(tx, attempt.id);
+      // An older execution without this field started with no skills.
+      const skills = current.agent && (prior ? (prior.skills ?? { hash: "", entries: [] }) : skillSnapshot(tx));
+      if (skills && skills.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) {
+        tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
+      }
+      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined, notStarted: undefined, ...(login && { login }), ...(skills && { skills }) });
       return "proceed" as const;
     });
     if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
@@ -126,14 +134,18 @@ export function makeWork(ports: Ports, all: () => Services) {
       return admitted(facts);
     }
     spec.value.secrets = secrets;
-    const login = store.read((tx) => tx.table("executions").get(execution.id)?.login);
-    if (login) spec.value.login = login;
+    const saved = store.read((tx) => {
+      const row = tx.table("executions").get(execution.id);
+      return { login: row?.login, skills: launchSkills(tx, row?.skills) };
+    });
+    if (saved.login) spec.value.login = saved.login;
+    if (saved.skills) spec.value.skills = saved.skills;
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
       if (answer.why === "update") {
-        return task.again(SOON, (tx) => mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, login: undefined, waitReason: REFUSED.update }));
+        return task.again(SOON, (tx) => mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, login: undefined, skills: undefined, waitReason: REFUSED.update }));
       }
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
       if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
@@ -453,6 +465,25 @@ export function makeWork(ports: Ports, all: () => Services) {
     });
   }
 
+  async function tidySkills() {
+    if (tidyingSkills || !ports.agents || !store.read((tx) => tx.table("settings").get(SHARED_SKILLS_USED))) return;
+    tidyingSkills = true;
+    try {
+      const active = store.change((tx) => {
+        const snapshots = activeSkillSnapshots(tx);
+        pruneSkillRevisions(tx, snapshots);
+        return snapshots;
+      });
+      // The runner also keeps sets in use by containers and launches admitted meanwhile.
+      await backend.tidy_skills([...new Set(active.map(({ hash }) => hash))]);
+      all().system.problem("shared_skills", undefined);
+    } catch {
+      if (!life.over) all().system.problem("shared_skills", "Could not remove old shared skill copies. Runvo will try again.");
+    } finally {
+      tidyingSkills = false;
+    }
+  }
+
   async function reconcile(): Promise<void> {
     if (life.over) return;
     listen();
@@ -505,6 +536,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (life.connection === connection) life.ready = false;
     }
     for (const id of open) void follow(id);
+    if (life.ready && all().system.locked() === undefined) await tidySkills();
   }
 
   function work() {

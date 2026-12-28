@@ -44,6 +44,8 @@ You can run more than one Runvo installation on the same Docker host. Each gets 
 
 Run `./backup` to save this installation in `backups/`, or `./backup <folder>` to choose a folder. The command works while Runvo is running or stopped and reports whether the file is sealed. Keep the file and your recovery key somewhere safe.
 
+Backups include the skills saved in the app. They leave out agent logins and the runner’s `agent-shared` cache.
+
 To restore, use a fresh copy of the project folder and run `./setup --from <backup-file>`. Enter the recovery key when asked. For a backup without a seal, read the warning before continuing. Then run `./start`. The restored copy starts in standby, so it cannot start steps or schedules yet. Turn off the original with `./setup stop <installation-id>`, then open **Go live** in the restored copy and confirm the original is off.
 
 ## Steps and the internet

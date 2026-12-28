@@ -2,7 +2,8 @@ import { chmodSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createServer as createWeb, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS, type Terminal } from "@runvo/protocol";
+import { MAX_SKILL_BYTES, MAX_SKILLS } from "@runvo/core";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, SKILL_LAUNCH_TYPE, STREAMS, sharedSkill, type Terminal } from "@runvo/protocol";
 import { callerOf } from "./caller";
 
 const LARGEST = 4 * 1024 * 1024;
@@ -22,6 +23,43 @@ async function bodyOf(request: IncomingMessage): Promise<unknown> {
     return undefined;
   }
 }
+
+/** One line for the launch and its hash, followed by one line per skill. */
+async function skillLaunch(request: IncomingMessage): Promise<unknown> {
+  const lines: unknown[] = [];
+  let pieces: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request) {
+    const bytes: Buffer = chunk;
+    for (let start = 0; start < bytes.length; ) {
+      const newline = bytes.indexOf(10, start);
+      const end = newline < 0 ? bytes.length : newline;
+      size += end - start;
+      if (size > LARGEST || lines.length > MAX_SKILLS) return undefined;
+      pieces.push(bytes.subarray(start, end));
+      if (newline < 0) break;
+      try {
+        const line: unknown = JSON.parse(Buffer.concat(pieces, size).toString("utf8"));
+        if (lines.length) {
+          const item = sharedSkill.safeParse(line);
+          if (!item.success || item.data.files.reduce((bytes, { text }) => bytes + Buffer.byteLength(text), 0) > MAX_SKILL_BYTES) return undefined;
+        }
+        lines.push(line);
+      } catch {
+        return undefined;
+      }
+      pieces = [];
+      size = 0;
+      start = end + 1;
+    }
+  }
+  const [header, ...items] = lines;
+  if (size || !Array.isArray(header) || header.length !== 2) return undefined;
+  const [spec, hash] = header;
+  if (typeof spec !== "object" || spec === null || Array.isArray(spec)) return undefined;
+  return [{ ...spec, skills: { hash, items } }];
+}
+
 async function answer(request: IncomingMessage, response: ServerResponse, runner: RunnerRequests): Promise<void> {
   const reply = (status: number, value: unknown) => void response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value ?? null));
   const name = (request.url ?? "").slice(1);
@@ -50,7 +88,8 @@ async function answer(request: IncomingMessage, response: ServerResponse, runner
   if (typeof callerVersion === "string" && callerVersion !== String(RUNNER_PROTOCOL_VERSION) && name === "launch") {
     return reply(409, { error: "The parts of Runvo have different versions. Run ./start again." });
   }
-  const input = runnerInputs[name].safeParse(await bodyOf(request));
+  const body = name === "launch" && request.headers["content-type"] === SKILL_LAUNCH_TYPE ? await skillLaunch(request) : await bodyOf(request);
+  const input = runnerInputs[name].safeParse(body);
   if (!input.success) return reply(400, { error: `Wrong parameters: ${input.error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join(", ")}` });
   try {
     if (name === "open_terminal") {

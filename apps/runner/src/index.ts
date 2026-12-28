@@ -36,6 +36,7 @@ const settings: RunnerSettings = {
   installation: installationId,
   dockerSocket: env.RUNVO_DOCKER_SOCKET ?? "/var/run/docker.sock",
   database: join(runnerFolder, "runner.db"),
+  sharedFolder: env.RUNVO_AGENT_SHARED_FOLDER,
   filesFolder: needed("RUNVO_FILES_FOLDER"),
   filesVolume: needed("RUNVO_FILES_VOLUME"),
   proxySocket: env.RUNVO_PROXY_SOCKET ?? PROXY_SOCKET,
@@ -71,6 +72,10 @@ async function start(): Promise<RunnerRequests> {
     ["files", settings.filesFolder],
   ] as const) {
     const fits = await installation.check(volume, folder);
+    if (!fits.ok) return locked(wordsOf(fits));
+  }
+  if (settings.sharedFolder) {
+    const fits = await installation.check("agent-shared", settings.sharedFolder);
     if (!fits.ok) return locked(wordsOf(fits));
   }
   // Before the lock file, so that nothing at all is written.

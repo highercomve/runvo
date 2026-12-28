@@ -256,8 +256,15 @@ describe("backup format, verification and restore", () => {
     const base = makeTemp();
     try {
       const src = setupSource(base, { withRecovery: true, installation: "orig-1" });
+      const skill = { id: "skill-1", name: "review", description: "Review a patch", on: false, revision: "revision-1" };
+      const files = [
+        { path: "SKILL.md", text: "---\nname: review\ndescription: Review a patch\n---\n" },
+        { path: "notes.txt", text: "Keep notes." },
+      ];
       const subscriber = id<"user">().parse("01900000-0000-7000-8000-000000000009");
       src.store.change((tx) => {
+        tx.table("skills").add(skill);
+        tx.table("skill_revisions").add({ id: skill.revision, name: skill.name, description: skill.description, files });
         tx.table("runs").add({
           id: "run-active" as RunId,
           project: "proj-1" as never,
@@ -380,6 +387,8 @@ describe("backup format, verification and restore", () => {
       expect(checkDb1.query("SELECT count(*) AS count FROM push_batches").get()).toEqual({ count: 0 });
       expect(checkDb1.query("SELECT json_extract(body, '$.session') AS session FROM push_subscriptions").get()).toEqual({ session: "" });
       expect(checkDb1.query("SELECT json_extract(body, '$.value.sealed') AS sealed FROM settings WHERE id = 'push_vapid'").get()).toEqual({ sealed: "sealed-vapid" });
+      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM skills").get()?.body ?? "{}")).toEqual(skill);
+      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM skill_revisions").get()?.body ?? "{}").files).toEqual(files);
       checkDb1.close(false);
 
       // Restore WITHOUT recovery key -> new master key, secrets marked "Enter it again."

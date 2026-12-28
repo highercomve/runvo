@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createStore, openStore } from "../../packages/db/src/store";
@@ -9,6 +9,56 @@ import { createJournal, runnerVersion } from "../../packages/runner/src/start/jo
 const root = resolve(import.meta.dir, "../..");
 const installation = "update-test";
 const migration = "CREATE TABLE update_proof (item TEXT NOT NULL); INSERT INTO update_proof VALUES ('saved');";
+
+test.each(["cancel", "resume"])("an interrupted update can %s with an older plan and a new shared volume", (action) => {
+  const folder = mkdtempSync(join(tmpdir(), "runvo-update-plan-"));
+  try {
+    for (const part of ["docker", "packages", "apps", "tests/fakes", "bin", ".runvo"]) mkdirSync(join(folder, part), { recursive: true });
+    for (const part of ["update", "docker/agent-home.sh", "package.json", "bun.lock"]) cpSync(join(root, part), join(folder, part));
+    writeFileSync(join(folder, ".runvo.env"), "RUNVO_INSTALLATION=update-test\nRUNVO_PROJECT=update-test\n");
+    writeFileSync(join(folder, ".runvo/installation.json"), '{"ready":true}');
+    writeFileSync(join(folder, ".runvo/update"), action === "cancel" ? "drain\n" : "install\n");
+    writeFileSync(join(folder, ".runvo/update-plan"), "old 13 1 13 1 0 0 0 stamp 0\n");
+    writeFileSync(
+      join(folder, "bin/docker"),
+      `#!/bin/bash
+case "$1 $2" in
+  'image inspect')
+    if [[ "\${*: -1}" = *:old ]]; then [ "$RUNVO_TEST_ACTION" = cancel ]; exit; fi
+    if [[ "\${*: -1}" = *-setup:* ]]; then test -f .runvo/setup-built; exit; fi
+    if [[ "$*" = *--format* ]]; then echo sha256:helper; fi ;;
+  build*) touch .runvo/setup-built ;;
+  'volume inspect')
+    if [ "$3" = -f ]; then
+      if [[ "$4" = *runvo.installation* ]]; then echo update-test; else echo service; fi
+    fi ;;
+  'run --rm')
+    case "\${*: -2}" in
+      'agent-shared mark')
+        if [[ "\${*: -5:1}" = *:old ]]; then echo 'The database is required.' >&2; exit 1; fi
+        test -f .runvo/setup-built || exit 1
+        touch .runvo/shared-marked ;;
+      'app finish') ;;
+      *) printf '13\\n1\\n' ;;
+    esac ;;
+  'ps -q') if [[ "$*" = *service=runner* ]]; then echo runner; fi ;;
+  compose*) test -f .runvo/shared-marked ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const run = Bun.spawnSync(["bash", "./update", ...(action === "cancel" ? ["cancel"] : [])], {
+      cwd: folder,
+      env: { ...process.env, PATH: `${join(folder, "bin")}:${process.env.PATH}`, RUNVO_TEST_ACTION: action },
+    });
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    expect(run.stdout.toString()).toContain(action === "cancel" ? "Update cancelled." : "Runvo is up to date.");
+    expect(existsSync(join(folder, ".runvo/shared-marked"))).toBe(true);
+    expect(existsSync(join(folder, ".runvo/update"))).toBe(false);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 for (const kind of ["runner", "app"] as const) {
   test(`row 27: ${kind} migration survives a kill before, inside and after its transaction`, () => {

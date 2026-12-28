@@ -230,14 +230,16 @@ test.skipIf(!enabled)(
       expect(readdirSync(folder("backups"))).toEqual(backups);
       await finished(await startRun(quick));
 
-      // Without its images a stopped installation is built again by the update.
+      // A stopped installation can predate the shared skills volume and need its images rebuilt.
       await docker(...compose, "down");
+      await docker("volume", "rm", `${id}-agent-shared`);
       const images = ["SETUP", "RUNNER", "PROXY", "SERVER"].map((part) => `RUNVO_${part}_IMAGE`);
       await docker("image", "rm", ...images.map(envValue));
       writeFileSync(folder(".runvo.env"), readFileSync(folder(".runvo.env"), "utf8").replace(/^(RUNVO_(?:SETUP|RUNNER|PROXY|SERVER)_IMAGE=.*):.*$/gm, "$1:gone"));
       expect((await start(["./start"]).exited).err).toContain("Run ./update");
       await run(["./update"]);
       await docker(...compose, "up", "-d", "--wait", "proxy", "runner", "server");
+      expect(JSON.parse(await docker("exec", await docker(...compose, "ps", "-q", "runner"), "cat", "/var/lib/runvo-agent-shared/.runvo-installation"))).toEqual({ id, volume: "agent-shared" });
       await finished(await startRun(quick));
 
       // A server that keeps failing is replaced, although a step is still running.

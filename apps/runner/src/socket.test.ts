@@ -2,7 +2,9 @@ import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MAX_SKILL_FILE_BYTES } from "@runvo/core";
 import { fakeBackend } from "@runvo/fakes";
+import { type LaunchSpec, SKILL_LAUNCH_TYPE } from "@runvo/protocol";
 import { serve } from "./socket";
 
 const folder = mkdtempSync(join(tmpdir(), "runvo-socket-"));
@@ -36,6 +38,54 @@ test("requests are checked, problems are answered in words", async () => {
   const unknown = await post(path, "collect", [nobody]);
   expect([unknown.status, await unknown.json()]).toEqual([500, { error: `unknown execution ${nobody}` }]);
   socket.close();
+});
+
+test("a launch streams one skill at a time and requires the final newline before admission", async () => {
+  const path = join(folder, "skills.sock");
+  const runner = fakeBackend();
+  const socket = await serve(path, runner, [me]);
+  try {
+    const spec = {
+      owner: "run/step",
+      epoch: 0,
+      execution: Bun.randomUUIDv7(),
+      startKey: "started",
+      generation: 1,
+      kind: "agent",
+      image: "agent",
+      agent: { agent: "claude", permissions: "allow", callLimit: 10 },
+      login: { id: Bun.randomUUIDv7(), folder: "login" },
+      env: {},
+      secrets: [],
+      tools: [],
+      files: { from: "none", siblings: {} },
+      hosts: [],
+      limits: { seconds: 30, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 10 },
+    } satisfies Omit<LaunchSpec, "execution" | "login"> & { execution: string; login: { id: string; folder: string } };
+    const hash = "a".repeat(64);
+    const text = "é".repeat(MAX_SKILL_FILE_BYTES / 2);
+    const items = Array.from({ length: 6 }, (_, n) => ({ name: `skill-${n}`, files: Array.from({ length: 4 }, (_, i) => ({ path: `${i}.md`, text })) }));
+    const launch = (lastNewline: boolean) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encode = new TextEncoder();
+          controller.enqueue(encode.encode(`${JSON.stringify([spec, hash])}\n`));
+          for (const [index, item] of items.entries()) {
+            const suffix = lastNewline || index < items.length - 1 ? "\n" : "";
+            controller.enqueue(encode.encode(JSON.stringify(item) + suffix));
+          }
+          controller.close();
+        },
+      });
+      return fetch("http://runner/launch", { unix: path, method: "POST", headers: { "content-type": SKILL_LAUNCH_TYPE }, body });
+    };
+    expect((await launch(false)).status).toBe(400);
+    expect(runner.executions.size).toBe(0);
+    expect(await (await launch(true)).json()).toMatchObject({ admitted: true });
+    expect([...runner.executions.values()][0]?.spec.skills).toEqual({ hash, items });
+  } finally {
+    socket.close();
+  }
 });
 test("a stream has a line per value, breaks off on a problem, and ends when the reader leaves", async () => {
   const path = join(folder, "stream.sock");
