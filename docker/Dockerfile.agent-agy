@@ -19,7 +19,8 @@ FROM node:24-trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git procps ripgrep tini \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=build /usr/local/bin/bun /usr/local/bin/bunx /usr/local/bin/
+COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s bun /usr/local/bin/bunx
 COPY --from=agy /usr/local/bin/agy /usr/local/bin/agy
 RUN agy --version | grep -qF 1.6.4 && rm -rf /root/.gemini
 RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
