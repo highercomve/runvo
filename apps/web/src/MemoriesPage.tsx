@@ -40,7 +40,7 @@ export function MemoryOrigin({ memory, onRun }: { memory: Memory; onRun: (id: Ru
   return origin ? (
     <div className="flex flex-wrap gap-2 items-center text-sm">
       <button className="btn" type="button" onClick={() => onRun(origin.run)}>
-        Run {origin.run}
+        Open run
       </button>
       <span>Step {showHiddenChars(origin.step)}</span>
     </div>

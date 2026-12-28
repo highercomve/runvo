@@ -123,12 +123,13 @@ export function saveSuggestion(
   if (containsMemorySecret(text, known)) return "The memory may contain a secret.";
   const project = run.project;
   if (!projectOf(tx, project)) return "This memory belongs to a deleted project.";
-  const matches = (state: "rejected" | "suggested") =>
+  const matches = (state: "in_use" | "rejected" | "suggested", project_id: ProjectId | null = project) =>
     tx
       .table("knowledge_items")
-      .find({ project_id: project, state })
+      .find({ project_id, state })
       .some((item) => sameSuggestion(textOf(versionOf(tx, item.id, item.version)), text));
   if (matches("rejected")) return "You already rejected this memory.";
+  if (matches("in_use") || matches("in_use", null)) return "This memory is already in use.";
   if (matches("suggested")) return "This memory is already in the Inbox.";
   const memories = memoryRequests(tx, attempt);
   const requests = agentRequests(attempt.agent);

@@ -175,16 +175,9 @@ export function ProjectPage({
         </>
       }
       right={
-        <div className="flex flex-wrap gap-2">
-          {onOpenMemories ? (
-            <button type="button" className="btn text-sm" onClick={onOpenMemories}>
-              Memories
-            </button>
-          ) : null}
-          <button type="button" className="btn btn-primary text-sm" onClick={onNewPipeline}>
-            New pipeline
-          </button>
-        </div>
+        <button type="button" className="btn btn-primary text-sm" onClick={onNewPipeline}>
+          New pipeline
+        </button>
       }
     >
       <div className="space-y-8">
@@ -230,6 +223,11 @@ export function ProjectPage({
               {!projectPause ? (
                 <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)}>
                   Pause this project
+                </button>
+              ) : null}
+              {onOpenMemories ? (
+                <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onOpenMemories}>
+                  Memories
                 </button>
               ) : null}
               <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onHome}>

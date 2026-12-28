@@ -75,6 +75,10 @@ test("rejected repeats, credentials and excess suggestions leave only a reason i
     tx.table("executions").replace(execution, { ...execution, activity: { items: 10_001, bytes: 50_000_001, calls: 0 } });
   });
   send({ ...lesson, appliesWhen: "When checking anything." });
+  // The same text in use for every project isn't suggested again either.
+  const known = { title: "Known everywhere", appliesWhen: "When building.", body: "Build with one worker." };
+  const everywhere = take(await s.services().knowledge["knowledge.save"](who, { project: null, entry: known }, s.next()));
+  send(known);
   const value = ["fixture", "credential", "from", "vault"].join("-");
   take(await s.services().connections["secret.save"](who, { name: "CACHE_TEST", value }, s.next()));
   send({ ...lesson, title: "Private", body: value });
@@ -112,8 +116,10 @@ test("rejected repeats, credentials and excess suggestions leave only a reason i
     ),
   ).toBe(2);
   expect(activity()).toContain("You already rejected this memory.");
+  expect(activity()).toContain("This memory is already in use.");
   expect(activity().join()).not.toContain(value);
-  expect(s.world.store.read((tx) => tx.table("knowledge_items").find())).toHaveLength(21);
+  expect(s.world.store.read((tx) => tx.table("knowledge_items").find({ state: "suggested" }).length)).toBe(20);
+  expect(take(await s.services().knowledge["knowledge.search"](who, { global: true }, s.next())).items.map(({ id }) => id)).toEqual([everywhere.id]);
   expect(take(await s.services().knowledge["knowledge.get"](who, { id: first }, s.next()))).toMatchObject({ state: "rejected", reason: "Already documented." });
 });
 

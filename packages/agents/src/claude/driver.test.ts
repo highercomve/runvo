@@ -145,7 +145,10 @@ test("Claude can read approved memory paths with permissions set to ask", async 
   expect(await turn(`use ${JSON.stringify({ name: "Read", input: { file_path: path } })}\nsay Read`)).toMatchObject({ how: "normal", text: "Read" });
   expect(heard.filter(({ is }) => is === "asks")).toEqual([]);
   await session.send(`use ${JSON.stringify({ name: "Write", input: { file_path: path, content: "Changed" } })}`, "write");
-  expect(await until("asks")).toMatchObject({ kind: "permission" });
+  const asked = await until("asks");
+  expect(asked).toMatchObject({ kind: "permission" });
+  await session.decide(asked.ask, false);
+  await until("turn_ended");
   await session.close();
 });
 

@@ -118,6 +118,8 @@ test("Inbox review and the Memories page show text, versions and scope", async (
     const region = page.getByRole("region", { name: "Memory suggestions" });
     await region.getByText(text.body, { exact: true }).first().waitFor();
     expect(await page.locator("#from-agent").count()).toBe(0);
+    await page.getByText("2 open", { exact: true }).waitFor();
+    expect(await page.getByText("All clear").count()).toBe(0);
     await region.getByText("Project Site").first().waitFor();
     await region.getByText("Step review").first().waitFor();
     for (const checkbox of await region.getByRole("checkbox", { name: "Select" }).all()) await checkbox.check();
@@ -140,6 +142,7 @@ test("Inbox review and the Memories page show text, versions and scope", async (
     await region.getByRole("textbox", { name: "Memory", exact: true }).fill("Use the local cache.");
     await region.getByRole("button", { name: "Approve edited memory" }).click();
     await region.waitFor({ state: "detached" });
+    await page.getByText("All clear").waitFor();
     expect(calls[1]).toMatchObject({ decision: "approve", items: [{ id: memory.id, version: 1 }], edit: { body: "Use the local cache." } });
     await page.goto(new URL("/agents", server.url).href);
     await page.getByRole("button", { name: "Memories", exact: true }).click();
@@ -159,7 +162,6 @@ test("Inbox review and the Memories page show text, versions and scope", async (
     await page.getByRole("button", { name: "Handwritten" }).waitFor({ state: "detached" });
 
     await page.goto(new URL(`/projects/${project}`, server.url).href);
-    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("button", { name: "Memories", exact: true }).click();
     await page.getByRole("button", { name: "Handwritten" }).click();
     await page.getByText("Use the second text.").waitFor();

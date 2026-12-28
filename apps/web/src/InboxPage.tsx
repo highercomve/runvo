@@ -6,7 +6,7 @@ import { AskCard } from "./AskCard";
 import { PageShell, ProblemsList } from "./components";
 import { MemorySuggestions } from "./MemorySuggestions";
 import { Notifications } from "./Notifications";
-import { useScreen } from "./useScreen";
+import { useScreen, useWatch } from "./useScreen";
 
 export function InboxPage({
   client,
@@ -27,6 +27,9 @@ export function InboxPage({
 }) {
   const { state } = useScreen(() => openInbox(client, device, undefined, focus, group), [client, device, focus, group]);
   const [resolved, setResolved] = useState<string | undefined>();
+
+  const suggested = useWatch(() => client.watch("knowledge.search", { state: "suggested" }), [client]);
+  const memories = suggested.is === "ready" ? suggested.value : undefined;
 
   const asks = state?.asks;
   const ready = asks?.is === "ready";
@@ -65,7 +68,8 @@ export function InboxPage({
           </div>
           {asks?.is === "ready" ? (
             <span className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              {asks.value.length} open
+              {asks.value.length + (memories?.items.length ?? 0)}
+              {memories?.next ? "+" : ""} open
             </span>
           ) : null}
         </div>
@@ -93,7 +97,7 @@ export function InboxPage({
           </p>
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
-        ) : asks.value.length === 0 ? (
+        ) : asks.value.length === 0 && memories?.items.length ? null : asks.value.length === 0 ? (
           <div className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
