@@ -34,6 +34,19 @@ steps:
       Docker isn't available here: name the tests that you couldn't run.
       Run `bun run fix`, `bun run check` and the tests of the folders you changed.
       End with a short report: what changed, what you tested, what is open.
+  # Without a change there is nothing to review, and "fix" would build it with nobody looking.
+  - id: changed
+    type: script
+    image: "node:24"
+    env:
+      BASE: "${{ steps.install.output }}"
+      REPORT: "${{ steps.build.output }}"
+    run: |
+      set -eu
+      if [ "$(git rev-parse HEAD)" = "$BASE" ] && [ -z "$(git status --porcelain)" ]; then
+        printf 'The agent changed nothing. It said:\n%s\n' "$REPORT" >&2
+        exit 1
+      fi
   - id: council
     parallel:
       - id: correctness
