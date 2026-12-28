@@ -21,6 +21,10 @@ import { ActivityPanel } from "./ActivityPanel";
 import { AskCard } from "./AskCard";
 import { AskPill, breakableName, CheckingBanner, DrawingView, localTime, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
 import { FailureExplanation } from "./FailureExplanation";
+import { GivenPanel } from "./GivenPanel";
+import { StartedWith } from "./StartedWith";
+import { StepInDoubt } from "./StepInDoubt";
+import { StepTabs } from "./StepTabs";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 const ROW_HEIGHT = 20;
@@ -278,7 +282,17 @@ const isStopButton = (button: c.Button) => button.name === "stop_run" || button.
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-function ActionButton({ button, compiled, disabled, onPress }: { button: c.Button; compiled: c.Compiled; disabled?: boolean; onPress: (button: c.Button, el: HTMLButtonElement) => void }) {
+function ActionButton({
+  button,
+  compiled,
+  disabled,
+  onPress,
+}: {
+  button: c.Button;
+  compiled: api.RunView["compiled"];
+  disabled?: boolean;
+  onPress: (button: c.Button, el: HTMLButtonElement) => void;
+}) {
   const info = explainButton(button, compiled);
   const isDanger = isStopButton(button);
   return (
@@ -568,7 +582,6 @@ export function RunPage({
   const files = filesView.is === "ready" ? filesView.value : [];
   const inboxView = useWatch(() => client.watch("inbox.list", {}), [client]);
   const runAsks = inboxView.is === "ready" ? inboxView.value.items.filter((ask) => ask.run === runId && ask.kind !== "approval") : [];
-  const [stepTab, setStepTab] = useState<"activity" | "log">("activity");
   const pipelineIdForProject = state?.run.is === "ready" ? state.run.value.pipeline : undefined;
   const [projectId, setProjectId] = useState<c.ProjectId | undefined>(undefined);
   useEffect(() => {
@@ -632,10 +645,10 @@ export function RunPage({
   const pickedAttempt = pickedStep?.attempt;
   const quotaTime = pickedStep?.quotaExpiresAt ?? pickedStep?.quotaUntil;
   const quotaReset = quotaTime === undefined ? undefined : localTime(quotaTime, ["en-GB"]);
-  const executionId = pickedStep?.executions.at(-1);
+  const executionId = pickedStep?.currentExecution;
   const stepEnded = pickedStep ? FINAL_STATES.has(pickedStep.state) : false;
   const pickedCompiled = pickedStep ? run.compiled.steps.find((s) => s.step.id === pickedStep.name) : undefined;
-  const isAgentStep = Boolean(pickedCompiled?.step.type === "agent" || pickedStep?.model !== undefined || pickedStep?.calls !== undefined || pickedStep?.callLimit !== undefined);
+  const stepKind = pickedCompiled?.step.type;
   const hasAnswerInDoubt = (step: api.StepView | undefined) => Boolean(step?.inDoubt?.some((d) => d.kind === "answer"));
   const anyRunAnswerInDoubt = run.steps.some((s) => s.state === "lost" && hasAnswerInDoubt(s));
   const runButtons = run.buttons.filter((b) => !b.step && !(b.name === "resume_run" && anyRunAnswerInDoubt));
@@ -727,6 +740,8 @@ export function RunPage({
             </div>
           ) : null}
         </div>
+
+        <StartedWith run={run} device={device} />
 
         <CheckingBanner checking={restartCheck.checking} offline={restartCheck.offline} error={restartCheck.error} onStop={() => restartCheck.stop()} onRetry={() => restartCheck.clearError()} />
 
@@ -921,83 +936,67 @@ export function RunPage({
               <FailureExplanation key={pickedStep.attempt} view={pickedStep.explain} device={device} busy={busy || stopping} onPress={(stop) => screen.explain(pickedStep.name, pickedAttempt, stop)} />
             ) : null}
             {pickedStep?.inDoubt && pickedStep.inDoubt.length > 0 ? (
-              <section className="rounded-lg border p-4 space-y-2" aria-label="In doubt" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
-                <h3 className="text-sm font-bold">What may already have happened</h3>
-                <ul className="list-disc pl-5 text-sm space-y-1">
-                  {pickedStep.inDoubt.map((item) => (
-                    <li key={`${item.kind}-${item.text}`}>
-                      <span className="font-semibold capitalize">{item.kind}:</span> {showHiddenChars(item.text)}
-                    </li>
-                  ))}
-                </ul>
-                {hasAnswerInDoubt(pickedStep) ? (
+              <StepInDoubt
+                key={pickedAttempt}
+                client={client}
+                run={runId}
+                attempt={pickedAttempt}
+                items={pickedStep.inDoubt}
+                actions={(ready) => (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {run.buttons
                       .filter((b) => (b.name === "resume_step" && b.step === pickedStep.name) || (b.name === "resume_run" && !b.step))
                       .slice(0, 1)
                       .map((resumeBtn) => (
                         <div key={resumeBtn.name} className="flex flex-wrap gap-2">
-                          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, run.basis, true)}>
+                          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy || !ready} onClick={() => screen?.press(resumeBtn, run.basis, true)}>
                             Send my answer again
                           </button>
-                          <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, run.basis, false)}>
+                          <button type="button" className="btn min-h-[44px]" disabled={busy || !ready} onClick={() => screen?.press(resumeBtn, run.basis, false)}>
                             Go on without it
                           </button>
                         </div>
                       ))}
                   </div>
-                ) : null}
-              </section>
+                )}
+              />
             ) : null}
 
             {pickedStep?.approval && pickedStep.state !== "waiting_input" ? <ApprovalPanel key={pickedStep.approval.id} client={client} step={pickedStep} /> : null}
-            {isAgentStep ? (
-              <div className="space-y-3">
-                {pickedStep?.memories?.length ? (
+            {pickedStep && (stepKind === "agent" || stepKind === "script") ? (
+              <div className="space-y-3 min-w-0">
+                {pickedStep.memories?.length ? (
                   <p className="text-sm break-words">
                     <strong>Memories</strong> {pickedStep.memories.map(showHiddenChars).join(", ")}
                   </p>
                 ) : null}
-                {(pickedStep?.tools ?? (pickedStep?.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
-                  <div key={name} className="text-sm">
-                    <strong>Tool</strong> {name} · {showHiddenChars(login)}
-                  </div>
-                ))}
-                {pickedStep?.skills?.length ? (
+                {stepKind === "agent" &&
+                  (pickedStep.tools ?? (pickedStep.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
+                    <div key={name} className="text-sm">
+                      <strong>Tool</strong> {name} · {showHiddenChars(login)}
+                    </div>
+                  ))}
+                {pickedStep.skills?.length ? (
                   <p className="text-sm break-words">
                     <strong>Skills</strong> {pickedStep.skills.join(", ")}
                   </p>
                 ) : null}
-                {executionId ? (
-                  <div className="flex gap-2" role="tablist" aria-label="Agent step view">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={stepTab === "activity"}
-                      className={stepTab === "activity" ? "btn btn-primary text-xs min-h-[44px] sm:min-h-[34px]" : "btn text-xs min-h-[44px] sm:min-h-[34px]"}
-                      onClick={() => setStepTab("activity")}
-                    >
-                      Activity
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={stepTab === "log"}
-                      className={stepTab === "log" ? "btn btn-primary text-xs min-h-[44px] sm:min-h-[34px]" : "btn text-xs min-h-[44px] sm:min-h-[34px]"}
-                      onClick={() => setStepTab("log")}
-                    >
-                      Raw log
-                    </button>
-                  </div>
-                ) : null}
-                {stepTab === "log" && executionId && pickedStep ? (
-                  <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={pickedStep} ended={stepEnded} />
-                ) : pickedStep ? (
-                  <ActivityPanel client={client} device={device} step={pickedStep} />
-                ) : null}
+                <StepTabs
+                  key={pickedStep.name}
+                  kind={stepKind}
+                  activity={<ActivityPanel client={client} device={device} step={pickedStep} />}
+                  log={
+                    executionId ? (
+                      <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={pickedStep} ended={stepEnded} />
+                    ) : pickedStep.state === "skipped" ? null : (
+                      <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
+                        {stepEnded ? "This step ended without output." : "This step has not started yet."}
+                      </div>
+                    )
+                  }
+                  given={<GivenPanel key={pickedAttempt} client={client} device={device} run={runId} step={pickedStep.name} attempt={pickedAttempt} />}
+                />
               </div>
-            ) : executionId && pickedStep ? (
-              <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={pickedStep} ended={stepEnded} />
             ) : pickedStep?.state === "skipped" || pickedStep?.approval ? null : (
               <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
                 {stepEnded ? "This step ended without output." : "This step has not started yet."}

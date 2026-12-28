@@ -9,6 +9,7 @@ import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
 import { addJobs, apply, unfinishedRuns } from "./change";
 import { pressExplanation, stopExplanation } from "./explainer";
+import { stepGiven } from "./given";
 import { previewOf, runLine, runView } from "./view";
 import { makeWork } from "./work";
 
@@ -101,7 +102,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           const chosen = !project && who.key && who.key.projects !== "all" ? who.key.projects : [project];
           const rows = chosen.flatMap((one) => tx.table("runs").find({ project: one, pipeline, state }, { limit: PAGE + 1, ...(next && { next }) })).sort((a, b) => (a.id < b.id ? 1 : -1));
           const holders = new Map<string, { id: RunId; name: string }>();
-          const items = rows.slice(0, PAGE).map((row) => runLine(tx, row, holders));
+          const items = rows.slice(0, PAGE).map((row) => runLine(tx, row, ports.vault, holders));
           const last = rows.length > PAGE ? items.at(-1)?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -110,7 +111,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     async "run.get"(_who, { id }) {
       return store.read((tx) => {
         const row = tx.table("runs").get(id);
-        return row ? ok(runView(tx, row, ports.agents)) : missing();
+        return row ? ok(runView(tx, row, ports)) : missing();
       });
     },
     async "run.press"(who, { id, button, step, basis, sendAgain, failedAttempt, explanation }, request) {
@@ -120,7 +121,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         if (button === "explain_failure" || button === "stop_explanation") {
           if (button === "explain_failure" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
           const answer = pressExplanation(tx, ports, row, who, step, failedAttempt, button === "stop_explanation", explanation);
-          return answer.ok ? ok(runView(tx, row, ports.agents)) : answer;
+          return answer.ok ? ok(runView(tx, row, ports)) : answer;
         }
         if (button !== "stop_run" && button !== "stop_step" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
         if (who.key && button !== "stop_run" && button !== "stop_step" && all().system.pausedAt(row.project, clock.now())) return refuse("paused", "Runvo is paused.");
@@ -187,7 +188,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           }
         }
         const now = shown && tx.table("runs").get(shown);
-        return now ? ok({ ...runView(tx, now, ports.agents), ...(checking && { checking }) }) : missing();
+        return now ? ok({ ...runView(tx, now, ports), ...(checking && { checking }) }) : missing();
       });
       if (pressed.ok && button !== "explain_failure")
         reached(button === "restart_run" ? "server.start_saved" : button === "stop_run" || button === "stop_step" || button === "stop_explanation" ? "server.stop_saved" : "server.restart_saved");
@@ -217,6 +218,9 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         }
         return ok({ items, next: String(first + ACTIVITIES - 1) });
       });
+    },
+    async "run.given"(_who, input) {
+      return store.read((tx) => stepGiven(tx, ports.vault, input));
     },
     async "run.files"(_who, { id }) {
       return store.read((tx) => {

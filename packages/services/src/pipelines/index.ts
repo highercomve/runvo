@@ -1,6 +1,6 @@
 import type { PipelineView, RunLine } from "@runvo/api";
 import { type Actor, type Compiled, ok, type Pipeline, type PipelineId, type ProjectId, pipelineText, refuse, type Value } from "@runvo/core";
-import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import type { Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import { checkAgentModel, mapSteps, resolveSavedAgents } from "../agents/saved";
 import type { Make, Pipelines } from "../interfaces";
 import { allowsProject } from "../people";
@@ -29,16 +29,16 @@ function pipelineOf(tx: ReadTx, id: PipelineId): Row<"pipelines"> | undefined {
   return row?.removedAt === undefined ? row : undefined;
 }
 
-function lastRunOf(tx: ReadTx, { id }: Row<"pipelines">): RunLine | undefined {
+function lastRunOf(tx: ReadTx, { id }: Row<"pipelines">, vault: Vault | undefined): RunLine | undefined {
   const run = tx.table("runs").find({ pipeline: id }, { limit: 1 })[0];
-  return run && runLine(tx, run);
+  return run && runLine(tx, run, vault);
 }
 
 /** `shown`: an older version, with its own name and images. */
-function view(tx: ReadTx, row: Row<"pipelines">, shown?: Row<"pipeline_versions">): PipelineView {
+function view(tx: ReadTx, row: Row<"pipelines">, vault: Vault | undefined, shown?: Row<"pipeline_versions">): PipelineView {
   const newest = tx.table("pipeline_versions").get(versionId(row.id, row.version));
   const { version, images } = shown ?? { version: row.version, images: newest?.images ?? {} };
-  const lastRun = lastRunOf(tx, row);
+  const lastRun = lastRunOf(tx, row, vault);
   const savedInputs = savedInputsOf(tx, row.id).map(({ name, values }) => ({
     name,
     values,
@@ -99,7 +99,7 @@ export async function prepareImage({ store, backend, clock }: Pick<Ports, "store
   await sendAllowedImages({ store, backend });
 }
 
-export const makePipelines: Make<Pipelines> = ({ store, clock, agents }, all) => {
+export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, all) => {
   /** Also refuses what an agent step can't do yet, so that nobody finds out only at the start. */
   function check(tx: ReadTx, project: ProjectId, pipeline: Pipeline, before?: Row<"pipelines">) {
     const previous = before && tx.table("pipeline_versions").get(versionId(before.id, before.version));
@@ -140,7 +140,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents }, all) =>
     if (before) tx.table("pipelines").replace(before, row);
     else tx.table("pipelines").add(row);
     changed(tx, clock.now(), "pipelines", by);
-    return ok(view(tx, row));
+    return ok(view(tx, row, vault));
   }
 
   return {
@@ -192,7 +192,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents }, all) =>
             .table("pipelines")
             .find({ ...(project && { project }) })
             .filter((row) => row.removedAt === undefined && allowsProject(who, row.project) && (!next || row.id < next));
-          const items = rows.slice(0, PAGE).map((row) => view(tx, row));
+          const items = rows.slice(0, PAGE).map((row) => view(tx, row, vault));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -202,7 +202,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents }, all) =>
       return store.read((tx) => {
         const row = pipelineOf(tx, id);
         const found = row && tx.table("pipeline_versions").get(versionId(id, version ?? row.version));
-        return row && found ? ok({ ...view(tx, row, found), yaml: found.yaml }) : missing();
+        return row && found ? ok({ ...view(tx, row, vault, found), yaml: found.yaml }) : missing();
       });
     },
     async "pipeline.check"(_who, { project, id, yaml }) {
@@ -268,7 +268,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents }, all) =>
         tx.table("settings").remove(key);
         if (current.length > 0) tx.table("settings").add({ id: key, value: current });
         changed(tx, clock.now(), "pipelines", who.actor);
-        return ok(view(tx, row));
+        return ok(view(tx, row, vault));
       });
     },
   };

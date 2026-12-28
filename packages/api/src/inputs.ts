@@ -53,6 +53,7 @@ export const inputs = {
   // Below zero: that many lines before the end, so a long log opens at its end.
   "run.log": z.strictObject({ execution, from: z.int().min(-1000) }),
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
+  "run.given": z.union([z.strictObject({ attempt: id<"attempt">(), id: run }), z.strictObject({ id: run, step: stepName })]),
   "run.files": z.strictObject({ id: run }),
   "inbox.list": z.strictObject({ ...perProject, focus: ask.optional(), group: ask.optional() }),
   "inbox.get": z.strictObject({ id: ask }),

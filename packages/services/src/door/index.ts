@@ -86,6 +86,7 @@ function projectOf(tx: ReadTx, action: Action, input: object): ProjectId | undef
     case "run.get":
     case "run.press":
     case "run.files":
+    case "run.given":
       return ofRun(id as RunId);
     case "run.log":
       return ofRun(tx.table("executions").get(fields.get("execution") as ExecutionId)?.run);

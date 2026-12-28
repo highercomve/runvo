@@ -33,6 +33,16 @@ async function answer(run: RunId, text: string) {
   await lab.state(run, "waiting_input");
   await lab.call("inbox.answer", { id: (await inbox(run, "question")).id, text });
 }
+async function expectAnswerInDoubt(run: RunId, text: string) {
+  const lost = await lab.state(run, "lost");
+  if (!lost.attempt) throw new Error("The step has no attempt.");
+  expect(lost.inDoubt).toContainEqual({ kind: "answer" });
+  expect(await lab.call("run.given", { id: run, attempt: lost.attempt })).toMatchObject({
+    type: "agent",
+    text: { messages: expect.arrayContaining([expect.objectContaining({ kind: "answer", text, inDoubt: true })]) },
+  });
+  return lost;
+}
 async function resume(run: RunId, sendAgain?: boolean) {
   const { basis } = await lab.get(run);
   return lab.client.call("run.press", { id: run, button: "resume_step", step: "agent", basis, ...(sendAgain !== undefined && { sendAgain }) });
@@ -76,8 +86,7 @@ for (const [choice, sendAgain, told] of [
     const active = await lab.state(run, "running");
     await docker("kill", await lab.container(active.executions[0]));
 
-    const lost = await lab.state(run, "lost");
-    expect(lost.inDoubt).toContainEqual({ kind: "answer", text: "hold" });
+    const lost = await expectAnswerInDoubt(run, "hold");
     expect((await lab.get(run)).buttons).toContainEqual(expect.objectContaining({ name: "resume_step", needsSendAgain: true }));
     // The third choice is to leave it. Without a choice nothing goes on, also after a new start of the server.
     expect((await resume(run)).ok).toBe(false);
@@ -145,7 +154,7 @@ async function powerFails(scenario: string, last: string, meanwhile?: (execution
   await meanwhile?.(execution);
   await lab.runner();
   await lab.server();
-  expect((await lab.state(run, "lost")).inDoubt).toContainEqual({ kind: "answer", text: "power" });
+  await expectAnswerInDoubt(run, "power");
   value(await resume(run, false));
   return { run, execution };
 }

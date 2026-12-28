@@ -70,10 +70,11 @@ export type StepView = {
   quotaExpiresAt?: c.Time;
   waitsFor?: { kind: Ask["kind"]; ask?: c.AskId; until?: c.Time }[];
   /** After a bad ending: what the agent may or may not have got or done. Resume shows it, and asks about an answer. */
-  inDoubt?: { kind: "answer" | "permission" | "call"; text: string }[];
+  inDoubt?: ({ kind: "answer" } | { kind: "permission" | "call"; text: string })[];
   continuedAnyway: boolean;
   when?: { run: boolean; saw: Record<string, unknown> };
   executions: c.ExecutionId[];
+  currentExecution?: c.ExecutionId;
   approval?: {
     id: c.AskId;
     message: string;
@@ -89,11 +90,19 @@ export type StepView = {
     basis?: string;
   };
 };
+type DrawingStep = { id: c.StepName; type: c.Step["type"]; continue_on_error?: boolean };
+export type RunDrawing = {
+  pipeline: { steps: (DrawingStep | { id: c.StepName; parallel: DrawingStep[]; fail_fast?: boolean })[] };
+  steps: { step: DrawingStep; group?: c.StepName }[];
+};
 /** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
 export type RunView = RunLine & {
   version: number;
-  compiled: c.Compiled;
+  compiled: RunDrawing;
   inputs: Record<string, c.Value>;
+  repo?: string;
+  ref?: string;
+  commit?: string;
   steps: StepView[];
   groups?: Record<c.StepName, { state: StepView["state"]; reason?: string }>;
   diskBytes?: number;
@@ -101,6 +110,22 @@ export type RunView = RunLine & {
   buttons: c.Button[];
   basis: string;
 };
+export type StepGiven =
+  | { type: "script"; image: string; command: string; env: string[]; secrets: string[] }
+  | {
+      type: "agent";
+      agent?: string;
+      model?: string;
+      effort?: string;
+      actualModel?: string;
+      saved?: { name: string; version: number };
+      timeout: string;
+      callLimit: number;
+      text:
+        | { state: "template" | "skipped"; prompt: string }
+        | { state: "recorded"; prompt: string; messages: (Pick<c.AgentMessage, "id" | "kind" | "text"> & { inDoubt?: true })[] }
+        | { state: "removed" };
+    };
 export type Ask = {
   id: c.AskId;
   run?: c.RunId;
@@ -230,6 +255,7 @@ export interface Outputs {
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
   "run.activity": Page<c.Activity>;
+  "run.given": StepGiven;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
   "inbox.list": Page<Ask>;
   /** An approval with its whole texts, exactly as they were asked. */
@@ -324,7 +350,7 @@ export interface Outputs {
 
 /** What the server tells open pages by itself. Each has a number, so a client that was away gets what it missed, or `start_over`. */
 export type LiveEvent = { number: number } & (
-  | { is: "run"; run: RunView }
+  | { is: "run"; run: Omit<RunView, "inputs"> }
   | { is: "log"; execution: c.ExecutionId; lines: c.LogLine[] }
   | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
   | { is: "asks"; open: number }

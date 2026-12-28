@@ -373,8 +373,8 @@ describe("openRunView sendAgain", () => {
       trust: "trusted",
       version: 1,
       compiled: {
-        pipeline: { version: 1, name: "Agent Run", steps: [{ id: "work" as c.StepName, type: "agent", prompt: "do it" }] },
-        steps: [{ step: { id: "work" as c.StepName, type: "agent", prompt: "do it" }, after: [] }],
+        pipeline: { steps: [{ id: "work" as c.StepName, type: "agent" }] },
+        steps: [{ step: { id: "work" as c.StepName, type: "agent" } }],
       },
       inputs: {},
       steps: [
@@ -382,7 +382,7 @@ describe("openRunView sendAgain", () => {
           name: "work" as c.StepName,
           state: "lost",
           continuedAnyway: false,
-          inDoubt: [{ kind: "answer", text: "yes" }],
+          inDoubt: [{ kind: "answer" }],
           executions: [],
         },
       ],

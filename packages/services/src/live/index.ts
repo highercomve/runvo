@@ -62,7 +62,9 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
     const project = about.project ?? store.read((tx) => tx.table("runs").get(runId)?.project);
     if (who.key && who.key.projects !== "all" && (!project || !allowsProject(who, project))) return undefined;
     const run = await all().runs["run.get"](who, { id: runId }, clock.newId() as RequestId);
-    return run.ok ? { number, is: "run", run: run.value } : undefined;
+    if (!run.ok) return undefined;
+    const { inputs: _inputs, steps, ...view } = run.value;
+    return { number, is: "run", run: { ...view, steps: steps.map(({ when: _when, ...step }) => step) } };
   }
 
   return {
