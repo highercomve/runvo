@@ -59,7 +59,7 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
             No repositories listed yet.
           </p>
         ) : (
-          <ul className="p-0 list-none divide-y" style={{ borderColor: "var(--line)" }}>
+          <ul className="p-0 list-none divide-y max-w-xl" style={{ borderColor: "var(--line)" }}>
             {repos.map((repo) => (
               <li key={repo} className="py-2.5 flex items-center justify-between gap-2" style={{ borderColor: "var(--line)" }}>
                 <span className="font-mono text-sm break-all min-w-0">{showHiddenChars(repo)}</span>

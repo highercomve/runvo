@@ -12,10 +12,8 @@ type RunProgress = {
   asking: api.StepLine[];
   /** The first column that hasn't begun. */
   next?: string;
-  /** The steps that failed and were allowed to. */
-  tolerated: number;
-  /** The step that ended the run. */
-  broken?: c.StepName;
+  /** The steps that ended the run badly, or failed while it went on. */
+  broken: c.StepName[];
   /** Why the run ended as it did, or what went wrong although it ended well. */
   note?: string;
 };
@@ -57,7 +55,7 @@ export function runProgress(run: api.RunLine): RunProgress {
     else columns.push({ name: step.group ?? step.name, steps: [step] });
   }
   const next = columns.find(({ steps }) => steps.every(({ state }) => state === "waiting"));
-  const broken = brokenOf(run);
+  const broken = run.state === "succeeded" ? run.progress.filter(({ continuedAnyway }) => continuedAnyway) : [brokenOf(run)].filter((step) => step !== undefined);
   const note = isRunOver(run) ? noteOf(run) : undefined;
   return {
     columns,
@@ -65,9 +63,8 @@ export function runProgress(run: api.RunLine): RunProgress {
     total: run.progress.length,
     active: run.progress.filter(({ state }) => state === "starting" || state === "running" || state === "waiting_input" || state === "collecting"),
     asking: run.progress.filter(({ ask }) => ask),
-    tolerated: run.progress.filter(({ continuedAnyway }) => continuedAnyway).length,
     ...(next && { next: next.steps.map(({ name }) => name).join(", ") }),
-    ...(broken && { broken: broken.name }),
+    broken: broken.map(({ name }) => name),
     ...(note && { note }),
   };
 }
