@@ -14,6 +14,9 @@ const changeUser = ["sh", "-c", 'cat /proc/$$/environ /proc/$$/cmdline > "$LAB/c
 /** A CLI that takes its time to end when it is asked to. */
 const slow = process.env.LAB_SLOW ? ["sh", "-c", 'trap "" TERM; "$0" "$@"; exit $?'] : [];
 const mark = `LAB_AGENT=${folder}\0`;
+const stalled = process.env.LAB_STALL_CHECKPOINT;
+const claude = drivers.claude;
+if (!claude) throw new Error("Missing Claude driver");
 onPoint((point) => {
   const armed = join(folder, "kill-at");
   if (!existsSync(armed) || readFileSync(armed, "utf8") !== point) return;
@@ -23,7 +26,19 @@ onPoint((point) => {
 const shim = startShim({
   folder: join(folder, "shim"),
   workspace: join(folder, "workspace"),
-  drivers,
+  drivers: stalled
+    ? {
+        ...drivers,
+        claude: {
+          ...claude,
+          async start(options) {
+            const session = await claude.start(options);
+            const hang = () => new Promise<never>(() => {});
+            return { ...session, ...(stalled === "close" ? { close: hang } : { saved: hang }) };
+          },
+        },
+      }
+    : drivers,
   spawn: (command, { cwd, env }) =>
     spawnWith(changeUser)(process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [...slow, process.execPath, fake, ...command.slice(1)] : command, {
       cwd,
@@ -41,7 +56,7 @@ const shim = startShim({
   askSocket: `runvo-lab-${folder}`,
   mayCall: () => true,
   ...(process.env.LAB_SPOOL && { spoolLimit: Number(process.env.LAB_SPOOL) }),
-  waits: { overLimit: 700, callsOver: 3, pause: 1500, alive: 100, ...(process.env.LAB_SILENT && { ready: 500 }) },
+  waits: { overLimit: 700, callsOver: 3, pause: 1500, alive: 100, ...(process.env.LAB_SILENT && { ready: 500 }), ...(stalled && { checkpoint: 200 }) },
 });
 process.on("SIGTERM", shim.stop);
 process.exit(await shim.code);

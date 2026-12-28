@@ -25,6 +25,7 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
   | { is: "asks"; ask: AskId; kind: "question" | "permission"; text: string; choices?: string[] }
   | { is: "settled"; ask: AskId }
   | { is: "checkpointed" }
+  | { is: "checkpoint_failed" }
   | { is: "finished"; output: string }
   /** Nothing comes after it, although a turn may still be open. */
   | { is: "log_limit" }
@@ -60,11 +61,13 @@ export type AgentFacts = {
   waits: Wait[];
   requests: AskId[];
   inDoubt: { kind: "permission" | "call" | "turn"; text: string }[];
-  command?: { wire: AgentCommand; messages: string[]; until?: Time };
+  command?: { wire: AgentCommand; messages: string[]; until?: Time; humanCheckpoint?: true; saveFailed?: true };
   ending?: AgentEnding;
   result?: { output: string };
   /** Set when the shim confirms that it saved the session for a checkpoint. */
   checkpointed?: true;
+  /** When the grace period for questions or Finish ends. */
+  checkpointAt?: Time;
   awaitTurn?: number;
   interrupting?: true;
   session?: string;

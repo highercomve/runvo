@@ -85,6 +85,7 @@ export async function story(steps: string[], { think, play, change, vault, signe
     heard: () => [...world.cli.conversations.values()],
     launches: () => [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "agent"),
     async restart() {
+      program.dead = true;
       program = world.live();
       world.boot(program);
     },

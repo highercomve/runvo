@@ -120,11 +120,11 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
 
   async function agentEnded(row: Entry, why: string, witness: string | undefined): Promise<void> {
     let complete = agents !== undefined;
-    let terminal: "finished" | "checkpointed" | undefined;
+    let terminal: "finished" | "checkpointed" | "checkpoint_failed" | undefined;
     try {
       if (agents)
         for await (const event of agents.spool(row.execution, 0)) {
-          if (event.is === "finished" || event.is === "checkpointed") terminal = event.is;
+          if (event.is === "finished" || event.is === "checkpointed" || event.is === "checkpoint_failed") terminal = event.is;
           else if (terminal) throw new Error("The agent record continued after its ending.");
         }
     } catch {
@@ -140,7 +140,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
               known: true,
               success: terminal === "finished" && runnerReason === undefined,
               endedBeforeSignal: !row.signalled,
-              ...(runnerReason ? { reason: runnerReason } : terminal === "checkpointed" ? { reason: "checkpointed" } : {}),
+              ...(runnerReason ? { reason: runnerReason } : terminal !== "finished" ? { reason: terminal } : {}),
             },
             log: "complete",
             result: terminal === "finished" ? "complete" : "none",

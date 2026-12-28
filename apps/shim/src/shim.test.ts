@@ -208,6 +208,22 @@ test("a checkpoint says that the conversation is saved, and ends", async () => {
   expect(at.kinds()).toEqual(["turn_began", "turn_ended", "checkpointed"]);
 });
 
+test.each(["close", "save"])(
+  "a checkpoint that stalls in %s reports a failed save and exits",
+  async (stalled) => {
+    const at = lab();
+    const shim = at.start({ LAB_STALL_CHECKPOINT: stalled });
+    const server = await line(at.folder);
+    await server.ask({ do: "message", text: "say Hello" });
+    await until("the turn ends", () => at.count("turn_ended") === 1);
+    expect(await server.ask({ do: "checkpoint", turn: 1 })).toEqual(done);
+    expect(await shim.exited).toBe(0);
+    expect(at.kinds()).toEqual(["turn_began", "turn_ended", "checkpoint_failed"]);
+    expect(at.agents()).toEqual([]);
+  },
+  5000,
+);
+
 test("when the spool can't be written, the shim ends instead of going on in silence", async () => {
   const at = lab();
   writeFileSync(at.spool, "");

@@ -6,6 +6,171 @@ import { agent, LOGIN, makeWorld, pipeline, request, savePipeline, script, who }
 import { answered, story } from "./story.test";
 
 const asks = (text: string) => (heard: string[]) => (heard.length === 1 ? { asks: [text] } : {});
+const question = "Which way?";
+const grace = 600_000;
+
+async function waitingForAnswer(more = "") {
+  const s = await story([agent("one", `    interaction: { timeout: 20m${more} }\n`)], { think: asks(question) });
+  await s.becomes("waiting_input");
+  const first = s.launches()[0];
+  const shim = first && s.world.runner.shims.get(first.spec.execution);
+  if (!first || !shim) throw new Error("No container");
+  const answer = () => s.services().inbox["inbox.answer"](who, { id: askIdOf(question), text: "left" }, s.next());
+  const checkpoint = async () => {
+    s.world.clock.pass(grace);
+    await s.until(() => shim.commands.some((command) => command.do === "checkpoint"));
+  };
+  return { s, first, shim, answer, checkpoint };
+}
+
+test("the owner can answer live just before the saved checkpoint deadline", async () => {
+  const { s, first, shim, answer } = await waitingForAnswer();
+  const deadline = s.latest().agent?.checkpointAt;
+  if (deadline === undefined) throw new Error("No checkpoint deadline");
+  s.world.clock.pass(deadline - s.world.clock.now() - 1);
+  expect((await answer()).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(shim.commands.filter((command) => command.do === "checkpoint")).toEqual([]);
+  expect(s.launches()).toEqual([first]);
+  expect(s.heard()).toEqual([["Do one.", answered(question, "left")]]);
+});
+
+test("after a restart the grace period starts when the turn ended on disk", async () => {
+  const s = await story([agent("one")], { think: () => ({ asks: [question], holds: true }) });
+  await s.until(() => s.asks().length === 1);
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("No container");
+  const clock = s.world.clock;
+  clock.pass(60_000);
+  const endedAt = clock.now();
+  clock.pass(grace / 2);
+  await s.restart();
+  shim.emit({ is: "turn_ended", at: endedAt, turn: 1, how: "normal", calls: { total: 0, open: [], failed: [] }, used: { calls: 0, milliseconds: 0 } });
+  await s.until(() => s.latest().agent?.active === false);
+  expect(shim.commands.map(({ do: work }) => work)).toEqual(["message"]);
+  clock.pass(endedAt + grace - clock.now());
+  await s.until(() => shim.commands.some((command) => command.do === "checkpoint"), 20);
+  shim.emit({ is: "checkpointed" });
+  await s.until(() => s.latest().quiet);
+});
+
+test.each(["saving", "saved", "gone"] as const)("an answer while the checkpoint is %s wakes the same attempt once", async (when) => {
+  const { s, first, shim, answer, checkpoint } = await waitingForAnswer();
+  const attempt = s.latest().id;
+  if (when === "gone") await s.restart();
+  await checkpoint();
+  if (when === "saved") s.world.runner.holdCheckpointExit(first.spec.execution);
+  if (when !== "saving") shim.emit({ is: "checkpointed" });
+  if (when === "saved") await s.until(() => s.latest().agent?.checkpointed === true);
+  if (when === "gone") {
+    await s.until(() => s.latest().quiet);
+    expect((await s.view()).steps[0]).toMatchObject({ state: "waiting_input", waitsFor: [{ kind: "question", ask: askIdOf(question) }] });
+  }
+  expect((await answer()).ok).toBe(true);
+  if (when === "saving") shim.emit({ is: "checkpointed" });
+  expect((await answer()).ok).toBe(false);
+  if (when === "saved") {
+    expect(first.facts.state).toBe("running");
+    expect(s.launches()).toHaveLength(1);
+    expect(shim.commands.map(({ do: work }) => work)).toEqual(["message", "checkpoint"]);
+    s.world.runner.end(first.spec.execution, { success: false });
+  }
+  await s.becomes("succeeded");
+  expect(s.latest().id).toBe(attempt);
+  expect(s.launches()).toHaveLength(2);
+  expect(s.launches()[1]?.spec).toMatchObject({ agent: { session: "session 1" }, files: { goOnWith: first.spec.execution } });
+  expect(s.heard()).toEqual([["Do one.", answered(question, "left")]]);
+});
+
+test("two answers given on either side of a checkpoint are delivered in answer order, and the slot is freed", async () => {
+  const second = "Which colour?";
+  const members = `  - id: both\n    parallel:\n      - { id: one, type: agent, agent: claude, prompt: Do one. }\n      - { id: two, type: agent, agent: claude, prompt: Do two. }\n`;
+  const s = await story([members], {
+    prepare: (world) => world.store.change((tx) => tx.table("settings").add({ id: "app", value: { maxAgents: 1 } })),
+    think: (heard, step) => (step === "one" && heard.length === 1 ? { asks: [question, second] } : {}),
+  });
+  await s.until(() => s.asks().length === 2);
+  const answer = (text: string, value: string) => s.services().inbox["inbox.answer"](who, { id: askIdOf(text), text: value }, s.next());
+  expect((await answer(second, "blue")).ok).toBe(true);
+  expect(s.launches()).toHaveLength(1);
+  expect(s.heard()).toEqual([["Do one."]]);
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("No container");
+  s.world.clock.pass(grace);
+  await s.until(() => shim.commands.some((command) => command.do === "checkpoint"));
+  shim.emit({ is: "checkpointed" });
+  await s.becomes("succeeded", "two");
+  expect((await s.view()).steps[0]?.waitsFor).toMatchObject([{ kind: "question", ask: askIdOf(question) }]);
+  expect((await answer(question, "left")).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(s.heard()).toEqual([["Do one.", `${answered(second, "blue")}\n\n${answered(question, "left")}`], ["Do two."]]);
+});
+
+test.each(["fail", "continue"] as const)("a question expires with %s while there is no container", async (onTimeout) => {
+  const { s, shim, answer, checkpoint } = await waitingForAnswer(`, on_timeout: ${onTimeout}`);
+  await checkpoint();
+  shim.emit({ is: "checkpointed" });
+  await s.until(() => s.latest().quiet);
+  const until = s.asks()[0]?.until;
+  if (until === undefined) throw new Error("No wait deadline");
+  s.world.clock.pass(until - s.world.clock.now());
+  await s.becomes(onTimeout === "fail" ? "failed" : "succeeded");
+  expect((await answer()).ok).toBe(false);
+  expect(s.launches()).toHaveLength(onTimeout === "fail" ? 1 : 2);
+  expect(s.heard()).toEqual([onTimeout === "fail" ? ["Do one."] : ["Do one.", answered(question, "No answer in time. Decide yourself.")]]);
+});
+
+test.each(["save failed", "container died"] as const)("the answer survives when the checkpoint ends with %s", async (failure) => {
+  const { s, first, shim, answer, checkpoint } = await waitingForAnswer();
+  await checkpoint();
+  if (failure === "save failed") {
+    expect((await answer()).ok).toBe(true);
+    shim.emit({ is: "checkpoint_failed" });
+  } else {
+    s.world.runner.end(first.spec.execution, "unknown");
+    await s.until(() => s.latest().quiet);
+    expect(s.latest().state).toBe("waiting_input");
+    expect(s.launches()).toHaveLength(1);
+    expect((await answer()).ok).toBe(true);
+  }
+  await s.becomes("succeeded");
+  expect(s.launches()[1]?.spec.files.goOnWith).toBe(first.spec.execution);
+  if (failure === "save failed") {
+    expect(s.heard()).toEqual([["Do one."], [expect.stringContaining(`Do one.\n\n${answered(question, "left")}`)]]);
+  } else expect(s.heard()).toEqual([["Do one.", answered(question, "left")]]);
+});
+
+test("the owner can finish a checkpointed interactive step", async () => {
+  const s = await story([agent("one", "    interactive: true\n")], { think: () => ({ says: "Ready" }) });
+  await s.becomes("waiting_input");
+  const shim = [...s.world.runner.shims.values()][0];
+  const wait = s.asks()[0];
+  if (!shim || !wait) throw new Error("No finish wait");
+  s.world.clock.pass(grace);
+  await s.until(() => shim.commands.some((command) => command.do === "checkpoint"));
+  shim.emit({ is: "checkpointed" });
+  await s.until(() => s.latest().quiet);
+  expect((await s.services().inbox["inbox.finish"](who, { id: wait.id }, s.next())).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(s.launches()).toHaveLength(2);
+  expect(s.heard()).toEqual([["Do one."]]);
+  expect(s.latest().output).toBe("Ready");
+});
+
+test("a work-limit wait checkpoints without advancing to the grace deadline", async () => {
+  const s = await story([agent("one", "    max_tool_calls: 1\n")], { think: (heard) => (heard.length === 1 ? { how: "work_limit", calls: ["one"] } : {}) });
+  await s.becomes("waiting_input");
+  const shim = [...s.world.runner.shims.values()][0];
+  const wait = s.asks()[0];
+  if (!shim || !wait) throw new Error("No work-limit wait");
+  await s.until(() => shim.commands.some((command) => command.do === "checkpoint"), 20);
+  shim.emit({ is: "checkpointed" });
+  await s.until(() => s.latest().quiet);
+  expect((await s.services().inbox["inbox.allow_more_work"](who, { id: wait.id, goOn: true }, s.next())).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(s.launches()).toHaveLength(2);
+  expect(s.heard()).toEqual([["Do one.", "Continue."]]);
+});
 
 test("the launch says what the pipeline asks for, and nothing else", async () => {
   const s = await story([agent("one", "    model: best\n    effort: high\n    max_tool_calls: 7\n    timeout: 5m\n    network: [example.com]\n    env: { WHO: me }\n")]);
@@ -58,6 +223,27 @@ test("an interactive step ends only when the owner says so", async () => {
 });
 
 const schema = "    output_schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }\n";
+test("Finish after a failed save gives the new conversation the task and schema", async () => {
+  const output = '{ "ok": true }';
+  const s = await story([agent("one", `    interactive: true\n${schema}`)], {
+    think: (heard) => ({ says: heard[0]?.startsWith("Your earlier conversation") ? output : "yes" }),
+  });
+  await s.becomes("waiting_input");
+  const execution = s.launches()[0]?.spec.execution;
+  const shim = execution && s.world.runner.shims.get(execution);
+  const wait = s.asks()[0];
+  if (!execution || !shim || !wait) throw new Error("No finish wait");
+  s.world.clock.pass(grace);
+  await s.until(() => shim.commands.some((command) => command.do === "checkpoint"));
+  shim.emit({ is: "checkpoint_failed" });
+  await s.until(() => s.latest().quiet);
+  expect((await s.services().inbox["inbox.finish"](who, { id: wait.id }, s.next())).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(s.latest().output).toBe(output);
+  expect(s.heard()[1]?.[0]).toContain("Do one.");
+  expect(s.heard()[1]?.[0]).toContain("It must match this schema:");
+});
+
 test("an output that doesn't match may be corrected once", async () => {
   const s = await story([agent("one", schema), script("two", `    when: { steps.one.output.ok: true }\n`)], { think: (heard) => ({ says: heard.length === 1 ? "yes" : '{ "ok": true }' }) });
   await s.becomes("succeeded", "two");

@@ -37,6 +37,7 @@ const WAITS = {
   pause: 30_000,
   /** How long the CLI may take until it is ready for the first message. */
   ready: 180_000,
+  checkpoint: 120_000,
   alive: 30_000,
 };
 /** As for every log of a step. */
@@ -161,6 +162,22 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   }
 
   // Commands
+  async function saveCheckpoint(session: AgentSession, turn: number): Promise<boolean | "newer_turn"> {
+    const deadline = Promise.withResolvers<false>();
+    const timer = setTimeout(() => deadline.resolve(false), waits.checkpoint);
+    const save = async () => {
+      await session.close();
+      await listening;
+      if (progress.turn !== turn) return "newer_turn" as const;
+      return !cut && progress.message !== undefined && (await session.saved(progress.message));
+    };
+    try {
+      return await Promise.race([save().catch(() => false), deadline.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function carryOut(command: ShimCommand): Promise<{ answer: ShimAnswer; callLimit?: number; leave?: number }> {
     const no = (why: Extract<ShimAnswer, { done: false }>["why"]) => ({ answer: { done: false, why } as const });
     await ready.promise;
@@ -185,14 +202,18 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     }
     if (command.turn < progress.turn) return no("newer_turn");
     closing = true;
+    if (command.do === "checkpoint") {
+      const saved = await saveCheckpoint(session, command.turn);
+      if (saved === "newer_turn" || progress.turn !== command.turn) return { ...no("newer_turn"), leave: 1 };
+      record({ is: saved ? "checkpointed" : "checkpoint_failed" });
+      return { answer: { done: true }, leave: 0 };
+    }
     await session.close();
     await listening;
     // It had begun something by itself, and the CLI ended after that: there is more to say than you knew.
     if (progress.turn !== command.turn) return { ...no("newer_turn"), leave: 1 };
-    if (command.do === "finish") {
-      await endLeftovers();
-      record({ is: "finished", output: progress.text });
-    } else if (progress.message && (await session.saved(progress.message))) record({ is: "checkpointed" });
+    await endLeftovers();
+    record({ is: "finished", output: progress.text });
     return { answer: { done: true }, leave: 0 };
   }
   function onCommand(command: ShimCommand, tell: (answer: ShimAnswer) => void) {

@@ -14,6 +14,7 @@ import {
 } from "../types";
 
 const minute = 60_000;
+const HUMAN_WAIT_GRACE = 10 * minute;
 const retryMinutes = [1, 5, 15, 30, 60];
 const askId = id<"ask">();
 const CALLS = 500;
@@ -72,10 +73,20 @@ function add({ facts, given }: Change, kind: AgentMessage["kind"], text: string,
   facts.messages.push({ ...message(given, kind, text), ...(about && { about }) });
 }
 
-function open(change: Change, wait: Omit<Wait, "until"> & { ask: NonNullable<Wait["ask"]> }) {
+const humanWait = (wait: Wait) => wait.for === "question" || wait.for === "finish";
+
+function checkpointDeadline({ facts, jobs }: Change, at: number) {
+  const deadline = at + HUMAN_WAIT_GRACE;
+  if (facts.checkpointAt !== undefined && facts.checkpointAt >= deadline) return;
+  facts.checkpointAt = deadline;
+  jobs.push({ do: "agent_time", at: deadline });
+}
+
+function open(change: Change, wait: Omit<Wait, "until"> & { ask: NonNullable<Wait["ask"]> }, at = change.given.now) {
   const { facts, jobs, given, settings } = change;
   const item = { ...wait, until: given.now + settings.waitMs };
   facts.waits.push(item);
+  if (humanWait(item) && !facts.ending) checkpointDeadline(change, at);
   if (!facts.ending) jobs.push({ do: "agent_open", wait: item }, { do: "agent_time", at: item.until });
 }
 
@@ -106,13 +117,13 @@ function retry(change: Change, reason: string) {
 /** Several answers may go in one message, so each names its question. */
 const said = ({ text, about }: AgentMessage) => (about ? `You asked: ${about}\nAnswer: ${text}` : text);
 
-function tell(change: Change, work: "message" | "checkpoint" | "finish") {
+function tell(change: Change, work: "message" | "checkpoint" | "finish", humanCheckpoint?: true) {
   const { facts, jobs, given, settings } = change;
   const id = given.newId();
   const items = work === "message" ? due(facts) : [];
   const wire: AgentCommand =
     work === "message" ? { id, do: "message", text: items.map(said).join("\n\n"), ...(facts.grant && { moreCalls: settings.callLimit ?? CALLS }) } : { id, do: work, turn: facts.turn };
-  facts.command = { wire, messages: items.map((item) => item.id) };
+  facts.command = { wire, messages: items.map((item) => item.id), ...(humanCheckpoint && { humanCheckpoint }) };
   if (work === "message") {
     facts.command.until = given.now + 5 * minute;
     jobs.push({ do: "agent_time", at: facts.command.until });
@@ -164,7 +175,27 @@ function checkLeft(change: Change) {
   else if (left.calls <= 0 && !facts.grant) open(change, { for: "work_limit", ask: askId.parse(given.newId()), text: agentText("work_limit") });
 }
 
-function calculate(change: Change, checkpoint: boolean) {
+function waitForCheckpoint(change: Change, event: AgentEvent["is"]) {
+  const { facts, given, jobs } = change;
+  if (facts.waits.some((wait) => wait.for === "permission")) return;
+  if (event === "checkpoint" || facts.waits.some((wait) => wait.for === "quota")) {
+    tell(change, "checkpoint");
+    return;
+  }
+  if (facts.waits.some((wait) => wait.for === "work_limit")) {
+    if (event === "time") tell(change, "checkpoint", true);
+    else jobs.push({ do: "agent_time", at: given.now });
+    return;
+  }
+  if (!facts.waits.every(humanWait)) return;
+  if (facts.checkpointAt === undefined) checkpointDeadline(change, given.now);
+  else if (facts.checkpointAt <= given.now) {
+    if (event === "time") tell(change, "checkpoint", true);
+    else jobs.push({ do: "agent_time", at: facts.checkpointAt });
+  }
+}
+
+function calculate(change: Change, event: AgentEvent["is"]) {
   const { facts, given, settings } = change;
   if (facts.box === "off" && !facts.ending) checkLeft(change);
   if (facts.ending) {
@@ -176,16 +207,19 @@ function calculate(change: Change, checkpoint: boolean) {
     }
     return;
   }
+  if (!facts.waits.some(humanWait)) delete facts.checkpointAt;
   if (facts.result || facts.box !== "ready" || facts.active || facts.command || facts.checkpointed || facts.awaitTurn !== undefined || facts.interrupting) return;
   if (facts.waits.length) {
-    if ((checkpoint || facts.waits.some((wait) => wait.for === "quota")) && facts.waits.every((wait) => wait.for !== "permission")) tell(change, "checkpoint");
+    waitForCheckpoint(change, event);
     return;
   }
   if (facts.tryAt !== undefined) return;
   warning(change);
   if (due(facts).length) tell(change, "message");
-  else if (settings.interactive && !facts.finishAllowed) open(change, { for: "finish", ask: askId.parse(given.newId()), text: agentText("finish") });
-  else if (!settings.checkOutput || facts.outputCheck?.valid) tell(change, "finish");
+  else if (settings.interactive && !facts.finishAllowed) {
+    open(change, { for: "finish", ask: askId.parse(given.newId()), text: agentText("finish") });
+    waitForCheckpoint(change, event);
+  } else if (!settings.checkOutput || facts.outputCheck?.valid) tell(change, "finish");
   else if (facts.outputCheck === undefined) {
     facts.outputCheck = { turn: facts.turn, valid: false };
     change.jobs.push({ do: "agent_check_output", turn: facts.turn, text: facts.lastText ?? "" });
@@ -237,7 +271,8 @@ function turnEnded(change: Change, event: TurnEnd) {
   const { facts, given } = change;
   if (!facts.active || event.turn !== facts.turn) return;
   facts.active = false;
-  facts.lastText = event.text;
+  if (!facts.ending && facts.waits.some(humanWait)) checkpointDeadline(change, event.at || given.now);
+  facts.lastText = event.text ?? facts.lastText;
   if (event.used) {
     const { calls = 0, milliseconds = 0 } = facts.usedBefore ?? {};
     facts.used = { calls: calls + event.used.calls, milliseconds: milliseconds + event.used.milliseconds };
@@ -308,7 +343,7 @@ function spool(change: Change, event: AgentSpoolEvent) {
       return;
     }
     facts.requests.push(event.ask);
-    open(change, { for: event.kind, ask: event.ask, text: event.text, ...(event.choices && { choices: event.choices }) });
+    open(change, { for: event.kind, ask: event.ask, text: event.text, ...(event.choices && { choices: event.choices }) }, event.at || change.given.now);
   } else if (event.is === "settled") {
     const wait = facts.waits.find((item) => item.for === "permission" && item.ask === event.ask);
     if (wait) close(change, wait, "cancelled");
@@ -321,10 +356,13 @@ function spool(change: Change, event: AgentSpoolEvent) {
     facts.command?.wire.do === "finish" &&
     facts.command.wire.turn === facts.turn
   ) {
-    facts.result = { output: event.output };
-  } else if (event.is === "checkpointed" && !facts.active && facts.command?.wire.do === "checkpoint" && facts.command.wire.turn === facts.turn) {
-    facts.checkpointed = true;
-    delete facts.command;
+    facts.result = { output: facts.turn === 0 && facts.finishAllowed ? (facts.lastText ?? event.output) : event.output };
+  } else if ((event.is === "checkpointed" || event.is === "checkpoint_failed") && !facts.active && facts.command?.wire.do === "checkpoint" && facts.command.wire.turn === facts.turn) {
+    if (event.is === "checkpoint_failed") facts.command.saveFailed = true;
+    else {
+      facts.checkpointed = true;
+      delete facts.command;
+    }
   }
 }
 
@@ -332,6 +370,7 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
   const { facts } = change;
   if (facts.box === "off") return;
   const checkpointed = facts.checkpointed;
+  const finishing = facts.finishAllowed && (facts.box === "starting" || facts.command?.wire.do === "finish");
   const notLoaded = facts.box === "starting" && facts.session !== undefined && !event.again && !facts.ending && !facts.interrupting;
   const command = facts.command;
   if (event.spool === "unreadable" && command?.wire.do === "message") handed(facts, facts.turn + 1, command.wire.id);
@@ -354,6 +393,7 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
   facts.box = "off";
   delete facts.command;
   delete facts.checkpointed;
+  delete facts.checkpointAt;
   delete facts.awaitTurn;
   delete facts.interrupting;
   delete facts.outputCheck;
@@ -370,18 +410,26 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
   } else if (completeBeforeStop) {
     delete facts.ending;
     facts.result ??= { output: facts.lastText ?? "" };
+  } else if (command?.saveFailed) {
+    useRecord(change, event.calls);
   } else if (event.again && !facts.ending) {
     facts.tryAt = change.given.now + minute;
     change.jobs.push({ do: "agent_time", at: facts.tryAt });
-  } else if (!checkpointed && due(facts).length && !facts.ending && !facts.waits.some((wait) => wait.for === "sign_in")) retry(change, "The agent did not take the message.");
+  } else if (!checkpointed && !command?.humanCheckpoint && !facts.ending && !facts.result && !facts.waits.some((wait) => wait.for === "sign_in") && (finishing || due(facts).length)) {
+    retry(change, "The agent did not take the message.");
+  }
   facts.active = false;
   if (!notLoaded) return;
   facts.notLoaded = (facts.notLoaded ?? 0) + 1;
   if (facts.notLoaded < LOADS) return;
+  useRecord(change, event.calls);
+}
+
+function useRecord({ facts, given }: Change, calls: string[] = []) {
   delete facts.session;
   delete facts.notLoaded;
   delete facts.tryAt;
-  facts.messages.unshift(message(change.given, "record", record(facts, event.calls ?? [])));
+  facts.messages.unshift(message(given, "record", record(facts, calls)));
 }
 
 function decide(change: Change, wait: Wait, id: NonNullable<Wait["ask"]>, allow: boolean, outcome: "answered" | "expired") {
@@ -495,7 +543,7 @@ export const agentRules: AgentRules = {
       if (event.why === "too_late" || (!facts.active && "turn" in facts.command.wire && facts.command.wire.turn === facts.turn)) facts.awaitTurn = facts.turn;
       delete facts.command;
     }
-    calculate(change, event.is === "checkpoint");
+    calculate(change, event.is);
     return { facts, jobs };
   },
   resume(old, sendAgain, given) {
