@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import type { ProjectId, RequestId, SecretId } from "@runvo/core";
 import { fakeClock, fakeStore } from "@runvo/fakes";
 import type { Ports } from "@runvo/ports";
 import { makeServices } from "..";
@@ -97,4 +98,61 @@ test("a right password doesn't free the wrong ones that are still being checked"
   await Promise.all(wrong);
   await people.open({ password: "wrong" }, "private", "9.9.9.9");
   expect(await people.open({ password: "a long password" }, "private", "9.9.9.9")).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("Too many") }] });
+});
+
+test("a reset password replaces the old one, ends all sessions and keeps everything else", async () => {
+  const { clock, store, people, setUp } = start();
+  const opened = await setUp();
+  const user = store.read((tx) => tx.table("users").find()[0]?.id);
+  if (!opened.ok || !user) throw new Error("no owner");
+  const second = await people.open({ password }, "private", "2.2.2.2");
+  if (!second.ok) throw new Error("not signed in");
+  const key = await people["person.make_key"]({ actor: { user }, entry: "app" }, { name: "Laptop", may: "read", projects: "all" }, "r1" as RequestId);
+  if (!key.ok) throw new Error("no key");
+  for (let i = 0; i < 10; i++) await people.open({ password: "forgotten" }, "private", "2.2.2.2");
+  store.change((tx) => {
+    tx.table("projects").add({ id: "p1" as ProjectId, name: "Kept", createdBy: { user }, createdAt: 1 });
+    tx.table("secrets").add({ id: "s1" as SecretId, name: "TOKEN", version: 1, sealed: "sealed", old: [], on: true, createdAt: 1, createdBy: { user } });
+  });
+  const others = () => Object.entries(store.everything().tables).filter(([name]) => !["users", "sessions", "audit"].includes(name));
+  const kept = others();
+
+  expect(await people.resetPassword("another password")).toEqual({ ok: true, value: null });
+
+  expect(others()).toEqual(kept);
+  expect(people.callerOf({ cookie: opened.value.cookie, write: false }, "local").ok).toBe(false);
+  expect(people.callerOf({ cookie: second.value.cookie, write: false }, "private").ok).toBe(false);
+  expect(people.callerByKey(key.value.key, "local", "1.1.1.1").ok).toBe(true);
+  expect(store.read((tx) => tx.table("audit").find()[0])).toMatchObject({ at: clock.now(), by: { service: "app", id: "setup" }, action: "person.reset_password", allowed: true });
+  expect(JSON.stringify(store.everything())).not.toContain("another password");
+  // Also from where the old one was tried too often.
+  expect((await people.open({ password: "another password" }, "private", "2.2.2.2")).ok).toBe(true);
+  expect(text(await people.open({ password }, "private", "2.2.2.2"))).toContain("Wrong password");
+});
+
+test("a reset needs an owner and a long enough password", async () => {
+  const { store, people, setUp } = start();
+  expect(text(await people.resetPassword("another password"))).toContain("no owner yet");
+  await setUp();
+  const before = structuredClone(store.everything());
+  expect(text(await people.resetPassword("elevenchars"))).toContain("12");
+  expect(store.everything()).toEqual(before);
+  expect((await people.resetPassword("twelve chars")).ok).toBe(true);
+});
+
+test.each(["sign-in", "recovery"])("the old password doesn't count if it is reset while a %s still checks it", async (kind) => {
+  const { store, people, setUp } = start();
+  await setUp();
+  const verify = Bun.password.verify;
+  const slow = spyOn(Bun.password, "verify").mockImplementationOnce(async (given, hash) => {
+    const right = await verify(given, hash);
+    await people.resetPassword("another password");
+    return right;
+  });
+  try {
+    expect(text(await (kind === "sign-in" ? people.open({ password }, "private", "2.2.2.2") : people.verifyPassword(password)))).toContain("Wrong password");
+  } finally {
+    slow.mockRestore();
+  }
+  expect(store.read((tx) => tx.table("sessions").find())).toEqual([]);
 });

@@ -51,6 +51,9 @@ function cookies(address: string) {
 
 /** Every open live line asks here again whether its sign-in still counts. */
 const lines = new Set<() => void>();
+export function checkLines(): void {
+  for (const check of lines) check();
+}
 
 /** Sends what `Live` tells as server-sent events, until the page leaves or its sign-in ends. */
 function stream(events: AsyncIterator<{ number: number }>, signedIn: () => boolean, clock: Clock): Response {
@@ -264,7 +267,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     if (caller && !caller.ok && name !== "system.status") return answer(caller);
     const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
     const result = await door.handle(who, name, body.input, id);
-    if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) for (const check of lines) check();
+    if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
     if (name !== "person.sign_out" || !result.ok) return answer(result);
     return answer(result, { "set-cookie": jar.set("", 0) });
   }

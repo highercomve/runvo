@@ -38,6 +38,10 @@ export const makePeople: Make<People> = ({ store, clock }) => {
     return ok({ cookie, until });
   }
 
+  function endSessions(tx: Tx, user: UserId): void {
+    for (const row of tx.table("sessions").find({ user })) tx.table("sessions").remove(row.id);
+  }
+
   /** Counts the attempt, so a wrong code is used up even if nothing else happens. */
   function useCode(tx: Tx, code: string): Result<null> {
     if (isSetUp(tx)) return refuse("not_allowed", "The owner is already set up. Sign in instead.");
@@ -84,7 +88,8 @@ export const makePeople: Make<People> = ({ store, clock }) => {
     // Counted before the slow check, so that many requests at once don't all get through.
     failed.set(bucket, [...recent, now]);
     const user = store.read(ownerOf);
-    const right = user !== undefined && (await Bun.password.verify(password, user.secret));
+    // Read again at the end: the password may have been reset during the slow check.
+    const right = user !== undefined && (await Bun.password.verify(password, user.secret)) && store.read(ownerOf)?.secret === user.secret;
     if (!right) return refuse("not_allowed", "Wrong password.");
     // Only this attempt: others that are still being checked keep counting.
     failed.set(bucket, (failed.get(bucket) ?? []).toSpliced((failed.get(bucket) ?? []).indexOf(now), 1));
@@ -143,6 +148,22 @@ export const makePeople: Make<People> = ({ store, clock }) => {
       }
       return ok({ actor: { user: found.user }, entry: "cli", key: { id: found.id, name: found.name, may: found.may, projects: found.projects } });
     },
+    async resetPassword(password) {
+      const given = inputs["person.set_up"].shape.password.safeParse(password);
+      if (!given.success) return refuse("invalid", "Use a password of 12 to 1000 characters.");
+      const secret = await Bun.password.hash(given.data);
+      const done = store.change((tx) => {
+        const user = ownerOf(tx);
+        if (!user) return refuse("not_found", "There is no owner yet. Open Runvo and set it up with the setup code first.");
+        tx.table("users").replace(user, { ...user, secret });
+        endSessions(tx, user.id);
+        tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: { service: "app", id: "setup" }, entry: "service", action: "person.reset_password", about: user.id, allowed: true });
+        return ok(null);
+      });
+      // Whoever tried the forgotten password too often can sign in at once.
+      if (done.ok) failed.clear();
+      return done;
+    },
     close(cookie) {
       store.change((tx) => tx.table("sessions").remove(sessionId(cookie)));
     },
@@ -164,10 +185,7 @@ export const makePeople: Make<People> = ({ store, clock }) => {
     },
     async "person.sign_out"(who, { everywhere }) {
       const user = userOf(who);
-      if (everywhere && user)
-        store.change((tx) => {
-          for (const row of tx.table("sessions").find({ user })) tx.table("sessions").remove(row.id);
-        });
+      if (everywhere && user) store.change((tx) => endSessions(tx, user));
       return ok(null);
     },
     "person.set_up": onlyByPage,

@@ -248,7 +248,7 @@ export interface Outputs {
   "system.go_live": { originals: string[]; claimed: string };
   "system.recovery_make": { key: string };
   "system.recovery_confirm": null;
-  "system.audit": Page<{ at: c.Time; who: string; action: c.Action; about: string }>;
+  "system.audit": Page<{ at: c.Time; who: string; action: c.AuditAction; about: string }>;
   "person.set_up": null;
 }
 
