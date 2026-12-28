@@ -105,7 +105,7 @@ export function ProjectPauseBanner({ client, projectId }: { client: Client; proj
   );
 }
 
-const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
+export const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
   quiet: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
   busy: { bg: "var(--busy-soft)", color: "var(--busy)", border: "var(--busy)" },
   good: { bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" },

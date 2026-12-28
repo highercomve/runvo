@@ -265,6 +265,23 @@ test("Stop everything stops each run", async () => {
   expect(await services.runs["run.list"](who, {}, request("list"))).toMatchObject({ ok: true, value: { items: [{ state: "stopped" }, { state: "stopped" }] } });
 });
 
+test("a list of runs says which run it is, how far it is and where it broke", async () => {
+  const yaml = `${pipeline(script("one"), script("two"), script("three"))}inputs:\n  branch: { type: string }\n  title: { type: string }\n`;
+  const { services, until } = await start(yaml, (step) => ({ success: step !== "two" }), undefined, { branch: "blue", title: "Paint it blue\nand more" });
+  await until("failed");
+  const line = {
+    title: "Paint it blue",
+    startedBy: "somebody who was removed",
+    progress: [
+      { name: "one", state: "succeeded" },
+      { name: "two", state: "failed", reason: expect.any(String) },
+      { name: "three", state: "waiting" },
+    ],
+  };
+  expect(await services.runs["run.list"](who, {}, request("list"))).toMatchObject({ ok: true, value: { items: [line] } });
+  expect(await services.pipelines["pipeline.list"](who, {}, request("pipelines"))).toMatchObject({ ok: true, value: { items: [{ lastRun: line }] } });
+});
+
 test("a run that is over can be started as a new one, with the same inputs and version", async () => {
   const yaml = `${pipeline(script("one"))}inputs:\n  who: { type: string }\n`;
   const { world, services, run, pipeline: id, press, view, until } = await start(yaml, undefined, undefined, { who: "Ada" });

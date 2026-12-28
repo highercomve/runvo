@@ -1,8 +1,9 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { formatDuration, openTrustedRepos, showHiddenChars, words } from "@runvo/screens";
+import { isRunOver, openTrustedRepos, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge } from "./components";
+import { PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
+import { LastRun, RunningNow, RunRow, useNow } from "./RunCards";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
@@ -126,6 +127,10 @@ export function ProjectPage({
   const project = projectsView.is === "ready" ? projectsView.value.find((entry) => entry.id === projectId) : undefined;
   const projectPause = project?.pause && (project.pause.until === undefined || Date.now() < project.pause.until) ? project.pause : undefined;
 
+  const now = useNow(30_000);
+  const runs = runsView.is === "ready" ? runsView.value.items : [];
+  const finished = runs.filter(isRunOver);
+
   const [showPauseForm, setShowPauseForm] = useState(false);
   const [pauseNote, setPauseNote] = useState("");
   const [pauseUntil, setPauseUntil] = useState("");
@@ -217,6 +222,8 @@ export function ProjectPage({
 
         <ProblemsList problems={pauseProblems} />
 
+        <RunningNow client={client} runs={runs.filter((run) => !isRunOver(run))} onOpenRun={onOpenRun} />
+
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-2xl font-bold tracking-tight">Pipelines</h1>
@@ -262,16 +269,13 @@ export function ProjectPage({
                       v{pipeline.version}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-xs" style={{ color: "var(--muted)" }}>
-                    {pipeline.lastRun ? (
-                      <>
-                        <StateBadge state={pipeline.lastRun.state} />
-                        <span>{words.time(pipeline.lastRun.begin, Date.now())}</span>
-                      </>
-                    ) : (
-                      <span>No runs yet</span>
-                    )}
-                  </div>
+                  {pipeline.lastRun ? (
+                    <LastRun run={pipeline.lastRun} now={now} />
+                  ) : (
+                    <span className="text-xs" style={{ color: "var(--muted)" }}>
+                      No runs yet
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -286,37 +290,14 @@ export function ProjectPage({
             </p>
           ) : runsView.is === "failed" ? (
             <ProblemsList problems={runsView.problems} title="Could not load runs" />
-          ) : runsView.value.items.length === 0 ? (
+          ) : finished.length === 0 ? (
             <p className="text-sm" style={{ color: "var(--muted)" }}>
-              No runs yet.
+              {runs.length === 0 ? "No runs yet." : "No finished runs yet."}
             </p>
           ) : (
             <div className="card divide-y" style={{ borderColor: "var(--line)" }}>
-              {runsView.value.items.map((run) => (
-                <button
-                  key={run.id}
-                  type="button"
-                  onClick={() => onOpenRun(run.id)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:opacity-90"
-                  style={{ borderColor: "var(--line)" }}
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="font-semibold text-sm truncate">{showHiddenChars(run.name)}</div>
-                    <div className="text-xs flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={{ color: "var(--muted)" }}>
-                      <span>{run.startedBy.startsWith("schedule ") ? `by the ${showHiddenChars(run.startedBy)}` : `by ${showHiddenChars(run.startedBy)}`}</span>
-                      <span>·</span>
-                      <span>{words.time(run.begin, Date.now())}</span>
-                      <span>·</span>
-                      <span>{run.end !== undefined ? `took ${formatDuration(run.begin, run.end)}` : `running ${formatDuration(run.begin, Date.now())}`}</span>
-                    </div>
-                    {run.waitingFor ? (
-                      <div className="text-xs font-medium" style={{ color: "var(--asks-ink)" }}>
-                        Waiting in line for {showHiddenChars(run.waitingFor.name)}
-                      </div>
-                    ) : null}
-                  </div>
-                  <StateBadge state={run.state} />
-                </button>
+              {finished.map((run) => (
+                <RunRow key={run.id} run={run} now={now} onOpen={() => onOpenRun(run.id)} />
               ))}
             </div>
           )}

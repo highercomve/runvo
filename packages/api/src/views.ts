@@ -22,7 +22,12 @@ export type RunLine = {
   end?: c.Time;
   trust: c.Trust;
   waitingFor?: { id: c.RunId; name: string };
+  /** What tells this run from the others of its pipeline: the input `title`, or else the first text that was given. */
+  title?: string;
+  progress: StepLine[];
 };
+/** A step in a list of runs. `doing` is what its agent did last. */
+export type StepLine = { name: c.StepName; group?: c.StepName; attempt?: c.AttemptId; state: StepView["state"]; continuedAnyway?: true; reason?: string; doing?: string };
 export type StepView = {
   skills?: string[];
   memories?: string[];

@@ -99,6 +99,11 @@ export function sampleRun(change: Partial<RunView> = {}): RunView {
     version: 3,
     compiled,
     inputs: { branch: "main" },
+    progress: [
+      { name: "prepare", state: "succeeded" },
+      { name: "test", state: "running" },
+      { name: "publish", state: "waiting" },
+    ],
     steps: [step("prepare", "succeeded", 11), step("test", "running", 12), step("publish", "waiting", 13)],
     buttons: [
       { name: "stop_run", runsAgain: [] },

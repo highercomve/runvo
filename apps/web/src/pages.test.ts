@@ -238,7 +238,17 @@ steps:
         if (action === "run.list") {
           return ok({
             items: [
-              { id: run1, pipeline: pipe1, name: "Parallel site", state: "queued", startedBy: "Sam", begin: Date.now() - 60_000, trust: "trusted", waitingFor: { id: run2, name: "Deploy main" } },
+              {
+                id: run1,
+                pipeline: pipe1,
+                name: "Parallel site",
+                state: "queued",
+                startedBy: "Sam",
+                begin: Date.now() - 60_000,
+                trust: "trusted",
+                waitingFor: { id: run2, name: "Deploy main" },
+                progress: [],
+              },
             ],
           });
         }

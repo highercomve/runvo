@@ -693,7 +693,7 @@ test("each Resume of an unclear step goes on from what was done last, also when 
 test("what an agent did is kept masked, in its order, once for each id, and goes with its logs", async () => {
   const vault = fakeVault();
   const s = await story([agent("one", "    secrets: [HIDDEN]\n")], { think: () => ({ holds: true }), vault });
-  await s.becomes("running");
+  await s.until(() => s.latest().agent?.active === true);
   const [execution, shim] = [...s.world.runner.shims][0] ?? [];
   if (!execution || !shim) throw new Error("no shim");
   expect(s.launches()[0]?.spec.secrets).toMatchObject([{ as: "HIDDEN", value: "verylonghiddenvalue" }]);
@@ -710,6 +710,8 @@ test("what an agent did is kept masked, in its order, once for each id, and goes
   await s.until(() => s.world.store.read((tx) => tx.table("activities").find({ attempt, key: "a" })[0]?.activity.status) === "done");
   expect((await live.next()).value).toMatchObject({ is: "activity", attempt, activity: { id: "a", status: "done" } });
   const { runs } = s.services();
+  const listed = await runs["run.list"](who, {}, s.next());
+  expect(listed).toMatchObject({ ok: true, value: { items: [{ progress: [{ name: "one", state: "running", attempt, doing: expect.stringMatching(/^echo (?!verylong)/) }] }] } });
   const first = await runs["run.activity"](who, { attempt }, s.next());
   if (!first.ok || !first.value.next) throw new Error("no second page");
   const second = await runs["run.activity"](who, { attempt, next: first.value.next }, s.next());

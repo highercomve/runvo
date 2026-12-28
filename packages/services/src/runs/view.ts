@@ -1,4 +1,4 @@
-import type { RunLine, RunView, StepView } from "@runvo/api";
+import type { RunLine, RunView, StepLine, StepView } from "@runvo/api";
 import { type Actor, type Attempt, type Compiled, id, runRules } from "@runvo/core";
 import type { AgentCatalog, ReadTx, Row } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
@@ -9,13 +9,51 @@ import { formatStartedBy } from "../triggers";
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
 const SHOWN = 20_000;
 
+/** Characters of a title or a reason in a list of runs. */
+const IN_LIST = 200;
+
 type Run = Row<"runs">;
+
+const oneLine = (text: string) => text.trim().split("\n", 1)[0]?.slice(0, IN_LIST) ?? "";
+
+function titleOf({ compiled, inputs }: Run["facts"]): string | undefined {
+  const texts = ["title", ...Object.keys(compiled.pipeline.inputs ?? {})].map((name) => inputs[name]);
+  return texts.flatMap((text) => (typeof text === "string" && oneLine(text) ? [oneLine(text)] : []))[0];
+}
+
+function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[]): StepLine {
+  const attempt = attempts.findLast((entry) => entry.step === step.id);
+  const reason = attempt && (attempt.reason ?? pauseOf(attempt, undefined));
+  return {
+    name: step.id,
+    ...(group && { group }),
+    state: stateOf(attempt),
+    ...(attempt?.toleratedBy && { continuedAnyway: true as const }),
+    ...(reason && { reason: oneLine(reason) }),
+    ...(attempt?.state === "running" && attempt.agent && { attempt: attempt.id, ...(attempt.agent.lastActivity && { doing: oneLine(attempt.agent.lastActivity) }) }),
+  };
+}
+
+const stateOf = (attempt: Attempt | undefined): StepView["state"] => (!attempt || attempt.state === "pending" ? "waiting" : attempt.state);
 
 export function runLine(tx: ReadTx, run: Run, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
   const { id, pipeline, facts, state, by, begin, end, trust } = run;
   const startedBy = formatStartedBy(tx, by, begin);
   const waitingFor = waitingForOf(tx, run, knownHolders);
-  return { id, pipeline, name: facts.compiled.pipeline.name, state, startedBy, begin, ...(end !== undefined && { end }), trust, ...(waitingFor && { waitingFor }) };
+  const title = titleOf(facts);
+  return {
+    id,
+    pipeline,
+    name: facts.compiled.pipeline.name,
+    state,
+    startedBy,
+    begin,
+    ...(end !== undefined && { end }),
+    trust,
+    ...(waitingFor && { waitingFor }),
+    ...(title && { title }),
+    progress: facts.compiled.steps.map((step) => stepLine(step, facts.attempts)),
+  };
 }
 
 function decidedBy(by: Actor | undefined, users: Row<"users">[]): string | undefined {
@@ -60,7 +98,7 @@ function stepView({ step }: Compiled["steps"][number], { facts }: Run, execution
   const own = executions.filter((entry) => entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
   const used = own.findLast((entry) => entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started");
-  const state = !attempt || attempt.state === "pending" ? "waiting" : attempt.state;
+  const state = stateOf(attempt);
   const signIn = step.type === "agent" && state === "starting" && asks.some((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
   const reason =
     (signIn && step.agent ? `Sign in to ${agents?.facts(step.agent).name ?? step.agent}. Then this step starts.` : undefined) ??

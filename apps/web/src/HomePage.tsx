@@ -3,6 +3,7 @@ import type * as c from "@runvo/core";
 import { type Device, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
 import { browserTimers, PageShell, ProblemsList, useStartChecking } from "./components";
+import { RunningNow } from "./RunCards";
 import { useScreen, useWatch } from "./useScreen";
 
 export function HomePage({
@@ -28,6 +29,9 @@ export function HomePage({
 }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
+  const running = useWatch(() => client.watch("run.list", { state: "running" }), [client]);
+  const waiting = useWatch(() => client.watch("run.list", { state: "waiting" }), [client]);
+  const active = [...(running.is === "ready" ? running.value.items : []), ...(waiting.is === "ready" ? waiting.value.items : [])];
   const startChecking = useStartChecking(client, onOpenRun);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -386,6 +390,8 @@ export function HomePage({
             </ul>
           </section>
         ) : null}
+
+        <RunningNow client={client} runs={active} onOpenRun={onOpenRun} />
 
         {!state || state.projects.is === "loading" ? (
           <p className="text-sm" style={{ color: "var(--muted)" }}>
