@@ -262,7 +262,7 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
       </div>
       <label className="block space-y-1">
         <span>Output schema</span>
-        <textarea className="textarea textarea-code w-full" rows={3} spellCheck={false} value={schema} onChange={(event) => setSchema(event.target.value)} />
+        <textarea className="textarea w-full font-mono" rows={3} spellCheck={false} value={schema} onChange={(event) => setSchema(event.target.value)} />
       </label>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block space-y-1">
