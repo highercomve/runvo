@@ -3,6 +3,7 @@ import type { Client } from "@runvo/client";
 import { deepEqual, type PipelineId, type Problem, type ProjectId, type Result, type SavedAgentDefinition, type SavedAgentVersion, savedAgentDefinition } from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
 import { useState } from "react";
+import { AgentModelFields } from "./AgentModelFields";
 import { Badge, PageShell, ProblemsList } from "./components";
 import { ToolField } from "./EditorFields";
 import { useWatch } from "./useScreen";
@@ -132,12 +133,7 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
   const [problems, setProblems] = useState<Problem[]>([]);
   const [busy, setBusy] = useState(false);
   const clis = agents.is === "ready" ? agents.value : [];
-  const cli = clis.find((agent) => agent.agent === definition.cli);
-  const login = cli?.state === "ready" ? cli.login : undefined;
-  const models = useWatch(() => (login ? client.watch("agent.choices", { login }) : undefined), [client, login]);
-  const choices = login && models.is === "ready" ? models.value.models : [];
-  const efforts = choices.find((item) => item.id === definition.model)?.efforts ?? [];
-  const templateCli = login ? cli : clis.find((agent) => agent.state === "ready");
+  const templateCli = clis.find((agent) => agent.agent === definition.cli && agent.state === "ready") ?? clis.find((agent) => agent.state === "ready");
   const set = <K extends keyof SavedAgentDefinition>(key: K, value: SavedAgentDefinition[K]) => setDefinition((before) => ({ ...before, [key]: value }));
   return (
     <form
@@ -209,35 +205,12 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
         <span>Purpose</span>
         <input className="input w-full" required maxLength={100} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
       </label>
-      <label className="block space-y-1">
-        <span>CLI</span>
-        <select className="input w-full" required value={definition.cli} onChange={(event) => setDefinition({ ...definition, cli: event.target.value, model: undefined, effort: undefined })}>
-          <option value="">Choose a CLI</option>
-          {!cli && definition.cli ? (
-            <option value={definition.cli} disabled>
-              {definition.cli} (unavailable)
-            </option>
-          ) : null}
-          {clis.map((agent) => (
-            <option key={agent.agent} value={agent.agent}>
-              {showHiddenChars(agent.name)}
-              {agent.state !== "ready" ? " (not signed in)" : ""}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="block space-y-1">
-        <span>Model</span>
-        <select className="input w-full" value={definition.model ?? ""} onChange={(event) => setDefinition({ ...definition, model: event.target.value || undefined, effort: undefined })}>
-          <option value="">Default</option>
-          {definition.model && !choices.some((choice) => choice.id === definition.model) ? <option value={definition.model}>{showHiddenChars(definition.model)}</option> : null}
-          {choices.map((choice) => (
-            <option key={choice.id} value={choice.id}>
-              {showHiddenChars(choice.name)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <AgentModelFields
+        client={client}
+        label="CLI"
+        choice={{ agent: definition.cli, model: definition.model, effort: definition.effort }}
+        onChange={({ agent, model, effort }) => setDefinition({ ...definition, cli: agent, model, effort })}
+      />
       <label className="block space-y-1">
         <span>Knowledge</span>
         <select className="input w-full" value={definition.knowledge ?? "read"} onChange={(event) => set("knowledge", savedAgentDefinition.shape.knowledge.parse(event.target.value))}>
@@ -246,21 +219,6 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
           <option value="suggest">Read and suggest</option>
         </select>
       </label>
-      {login && models.is === "failed" ? <ProblemsList problems={models.problems} /> : null}
-      {efforts.length || definition.effort ? (
-        <label className="block space-y-1">
-          <span>Effort</span>
-          <select className="input w-full" value={definition.effort ?? ""} onChange={(event) => set("effort", event.target.value || undefined)}>
-            <option value="">Default</option>
-            {definition.effort && !efforts.includes(definition.effort) ? <option value={definition.effort}>{showHiddenChars(definition.effort)}</option> : null}
-            {efforts.map((effort) => (
-              <option key={effort} value={effort}>
-                {showHiddenChars(effort)}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
       <label className="block space-y-1">
         <span>Instructions</span>
         <textarea className="textarea w-full" rows={5} value={definition.instructions ?? ""} onChange={(event) => set("instructions", event.target.value || undefined)} />

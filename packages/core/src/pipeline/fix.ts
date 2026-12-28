@@ -17,6 +17,71 @@ const output_schema = {
   additionalProperties: false,
 };
 
+export function fixReferences(aliases: Map<string, string>) {
+  const ref = (text: string) =>
+    text.trim().replace(/^(steps\.)([a-z][a-z0-9_|-]*)(\.)/, (all, prefix: string, name: string, dot: string) => {
+      const alias = aliases.get(name);
+      return alias ? prefix + alias + dot : all;
+    });
+  const template = (text: string): string => {
+    const scanned = scanTemplate(text);
+    return scanned.ok ? scanned.value.map((part) => (part.kind === "text" ? part.value : `\${{ ${ref(part.raw.trim())} }}`)).join("") : text;
+  };
+  const remapWhen = (when: Condition | undefined) =>
+    when &&
+    Object.fromEntries(
+      Object.entries(when).map(([key, value]) => [ref(key), key === "@failed" && Array.isArray(value) ? value.map((id) => (typeof id === "string" ? (aliases.get(id) ?? id) : id)) : value]),
+    );
+  const remap = (step: Step): Step => {
+    if (!aliases.size) return step;
+    const when = step.when && { when: remapWhen(step.when) };
+    if (step.type === "approval") return { ...step, ...when, message: template(step.message), ...(step.show && { show: step.show.map(ref) }) };
+    return {
+      ...step,
+      ...when,
+      ...(step.env && { env: Object.fromEntries(Object.entries(step.env).map(([key, value]) => [key, template(value)])) }),
+      ...(step.type === "agent" && step.prompt && { prompt: template(step.prompt) }),
+    };
+  };
+
+  return { template, remapWhen, remap };
+}
+export function fixRound(
+  item: Item,
+  checks: ScriptStep[],
+  round: number,
+  previous: string[],
+  agent: Omit<Fix, "rounds" | "prompt"> & Pick<AgentStep, "knowledge" | "tools">,
+  name: (id: string) => string,
+) {
+  const id = name(`${item.id}-fix-${round}`);
+  const fixer: AgentStep = { ...agent, id, type: "agent", prompt, output_schema, when: { "@failed": previous } };
+  const gate = { [`steps.${id}.output.fixed`]: true };
+  const repeat = checks.map((check) => ({
+    ...tolerating(check),
+    id: name(`${check.id}-${round + 1}`),
+    when: { ...check.when, ...gate },
+  }));
+
+  const recheck = (step: Step) => ({ recheck: { of: item.id, round, original: checks[repeat.findIndex(({ id }) => id === step.id)]?.id ?? step.id } });
+  const next = "parallel" in item ? { id: name(`${item.id}-${round + 1}`), parallel: repeat, fail_fast: item.fail_fast } : repeat[0];
+  return { fixer, next, repeat, recheck };
+}
+export function resultStep(id: string, checks: ScriptStep[], required: string[], histories: Map<string, string>): ScriptStep | undefined {
+  const first = checks.find((check) => required.includes(check.id));
+  if (!first) return undefined;
+  return {
+    id,
+    type: "script",
+    image: first.image,
+    workspace: "none",
+    network: [],
+    when: { "@failed": required.map((id) => histories.get(id) ?? id) },
+    env: Object.fromEntries(checks.map(({ id }, index) => [`CHECK_${index}`, `\${{ steps.${histories.get(id) ?? id}.status }}`])),
+    run: [...checks.map(({ id }, index) => `if [ "$CHECK_${index}" = failed ]; then printf '%s\\n' '${id} failed'; fi`), "exit 1"].join("\n"),
+  };
+}
+
 export function expandFixes(compiled: Compiled): Result<Compiled> {
   const original = compiled.pipeline.steps;
   if (!original.some((item) => fixOf(item) || ("parallel" in item && item.parallel.some(fixOf)))) return ok(compiled);
@@ -34,27 +99,7 @@ export function expandFixes(compiled: Compiled): Result<Compiled> {
     after = members.map(({ id }) => id);
   };
 
-  const ref = (text: string) =>
-    text.trim().replace(/^(steps\.)([a-z][a-z0-9_-]*)(\.)/, (all, prefix: string, name: string, dot: string) => {
-      const alias = aliases.get(name);
-      return alias ? prefix + alias + dot : all;
-    });
-  const template = (text: string): string => {
-    const scanned = scanTemplate(text);
-    return scanned.ok ? scanned.value.map((part) => (part.kind === "text" ? part.value : `\${{ ${ref(part.raw.trim())} }}`)).join("") : text;
-  };
-  const remapWhen = (when: Condition | undefined) => when && Object.fromEntries(Object.entries(when).map(([key, value]) => [ref(key), value]));
-  const remap = (step: Step): Step => {
-    if (!aliases.size) return step;
-    const when = step.when && { when: remapWhen(step.when) };
-    if (step.type === "approval") return { ...step, ...when, message: template(step.message), ...(step.show && { show: step.show.map(ref) }) };
-    return {
-      ...step,
-      ...when,
-      ...(step.env && { env: Object.fromEntries(Object.entries(step.env).map(([key, value]) => [key, template(value)])) }),
-      ...(step.type === "agent" && step.prompt && { prompt: template(step.prompt) }),
-    };
-  };
+  const { template, remapWhen, remap } = fixReferences(aliases);
 
   const validate = (item: Item, fix: Fix, checks: ScriptStep[]) => {
     const fail = (text: string, step = item.id, field = "fix") => problems.push({ code: "invalid", text, at: { step, field } });
@@ -81,47 +126,19 @@ export function expandFixes(compiled: Compiled): Result<Compiled> {
     const histories = checks.map((check) => [check.id]);
     let previous = checks.map(({ id }) => id);
     for (let round = 1; round <= rounds; round++) {
-      const id = name(`${item.id}-fix-${round}`);
-      const step: AgentStep = { ...agent, id, type: "agent", prompt, output_schema, when: { "@failed": previous } };
-      add(step, () => ({ repair: { of: item.id, round, checks: previous, ...(extra && { prompt: template(extra) }) } }));
-      const gate = { [`steps.${id}.output.fixed`]: true };
-      const repeat = checks.map((check) => ({
-        ...tolerating(check),
-        id: name(`${check.id}-${round + 1}`),
-        when: { ...check.when, ...gate },
-      }));
-      if (!repeat.length) return;
-      const single = repeat[0];
-      const metadata = (step: Step) => ({ recheck: { of: item.id, round, original: checks[repeat.findIndex(({ id }) => id === step.id)]?.id ?? step.id } });
-      if ("parallel" in item) {
-        add({ id: name(`${item.id}-${round + 1}`), parallel: repeat, fail_fast: item.fail_fast }, metadata);
-      } else if (single) {
-        add(single, metadata);
-      }
+      const { fixer, next, repeat, recheck } = fixRound(item, checks, round, previous, agent, name);
+      add(fixer, () => ({ repair: { of: item.id, round, checks: previous, ...(extra && { prompt: template(extra) }) } }));
+      if (next) add(next, recheck);
       previous = repeat.map(({ id }, i) => {
         histories[i]?.push(id);
         return id;
       });
     }
     for (const [first, ...rest] of histories) if (first) aliases.set(first, [first, ...rest].join("|"));
-    const required = checks.filter((check) => !check.continue_on_error);
-    const first = required[0];
-    if (!first) return;
-    const id = name(`${item.id}-result`);
-    return () =>
-      add(
-        {
-          id,
-          type: "script",
-          image: first.image,
-          workspace: "none",
-          network: [],
-          when: { "@failed": required.map(({ id }) => aliases.get(id) ?? id) },
-          env: Object.fromEntries(checks.map(({ id }, index) => [`CHECK_${index}`, template(`\${{ steps.${id}.status }}`)])),
-          run: [...checks.map(({ id }, index) => `if [ "$CHECK_${index}" = failed ]; then printf '%s\\n' '${id} failed'; fi`), "exit 1"].join("\n"),
-        },
-        () => ({ fixResult: item.id }),
-      );
+    const required = checks.filter((check) => !check.continue_on_error).map(({ id }) => id);
+    if (!required.length) return;
+    const result = resultStep(name(`${item.id}-result`), checks, required, aliases);
+    if (result) return () => add(result, () => ({ fixResult: item.id }));
   };
 
   for (const originalItem of original) {

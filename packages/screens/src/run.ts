@@ -147,6 +147,17 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         void sendPress(button, basis);
       }
     },
+    async repair(step, basis, repair) {
+      if (busy || stopping) return ok(null);
+      pickedByPerson = true;
+      setBusy(true);
+      try {
+        const result = await client.call("run.press", { id: runId, step, basis, button: "fix_failure", repair });
+        return result.ok ? ok(null) : result;
+      } finally {
+        setBusy(false);
+      }
+    },
     async explain(step, failedAttempt, stop) {
       if (stop ? stopping : busy) return ok(null);
       const watched = view.now();

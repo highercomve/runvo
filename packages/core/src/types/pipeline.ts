@@ -109,7 +109,7 @@ export type Compiled = {
     step: Step;
     after: StepName[];
     group?: StepName;
-    repair?: { of: StepName; round: number; checks: StepName[]; prompt?: string };
+    repair?: { of: StepName; round: number; checks: StepName[]; prompt?: string; note?: string; manual?: true; savedAgentOf?: StepName };
     recheck?: { of: StepName; round: number; original: StepName };
     fixResult?: StepName;
   }[];

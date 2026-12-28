@@ -1,5 +1,5 @@
 import type { RunDrawing, RunLine, RunView, StepLine, StepView } from "@runvo/api";
-import { type Actor, type Attempt, type Compiled, fixAnswer, id, resolveTools, runRules, type Step } from "@runvo/core";
+import { type Actor, type Attempt, type Compiled, fixAnswer, id, repairPlan, resolveTools, runRules, type Step } from "@runvo/core";
 import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
 import { maskRunText } from "../connections";
@@ -7,7 +7,7 @@ import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
 import { formatStartedBy } from "../triggers";
 import { approvalResults } from "./change";
-import { explanationView, knownFailure } from "./explainer";
+import { explanationView, knownFailure, repairDefault } from "./explainer";
 
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
 const SHOWN = 20_000;
@@ -130,10 +130,10 @@ function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): str
 function skipReason(entry: Compiled["steps"][number], { compiled, attempts }: Run["facts"]) {
   const round = entry.repair ?? entry.recheck;
   if (round) {
-    const declined = compiled.steps.some(
-      ({ step, repair }) => repair?.of === round.of && repair.round <= round.round && fixAnswer(attempts.findLast((attempt) => attempt.step === step.id)?.output)?.fixed === false,
-    );
-    if (declined) return "The agent made no fix.";
+    const lastAnswer = compiled.steps
+      .flatMap(({ step, repair }) => (repair?.of === round.of && repair.round <= round.round ? [fixAnswer(attempts.findLast((attempt) => attempt.step === step.id)?.output)] : []))
+      .findLast((answer) => answer !== undefined);
+    if (lastAnswer?.fixed === false) return "The agent made no fix.";
   }
   if (entry.repair) return "No fix needed";
   if (entry.fixResult) return "No required check failed.";
@@ -307,7 +307,18 @@ export function runView(tx: ReadTx, run: Run, { agents, vault }: Pick<Ports, "ag
   const users = tx.table("users").find();
   const mask = maskRunText(tx, vault, run.id);
   const safeInputs = maskInputs(inputs, mask);
-  const steps = compiled.steps.map((entry) => stepView(tx, entry, run, executions, asks, users, mask, agents));
+  const showRepair = run.trust === "trusted" && run.state !== "queued" && !executions.some((row) => row.explanation && !row.cleaned);
+  const buttons = runRules.buttons(run.facts);
+  const steps = compiled.steps.map((entry) => {
+    const view = stepView(tx, entry, run, executions, asks, users, mask, agents);
+    if (!showRepair || view.state !== "failed" || entry.step.type !== "script") return view;
+    const repair = repairPlan(run.facts, entry.step.id);
+    if (!repair.ok) return view;
+    const { runsAgain, warning, defaults } = repair.value;
+    buttons.push({ name: "fix_failure", step: entry.step.id, runsAgain, ...(warning && { warning }) });
+    const choice = defaults ?? repairDefault(tx, agents);
+    return choice ? { ...view, repairDefault: choice } : view;
+  });
   const ref = run.repo && tx.table("start_requests").get(run.startKey)?.ref;
   const groups = groupsOf(compiled, steps);
   return {
@@ -321,7 +332,7 @@ export function runView(tx: ReadTx, run: Run, { agents, vault }: Pick<Ports, "ag
     steps,
     ...(groups && { groups }),
     // A new run isn't a change of this one, so the rules don't know this button.
-    buttons: [...runRules.buttons(run.facts), ...(unfinished(run.state) ? [] : [{ name: "restart_run" as const, runsAgain: [] }])],
+    buttons: [...buttons, ...(unfinished(run.state) ? [] : [{ name: "restart_run" as const, runsAgain: [] }])],
     basis: String(basis),
   };
 }

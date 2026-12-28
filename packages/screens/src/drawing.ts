@@ -8,7 +8,7 @@ const ACTIVE_STATES = new Set<api.StepView["state"]>(["starting", "running", "wa
 const PASSED_STATES = new Set<api.StepView["state"]>(["succeeded", "skipped"]);
 const BLOCKING_STATES = new Set<api.StepView["state"]>(["failed", "lost", "stopped"]);
 
-export const checkRoundTitle = (round: number) => ["Checks, second time", "Checks, third time", "Checks, fourth time"][round - 1] ?? "Checks again";
+export const checkRoundTitle = (round: number) => ["Checks, second time", "Checks, third time", "Checks, fourth time", "Checks, fifth time", "Checks, sixth time"][round - 1] ?? "Checks again";
 
 /** Builds the shared read-only drawing from a compiled pipeline and optional live step views. */
 export function buildDrawing(compiled: api.RunView["compiled"], steps?: api.StepView[]): Drawing {

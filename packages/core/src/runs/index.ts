@@ -1,5 +1,5 @@
 import { agentRules, agentText, STEP_TIMEOUT } from "../agents";
-import { parseDuration, pipelineText } from "../pipeline";
+import { parseDuration, pipelineText, repairPlan } from "../pipeline";
 import {
   type AgentEvent,
   type AgentSettings,
@@ -17,6 +17,9 @@ import {
   refuse,
   type ScriptStep,
 } from "../types";
+import { ranInEpoch } from "./attempts";
+
+export { continuedOnError } from "./attempts";
 
 const attemptId = id<"attempt">();
 const fileId = id<"file">();
@@ -63,7 +66,7 @@ const ready = (facts: RunFacts, steps: Attempt[], attempt: Attempt) =>
   });
 const runningAgain = (facts: RunFacts, steps: Attempt[], roots: string | string[]) =>
   affected(facts, steps, roots)
-    .filter((entry) => facts.attempts.some((old) => old.step === entry.step && old.epoch === entry.epoch && old.mayHaveRun))
+    .filter((entry) => ranInEpoch(facts.attempts, entry.step, entry.epoch))
     .map((entry) => entry.step);
 const resumeTargets = (facts: RunFacts, steps: Attempt[]) => {
   const blockedSteps = steps.filter(blocked);
@@ -181,7 +184,7 @@ const hasReader = (facts: RunFacts, attempt: Attempt) => {
 };
 
 const needsFiles = (facts: RunFacts, attempt: Attempt) =>
-  attempt.resumeUntil !== undefined || (facts.restart?.resume === true && restartRoots(facts.restart).includes(attempt.step)) || hasReader(facts, attempt);
+  attempt.publication !== undefined || attempt.resumeUntil !== undefined || (facts.restart?.resume === true && restartRoots(facts.restart).includes(attempt.step)) || hasReader(facts, attempt);
 
 function release(attempt: Attempt, jobs: RunJob[]) {
   if (attempt.filesReleased) return;
@@ -312,11 +315,13 @@ function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefi
   }
 }
 
+const changedTap = () => refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
+
 function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, given: Given, jobs: RunJob[]) {
   const stop = event.button === "stop_run" || event.button === "stop_step";
   const tryNow = event.button === "try_now";
   const quotaChanged = "The quota wait has changed or ended.";
-  if (!stop && event.basis !== facts.basis) return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
+  if (!stop && event.basis !== facts.basis) return changedTap();
   const steps = current(facts);
   const target = steps.find((attempt) => attempt.step === event.step);
   if (stop && ((event.button === "stop_run" && event.step === undefined) || (event.button === "stop_step" && target))) {
@@ -359,8 +364,35 @@ function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, given: Gi
   return ok(null);
 }
 
+function addRepairRound(facts: RunFacts, { step, basis, repair: choice }: Extract<RunEvent, { is: "tap" }>, given: Given) {
+  if (basis !== facts.basis) return changedTap();
+  if (!choice?.agent) return refuse("invalid", "Choose an agent to fix this failure.");
+  const repair = repairPlan(facts, step, choice);
+  if (!repair.ok) return repair;
+  const { compiled, fixer, tolerate } = repair.value;
+  const existing = new Set(facts.compiled.steps.map(({ step }) => step.id));
+  const attempts = facts.attempts.map((attempt) => ({ ...attempt }));
+  const next: RunFacts = { ...facts, compiled, attempts, wantStop: false, restart: { step: fixer, resume: false } };
+  const jobs: RunJob[] = [];
+  for (const id of tolerate) {
+    const attempt = attempts.findLast(({ step }) => step === id);
+    if (!attempt) continue;
+    attempt.toleratedBy = { service: "app", id: "continue_on_error" };
+    const entry = entryOf(next, id);
+    if (entry?.group && entry.step.type === "script" && entry.step.workspace !== "none" && attempt.resumeUntil !== undefined && !attempt.files && !attempt.filesReleased && attempt.mayHaveRun) {
+      attempt.publication = "publishing";
+      attempt.publicationFile = fileId.parse(given.newId());
+      jobs.push({ do: "publish", attempt: attempt.id });
+    }
+  }
+  for (const { step } of compiled.steps) if (!existing.has(step.id)) attempts.push(fresh(step.id, given));
+  return ok({ facts: next, jobs });
+}
+
+const savingRepairFiles = (facts: RunFacts) => facts.attempts.some((attempt) => attempt.state === "failed" && attempt.publication);
+
 function publicationBusy(facts: RunFacts, roots: string | string[]) {
-  return affected(facts, current(facts), roots).some((attempt) => attempt.state === "collecting");
+  return savingRepairFiles(facts) || affected(facts, current(facts), roots).some((attempt) => attempt.state === "collecting");
 }
 
 function beginRestart(facts: RunFacts, given: Given, jobs: RunJob[]) {
@@ -439,7 +471,7 @@ function endRestart(facts: RunFacts, steps: Attempt[], now: number, jobs: RunJob
 }
 
 function waitingToLaunch(facts: RunFacts, steps: Attempt[], now: number) {
-  if (facts.wantStop || facts.restart || facts.restarting) return undefined;
+  if (facts.wantStop || facts.restart || facts.restarting || savingRepairFiles(facts)) return undefined;
   const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held && ready(facts, steps, attempt));
   return readySteps.find((attempt) => (attempt.nextTryAt ?? now) <= now) ?? readySteps[0];
 }
@@ -606,7 +638,7 @@ function expireRestart(facts: RunFacts, now: number, jobs: RunJob[]) {
 
 function releaseCopy(facts: RunFacts, event: Extract<RunEvent, { is: "release_copy" }>, jobs: RunJob[]) {
   const attempt = facts.attempts.find((entry) => entry.id === event.attempt);
-  if (!attempt || attempt.filesReleased) return;
+  if (!attempt || attempt.filesReleased || attempt.publication) return;
   if (!failed(attempt) && attempt.state !== "stopped") return;
   const resumedBy = facts.attempts.some((other) => other.resumeFrom === attempt.id && (other.state === "pending" || active(other) || !other.quiet));
   if (resumedBy || hasReader(facts, attempt)) return;
@@ -768,6 +800,20 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
       job("collect");
     }
   }
+  // Manual fixes can publish the retained workspace of a step that has already ended.
+  if (attempt.state === "failed" && attempt.publication) {
+    if (event.is === "publish_failed" && attempt.publication === "publishing") {
+      attempt.publication = "taking_back";
+      job("take_back");
+    }
+    if ((event.is === "saved" && attempt.publication === "publishing" && event.files === attempt.publicationFile) || (event.is === "not_saved" && attempt.publication === "taking_back")) {
+      if (event.is === "saved") attempt.files = event.files;
+      delete attempt.publication;
+      delete attempt.publicationFile;
+      releaseDeferred(facts, jobs);
+    }
+    return;
+  }
   if (attempt.state !== "collecting") return;
   if (event.is === "publishing" && !attempt.publication) {
     attempt.publication = "publishing";
@@ -817,11 +863,15 @@ export const runRules: RunRules = {
     return { facts, jobs };
   },
   next(facts, event, given) {
-    const next: RunFacts = { ...facts, attempts: facts.attempts.map((attempt) => ({ ...attempt })) };
-    const jobs: RunJob[] = [];
+    const repair = event.is === "tap" && event.button === "fix_failure" ? addRepairRound(facts, event, given) : undefined;
+    if (repair && !repair.ok) return repair;
+    const next: RunFacts = repair?.value.facts ?? { ...facts, attempts: facts.attempts.map((attempt) => ({ ...attempt })) };
+    const jobs: RunJob[] = repair?.value.jobs ?? [];
     if (event.is === "tap") {
-      const result = tap(next, event, given, jobs);
-      if (!result.ok) return result;
+      if (!repair) {
+        const result = tap(next, event, given, jobs);
+        if (!result.ok) return result;
+      }
     } else if (event.is === "time") tick(next, given, jobs);
     else if (event.is === "expire_restart") expireRestart(next, given.now, jobs);
     else if (event.is === "release_copy") releaseCopy(next, event, jobs);

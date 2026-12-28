@@ -60,7 +60,7 @@ export type RunFacts = {
   endedAt?: Time;
   restartsExpired?: boolean;
 };
-export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway", "try_now"]);
+export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway", "try_now", "fix_failure"]);
 export type ButtonName = z.infer<typeof buttonName>;
 export type Button = {
   name: ButtonName;
@@ -69,8 +69,9 @@ export type Button = {
   warning?: string;
   needsSendAgain?: true;
 };
+export type RepairChoice = { agent: string; model?: string; effort?: string; note?: string };
 export type RunEvent =
-  | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number; sendAgain?: boolean }
+  | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number; sendAgain?: boolean; repair?: RepairChoice }
   | { is: "agent"; attempt: AttemptId; launchVersion: number; event: Extract<AgentEvent, { is: "spool" | "gone" | "command_refused" | "output_checked" }> }
   | { is: "agent"; attempt: AttemptId; event: Exclude<AgentEvent, { is: "launch" | "spool" | "gone" | "command_refused" | "output_checked" }> }
   | { is: "admitted" | "started" | "quiet" | "stop_confirmed" | "epoch_confirmed"; attempt: AttemptId }

@@ -136,6 +136,7 @@ export interface EditorScreen
 export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
   pick(step?: c.StepName): void;
   press(button: c.Button, basis: string, sendAgain?: boolean): void;
+  repair(step: c.StepName, basis: string, choice: c.RepairChoice): Promise<c.Result<null>>;
   explain(step: c.StepName, attempt: c.AttemptId, stop?: c.ExecutionId): Promise<c.Result<null>>;
   confirm(yes: boolean, sendAgain?: boolean): Promise<c.Result<null>>;
 }

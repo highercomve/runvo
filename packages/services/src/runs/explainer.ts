@@ -59,13 +59,21 @@ export function knownFailure(attempt: Attempt, execution?: Execution): string | 
     return reason ? `${/[.!?]$/.test(reason) ? reason : `${reason}.`} Check the step's setup before trying again.` : undefined;
 }
 
-function choice(tx: ReadTx, catalog?: AgentCatalog) {
+function choice(tx: ReadTx, catalog?: AgentCatalog, forRepair = false) {
   const head = tx.table("saved_agents").get(NAME);
   const saved = head && !head.deleted && !head.archived ? tx.table("saved_agent_versions").get(`${NAME}@${head.version}`)?.definition : undefined;
   const available = catalog?.list() ?? [];
   const cli = (saved ? [saved.cli] : available).find((agent) => explainerHosts(agent) && available.includes(agent) && readyLogin(tx, agent));
-  if (!cli) return refuse("unavailable", saved ? "Choose a signed-in Claude or Codex CLI in the saved failure-explainer." : LOGIN);
-  return ok({ cli, model: saved?.model, effort: saved?.effort, instructions: saved?.instructions });
+  const chosen = cli ?? (forRepair ? (saved?.cli ?? available.find(explainerHosts) ?? available[0]) : undefined);
+  if (!chosen) return refuse("unavailable", saved ? "Choose a signed-in Claude or Codex CLI in the saved failure-explainer." : LOGIN);
+  return ok({ cli: chosen, model: saved?.model, effort: saved?.effort, instructions: saved?.instructions });
+}
+
+export function repairDefault(tx: ReadTx, catalog?: AgentCatalog) {
+  const result = choice(tx, catalog, true);
+  if (!result.ok) return undefined;
+  const { cli, model, effort } = result.value;
+  return { agent: cli, model, effort };
 }
 
 const helpers = (rows: Execution[], step: StepName) => rows.filter((row) => row.explanation && row.step === step);
@@ -204,7 +212,8 @@ export const REPAIR_EVIDENCE_END = "END CHECK EVIDENCE";
 export async function repairInput({ store, logs, vault }: Ports, { facts }: Run, repair: NonNullable<Compiled["steps"][number]["repair"]>) {
   const { hide, failed } = store.read((tx) => ({
     hide: explainerMask(tx, vault),
-    failed: repair.checks.flatMap((name) => {
+    failed: repair.checks.flatMap((history) => {
+      const name = history.split("|").findLast((id) => facts.attempts.findLast(({ step }) => step === id)?.state !== "skipped") ?? history;
       const attempt = facts.attempts.findLast((entry) => entry.step === name);
       const step = facts.compiled.steps.find((entry) => entry.step.id === name)?.step;
       return attempt?.state === "failed" && step?.type === "script" ? [{ name, reason: attempt.reason, command: step.run, row: executionOf(tx, attempt.id) }] : [];
@@ -234,9 +243,8 @@ export async function repairInput({ store, logs, vault }: Ports, { facts }: Run,
   });
   const instructions = pipelineText.fill(repair.prompt ?? "", known(facts));
   if (!instructions.ok) return instructions;
-  return ok(
-    [instructions.value ? `Owner's instructions:\n${hide(instructions.value)}` : "", "BEGIN CHECK EVIDENCE (JSON, one record per check)", ...evidence, REPAIR_EVIDENCE_END].filter(Boolean).join("\n"),
-  );
+  const owner = [instructions.value, repair.note].filter(Boolean).join("\n\n");
+  return ok([owner ? `Owner's instructions:\n${hide(owner)}` : "", "BEGIN CHECK EVIDENCE (JSON, one record per check)", ...evidence, REPAIR_EVIDENCE_END].filter(Boolean).join("\n"));
 }
 
 export function readExplanation(text: string, lines: string[], hide: (text: string) => string): FailureAnswer | undefined {
