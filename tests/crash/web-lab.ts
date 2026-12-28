@@ -69,6 +69,7 @@ export class WebLab extends Lab {
       RUNVO_DATA: this.env.RUNVO_APP_DIR,
       RUNVO_KEYS: this.env.RUNVO_KEYS_DIR,
       RUNVO_PORT: port,
+      RUNVO_HOOKS_PORT: "0",
       RUNVO_ADDRESS: "http://localhost",
     });
     this.address = `http://127.0.0.1:${port}`;
