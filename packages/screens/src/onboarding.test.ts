@@ -7,7 +7,6 @@ import { type Device, openHome } from "./index";
 const fakeDevice = (): Device => ({
   openLink: () => {},
   saveFile: async () => {},
-  askForPush: async () => undefined,
   copy: async () => {},
   remember: { get: () => undefined, set: () => {} },
 });

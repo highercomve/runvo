@@ -24,9 +24,6 @@ function memoryDevice(): Device {
   return {
     openLink() {},
     async saveFile() {},
-    async askForPush() {
-      return undefined;
-    },
     async copy() {},
     remember: {
       get: (k) => store.get(k),

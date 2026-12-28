@@ -87,7 +87,7 @@ export function AskCard({
   const messageText = whole?.message ?? ask.text;
 
   return (
-    <section className="card p-4 space-y-3" aria-label={`${KIND_LABELS[ask.kind]}: ${ask.title}`}>
+    <section id={`ask-${ask.id}`} tabIndex={-1} className="card p-4 space-y-3" aria-label={`${KIND_LABELS[ask.kind]}: ${ask.title}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">

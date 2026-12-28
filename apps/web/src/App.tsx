@@ -1,5 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
+import { id } from "@runvo/core";
 import { type Device, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
@@ -81,6 +82,11 @@ function buildRouter(client: Client, device: Device) {
   const inboxRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/inbox",
+    validateSearch(search): { ask?: c.AskId; group?: c.AskId } {
+      const parsed = id<"ask">().safeParse(search.ask);
+      const group = id<"ask">().safeParse(search.group);
+      return { ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
+    },
     component: function InboxRoute() {
       const navigate = useNavigate();
       return (
@@ -90,6 +96,8 @@ function buildRouter(client: Client, device: Device) {
           onHome={() => void navigate({ to: "/" })}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
           onOpenAgents={() => void navigate({ to: "/agents" })}
+          focus={inboxRoute.useSearch().ask}
+          group={inboxRoute.useSearch().group}
         />
       );
     },

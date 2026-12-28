@@ -69,6 +69,11 @@ const table: AccessTable = {
   "chat.stop_turn": { ...owner, ...bots },
   "chat.decide_proposal": { ...owner, ...bots },
   // On the public address there is only sign-in by passkey: no setup, no pairing.
+  "notification.status": owner,
+  "notification.prepare": owner,
+  "notification.enable": owner,
+  "notification.disable": owner,
+  "notification.test": owner,
   "person.set_up": { app: "yes" },
   "person.me": { ...owner, cli: "yes" },
   "person.sign_in": owner,

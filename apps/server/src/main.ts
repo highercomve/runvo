@@ -11,6 +11,7 @@ import { makeServices } from "@runvo/services";
 import { serveBackupSocket } from "./backup-socket";
 import { realClock } from "./clock";
 import { serveLocked } from "./locked";
+import { browserPush } from "./push";
 import { serveMaintenance, updateStatus } from "./update";
 import { type At, serve } from "./web";
 
@@ -87,7 +88,7 @@ cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
 const vault = openVault(store, keys);
-const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock, agents: agentCatalog, ...(vault.ok && { vault: vault.value }) });
+const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock, agents: agentCatalog, push: browserPush(), ...(vault.ok && { vault: vault.value }) });
 if (!vault.ok) services.system.problem("keys", vault.problems[0]?.text);
 const sealHash = store.read((tx) => tx.table("settings").get("seal_hash")?.value);
 if (typeof sealHash === "string") {

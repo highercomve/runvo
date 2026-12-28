@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExecutionId, FileId, RunId } from "@runvo/core";
+import { type ExecutionId, type FileId, id, type RunId } from "@runvo/core";
 import { BACKUP_MAGIC, cleanupBackupTemps, createBackup, newRecoveryKey, openFiles, openLogs, prepareRestoredStore, readRecoveryKey, sealMaster, verifyBackup } from "./index";
 import { createStore, openStore } from "./store";
 
@@ -256,6 +256,7 @@ describe("backup format, verification and restore", () => {
     const base = makeTemp();
     try {
       const src = setupSource(base, { withRecovery: true, installation: "orig-1" });
+      const subscriber = id<"user">().parse("01900000-0000-7000-8000-000000000009");
       src.store.change((tx) => {
         tx.table("runs").add({
           id: "run-active" as RunId,
@@ -278,6 +279,10 @@ describe("backup format, verification and restore", () => {
           },
         });
         tx.table("sessions").add({ id: "sess-1", user: "u1" as never, listener: "local", csrf: "c", createdAt: 1000, lastUsed: 1000, until: 999999 });
+        tx.table("settings").add({ id: "push_vapid", value: { publicKey: "public", sealed: "sealed-vapid" } });
+        tx.table("push_subscriptions").add({ id: "sub-1", user: subscriber, session: "sess-1", device: "device-1", endpoint: "https://push.apple.com/endpoint", p256dh: "public", auth: "fixture" });
+        tx.table("push_batches").add({ id: "batch-1", user: subscriber, nextAt: 3000, pending: [{ test: "sub-1" }] });
+        tx.jobs.add({ key: "push:batch-1", job: { do: "push", batch: "batch-1" } });
         tx.table("api_keys").add({ id: "key-1", user: "u1" as never, name: "cli", hash: "h", may: "read", projects: "all", createdAt: 1000 });
         tx.table("logins").add({ id: "login-1" as never, agent: "claude", folder: "folder of a login", account: "me@example.com" });
         tx.jobs.add({ key: "j1", job: { do: "tidy_up" } });
@@ -372,6 +377,9 @@ describe("backup format, verification and restore", () => {
       expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false });
       expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM settings WHERE id = 'standby'").get()?.body ?? "{}").value.originals).toEqual(["orig-1"]);
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM settings WHERE id IN ('locked', 'update')").get()?.c).toBe(0);
+      expect(checkDb1.query("SELECT count(*) AS count FROM push_batches").get()).toEqual({ count: 0 });
+      expect(checkDb1.query("SELECT json_extract(body, '$.session') AS session FROM push_subscriptions").get()).toEqual({ session: "" });
+      expect(checkDb1.query("SELECT json_extract(body, '$.value.sealed') AS sealed FROM settings WHERE id = 'push_vapid'").get()).toEqual({ sealed: "sealed-vapid" });
       checkDb1.close(false);
 
       // Restore WITHOUT recovery key -> new master key, secrets marked "Enter it again."
@@ -394,6 +402,8 @@ describe("backup format, verification and restore", () => {
       const checkDb2 = new Database(join(extract2, "app", "app.db"), { readonly: true });
       expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
       expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM connections WHERE id = 'c1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
+      expect(checkDb2.query("SELECT count(*) AS count FROM push_subscriptions").get()).toEqual({ count: 0 });
+      expect(checkDb2.query("SELECT id FROM settings WHERE id = 'push_vapid'").get()).toBeNull();
       checkDb2.close(false);
     } finally {
       rmSync(base, { recursive: true, force: true });

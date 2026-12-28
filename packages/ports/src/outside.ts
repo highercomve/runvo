@@ -77,3 +77,10 @@ export interface Vault {
   stageRecovery(sealed: { from: string; nonce: string; box: string }, key: string): c.Result<string>;
   activateRecovery(hash: string): void;
 }
+
+/** Browser push transport. The private key is passed only to the sender and never returned by an action. */
+export interface Push {
+  makeKey(): { publicKey: string; privateKey: string };
+  valid(subscription: c.PushSubscription): boolean;
+  send(subscription: c.PushSubscription, message: c.PushMessage, key: { publicKey: string; privateKey: string }, now: c.Time): Promise<"sent" | "gone" | "retry">;
+}

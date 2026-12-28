@@ -51,7 +51,7 @@ export const inputs = {
   "run.log": z.strictObject({ execution, from: z.int().min(-1000) }),
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
   "run.files": z.strictObject({ id: run }),
-  "inbox.list": z.strictObject(perProject),
+  "inbox.list": z.strictObject({ ...perProject, focus: ask.optional(), group: ask.optional() }),
   "inbox.get": z.strictObject({ id: ask }),
   "inbox.answer": z.strictObject({ id: ask, text: z.string().min(1) }),
   "inbox.permit": z.strictObject({ id: ask, allow: z.boolean(), basis: z.string() }),
@@ -105,10 +105,26 @@ export const inputs = {
   "chat.send": z.strictObject({ to: conversation, text: z.string().min(1) }),
   "chat.stop_turn": z.strictObject({ id: conversation }),
   "chat.decide_proposal": z.strictObject({ id: id<"proposal">() satisfies z.ZodType<ProposalId>, approve: z.boolean(), basis: z.string() }),
+  "notification.status": z.strictObject({ device: z.uuid() }),
+  "notification.prepare": none,
+  "notification.enable": z.strictObject({
+    device: z.uuid(),
+    endpoint: z.string().max(2048),
+    p256dh: z
+      .string()
+      .length(87)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    auth: z
+      .string()
+      .length(22)
+      .regex(/^[A-Za-z0-9_-]+$/),
+  }),
+  "notification.disable": z.strictObject({ device: z.uuid() }),
+  "notification.test": z.strictObject({ device: z.uuid() }),
   "person.set_up": z.strictObject({ code: z.string(), name, password: z.string().min(12).max(1000) }),
   "person.me": none,
   "person.sign_in": z.union([z.strictObject({ password: z.string().max(1000) }), z.strictObject({ passkey: z.unknown() })]),
-  "person.sign_out": z.strictObject({ everywhere: z.boolean().optional() }),
+  "person.sign_out": z.strictObject({ everywhere: z.boolean().optional(), device: z.uuid().optional() }),
   "person.pair": z.strictObject({ with: z.enum(["telegram", "slack"]) }),
   "person.keys": none,
   "person.make_key": z.strictObject({ name, may: z.enum(["read", "read_and_run"]), projects: z.union([z.array(project), z.literal("all")]) }),

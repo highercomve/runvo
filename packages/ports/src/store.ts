@@ -37,6 +37,7 @@ export type Job = {
     | { do: "cleanup_check"; execution: ExecutionId; disposition: "saved" | "dropped" }
     | { do: "delete_check_file"; file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
+    | { do: "push"; batch: string }
     | { do: "tidy_up" }
     | { do: "lock_runner" }
     | { do: "sign_in"; login: LoginId }

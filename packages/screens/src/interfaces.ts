@@ -12,7 +12,14 @@ export type OpenScreen<Input, S extends Screen<unknown>> = (client: Client, devi
 export interface Device {
   openLink(url: string): void;
   saveFile(name: string, data: AsyncIterable<Uint8Array>): Promise<void>;
-  askForPush(): Promise<string | undefined>;
+  push?: {
+    id(): string;
+    blocked(): string | undefined;
+    subscribed(): Promise<boolean>;
+    askPermission(): Promise<boolean>;
+    subscribe(publicKey: string): Promise<c.PushSubscription>;
+    unsubscribe(): Promise<void>;
+  };
   copy(text: string): Promise<void>;
   remember: { get(name: string): string | undefined; set(name: string, value: string): void };
 }

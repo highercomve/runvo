@@ -39,6 +39,7 @@ export const makePeople: Make<People> = ({ store, clock }) => {
   }
 
   function endSessions(tx: Tx, user: UserId): void {
+    for (const row of tx.table("push_subscriptions").find({ user })) tx.table("push_subscriptions").remove(row.id);
     for (const row of tx.table("sessions").find({ user })) tx.table("sessions").remove(row.id);
   }
 
@@ -164,8 +165,15 @@ export const makePeople: Make<People> = ({ store, clock }) => {
       if (done.ok) failed.clear();
       return done;
     },
-    close(cookie) {
-      store.change((tx) => tx.table("sessions").remove(sessionId(cookie)));
+    close(cookie, device) {
+      store.change((tx) => {
+        const session = sessionId(cookie);
+        const user = tx.table("sessions").get(session)?.user;
+        const subscriptions = tx.table("push_subscriptions");
+        for (const row of subscriptions.find({ session })) subscriptions.remove(row.id);
+        if (user && device) for (const row of subscriptions.find({ user, device })) subscriptions.remove(row.id);
+        tx.table("sessions").remove(session);
+      });
     },
     setUpCode() {
       return store.change((tx) => {

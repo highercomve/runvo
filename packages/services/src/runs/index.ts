@@ -108,7 +108,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     async "run.get"(_who, { id }) {
       return store.read((tx) => {
         const row = tx.table("runs").get(id);
-        return row ? ok(runView(tx, row)) : missing();
+        return row ? ok(runView(tx, row, ports.agents)) : missing();
       });
     },
     async "run.press"(who, { id, button, step, basis, sendAgain }, request) {
@@ -175,7 +175,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           }
         }
         const now = shown && tx.table("runs").get(shown);
-        return now ? ok({ ...runView(tx, now), ...(checking && { checking }) }) : missing();
+        return now ? ok({ ...runView(tx, now, ports.agents), ...(checking && { checking }) }) : missing();
       });
       if (pressed.ok) reached(button === "restart_run" ? "server.start_saved" : button === "stop_run" || button === "stop_step" ? "server.stop_saved" : "server.restart_saved");
       return pressed;

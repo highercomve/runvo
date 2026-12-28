@@ -1,6 +1,7 @@
-import { type Action, type AgentEvent, type AskId, accessRules, type Caller, id, ok, type Result, refuse } from "@runvo/core";
+import { type Action, type AgentEvent, type AskId, accessRules, type Caller, id, notificationRules, ok, type Result, refuse } from "@runvo/core";
 import type { Row } from "@runvo/ports";
 import type { Inbox, Make } from "../interfaces";
+import { askNotification } from "../notifications";
 
 const PAGE = 50;
 /** Characters of a question in a list. */
@@ -34,11 +35,14 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
   return {
     ask(tx, request) {
       const askId = id<"ask">().parse(clock.newId());
+      const run = request.run ? tx.table("runs").get(request.run) : undefined;
+      const step = run?.facts.attempts.find((attempt) => attempt.id === request.attempt)?.step;
       const row: Row<"asks"> = {
         id: askId,
         ...(request.run && { run: request.run }),
         ...(request.attempt && { attempt: request.attempt }),
-        kind: request.kind === "approval" ? "approval" : "question",
+        ...(step && { step }),
+        kind: request.kind,
         title: request.kind === "approval" ? "Approval" : "Question",
         text: request.text,
         ...(request.choices && { choices: request.choices }),
@@ -48,6 +52,7 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
         state: "open",
       };
       tx.table("asks").add(row);
+      askNotification(tx, clock, row, run);
       tx.events.add({ at: clock.now(), about: { ...(request.run && { run: request.run }) }, is: "asks", data: null });
       return askId;
     },
@@ -57,16 +62,35 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
       tx.table("asks").replace(row, { ...row, state: why });
       tx.events.add({ at: clock.now(), about: { ...(row.run && { run: row.run }), ...(row.project && { project: row.project }) }, is: "asks", data: null });
     },
-    async "inbox.list"(who, { project, next }) {
+    async "inbox.list"(who, { project, next, focus, group }) {
       return ok(
         store.read((tx) => {
           const owner = tx.table("users").find()[0]?.id;
           if (!owner || accessRules.can(who, "inbox.list", { owner }) !== "yes") return { items: [] };
+          const maySee = (row: Row<"asks">) => "user" in who.actor && row.mayAnswer.includes(who.actor.user);
           const rows = tx
             .table("asks")
             .find({ state: "open", ...(project && { project }) }, { limit: PAGE + 1, ...(next && { next }) })
-            .filter((row) => "user" in who.actor && row.mayAnswer.includes(who.actor.user));
-          const items = rows.slice(0, PAGE).map(({ id, run, step, kind, title, text, choices, until, basis }) => ({
+            .filter(maySee);
+          const page = rows.slice(0, PAGE);
+          const target = focus && !next ? tx.table("asks").get(focus) : undefined;
+          // The first request still identifies the step after someone answers it.
+          const anchor = group && !next ? tx.table("asks").get(group) : undefined;
+          const groupRun = anchor?.run ? tx.table("runs").get(anchor.run) : undefined;
+          const stepOf = (row: Row<"asks">) => row.step ?? groupRun?.facts.attempts.find((attempt) => attempt.id === row.attempt)?.step;
+          const step = anchor && stepOf(anchor);
+          const prioritized =
+            groupRun && anchor && step && maySee(anchor)
+              ? tx
+                  .table("asks")
+                  .find({ run: groupRun.id, state: "open", ...(project && { project }) })
+                  .filter((row) => maySee(row) && stepOf(row) === step && notificationRules.waits(row.state, row.until, clock.now()))
+              : target?.state === "open" && (!project || target.project === project) && maySee(target)
+                ? [target]
+                : [];
+          const first = new Set(prioritized.map((row) => row.id));
+          const shown = [...prioritized, ...page.filter((row) => !first.has(row.id))];
+          const items = shown.map(({ id, run, step, kind, title, text, choices, until, basis }) => ({
             id,
             ...(run && { run }),
             ...(step && { step }),
@@ -77,7 +101,7 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
             ...(until !== undefined && { until }),
             basis,
           }));
-          const last = rows.length > PAGE ? items.at(-1)?.id : undefined;
+          const last = rows.length > PAGE ? page.at(-1)?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
       );

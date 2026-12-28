@@ -33,6 +33,7 @@ export {
   safeHref,
   simpleDiff,
 } from "./markdown";
+export * from "./notifications";
 export { openPipeline, openPipelineView, type PipelineHooks } from "./pipeline";
 export { openRun, openRunView, type RunHooks } from "./run";
 export {

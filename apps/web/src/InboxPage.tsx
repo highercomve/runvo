@@ -1,16 +1,41 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Device, openInbox, showHiddenChars } from "@runvo/screens";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AskCard } from "./AskCard";
 import { PageShell, ProblemsList } from "./components";
+import { Notifications } from "./Notifications";
 import { useScreen } from "./useScreen";
 
-export function InboxPage({ client, device, onHome, onOpenRun, onOpenAgents }: { client: Client; device: Device; onHome: () => void; onOpenRun: (id: c.RunId) => void; onOpenAgents: () => void }) {
-  const { state } = useScreen(() => openInbox(client, device), [client, device]);
+export function InboxPage({
+  client,
+  device,
+  onHome,
+  onOpenRun,
+  onOpenAgents,
+  focus,
+  group,
+}: {
+  client: Client;
+  device: Device;
+  onHome: () => void;
+  onOpenRun: (id: c.RunId) => void;
+  onOpenAgents: () => void;
+  focus?: c.AskId;
+  group?: c.AskId;
+}) {
+  const { state } = useScreen(() => openInbox(client, device, undefined, focus, group), [client, device, focus, group]);
   const [resolved, setResolved] = useState<string | undefined>();
 
   const asks = state?.asks;
+  const ready = asks?.is === "ready";
+  const target = focus ?? (group && asks?.is === "ready" ? asks.value[0]?.id : undefined);
+  useEffect(() => {
+    if (!target || !ready) return;
+    const item = document.getElementById(`ask-${target}`);
+    item?.focus();
+    item?.scrollIntoView({ block: "start" });
+  }, [target, ready]);
 
   return (
     <PageShell
@@ -43,6 +68,8 @@ export function InboxPage({ client, device, onHome, onOpenRun, onOpenAgents }: {
             </span>
           ) : null}
         </div>
+
+        <Notifications client={client} device={device} />
 
         {resolved ? (
           <p role="status" className="text-sm font-semibold" style={{ color: "var(--good)" }}>
@@ -83,7 +110,7 @@ export function InboxPage({ client, device, onHome, onOpenRun, onOpenAgents }: {
                 onOpenAgents={onOpenAgents}
                 onResolved={(summary) => {
                   setResolved(summary);
-                  void client.call("inbox.list", {});
+                  void client.call("inbox.list", { ...(focus && { focus }), ...(group && { group }) });
                 }}
               />
             ))}

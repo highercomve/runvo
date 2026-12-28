@@ -1,4 +1,22 @@
 import type { Device } from "@runvo/screens";
+import { browserNotifications } from "./push";
+
+const remember: Device["remember"] = {
+  get(name) {
+    try {
+      return localStorage.getItem(name) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  set(name, value) {
+    try {
+      localStorage.setItem(name, value);
+    } catch {
+      // Ignore storage errors (private browsing or quota).
+    }
+  },
+};
 
 export const browserDevice: Device = {
   openLink(url) {
@@ -14,26 +32,9 @@ export const browserDevice: Device = {
     link.click();
     URL.revokeObjectURL(url);
   },
-  async askForPush() {
-    return undefined;
-  },
   async copy(text) {
     await navigator.clipboard.writeText(text);
   },
-  remember: {
-    get(name) {
-      try {
-        return localStorage.getItem(name) ?? undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    set(name, value) {
-      try {
-        localStorage.setItem(name, value);
-      } catch {
-        // Ignore storage errors (private browsing or quota).
-      }
-    },
-  },
+  remember,
+  push: browserNotifications(remember),
 };

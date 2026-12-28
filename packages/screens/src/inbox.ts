@@ -12,8 +12,9 @@ export function isStaleAskError(problems: c.Problem[]): boolean {
   return problems.some((p) => p.code === "changed_meanwhile" || p.code === "not_found");
 }
 
-export function openInbox(client: Client, device: Device, project?: c.ProjectId): InboxScreen {
-  const watched = client.watch("inbox.list", project ? { project } : {});
+export function openInbox(client: Client, device: Device, project?: c.ProjectId, focus?: c.AskId, group?: c.AskId): InboxScreen {
+  const query = { ...(project && { project }), ...(focus && { focus }), ...(group && { group }) };
+  const watched = client.watch("inbox.list", query);
   let pickedId: c.AskId | undefined;
   let draft = "";
   let closed = false;
@@ -87,7 +88,7 @@ export function openInbox(client: Client, device: Device, project?: c.ProjectId)
       }
       if (isStaleAskError(result.problems)) {
         notice = "This was already answered elsewhere or is no longer waiting. Showing the newest list.";
-        void client.call("inbox.list", project ? { project } : {});
+        void client.call("inbox.list", query);
       }
       problems = result.problems;
       return result;

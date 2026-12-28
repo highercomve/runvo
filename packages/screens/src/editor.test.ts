@@ -14,9 +14,6 @@ function device(): Device {
   return {
     openLink() {},
     async saveFile() {},
-    async askForPush() {
-      return undefined;
-    },
     async copy() {},
     remember: {
       get: (key) => values.get(key),
