@@ -170,7 +170,7 @@ test.concurrent("a helper container gives its output and leaves nothing", async 
   await expect(containers.helper({ command: ["/bin/sh", "-c", "sleep 30"], mounts: [], seconds: 0.5 })).rejects.toThrow();
 });
 test.concurrent("an image that is here is described, one that isn't is refused in words", async () => {
-  expect(await images.look(IMAGE)).toEqual({ user: "", volumes: [] });
+  expect(await images.look(IMAGE)).toEqual({ user: "", volumes: [], path: expect.stringContaining("/usr/bin") });
   await expect(images.look(`debian@sha256:${"0".repeat(64)}`)).rejects.toThrow("No such image");
   await expect(images.look("../containers/json?x=")).rejects.toThrow("isn't the name");
 });
