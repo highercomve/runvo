@@ -2,6 +2,7 @@ import type { StepView } from "@runvo/api";
 import {
   type Attempt,
   type Caller,
+  type Compiled,
   type ExecutionId,
   type FailureAnswer,
   type FailureExplanation,
@@ -10,6 +11,7 @@ import {
   isCommitSha,
   ok,
   parseRepoUrl,
+  pipelineText,
   reached,
   refuse,
   type StepName,
@@ -21,10 +23,10 @@ import { advanceQueue } from "../queue";
 import { buildSpec, deleteCheckFile } from "../starts/check";
 import { changed as areaChanged } from "../system";
 import { executionOf, hasSlot, mark, readyLogin } from "./change";
+import { known } from "./launch";
 
 type Run = Row<"runs">;
 type Execution = Row<"executions">;
-type Input = NonNullable<NonNullable<Execution["explanation"]>["input"]>;
 
 const NAME = "failure-explainer";
 const LIMIT = 3;
@@ -137,46 +139,54 @@ export function pressExplanation(tx: Tx, ports: Ports, run: Run, who: Caller, st
   return ok(null);
 }
 
+type TailLine = { text: string; at: number };
+type Tail = { lines: TailLine[]; note?: string };
+const unreadableTail = (): Tail => ({ lines: [], note: "The log could not be read." });
+
+function endOf(bytes: Buffer, limit: number): string {
+  let start = Math.max(0, bytes.length - limit);
+  while (start < bytes.length && ((bytes[start] ?? 0) & 0xc0) === 0x80) start++;
+  return bytes.toString("utf8", start);
+}
+
 /** Walk back through the stored, already masked log. Byte limits apply after masking too. */
-async function tail(logs: Ports["logs"], row: Execution | undefined, activities: Row<"activities">[], hide: (text: string) => string): Promise<Input> {
-  const lines: string[] = [];
-  let left = LOG_BYTES;
+async function tail(logs: Ports["logs"], row: Execution | undefined, activities: Row<"activities">[], hide: (text: string) => string, limit = LOG_BYTES, lineLimit = Infinity): Promise<Tail> {
+  const lines: TailLine[] = [];
+  let left = limit;
   let before = row && !row.logDeleted ? row.position : 0;
   let missing = false;
-  const add = (line: string) => {
-    if (!left) {
+  const add = (line: string, at: number) => {
+    if (!left || lines.length >= lineLimit) {
       missing = true;
       return;
     }
     const bytes = Buffer.from(hide(line));
     if (bytes.length + 1 > left) {
-      let start = bytes.length - (left - 1);
-      while (start < bytes.length && ((bytes[start] ?? 0) & 0xc0) === 0x80) start++;
-      lines.push(bytes.toString("utf8", start));
+      lines.push({ text: endOf(bytes, left - 1), at });
       missing = true;
       left = 0;
     } else {
-      lines.push(bytes.toString("utf8"));
+      lines.push({ text: bytes.toString("utf8"), at });
       left -= bytes.length + 1;
     }
   };
   for (const { activity } of activities.toReversed()) {
-    if (!left) {
+    if (!left || lines.length >= lineLimit) {
       missing = true;
       break;
     }
     for (const entry of [activity.result, activity.input, activity.title]) {
       if (entry === undefined) continue;
       const value = typeof entry === "string" ? entry : JSON.stringify(entry);
-      for (const line of value.split("\n").reverse()) add(line);
+      for (const line of value.split("\n").reverse()) add(line, activity.begin);
     }
   }
-  while (row && before > 0 && left > 0) {
+  while (row && before > 0 && left > 0 && lines.length < lineLimit) {
     const from = Math.max(0, before - 32);
     const batch = await logs.read(row.id, from, before - from);
     if (batch.length !== before - from) missing = true;
     before = from;
-    for (const line of batch.reverse()) add(line.text);
+    for (const line of batch.reverse()) add(line.text, line.at);
   }
   const note = [
     row?.logMissing,
@@ -187,6 +197,46 @@ async function tail(logs: Ports["logs"], row: Execution | undefined, activities:
     .filter(Boolean)
     .join(" ");
   return { lines: lines.reverse(), ...(note && { note }) };
+}
+
+export const REPAIR_EVIDENCE_END = "END CHECK EVIDENCE";
+
+export async function repairInput({ store, logs, vault }: Ports, { facts }: Run, repair: NonNullable<Compiled["steps"][number]["repair"]>) {
+  const { hide, failed } = store.read((tx) => ({
+    hide: explainerMask(tx, vault),
+    failed: repair.checks.flatMap((name) => {
+      const attempt = facts.attempts.findLast((entry) => entry.step === name);
+      const step = facts.compiled.steps.find((entry) => entry.step.id === name)?.step;
+      return attempt?.state === "failed" && step?.type === "script" ? [{ name, reason: attempt.reason, command: step.run, row: executionOf(tx, attempt.id) }] : [];
+    }),
+  }));
+  failed.sort((a, b) => (b.row?.end ?? 0) - (a.row?.end ?? 0));
+  const tails = await Promise.all(failed.map(({ row }) => tail(logs, row, [], hide, 30_000, 200).catch(unreadableTail)));
+  const newest = tails.flatMap(({ lines }) => lines.toReversed()).sort((a, b) => b.at - a.at);
+  let left = 90_000;
+  const kept = new Map<TailLine, string>();
+  for (const line of newest) {
+    if (!left) break;
+    const bytes = Buffer.from(line.text);
+    kept.set(line, endOf(bytes, left - 1));
+    left = Math.max(0, left - bytes.length - 1);
+  }
+  const evidence = failed.map(({ name, command, reason }, i) => {
+    const tail = tails[i];
+    const log =
+      tail?.lines.flatMap((line) => {
+        const text = kept.get(line);
+        return text === undefined ? [] : [text];
+      }) ?? [];
+    const limited = tail?.lines.some((line) => kept.get(line) !== line.text);
+    const note = [tail?.note, limited && "Earlier log lines went over the total size limit."].filter(Boolean).join(" ");
+    return JSON.stringify({ check: name, command: hide(command), reason: hide(reason ?? "The script failed."), log, ...(note && { note }) });
+  });
+  const instructions = pipelineText.fill(repair.prompt ?? "", known(facts));
+  if (!instructions.ok) return instructions;
+  return ok(
+    [instructions.value ? `Owner's instructions:\n${hide(instructions.value)}` : "", "BEGIN CHECK EVIDENCE (JSON, one record per check)", ...evidence, REPAIR_EVIDENCE_END].filter(Boolean).join("\n"),
+  );
 }
 
 export function readExplanation(text: string, lines: string[], hide: (text: string) => string): FailureAnswer | undefined {
@@ -293,7 +343,8 @@ export function makeExplainer({ store, clock, backend, logs, vault }: Ports, con
         activities: tx.table("activities").find({ attempt: details.source }),
         hide: explainerMask(tx, vault),
       }));
-      const input = await tail(logs, source, activities, hide).catch((): Input => ({ lines: [], note: "The log could not be read." }));
+      const tailLog = await tail(logs, source, activities, hide).catch(unreadableTail);
+      const input = { ...tailLog, lines: tailLog.lines.map(({ text }) => text) };
       return task.again(0, (tx) => {
         const current = tx.table("executions").get(id);
         if (current?.explanation && !current.stopReason) mark(tx, id, { explanation: { ...current.explanation, input } });

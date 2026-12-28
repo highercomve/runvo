@@ -105,6 +105,10 @@ steps:
 - **`${{ }}` is forbidden inside `run`**, whatever its source. Values reach scripts through `env`. One value may have at most 100 KB and all together 1 MB, since Linux can't start a program with more; a step that would get more fails before it starts, naming the variable. Larger data goes through files.
 - `${{ }}` only looks up values. Unknown names are errors when saving, and so is any `steps.<id>` in a `when` or `${{ }}` that isn't certain to be over by then: a step can't refer to a member of its own group, and a group's `when` can't refer to its members.
 - Step fields: `id`, `type`; for agents `knowledge` (section 5.10), `agent` or `use`, `model`, `effort`, `prompt`, `output_schema`, `max_tool_calls`, `interactive`, `interaction`; for scripts `image`, `run`; for approvals `message`, `show`, `on_reject`, `interaction`; for all `when` (section 4.5); for agents and scripts `timeout`, `retry`, `replay_safe` (scripts only), `env`, `secrets`, `tools` and `workspace: none` (section 5.6), `continue_on_error`, `resources`, `publish`, `network`.
+- A script or a parallel group of scripts may set `fix: { agent: codex, rounds: 2 }`. Use `agent` or `use`, with an optional model, effort, timeout, tool-call limit and extra prompt.
+  One to three rounds, two by default. A check with secrets, network or publish needs `replay_safe: true` to allow repair rounds. An unclear check still waits for the owner. Later lookups see the last check that ran.
+  For a repair of one parallel member, a sibling’s published files pass into the repair. A repair of the whole group starts from the group’s input and reruns its publisher.
+  Generated names must be free, and the generated steps count toward the 100-step limit for pipelines with fixes.
 - `concurrency` with `cancel_previous`: the new run stays `queued` until every execution of the old one is quiet, so two never overlap.
 - `retry: n` says that running the step again after any failure is fine. `replay_safe: true`, for scripts only, says the same for a step that became `lost`. A lost agent step always asks the owner. Without them, a step that may have done something is never run again by itself.
 - `interaction.permissions` is `allow` (default: the agent isn't asked about commands and edits, the container is the wall) or `ask`. The form shows which one applies.
@@ -134,6 +138,8 @@ observed state are stored apart. Downstream inputs point to a specific attempt.
 If the process had already ended when the runner looked right before stopping it, its real result wins (CONTRACTS 3). A stop cancels pending retries, and after it none is made, also when the step had already failed by itself. Restarting a step first stops
 every running step after it. **Stop everything** is one button and one chat command. If a parallel step fails, the others finish and the next item
 does not start; `fail_fast: true` stops them. With `continue_on_error: true` on that step, the next item does start and can see the failure (CONTRACTS 4).
+
+A failed check with `fix` runs a repair agent and repeats the checks as ordinary steps. A passed check, a Stop or an unclear result does not start a repair. The repair can say it made no fix, and the last checks still count. If a check that must pass still fails, an ordinary result step fails and offers Continue anyway.
 
 ### 4.3 Durable engine
 

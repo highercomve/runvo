@@ -631,3 +631,13 @@ describe("pipelineEdit property tests", () => {
     }
   });
 });
+
+test("removing or moving a check preserves a parallel repair and its condition", () => {
+  const fix = { agent: "codex", prompt: "Repair the cause." };
+  const group: Group = { id: "checks", parallel: [script("one"), script("two")], fix };
+  const before: Pipeline = { version: 1, name: "Checks", steps: [group] };
+  expect(pipelineEdit.apply(before, { do: "remove", step: "one" })).toEqual({ ok: true, value: { ...before, steps: [{ ...group, parallel: [script("two")] }] } });
+  expect(pipelineEdit.apply(before, { do: "move", step: "one", at: "last" })).toEqual({ ok: true, value: { ...before, steps: [{ ...group, parallel: [script("two")] }, script("one")] } });
+  const after = { ...before, steps: [{ ...group, fix: { ...fix, rounds: 3 } }] };
+  expect(pipelineEdit.difference(before, after)).toEqual([{ step: "checks", field: "fix", before: fix, after: { ...fix, rounds: 3 } }]);
+});

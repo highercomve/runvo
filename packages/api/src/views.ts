@@ -43,6 +43,7 @@ export type StepLine = {
   attempt?: c.AttemptId;
   state: StepView["state"];
   continuedAnyway?: true;
+  fixResult?: true;
   reason?: string;
   doing?: { title: string; kind?: c.ActivityKind; at?: c.Time };
   begin?: c.Time;
@@ -50,6 +51,7 @@ export type StepLine = {
   ask?: { id: c.AskId; text: string; since: c.Time };
 };
 export type StepView = {
+  fix?: { fixed: boolean; why: string };
   failureHelp?: string;
   explain?: { available: boolean; reason?: string; latest?: c.FailureExplanation };
   skills?: string[];
@@ -93,7 +95,13 @@ export type StepView = {
 type DrawingStep = { id: c.StepName; type: c.Step["type"]; continue_on_error?: boolean };
 export type RunDrawing = {
   pipeline: { steps: (DrawingStep | { id: c.StepName; parallel: DrawingStep[]; fail_fast?: boolean })[] };
-  steps: { step: DrawingStep; group?: c.StepName }[];
+  steps: {
+    step: DrawingStep;
+    group?: c.StepName;
+    repair?: { of: c.StepName; round: number };
+    recheck?: { of: c.StepName; round: number; original: c.StepName };
+    fixResult?: c.StepName;
+  }[];
 };
 /** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
 export type RunView = RunLine & {

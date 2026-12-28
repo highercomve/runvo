@@ -53,3 +53,10 @@ test("of the runs that are over, the one that ended last is first", () => {
   const run = (n: number, begin: number, end?: number) => sampleRun({ id: sampleId(n), state: end ? "succeeded" : "running", begin, ...(end && { end }) });
   expect(endedRuns([run(3, 30), run(2, 20, 25), run(1, 10, 40)]).map(({ id }) => id)).toEqual([sampleId(1), sampleId(2)]);
 });
+
+test("a continued check result is neither counted twice nor blamed for a later failure", () => {
+  const lint: StepLine = { name: "lint", state: "failed", continuedAnyway: true };
+  const result: StepLine = { name: "checks-result", state: "failed", continuedAnyway: true, fixResult: true };
+  expect(of("succeeded", lint, result)).toMatchObject({ broken: ["lint"], done: 2 });
+  expect(of("failed", lint, result, { name: "publish", state: "failed" })).toMatchObject({ broken: ["publish"], note: "publish: It failed." });
+});

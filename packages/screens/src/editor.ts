@@ -3,7 +3,7 @@ import type { Client, Loaded } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { ok, pipelineEdit, pipelineText, refuse, savedAgentFields, withSavedAgent } from "@runvo/core";
 import { box } from "./box";
-import { agentFields, approvalFields, common, fixedChoices, groupFields, pipelineFields, scriptFields } from "./editorFields";
+import { agentFields, approvalFields, common, fixedChoices, fixFields, groupFields, pipelineFields, scriptFields } from "./editorFields";
 import type { Device, Drawing, EditorScreen, Field } from "./interfaces";
 
 export type EditorInput = { project: c.ProjectId; pipeline?: c.PipelineId; copy?: c.PipelineId; yaml?: string; proposal?: boolean };
@@ -19,6 +19,9 @@ function selected(pipeline: c.Pipeline, picked?: c.StepName): c.Step | c.Group |
   }
   return pipeline;
 }
+
+const fixOf = (item: ReturnType<typeof selected> | undefined) => (item && "fix" in item ? item.fix : undefined);
+const canFix = (item: ReturnType<typeof selected>) => ("parallel" in item ? item.parallel.every(({ type }) => type === "script") : "type" in item && item.type === "script");
 
 function atPath(value: unknown, path: string): unknown {
   let current = value;
@@ -143,25 +146,28 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           : "type" in target
             ? [...common, ...(target.type === "agent" ? agentFields : target.type === "script" ? scriptFields : approvalFields)]
             : pipelineFields;
+    const fix = fixOf(target);
+    const memberOfFix = pipeline.steps.some((item) => "parallel" in item && item.fix && item.parallel.some((member) => member.id === picked));
+    const fixes = (canFix(target) && !memberOfFix) || fix ? fixFields.filter(({ name }) => name === "fix" || (fix && (!fix.use || !["fix.agent", "fix.model", "fix.effort"].includes(name)))) : [];
     const currentPipeline = pipeline;
     const saved = "type" in target && target.type === "agent" && target.use !== undefined;
     const hidden: readonly string[] = saved ? savedAgentFields : [];
     const inheritedKnowledge = saved && "use" in target ? savedSelection(target.use, versions)?.version.definition.knowledge : undefined;
-    return descriptions
+    return [...descriptions, ...fixes]
       .filter((d) => !hidden.includes(d.name))
       .map((d) => {
         let choices: Loaded<api.Choice[]> | undefined;
         const fixed = fixedChoices(d.name);
         if (fixed) choices = { is: "ready", value: fixed, old: false };
         if (d.kind === "condition") choices = { is: "ready", value: conditionChoices(currentPipeline, picked), old: false };
-        if (d.name === "use") {
-          const current = atPath(target, "use");
+        if (d.name === "use" || d.name === "fix.use") {
+          const current = atPath(target, d.name);
           choices = versions.is === "ready" ? { ...versions, value: versions.value.filter(({ archived, id }) => !archived || id === current) } : versions;
         }
-        if (d.name === "agent") choices = agentChoices;
-        if (d.name === "model") choices = modelChoices;
-        if (d.name === "effort") {
-          const model = atPath(target, "model");
+        if (d.name === "agent" || d.name === "fix.agent") choices = agentChoices;
+        if (d.name === "model" || d.name === "fix.model") choices = modelChoices;
+        if (d.name === "effort" || d.name === "fix.effort") {
+          const model = atPath(target, d.name.replace(/effort$/, "model"));
           const models = modelChoices.is === "ready" ? modelChoices.value : [];
           const match = models.find((choice) => choice.id === model);
           choices = modelChoices.is === "ready" ? { is: "ready", value: (match?.efforts ?? []).map((effort) => ({ id: effort, name: effort })), old: false } : modelChoices;
@@ -169,7 +175,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         const problem =
           problems().find((p) => p.at?.step === picked && (p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`))) ??
           (target === pipeline ? problems().find((p) => p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`)) : undefined);
-        const value = d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : atPath(target, d.name);
+        const value =
+          d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : d.name === "fix" ? Boolean(fix) : d.name === "fix.rounds" ? (fix?.rounds ?? 2) : atPath(target, d.name);
         const inherits = d.name === "tools" && Array.isArray(value) && value.length > 0 && atPath(target, "workspace") !== "none";
         const help = inherits ? "Files inherited from another step can run commands with this login. Choose Works without files to keep those files out." : d.help;
         const base = { name: d.name, label: d.label, help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
@@ -251,14 +258,19 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     const rows: Drawing["rows"] = [];
     for (const item of next.steps) {
       const steps = "parallel" in item ? item.parallel : [item];
+      const fixes = (fixOf(item) ? [item] : steps).flatMap((target) => {
+        const fix = fixOf(target);
+        return fix ? [{ name: target.id, rounds: fix.rounds ?? 2 }] : [];
+      });
       rows.push({
         ...("parallel" in item && { group: item.id }),
+        ...(fixes.length > 0 && { fixes }),
         steps: steps.map((step) => ({
           name: step.id,
           type: step.type,
           title: step.id,
           problems: localProblems.filter((p) => p.at?.step === step.id || ("parallel" in item && p.at?.step === item.id)),
-          ...(changed?.has(step.id) && { changed: true }),
+          ...((changed?.has(step.id) || ("parallel" in item && changed?.has(item.id))) && { changed: true }),
         })),
       });
     }
@@ -307,12 +319,13 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
 
   const loadChoices = (again: boolean) => {
     const target = pipeline ? selected(pipeline, picked) : undefined;
-    if (!target || !("type" in target) || target.type !== "agent" || target.use !== undefined) return;
+    const workingAgent = target && "type" in target && target.type === "agent" ? target : fixOf(target);
+    if (!workingAgent || workingAgent.use !== undefined) return;
     if (agentsPending && !again) return;
     const seq = ++choicesSeq;
     const loadModel = () => {
       const current = pipeline ? selected(pipeline, picked) : undefined;
-      const agent = current && "type" in current && current.type === "agent" ? current.agent : undefined;
+      const agent = current && "type" in current && current.type === "agent" ? current.agent : fixOf(current)?.agent;
       const login = agents.find((a) => a.agent === agent && a.state === "ready")?.login;
       if (!login) {
         modelChoices = { is: "ready", value: [], old: false };
@@ -474,6 +487,21 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       if (picked) {
         const target = selected(pipeline, picked);
         if (target === pipeline) return;
+        if (field === "fix" || field.startsWith("fix.")) {
+          if (!canFix(target) && !fixOf(target)) return;
+          const fix = { ...fixOf(target) };
+          if (field !== "fix") setPath(fix, field.slice(4), value);
+          if (field === "fix.use" && value) {
+            delete fix.agent;
+            delete fix.model;
+            delete fix.effort;
+          }
+          const updateFix = <T extends c.Step | c.Group>(item: T): T => (item.id === picked ? { ...item, fix: field === "fix" && !value ? undefined : fix } : item);
+          const steps = pipeline.steps.map((item) => ("parallel" in item ? updateFix({ ...item, parallel: item.parallel.map(updateFix) }) : updateFix(item)));
+          commitPipeline({ ...pipeline, steps }, [picked, field].join(":"));
+          if (field === "fix" || field === "fix.agent" || field === "fix.use") loadChoices(false);
+          return;
+        }
         if ("parallel" in target) {
           if (field === "id") {
             actionProblems = [{ code: "invalid", text: "Group names cannot be changed here.", at: { step: picked, field } }];

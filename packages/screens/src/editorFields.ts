@@ -60,6 +60,16 @@ export const approvalFields = [
 ];
 export const groupFields = [describe("when", "Only if", "condition", "When it runs"), describe("fail_fast", "Stop others if one fails", "switch", "When it runs")];
 
+export const fixFields = [
+  describe("fix", "Let an AI fix a failure", "switch", "Repair failed checks"),
+  describe("fix.agent", "Agent", "choice", "Repair failed checks"),
+  describe("fix.use", "Saved agent", "choice", "Repair failed checks"),
+  describe("fix.model", "Model", "choice", "Repair failed checks"),
+  describe("fix.effort", "Effort", "choice", "Repair failed checks"),
+  describe("fix.rounds", "Rounds", "number", "Repair failed checks"),
+  describe("fix.prompt", "Extra instructions", "code", "Repair failed checks"),
+];
+
 const labels: Record<string, string> = {
   cancel_previous: "Stop the older run",
   queue: "Wait in line",

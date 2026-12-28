@@ -932,6 +932,7 @@ export function RunPage({
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}
+            {pickedStep?.fix?.why ? <p className="text-sm break-words">{showHiddenChars(pickedStep.fix.why)}</p> : null}
             {pickedStep?.explain && pickedAttempt && screen ? (
               <FailureExplanation key={pickedStep.attempt} view={pickedStep.explain} device={device} busy={busy || stopping} onPress={(stop) => screen.explain(pickedStep.name, pickedAttempt, stop)} />
             ) : null}

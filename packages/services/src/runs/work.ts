@@ -29,7 +29,7 @@ import { signInEnded } from "../system";
 import { endToolCheck } from "../tools";
 import { toolForStep, toolStillAllowed } from "../tools/step";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
-import { makeExplainer } from "./explainer";
+import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
 
@@ -104,7 +104,8 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!allowed()) return task.again(SOON);
     const spec = store.read((tx) => launchSpec(tx, run, attempt, execution, ports.agents));
     if (spec === "wait") return task.again(SOON);
-    const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+    const entry = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step);
+    const step = entry?.step;
     const refused = (reason: string, again: boolean) =>
       task.done((tx) => {
         mark(tx, execution.id, { logOver: true, end: clock.now(), slotAt: undefined, waitReason: undefined, notStarted: again ? reason : undefined, ...(!again && { disposition: "dropped" }) });
@@ -134,6 +135,30 @@ export function makeWork(ports: Ports, all: () => Services) {
       admitted(facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 });
     };
     if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
+    // Save the full task before launch so a replacement conversation gets the same evidence.
+    const prompt = attempt.agent?.messages.find(({ kind }) => kind === "prompt");
+    if (entry?.repair && prompt && !prompt.text.endsWith(REPAIR_EVIDENCE_END)) {
+      const input = await repairInput(ports, run, entry.repair);
+      if (!input.ok) return refused(input.problems[0]?.text ?? "Could not fill in the fix instructions.", false);
+      return task.again(0, (tx) => {
+        const table = tx.table("runs");
+        const row = table.get(run.id);
+        const current = row?.facts.attempts.find(({ id }) => id === attempt.id);
+        const message = current?.agent?.messages.find(({ id }) => id === prompt.id);
+        if (!row || current?.state !== "starting" || current.stopRequested || current.launchVersion !== attempt.launchVersion || message?.text !== prompt.text) return;
+        table.replace(row, {
+          ...row,
+          facts: {
+            ...row.facts,
+            attempts: row.facts.attempts.map((item) =>
+              item.id === current.id && item.agent
+                ? { ...item, agent: { ...item.agent, messages: item.agent.messages.map((saved) => (saved.id === prompt.id ? { ...saved, text: `${saved.text}\n\n${input.value}` } : saved)) } }
+                : item,
+            ),
+          },
+        });
+      });
+    }
     const tool = await prepareTool(run, attempt, execution);
     if (tool === "wait") return task.again(3000);
     if (!tool.ok) {
@@ -459,7 +484,8 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
     // It is told to stop, so it can't take anything any more. What is due goes to the next one.
     if (job.do !== "agent_command" || execution.stopReason || !isWanted(attempt, job.command)) return task.done();
-    const answer = all().system.locked() === undefined ? await all().agents.send(execution.id, job.command) : undefined;
+    const wire = job.command;
+    const answer = all().system.locked() === undefined ? await all().agents.send(execution.id, wire) : undefined;
     if (!answer) return task.again(SOON);
     const { command } = job;
     task.done((tx) => {

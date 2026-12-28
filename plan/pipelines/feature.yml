@@ -100,6 +100,7 @@ steps:
 
       Simplicity (${{ steps.simplicity.status }}): ${{ steps.simplicity.output }}
   - id: checks
+    fix: { agent: codex, model: gpt-6.2-sol, effort: medium, rounds: 2, prompt: "Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit." }
     parallel:
       - id: types
         type: script
@@ -169,12 +170,56 @@ steps:
       git -c user.name="Sergio Marin" -c user.email="highercomve@users.noreply.github.com" commit --quiet -m "$TITLE"
       printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
       chmod 700 /tmp/askpass
-      GIT_ASKPASS=/tmp/askpass git push --quiet origin "runvo/$BRANCH"
-      node -e '
-        const { TITLE, TASK, REPORT, FIXES, CHECKS, BRANCH } = process.env;
-        const body = `${TASK}\n\n## Report\n${REPORT}\n\n## After the review\n${FIXES}\n\nChecks: ${CHECKS}`.slice(0, 60000);
-        console.log(JSON.stringify({ title: TITLE, head: `runvo/${BRANCH}`, base: "main", draft: /failed|lost/.test(CHECKS), body }));
-      ' > /tmp/request.json
+      ref="refs/heads/runvo/$BRANCH"
+      previous=$(git rev-parse --verify --quiet "refs/remotes/origin/runvo/$BRANCH" || :)
+      # Update the branch and its record together, so a retry after a PR error can verify the push.
+      record="refs/tags/runvo-pushed/$BRANCH"
+      recorded=$(git ls-remote --refs origin "$record")
+      recorded=${recorded%%[[:space:]]*}
+      if [ -n "$previous" ] && [ "$previous" != "$recorded" ]; then
+        printf 'Branch runvo/%s does not match the last pipeline push. Nothing was pushed.\n' "$BRANCH" >&2
+        exit 1
+      fi
+      if [ -n "$previous" ]; then
+        author="Sergio Marin <highercomve@users.noreply.github.com>"
+        if [ "$(git show -s --format=%P "$previous")" != "$BASE" ] ||
+           [ "$(git show -s --format='%an <%ae>' "$previous")" != "$author" ] ||
+           [ "$(git show -s --format='%cn <%ce>' "$previous")" != "$author" ] ||
+           [ "$(git show -s --format=%B "$previous")" != "$(git show -s --format=%B HEAD)" ]; then
+          printf 'Branch runvo/%s has changes that this pipeline cannot replace. Nothing was pushed.\n' "$BRANCH" >&2
+          exit 1
+        fi
+      fi
+      api=https://api.github.com/repos/highercomve/runvo/pulls
       printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" > /tmp/header
-      curl --silent --show-error --fail-with-body -H @/tmp/header -H "Accept: application/vnd.github+json" --data @/tmp/request.json https://api.github.com/repos/highercomve/runvo/pulls > /tmp/answer.json
-      node -p 'JSON.parse(require("fs").readFileSync("/tmp/answer.json", "utf8")).html_url' | tee "$RUNVO_OUTPUT"
+      curl --silent --show-error --fail-with-body -H @/tmp/header -H "Accept: application/vnd.github+json" \
+        --get --data-urlencode "head=highercomve:runvo/$BRANCH" --data-urlencode "base=main" --data-urlencode "state=open" "$api" > /tmp/pulls.json
+      pr=$(node -e '
+        const pulls = JSON.parse(require("fs").readFileSync("/tmp/pulls.json", "utf8"));
+        if (!Array.isArray(pulls) || pulls.length > 1 || (pulls.length && !Number.isSafeInteger(pulls[0].number))) {
+          throw Error("Could not identify the open pull request.");
+        }
+        if (pulls.length) console.log(pulls[0].number);
+      ')
+      if ! GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0 git push --quiet --atomic --force-with-lease="$ref:$previous" --force-with-lease="$record:$recorded" origin "HEAD:$ref" "HEAD:$record"; then
+        printf 'Could not push runvo/%s. If the branch changed during the run, its changes are safe.\n' "$BRANCH" >&2
+        exit 1
+      fi
+      PR="$pr" node -e '
+        const { TITLE, TASK, REPORT, FIXES, CHECKS, BRANCH, PR } = process.env;
+        const body = `${TASK}\n\n## Report\n${REPORT}\n\n## After the review\n${FIXES}\n\nChecks: ${CHECKS}`.slice(0, 60000);
+        console.log(JSON.stringify(PR ? { title: TITLE, body } : { title: TITLE, head: `runvo/${BRANCH}`, base: "main", draft: /failed|lost/.test(CHECKS), body }));
+      ' > /tmp/request.json
+      if [ -n "$pr" ]; then
+        method=PATCH
+        api="$api/$pr"
+      else
+        method=POST
+      fi
+      curl --silent --show-error --fail-with-body -H @/tmp/header -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" -X "$method" --data @/tmp/request.json "$api" > /tmp/answer.json
+      node -e '
+        const { html_url } = JSON.parse(require("fs").readFileSync("/tmp/answer.json", "utf8"));
+        if (typeof html_url !== "string" || !html_url) throw Error("GitHub did not return a pull request URL.");
+        console.log(html_url);
+      ' > "$RUNVO_OUTPUT"
+      cat "$RUNVO_OUTPUT"

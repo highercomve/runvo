@@ -36,7 +36,18 @@ export const interaction = z.strictObject({
   notify: z.array(z.string()).optional(),
 });
 export type Interaction = z.infer<typeof interaction>;
-export const scriptStep = z.strictObject({ ...working, type: z.literal("script"), image: z.string().min(1), run: z.string().min(1), replay_safe: z.boolean().optional() });
+const fix = z.strictObject({
+  agent: z.string().min(1).optional(),
+  use: z.string().min(1).optional(),
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  timeout: z.string().optional(),
+  max_tool_calls: z.int().positive().optional(),
+  prompt: z.string().optional(),
+  rounds: z.int().min(1).max(3).optional(),
+});
+export type Fix = z.infer<typeof fix>;
+export const scriptStep = z.strictObject({ ...working, type: z.literal("script"), image: z.string().min(1), run: z.string().min(1), replay_safe: z.boolean().optional(), fix: fix.optional() });
 export const agentStep = z.strictObject({
   ...working,
   type: z.literal("agent"),
@@ -78,7 +89,7 @@ export type ScriptStep = z.infer<typeof scriptStep>;
 export type AgentStep = z.infer<typeof agentStep>;
 export type ApprovalStep = z.infer<typeof approvalStep>;
 export type Step = z.infer<typeof step>;
-export const group = z.strictObject({ id: stepName, parallel: z.array(step).min(1), when: condition.optional(), fail_fast: z.boolean().optional() });
+export const group = z.strictObject({ id: stepName, parallel: z.array(step).min(1), when: condition.optional(), fail_fast: z.boolean().optional(), fix: fix.optional() });
 export type Group = z.infer<typeof group>;
 export const inputRule = z.strictObject({ type: z.enum(["string", "number", "boolean"]), required: z.boolean().optional(), default: value.optional() });
 export type InputRule = z.infer<typeof inputRule>;
@@ -92,7 +103,17 @@ export const pipeline = z.strictObject({
 });
 export type Pipeline = z.infer<typeof pipeline>;
 /** The checked form that the engine works with: every step with the steps it waits for. */
-export type Compiled = { pipeline: Pipeline; steps: { step: Step; after: StepName[]; group?: StepName }[] };
+export type Compiled = {
+  pipeline: Pipeline;
+  steps: {
+    step: Step;
+    after: StepName[];
+    group?: StepName;
+    repair?: { of: StepName; round: number; checks: StepName[]; prompt?: string };
+    recheck?: { of: StepName; round: number; original: StepName };
+    fixResult?: StepName;
+  }[];
+};
 
 /** What `${{ }}` and `when` can look up while a run goes on. */
 export type Known = { inputs: Record<string, Value>; steps: Record<StepName, { status: "succeeded" | "failed" | "lost" | "skipped"; output: string; tolerated: boolean }> };

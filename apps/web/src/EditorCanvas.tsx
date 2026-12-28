@@ -1,6 +1,6 @@
 import type * as c from "@runvo/core";
 import type { Drawing, EditorScreen } from "@runvo/screens";
-import { showHiddenChars } from "@runvo/screens";
+import { checkRoundTitle, showHiddenChars } from "@runvo/screens";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 export type DragSource = { kind: "new"; type: "script" | "approval" } | { kind: "step"; step: c.StepName; title: string };
@@ -501,6 +501,16 @@ export function EditorCanvas({
                 </>
               ) : null}
             </div>
+
+            {row.fixes?.map(({ name, rounds }) => (
+              <ul key={name} className="ml-4 my-1 text-xs space-y-1" style={{ color: "var(--muted)" }}>
+                {[1, 2, 3].slice(0, rounds).map((round) => (
+                  <li key={round}>
+                    Fix {round} · {checkRoundTitle(round)}
+                  </li>
+                ))}
+              </ul>
+            ))}
 
             <div {...gapProps(afterPlace)}>
               <button type="button" className="ed-gap-btn" aria-label={afterLabel} disabled={disabled} onClick={() => addAt(afterPlace)}>

@@ -108,8 +108,9 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
     const { compiled, copies } = expanded.value;
     const able = all().agents.check(compiled);
     if (!able.ok) return able;
-    for (const { step } of compiled.steps) {
-      const copy = Object.hasOwn(copies, step.id) ? copies[step.id] : undefined;
+    for (const { step, repair } of compiled.steps) {
+      const key = repair?.of ?? step.id;
+      const copy = Object.hasOwn(copies, key) ? copies[key] : undefined;
       if (step.type !== "agent" || !copy) continue;
       const model = checkAgentModel(tx, agents, step, `${copy.name}@${copy.version.version}`);
       if (!model.ok) return model;
@@ -156,12 +157,20 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         const read = pipelineText.read(old.yaml);
         if (!read.ok) return read;
         let updated = false;
+        const updateFix = <T extends Pipeline["steps"][number]>(item: T): T => {
+          const copy = old.savedAgents?.[item.id];
+          if (!("fix" in item) || !item.fix?.use || copy?.name !== name || copy.version.version >= version) return item;
+          updated = true;
+          return { ...item, fix: { ...item.fix, use: newRef } };
+        };
+        const newRef = [name, version].join("@");
         const next = mapSteps(read.value, (step) => {
           const copy = old.savedAgents?.[step.id];
-          if (step.type !== "agent" || copy?.name !== name || copy.version.version >= version) return step;
+          if (step.type !== "agent" || copy?.name !== name || copy.version.version >= version) return updateFix(step);
           updated = true;
           return { ...step, use: `${name}@${version}` };
         });
+        next.steps = next.steps.map((item) => ("parallel" in item ? updateFix(item) : item));
         if (!updated) return refuse("invalid", "This pipeline has no steps using an older version of this saved agent.");
         const { yaml, lostComments } = pipelineText.write(next, old.yaml);
         if (lostComments.length) return refuse("invalid", "Updating this pipeline would remove YAML comments. Edit it directly.");

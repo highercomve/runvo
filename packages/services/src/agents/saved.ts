@@ -37,8 +37,10 @@ export function resolveSavedAgents(tx: ReadTx, pipeline: Pipeline, before?: Copi
     retained.push(version);
     previous.set(ref, retained);
   }
-  for (const step of pipeline.steps.flatMap((item) => ("parallel" in item ? item.parallel : [item]))) {
-    if (step.type !== "agent" || step.use === undefined) continue;
+  const resolve = (step: AgentStep, key: string) => {
+    if (step.use === undefined) return ok(step);
+    const saved = Object.hasOwn(copies, key) ? copies[key] : undefined;
+    if (saved) return ok(withSavedAgent(step, saved.version.definition));
     const at = { step: step.id, field: "use" };
     const [name = "", number, ...extra] = step.use.split("@");
     const head = tx.table("saved_agents").get(name);
@@ -62,11 +64,47 @@ export function resolveSavedAgents(tx: ReadTx, pipeline: Pipeline, before?: Copi
         return refuse("invalid", `Set max_tool_calls at or below the default limit of ${CALL_LIMIT}.`, { ...at, field: "max_tool_calls" });
       }
     }
-    resolved.set(step.id, complete);
-    copies[step.id] = { name, version: { version, purpose, definition } };
+    copies[key] = { name, version: { version, purpose, definition } };
+    return ok(complete);
+  };
+  for (const step of pipeline.steps.flatMap((item) => ("parallel" in item ? item.parallel : [item]))) {
+    if (step.type !== "agent" || step.use === undefined) continue;
+    const answer = resolve(step, step.id);
+    if (!answer.ok) return answer;
+    resolved.set(step.id, answer.value);
   }
-  const checked = pipelineText.compile(resolved.size ? mapSteps(pipeline, (step) => resolved.get(step.id) ?? step) : pipeline);
-  return checked.ok ? ok({ compiled: checked.value, copies }) : checked;
+  let problem: ReturnType<typeof resolve> | undefined;
+  const withFixInstructions = <T extends Pipeline["steps"][number]>(item: T): T => {
+    const fix = "fix" in item ? item.fix : undefined;
+    if (!fix?.use || problem) return item;
+    const { rounds: _rounds, ...settings } = fix;
+    const answer = resolve({ ...settings, type: "agent", id: item.id, prompt: fix.prompt ?? "Repair failed checks." }, item.id);
+    if (!answer.ok) {
+      problem = answer;
+      return item;
+    }
+    const instructions = copies[item.id]?.version.definition.instructions;
+    return instructions ? { ...item, fix: { ...fix, prompt: [instructions, fix.prompt].filter(Boolean).join("\n\n") } } : item;
+  };
+  const steps = pipeline.steps.map((item) =>
+    "parallel" in item
+      ? withFixInstructions({ ...item, parallel: item.parallel.map((step) => withFixInstructions(resolved.get(step.id) ?? step)) })
+      : withFixInstructions(resolved.get(item.id) ?? item),
+  );
+  if (problem && !problem.ok) return problem;
+  const checked = pipelineText.compile({ ...pipeline, steps });
+  if (!checked.ok) return checked;
+  for (const entry of checked.value.steps) {
+    const { step, repair } = entry;
+    if (!repair || step.type !== "agent" || step.use === undefined) continue;
+    const answer = resolve(step, repair.of);
+    if (!answer.ok) return answer;
+    // The repair protocol supplies its own prompt and answer format.
+    const complete = { ...answer.value, prompt: step.prompt, output_schema: step.output_schema };
+    entry.step = complete;
+    checked.value.pipeline.steps = checked.value.pipeline.steps.map((item) => (item.id === step.id ? complete : item));
+  }
+  return ok({ compiled: checked.value, copies });
 }
 
 function pipelineUses(tx: ReadTx) {

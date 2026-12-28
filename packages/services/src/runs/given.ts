@@ -32,7 +32,8 @@ export function stepGiven(tx: ReadTx, vault: Vault | undefined, input: Input) {
   const run = tx.table("runs").get(input.id);
   const attempt = "attempt" in input ? run?.facts.attempts.find(({ id }) => id === input.attempt) : run?.facts.attempts.findLast(({ step }) => step === input.step);
   const name = "step" in input ? input.step : attempt?.step;
-  const step = run?.facts.compiled.steps.find(({ step }) => step.id === name)?.step;
+  const entry = run?.facts.compiled.steps.find(({ step }) => step.id === name);
+  const step = entry?.step;
   if (!run || !step || step.type === "approval") return refuse("not_found", "There is no such step or attempt.");
   const mask = maskRunText(tx, vault, run.id);
   if (step.type === "script") return ok<StepGiven>({ type: "script", image: mask(step.image), command: mask(step.run), env: Object.keys(step.env ?? {}), secrets: step.secrets ?? [] });
@@ -45,7 +46,7 @@ export function stepGiven(tx: ReadTx, vault: Vault | undefined, input: Input) {
       : !prompt || prompt.state === "due"
         ? { state: attempt?.state === "skipped" ? "skipped" : "template", prompt: mask(step.prompt ?? "") }
         : { state: "recorded", prompt: mask(prompt.text), messages: messagesOf(attempt, run.facts.attempts, mask) };
-  const saved = tx.table("pipeline_versions").get(`${run.pipeline}/${run.version}`)?.savedAgents?.[step.id];
+  const saved = tx.table("pipeline_versions").get(`${run.pipeline}/${run.version}`)?.savedAgents?.[entry.repair?.of ?? step.id];
   const moreWork = attempt
     ? tx
         .table("asks")

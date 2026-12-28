@@ -63,7 +63,16 @@ export interface HomeScreen
   runExample(): Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId; checking?: string }>>;
 }
 /** One row per item, a group's steps side by side. The same drawing for the editor and the run page. */
-export type Drawing = { rows: { steps: { name: c.StepName; type: c.Step["type"]; title: string; problems: c.Problem[]; state?: api.StepView["state"]; changed?: boolean }[]; group?: c.StepName }[] };
+export type Drawing = {
+  rows: {
+    steps: { name: c.StepName; type: c.Step["type"]; title: string; problems: c.Problem[]; state?: api.StepView["state"]; changed?: boolean }[];
+    group?: c.StepName;
+    fixes?: { name: c.StepName; rounds: number }[];
+    repairOf?: c.StepName;
+    title?: string;
+    note?: string;
+  }[];
+};
 type FieldBase = {
   name: string;
   label: string;

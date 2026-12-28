@@ -199,3 +199,33 @@ test("only the owner in the app can change saved agents, and archiving keeps cur
   expect(value(await f.saveAgent({ cli: "claude", instructions: "A different definition." }))).toEqual({ name, version: 3 });
   expect(await f.savePipeline(yaml())).toMatchObject({ ok: false, problems: [{ code: "not_found" }] });
 });
+
+test("a saved fixing agent is pinned, listed and can be updated", async () => {
+  const f = await fixture();
+  value(await f.saveAgent({ cli: "claude", instructions: `Keep all checks for \${{ inputs.target }}.`, max_tool_calls: 20 }));
+  const source = `version: 1
+name: Verify
+inputs: { target: { type: string } }
+steps:
+  - id: checks
+    fix: { use: reviewer@1, max_tool_calls: 10, prompt: Keep the plan. }
+    parallel:
+      - { id: rules, type: script, image: alpine:3, run: "./rules.sh" }
+`;
+  const saved = value(await f.savePipeline(source));
+  const compiled = value(f.services.pipelines.compiled(saved.id)).compiled;
+  const fixes = compiled.steps.filter(({ repair }) => repair);
+  expect(fixes).toHaveLength(2);
+  for (const fix of fixes) {
+    expect(fix).toMatchObject({
+      step: { agent: "claude", max_tool_calls: 10, output_schema: { required: ["fixed", "why"] } },
+      repair: { prompt: `Keep all checks for \${{ inputs.target }}.\n\nKeep the plan.` },
+    });
+  }
+  value(await f.saveAgent({ cli: "codex", instructions: "Keep the original commands.", max_tool_calls: 20 }, 1));
+  const listed = value(await f.services.agents["agent.saved"](who, {}, f.next()));
+  expect(listed.find((agent) => agent.name === name)?.pipelines.map(({ uses }) => uses)).toEqual([[1]]);
+  expect(f.services.pipelines.updateAgent(who, saved.id, saved.version, name, 2).ok).toBe(true);
+  expect(value(await f.services.pipelines["pipeline.get"](who, { id: saved.id }, f.next())).yaml).toContain("reviewer@2");
+  expect(value(f.services.pipelines.compiled(saved.id)).compiled.steps.find(({ repair }) => repair)?.step).toMatchObject({ agent: "codex" });
+});
