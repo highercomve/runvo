@@ -13,7 +13,19 @@ const STATE_INFO: Record<api.AgentView["state"], { label: string; bg: string; co
   other_account: { label: "Other account", bg: "var(--asks-soft)", color: "var(--asks-ink)", border: "var(--asks)" },
 };
 
-export function AgentsPage({ client, onHome, onOpenTerminal, onOpenSkills }: { client: Client; onHome: () => void; onOpenSkills: () => void; onOpenTerminal: (terminalId: string) => void }) {
+export function AgentsPage({
+  client,
+  onHome,
+  onOpenTerminal,
+  onOpenSkills,
+  onOpenMemories,
+}: {
+  client: Client;
+  onHome: () => void;
+  onOpenSkills: () => void;
+  onOpenMemories?: () => void;
+  onOpenTerminal: (terminalId: string) => void;
+}) {
   const { screen, state } = useScreen(() => openAgents(client), [client]);
   const [confirmSignOut, setConfirmSignOut] = useState<api.AgentView | undefined>();
 
@@ -50,6 +62,11 @@ export function AgentsPage({ client, onHome, onOpenTerminal, onOpenSkills }: { c
               Sign in to each CLI with your own subscription. Models come straight from each CLI.
             </p>
           </div>
+          {onOpenMemories ? (
+            <button type="button" className="btn min-h-[44px]" onClick={onOpenMemories}>
+              Memories
+            </button>
+          ) : null}
           <button type="button" className="btn min-h-[44px]" onClick={onOpenSkills}>
             Skills
           </button>

@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { id } from "@runvo/core";
-import { launchSpec } from "@runvo/protocol";
+import { id, MEMORY_FOLDER } from "@runvo/core";
+import { launchSpec, type SharedMemories } from "@runvo/protocol";
 import * as tree from "../files/tree";
 import type { RunnerSettings } from "../interfaces";
 import { agentFiles, loginPath } from "./agent-files";
@@ -58,19 +58,21 @@ async function lab() {
     cache: parts.shared,
     folders,
     loginFolder,
-    prepare: async (cli: string, skills: ReturnType<typeof bundle> | undefined, signIn = false) => {
+    prepare: async (cli: string, skills: ReturnType<typeof bundle> | undefined, signIn = false, memories?: SharedMemories) => {
       if (!signIn) await mkdir(loginFolder(cli), { recursive: true });
       const execution = executionId();
+      const agent = skills || memories;
       const spec = launchSpec.parse({
         owner: "run/review",
         epoch: 0,
         execution,
         startKey: "one",
         generation: 1,
-        kind: skills ? "agent" : "ask_cli",
+        kind: agent ? "agent" : "ask_cli",
         image: "agent",
         skills,
-        ...(skills ? { agent: { agent: cli, permissions: "allow", callLimit: 10 } } : { ask: { agent: cli, command: ["models"] } }),
+        memories,
+        ...(agent ? { agent: { agent: cli, permissions: "allow", callLimit: 10 } } : { ask: { agent: cli, command: ["models"] } }),
         login: { id: login, folder: loginPath(login) },
         env: {},
         secrets: [],
@@ -79,7 +81,7 @@ async function lab() {
         hosts: [],
         limits: { seconds: 30, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 10 },
       });
-      return parts.prepare(cli, spec, skills ? execution : undefined, signIn);
+      return parts.prepare(cli, spec, agent ? execution : undefined, signIn);
     },
     close: () => rm(root, { recursive: true, force: true }),
   };
@@ -213,6 +215,85 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
       const found = await docker("ps", "-aq", "--filter", `label=${label}`).catch(() => "");
       for (const name of found.trim().split("\n").filter(Boolean)) await docker("rm", "-f", name).catch(() => "");
       for (const name of made.reverse()) await docker("volume", "rm", name);
+      await t.close();
+    }
+  },
+  90_000,
+);
+
+const project = "01900000-0000-7000-8000-000000000001";
+const memory = "01900000-0000-7000-8000-000000000002.md";
+const memories = (scope = project) => {
+  const files = [
+    { path: `global/${memory}`, text: "# Shared lesson\n" },
+    { path: `projects/${scope}/${memory}`, text: "# Local lesson\n" },
+  ];
+  return { files, hash: digest(files) };
+};
+
+test("memories share the skill cache and mount only the scopes in the snapshot", async () => {
+  const t = await lab();
+  try {
+    const bundle = memories();
+    const other = memories("01900000-0000-7000-8000-000000000003");
+    await t.prepare("codex", undefined, false, other);
+    const mixed = [...bundle.files, ...other.files.filter(({ path }) => path.startsWith("projects/"))];
+    await expect(t.prepare("claude", undefined, false, { files: mixed, hash: digest(mixed) })).rejects.toThrow("invalid paths");
+    for (const cli of cliNames) {
+      const mounts = await t.prepare(cli, undefined, false, bundle);
+      const seen = mounts.filter(({ at }) => at.startsWith(MEMORY_FOLDER));
+      expect(seen.map(({ at }) => at)).toEqual([`${MEMORY_FOLDER}/global`, `${MEMORY_FOLDER}/projects/${project}`]);
+      expect(seen.every(({ readOnly, subpath }) => readOnly && subpath.startsWith(`sets/${bundle.hash}/memories/`))).toBe(true);
+    }
+    expect(await readFile(join(t.shared, "sets", bundle.hash, "memories", "projects", project, memory), "utf8")).toBe("# Local lesson\n");
+    expect((await t.prepare("claude", undefined)).some(({ at }) => at.startsWith(MEMORY_FOLDER))).toBe(false);
+    expect((await t.prepare("claude", undefined, true, bundle)).some(({ at }) => at.startsWith(MEMORY_FOLDER))).toBe(false);
+    await t.cache.tidy(() => new Set([bundle.hash]));
+    expect(await readdir(join(t.shared, "sets"))).toEqual([bundle.hash]);
+  } finally {
+    await t.close();
+  }
+});
+
+test.skipIf(process.env.RUNVO_DOCKER !== "1")(
+  "Docker mounts approved memories read-only by scope for Claude, Codex and agy",
+  async () => {
+    const t = await lab();
+    const volume = `${t.installation}-agent-shared`;
+    const engine = openDocker("/var/run/docker.sock");
+    const label = `runvo.test=${t.installation}`;
+    let made = false;
+    try {
+      await docker("pull", "debian:stable-slim");
+      await docker("volume", "create", "--label", label, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${t.shared}`, volume);
+      made = true;
+      await t.prepare("claude", undefined, false, memories("01900000-0000-7000-8000-000000000003"));
+      for (const cli of cliNames) {
+        const mounts = (await t.prepare(cli, undefined, false, memories())).filter(({ volume: name }) => name === volume);
+        const body = [
+          'cat "$1/global/$3" "$1/projects/$2/$3"',
+          'test "$(ls -A "$1/projects")" = "$2"',
+          'if touch "$1/global/write-test" 2>/dev/null; then exit 1; fi',
+          'if mv "$1/projects/$2/$3" "$1/projects/$2/renamed" 2>/dev/null; then exit 1; fi',
+        ].join("\n");
+        await withContainer(
+          engine,
+          {
+            Image: "debian:stable-slim",
+            Labels: { "runvo.test": t.installation },
+            User: "0:0",
+            Cmd: ["/bin/sh", "-ec", body, "test", MEMORY_FOLDER, project, memory],
+            HostConfig: { ReadonlyRootfs: true, NetworkMode: "none", Mounts: mountsFor(mounts) },
+          },
+          async (id) => {
+            expect(await docker("start", "-a", id)).toBe("# Shared lesson\n# Local lesson\n");
+          },
+        );
+      }
+    } finally {
+      const found = await docker("ps", "-aq", "--filter", `label=${label}`).catch(() => "");
+      for (const name of found.trim().split("\n").filter(Boolean)) await docker("rm", "-f", name).catch(() => "");
+      if (made) await docker("volume", "rm", volume);
       await t.close();
     }
   },

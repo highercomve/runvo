@@ -72,6 +72,7 @@ function stepView({ step }: Compiled["steps"][number], { facts }: Run, execution
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
+    ...(used?.memories?.entries.length && { memories: used.memories.entries.map(({ title }) => title) }),
     ...(used?.skills?.entries.length && { skills: used.skills.entries.map(({ name }) => name) }),
     ...(attempt && agentView(step, attempt, current?.activity?.calls ?? 0, asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && item.state === "answered").length)),
     ...(attempt?.when && { when: attempt.when }),

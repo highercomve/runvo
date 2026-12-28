@@ -14,6 +14,7 @@ export type Entry = JournalRow & {
   loginFolder?: string;
   agent?: true;
   skills?: string;
+  memories?: string;
   cli?: string;
   signIn?: true;
   signedInAt?: Time;

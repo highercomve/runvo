@@ -19,13 +19,30 @@ const KIND_LABELS: Record<c.ActivityKind, string> = {
   subagent: "Subagent",
   permission: "Permission",
   question: "Question",
+  memory: "Memory",
   plan: "Plan",
   usage: "Usage",
   error: "Error",
   unknown: "Other",
 };
 
-const FILTER_KINDS: c.ActivityKind[] = ["message", "thinking", "command", "file_edit", "tool_call", "mcp_call", "search", "subagent", "permission", "question", "plan", "usage", "error", "unknown"];
+const FILTER_KINDS: c.ActivityKind[] = [
+  "message",
+  "thinking",
+  "command",
+  "file_edit",
+  "tool_call",
+  "mcp_call",
+  "search",
+  "subagent",
+  "permission",
+  "question",
+  "memory",
+  "plan",
+  "usage",
+  "error",
+  "unknown",
+];
 
 function statusStyle(status: c.Activity["status"]): { label: string; bg: string; color: string; border: string } {
   if (status === "running") return { label: "Running", bg: "var(--busy-soft)", color: "var(--busy)", border: "var(--busy)" };

@@ -15,6 +15,7 @@ export function readLines(socket: Socket, largest: number, got: (value: unknown)
   socket.on("data", (data: Buffer) => {
     let from = 0;
     for (let end = data.indexOf(10); end >= 0; end = data.indexOf(10, from)) {
+      if (size + end - from > largest) return void socket.destroy();
       const line = Buffer.concat([...pieces, data.subarray(from, end)]).toString("utf8");
       pieces = [];
       size = 0;

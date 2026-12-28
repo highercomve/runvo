@@ -146,7 +146,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         const conditionValue: Record<string, unknown> | undefined = typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
         return { ...base, kind: d.kind, value: conditionValue, choices: choices ?? { is: "ready", value: [], old: false } };
       }
-      if (d.kind === "choice") return { ...base, kind: d.kind, value: typeof value === "string" ? value : undefined, choices: choices ?? { is: "ready", value: [], old: false } };
+      if (d.kind === "choice")
+        return { ...base, kind: d.kind, value: typeof value === "string" ? value : d.name === "knowledge" ? "read" : undefined, choices: choices ?? { is: "ready", value: [], old: false } };
       if (d.kind === "inputs")
         return {
           ...base,

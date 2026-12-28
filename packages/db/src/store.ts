@@ -239,9 +239,67 @@ function find<R>(query: Query, name: keyof Tables, where: Partial<R>, page?: Pag
   return page && complex.length ? found.slice(0, page.limit) : found;
 }
 
+const knowledgeColumns: Partial<Record<keyof Tables, readonly string[]>> = {
+  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "attempt_id"],
+  knowledge_versions: ["item_id", "version", "title", "applies_when", "body", "actor", "run_id", "step_id", "created_at"],
+  knowledge_decisions: ["id", "item_id", "version", "decision", "actor", "reason", "at"],
+};
+
+function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tables, columns: readonly string[]): Table<R> {
+  const identifier = name === "knowledge_versions" ? "(item_id || '/' || version)" : "id";
+  const read = (row: R): R => {
+    // Match the port's optional fields. A null project is an explicit global scope.
+    for (const [key, value] of Object.entries(row)) {
+      if (key === "actor" && typeof value === "string") Reflect.set(row, key, JSON.parse(value));
+      if (value === null && key !== "project_id") Reflect.deleteProperty(row, key);
+    }
+    return row;
+  };
+  const bind = (value: unknown): SQLQueryBindings => {
+    if (value === undefined || value === null) return null;
+    if (typeof value === "string" || typeof value === "number") return value;
+    return JSON.stringify(value);
+  };
+  const values = (row: R, fields: readonly string[]) => fields.map((field) => bind(Reflect.get(row, field)));
+  const select = `SELECT *, ${identifier} AS id FROM ${name}`;
+  const get = (id: R["id"]) => {
+    const row = query<R>(`${select} WHERE ${identifier} = ?`).get(id);
+    return row ? read(row) : undefined;
+  };
+  return {
+    get,
+    find(where = {}, page) {
+      if (page && page.limit <= 0) return [];
+      const fields = Object.entries(where).filter(([field, value]) => value !== undefined && (field === "id" || columns.includes(field)));
+      const clauses = fields.map(([field]) => `${field === "id" ? identifier : field} IS ?`);
+      const params = fields.map(([, value]) => bind(value));
+      if (page?.next !== undefined) {
+        clauses.push(`${identifier} < ?`);
+        params.push(page.next);
+      }
+      const filter = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
+      if (page) params.push(page.limit);
+      return query<R>(`${select}${filter} ORDER BY id DESC${page ? " LIMIT ?" : ""}`)
+        .all(...params)
+        .map(read);
+    },
+    add: (row) => void query(`INSERT INTO ${name} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...values(row, columns)),
+    replace(was, row) {
+      if (was.id !== row.id) throw new Error("A row keeps its id.");
+      if (!Bun.deepEquals(get(was.id), decode<R>(JSON.stringify(was)))) return false;
+      const fields = columns.filter((field) => field !== "id");
+      query(`UPDATE ${name} SET ${fields.map((field) => `${field} = ?`).join(", ")} WHERE ${identifier} = ?`).run(...values(row, fields), row.id);
+      return true;
+    },
+    remove: (id) => void query(`DELETE FROM ${name} WHERE ${identifier} = ?`).run(id),
+  };
+}
+
 function table<N extends keyof Tables>(query: Query, name: N, check: () => void): Table<Tables[N]> {
   check();
   type Row = Tables[N];
+  const columns = knowledgeColumns[name];
+  if (columns) return knowledgeTable<Row>(query, name, columns);
   const get = (id: Row["id"]): Row | undefined => {
     const row = query<Body>(`SELECT body FROM ${name} WHERE id = ?`).get(id);
     return row ? decode<Row>(row.body) : undefined;

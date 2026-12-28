@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, chown, mkdir, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { type ExecutionId, id } from "@runvo/core";
+import { type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
 import { AGENT_HOMES, AGENT_USER, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
 import { stepEnvironment } from "../files";
 import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tree";
@@ -144,6 +144,13 @@ export function agentFiles(settings: RunnerSettings) {
         }
       }
       if (set) mounts.push(sharedMount(`${set}/skills`, layout.skills));
+      const memories = !signIn && spec.kind === "agent" ? spec.memories : undefined;
+      if (memories) {
+        if (!shared) throw new Refused(400, "The shared memories volume is unavailable.");
+        const memorySet = await shared.prepareMemories(memories);
+        const folders = new Set(memories.files.map(({ path }) => path.slice(0, path.lastIndexOf("/"))));
+        for (const folder of folders) mounts.push(sharedMount(`${memorySet}/memories/${folder}`, `${MEMORY_FOLDER}/${folder}`));
+      }
       if (!spec.agent || !session) return mounts;
       const privateFolder = privatePath(session);
       await directory(join(homeFolder, "steps/private"), 0o700);

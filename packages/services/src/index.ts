@@ -19,6 +19,7 @@ import { makeConnections } from "./connections";
 import { makeDoor } from "./door";
 import { makeInbox } from "./inbox";
 import type { Services } from "./interfaces";
+import { makeKnowledge } from "./knowledge";
 import { makeLive } from "./live";
 import { makePeople } from "./people";
 import { makePipelines } from "./pipelines";
@@ -41,6 +42,7 @@ export function makeServices(ports: Ports): Services {
     inbox: makeInbox(ports, all),
     agents: makeAgents(ports, all),
     skills: makeSkills(ports, all),
+    knowledge: makeKnowledge(ports, all),
     people: makePeople(ports, all),
     system: makeSystem(ports, all),
     triggers: makeTriggers(ports, all),

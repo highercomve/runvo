@@ -353,3 +353,29 @@ test("resuming requires the final native prompt and its end after a refusal", as
   missing.close();
   await expect(resume()).rejects.toThrow("saved conversation is missing");
 });
+
+test("agy sees the approved memory index from its empty start folder and can read a mounted Markdown file without a request", async () => {
+  const path = "/runvo/memories/global/01900000-0000-7000-8000-000000000999.md";
+  const index = `Approved memories\n- Cache | ${path}`;
+  const { session, turn, heard, noted, started } = await talk({ permissions: "ask", memoryIndex: index });
+  const listing = JSON.stringify({ name: "list_directory", input: { DirectoryPath: "/runvo/memories/global" } });
+  const reading = JSON.stringify({ name: "view_file", input: { AbsolutePath: path } });
+  const end = await turn(`use ${listing}\nuse ${reading}\nsay Read`);
+  expect(end).toMatchObject({ how: "normal", text: "Read" });
+  expect(heard.filter(({ is }) => is === "asks")).toEqual([]);
+  expect(noted("prompts")[0]).toContain(index);
+  expect(noted("starts")[0].params.cwd).toBe("/opt/runvo/start");
+  expect(started[0]?.command).toEqual(["agy", "acp", "--add-dir", "/runvo/memories"]);
+  await session.close();
+});
+
+test("the first prompt of a resumed agy session carries the new index once", async () => {
+  const first = await talk({ memoryIndex: "Older index" });
+  await first.turn("say One", "one");
+  await first.session.close();
+  const next = await talk({ session: first.ready.session, memoryIndex: "New index" }, first.home);
+  await next.turn("say Two", "two");
+  await next.turn("say Three", "three");
+  expect(next.noted("prompts").slice(1)).toEqual(["[message two]\n\nNew index\n\nsay Two", "[message three]\n\nsay Three"]);
+  await next.session.close();
+});

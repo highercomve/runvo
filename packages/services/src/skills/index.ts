@@ -7,15 +7,17 @@ import { unfinishedRuns } from "../runs/change";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const SHARED_SKILLS_USED = "shared_skills_used";
 
-export function activeSkillSnapshots(tx: ReadTx): SkillSnapshot[] {
+export function activeSharedExecutions(tx: ReadTx) {
   return unfinishedRuns(tx).flatMap((run) => {
-    const unfinished = new Set(run.facts.attempts.filter(({ state }) => ["pending", "starting", "running", "waiting_input", "collecting"].includes(state)).map(({ id }) => String(id)));
+    const unfinished = new Set<string>(run.facts.attempts.filter(({ state }) => ["pending", "starting", "running", "waiting_input", "collecting"].includes(state)).map(({ id }) => id));
     return tx
       .table("executions")
       .find({ run: run.id })
-      .flatMap(({ attempt, skills }) => (skills?.entries.length && unfinished.has(attempt) ? [skills] : []));
+      .filter(({ attempt }) => unfinished.has(attempt));
   });
 }
+
+const activeSkillSnapshots = (tx: ReadTx): SkillSnapshot[] => activeSharedExecutions(tx).flatMap(({ skills }) => (skills?.entries.length ? [skills] : []));
 
 function retire(tx: Tx, id: string) {
   if (tx.table("skills").find({ revision: id }, { limit: 1 }).length) return;

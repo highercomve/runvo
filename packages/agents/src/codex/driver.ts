@@ -127,7 +127,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
     const activity = activityFor(item, tools.name, completed, before?.activity);
     if (!activity) return;
     if (activity.kind === "message") turn.text = text(item.text);
-    if (!["message", "thinking", "question", "unknown"].includes(activity.kind)) {
+    if (!["message", "thinking", "question", "memory", "unknown"].includes(activity.kind)) {
       turn.calls.set(activity.id, { activity, open: !completed, declined: item.status === "declined", changes: item.changes ?? before?.changes });
     }
     show(activity, completed && hasResult(item, paginated) ? activity.id : undefined);
@@ -232,6 +232,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
         ...(options.session ? { threadId: options.session, excludeTurns: true } : { historyMode: "paginated" }),
         ...(options.model && { model: options.model }),
         cwd: folder,
+        ...(options.memoryIndex && { developerInstructions: options.memoryIndex }),
         approvalPolicy: options.permissions === "allow" ? "never" : "untrusted",
         approvalsReviewer: "user",
         sandbox: "danger-full-access",

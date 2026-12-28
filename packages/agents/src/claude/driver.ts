@@ -1,6 +1,6 @@
 // Talks to Claude Code in its own language, stream-json. What it does was seen in M0 and with a fake provider, version 2.1.358.
 import { createHash, randomUUID } from "node:crypto";
-import { type Activity, type AskId, id as idType, ok, type SessionCheck } from "@runvo/core";
+import { type Activity, type AskId, id as idType, isMemoryFile, ok, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
 import { checkFile, unreadableSession } from "../saved";
@@ -49,6 +49,7 @@ function conversation(options: StartOptions): AgentSession {
       // Only our settings count, at every start (M0: the managed settings alone aren't enough). In "allow" the answer comes from below.
       ...["--permission-prompt-tool", "stdio", "--setting-sources", "", "--strict-mcp-config"],
       ...["--mcp-config", JSON.stringify({ mcpServers: { [options.tools.name]: { command, args } } }), "--disallowedTools", OFF.join(",")],
+      ...(options.memoryIndex ? ["--append-system-prompt", options.memoryIndex] : []),
       ...(options.model ? ["--model", options.model] : []),
       ...(options.effort ? ["--effort", options.effort] : []),
       ...(options.session ? ["--resume", session] : ["--session-id", session]),
@@ -126,8 +127,13 @@ function conversation(options: StartOptions): AgentSession {
       if (part.thinking) once("thinking", part.thinking, { ...child, result: short(part.thinking) });
     } else if (part.type === "tool_use" && part.id && part.name) {
       const mine = part.name.startsWith(ownTool);
-      const about = mine ? { kind: "question" as const, title: describeCall("question", part.input).title } : describeCall(part.name, part.input);
-      const activity: Activity = { id: part.id, ...child, ...about, status: "running", begin: Date.now(), input: short(part.input) };
+      const remember = part.name === `${ownTool}remember`;
+      const about = remember
+        ? { kind: "memory" as const, title: "Suggest a memory" }
+        : mine
+          ? { kind: "question" as const, title: describeCall("question", part.input).title }
+          : describeCall(part.name, part.input);
+      const activity: Activity = { id: part.id, ...child, ...about, status: "running", begin: Date.now(), ...(!remember && { input: short(part.input) }) };
       (mine ? turn.ours : turn.calls).set(part.id, { activity, open: true });
       show(activity);
     } else once("unknown", `Claude Code: ${part.type}`, { ...child, result: short(part) });
@@ -148,7 +154,8 @@ function conversation(options: StartOptions): AgentSession {
       write({ type: "control_response", response: { subtype: "error", request_id: id, error: "Runvo doesn't support this." } });
       return once("unknown", `Claude Code asks: ${request?.subtype}`);
     }
-    if (options.permissions === "allow" || request.tool_name.startsWith(ownTool)) return answer(id, allowed(request.input));
+    const readMemory = options.memoryIndex && request.tool_name === "Read" && typeof request.input === "object" && request.input !== null && isMemoryFile(Reflect.get(request.input, "file_path"));
+    if (options.permissions === "allow" || request.tool_name.startsWith(ownTool) || readMemory) return answer(id, allowed(request.input));
     begin();
     const text = permissionText(request.tool_name, request.input);
     const ask = askId.parse(Bun.randomUUIDv7());

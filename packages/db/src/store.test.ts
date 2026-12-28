@@ -3,6 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { id } from "@runvo/core";
 import { storeContract } from "@runvo/fakes/store.contract";
 import { createStore, migrateApp, openStore } from "./store";
 
@@ -354,5 +355,50 @@ test("an app database from before shared skills migrates and reopens with the ow
     expect(store.read((tx) => tx.table("skill_revisions").find())).toEqual([]);
   } finally {
     store.close();
+  }
+});
+
+test("a database with shared skills migrates to memories and keeps them in snapshots", async () => {
+  const file = fresh();
+  const old = new Database(file);
+  try {
+    const dir = join(import.meta.dir, "migrations");
+    const previous = readdirSync(dir)
+      .filter((name) => /^\d{3}\.sql$/.test(name) && name < "014.sql")
+      .sort();
+    for (const migration of previous) old.run(readFileSync(join(dir, migration), "utf8"));
+    old.run(`PRAGMA user_version = ${previous.length}`);
+    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", ["owner_set_up", '{"id":"owner_set_up","value":true}']);
+  } finally {
+    old.close(true);
+  }
+  migrateApp(file);
+  const store = openStore(file, small);
+  const memory = id<"knowledge">().parse(Bun.randomUUIDv7());
+  const actor = { service: "app", id: "app" } as const;
+  const version = { id: `${memory}/1`, item_id: memory, version: 1, title: "DB changes", applies_when: "When running tests.", body: "Use a temporary file.", actor, created_at: 1 };
+  const backup = `${file}.backup`;
+  try {
+    expect(store.read((tx) => tx.table("settings").get("owner_set_up")?.value)).toBe(true);
+    store.change((tx) => {
+      const items = tx.table("knowledge_items");
+      const item = { id: memory, project_id: null, kind: "lesson", state: "suggested", version: 1, created_at: 1 } as const;
+      items.add(item);
+      tx.table("knowledge_versions").add(version);
+      expect(items.replace(item, { ...item, state: "in_use" })).toBe(true);
+      tx.table("knowledge_decisions").add({ id: "decision", item_id: memory, version: 1, decision: "approve", actor, at: 2 });
+    });
+    expect(() => store.change((tx) => tx.table("knowledge_versions").replace(version, { ...version, body: "Changed" }))).toThrow("versions never change");
+    await store.snapshot(backup);
+  } finally {
+    store.close();
+  }
+  const restored = openStore(backup, small);
+  try {
+    expect(restored.read((tx) => tx.table("knowledge_versions").get(version.id))).toEqual(version);
+    expect(restored.read((tx) => tx.table("knowledge_items").find({ project_id: null, state: "in_use" })).map(({ id }) => id)).toEqual([memory]);
+    expect(restored.read((tx) => tx.table("knowledge_decisions").find({ item_id: memory })[0]?.decision)).toBe("approve");
+  } finally {
+    restored.close();
   }
 });

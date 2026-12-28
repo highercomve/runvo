@@ -1,7 +1,8 @@
 // Talks to the Antigravity CLI in the Agent Client Protocol (`agy acp`). What it does was seen in M0 and with a fake provider, version 1.6.4.
+
 import { randomUUID } from "node:crypto";
 import { extname, join } from "node:path";
-import { type Activity, type AskId, id as idType, ok, type SessionCheck } from "@runvo/core";
+import { type Activity, type AskId, id as idType, isMemoryRead, MEMORY_FOLDER, ok, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
 import { short, title } from "../claude/activity";
 import { queue } from "../claude/driver";
@@ -60,7 +61,7 @@ function conversation(options: StartOptions): AgentSession {
   const [command = "", ...args] = options.tools.command;
   const ownTool = `mcp_${options.tools.name}_`;
   const wanted = options.model && [options.model, options.effort].filter(Boolean).join("-");
-  const cli = options.spawn(["agy", "acp"], { cwd: START, env });
+  const cli = options.spawn(["agy", "acp", ...(options.memoryIndex ? ["--add-dir", MEMORY_FOLDER] : [])], { cwd: START, env });
   const said = queue<Said>();
   let session = options.session;
   /** Until the conversation is open, agy only tells the old one again. */
@@ -68,6 +69,7 @@ function conversation(options: StartOptions): AgentSession {
   let working = false;
   let open = true;
   let lastWords = "";
+  let indexSent = false;
   /** The conversation has had its first message, with what agy must know about the project. */
   let briefed = false;
   let modelSet = !wanted;
@@ -160,8 +162,13 @@ function conversation(options: StartOptions): AgentSession {
     if (!call) {
       const other = isOurs(from) || name === OWN_QUESTION;
       if (name === OWN_QUESTION) turn.tell = NOBODY_SEES;
-      const about = other ? { kind: "question" as const, title: describeCall("question", from.args).title } : describeCall(name, from.args);
-      call = { activity: { id, ...about, status: "running", begin: Date.now(), input: short(from.args) }, open: true };
+      const remember = name === `${ownTool}remember` || (isOurs(from) && typeof from.args === "object" && from.args !== null && Reflect.get(from.args, "ToolName") === "remember");
+      const about = remember
+        ? { kind: "memory" as const, title: "Suggest a memory" }
+        : other
+          ? { kind: "question" as const, title: describeCall("question", from.args).title }
+          : describeCall(name, from.args);
+      call = { activity: { id, ...about, status: "running", begin: Date.now(), ...(!remember && { input: short(from.args) }) }, open: true };
       (other ? turn.others : turn.calls).set(id, call);
       show(call.activity);
     }
@@ -188,7 +195,10 @@ function conversation(options: StartOptions): AgentSession {
     onCall({ ...call, status: "pending" });
     const ask = { request: from.id, options: choices, tool: call.toolCallId };
     if (call.name === OWN_QUESTION) return choose(ask, false);
-    if (options.permissions === "allow" || isOurs(call)) return choose(ask, true);
+    const path: unknown =
+      typeof call.args === "object" && call.args !== null ? (Reflect.get(call.args, "AbsolutePath") ?? Reflect.get(call.args, "DirectoryPath") ?? Reflect.get(call.args, "Path")) : undefined;
+    const readMemory = options.memoryIndex && isMemoryRead(call.name, path);
+    if (options.permissions === "allow" || isOurs(call) || readMemory) return choose(ask, true);
     const text = permissionText(call.name, call.args);
     const id = askId.parse(Bun.randomUUIDv7());
     const activity: Activity = {
@@ -311,6 +321,7 @@ function conversation(options: StartOptions): AgentSession {
       `The project is in ${options.folder}. Work there, although you start in another folder: begin every shell command with \`cd ${options.folder} && \`, and give whole paths to your file tools.`,
       `If you need an answer from the owner, ask with the tool ask_human, never with ${OWN_QUESTION}.`,
       ...(rules.trim() ? [`These are the project's own rules for agents. Follow them.\n<project-rules>${rules}\n</project-rules>`] : []),
+      ...(options.memoryIndex ? [options.memoryIndex] : []),
       "Your task:",
     ].join("\n\n");
   }
@@ -343,10 +354,12 @@ function conversation(options: StartOptions): AgentSession {
     }
     // Our id comes first, so that `saved` finds the message, and so that a text with "/" at its beginning is no command.
     const mark = `[message ${id}]\n\n`;
-    let next: string | undefined = briefed ? text : `${await briefing()}\n\n${text}`;
+    const intro = briefed ? (indexSent ? undefined : options.memoryIndex) : await briefing();
+    let next: string | undefined = intro ? `${intro}\n\n${text}` : text;
     let stopReason = "cancelled";
     while (next && !turn.interrupted) {
       briefed = true;
+      indexSent = true;
       turn.tell = undefined;
       turn.submitted = true;
       stopReason = await prompt(mark + next);

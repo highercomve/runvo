@@ -55,6 +55,21 @@ function command(jobs: AgentJob[]) {
   return jobs.find((job) => job.do === "agent_command")?.command;
 }
 
+test("a full lifetime request budget refuses questions and denies permissions without opening either", () => {
+  const a = agent();
+  a.launch();
+  a.begin(1);
+  const memories = { open: 0, all: 200 };
+  expect(a.spool({ is: "asks", ask: ask(1), kind: "question", text: "One more?", memories })).toEqual([]);
+  expect(a.facts.waits).toEqual([]);
+  const jobs = a.spool({ is: "asks", ask: ask(2), kind: "permission", text: "Run one more command?", memories });
+  expect(jobs.some(({ do: action }) => action === "agent_open")).toBe(false);
+  expect(command(jobs)).toMatchObject({ do: "decide", ask: ask(2), allow: false });
+  a.spool({ is: "settled", ask: ask(2) });
+  expect(command(a.ended(1, "normal", 0))).toMatchObject({ do: "message", text: expect.stringContaining("this attempt has reached its request limit") });
+  expect(a.facts.ending).toBeUndefined();
+});
+
 test("a live execution that never takes its message stops before going on", () => {
   const a = agent();
   expect(command(a.launch())).toMatchObject({ do: "message", text: "Initial prompt" });

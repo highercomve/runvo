@@ -1,6 +1,6 @@
 // What the server asks of the runner.
 import type * as c from "@runvo/core";
-import { id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, SKILL_NAME, skillFile } from "@runvo/core";
+import { id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, SKILL_NAME, skillFile } from "@runvo/core";
 import { z } from "zod";
 import type { ShimEvent, ShimLine } from "./shim";
 import { shimStart } from "./shim";
@@ -19,6 +19,14 @@ export const sharedSkill = z.strictObject({
 });
 const sharedSkills = z.strictObject({ hash, items: z.array(sharedSkill).min(1).max(MAX_SKILLS) });
 export type SharedSkills = z.infer<typeof sharedSkills>;
+const sharedMemories = z.strictObject({
+  hash,
+  files: z
+    .array(z.strictObject({ path: z.string().max(100).regex(MEMORY_FILE_PATH), text: z.string().max(4500) }))
+    .min(1)
+    .max(2 * MEMORY_LIMIT),
+});
+export type SharedMemories = z.infer<typeof sharedMemories>;
 export const SKILL_LAUNCH_TYPE = "application/x-ndjson";
 /** `owner` is what the epoch counts for, for a step `<run id>/<step>`. */
 export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
@@ -42,6 +50,7 @@ export const launchSpec = z
     /** For `ask_cli` and `account_check`: one short command of the CLI, without the shim. Its answer is the log. */
     ask: z.strictObject({ agent: z.string().min(1), command: z.array(z.string()).min(1) }).optional(),
     skills: sharedSkills.optional(),
+    memories: sharedMemories.optional(),
     env: z.record(z.string(), z.string()),
     secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
     login: z.strictObject({ id: login, folder: z.string() }).optional(),
@@ -174,6 +183,6 @@ export const runnerInputs = {
 /** HTTP over the runner's unix socket: `POST /<request>` with the parameters as a JSON array.
  *  An answer is JSON. `STREAMS` answer with one JSON value per line until they end. A refused parameter is status 400, anything unexpected 500 with `{ error }`. */
 export const RUNNER_SOCKET = "/run/runvo/runner.sock";
-export const RUNNER_PROTOCOL_VERSION = 1;
+export const RUNNER_PROTOCOL_VERSION = 2;
 export const RUNNER_PROTOCOL_HEADER = "x-runvo-protocol";
 export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_spool"];

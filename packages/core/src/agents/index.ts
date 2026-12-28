@@ -1,3 +1,4 @@
+import { requestsFull } from "../knowledge";
 import {
   type AgentCommand,
   type AgentEvent,
@@ -81,6 +82,12 @@ function add({ facts, given }: Change, kind: AgentMessage["kind"], text: string,
 }
 
 const humanWait = (wait: Wait) => wait.for === "question" || wait.for === "finish";
+
+export function agentRequests(facts: AgentFacts | undefined) {
+  if (!facts) return { open: 0, all: 0 };
+  const open = facts.waits.filter((item) => item.for === "question" || (item.for === "permission" && (!item.ask || facts.requests.includes(item.ask)))).length;
+  return { open, all: facts.requests.length };
+}
 
 function checkpointDeadline({ facts, jobs }: Change, at: number) {
   const deadline = at + HUMAN_WAIT_GRACE;
@@ -381,8 +388,19 @@ function spool(change: Change, event: AgentSpoolEvent) {
     facts.lastActivity = event.activity.title;
     if (facts.sessionCheck && event.savedCall !== undefined) facts.sessionCheck = { ...facts.sessionCheck, call: event.savedCall };
   } else if (event.is === "asks" && !facts.result && !facts.requests.includes(event.ask)) {
-    if (facts.requests.length >= 200 || facts.waits.filter((item) => item.for === "question" || item.for === "permission").length >= 20) {
+    const requests = agentRequests(facts);
+    if (requestsFull(requests.open, requests.all)) {
       end(change, { state: "failed", reason: "The agent asked too many questions or permissions." });
+      return;
+    }
+    if (requestsFull(requests.open + (event.memories?.open ?? 0), requests.all + (event.memories?.all ?? 0))) {
+      const text = "Your request was refused because this attempt has reached its request limit.";
+      if (!facts.messages.some((item) => item.kind === "continue" && item.text === text)) add(change, "continue", text);
+      if (event.kind === "permission") {
+        const until = change.given.now + 2 * minute;
+        facts.waits.push({ for: "permission", ask: event.ask, text, until, decision: { allow: false, until } });
+        change.jobs.push({ do: "agent_command", command: { id: change.given.newId(), do: "decide", ask: event.ask, allow: false } }, { do: "agent_time", at: until });
+      }
       return;
     }
     facts.requests.push(event.ask);

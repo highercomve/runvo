@@ -145,6 +145,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         uses: usesOf(spec),
         ...(cli && { cli }),
         ...(spec.skills && { skills: spec.skills.hash }),
+        ...(spec.memories && { memories: spec.memories.hash }),
         ...(signIn ? { signIn: true } : spec.ask ? { cliQuestion: true } : {}),
         ...(spec.agent && { agent: true, session: session ?? spec.execution }),
         ...(spec.login && { loginFolder: spec.login.folder }),
@@ -548,10 +549,11 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     list: async () => journal.uncleaned().map(factsOf),
     async tidy_skills(keep) {
       if (!agents?.shared) return null;
-      const containersUsing = (await containers.list()).flatMap(({ skills }) => (skills ? [skills] : []));
+      const hashes = (row?: { skills?: string; memories?: string }) => [row?.skills, row?.memories].filter((hash) => hash !== undefined);
+      const containersUsing = (await containers.list()).flatMap(hashes);
       await agents.shared.tidy(() => {
-        const preparing = [...beginnings.keys()].flatMap((execution) => journal.row(execution)?.skills ?? []);
-        const inUse = journal.uncleaned().flatMap(({ skills }) => (skills ? [skills] : []));
+        const preparing = [...beginnings.keys()].flatMap((execution) => hashes(journal.row(execution)));
+        const inUse = journal.uncleaned().flatMap(hashes);
         return new Set([...keep, ...containersUsing, ...preparing, ...inUse]);
       });
       return null;

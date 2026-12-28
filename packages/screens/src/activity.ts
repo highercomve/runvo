@@ -2,7 +2,23 @@ import type * as c from "@runvo/core";
 import { box } from "./box";
 import type { ActivityScreen, OpenScreen } from "./interfaces";
 
-const KNOWN_KINDS = new Set<string>(["message", "thinking", "tool_call", "mcp_call", "command", "file_edit", "search", "subagent", "permission", "question", "plan", "usage", "error", "unknown"]);
+const KNOWN_KINDS = new Set<string>([
+  "message",
+  "thinking",
+  "tool_call",
+  "mcp_call",
+  "command",
+  "file_edit",
+  "search",
+  "subagent",
+  "permission",
+  "question",
+  "memory",
+  "plan",
+  "usage",
+  "error",
+  "unknown",
+]);
 
 /** Normalizes any activity kind so an unknown kind from a newer CLI never breaks the page. */
 export function safeActivityKind(kind: unknown): c.ActivityKind {

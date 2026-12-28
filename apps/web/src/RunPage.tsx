@@ -929,6 +929,11 @@ export function RunPage({
             {pickedStep?.approval && pickedStep.state !== "waiting_input" ? <ApprovalPanel key={pickedStep.approval.id} client={client} step={pickedStep} /> : null}
             {isAgentStep ? (
               <div className="space-y-3">
+                {pickedStep?.memories?.length ? (
+                  <p className="text-sm break-words">
+                    <strong>Memories</strong> {pickedStep.memories.map(showHiddenChars).join(", ")}
+                  </p>
+                ) : null}
                 {pickedStep?.skills?.length ? (
                   <p className="text-sm break-words">
                     <strong>Skills</strong> {pickedStep.skills.join(", ")}

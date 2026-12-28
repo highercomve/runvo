@@ -107,6 +107,7 @@ export function ProjectPage({
   onHome,
   onOpenPipeline,
   onNewPipeline,
+  onOpenMemories,
   onOpenRun,
 }: {
   client: Client;
@@ -114,6 +115,7 @@ export function ProjectPage({
   onHome: () => void;
   onOpenPipeline: (id: c.PipelineId) => void;
   onNewPipeline: () => void;
+  onOpenMemories?: () => void;
   onOpenRun: (id: c.RunId) => void;
 }) {
   const projectsView = useWatch(() => client.watch("project.list", {}), [client]);
@@ -173,9 +175,16 @@ export function ProjectPage({
         </>
       }
       right={
-        <button type="button" className="btn btn-primary text-sm" onClick={onNewPipeline}>
-          New pipeline
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {onOpenMemories ? (
+            <button type="button" className="btn text-sm" onClick={onOpenMemories}>
+              Memories
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-primary text-sm" onClick={onNewPipeline}>
+            New pipeline
+          </button>
+        </div>
       }
     >
       <div className="space-y-8">

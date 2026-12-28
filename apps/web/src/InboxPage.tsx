@@ -4,6 +4,7 @@ import { type Device, openInbox, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { AskCard } from "./AskCard";
 import { PageShell, ProblemsList } from "./components";
+import { MemorySuggestions } from "./MemorySuggestions";
 import { Notifications } from "./Notifications";
 import { useScreen } from "./useScreen";
 
@@ -70,6 +71,7 @@ export function InboxPage({
         </div>
 
         <Notifications client={client} device={device} />
+        <MemorySuggestions client={client} onRun={onOpenRun} />
 
         {resolved ? (
           <p role="status" className="text-sm font-semibold" style={{ color: "var(--good)" }}>
@@ -95,7 +97,7 @@ export function InboxPage({
           <div className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
-              Nothing is waiting for your answer right now.
+              No questions or approvals are waiting right now.
             </p>
           </div>
         ) : (

@@ -66,10 +66,7 @@ export interface Connections extends Handles<"connection" | "secret" | "tool"> {
   forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result<{ id: c.SecretId; version: number; as: string }[]>;
   forCheckout(tx: ReadTx, name: string, origin: string, version?: number): c.Result<{ id: c.SecretId; version: number; value: string }>;
 }
-export interface Knowledge extends Handles<"knowledge"> {
-  forStep(project: c.ProjectId, about: string): c.KnowledgeEntry[];
-  tool(attempt: c.AttemptId, call: string, input: unknown): Promise<c.Result<unknown>>;
-}
+export interface Knowledge extends Handles<"knowledge"> {}
 /** Conversations with the main agent, and its control tools. */
 export interface Chat extends Handles<"chat"> {
   message(conversation: c.ConversationId, from: c.Caller, messageId: string, text: string): c.Result<null>;
@@ -117,6 +114,7 @@ export type Services = {
   inbox: Inbox;
   agents: Agents;
   skills: Handles<"skill">;
+  knowledge: Knowledge;
   people: People;
   system: System;
   triggers: Triggers;

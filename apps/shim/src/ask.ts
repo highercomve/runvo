@@ -1,4 +1,5 @@
-// The tool server `ask_human` (MCP over standard input and output). The CLI starts it as the agent's user; it can only hand a question to the shim.
+// The CLI starts this MCP server as the agent’s user. It hands questions and suggestions to the shim.
+import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import { parse } from "./lines";
 
@@ -17,6 +18,21 @@ const tool = {
     required: ["question"],
   },
 };
+const memoryTool = {
+  name: "remember",
+  description: "Suggest a memory for the owner to review. Would this go wrong again without it, and can't it be read from the code? Keep only what a later step needs.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      title: { type: "string", maxLength: 120, description: "One line." },
+      applies_when: { type: "string", maxLength: 300, description: "One sentence: when does this matter?" },
+      body: { type: "string", maxLength: 4000, description: "A few lines." },
+    },
+    required: ["title", "applies_when", "body"],
+    additionalProperties: false,
+  },
+};
+const suggest = process.argv[3] === "--remember";
 const ask = (question: unknown) =>
   new Promise<{ text: string; isError: boolean }>((resolve) => {
     let answer = "";
@@ -38,9 +54,18 @@ for await (const line of console) {
   const params = field(request, "params");
   if (id === undefined) continue;
   if (method === "initialize") say(id, { protocolVersion: field(params, "protocolVersion"), capabilities: { tools: {} }, serverInfo: { name: "runvo", version: "1" } });
-  else if (method === "tools/list") say(id, { tools: [tool] });
+  else if (method === "tools/list") say(id, { tools: suggest ? [tool, memoryTool] : [tool] });
   else if (method === "tools/call" && field(params, "name") === tool.name) {
     const { text, isError } = await ask(field(params, "arguments"));
+    say(id, { content: [{ type: "text", text }], isError });
+  } else if (method === "tools/call" && suggest && field(params, "name") === memoryTool.name) {
+    const args = field(params, "arguments");
+    const remember = { title: field(args, "title"), appliesWhen: field(args, "applies_when"), body: field(args, "body") };
+    // A restarted helper can replay a request. JSON-RPC ids can also be reused.
+    const delivery = createHash("sha256")
+      .update(JSON.stringify([id, remember]))
+      .digest("hex");
+    const { text, isError } = await ask({ remember, delivery });
     say(id, { content: [{ type: "text", text }], isError });
   } else if (method === "ping") say(id, {});
   else process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unknown method" } })}\n`);

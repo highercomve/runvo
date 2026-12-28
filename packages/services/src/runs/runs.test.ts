@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ExecutionId, FileId, PipelineId, RunId } from "@runvo/core";
 import { ok, refuse } from "@runvo/core";
-import type { Backend, Clock, Vault } from "@runvo/ports";
+import { type Backend, type Clock, RUNNER_PROTOCOL_VERSION, type Vault } from "@runvo/ports";
 import { apply } from "./change";
 import { makeWorld, type Play, pipeline, request, savePipeline, script, who } from "./world.test";
 
@@ -538,7 +538,7 @@ test("a gap in a log is shown in the runner's words, and the lines that are left
 
 test("item 2c: a locked runner reported via usage locks the app with its reason", async () => {
   const world = makeWorld(undefined, () => ({
-    usage: async () => ({ diskFreeMb: 0, memoryFreeMb: 0, protocolVersion: 1, locked: "runner db mismatch" }),
+    usage: async () => ({ diskFreeMb: 0, memoryFreeMb: 0, protocolVersion: RUNNER_PROTOCOL_VERSION, locked: "runner db mismatch" }),
   }));
   const program = world.live();
   await program.services.runs.reconcile();
@@ -598,7 +598,7 @@ test("item 9: a runner protocol version mismatch prevents starting and shows the
 test("system status explains a low disk and clears the warning after recovery", async () => {
   let disk: "low" | undefined = "low";
   const world = makeWorld(undefined, () => ({
-    usage: async () => ({ diskFreeMb: 1000, disk, memoryFreeMb: 1000, protocolVersion: 1 }),
+    usage: async () => ({ diskFreeMb: 1000, disk, memoryFreeMb: 1000, protocolVersion: RUNNER_PROTOCOL_VERSION }),
   }));
   const program = world.live();
   await program.services.runs.reconcile();

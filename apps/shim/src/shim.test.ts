@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { cleanUp, done, lab, line, no, token, until } from "./lab-line";
 
@@ -323,4 +324,79 @@ test("a stalled startup file reader is killed at the verification deadline", asy
   expect(at.events()).toEqual([]);
   expect(at.given("Must not arrive")).toBe(0);
   expect(at.agents()).toEqual([]);
+});
+
+test("remember is offered only in suggest mode, spools while the server is away, and does not block finish", async () => {
+  const startTool = (at: ReturnType<typeof lab>, suggest: boolean, socket = `runvo-lab-${at.folder}`) => {
+    const child = Bun.spawn([process.execPath, join(import.meta.dir, "ask.ts"), socket, ...(suggest ? ["--remember"] : [])], { stdin: "pipe", stdout: "pipe" });
+    const lines = child.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
+    return {
+      async call(id: number, method: string, params?: object) {
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+        child.stdin.flush();
+        const { value } = await lines.next();
+        return JSON.parse(value ?? "null");
+      },
+      async close() {
+        child.stdin.end();
+        await child.exited;
+      },
+      async crash() {
+        child.kill("SIGKILL");
+        await child.exited;
+      },
+    };
+  };
+  const readOnly = lab();
+  const read = startTool(readOnly, false);
+  try {
+    const listed = await read.call(1, "tools/list");
+    expect(listed.result.tools.map(({ name }: { name: string }) => name)).toEqual(["ask_human"]);
+  } finally {
+    await read.close();
+  }
+
+  const at = lab({ remember: true });
+  const shim = at.start();
+  const before = await line(at.folder);
+  await before.ask({ do: "message", text: "until carry-on\nsay Done" });
+  await until("the turn starts", () => at.count("turn_began") === 1);
+  before.close();
+  const input = { name: "remember", arguments: { title: "Cache", applies_when: "When checking changes.", body: "Run the cache first." } };
+  const proxyName = `runvo-lost-tool-reply-${process.pid}`;
+  const proxy = createServer((socket) => {
+    const shim = connect(`\0runvo-lab-${at.folder}`);
+    // Forward the request and withhold its reply until the helper is killed.
+    socket.pipe(shim);
+    shim.resume();
+    socket.on("close", () => shim.destroy());
+  });
+  await new Promise<void>((resolve) => proxy.listen(`\0${proxyName}`, resolve));
+  const interrupted = startTool(at, true, proxyName);
+  try {
+    const reply = interrupted.call(2, "tools/call", input);
+    await until("the memory is on disk", () => at.count("remember") === 1);
+    await interrupted.crash();
+    expect(await reply).toBeNull();
+  } finally {
+    proxy.close();
+  }
+  const tool = startTool(at, true);
+  try {
+    const listed = await tool.call(1, "tools/list");
+    expect(listed.result.tools.map(({ name }: { name: string }) => name)).toEqual(["ask_human", "remember"]);
+    for (let i = 0; i < 2; i++) {
+      expect(await tool.call(2, "tools/call", input)).toMatchObject({ result: { content: [{ text: "Handed over. It is used only if the owner approves it" }], isError: false } });
+    }
+    expect(at.count("remember")).toBe(1);
+    expect(at.count("asks")).toBe(0);
+    writeFileSync(at.file("carry-on"), "");
+    await until("the turn ends", () => at.count("turn_ended") === 1);
+    const back = await line(at.folder);
+    expect(await back.ask({ do: "finish", turn: 1 }, "finish-after-reconnect")).toEqual(done);
+    expect(await shim.exited).toBe(0);
+    expect(back.heard.filter(({ is }) => is === "remember")).toEqual(at.events().filter(({ is }) => is === "remember"));
+  } finally {
+    await tool.close();
+  }
 });

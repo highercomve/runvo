@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { agentStep, buttonName, id, knowledgeKind, knowledgeState, runState, skillFile, stepName, values } from "@runvo/core";
+import { agentStep, buttonName, id, memoryState, memoryText, runState, skillFile, stepName, values } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -17,7 +17,6 @@ const page = { next: z.string().optional() };
 const perProject = { project: project.optional(), ...page };
 const name = z.string().trim().min(1).max(100);
 const settings = z.record(z.string(), z.unknown());
-const source = z.strictObject({ kind: z.enum(["link", "run", "commit", "issue", "file", "person"]), ref: z.string(), atCommit: z.string().optional(), quote: z.string().optional() });
 const connectionKind = z.enum(["github", "gitlab", "gmail", "telegram", "slack", "tool", "secret"]);
 
 /** The question of every operation. The server checks each request against it. */
@@ -88,23 +87,24 @@ export const inputs = {
   "secret.switch": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId>, on: z.boolean() }),
   "secret.delete": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId> }),
   "tool.sign_in": z.strictObject({ tool: z.string() }),
-  "knowledge.search": z.strictObject({ ...perProject, words: z.string().optional(), state: knowledgeState.optional() }),
+  "knowledge.search": z.strictObject({ ...perProject, global: z.literal(true).optional(), state: memoryState.optional() }),
   "knowledge.get": z.strictObject({ id: knowledge }),
   "knowledge.save": z.strictObject({
     id: knowledge.optional(),
-    basedOn: z.int().optional(),
-    entry: z.strictObject({
-      project: project.optional(),
-      kind: knowledgeKind,
-      topic: z.string(),
-      title: z.string().min(1),
-      appliesWhen: z.string(),
-      body: z.string().min(1),
-      fromInternet: z.boolean(),
-      sources: z.array(source),
-    }),
+    basedOn: z.int().positive().optional(),
+    project: project.nullable(),
+    entry: memoryText,
+    restore: z.int().positive().optional(),
   }),
-  "knowledge.decide": z.strictObject({ ids: z.array(knowledge).min(1), decision: z.enum(["approve", "reject", "still_true", "retire"]), reason: z.string().optional() }),
+  "knowledge.decide": z.strictObject({
+    items: z
+      .array(z.strictObject({ id: knowledge, version: z.int().positive() }))
+      .min(1)
+      .max(200),
+    decision: z.enum(["approve", "reject", "retire"]),
+    reason: z.string().max(4000).optional(),
+    edit: memoryText.optional(),
+  }),
   "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: z.string() }),
   "chat.list": z.strictObject(page),
   "chat.open": z.union([

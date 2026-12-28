@@ -4,7 +4,7 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { AgentDriver, AgentProcess, AgentSession, Said } from "@runvo/agents";
-import { id, reached, sessionTurn } from "@runvo/core";
+import { id, memoryText, REQUEST_LIMIT, reached, sessionTurn } from "@runvo/core";
 import { SHIM_FILES, type ShimAnswer, type ShimCommand, type ShimEvent, shimCommand, shimStart } from "@runvo/protocol";
 import { z } from "zod";
 import { openLines } from "./files";
@@ -44,8 +44,8 @@ const WAITS = {
 const SPOOL_LIMIT = 200 * 1024 * 1024;
 /** Kept free in the spool for its last event. */
 const LAST_EVENT = 200;
-const OPEN_QUESTIONS = 20;
-const ALL_QUESTIONS = 200;
+const HANDED = "Handed over. It is used only if the owner approves it";
+const suggestion = z.strictObject({ remember: memoryText, delivery: z.string().min(1).max(200) });
 /** As the program `timeout` says it. */
 const TIMED_OUT = 124;
 
@@ -71,6 +71,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
 
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
+  const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
+  const askCommand = start.remember ? [...around.askCommand, "--remember"] : around.askCommand;
   let sessionCheck = start.session ? start.sessionCheck : { turns: [] };
   let ownerAnswer = false;
   for (const event of spool.old) {
@@ -118,11 +120,12 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     progress.note(whole);
     for (const follow of followers) follow();
     if (whole.is === "log_limit") void leave(1);
+    return whole.is === event.is;
   }
 
   // Turns
   const processKeys = () => new Set(around.processes().map((one) => one.key));
-  const isAskServer = (one: Running) => one.parent === cli?.pid && one.command === `${around.askCommand.join("\0")}\0`;
+  const isAskServer = (one: Running) => one.parent === cli?.pid && one.command === `${askCommand.join("\0")}\0`;
   const endLeftovers = () => endAll(() => around.processes().filter((one) => one.pid !== cli?.pid && !quiet.has(one.key) && !isAskServer(one)));
   function pause(why: "work_limit" | "timeout") {
     if (paused) return;
@@ -302,16 +305,27 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     if (!asked.success) return no("Your question wasn't sent: it needs a text of at most 8,000 characters and at most 20 choices of 200 characters.");
     const { question: text, choices } = asked.data;
     if (!progress.active || cut) return no("Your question wasn't sent: ask while you work on something.");
-    if (progress.asked.has(questionKey(text, choices))) return { sent: true, text: SENT };
-    if (progress.questions.all >= ALL_QUESTIONS) return no("Your question wasn't sent: this step has asked too often. Decide yourself.");
-    if (progress.questions.open >= OPEN_QUESTIONS) return no("Your question wasn't sent: too many are open. End your turn; the answers will come as the next message.");
-    record({ is: "asks", ask: askId.parse(Bun.randomUUIDv7()), kind: "question", text, ...(choices?.length && { choices }) });
-    return { sent: true, text: SENT };
+    const receipt = start.remember ? "Your question was handed over. End your turn to hear the answer or why it was refused." : SENT;
+    if (progress.asked.has(questionKey(text, choices))) return { sent: true, text: receipt };
+    if (progress.questions.all >= REQUEST_LIMIT.all) return no("Your question wasn't sent: this step has asked too often. Decide yourself.");
+    if (progress.questions.open >= REQUEST_LIMIT.open) return no("Your question wasn't sent: too many are open. End your turn; the answers will come as the next message.");
+    return record({ is: "asks", ask: askId.parse(Bun.randomUUIDv7()), kind: "question", text, ...(choices?.length && { choices }) }) ? { sent: true, text: receipt } : no("Your question wasn't sent.");
   }
-  /** Anything of the agent can talk here, so it can only ask. */
+  function handOver(value: unknown): { sent: boolean; text: string } {
+    if (typeof value !== "object" || value === null || !("remember" in value)) return ask(value);
+    const parsed = suggestion.safeParse(value);
+    if (!start.remember || !parsed.success) return { sent: false, text: "This memory could not be handed over. Check the fields and their lengths." };
+    const { remember: text, delivery } = parsed.data;
+    if (delivered.has(delivery)) return { sent: true, text: HANDED };
+    if (cut || !progress.active || !record({ is: "remember", call: id<"knowledge">().parse(Bun.randomUUIDv7()), delivery, text }))
+      return { sent: false, text: "This memory could not be handed over." };
+    delivered.add(delivery);
+    return { sent: true, text: HANDED };
+  }
+  /** Anything of the agent can talk here, so it can only ask or suggest. */
   function onAgent(socket: Socket) {
     if (sockets.size > 100) return void socket.destroy();
-    readLines(socket, 64 * 1024, (value) => socket.end(`${JSON.stringify(ask(value))}\n`));
+    readLines(socket, 64 * 1024, (value) => socket.end(`${JSON.stringify(handOver(value))}\n`));
   }
 
   const alive = () => {
@@ -374,7 +388,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       session: resume,
       sessionCheck,
       folder: around.workspace,
-      tools: { name: "runvo", command: around.askCommand },
+      tools: { name: "runvo", command: askCommand },
+      ...(start.memoryIndex && { memoryIndex: start.memoryIndex }),
       spawn(command, options) {
         if (cut) throw new Error("The shim has stopped.");
         const started = around.spawn(command, { ...options, env: { ...start.env, ...options.env } });
