@@ -73,6 +73,7 @@ const resumeTargets = (facts: RunFacts, steps: Attempt[]) => {
 const canResume = (attempt: Attempt) => attempt.resumeUntil !== undefined || (!attempt.mayHaveRun && !attempt.filesReleased);
 const needsSendAgain = (attempt: Attempt) => attempt.agent?.messages.some((item) => item.state === "in_doubt");
 const hasReadyPending = (facts: RunFacts, steps: Attempt[]) => !facts.wantStop && steps.some((entry) => entry.state === "pending" && !entry.held && ready(facts, steps, entry));
+const quotaWaits = (attempt: Attempt) => (attempt.state === "waiting_input" ? (attempt.agent?.waits.filter((wait) => wait.for === "quota") ?? []) : []);
 
 function buttons(facts: RunFacts): Button[] {
   const steps = current(facts);
@@ -82,6 +83,7 @@ function buttons(facts: RunFacts): Button[] {
   };
   const restartList = facts.restart ? restartRoots(facts.restart) : [];
   const restartingList = restartingRoots(facts);
+  const restartingSteps = affected(facts, steps, [...restartList, ...restartingList]);
   const stoppable = (attempt: Attempt) =>
     active(attempt) || restartingList.includes(attempt.step) || restartList.includes(attempt.step) || (attempt.state === "pending" && !facts.wantStop && ready(facts, steps, attempt));
   if (!facts.wantStop && (facts.restart || steps.some(stoppable))) add("stop_run", undefined);
@@ -113,6 +115,7 @@ function buttons(facts: RunFacts): Button[] {
   }
   for (const attempt of steps) {
     if ((!attempt.held || restartList.includes(attempt.step)) && stoppable(attempt)) add("stop_step", attempt);
+    if (!facts.wantStop && !attempt.held && !restartingSteps.includes(attempt) && quotaWaits(attempt).length) add("try_now", attempt);
     if (
       failed(attempt) &&
       entryOf(facts, attempt.step)?.step.type !== "approval" &&
@@ -311,6 +314,8 @@ function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefi
 
 function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, given: Given, jobs: RunJob[]) {
   const stop = event.button === "stop_run" || event.button === "stop_step";
+  const tryNow = event.button === "try_now";
+  const quotaChanged = "The quota wait has changed or ended.";
   if (!stop && event.basis !== facts.basis) return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
   const steps = current(facts);
   const target = steps.find((attempt) => attempt.step === event.step);
@@ -319,7 +324,12 @@ function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, given: Gi
     return ok(null);
   }
   const button = buttons(facts).find((button) => button.name === event.button && button.step === event.step);
-  if (!button) return refuse("not_allowed", "That action is no longer available.");
+  if (!button) return refuse("not_allowed", tryNow ? quotaChanged : "That action is no longer available.");
+  if (tryNow && target) {
+    if (!quotaWaits(target).some((wait) => given.now < wait.until)) return refuse("changed_meanwhile", quotaChanged);
+    updateAgent(facts, target, { is: "try_quota_now" }, given, jobs);
+    return ok(null);
+  }
   if (button.needsSendAgain && event.sendAgain === undefined) return refuse("not_allowed", "Choose whether to send the answer again.");
   if (event.button === "continue_anyway" && target) target.toleratedBy = event.by;
   if (event.button === "restart_step" && target) {
@@ -796,8 +806,8 @@ function schedule(facts: RunFacts, given: Given, jobs: RunJob[]) {
   }
 }
 
-/** What a tap refers to: the buttons, and the attempts they are about. While this stays the same, an open page stays valid. */
-const meaning = (facts: RunFacts) => JSON.stringify([buttons(facts), current(facts).map((attempt) => attempt.id)]);
+/** An open page stays valid while the buttons, their attempts and the quota waits stay the same. */
+const meaning = (facts: RunFacts) => JSON.stringify([buttons(facts), current(facts).map((attempt) => [attempt.id, quotaWaits(attempt).map((wait) => wait.until)])]);
 
 export const runRules: RunRules = {
   begin(id, compiled, inputs, given) {

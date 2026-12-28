@@ -397,7 +397,7 @@ describe("openRunView sendAgain", () => {
     });
     const screen = openRunView(fake.client, memoryDevice(), runId);
     const btn = run.buttons[0];
-    if (btn) screen.press(btn, true);
+    if (btn) screen.press(btn, run.basis, true);
     await new Promise((r) => setTimeout(r, 10));
     expect(fake.calls).toContainEqual({
       action: "run.press",

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AskId, ExecutionId, PipelineId, ProjectId, RunId } from "@runvo/core";
+import type { AskId, Button, ExecutionId, PipelineId, ProjectId, RunId } from "@runvo/core";
 import { ok, refuse } from "@runvo/core";
 import { fakeClient, sampleId, sampleRun } from "@runvo/fakes";
 import {
@@ -192,7 +192,7 @@ test("openRun follows the busy step until a person picks one, and keeps confirm 
   if (!restartBtn) return;
 
   // Open confirmation at basis 8
-  screen.press(restartBtn);
+  screen.press(restartBtn, current.basis);
   expect(screen.now().confirm?.text).toContain("prepare");
   expect(screen.now().confirm?.text).toContain("test");
   expect(client.asked.filter((a) => a.action === "run.press")).toHaveLength(0);
@@ -212,7 +212,7 @@ test("openRun follows the busy step until a person picks one, and keeps confirm 
   expect(screen.now().problems).toEqual([{ code: "changed_meanwhile", text: "The run moved on." }]);
 
   // Next action clears problems
-  screen.press(restartBtn);
+  screen.press(restartBtn, current.basis);
   expect(screen.now().problems).toEqual([]);
   const res2 = await screen.confirm(true);
   expect(res2.ok).toBe(true);
@@ -236,16 +236,40 @@ test("openRun sends stop_run directly when runsAgain is empty and puts refusal i
   expect(stopBtn).toBeDefined();
   if (!stopBtn) return;
 
-  screen.press(stopBtn);
+  screen.press(stopBtn, run.basis);
   await flush();
   expect(screen.now().confirm).toBeUndefined();
   expect(screen.now().problems).toEqual([{ code: "unavailable", text: "Runner busy." }]);
 
   fail = false;
-  screen.press(stopBtn);
+  screen.press(stopBtn, run.basis);
   await flush();
   expect(screen.now().problems).toEqual([]);
   expect(client.asked.filter((a) => a.action === "run.press")).toHaveLength(2);
+  screen.close();
+});
+
+test("Try now sends the rendered basis after a refresh and shows a late refusal", async () => {
+  const tryNow: Button = { name: "try_now", step: "prepare", runsAgain: [] };
+  let run = sampleRun({ basis: "quota-1", buttons: [tryNow] });
+  const client = fakeClient({
+    "run.get": () => ok(run),
+    "run.press": ({ basis }) => (basis === run.basis ? ok(run) : refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.")),
+  });
+  const screen = openRun(client, fakeDevice(), run.id);
+  await flush();
+  const rendered = screen.now().run;
+  if (rendered.is !== "ready" || !rendered.value.buttons[0]) throw new Error("Missing Try now button");
+  const button = rendered.value.buttons[0];
+  expect(words.button(button).label).toBe("Try now");
+  run = { ...run, basis: "quota-2", buttons: [{ ...tryNow }] };
+  client.tell({ number: 1, is: "run", run });
+  screen.press(button, rendered.value.basis);
+  screen.press(button, rendered.value.basis);
+  await flush();
+  expect(screen.now().confirm).toBeUndefined();
+  expect(client.asked.filter((a) => a.action === "run.press")).toEqual([{ action: "run.press", input: { id: run.id, button: "try_now", step: "prepare", basis: "quota-1" } }]);
+  expect(screen.now().problems).toEqual([{ code: "changed_meanwhile", text: "The run changed. Check it again before choosing an action." }]);
   screen.close();
 });
 
@@ -583,8 +607,8 @@ test("openRunView navigates to new run on restart_run and ignores double-taps wh
   });
   await flush();
 
-  screen.press({ name: "restart_run", runsAgain: [] });
-  screen.press({ name: "restart_run", runsAgain: [] });
+  screen.press({ name: "restart_run", runsAgain: [] }, current.basis);
+  screen.press({ name: "restart_run", runsAgain: [] }, current.basis);
   await flush();
 
   expect(pressCalls).toBe(1);
@@ -708,7 +732,7 @@ test("openRunView requires confirmation saying step may already have done someth
   const screen = openRunView(client, fakeDevice(), current.id);
   await flush();
 
-  screen.press({ name: "continue_anyway", step: "test", runsAgain: [] });
+  screen.press({ name: "continue_anyway", step: "test", runsAgain: [] }, current.basis);
   expect(screen.now().confirm?.text).toContain("may already have done something");
   expect(client.asked.filter((a) => a.action === "run.press").length).toBe(0);
 
@@ -803,9 +827,9 @@ test("openRunView gives Stop its own double-tap guard and forwards checking id f
   const screen = openRunView(client, fakeDevice(), current.id, { onChecking: (id) => checkingIds.push(id) });
   await flush();
 
-  screen.press({ name: "restart_run", runsAgain: [] });
+  screen.press({ name: "restart_run", runsAgain: [] }, current.basis);
   // While restart_run is pending, stop_run MUST still go through immediately
-  screen.press({ name: "stop_run", runsAgain: [] });
+  screen.press({ name: "stop_run", runsAgain: [] }, current.basis);
   await flush();
   resolveRestart?.();
   await flush();

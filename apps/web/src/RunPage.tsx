@@ -19,7 +19,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ActivityPanel } from "./ActivityPanel";
 import { AskCard } from "./AskCard";
-import { AskPill, breakableName, CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
+import { AskPill, breakableName, CheckingBanner, DrawingView, localTime, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 const ROW_HEIGHT = 20;
@@ -274,6 +274,7 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
 }
 
 const isStopButton = (button: c.Button) => button.name === "stop_run" || button.name === "stop_step";
+
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 function ActionButton({ button, compiled, disabled, onPress }: { button: c.Button; compiled: c.Compiled; disabled?: boolean; onPress: (button: c.Button, el: HTMLButtonElement) => void }) {
@@ -615,6 +616,7 @@ export function RunPage({
   const run = state.run.value;
   const pickedName = state.picked;
   const pickedStep = run.steps.find((s) => s.name === pickedName);
+  const quotaReset = pickedStep?.quotaUntil === undefined ? undefined : localTime(pickedStep.quotaUntil, ["en-GB"]);
   const executionId = pickedStep?.executions.at(-1);
   const stepEnded = pickedStep ? FINAL_STATES.has(pickedStep.state) : false;
   const pickedCompiled = pickedStep ? run.compiled.steps.find((s) => s.step.id === pickedStep.name) : undefined;
@@ -629,7 +631,7 @@ export function RunPage({
   const pressButton = (b: c.Button, el: HTMLButtonElement) => {
     lastTargetRef.current = b.step ? "step" : "run";
     lastButtonRef.current = el;
-    screen?.press(b);
+    screen?.press(b, run.basis);
   };
 
   const cancelConfirm = () => {
@@ -881,6 +883,14 @@ export function RunPage({
                   </dl>
                 ) : null}
               </section>
+            ) : quotaReset ? (
+              <div className="text-sm">
+                <p>{showHiddenChars(pickedStep?.reason ?? "The usage limit is reached.")}</p>
+                <p>
+                  {pickedStep?.waitsFor?.length ? "The quota wait ends at" : "Goes on at"} {quotaReset.time}
+                  {quotaReset.sameDay ? "" : ` on ${quotaReset.date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}.
+                </p>
+              </div>
             ) : pickedStep?.reason ? (
               <p className="text-sm" style={{ color: "var(--bad)" }}>
                 {showHiddenChars(pickedStep.reason)}
@@ -903,10 +913,10 @@ export function RunPage({
                       .slice(0, 1)
                       .map((resumeBtn) => (
                         <div key={resumeBtn.name} className="flex flex-wrap gap-2">
-                          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, true)}>
+                          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, run.basis, true)}>
                             Send my answer again
                           </button>
-                          <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, false)}>
+                          <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, run.basis, false)}>
                             Go on without it
                           </button>
                         </div>

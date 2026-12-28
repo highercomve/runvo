@@ -116,7 +116,7 @@ export interface EditorScreen
 }
 export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
   pick(step?: c.StepName): void;
-  press(button: c.Button, sendAgain?: boolean): void;
+  press(button: c.Button, basis: string, sendAgain?: boolean): void;
   confirm(yes: boolean, sendAgain?: boolean): Promise<c.Result<null>>;
 }
 export interface LogScreen extends Screen<{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[]; matchIndex: number; loadedTail: boolean }> {

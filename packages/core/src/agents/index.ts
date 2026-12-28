@@ -164,7 +164,7 @@ function checkLeft(change: Change) {
   else if (left.calls <= 0 && !facts.grant) open(change, { for: "work_limit", ask: askId.parse(given.newId()), text: agentText("work_limit") });
 }
 
-function calculate(change: Change) {
+function calculate(change: Change, checkpoint: boolean) {
   const { facts, given, settings } = change;
   if (facts.box === "off" && !facts.ending) checkLeft(change);
   if (facts.ending) {
@@ -176,18 +176,12 @@ function calculate(change: Change) {
     }
     return;
   }
-  if (
-    facts.result ||
-    facts.box !== "ready" ||
-    facts.active ||
-    facts.command ||
-    facts.waits.length ||
-    facts.tryAt !== undefined ||
-    facts.checkpointed ||
-    facts.awaitTurn !== undefined ||
-    facts.interrupting
-  )
+  if (facts.result || facts.box !== "ready" || facts.active || facts.command || facts.checkpointed || facts.awaitTurn !== undefined || facts.interrupting) return;
+  if (facts.waits.length) {
+    if ((checkpoint || facts.waits.some((wait) => wait.for === "quota")) && facts.waits.every((wait) => wait.for !== "permission")) tell(change, "checkpoint");
     return;
+  }
+  if (facts.tryAt !== undefined) return;
   warning(change);
   if (due(facts).length) tell(change, "message");
   else if (settings.interactive && !facts.finishAllowed) open(change, { for: "finish", ask: askId.parse(given.newId()), text: agentText("finish") });
@@ -480,7 +474,12 @@ export const agentRules: AgentRules = {
     else if (event.is === "gone") gone(change, event);
     else if (event.is === "end") end(change, event.ending);
     else if (event.is === "time") expire(change);
-    else if (event.is === "decision_taken")
+    else if (event.is === "try_quota_now" && !facts.ending && !facts.result) {
+      if (facts.waits.some((wait) => wait.for === "quota" && wait.until > given.now)) {
+        facts.waits = facts.waits.filter((wait) => wait.for !== "quota");
+        delete facts.tryAt;
+      }
+    } else if (event.is === "decision_taken")
       facts.waits = facts.waits.map((wait) => (wait.for === "permission" && wait.ask === event.ask && wait.decision ? { ...wait, decision: { allow: wait.decision.allow } } : wait));
     else if (event.is === "signed_in") facts.waits = facts.waits.filter((wait) => wait.for !== "sign_in");
     else if (event.is === "output_checked" && !facts.ending && !facts.active && facts.outputCheck?.turn === event.turn && !facts.outputCheck.valid) {
@@ -495,22 +494,8 @@ export const agentRules: AgentRules = {
     else if (event.is === "command_refused" && facts.command?.wire.id === event.id) {
       if (event.why === "too_late" || (!facts.active && "turn" in facts.command.wire && facts.command.wire.turn === facts.turn)) facts.awaitTurn = facts.turn;
       delete facts.command;
-    } else if (
-      event.is === "checkpoint" &&
-      facts.box === "ready" &&
-      !facts.active &&
-      !facts.command &&
-      !facts.ending &&
-      !facts.result &&
-      facts.waits.length &&
-      facts.waits.every((wait) => wait.for !== "permission") &&
-      !facts.checkpointed &&
-      !facts.interrupting &&
-      facts.awaitTurn === undefined
-    ) {
-      tell(change, "checkpoint");
     }
-    calculate(change);
+    calculate(change, event.is === "checkpoint");
     return { facts, jobs };
   },
   resume(old, sendAgain, given) {

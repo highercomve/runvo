@@ -60,7 +60,7 @@ export type RunFacts = {
   endedAt?: Time;
   restartsExpired?: boolean;
 };
-export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway"]);
+export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway", "try_now"]);
 export type ButtonName = z.infer<typeof buttonName>;
 export type Button = {
   name: ButtonName;

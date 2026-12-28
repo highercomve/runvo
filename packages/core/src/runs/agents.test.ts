@@ -1,20 +1,23 @@
 import { expect, test } from "bun:test";
-import { type AgentEvent, type AgentStep, type Compiled, type Given, id, type RunEvent, type RunJob } from "../types";
+import { type AgentEvent, type AgentStep, type ButtonName, type Compiled, type Given, id, type RunEvent, type RunJob } from "../types";
 import { runRules } from "./index";
 
 const uuid = (number: number) => `01890f3d-4f4a-7000-8000-${String(number).padStart(12, "0")}`;
 const ask = id<"ask">().parse(uuid(1));
 const secondAsk = id<"ask">().parse(uuid(2));
 
-function run() {
+function run(parallel = false) {
   let number = 2;
   const given: Given = { now: 0, newId: () => uuid(++number) };
   const owner = { user: id<"user">().parse(given.newId()) };
   const step: AgentStep = { id: "review", type: "agent", prompt: "Review the result." };
-  const plan: Compiled = { pipeline: { name: "Review", version: 1, steps: [step] }, steps: [{ step, after: [] }] };
+  const sibling: AgentStep = { ...step, id: "sibling" };
+  const plan: Compiled = parallel
+    ? { pipeline: { name: "Review", version: 1, steps: [{ id: "both", parallel: [step, sibling] }] }, steps: [step, sibling].map((step) => ({ step, group: "both", after: [] })) }
+    : { pipeline: { name: "Review", version: 1, steps: [step] }, steps: [{ step, after: [] }] };
   let { facts } = runRules.begin(id<"run">().parse(given.newId()), plan, {}, given);
-  const attempt = () => {
-    const value = facts.attempts.at(-1);
+  const attempt = (name = step.id) => {
+    const value = facts.attempts.findLast((entry) => entry.step === name);
     if (!value) throw new Error("Missing attempt");
     return value;
   };
@@ -27,7 +30,7 @@ function run() {
   const message = (event: Extract<AgentEvent, { is: "spool" | "gone" | "command_refused" | "output_checked" }>, launchVersion = attempt().launchVersion ?? 0) =>
     apply({ is: "agent", attempt: attempt().id, launchVersion, event });
   const action = (event: Extract<AgentEvent, { ask: unknown }>) => apply({ is: "agent", attempt: attempt().id, event });
-  const tap = (button: "resume_step" | "restart_step", sendAgain?: boolean) => apply({ is: "tap", button, step: step.id, basis: facts.basis, by: owner, sendAgain });
+  const tap = (button: ButtonName, sendAgain?: boolean, basis = facts.basis, name = step.id) => apply({ is: "tap", button, step: name, basis, by: owner, sendAgain });
   const time = () => apply({ is: "time" });
   function advanceEpoch() {
     time();
@@ -35,7 +38,7 @@ function run() {
     time();
     time();
   }
-  return { attempt, message, action, tap, time, advanceEpoch, apply, buttons: () => runRules.buttons(facts) };
+  return { attempt, message, action, tap, time, advanceEpoch, apply, given, basis: () => facts.basis, buttons: () => runRules.buttons(facts) };
 }
 
 function sent(jobs: RunJob[]) {
@@ -43,6 +46,129 @@ function sent(jobs: RunJob[]) {
   if (work?.do !== "message") throw new Error("Missing agent message");
   return work;
 }
+
+function quotaRun({ question = false, parallel = false } = {}) {
+  const r = run(parallel);
+  r.time();
+  const prompt = sent(r.message({ is: "spool", event: { is: "ready", number: 1, at: 0, session: "saved" } }));
+  r.message({ is: "spool", event: { is: "turn_began", number: 2, at: 0, turn: 1, message: prompt.id } });
+  if (question) r.message({ is: "spool", event: { is: "asks", number: 3, at: 0, ask, kind: "question", text: "Which result?" } });
+  const until = 900_000;
+  const jobs = r.message({ is: "spool", event: { is: "turn_ended", number: 4, at: 0, turn: 1, how: "quota", calls: { total: 1, open: [], failed: [] }, until } });
+  const checkpoint = jobs.find((job) => job.do === "agent_command")?.command;
+  const saved = () => {
+    r.message({ is: "spool", event: { is: "checkpointed", number: 5, at: 0 } });
+    r.message({ is: "gone", spool: "read" });
+  };
+  const ready = () => sent(r.message({ is: "spool", event: { is: "ready", number: 1, at: r.given.now } }));
+  return { ...r, until, checkpoint, saved, ready };
+}
+
+test("Try now keeps the attempt and lets only one tap end each quota wait", () => {
+  const r = quotaRun();
+  const original = r.attempt();
+  const basis = r.basis();
+  expect(r.buttons()).toContainEqual({ name: "try_now", step: "review", runsAgain: [] });
+  r.saved();
+  r.tap("try_now");
+  expect(r.time()).toContainEqual(expect.objectContaining({ do: "launch", attempt: original.id }));
+  const command = r.ready();
+  expect(command.text).toBe("Continue.");
+  expect(r.attempt()).toMatchObject({ id: original.id, epoch: original.epoch, agent: { session: "saved", goingOn: 1 } });
+  expect(() => r.tap("try_now", undefined, basis)).toThrow("The run changed.");
+  r.message({ is: "spool", event: { is: "turn_began", number: 2, at: 0, turn: 1, message: command.id } });
+  r.message({ is: "spool", event: { is: "turn_ended", number: 3, at: 0, turn: 1, how: "quota", calls: { total: 1, open: [], failed: [] }, until: r.until + 60_000 } });
+  expect(r.buttons()).toContainEqual({ name: "try_now", step: "review", runsAgain: [] });
+  expect(r.attempt().agent?.waits).toMatchObject([{ for: "quota", until: r.until + 60_000 }]);
+  expect(() => r.tap("try_now", undefined, basis)).toThrow("The run changed.");
+  r.tap("try_now");
+  expect(r.attempt().agent?.waits).toEqual([]);
+});
+
+test("Try now leaves a question open and sends the due messages after the answer", () => {
+  const r = quotaRun({ question: true });
+  r.saved();
+  expect(r.tap("try_now")).toEqual([]);
+  expect(r.attempt().state).toBe("waiting_input");
+  expect(r.attempt().agent?.waits).toMatchObject([{ for: "question", ask }]);
+  r.action({ is: "answer", ask, text: "The first." });
+  r.time();
+  expect(r.ready().text).toBe("Continue.\n\nYou asked: Which result?\nAnswer: The first.");
+});
+
+test.each(["tap", "timer"] as const)("a quota %s wakes a checkpointed session in the same attempt", (wake) => {
+  const r = quotaRun();
+  const original = r.attempt();
+  expect(r.checkpoint).toMatchObject({ do: "checkpoint", turn: 1 });
+  if (wake === "tap") r.tap("try_now");
+  else {
+    r.given.now = r.until;
+    r.apply({ is: "agent", attempt: original.id, event: { is: "time" } });
+  }
+  r.saved();
+  expect(r.attempt().quiet).toBe(true);
+  expect(r.time()).toContainEqual(expect.objectContaining({ do: "launch", attempt: original.id }));
+  expect(r.attempt()).toMatchObject({ id: original.id, epoch: original.epoch, agent: { session: "saved" } });
+  expect(r.ready().text).toBe("Continue.");
+});
+
+test.each(["reset", "stop", "restart"] as const)("a Try now tap after %s changes nothing", (after) => {
+  const r = quotaRun();
+  const basis = r.basis();
+  if (after === "reset") r.given.now = r.until;
+  if (after === "stop") r.tap("stop_step");
+  if (after === "restart") {
+    r.tap("restart_step");
+    r.time();
+  }
+  const before = r.attempt();
+  expect(() => r.tap("try_now", undefined, basis)).toThrow(after === "reset" ? "The quota wait has changed or ended." : "The run changed.");
+  expect(r.attempt()).toBe(before);
+  if (after === "reset") {
+    r.apply({ is: "agent", attempt: before.id, event: { is: "time" } });
+    r.saved();
+    r.time();
+    expect(r.ready().text).toBe("Continue.");
+  }
+});
+
+test("Try now goes on before the retry delay when the quota container was lost", () => {
+  const r = quotaRun();
+  const original = r.attempt();
+  r.message({ is: "gone", spool: "read" });
+  expect(r.attempt().agent?.tryAt).toBeGreaterThan(r.given.now);
+  r.tap("try_now");
+  expect(r.time()).toContainEqual(expect.objectContaining({ do: "launch", attempt: original.id }));
+  expect(r.ready().text).toBe("Continue.");
+});
+
+test("one Try now closes overlapping quota waits and an older basis cannot clear them", () => {
+  const r = quotaRun();
+  const basis = r.basis();
+  r.message({ is: "spool", event: { is: "turn_began", number: 5, at: 0, turn: 2 } });
+  r.message({ is: "spool", event: { is: "turn_ended", number: 6, at: 0, turn: 2, how: "quota", calls: { total: 1, open: [], failed: [] }, until: r.until + 60_000 } });
+  expect(r.attempt().agent?.waits).toHaveLength(2);
+  expect(() => r.tap("try_now", undefined, basis)).toThrow("The run changed.");
+  r.given.now = r.until;
+  const latest = r.basis();
+  r.tap("try_now");
+  expect(r.attempt().agent?.waits).toEqual([]);
+  expect(() => r.tap("try_now", undefined, latest)).toThrow("The run changed.");
+});
+
+test.each(["requested", "in progress"] as const)("Try now stays available when a parallel restart is %s", (stage) => {
+  const r = quotaRun({ parallel: true });
+  r.saved();
+  r.time(); // launch the sibling
+  const basis = r.basis();
+  r.tap("restart_step", undefined, basis, "sibling");
+  if (stage === "in progress") r.time();
+  expect(r.buttons()).toContainEqual({ name: "try_now", step: "review", runsAgain: [] });
+  expect(() => r.tap("try_now", undefined, basis)).toThrow("The run changed.");
+  r.tap("try_now");
+  expect(r.attempt().state).toBe("pending");
+  expect(r.time()).not.toContainEqual(expect.objectContaining({ do: "launch", attempt: r.attempt().id }));
+});
 
 for (const sendAgain of [false, true]) {
   test(`resuming an unclear agent takes its session and requests, sendAgain=${sendAgain}`, () => {

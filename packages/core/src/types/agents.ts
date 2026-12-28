@@ -110,6 +110,7 @@ export type AgentEvent =
   /** The login works again. */
   | { is: "signed_in" }
   | { is: "checkpoint" }
+  | { is: "try_quota_now" }
   | { is: "time" };
 
 export type AgentJob =

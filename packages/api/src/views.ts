@@ -34,6 +34,7 @@ export type StepView = {
   model?: string;
   calls?: number;
   callLimit?: number;
+  quotaUntil?: c.Time;
   waitsFor?: { kind: Ask["kind"]; ask?: c.AskId; until?: c.Time }[];
   /** After a bad ending: what the agent may or may not have got or done. Resume shows it, and asks about an answer. */
   inDoubt?: { kind: "answer" | "permission" | "call"; text: string }[];

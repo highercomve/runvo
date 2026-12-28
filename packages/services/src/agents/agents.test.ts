@@ -104,6 +104,55 @@ test("Resume goes on with the files and the conversation, Restart begins new one
   expect(s.heard()).toEqual([["Do one.", "Continue."], ["Do one."]]);
 });
 
+test.each(["Try now", "reset time", "Try now after container loss"] as const)("a quota wait goes on in the same attempt with %s", async (wake) => {
+  const s = await story([agent("one")], { think: (heard) => (heard.length === 1 ? { holds: true } : {}) });
+  await s.until(() => s.latest().agent?.active === true);
+  const original = s.latest();
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("no shim");
+  const until = s.world.clock.now() + 600_000;
+  shim.emit({ is: "turn_ended", turn: 1, how: "quota", until, reason: "You've hit your 5-hour limit.", calls: { total: 1, open: [], failed: [] }, used: { calls: 1, milliseconds: 0 } });
+  await s.becomes("waiting_input");
+  await s.until(() => shim.commands.some((command) => command.do === "checkpoint" && command.turn === 1));
+  const first = s.launches()[0];
+  if (!first) throw new Error("No launch");
+  if (wake === "Try now after container loss") {
+    s.world.clock.pass(until - s.world.clock.now() - 60_000);
+    s.world.runner.end(first.spec.execution, "unknown");
+  } else {
+    shim.emit({ is: "checkpointed" });
+  }
+  await s.until(() => s.latest().quiet);
+  const view = await s.view();
+  const retryAt = s.latest().agent?.tryAt;
+  if (wake === "Try now after container loss") expect(retryAt).toBeGreaterThan(until);
+  expect(view.steps[0]?.quotaUntil).toBe(retryAt ?? until);
+  expect(view.steps[0]?.reason).toContain("You've hit your 5-hour limit.");
+  expect(view.buttons).toContainEqual({ name: "try_now", step: "one", runsAgain: [] });
+  expect(s.asks()).toEqual([]);
+  if (wake !== "reset time") {
+    const { door } = s.services();
+    const input = { id: s.run, button: "try_now", step: "one", basis: view.basis } as const;
+    const reader = { ...who, entry: "cli" as const, key: { id: "reader", name: "Read jobs", may: "read" as const, projects: "all" as const } };
+    const visitor = { listener: "local" as const, address: "1.1.1.1" };
+    expect((await door.handle({ ...visitor, caller: reader }, "run.get", { id: s.run })).ok).toBe(true);
+    expect(await door.handle({ ...visitor, caller: reader }, "run.press", input, s.next())).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
+    const press = () => door.handle({ ...visitor, caller: who }, "run.press", input, s.next());
+    const answers = await Promise.all([press(), press()]);
+    expect(answers.filter(({ ok }) => ok)).toHaveLength(1);
+    expect(answers).toContainEqual(expect.objectContaining({ ok: false, problems: [{ code: "changed_meanwhile", text: "The run changed. Check it again before choosing an action." }] }));
+  } else {
+    s.world.clock.pass(until - s.world.clock.now());
+  }
+  await s.becomes("succeeded");
+  expect(s.latest().id).toBe(original.id);
+  expect(s.launches()).toHaveLength(2);
+  expect(s.launches()[1]?.spec).toMatchObject({ agent: { session: "session 1" }, files: { goOnWith: first.spec.execution } });
+  expect(s.heard()).toEqual([["Do one.", "Continue."]]);
+  expect((await s.view()).steps[0]?.quotaUntil).toBeUndefined();
+  if (wake !== "reset time") expect(s.world.clock.now()).toBeLessThan(until);
+});
+
 test("a lost line, a runner that was away and a restart lose no event and repeat none", async () => {
   const s = await story([agent("one")], { think: (heard) => (heard.length < 4 ? { asks: [`Question ${heard.length}`] } : {}) });
   for (const [count, disturb] of [
