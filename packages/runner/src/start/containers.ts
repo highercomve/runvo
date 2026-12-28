@@ -82,7 +82,8 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
   return {
     ...locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${spec.script}`]),
     Image: spec.image,
-    Env: Object.entries({ ...spec.env, ...proxyEnvironment(proxy), ...stepEnvironment, ...Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value])) }).map(
+    // The home of the image is read-only. This folder is private to the step.
+    Env: Object.entries({ HOME: "/home/agent", ...spec.env, ...proxyEnvironment(proxy), ...stepEnvironment, ...Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value])) }).map(
       ([name, value]) => `${name}=${value}`,
     ),
     ...(mounts.some((mount) => mount.at === stepWorkingDirectory) && { WorkingDir: stepWorkingDirectory }),

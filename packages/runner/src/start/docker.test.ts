@@ -155,6 +155,8 @@ test("the template is closed, and refuses what this version can't do", () => {
   expect(body.HostConfig).toMatchObject({ CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, NetworkMode: "net", RestartPolicy: { Name: "no" }, Memory: 64 * 1024 * 1024 });
   expect(body.HostConfig.Mounts).toEqual([{ Type: "volume", Source: "files", Target: "/workspace", ReadOnly: false, VolumeOptions: { Subpath: "steps/1", NoCopy: true } }]);
   expect(body.HostConfig).not.toHaveProperty("Privileged");
+  expect(body.Env).toContain("HOME=/home/agent");
+  expect(template(specOf("true", { env: { HOME: "/tmp" } }), "net", [], {}).Env).toContain("HOME=/tmp");
   const names = (proxy?: string) => template(specOf("true", { env: { https_proxy: "http://elsewhere" } }), "net", [], {}, proxy).Env.filter((entry) => /proxy/i.test(entry));
   expect(names()).toEqual(["https_proxy=http://elsewhere"]);
   expect(names("http://10.0.0.2:3128")).toContain("https_proxy=http://10.0.0.2:3128");

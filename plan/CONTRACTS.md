@@ -290,7 +290,7 @@ A slot's folder is cleaned after each step and is free only when the cleaner has
 
 **Disk.** Docker can't limit a volume folder, so this is a guard, not a wall.
 
-- Root filesystems are read-only. `/tmp`, home and every `VOLUME` of the image are private folders of the execution, deleted as soon as it is quiet. An image whose `VOLUME` touches one of our mounts is refused.
+- Root filesystems are read-only. `/tmp`, home (`HOME` is `/home/agent`) and every `VOLUME` of the image are private folders of the execution, deleted as soon as it is quiet. An image whose `VOLUME` touches one of our mounts is refused.
 - Size and file count are measured every 30 seconds (limit 20 GB or 2 million files), free space every second.
 - **Low** (under 20 GB or 10%, whichever is smaller; inodes under 10%): no new steps or checkouts, files without pins go. The owner sees what uses the space and can delete any run's files.
 - **Emergency** (under 5 GB or 3%, whichever is smaller; inodes under 3%): cancel pulls, checkouts and copies; stop the step that grows fastest; after 60 seconds without recovery stop all steps; then, only if it would help, remove kept copies of ended attempts, first the stopped step's, then the oldest, measuring in between. Resume goes in the transaction before the deletion. Copies that are an input, a sibling's result, a checkpoint or being published, and files of steps not over, are never removed.
