@@ -171,13 +171,13 @@ async function gitLabDockerLogin(path: string, config: RunnerSettings, image: st
     const files = toolFiles(config)("glab");
     if (!files) throw new Error("Missing GitLab files");
     const engine = openDocker(config.dockerSocket);
-    const launch = () => spec({ tools: [tool], image: base, kind: "account_check", toolCheck: "candidate", env: { SSL_CERT_FILE: "/gitlab-test.pem" } });
+    const launch = () => ({ ...spec({ tools: [tool], kind: "account_check", image: "helper", script: undefined, toolCheck: "candidate", env: { SSL_CERT_FILE: "/gitlab-test.pem" } }), image: base });
     const run = async (launch: ReturnType<typeof spec>, mounts: Awaited<ReturnType<typeof files.prepare>>, signIn = false, tty = signIn) => {
       const body = template(launch, "host", mounts, label, undefined, signIn ? { command: toolSignIn(tool, "token"), method: "token" } : undefined, [{ tool: "glab", image }]);
       const { Id } = await engine.ask<{ Id: string }>("POST", "/containers/create", {
         ...body,
         ...(tty && { Tty: true, OpenStdin: true }),
-        HostConfig: { ...body.HostConfig, ExtraHosts: [`${hostname}:127.0.0.1`], Binds: [`${cert}:/gitlab-test.pem:ro`] },
+        HostConfig: { ...body.HostConfig, ExtraHosts: [`${hostname}:127.0.0.1`], Binds: [`${cert}:/gitlab-test.pem:ro`], Tmpfs: { "/tmp": "mode=1777,exec" } },
       });
       try {
         if (!tty) {
@@ -236,7 +236,7 @@ async function gitLabDockerLogin(path: string, config: RunnerSettings, image: st
     test ! -e /tmp/browser-opened
     if glab auth login --hostname ${tool.host} >/tmp/prompt 2>&1; then exit 1; fi
     grep -q 'not running interactively' /tmp/prompt`;
-    const step = spec({ tools: [tool], image: base, script, env: { SSL_CERT_FILE: "/gitlab-test.pem", NO_PROMPT: "false" } });
+    const step = { ...spec({ tools: [tool], script, env: { SSL_CERT_FILE: "/gitlab-test.pem", NO_PROMPT: "false" } }), image: base };
     expect(await run(step, mounts, false, true)).toMatchObject({ code: "0" });
     return { tool, mounts };
   } finally {

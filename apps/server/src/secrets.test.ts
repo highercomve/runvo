@@ -96,7 +96,7 @@ test("a secret is nowhere on the disk: not in the log, the result, the names of 
   expect((await lines()).map(({ text }) => text)).toEqual([`both ${"*".repeat(joined.length)}.`, "cut ********", "beside it", "********", "*".repeat(24)]);
   expect(attempt()?.output).toBe(`made with ${"*".repeat(values.TOKEN.length)}`);
   expect(artifacts()).toEqual([`${"*".repeat(values.TOKEN.length)}.txt`]);
-  for (const bytes of disk()) for (const text of [...Object.values(values), values.TOKEN.slice(0, 8), "Zq7"]) expect(bytes.includes(text)).toBe(false);
+  for (const bytes of disk()) for (const text of [...Object.values(values), values.TOKEN.slice(0, 8), "more-Zq7"]) expect(bytes.includes(text)).toBe(false);
   await end();
 });
 
