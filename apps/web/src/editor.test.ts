@@ -66,6 +66,7 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
         if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
         if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version, images: [], savedInputs: [] }] });
         if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version, yaml: savedYaml, images: [], savedInputs: [] });
+        if (action === "tool.list") return ok([{ id: pipeNew, tool: "gh", name: "work", projects: [p1], defaults: [p1], ready: true, enabled: true, checking: false }]);
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "pipeline.save") {
           savedInputs.push(input);
@@ -381,6 +382,8 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     await page.getByLabel("Try again").fill("");
     await page.getByLabel("Go on if this fails").check();
     await page.getByText("Tools and secrets").click();
+    await page.getByLabel("Command-line tools").selectOption("default");
+    await page.getByLabel("Command-line tools").selectOption("login:work");
     await page.getByLabel("Secrets").fill("API_KEY");
     await page
       .locator(".ed-field")
@@ -403,6 +406,8 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     expect(sentYaml).toContain("echo edited");
     expect(sentYaml).toContain("continue_on_error: true");
     expect(sentYaml).toContain("API_KEY");
+    expect(sentYaml).toContain("use: gh");
+    expect(sentYaml).toContain("login: work");
     expect(sentYaml).toContain("FOO: bar");
     expect(sentYaml).not.toContain("retry:");
 

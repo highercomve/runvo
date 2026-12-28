@@ -4,6 +4,7 @@ export * from "./agents";
 export * from "./knowledge";
 export * from "./notifications";
 export * from "./pipeline";
+export * from "./pipeline/tools";
 export * from "./queue";
 export * from "./runs";
 export * from "./schedules";

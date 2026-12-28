@@ -235,6 +235,10 @@ steps:
         if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Parallel site", on: true, version: 1, images: [], savedInputs: [] }] });
         if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Parallel site", on: true, version: 1, yaml: parallelYaml, images: [], savedInputs: [] });
         if (action === "pipeline.check") return ok({ problems: [] });
+        if (action === "inbox.list") {
+          return ok({ items: [{ id: run2, run: run1, kind: "sign_in", title: "GitHub sign-in", text: "Sign in to the work login.", tool: "gh", state: "open", basis: "1" }] });
+        }
+        if (action === "tool.list") return ok([]);
         if (action === "run.list") {
           return ok({
             items: [
@@ -353,6 +357,8 @@ steps:
     // No delete-files button (size kept)
     expect(await page.getByRole("button", { name: "Delete the files of this run" }).count()).toBe(0);
 
+    await page.getByRole("button", { name: "Open Tools", exact: true }).click();
+    await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
     await ctx.close();
   } finally {
     await browser.close();

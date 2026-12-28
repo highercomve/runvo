@@ -1,5 +1,5 @@
 import type { ConnectionView, SecretView } from "@runvo/api";
-import { ok, type ProjectId, type RunId, refuse, type SecretId } from "@runvo/core";
+import { maskToolTokens, ok, type ProjectId, type RunId, refuse, type SecretId, toolTokenStream } from "@runvo/core";
 import type { Mask, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import type { Connections, Make } from "../interfaces";
 
@@ -53,7 +53,43 @@ function everyPiece(change: (text: string) => string): Mask {
     },
   };
 }
-export const NOTHING_TO_HIDE = everyPiece((text) => text);
+const TOKEN_LINES: Mask = { text: maskToolTokens, stream: toolTokenStream };
+function combineMasks(secret: string, tool: string): string {
+  return secret.replace(/[\s\S]/g, (char, at: number) => (tool[at] === "*" ? "*" : char));
+}
+function hideToolTokens(secrets: Mask): Mask {
+  return {
+    text: (text) => combineMasks(secrets.text(text), maskToolTokens(text)),
+    stream() {
+      const secret = secrets.stream();
+      const tool = toolTokenStream();
+      let hidden: string | undefined;
+      return {
+        add(piece, lineEnd) {
+          secret.add(piece);
+          tool.add(piece, lineEnd);
+        },
+        take() {
+          hidden ??= secret.take();
+          if (hidden === undefined) return undefined;
+          const found = tool.take();
+          if (found === undefined) return undefined;
+          const rest = combineMasks(hidden, found);
+          hidden = undefined;
+          return rest;
+        },
+        hide() {
+          secret.hide();
+          tool.hide();
+        },
+        end() {
+          secret.end();
+          tool.end();
+        },
+      };
+    },
+  };
+}
 export const HIDE_ALL = everyPiece(() => UNREADABLE);
 
 /** The encrypted value of one version, as long as it is kept. */
@@ -62,23 +98,19 @@ const boxOf = (row: Row<"secrets" | "connections"> | undefined, version: number)
 
 /** Hides every secret that a step of this run was given, since files and results pass them on. If one can't be opened, nothing may be shown. */
 export function maskFor(tx: ReadTx, vault: Vault | undefined, run: RunId): Mask {
-  const refs = new Map(
-    tx
-      .table("executions")
-      .find({ run })
-      .flatMap((item) => item.secretRefs ?? [])
-      .map((ref) => [`${ref.id}/${ref.version}`, ref]),
-  );
-  if (!refs.size) return NOTHING_TO_HIDE;
+  const executions = tx.table("executions").find({ run });
+  const refs = new Map(executions.flatMap((item) => item.secretRefs ?? []).map((ref) => [`${ref.id}/${ref.version}`, ref]));
+  if (!refs.size) return TOKEN_LINES;
   if (!vault) return HIDE_ALL;
   try {
-    return vault.mask(
+    const secrets = vault.mask(
       [...refs.values()].map(({ id, version }) => {
         const sealed = boxOf(tx.table("secrets").get(id), version);
         if (!sealed) throw new Error("This version isn't kept any more.");
         return vault.open(sealed, id, version);
       }),
     );
+    return hideToolTokens(secrets);
   } catch {
     return HIDE_ALL;
   }
@@ -323,9 +355,6 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
       tx.events.add({ at: clock.now(), about: {}, is: "connections", data: null });
       return ok(connectionView(tx, next));
     });
-  },
-  async "tool.sign_in"() {
-    return refuse("unavailable", "Tool sign-in is not ready yet.");
   },
   async "secret.list"() {
     return ok(

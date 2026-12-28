@@ -59,7 +59,7 @@ export interface Mask {
 }
 /** The same for a text that comes in pieces, so that a secret cut in two is hidden as well. */
 export interface MaskStream {
-  add(piece: string): void;
+  add(piece: string, lineEnd?: boolean): void;
   /** The next piece, hidden. Undefined while a secret may have begun in it, or when there is none. */
   take(): string | undefined;
   /** Doesn't wait any longer: what may be the beginning of a secret is hidden. */

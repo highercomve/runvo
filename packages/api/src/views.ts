@@ -32,6 +32,7 @@ export type StepView = {
   reason?: string;
   begin?: c.Time;
   end?: c.Time;
+  tool?: { name: c.ToolName; login: string };
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   calls?: number;
@@ -76,6 +77,7 @@ export type Ask = {
   run?: c.RunId;
   step?: c.StepName;
   kind: c.AskKind;
+  tool?: c.ToolName;
   title: string;
   text: string;
   choices?: string[];
@@ -83,6 +85,16 @@ export type Ask = {
   basis: string;
 };
 export type Choice = { id: string; name: string; description?: string; efforts?: string[] };
+export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
+  projects: c.ProjectId[];
+  defaults: c.ProjectId[];
+  enabled: boolean;
+  ready: boolean;
+  checking: boolean;
+  problem?: string;
+  otherAccount?: { account: string; candidate: c.ExecutionId };
+};
+
 export type AgentView = {
   login: c.LoginId;
   agent: c.AgentName;
@@ -214,7 +226,13 @@ export interface Outputs {
   "secret.list": SecretView[];
   "secret.switch": SecretView;
   "secret.delete": null;
+  "tool.list": ToolLoginView[];
+  "tool.save": c.LoginId;
   "tool.sign_in": { terminal: string };
+  "tool.accept": null;
+  "tool.test": null;
+  "tool.switch_off": null;
+  "tool.delete": null;
   "knowledge.search": Page<c.Memory>;
   "knowledge.get": c.MemoryDetail;
   "knowledge.save": c.Memory;
@@ -270,6 +288,6 @@ export type LiveEvent = { number: number } & (
   | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
   | { is: "asks"; open: number }
   | { is: "message"; conversation: c.ConversationId; message: Message }
-  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "skills" | "triggers" | "connections" | "knowledge" | "system" }
+  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "tools" | "skills" | "triggers" | "connections" | "knowledge" | "system" }
   | { is: "start_over" }
 );

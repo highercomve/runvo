@@ -4,6 +4,7 @@ import type { Services, StartRequest } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
 import { STANDBY_REFUSAL } from "../system/backup";
+import { checkTools } from "../tools";
 import { scheduleOf } from "../triggers";
 
 /** The start key of a request. Each key has its own, so that it never gets the start of another caller. */
@@ -18,10 +19,8 @@ export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "orig
 
 /** What a pipeline may say, but the engine can't do yet. */
 function notYet(compiled: Compiled): Result<null> {
-  const no = (what: string, step?: string) => refuse("unavailable", `${what} can't run yet.`, step ? { step } : undefined);
   for (const { step } of compiled.steps) {
     if (step.type === "approval") continue;
-    if (step.tools?.length) return no("Steps with tools", step.id);
     if (step.resources?.memory && !memoryMb(step.resources.memory)) return refuse("invalid", 'Write the memory like "512m" or "2g".', { step: step.id, field: "resources.memory" });
   }
   return ok(null);
@@ -64,7 +63,7 @@ export function startRun(
   if (system.standby()) return refuse("paused", STANDBY_REFUSAL);
   if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
   if (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length) return refuse("unavailable", "Only you can start runs yet.");
-  for (const able of [agents.check(saved.compiled), notYet(saved.compiled)]) if (!able.ok) return able;
+  for (const able of [agents.check(saved.compiled), notYet(saved.compiled), checkTools(tx, saved.compiled, pipeline.project)]) if (!able.ok) return able;
   for (const { step } of saved.compiled.steps) {
     if (step.type === "approval" || !step.secrets?.length) continue;
     const found = connections.forStep(tx, pipeline.project, step.secrets, "trusted");

@@ -648,7 +648,7 @@ describe("PolicyRules", () => {
   test("untrusted runs refuse agent steps, secrets, and tools", () => {
     const p = basePipeline({
       steps: [
-        { id: "s1", type: "script", image: "oven/bun:1", run: "echo 1", secrets: ["API_KEY"], tools: ["github"] },
+        { id: "s1", type: "script", image: "oven/bun:1", run: "echo 1", secrets: ["API_KEY"], tools: ["gh"] },
         { id: "a1", type: "agent", agent: "claude", prompt: "hi" },
       ],
     });

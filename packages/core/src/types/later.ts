@@ -27,4 +27,4 @@ export interface KnowledgeRules {
   onDecide(state: KnowledgeState, decision: KnowledgeDecision): Result<KnowledgeState>;
 }
 
-export type LogLine = { at: Time; stream: "out" | "err"; text: string; position: number };
+export type LogLine = { at: Time; stream: "out" | "err"; text: string; position: number; lineEnd?: boolean };

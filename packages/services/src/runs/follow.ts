@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentHistory, Attempt, ExecutionId, LogLine, RunEvent } from "@runvo/core";
 import type { MaskStream, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import { isCall, NO_MORE_KEY } from "../agents/line";
-import { maskFor, NOTHING_TO_HIDE } from "../connections";
+import { maskFor } from "../connections";
 import type { Services } from "../interfaces";
 import { apply, type ExecutionFacts, logEnded, mark } from "./change";
 
@@ -125,10 +125,10 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     await logs.confirm(id, to);
   }
 
-  /** Begins a copy. With secrets it reads from the first line on, since one may have begun long before the saved position. */
-  function beginCopy({ run, position }: Row<"executions">): Copy {
+  /** Begins a copy. It reads from the first line on, since one may have begun long before the saved position. */
+  function beginCopy({ run }: Row<"executions">): Copy {
     const mask = store.read((tx) => maskFor(tx, vault, run));
-    return { next: mask === NOTHING_TO_HIDE ? position : 0, streams: { out: mask.stream(), err: mask.stream() }, waiting: [], since: clock.now() };
+    return { next: 0, streams: { out: mask.stream(), err: mask.stream() }, waiting: [], since: clock.now() };
   }
 
   /** Saves the lines as fast as they come. `over`: no more can come, so nothing has to wait. False if some are missing. */
@@ -155,7 +155,7 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     const save = async () => {
       const ready: LogLine[] = [];
       let count = 0;
-      for (const line of waiting) {
+      for (const { lineEnd: _, ...line } of waiting) {
         const text = streams[line.stream].take();
         if (text === undefined) break;
         count++;
@@ -198,7 +198,7 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
         let masked = 0;
         if (!waiting.length) copy.since = clock.now();
         for (const line of batch) {
-          streams[line.stream].add(line.text);
+          streams[line.stream].add(line.text, line.lineEnd);
           waiting.push(line);
           copy.next++;
           masked += line.text.length;

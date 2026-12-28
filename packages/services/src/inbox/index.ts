@@ -90,11 +90,12 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
                 : [];
           const first = new Set(prioritized.map((row) => row.id));
           const shown = [...prioritized, ...page.filter((row) => !first.has(row.id))];
-          const items = shown.map(({ id, run, step, kind, title, text, choices, until, basis }) => ({
+          const items = shown.map(({ id, run, step, kind, title, text, choices, until, basis, tool }) => ({
             id,
             ...(run && { run }),
             ...(step && { step }),
             kind,
+            ...(tool && { tool }),
             title,
             text: text.length > LISTED ? `${text.slice(0, LISTED)}…` : text,
             ...(choices && { choices }),

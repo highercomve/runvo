@@ -143,6 +143,7 @@ export interface Tables {
     text: string;
     parts?: { message: string; results: { name: string; value: string }[]; facts: { name: string; value: string }[] };
     choices?: string[];
+    tool?: import("@runvo/core").ToolName;
     mayAnswer: UserId[];
     until?: Time;
     basis: string;
@@ -168,6 +169,7 @@ export interface Tables {
     remember?: true;
     /** The login it was started with. */
     login?: { id: LoginId; folder: string };
+    tool?: import("@runvo/core").ToolLoginRef & { folder?: string; check?: ExecutionId; checked?: boolean; waiting?: boolean; failedFolder?: string };
     /** Which launch of the attempt this is, so that what it says can't be taken for another one's. */
     launchVersion?: number;
     /** The number of the last event of the shim that is saved. */
@@ -222,6 +224,18 @@ export interface Tables {
     modelsAt?: Time;
     /** The CLI is being asked for its models by this execution. */
     asking?: ExecutionId;
+  };
+  tool_accounts: { id: string; account: string };
+  tool_logins: import("@runvo/core").ToolLoginRef & {
+    projects: ProjectId[];
+    defaults: ProjectId[];
+    folder?: string;
+    madeBy?: ExecutionId;
+    enabled: boolean;
+    revision: number;
+    problem?: string;
+    signIn?: NonNullable<Tables["logins"]["signIn"]> & { accountId?: string; method?: "device" | "token" };
+    test?: ExecutionId;
   };
   /** People. `secret` is Argon2id, made by `Bun.password`. */
   users: { id: UserId; name: string; secret: string; createdAt: Time };

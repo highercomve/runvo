@@ -6,6 +6,7 @@ import { allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
 import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
+import { checkTools } from "../tools";
 import { formatStartedBy, removeSchedulesForPipeline } from "../triggers";
 import { examples } from "./examples";
 
@@ -159,7 +160,8 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }, all) => {
     },
     async "pipeline.check"(_who, { project, yaml }) {
       if (!store.read((tx) => projectOf(tx, project))) return noProject();
-      const checked = check(yaml);
+      const compiled = check(yaml);
+      const checked = compiled.ok ? store.read((tx) => checkTools(tx, compiled.value, project)) : compiled;
       return ok({ problems: checked.ok ? [] : checked.problems });
     },
     async "pipeline.save"(who, { project, id, basedOn, yaml }) {
@@ -167,6 +169,8 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }, all) => {
       if (!checked.ok) return checked;
       return store.change((tx) => {
         if (!projectOf(tx, project)) return noProject();
+        const tools = checkTools(tx, checked.value, project);
+        if (!tools.ok) return tools;
         const before = id && pipelineOf(tx, id);
         if (id && (!before || before.project !== project)) return missing();
         if (before && before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");

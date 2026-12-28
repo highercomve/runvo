@@ -1,0 +1,86 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { chromium } from "@playwright/test";
+
+const project = "01900000-0000-7000-8000-000000000001";
+const login = "01900000-0000-7000-8000-000000000101";
+const deviceTerminal = "device-terminal";
+const tokenTerminal = "token-terminal";
+const dist = join(import.meta.dir, "../dist");
+
+test("the phone Tools page saves access and opens both GitHub sign-in methods in the terminal", async () => {
+  const writes: { action: string; input: unknown }[] = [];
+  let exists = false;
+  const ok = (value: unknown) => Response.json({ ok: true, value });
+  const server = Bun.serve<{ token: boolean }>({
+    port: 0,
+    idleTimeout: 0,
+    async fetch(request, srv) {
+      const { pathname } = new URL(request.url);
+      if (pathname.startsWith("/api/terminals/") && srv.upgrade(request, { data: { token: pathname.endsWith(tokenTerminal) } })) return;
+      if (pathname === "/api/live") return new Response(": connected\n\n", { headers: { "content-type": "text/event-stream" } });
+      if (pathname === "/api/system.status") return ok({ signedIn: true, api: 1, problems: [] });
+      if (pathname === "/api/person.me") return ok({ name: "Owner", csrf: "test" });
+      if (pathname === "/api/project.list") return ok([{ id: project, name: "Repo", running: 0, asks: 0 }]);
+      if (pathname === "/api/inbox.list") return ok({ items: [] });
+      if (pathname === "/api/agent.list") return ok([]);
+      if (pathname === "/api/tool.list")
+        return ok(exists ? [{ id: login, tool: "gh", name: "work", account: "octocat", ready: true, enabled: true, checking: false, projects: [project], defaults: [project] }] : []);
+      if (request.method === "POST") {
+        const { input } = await request.json();
+        writes.push({ action: pathname, input });
+        if (pathname === "/api/tool.save") {
+          exists = true;
+          return ok(login);
+        }
+        if (pathname === "/api/tool.sign_in") return ok({ terminal: input.method === "token" ? tokenTerminal : deviceTerminal });
+        return ok(null);
+      }
+      if (pathname.startsWith("/api/")) return ok([]);
+      return new Response(Bun.file(join(dist, pathname.startsWith("/assets/") ? pathname : "/index.html")));
+    },
+    websocket: {
+      open(socket) {
+        socket.send(new TextEncoder().encode(socket.data.token ? "Paste your token\r\n" : "Open https://github.com/login/device\r\nGitHub device sign-in\r\n"));
+      },
+      message() {},
+    },
+  });
+  const browser = await chromium.launch({ args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    await page.goto(new URL("/agents", server.url).href);
+    await page.getByRole("button", { name: "Tools", exact: true }).click();
+    await page.getByText(/A step can do everything/).waitFor();
+    await page.getByRole("button", { name: "Add login" }).click();
+    await page.getByLabel("Login name").fill("work");
+    await page.getByLabel("Allow Repo").check();
+    await page.getByLabel("Default for Repo").check();
+    await page.getByRole("button", { name: "Save login" }).click();
+    expect(await page.getByRole("link", { name: "Personal access tokens" }).getAttribute("href")).toBe("https://github.com/settings/tokens");
+    await page.getByRole("button", { name: "Save login" }).waitFor({ state: "hidden" });
+    // Reload as a second browser could after the write.
+    await page.reload();
+    await page.getByText(/octocat/).waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    for (const [button, method] of [
+      ["Sign in again", "device"],
+      ["Paste a token", "token"],
+    ]) {
+      await page.getByRole("button", { name: button }).click();
+      await page.getByRole("heading", { name: "GitHub sign-in" }).waitFor();
+      await page.getByRole("button", { name: "Send Ctrl-D" }).waitFor();
+      expect(writes.at(-1)).toEqual({ action: "/api/tool.sign_in", input: { login, method } });
+      expect(new URL(page.url()).pathname.endsWith(method === "token" ? tokenTerminal : deviceTerminal)).toBe(true);
+      if (method === "device") await page.getByRole("link", { name: "Open https://github.com/login/device" }).waitFor();
+      else expect(await page.getByRole("link", { name: "Open https://github.com/login/device" }).count()).toBe(0);
+      await page.getByRole("button", { name: "Menu", exact: true }).click();
+      await page.getByRole("button", { name: "Back to Tools", exact: true }).click();
+    }
+    expect(writes[0]).toEqual({ action: "/api/tool.save", input: { name: "work", projects: [project], defaults: [project] } });
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 30_000);

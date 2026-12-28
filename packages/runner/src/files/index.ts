@@ -19,6 +19,8 @@ export const stepEnvironment = {
   RUNVO_ARTIFACTS: `${resultsMount}/artifacts`,
 };
 export const stepWorkingDirectory = "/workspace";
+export const ghDataHome = "/home/agent/.local/share";
+export const ghExtensions = `${ghDataHome}/gh/extensions`;
 
 type Artifact = { name: string; file: string; size: number };
 type Mount = Parameters<StartHelper>[0]["mounts"][number];
@@ -237,6 +239,10 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           for (const [index, path] of paths.entries()) {
             const folder = join(privateFolder, String(index));
             await directory(folder, true);
+            if (path === "/home/agent" && spec.tools.length) {
+              // The read-only extensions mount must have user-owned parent directories.
+              for (const part of [".local", ".local/share", ".local/share/gh"]) await directory(join(folder, part), true);
+            }
             mounts.push(mount(folder, path));
           }
           return ok({ mounts });

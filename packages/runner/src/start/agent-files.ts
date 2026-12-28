@@ -18,7 +18,7 @@ export function loginExecution(folder: string) {
   return executionId.safeParse(folder.slice("steps/login-1/".length)).data;
 }
 
-async function directory(path: string, mode: number, uid = 0, gid = 0) {
+export async function directory(path: string, mode: number, uid = 0, gid = 0) {
   try {
     await mkdir(path, { mode });
   } catch (error) {
@@ -95,7 +95,7 @@ export function agentFiles(settings: RunnerSettings) {
   return {
     image: (cli: string) => home(cli)?.image,
     shared,
-    async prepare(cli: string, spec: LaunchSpec, session: ExecutionId | undefined, signIn: boolean): Promise<Mount[]> {
+    async prepare(cli: string, spec: LaunchSpec, session: ExecutionId | undefined, signIn: boolean, toolEnv?: Record<string, string>): Promise<Mount[]> {
       const configured = home(cli);
       const layout = AGENT_HOMES[cli];
       if (!configured || !layout) throw new Refused(400, "This CLI image isn't available.");
@@ -172,7 +172,7 @@ export function agentFiles(settings: RunnerSettings) {
       await directory(steps, 0o2750, 0, serverGroup);
       const root = runPath(spec.execution);
       await directory(root, 0o2750, 0, serverGroup);
-      const env = { ...spec.env, ...stepEnvironment, ...Object.fromEntries(spec.secrets.map(({ as, value }) => [as, value])) };
+      const env = { ...spec.env, ...stepEnvironment, ...Object.fromEntries(spec.secrets.map(({ as, value }) => [as, value])), ...toolEnv };
       await save(join(root, SHIM_FILES.start), JSON.stringify({ ...spec.agent, execution: spec.execution, seconds: spec.limits.seconds, env }), serverGroup);
       await save(join(root, SHIM_FILES.token), randomBytes(32).toString("hex"), serverGroup);
       await syncDirectory(root);

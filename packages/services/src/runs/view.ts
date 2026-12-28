@@ -1,5 +1,5 @@
 import type { RunLine, RunView, StepView } from "@runvo/api";
-import { type Actor, type Attempt, type Compiled, id, runRules } from "@runvo/core";
+import { type Actor, type Attempt, type Compiled, id, resolveTools, runRules } from "@runvo/core";
 import type { AgentCatalog, ReadTx, Row } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
 import { unfinished } from "../projects";
@@ -54,16 +54,27 @@ function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): str
   return agent.tryAt === undefined ? undefined : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
 }
 
-function stepView({ step }: Compiled["steps"][number], { facts }: Run, executions: Row<"executions">[], asks: Row<"asks">[], users: Row<"users">[], agents?: AgentCatalog): StepView {
+function stepView(
+  tx: ReadTx,
+  { step }: Compiled["steps"][number],
+  { facts, project }: Run,
+  executions: Row<"executions">[],
+  asks: Row<"asks">[],
+  users: Row<"users">[],
+  agents?: AgentCatalog,
+): StepView {
   const attempt = facts.attempts.findLast((entry) => entry.step === step.id);
   const ask = asks.find((item) => item.attempt === attempt?.id);
   const own = executions.filter((entry) => entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
   const used = own.findLast((entry) => entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started");
+  const configured = !current?.tool && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id) : undefined;
+  const tool = current?.tool ?? (configured?.ok ? configured.value[0] : undefined);
   const state = !attempt || attempt.state === "pending" ? "waiting" : attempt.state;
-  const signIn = step.type === "agent" && state === "starting" && asks.some((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
+  const signIn = state === "starting" && asks.find((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
   const reason =
-    (signIn && step.agent ? `Sign in to ${agents?.facts(step.agent).name ?? step.agent}. Then this step starts.` : undefined) ??
+    (signIn && signIn.tool ? signIn.text : undefined) ??
+    (signIn && step.type === "agent" && step.agent ? `Sign in to ${agents?.facts(step.agent).name ?? step.agent}. Then this step starts.` : undefined) ??
     attempt?.reason ??
     (attempt && pauseOf(attempt, current?.notStarted)) ??
     (state === "starting" || state === "waiting" ? (current?.waitReason ?? (current ?? own.at(-1))?.notStarted) : undefined);
@@ -71,6 +82,7 @@ function stepView({ step }: Compiled["steps"][number], { facts }: Run, execution
     name: step.id,
     ...(attempt && { attempt: attempt.id }),
     state,
+    ...(tool && { tool: { name: tool.tool, login: tool.name } }),
     ...(reason && { reason }),
     ...(current && { begin: (own.find((entry) => entry.attempt === attempt?.id) ?? current).begin }),
     ...(current?.end !== undefined && { end: current.end }),
@@ -143,7 +155,7 @@ export function runView(tx: ReadTx, run: Run, agents?: AgentCatalog): RunView {
   const executions = tx.table("executions").find({ run: run.id }).reverse();
   const asks = tx.table("asks").find({ run: run.id });
   const users = tx.table("users").find();
-  const steps = compiled.steps.map((entry) => stepView(entry, run, executions, asks, users, agents));
+  const steps = compiled.steps.map((entry) => stepView(tx, entry, run, executions, asks, users, agents));
   const groups = groupsOf(compiled, steps);
   return {
     ...runLine(tx, run),

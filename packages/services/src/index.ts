@@ -28,6 +28,7 @@ import { makeRuns } from "./runs";
 import { makeSkills } from "./skills";
 import { makeStarts } from "./starts";
 import { makeSystem } from "./system";
+import { makeTools } from "./tools";
 import { makeTriggers } from "./triggers";
 
 /** All modules put together. */
@@ -48,6 +49,7 @@ export function makeServices(ports: Ports): Services {
     triggers: makeTriggers(ports, all),
     live: makeLive(ports, all),
     connections: makeConnections(ports, all),
+    tools: makeTools(ports, all),
   };
   return services;
 }

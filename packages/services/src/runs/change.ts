@@ -49,7 +49,7 @@ const everybody = (tx: Tx) =>
     .find()
     .map((user) => user.id);
 
-type AgentAsk = Pick<Row<"asks">, "id" | "kind" | "text" | "choices" | "until">;
+type AgentAsk = Pick<Row<"asks">, "id" | "kind" | "text" | "choices" | "until" | "tool">;
 function putAsk(tx: Tx, clock: Clock, run: Row<"runs">, attempt: Attempt, { choices, until, ...ask }: AgentAsk) {
   const row: Row<"asks"> = {
     ...ask,
@@ -106,8 +106,11 @@ function syncUnclear(tx: Tx, clock: Clock, run: Row<"runs">) {
 }
 
 export function syncSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
-  const waiting = currentOf(run).flatMap<{ attempt: Attempt; until?: number }>((attempt) => {
-    if (!attempt.agent || attempt.stopRequested) return [];
+  const waiting = currentOf(run).flatMap<{ attempt: Attempt; until?: number; text?: string; tool?: Row<"asks">["tool"] }>((attempt) => {
+    if (attempt.stopRequested) return [];
+    const execution = attempt.state === "starting" && executionOf(tx, attempt.id);
+    if (execution && execution.tool?.waiting) return [{ attempt, text: execution.notStarted, tool: execution.tool.tool }];
+    if (!attempt.agent) return [];
     const wait = attempt.state === "waiting_input" && attempt.agent.waits.find((item) => item.for === "sign_in");
     if (wait) return [{ attempt, until: wait.until }];
     if (attempt.state !== "starting") return [];
@@ -115,13 +118,13 @@ export function syncSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
     return step?.type === "agent" && step.agent && !readyLogin(tx, step.agent) ? [{ attempt, until: undefined }] : [];
   });
   const open = tx.table("asks").find({ run: run.id, state: "open", kind: "sign_in" });
-  const closed = open.filter((ask) => !waiting.some(({ attempt }) => attempt.id === ask.attempt));
-  const opened = waiting.filter(({ attempt }) => !open.some((ask) => ask.attempt === attempt.id));
+  const closed = open.filter((ask) => !waiting.some(({ attempt, tool }) => attempt.id === ask.attempt && tool === ask.tool));
+  const opened = waiting.filter(({ attempt, tool }) => !open.some((ask) => ask.attempt === attempt.id && ask.tool === tool));
   for (const ask of closed) {
     closeAsk(tx, clock, ask.id, ask.until !== undefined && ask.until <= clock.now() ? "expired" : "cancelled");
   }
-  for (const { attempt, until } of opened) {
-    putAsk(tx, clock, run, attempt, { id: id<"ask">().parse(clock.newId()), kind: "sign_in", text: "Sign in to let this step go on.", until });
+  for (const { attempt, until, text, tool } of opened) {
+    putAsk(tx, clock, run, attempt, { id: id<"ask">().parse(clock.newId()), kind: "sign_in", text: text ?? "Sign in to let this step go on.", until, tool });
   }
   return closed.length > 0 || opened.length > 0;
 }
@@ -283,10 +286,10 @@ export const workingWith = (tx: ReadTx, agent: AgentName) =>
     .filter((row) => placeOf(row) === "running");
 
 /** Checkouts and source checks are no executions, so they never take a slot. */
-function placeOf({ logOver, slotAt, facts, waitReason }: Row<"executions">): "running" | "waiting" | undefined {
+function placeOf({ logOver, slotAt, facts, waitReason, tool }: Row<"executions">): "running" | "waiting" | undefined {
   if (logOver || facts?.state === "over" || facts?.state === "never_started") return undefined;
   if (facts || slotAt !== undefined) return "running";
-  return waitReason === undefined ? undefined : "waiting";
+  return waitReason === undefined || tool?.waiting ? undefined : "waiting";
 }
 
 /** The free slots, and who waits for one, the oldest first. Scripts have theirs, and so has the login of each CLI. */

@@ -36,7 +36,7 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
     trigger: services.triggers,
     secret: services.connections,
     connection: services.connections,
-    tool: services.connections,
+    tool: services.tools,
   };
   return modules[action.slice(0, action.indexOf("."))];
 }
@@ -172,8 +172,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
         store.change((tx) => tx.table("requests").remove(id));
         throw error;
       }
-      // Skill writes save their audit record in the same transaction.
-      if ((!action.startsWith("skill.") && !action.startsWith("knowledge.")) || !result.ok) record(caller, action, input, true);
+      // These writes save their audit record in the same transaction.
+      if ((!action.startsWith("skill.") && !action.startsWith("knowledge.") && !action.startsWith("tool.")) || !result.ok) record(caller, action, input, true);
       store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
       return result;
     })().finally(() => running.delete(id));

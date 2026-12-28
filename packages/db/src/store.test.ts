@@ -402,3 +402,24 @@ test("a database with shared skills migrates to memories and keeps them in snaps
     restored.close();
   }
 });
+
+test("the tool login migration opens the older database and preserves existing settings", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  const db = new Database(file);
+  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+  if (!version) throw new Error("No schema version");
+  db.exec(`DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = ${version - 1};`);
+  db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run("tool-migration-test", JSON.stringify({ id: "tool-migration-test", value: "kept" }));
+  db.close(true);
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    const login = id<"login">().parse(Bun.randomUUIDv7());
+    store.change((tx) => tx.table("tool_logins").add({ id: login, tool: "gh", name: "work", projects: [], defaults: [], enabled: false, revision: 0 }));
+    expect(store.read((tx) => tx.table("tool_logins").get(login)?.name)).toBe("work");
+    expect(store.read((tx) => tx.table("settings").get("tool-migration-test")?.value)).toBe("kept");
+  } finally {
+    store.close();
+  }
+});

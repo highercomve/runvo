@@ -6,6 +6,7 @@ import { stepEnvironment, stepWorkingDirectory } from "../files";
 import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
 import { isGone, isLeftover, openDocker, Refused, removeOurs, withContainer } from "./docker";
 import { attachTerminal } from "./terminal";
+import { GH_CHECK, ghEnvironment, ghPath } from "./tool-files";
 
 export const EXECUTION = "runvo.execution";
 const SKILLS = "runvo.skills";
@@ -30,8 +31,8 @@ export function sameWitness(a: string | undefined, b: string | undefined): boole
 /** Docker itself reports a problem with the log. */
 export class LogProblem extends Error {}
 export interface RunnerContainers extends Omit<Containers, "signal" | "create"> {
-  create(spec: LaunchSpec, network: string, mounts: Mount[], proxy?: string, signIn?: SignIn): Promise<string>;
-  attach?(id: string): Promise<import("./terminal").SignInTerminal>;
+  create(spec: LaunchSpec, network: string, mounts: Mount[], proxy?: string, signIn?: SignIn, tool?: ToolImage): Promise<string>;
+  attach?(id: string, inputPrompt?: string): Promise<import("./terminal").SignInTerminal>;
   /** False: it wasn't running any more, so the signal reached nothing. */
   signal(id: string, how: "term" | "kill"): Promise<boolean>;
   /** Only what has our labels, and that of this execution. Anything else under that id or name counts as absent. */
@@ -53,7 +54,8 @@ export interface RunnerContainers extends Omit<Containers, "signal" | "create"> 
   proxy(): Promise<string | undefined>;
 }
 
-export type SignIn = { command: string[]; agent: string };
+export type SignIn = { command: string[]; method?: "device" | "token" };
+export type ToolImage = { image: string; path?: string };
 export type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
 export const mountsFor = (mounts: Mount[]) =>
   mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { Subpath: mount.subpath, NoCopy: true } }));
@@ -79,15 +81,15 @@ export function proxyEnvironment(proxy?: string): Record<string, string> {
   );
 }
 /** The one template for scripts. Nothing in it can be asked for except what `LaunchSpec` names. */
-export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string, signIn?: SignIn) {
+export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string, signIn?: SignIn, tool?: ToolImage) {
   if (spec.kind === "checkout" || spec.kind === "source_check") return checkoutTemplate(spec, network, mounts, labels, proxy);
   const cli = spec.agent?.agent ?? spec.ask?.agent;
   const home = cli && Object.hasOwn(AGENT_HOMES, cli) ? AGENT_HOMES[cli] : undefined;
   const agent = spec.kind === "agent" && home !== undefined;
-  if (!home && (spec.kind !== "script" || spec.script === undefined)) throw new Refused(501, "This kind of step isn't supported.");
-  if (spec.tools.length || (!home && spec.login)) throw new Refused(501, "This step can't use these tools or logins.");
+  if (!home && !tool && (spec.kind !== "script" || spec.script === undefined)) throw new Refused(501, "This kind of step isn't supported.");
+  if ((spec.tools.length && !tool) || (!home && spec.login)) throw new Refused(501, "This step can't use these tools or logins.");
   const marker = `echo '${markerOf(spec.execution)}'`;
-  const command = signIn?.command ?? spec.ask?.command;
+  const command = signIn?.command ?? spec.ask?.command ?? (spec.toolCheck ? GH_CHECK : undefined);
   const capped = command && ["timeout", "--foreground", "--kill-after=1s", `${Math.max(0.001, spec.limits.seconds - 1)}s`, ...command];
   const entry = capped
     ? locked(signIn ? capped : ["/bin/sh", "-c", `${marker}; ${marker} >&2; exec "$@"`, "runvo", ...capped])
@@ -107,6 +109,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
       ...(!home && stepEnvironment),
       ...home?.env,
       ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
+      ...(tool && ghEnvironment(tool.path, agent)),
     }).map(([name, value]) => `${name}=${value}`),
     ...(mounts.some((mount) => mount.at === stepWorkingDirectory) && { WorkingDir: stepWorkingDirectory }),
     Labels: { ...labels, [EXECUTION]: spec.execution, ...(spec.skills && { [SKILLS]: spec.skills.hash }), ...(spec.memories && { [MEMORIES]: spec.memories.hash }) },
@@ -114,7 +117,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
       ...closed,
       ...(agent && { CapAdd: ["SETUID", "SETGID", "KILL"] }),
       NetworkMode: network,
-      Mounts: mountsFor(mounts),
+      Mounts: [...mountsFor(mounts), ...(tool ? [{ Type: "image", Source: tool.image, Target: ghPath, ReadOnly: true, ImageOptions: { Subpath: "tools" } }] : [])],
       Memory: memory,
       MemorySwap: memory,
       NanoCpus: Math.round(spec.limits.cpu * 1e9),
@@ -146,9 +149,9 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
   }
   return {
     look,
-    attach: (id) => attachTerminal(settings.dockerSocket, docker, id),
-    async create(spec, network, mounts, proxy, signIn) {
-      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels, proxy, signIn))).Id;
+    attach: (id, inputPrompt) => attachTerminal(settings.dockerSocket, docker, id, inputPrompt),
+    async create(spec, network, mounts, proxy, signIn, tool) {
+      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels, proxy, signIn, tool))).Id;
     },
     start: async (id) => void (await docker.ask("POST", `/containers/${id}/start`)),
     async signal(id, how) {
@@ -192,13 +195,13 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
         const marker = markerOf(Config.Labels[EXECUTION] ?? "");
         const marked = new Set<string>();
         let position = 0;
-        for await (const { stream, at, text } of records(await docker.open("GET", `/containers/${id}/logs?stdout=1&stderr=1&timestamps=1&follow=1`, undefined, signal))) {
+        for await (const { stream, at, text, lineEnd } of records(await docker.open("GET", `/containers/${id}/logs?stdout=1&stderr=1&timestamps=1&follow=1`, undefined, signal))) {
           if (marked.size === 0 && !begins(text === marker ? at : undefined)) throw new Error("Docker no longer has the beginning of the log.");
           if (!marked.has(stream)) {
             marked.add(stream);
             if (text === marker) continue;
           }
-          if (position++ >= from) yield { at, stream, text, position: position - 1 };
+          if (position++ >= from) yield { at, stream, text, position: position - 1, lineEnd };
         }
       }),
     async list() {
@@ -329,7 +332,7 @@ function stoppable<T>(work: (signal: AbortSignal) => AsyncGenerator<T, void>): A
 }
 
 /** Docker's log stream: 8 bytes with stream and length, then the time and the text. */
-async function* records(answer: Response): AsyncIterable<{ stream: "out" | "err"; at: Time; text: string }> {
+async function* records(answer: Response): AsyncIterable<{ stream: "out" | "err"; at: Time; text: string; lineEnd: boolean }> {
   let rest: Buffer = Buffer.alloc(0);
   for await (const piece of answer.body ?? []) {
     rest = Buffer.concat([rest, piece]);
@@ -337,10 +340,11 @@ async function* records(answer: Response): AsyncIterable<{ stream: "out" | "err"
     while (rest.length - at >= 8) {
       const end = at + 8 + rest.readUInt32BE(at + 4);
       if (rest.length < end) break;
-      const text = rest.toString("utf8", at + 8, end).replace(/\n$/, "");
+      const lineEnd = rest[end - 1] === 10;
+      const text = rest.toString("utf8", at + 8, lineEnd ? end - 1 : end);
       if (rest[at] === 3) throw new LogProblem(`Docker can't read the log: ${text}`);
       const space = text.indexOf(" ");
-      yield { stream: rest[at] === 2 ? "err" : "out", at: Date.parse(text.slice(0, space)), text: text.slice(space + 1) };
+      yield { stream: rest[at] === 2 ? "err" : "out", at: Date.parse(text.slice(0, space)), text: text.slice(space + 1), lineEnd };
       at = end;
     }
     rest = rest.subarray(at);

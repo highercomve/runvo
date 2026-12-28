@@ -177,10 +177,11 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     if (accessRules.can(caller.value, "agent.sign_in", { ...(owner && { owner }) }) !== "yes") return { refused: answer(refuse("not_allowed", "You aren't allowed to do this.")) };
     const gone = answer(refuse("not_found", "This sign-in is over. Open it again."));
     const id = new URL(request.url).pathname.slice(TERMINALS.length);
-    const execution = services.agents.terminal(id);
+    const terminalExecution = () => services.agents.terminal(id) ?? services.tools.terminal(id);
+    const execution = terminalExecution();
     if (!execution) return { refused: gone, over: true };
     try {
-      return { terminal: await backend.open_terminal(execution), signedIn: () => callerOf(false).ok, isOpen: () => services.agents.terminal(id) !== undefined };
+      return { terminal: await backend.open_terminal(execution), signedIn: () => callerOf(false).ok, isOpen: () => terminalExecution() !== undefined };
     } catch {
       return { refused: gone };
     }

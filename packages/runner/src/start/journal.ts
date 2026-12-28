@@ -12,11 +12,14 @@ export type Entry = JournalRow & {
   /** `secret/<id>/<version>` and `login/<id>`, for `block`. */
   uses?: string[];
   loginFolder?: string;
+  toolFolder?: string;
+  toolLogin?: string;
   agent?: true;
   skills?: string;
   memories?: string;
   cli?: string;
   signIn?: true;
+  signInMethod?: "device" | "token";
   signedInAt?: Time;
   signInRestartedAt?: Time;
   cliQuestion?: true;
