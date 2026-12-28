@@ -73,7 +73,7 @@ export function opened(socket: WebSocket): ReturnType<Platform["socket"]> {
   const received = new ReadableStream<Uint8Array>({
     start(out) {
       socket.addEventListener("message", (event) => out.enqueue(typeof event.data === "string" ? new TextEncoder().encode(event.data) : new Uint8Array(event.data)));
-      socket.addEventListener("close", () => out.close(), { once: true });
+      socket.addEventListener("close", (event) => (event.code === 1000 ? out.close() : out.error(new Error(`connection lost (${event.code})`))), { once: true });
     },
     cancel: () => socket.close(),
   });

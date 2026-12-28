@@ -89,7 +89,9 @@ test("deleting a project secret explains the installation fallback", async () =>
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await page.goto(`http://127.0.0.1:${server.port}`);
     await page.getByRole("button", { name: "Connections and secrets" }).click();
+    await page.getByRole("button", { name: "Menu" }).click();
     expect(await page.getByRole("button", { name: "Projects" }).count()).toBe(1);
+    await page.keyboard.press("Escape");
     await page.getByRole("region", { name: "Saved secrets" }).getByRole("button", { name: "Delete" }).last().click();
     const question = page.getByRole("alertdialog", { name: "Confirm delete secret" });
     expect(await question.innerText()).toContain("Build will use the installation secret");
@@ -107,7 +109,9 @@ for (const width of [1200, 390])
       const page = await browser.newPage({ viewport: { width, height: 844 } });
       await page.goto(`http://127.0.0.1:${server.port}`);
       await page.getByRole("button", { name: "Connections and secrets" }).click();
+      if (width < 640) await page.getByRole("button", { name: "Menu" }).click();
       expect(await page.getByRole("button", { name: "Projects" }).count()).toBe(1);
+      if (width < 640) await page.keyboard.press("Escape");
       await page.getByLabel("Name", { exact: true }).fill("first");
       await page.getByLabel("Token", { exact: true }).fill("test-connection-token");
       await page.getByRole("button", { name: "Save connection" }).click();

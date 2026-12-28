@@ -37,6 +37,7 @@ export function EditorPage({
   onHome,
   onBackToProject,
   onSaved,
+  onOpenAgents,
 }: {
   client: Client;
   device: Device;
@@ -46,6 +47,7 @@ export function EditorPage({
   onHome: () => void;
   onBackToProject: () => void;
   onSaved: (id: c.PipelineId) => void;
+  onOpenAgents?: () => void;
 }) {
   const { screen, state } = useScreen(
     () => openEditor(client, device, { project: projectId, ...(pipelineId && { pipeline: pipelineId }), ...(copyId && { copy: copyId }) }),
@@ -490,6 +492,7 @@ export function EditorPage({
                   onMutate={() => setRemovedNotice(undefined)}
                   secretChoices={secretChoices}
                   connectionChoices={connectionChoices}
+                  {...(onOpenAgents && { onOpenAgents })}
                 />
               )}
             </aside>

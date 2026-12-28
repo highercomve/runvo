@@ -16,6 +16,8 @@ import {
   words,
 } from "@runvo/screens";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ActivityPanel } from "./ActivityPanel";
+import { AskCard } from "./AskCard";
 import { AskPill, breakableName, CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
@@ -454,7 +456,21 @@ function DiskUseCard({ run, files }: { run: api.RunView; files: RunFile[] }) {
   );
 }
 
-function ConfirmBox({ text, label, disabled, onConfirm, onCancel }: { text: string; label: string; disabled?: boolean; onConfirm: () => void; onCancel: () => void }) {
+function ConfirmBox({
+  text,
+  label,
+  disabled,
+  sendAgainChoice,
+  onConfirm,
+  onCancel,
+}: {
+  text: string;
+  label: string;
+  disabled?: boolean;
+  sendAgainChoice?: boolean;
+  onConfirm: (sendAgain?: boolean) => void;
+  onCancel: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const descId = useId();
   useEffect(() => {
@@ -475,10 +491,21 @@ function ConfirmBox({ text, label, disabled, onConfirm, onCancel }: { text: stri
         {showHiddenChars(text)}
       </p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-primary max-w-full break-words" disabled={disabled} onClick={onConfirm}>
-          <span className="min-w-0 break-words">Confirm: {breakableName(label)}</span>
-        </button>
-        <button type="button" className="btn" disabled={disabled} onClick={onCancel}>
+        {sendAgainChoice ? (
+          <>
+            <button type="button" className="btn btn-primary min-h-[44px]" disabled={disabled} onClick={() => onConfirm(true)}>
+              Send my answer again
+            </button>
+            <button type="button" className="btn min-h-[44px]" disabled={disabled} onClick={() => onConfirm(false)}>
+              Go on without it
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn btn-primary max-w-full break-words min-h-[44px]" disabled={disabled} onClick={() => onConfirm()}>
+            <span className="min-w-0 break-words">Confirm: {breakableName(label)}</span>
+          </button>
+        )}
+        <button type="button" className="btn min-h-[44px]" disabled={disabled} onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -493,6 +520,7 @@ export function RunPage({
   onHome,
   onOpenProject,
   onOpenRun,
+  onOpenAgents,
 }: {
   client: Client;
   device: Device;
@@ -500,6 +528,7 @@ export function RunPage({
   onHome: () => void;
   onOpenProject?: (id: c.ProjectId) => void;
   onOpenRun?: (id: c.RunId) => void;
+  onOpenAgents?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -524,6 +553,9 @@ export function RunPage({
   );
   const filesView = useWatch(() => client.watch("run.files", { id: runId }), [client, runId]);
   const files = filesView.is === "ready" ? filesView.value : [];
+  const inboxView = useWatch(() => client.watch("inbox.list", {}), [client]);
+  const runAsks = inboxView.is === "ready" ? inboxView.value.items.filter((ask) => ask.run === runId && ask.kind !== "approval") : [];
+  const [stepTab, setStepTab] = useState<"activity" | "log">("activity");
   const pipelineIdForProject = state?.run.is === "ready" ? state.run.value.pipeline : undefined;
   const [projectId, setProjectId] = useState<c.ProjectId | undefined>(undefined);
   useEffect(() => {
@@ -579,9 +611,12 @@ export function RunPage({
   const pickedStep = run.steps.find((s) => s.name === pickedName);
   const executionId = pickedStep?.executions.at(-1);
   const stepEnded = pickedStep ? FINAL_STATES.has(pickedStep.state) : false;
-
-  const runButtons = run.buttons.filter((b) => !b.step);
-  const stepButtons = pickedStep ? run.buttons.filter((b) => b.step === pickedStep.name) : [];
+  const pickedCompiled = pickedStep ? run.compiled.steps.find((s) => s.step.id === pickedStep.name) : undefined;
+  const isAgentStep = Boolean(pickedCompiled?.step.type === "agent" || pickedStep?.model !== undefined || pickedStep?.calls !== undefined || pickedStep?.callLimit !== undefined);
+  const hasAnswerInDoubt = (step: api.StepView | undefined) => Boolean(step?.inDoubt?.some((d) => d.kind === "answer"));
+  const anyRunAnswerInDoubt = run.steps.some((s) => s.state === "lost" && hasAnswerInDoubt(s));
+  const runButtons = run.buttons.filter((b) => !b.step && !(b.name === "resume_run" && anyRunAnswerInDoubt));
+  const stepButtons = pickedStep ? run.buttons.filter((b) => b.step === pickedStep.name && !(b.name === "resume_step" && hasAnswerInDoubt(pickedStep))) : [];
   const confirmForRun = state.confirm && !state.confirm.button.step ? state.confirm : undefined;
   const confirmForStep = state.confirm && state.confirm.button.step === pickedStep?.name ? state.confirm : undefined;
 
@@ -683,6 +718,24 @@ export function RunPage({
             <ApprovalPanel key={step.approval?.id} client={client} step={step} onDecided={setDecided} />
           ))}
 
+        {runAsks.length > 0 ? (
+          <section className="space-y-3" aria-label="Waiting for your answer">
+            {runAsks.map((ask) => (
+              <AskCard
+                key={ask.id}
+                client={client}
+                device={device}
+                ask={ask}
+                {...(onOpenAgents && { onOpenAgents })}
+                onResolved={(summary) => {
+                  setDecided(summary);
+                  void client.call("inbox.list", {});
+                }}
+              />
+            ))}
+          </section>
+        ) : null}
+
         {run.state === "queued" || run.waitingFor ? (
           <div
             role="status"
@@ -718,7 +771,8 @@ export function RunPage({
             text={confirmForRun.text}
             label={words.button(confirmForRun.button).label}
             disabled={isStopButton(confirmForRun.button) ? stopping : busy}
-            onConfirm={() => void screen?.confirm(true)}
+            sendAgainChoice={confirmForRun.button.name === "resume_run" && anyRunAnswerInDoubt}
+            onConfirm={(sendAgain) => void screen?.confirm(true, sendAgain)}
             onCancel={cancelConfirm}
           />
         ) : null}
@@ -783,7 +837,8 @@ export function RunPage({
                 text={confirmForStep.text}
                 label={words.button(confirmForStep.button).label}
                 disabled={isStopButton(confirmForStep.button) ? stopping : busy}
-                onConfirm={() => void screen?.confirm(true)}
+                sendAgainChoice={confirmForStep.button.name === "resume_step" && hasAnswerInDoubt(pickedStep)}
+                onConfirm={(sendAgain) => void screen?.confirm(true, sendAgain)}
                 onCancel={cancelConfirm}
               />
             ) : null}
@@ -825,8 +880,68 @@ export function RunPage({
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}
+            {pickedStep?.inDoubt && pickedStep.inDoubt.length > 0 ? (
+              <section className="rounded-lg border p-4 space-y-2" aria-label="In doubt" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+                <h3 className="text-sm font-bold">What may already have happened</h3>
+                <ul className="list-disc pl-5 text-sm space-y-1">
+                  {pickedStep.inDoubt.map((item) => (
+                    <li key={`${item.kind}-${item.text}`}>
+                      <span className="font-semibold capitalize">{item.kind}:</span> {showHiddenChars(item.text)}
+                    </li>
+                  ))}
+                </ul>
+                {hasAnswerInDoubt(pickedStep) ? (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {run.buttons
+                      .filter((b) => (b.name === "resume_step" && b.step === pickedStep.name) || (b.name === "resume_run" && !b.step))
+                      .slice(0, 1)
+                      .map((resumeBtn) => (
+                        <div key={resumeBtn.name} className="flex flex-wrap gap-2">
+                          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, true)}>
+                            Send my answer again
+                          </button>
+                          <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => screen?.press(resumeBtn, false)}>
+                            Go on without it
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
             {pickedStep?.approval && pickedStep.state !== "waiting_input" ? <ApprovalPanel key={pickedStep.approval.id} client={client} step={pickedStep} /> : null}
-            {executionId ? (
+            {isAgentStep ? (
+              <div className="space-y-3">
+                {executionId ? (
+                  <div className="flex gap-2" role="tablist" aria-label="Agent step view">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={stepTab === "activity"}
+                      className={stepTab === "activity" ? "btn btn-primary text-xs min-h-[44px] sm:min-h-[34px]" : "btn text-xs min-h-[44px] sm:min-h-[34px]"}
+                      onClick={() => setStepTab("activity")}
+                    >
+                      Activity
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={stepTab === "log"}
+                      className={stepTab === "log" ? "btn btn-primary text-xs min-h-[44px] sm:min-h-[34px]" : "btn text-xs min-h-[44px] sm:min-h-[34px]"}
+                      onClick={() => setStepTab("log")}
+                    >
+                      Raw log
+                    </button>
+                  </div>
+                ) : null}
+                {stepTab === "log" && executionId ? (
+                  <LogPanel client={client} device={device} executionId={executionId} ended={stepEnded} />
+                ) : pickedStep ? (
+                  <ActivityPanel client={client} device={device} step={pickedStep} />
+                ) : null}
+              </div>
+            ) : executionId ? (
               <LogPanel client={client} device={device} executionId={executionId} ended={stepEnded} />
             ) : pickedStep?.state === "skipped" || pickedStep?.approval ? null : (
               <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>

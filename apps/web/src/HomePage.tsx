@@ -13,6 +13,8 @@ export function HomePage({
   onOpenKeys,
   onOpenSecrets,
   onOpenRecovery,
+  onOpenInbox,
+  onOpenAgents,
 }: {
   client: Client;
   device: Device;
@@ -21,6 +23,8 @@ export function HomePage({
   onOpenKeys: () => void;
   onOpenSecrets: () => void;
   onOpenRecovery: () => void;
+  onOpenInbox?: () => void;
+  onOpenAgents?: () => void;
 }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
@@ -156,6 +160,21 @@ export function HomePage({
       <div className="space-y-6">
         {state?.updating && <p role="status">Runvo is being updated.</p>}
         <div className="flex flex-wrap gap-2">
+          {onOpenInbox ? (
+            <button type="button" className="btn text-sm min-h-11 inline-flex items-center gap-1.5" onClick={onOpenInbox}>
+              <span>Inbox</span>
+              {openAsks > 0 ? (
+                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold" style={{ backgroundColor: "var(--asks)", color: "var(--asks-ink)" }}>
+                  {openAsks}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+          {onOpenAgents ? (
+            <button type="button" className="btn text-sm min-h-11" onClick={onOpenAgents}>
+              Agents
+            </button>
+          ) : null}
           <button type="button" className="btn text-sm min-h-11" onClick={onOpenSecrets}>
             Connections and secrets
           </button>

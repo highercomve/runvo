@@ -302,7 +302,20 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       }
       agents = result.value;
       agentsLoaded = true;
-      agentChoices = { is: "ready", value: agents.map((a) => ({ id: a.agent, name: a.agent })), old: false };
+      const stateNote: Partial<Record<api.AgentView["state"], string>> = {
+        signed_out: "Not signed in",
+        quota: "Quota used up",
+        checking: "Checking sign-in",
+        other_account: "New account waiting",
+      };
+      agentChoices = {
+        is: "ready",
+        value: agents.map((a) => {
+          const note = stateNote[a.state];
+          return { id: a.agent, name: note ? `${a.name} (${note.toLowerCase()})` : a.name, ...(note && { description: note }) };
+        }),
+        old: false,
+      };
       loadModel();
       update();
     });

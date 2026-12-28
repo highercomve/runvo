@@ -19,7 +19,19 @@ function asRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
-function ChoiceField({ field, id, onSet, onAskAgain }: { field: Extract<Field, { kind: "choice" }>; id: string; onSet: (value: unknown) => void; onAskAgain: () => void }) {
+function ChoiceField({
+  field,
+  id,
+  onSet,
+  onAskAgain,
+  onOpenAgents,
+}: {
+  field: Extract<Field, { kind: "choice" }>;
+  id: string;
+  onSet: (value: unknown) => void;
+  onAskAgain: () => void;
+  onOpenAgents?: () => void;
+}) {
   if (field.choices.is === "loading") {
     return (
       <select id={id} className="input ed-input" disabled value="">
@@ -42,17 +54,46 @@ function ChoiceField({ field, id, onSet, onAskAgain }: { field: Extract<Field, {
   }
   const options: api.Choice[] = field.choices.value;
   const current = field.value ?? "";
-  const missing = current !== "" && !options.some((o) => o.id === current);
+  const selectedOpt = options.find((o) => o.id === current);
+  const missing = current !== "" && !selectedOpt;
+  const isAgentNotReady = field.name === "agent" && selectedOpt?.description !== undefined;
   return (
-    <select id={id} className="input ed-input" value={current} aria-invalid={Boolean(field.problem)} onChange={(e) => onSet(e.target.value || undefined)}>
-      <option value="">Default</option>
-      {missing ? <option value={current}>{showHiddenChars(current)} (not in list)</option> : null}
-      {options.map((opt) => (
-        <option key={opt.id} value={opt.id}>
-          {showHiddenChars(opt.name)}
-        </option>
-      ))}
-    </select>
+    <div className="space-y-1.5">
+      <div className="flex gap-1.5 items-center">
+        <select id={id} className="input ed-input flex-1" value={current} aria-invalid={Boolean(field.problem)} onChange={(e) => onSet(e.target.value || undefined)}>
+          <option value="">Default</option>
+          {missing ? <option value={current}>{showHiddenChars(current)} (not in list)</option> : null}
+          {options.map((opt) => (
+            <option key={opt.id} value={opt.id}>
+              {showHiddenChars(opt.name)}
+            </option>
+          ))}
+        </select>
+        {field.name === "model" ? (
+          <button type="button" className="btn ed-btn-sm shrink-0" onClick={onAskAgain}>
+            Ask again
+          </button>
+        ) : null}
+      </div>
+      {field.name === "model" && selectedOpt?.description ? <p className="ed-help">{showHiddenChars(selectedOpt.description)}</p> : null}
+      {isAgentNotReady && selectedOpt?.description ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--asks-ink)" }}>
+          <span>{showHiddenChars(selectedOpt.description)}.</span>
+          {onOpenAgents ? (
+            <button type="button" className="underline font-semibold cursor-pointer" onClick={onOpenAgents}>
+              Open Agents to sign in
+            </button>
+          ) : null}
+        </div>
+      ) : field.name === "agent" && options.length === 0 && onOpenAgents ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--muted)" }}>
+          <span>No agents signed in yet.</span>
+          <button type="button" className="underline font-semibold cursor-pointer" onClick={onOpenAgents}>
+            Sign in on Agents
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -371,6 +412,7 @@ function FieldRow({
   onMutate,
   secretChoices,
   connectionChoices,
+  onOpenAgents,
 }: {
   field: Field;
   earlierSteps: c.StepName[];
@@ -378,6 +420,7 @@ function FieldRow({
   onMutate: () => void;
   secretChoices: string[];
   connectionChoices: string[];
+  onOpenAgents?: () => void;
 }) {
   const id = `ed-field-${field.name.replace(/\./g, "-")}`;
   const set = (value: unknown) => {
@@ -385,6 +428,11 @@ function FieldRow({
     screen.set(field.name, value);
   };
   const showInsert = earlierSteps.length > 0 && RESULT_FIELDS.has(field.name);
+
+  // Per PLAN 5.4: a model without effort levels shows no effort setting.
+  if (field.name === "effort" && field.kind === "choice" && field.choices.is === "ready" && field.choices.value.length === 0) {
+    return null;
+  }
 
   if (field.kind === "switch") {
     return (
@@ -450,7 +498,7 @@ function FieldRow({
           onChange={(e) => set(e.target.value === "" ? undefined : Number(e.target.value))}
         />
       ) : field.kind === "choice" ? (
-        <ChoiceField field={field} id={id} onSet={set} onAskAgain={() => screen.askChoicesAgain()} />
+        <ChoiceField field={field} id={id} onSet={set} onAskAgain={() => screen.askChoicesAgain()} {...(onOpenAgents && { onOpenAgents })} />
       ) : field.kind === "list" ? (
         <ListField field={field} id={id} onSet={set} secretChoices={secretChoices} />
       ) : field.kind === "pairs" ? (
@@ -502,6 +550,7 @@ export function EditorFields({
   onMutate,
   secretChoices,
   connectionChoices,
+  onOpenAgents,
 }: {
   title: string;
   subtitle?: string;
@@ -512,6 +561,7 @@ export function EditorFields({
   onMutate: () => void;
   secretChoices: string[];
   connectionChoices: string[];
+  onOpenAgents?: () => void;
 }) {
   const groups: { name: string; items: Field[] }[] = [];
   for (const field of fields) {
@@ -555,7 +605,16 @@ export function EditorFields({
             </summary>
             <div className="ed-fields-list">
               {group.items.map((field) => (
-                <FieldRow key={field.name} field={field} earlierSteps={earlierSteps} screen={screen} onMutate={onMutate} secretChoices={secretChoices} connectionChoices={connectionChoices} />
+                <FieldRow
+                  key={field.name}
+                  field={field}
+                  earlierSteps={earlierSteps}
+                  screen={screen}
+                  onMutate={onMutate}
+                  secretChoices={secretChoices}
+                  connectionChoices={connectionChoices}
+                  {...(onOpenAgents && { onOpenAgents })}
+                />
               ))}
             </div>
           </details>

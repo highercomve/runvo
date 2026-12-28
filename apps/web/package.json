@@ -6,13 +6,15 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@runvo/core": "workspace:*",
     "@runvo/api": "workspace:*",
     "@runvo/client": "workspace:*",
+    "@runvo/core": "workspace:*",
     "@runvo/screens": "workspace:*",
+    "@tanstack/react-router": "1.172.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "@tanstack/react-router": "1.172.1"
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@runvo/fakes": "workspace:*"

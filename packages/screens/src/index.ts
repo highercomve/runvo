@@ -1,3 +1,5 @@
+export { openActivity, safeActivityKind } from "./activity";
+export { type AgentChoicesState, type AgentsScreen, openAgents } from "./agents";
 export {
   artifactPreviewKind,
   artifactUrl,
@@ -15,8 +17,22 @@ export {
 } from "./drawing";
 export { type EditorInput, openEditor } from "./editor";
 export { openHome } from "./home";
+export { isStaleAskError, openInbox } from "./inbox";
 export * from "./interfaces";
 export { openLog } from "./log";
+export {
+  type BufferLine,
+  type DiffLine,
+  extractLinksFromBufferLines,
+  extractTerminalLinks,
+  type InlinePart,
+  type MarkdownBlock,
+  mergeTerminalLinks,
+  parseInlineMarkdown,
+  parseSafeMarkdown,
+  safeHref,
+  simpleDiff,
+} from "./markdown";
 export { openPipeline, openPipelineView, type PipelineHooks } from "./pipeline";
 export { openRun, openRunView, type RunHooks } from "./run";
 export {

@@ -125,6 +125,7 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
 
     // Point 8: sign-out failure shows problem
     await page.goto(base, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.getByText("Can't sign out right now.").waitFor();
     failSignOut = false;
@@ -143,6 +144,7 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
       dialogCount++;
       await dialog.dismiss();
     });
+    await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Back" }).click();
     expect(dialogCount).toBe(1);
 
@@ -472,6 +474,7 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     expect(await yamlBox.getAttribute("aria-invalid")).toBe("true");
     await yamlBox.fill(prevYaml);
     expect(await yamlBox.getAttribute("aria-invalid")).toBe("false");
+    await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Back" }).click();
     await page.getByRole("button", { name: "Start run" }).waitFor();
 
@@ -498,6 +501,7 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     expect(await page.getByRole("button", { name: /^Follow/ }).count()).toBe(0);
     const stepHeadingTransform = await page.getByRole("heading", { name: "greet_step" }).evaluate((el) => getComputedStyle(el).textTransform);
     expect(stepHeadingTransform).not.toBe("uppercase");
+    await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Project", exact: true }).click();
     await page.waitForURL(`**/projects/${p1}`);
 
@@ -734,6 +738,7 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
       dialogs++;
       await d.dismiss();
     });
+    await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Back" }).click();
     expect(dialogs).toBe(1);
 

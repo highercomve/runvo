@@ -3,10 +3,12 @@ import type * as c from "@runvo/core";
 import { type Device, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
+import { AgentsPage } from "./AgentsPage";
 import { BrandLogo, browserTimers, PauseContext } from "./components";
 import { EditorPage } from "./EditorPage";
 import { GoLivePage } from "./GoLivePage";
 import { HomePage } from "./HomePage";
+import { InboxPage } from "./InboxPage";
 import { KeysPage } from "./KeysPage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
@@ -14,6 +16,7 @@ import { RecoveryPage } from "./RecoveryPage";
 import { RunPage } from "./RunPage";
 import { SecretsPage } from "./SecretsPage";
 import { SignInPage } from "./SignInPage";
+import { TerminalSignInPage } from "./TerminalSignInPage";
 import { useWatch, useWatched } from "./useScreen";
 
 function buildRouter(client: Client, device: Device) {
@@ -34,6 +37,8 @@ function buildRouter(client: Client, device: Device) {
           onOpenKeys={() => void navigate({ to: "/keys" })}
           onOpenSecrets={() => void navigate({ to: "/connections-and-secrets" })}
           onOpenRecovery={() => void navigate({ to: "/recovery-key" })}
+          onOpenInbox={() => void navigate({ to: "/inbox" })}
+          onOpenAgents={() => void navigate({ to: "/agents" })}
         />
       );
     },
@@ -70,6 +75,42 @@ function buildRouter(client: Client, device: Device) {
     component: function GoLiveRoute() {
       const navigate = useNavigate();
       return <GoLivePage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+
+  const inboxRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/inbox",
+    component: function InboxRoute() {
+      const navigate = useNavigate();
+      return (
+        <InboxPage
+          client={client}
+          device={device}
+          onHome={() => void navigate({ to: "/" })}
+          onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onOpenAgents={() => void navigate({ to: "/agents" })}
+        />
+      );
+    },
+  });
+
+  const agentsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents",
+    component: function AgentsRoute() {
+      const navigate = useNavigate();
+      return <AgentsPage client={client} onHome={() => void navigate({ to: "/" })} onOpenTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })} />;
+    },
+  });
+
+  const terminalSignInRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/sign-in/$terminalId",
+    component: function TerminalSignInRoute() {
+      const navigate = useNavigate();
+      const { terminalId } = terminalSignInRoute.useParams();
+      return <TerminalSignInPage client={client} terminalId={terminalId} onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents" })} />;
     },
   });
 
@@ -110,6 +151,7 @@ function buildRouter(client: Client, device: Device) {
             savedNotes.set(id, "Saved.");
             void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
           }}
+          onOpenAgents={() => void navigate({ to: "/agents" })}
         />
       );
     },
@@ -133,6 +175,7 @@ function buildRouter(client: Client, device: Device) {
             savedNotes.set(id, "Saved.");
             void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
           }}
+          onOpenAgents={() => void navigate({ to: "/agents" })}
         />
       );
     },
@@ -156,6 +199,7 @@ function buildRouter(client: Client, device: Device) {
             savedNotes.set(id, "Saved copy.");
             void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
           }}
+          onOpenAgents={() => void navigate({ to: "/agents" })}
         />
       );
     },
@@ -207,21 +251,39 @@ function buildRouter(client: Client, device: Device) {
           onHome={() => void navigate({ to: "/" })}
           onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onOpenAgents={() => void navigate({ to: "/agents" })}
         />
       );
     },
   });
 
   return createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, keysRoute, secretsRoute, recoveryRoute, goLiveRoute, projectRoute, newPipelineRoute, editPipelineRoute, copyPipelineRoute, pipelineRoute, runRoute]),
+    routeTree: rootRoute.addChildren([
+      indexRoute,
+      keysRoute,
+      secretsRoute,
+      recoveryRoute,
+      goLiveRoute,
+      inboxRoute,
+      agentsRoute,
+      terminalSignInRoute,
+      projectRoute,
+      newPipelineRoute,
+      editPipelineRoute,
+      copyPipelineRoute,
+      pipelineRoute,
+      runRoute,
+    ]),
   });
 }
 
 function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const status = useWatch(() => client.watch("system.status", {}), [client, refreshKey]);
+  const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
+  const openAsks = inbox.is === "ready" ? inbox.value.items.length : 0;
   const rawPaused = status.is === "ready" ? status.value.paused : undefined;
   const pausedUntil = rawPaused?.until;
   const expired = pausedUntil !== undefined && Date.now() >= pausedUntil;
@@ -242,6 +304,9 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
     ...(locked !== undefined && { locked }),
     ...(standby !== undefined && { standby }),
     onOpenGoLive: () => void router.navigate({ to: "/go-live" }),
+    onOpenInbox: () => void router.navigate({ to: "/inbox" }),
+    openAsks,
+    onOpenAgents: () => void router.navigate({ to: "/agents" }),
     problems,
     ...(pauseError !== undefined && { pauseError }),
     onResume: () => {

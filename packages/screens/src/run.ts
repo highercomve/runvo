@@ -85,7 +85,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
 
   const stopView = view.changed(update);
 
-  const sendPress = async (button: c.Button, basis: string): Promise<c.Result<null>> => {
+  const sendPress = async (button: c.Button, basis: string, sendAgain?: boolean): Promise<c.Result<null>> => {
     const stop = isStopButton(button);
     if (stop ? stopping : busy) return ok(null);
     if (stop) setStopping(true);
@@ -96,6 +96,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         button: button.name,
         ...(button.step && { step: button.step }),
         basis,
+        ...(sendAgain !== undefined && { sendAgain }),
       });
       if (!result.ok) {
         problems = result.problems;
@@ -122,13 +123,18 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
       pickedByPerson = true;
       update();
     },
-    press(button) {
+    press(button, sendAgain) {
       const stop = isStopButton(button);
       if (stop ? stopping : busy) return;
       problems = [];
       const watched = view.now();
       if (watched.is !== "ready") {
         update();
+        return;
+      }
+      if (sendAgain !== undefined) {
+        update();
+        void sendPress(button, watched.value.basis, sendAgain);
         return;
       }
       const needsLostConfirm = button.name === "continue_anyway" && watched.value.steps.find((s) => s.name === button.step)?.state === "lost";
@@ -141,14 +147,14 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         void sendPress(button, watched.value.basis);
       }
     },
-    async confirm(yes) {
+    async confirm(yes, sendAgain) {
       problems = [];
       const pending = pendingConfirm;
       if (yes && pending && (isStopButton(pending.button) ? stopping : busy)) return ok(null);
       pendingConfirm = undefined;
       update();
       if (!yes || !pending) return ok(null);
-      return sendPress(pending.button, pending.basis);
+      return sendPress(pending.button, pending.basis, sendAgain);
     },
     close() {
       closed = true;

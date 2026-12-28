@@ -97,6 +97,7 @@ test("schedules section works at 1200 px and 390 px", async () => {
           pushChanged("triggers");
           return ok(null);
         }
+        if (action === "inbox.list") return ok({ items: [] });
         return ok({});
       }
       const filePath = url.pathname === "/" || !url.pathname.includes(".") ? join(distDir, "index.html") : join(distDir, url.pathname);

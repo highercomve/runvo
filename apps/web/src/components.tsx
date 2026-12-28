@@ -2,7 +2,7 @@ import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Drawing, scheduleAt, showHiddenChars, summarizeGroup, type TimerApi, words } from "@runvo/screens";
-import { createContext, Fragment, type ReactNode, useContext, useEffect, useState } from "react";
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { useWatch } from "./useScreen";
 
 export const browserTimers: TimerApi = {
@@ -22,6 +22,9 @@ export const PauseContext = createContext<{
   locked?: string;
   standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
   onOpenGoLive?: () => void;
+  onOpenInbox?: () => void;
+  openAsks?: number;
+  onOpenAgents?: () => void;
   problems?: string[];
   pauseError?: string;
   onResume?: () => void;
@@ -170,12 +173,26 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
   const showOffline = useLasting(offline);
   const pause = useContext(PauseContext);
   const pauseText = formatPauseText(pause.paused, pause.stopping);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const hasMenuItems = Boolean(pause.onOpenAgents || right);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
   return (
     <div className="min-h-screen flex flex-col">
       <header className="sticky top-0 z-10 border-b" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-        <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <button type="button" onClick={onHome} className="flex items-center gap-2 rounded-md px-1 py-1 cursor-pointer hover:opacity-85 shrink-0" aria-label="Runvo home">
+        <div className="max-w-5xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button type="button" onClick={onHome} className="flex items-center gap-2 rounded-md px-1 py-1 cursor-pointer hover:opacity-85 shrink-0 min-h-[44px]" aria-label="Runvo home">
               <BrandLogo height={24} />
             </button>
             {breadcrumbs ? (
@@ -184,8 +201,67 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
               </div>
             ) : null}
           </div>
-          {right ? <div className="flex items-center gap-2 shrink-0">{right}</div> : null}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {pause.onOpenInbox ? (
+              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3" onClick={pause.onOpenInbox}>
+                <span>Inbox</span>
+                {(pause.openAsks ?? 0) > 0 ? (
+                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold" style={{ backgroundColor: "var(--asks)", color: "var(--asks-ink)" }}>
+                    {pause.openAsks}
+                  </span>
+                ) : null}
+              </button>
+            ) : null}
+            <div className="hidden sm:flex items-center gap-2">
+              {pause.onOpenAgents ? (
+                <button type="button" className="btn text-sm min-h-[36px] inline-flex items-center" onClick={pause.onOpenAgents}>
+                  Agents
+                </button>
+              ) : null}
+              {right}
+            </div>
+            {hasMenuItems ? (
+              <div className="sm:hidden">
+                <button
+                  ref={menuButtonRef}
+                  type="button"
+                  className="btn text-sm min-h-[44px] min-w-[44px] px-2.5"
+                  aria-label="Menu"
+                  aria-expanded={menuOpen}
+                  onClick={() => setMenuOpen((open) => !open)}
+                >
+                  {menuOpen ? "Close" : "Menu"}
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
+        {menuOpen && hasMenuItems ? (
+          <nav
+            aria-label="Page menu"
+            className="sm:hidden border-t px-3 py-2.5 flex flex-wrap gap-2"
+            style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}
+            onClick={(event) => {
+              if (event.target instanceof Element && event.target.closest("button, a")) {
+                setMenuOpen(false);
+                menuButtonRef.current?.focus();
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setMenuOpen(false);
+                menuButtonRef.current?.focus();
+              }
+            }}
+          >
+            {pause.onOpenAgents ? (
+              <button type="button" className="btn text-sm min-h-[44px]" onClick={() => pause.onOpenAgents?.()}>
+                Agents
+              </button>
+            ) : null}
+            {right}
+          </nav>
+        ) : null}
         {showOffline ? (
           <div role="status" className="border-t px-4 py-1.5 text-xs font-semibold text-center" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
             Offline. This may be out of date.

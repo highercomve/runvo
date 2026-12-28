@@ -66,3 +66,24 @@ test("a socket that closes before it opened is an error", async () => {
   socket.dispatchEvent(new CloseEvent("close"));
   await expect(waiting).rejects.toThrow();
 });
+
+test("a normal close is the end, a lost line is an error", async () => {
+  const other = Bun.serve({
+    port: 0,
+    fetch: (request, server) => (server.upgrade(request) ? undefined : new Response("")),
+    websocket: { open: () => {}, message: (socket, text) => (text === "end" ? socket.close(1000) : socket.terminate()) },
+  });
+  const ends = async (how: string) => {
+    const line = await opened(new WebSocket(`ws://localhost:${other.port}`));
+    line.send(how);
+    for await (const _ of line.received);
+    return "ended";
+  };
+  try {
+    expect(await ends("end")).toBe("ended");
+    await expect(ends("lose")).rejects.toThrow("connection lost");
+  } finally {
+    // Not waited for: Bun never answers after a lost line.
+    void other.stop(true);
+  }
+});

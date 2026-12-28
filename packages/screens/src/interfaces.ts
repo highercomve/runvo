@@ -116,8 +116,8 @@ export interface EditorScreen
 }
 export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
   pick(step?: c.StepName): void;
-  press(button: c.Button): void;
-  confirm(yes: boolean): Promise<c.Result<null>>;
+  press(button: c.Button, sendAgain?: boolean): void;
+  confirm(yes: boolean, sendAgain?: boolean): Promise<c.Result<null>>;
 }
 export interface LogScreen extends Screen<{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[]; matchIndex: number; loadedTail: boolean }> {
   follow(on: boolean): void;
@@ -158,17 +158,31 @@ export interface PipelineScreen
   save(): Promise<c.Result<c.PipelineId>>;
   start(): Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId }>>;
 }
-export interface ActivityScreen extends Screen<{ items: { activity: c.Activity; depth: number; open: boolean }[]; only?: c.ActivityKind[]; errorsOnly: boolean }> {
+export interface ActivityScreen
+  extends Screen<{
+    items: { activity: c.Activity; depth: number; open: boolean }[];
+    only?: c.ActivityKind[];
+    errorsOnly: boolean;
+    follow: boolean;
+    query: string;
+    total: number;
+    loading: boolean;
+    problems: c.Problem[];
+  }> {
   show(only?: c.ActivityKind[]): void;
   errorsOnly(on: boolean): void;
   toggle(id: string): void;
   search(words: string): void;
+  setFollow(on: boolean): void;
 }
-export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: api.Ask; draft: string }> {
+export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: api.Ask; draft: string; busy: boolean; problems: c.Problem[]; notice?: string }> {
   pick(id?: c.AskId): void;
   type(text: string): void;
-  answer(): Promise<c.Result<null>>;
+  answer(text?: string): Promise<c.Result<null>>;
+  permit(allow: boolean): Promise<c.Result<null>>;
   decide(yes: boolean, comment?: string): Promise<c.Result<null>>;
+  allowMoreWork(goOn: boolean): Promise<c.Result<null>>;
+  finish(): Promise<c.Result<null>>;
 }
 export interface ChatScreen extends Screen<{ conversation: Loaded<api.Conversation>; messages: api.Message[]; draft: string; working: boolean; notSent: string[] }> {
   type(text: string): void;
