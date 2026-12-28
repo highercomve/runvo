@@ -1,0 +1,31 @@
+# The image "agent" for agy (Antigravity CLI): the CLI, common tools and our shim.
+FROM oven/bun:1.5.0-debian AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY packages ./packages
+COPY apps ./apps
+COPY tests/fakes ./tests/fakes
+RUN bun install --frozen-lockfile --ignore-scripts
+RUN bun build --target=bun --outdir=/out --entry-naming=[name].js apps/shim/src/index.ts apps/shim/src/ask.ts \
+ && bun build --target=bun --outfile=/out/agy-models.js packages/agents/src/agy/models.ts \
+ && bun build --target=bun --outfile=/out/saved.js packages/agents/src/agy/saved.ts
+
+# This version is the one that M0 and the driver were tested with.
+FROM debian:trixie-slim AS agy
+ADD --checksum=sha256:67034c90fbd89a50bf474a1031c2aef8a4af9233ee9bab085a103636cd417ff0 https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_x64.tar.gz /agy.tar.gz
+RUN tar -xzf /agy.tar.gz -C /usr/local/bin --no-same-owner antigravity && mv /usr/local/bin/antigravity /usr/local/bin/agy
+
+FROM node:24-trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git procps ripgrep tini \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=agy /usr/local/bin/agy /usr/local/bin/agy
+RUN agy --version | grep -qF 1.6.4 && rm -rf /root/.gemini
+RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
+# agy starts here and never in the project, whose hooks it would run (CONTRACTS 5).
+RUN install -d -m 0555 /opt/runvo/start
+COPY --from=build /out /opt/runvo
+WORKDIR /workspace
+# The shim starts as root and the CLI as user 1000. tini ends what loses its parent, and passes SIGTERM on. For a sign-in or a question to the CLI the runner replaces the entrypoint and the user.
+ENTRYPOINT ["tini", "-s", "--", "bun", "/opt/runvo/index.js"]

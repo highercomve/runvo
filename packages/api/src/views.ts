@@ -91,10 +91,7 @@ export type AgentView = {
   /** The sign-in that `newAccount` came from. `agent.accept` sends it back, so that the answer is for what the page showed. */
   candidate?: c.ExecutionId;
   problem?: string;
-  /** So many steps can work with this login at once. */
   slots: number;
-  /** One more login of this CLI can be added, so that one more step works at the same time. The same for every login of one CLI. */
-  canAdd?: true;
   /** Steps that work with it now. */
   working: number;
   /** Those steps by name: signing out stops them. */

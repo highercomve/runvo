@@ -61,8 +61,7 @@ export const inputs = {
   "inbox.finish": z.strictObject({ id: ask }),
   "agent.list": none,
   "agent.choices": z.strictObject({ login, askAgain: z.boolean().optional() }),
-  /** `another`: one more login, for one more step at the same time. Only where logins aren't shared. */
-  "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional(), another: z.literal(true).optional() }),
+  "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.save": z.strictObject({ project, name, fields: agentStep.partial() }),

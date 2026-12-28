@@ -1,0 +1,31 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentCatalog } from "../index";
+
+test("models and the account come from the CLI; a level is no model of its own", () => {
+  const home = mkdtempSync(join(tmpdir(), "runvo-models-"));
+  const env = { ...process.env, PATH: `${home}:${process.env.PATH}`, HOME: home };
+  try {
+    writeFileSync(join(home, "agy"), `#!/bin/sh\nexec ${process.execPath} ${join(import.meta.dir, "fake-agy.ts")} "$@"\n`, { mode: 0o755 });
+    const asked = Bun.spawnSync([process.execPath, join(import.meta.dir, "models.ts")], { env });
+    expect(agentCatalog.models("agy").read(asked.stdout.toString())).toEqual({
+      ok: true,
+      value: [
+        { id: "gemini-fake", name: "Gemini Fake", efforts: ["low", "high"] },
+        { id: "gemini-one", name: "Gemini One" },
+      ],
+    });
+    const { command, read } = agentCatalog.account("agy");
+    const who = () => read(Bun.spawnSync(command, { env }).stdout.toString());
+    expect(who()).toEqual({ ok: true, value: { signedIn: true, account: "someone@example.com" } });
+    writeFileSync(join(home, "signed-out"), "");
+    expect(who()).toEqual({ ok: true, value: { signedIn: false } });
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+  expect(agentCatalog.models("agy").read("")).toMatchObject({ ok: false });
+  // As version 1.6.4 answers without a connection: that doesn't mean that nobody is signed in.
+  expect(agentCatalog.account("agy").read('Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": network is unreachable')).toMatchObject({ ok: false });
+});

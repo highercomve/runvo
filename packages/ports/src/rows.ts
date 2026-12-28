@@ -156,7 +156,7 @@ export interface Tables {
   artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true };
   /** Agents. What an agent did, masked. `id` is `<attempt>/<position>`, `key` the CLI's own id. */
   activities: { id: string; attempt: AttemptId; key: string; activity: Activity };
-  /** Agents. One login for each CLI, or several for a CLI with `sharedLogin: false`: then each serves one step at a time. `folder` is the one that steps use; without it nobody is signed in. */
+  /** Agents. One login for each CLI. `folder` is the one that steps use; without it nobody is signed in. */
   logins: {
     id: LoginId;
     agent: AgentName;

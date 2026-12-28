@@ -7,7 +7,7 @@ export interface Backend extends RunnerRequests {
   connected(tell: (now: boolean) => void): () => void;
 }
 
-/** `sharedLogin`: several steps may use one login at the same time. Otherwise each step has a login for itself, and the owner may sign in several times. */
+/** `sharedLogin`: several steps may use one login at the same time. */
 export type DriverFacts = { name: string; hosts: { run: string[]; signIn: string[] }; loginCommand: string[]; sharedLogin: boolean };
 /** Models and effort levels in the CLI's own words. */
 export type ModelChoice = { id: string; name: string; description?: string; efforts?: string[] };

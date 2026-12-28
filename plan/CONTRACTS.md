@@ -241,7 +241,7 @@ Each installed CLI has its own image and volume, `agent-home-<cli>`. Execution c
 
 | Subpath | Mounted | In |
 |---|---|---|
-| `steps/login-1/<random id>/` (each sign-in has its own random id, also for a CLI with several logins) | The CLI's config folder; only login data may live here | Steps using that slot |
+| `steps/login-1/<random id>/` (each sign-in has its own random id) | The CLI's config folder; only login data may live here | Steps using that slot |
 | `steps/private/<attempt>/…` | Over writable subfolders named for the CLI in `AGENT_HOMES`, including nested paths | That attempt; Resume hands it over |
 | `steps/empty/` | Empty and read-only over settings folders named in `AGENT_HOMES` | The CLI using that home |
 | `main/login/<random id>/` | Config folder with its own login | Main agent, normal conversations |

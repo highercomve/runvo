@@ -5,9 +5,7 @@ export type AgentHome = {
   /** Folders below `config` that must not be shared: each gets the attempt's own folder. */
   private: string[];
   env: Record<string, string>;
-  /** Only for a CLI whose login serves one step at a time (`sharedLogin: false`): what stays in the login folder. The runner removes all the rest after every execution that could write there. */
-  keep?: string[];
-  /** Folders below `config` for settings. They are always empty and read-only, so that nothing but our own flags counts. */
+  /** Folders below `config` for settings. They are always empty and read-only, so that nothing but our own flags counts. Some are names of files: a folder there counts as no file. */
   empty?: string[];
 };
 export const AGENT_USER = 1000;
@@ -30,10 +28,16 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
     env: { CODEX_HOME: "/home/agent/.codex", CODEX_SQLITE_HOME: "/home/agent/.codex/sqlite" },
     empty: ["rules"],
   },
+  // A sign-in leaves only `antigravity-cli/antigravity-oauth-token-unified` and its `-session` there (seen by their times in the login of M0). All the rest comes from conversations.
   agy: {
     config: "/home/agent/.gemini",
-    private: ["antigravity-cli/conversations", "antigravity-cli/cache"],
-    env: {},
-    empty: ["config"],
+    private: [
+      ...["conversations", "brain", "annotations", "implicit", "media_cas", "mcp", "cache", "log", "crashes", "bin", "builtin"],
+      // A file with the titles of all conversations. With a folder in its place agy works without it (tested).
+      "conversation_summaries.db",
+    ].map((name) => `antigravity-cli/${name}`),
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    // Where agy looks for settings, hooks, tool servers, skills and rules. Some are names of files: a folder there counts as no file (tested).
+    empty: ["config", "skills", "AGENTS.md", "GEMINI.md", ...["settings.json", "hooks.json", "skills", "plugins"].map((name) => `antigravity-cli/${name}`)],
   },
 };

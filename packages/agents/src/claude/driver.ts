@@ -322,7 +322,7 @@ function saved(line: unknown): { uuid: unknown; ends: boolean } | undefined {
 }
 
 /** Values that wait until somebody reads them. */
-function queue<T>() {
+export function queue<T>() {
   const items: T[] = [];
   let wake = () => {};
   let closed = false;
