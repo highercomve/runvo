@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ProjectId } from "@runvo/core";
+import type { Activity, ProjectId } from "@runvo/core";
 import { askIdOf, fakeVault } from "@runvo/fakes";
 import { DAY_MS, tidyUp } from "../retention";
 import { agent, LOGIN, makeWorld, pipeline, request, savePipeline, script, who } from "../runs/world.test";
@@ -403,10 +403,11 @@ test("a container that only waits is let go for an update; the answer starts a n
   expect(s.world.broken()).toEqual([]);
 });
 
-test("a conversation that can't be loaded twice goes on in a new one that knows the old", async () => {
+async function secondConversation(change?: (s: Awaited<ReturnType<typeof story>>) => void) {
   let runner: ReturnType<typeof makeWorld>["runner"] | undefined;
-  const s = await story([agent("one")], {
-    think: (heard) => (heard.length === 1 && heard[0] === "Do one." ? { asks: ["Which way?"], calls: ["npm test"] } : {}),
+  const s = await story([agent("one", "    secrets: [HIDDEN]\n")], {
+    think: (heard) => (heard.length === 1 && heard[0] === "Do one." ? { asks: ["Which way?"], holds: true } : {}),
+    vault: fakeVault(),
     prepare: (world) => {
       runner = world.runner;
     },
@@ -418,15 +419,41 @@ test("a conversation that can't be loaded twice goes on in a new one that knows 
       },
     }),
   });
+  await s.becomes("running");
+  await s.until(() => s.asks().length === 1);
+  const shim = [...s.world.runner.shims.values()][0];
+  const tell = (id: string, activity: Pick<Activity, "kind" | "title" | "result">) => shim?.emit({ is: "activity", activity: { id, status: "done", begin: 0, ...activity } });
+  tell("said", { kind: "message", title: "It uses…", result: "It uses verylonghiddenvalue here." });
+  tell("thought", { kind: "thinking", title: "Hmm", result: "a private thought" });
+  tell("read", { kind: "command", title: "cat a.ts", result: { text: "const a = 1" } });
+  shim?.emit({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 2, open: [], failed: [] }, used: { calls: 2, milliseconds: 0 } });
   await s.becomes("waiting_input");
   await s.services().agents.rest();
   await s.quiet();
+  change?.(s);
   await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next());
   // The second try comes after some minutes.
   await s.until(() => s.latest().state === "succeeded", 3000);
   expect(s.launches().map(({ spec }) => spec.agent?.session)).toEqual([undefined, "session 1", "session 1", undefined]);
-  const [heard = ""] = s.heard()[1] ?? [];
-  for (const part of ["Do one.", "npm test", answered("Which way?", "left")]) expect(heard).toContain(part);
+  return s.heard()[1]?.[0] ?? "";
+}
+
+test("a conversation that can't be loaded twice goes on in a new one that knows the old, masked", async () => {
+  const heard = await secondConversation();
+  for (const part of ["Do one.", answered("Which way?", "left")]) expect(heard).toContain(part);
+  expect(heard).toContain('What you did:\nYou said: It uses ******************* here.\n- cat a.ts\n  Result: {"text":"const a = 1"}');
+  expect(heard).not.toContain("private thought");
+  expect(heard).not.toContain("no longer known");
+});
+
+test("a new conversation is told when what the old one did was removed", async () => {
+  const heard = await secondConversation((s) =>
+    s.world.store.change((tx) => {
+      for (const { id } of tx.table("activities").find()) tx.table("activities").remove(id);
+    }),
+  );
+  expect(heard).toContain("Some of what you did is no longer known.");
+  expect(heard).not.toContain("a.ts");
 });
 
 test("a full log ends the step for that reason, not as unclear", async () => {

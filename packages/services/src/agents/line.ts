@@ -13,6 +13,7 @@ const MAX_ITEMS = 10_000;
 const MAX_BYTES = 50_000_000;
 const CALLS: Activity["kind"][] = ["tool_call", "mcp_call", "command", "file_edit", "search", "subagent"];
 export const isCall = ({ kind }: Activity): boolean => CALLS.includes(kind);
+export const NO_MORE_KEY = "no more";
 const NO_MORE = "There is more, but only this much of an agent's activity is kept.";
 
 export const activityId = (attempt: AttemptId, position: number): string => `${attempt}/${String(position).padStart(8, "0")}`;
@@ -73,7 +74,7 @@ function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, a
   }
   if (count.items > MAX_ITEMS) return count;
   if (full || count.items === MAX_ITEMS) {
-    add("no more", { id: "no more", kind: "unknown", status: "done", title: NO_MORE, begin: activity.begin });
+    add(NO_MORE_KEY, { id: NO_MORE_KEY, kind: "unknown", status: "done", title: NO_MORE, begin: activity.begin });
     return { ...count, items: MAX_ITEMS + 1 };
   }
   add(activity.id, activity);

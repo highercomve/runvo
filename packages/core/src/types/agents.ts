@@ -5,6 +5,10 @@ export type ActivityKind = "message" | "thinking" | "tool_call" | "mcp_call" | "
 /** One format for what any agent does. Drivers write it, the activity view draws it. */
 export type Activity = { id: string; parent?: string; kind: ActivityKind; status: "running" | "done" | "failed"; title: string; begin: Time; end?: Time; input?: unknown; result?: unknown };
 
+/** What an agent did, oldest first and masked. `call` is one line for a tool call; `text` is its result, or what the agent said. */
+/** `missing`: some of it was removed, or never kept. */
+export type AgentHistory = { items: { call?: string; text?: string }[]; missing: boolean };
+
 export type AgentUse = { calls: number; milliseconds: number };
 /** The shim spool, read in order within one launch. */
 export type AgentSpoolEvent = { number: number; at: Time } & (
@@ -101,8 +105,8 @@ export type AgentEvent =
   | { is: "output_checked"; turn: number; valid: boolean }
   | { is: "command_refused"; id: string; why: "too_late" | "turn_active" | "newer_turn" }
   /** Send after the execution is quiet and the spool has been drained. */
-  /** `again`: it never started, and that uses up no try. `calls`: one line for each tool call so far, needed if the conversation can't be loaded. */
-  | { is: "gone"; spool: "read" | "unreadable"; ending?: AgentEnding; filesUnsafe?: true; again?: true; calls?: string[] }
+  /** `again`: it never started, and that uses up no try. `history` is needed if the conversation can't be loaded. */
+  | { is: "gone"; spool: "read" | "unreadable"; ending?: AgentEnding; filesUnsafe?: true; again?: true; history?: AgentHistory }
   | { is: "end"; ending: AgentEnding }
   | { is: "answer"; ask: AskId; text: string }
   | { is: "permission"; ask: AskId; allow: boolean }

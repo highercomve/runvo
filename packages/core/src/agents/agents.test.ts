@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type AgentEvent, type AgentJob, type AgentSettings, type AgentSpoolEvent, id } from "../types";
+import { type AgentEvent, type AgentHistory, type AgentJob, type AgentSettings, type AgentSpoolEvent, id } from "../types";
 import { agentLeft, agentRules, agentText } from "./index";
 
 const minute = 60_000;
@@ -512,7 +512,7 @@ test("more work is allowed with the next message, also when that is an answer", 
   if (again) expect(command(a.next({ is: "work", ask: again, goOn: true }))).toMatchObject({ moreCalls: 3 });
 });
 
-test("the record of an old conversation has its end and at most 200,000 characters", () => {
+function recordOf(history: AgentHistory): string {
   const a = agent();
   a.launch();
   a.begin(1);
@@ -520,20 +520,38 @@ test("the record of an old conversation has its end and at most 200,000 characte
   a.ended(1, "normal", 1);
   a.gone();
   a.next({ is: "answer", ask: ask(1), text: "left" });
-  const calls = Array.from({ length: 5000 }, (_, i) => `- call ${i} ${"x".repeat(80)}`);
   for (let tries = 0; tries < 2; tries++) {
     expect(a.facts.session).toBe("session-1");
     a.time((tries + 1) * 60 * minute);
     a.next({ is: "launch" });
-    a.next({ is: "gone", spool: "read", calls });
+    a.next({ is: "gone", spool: "read", history });
   }
   expect(a.facts.session).toBeUndefined();
-  const text = a.facts.messages.find((item) => item.kind === "record")?.text ?? "";
+  return a.facts.messages.find((item) => item.kind === "record")?.text ?? "";
+}
+
+test("a new conversation hears what the old one did and said, in its order", () => {
+  const text = recordOf({ items: [{ text: "I look first." }, { call: "- ls", text: "a.ts" }, { call: "- rm a.ts (no result)" }, { text: "Gone." }], missing: false });
+  expect(text).toContain("Initial prompt");
+  expect(text).toEndWith("What you did:\nYou said: I look first.\n- ls\n  Result: a.ts\n- rm a.ts (no result)\nYou said: Gone.");
+  expect(recordOf({ items: [], missing: true })).toEndWith("Some of what you did is no longer known.");
+});
+
+test("a record has at most 200,000 characters: every call before any result, and the newest first", () => {
+  const items = Array.from({ length: 1000 }, (_, i) => ({ call: `- call ${i}.`, text: `result ${i}. ${"x".repeat(i === 999 ? 500_000 : 1000)}` }));
+  const text = recordOf({ items, missing: false });
   expect(text.length).toBeLessThanOrEqual(200_000);
   expect(text.length).toBeGreaterThan(190_000);
-  expect(text).toContain("Initial prompt");
-  expect(text).toEndWith(calls.at(-1) ?? "");
-  expect(text).toContain("older ones are left out");
+  for (const part of ["Initial prompt", "- call 0.", "- call 999.", "result 999.", "result 998.", "result 900.", "left out or shortened"]) expect(text).toContain(part);
+  expect(text).not.toContain("result 0.");
+});
+
+test("when not even the calls fit, the oldest are left out", () => {
+  const text = recordOf({ items: Array.from({ length: 5000 }, (_, i) => ({ call: `- call ${i}. ${"x".repeat(80)}`, text: "result" })), missing: false });
+  expect(text.length).toBeLessThanOrEqual(200_000);
+  expect(text).toContain("- call 4999.");
+  expect(text).not.toContain("- call 0.");
+  expect(text).toContain("left out or shortened");
 });
 
 test("a container that never started uses up no try", () => {
