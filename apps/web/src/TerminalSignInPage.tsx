@@ -71,7 +71,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
     const refresh = () => {
       if (!term) return;
       const lines = readBuffer(term);
-      setCode(/\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(lines.map((line) => line.text).join("\n"))?.[0]);
+      setCode(/\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(lines.map((line) => (line.isWrapped ? "" : "\n") + line.text).join(""))?.[0]);
       const found = extractLinksFromBufferLines(lines);
       if (found.length === 0) return;
       setLinks((prev) => mergeTerminalLinks(prev, found, 2));
