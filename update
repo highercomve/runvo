@@ -60,6 +60,17 @@ while IFS= read -r owner; do
   [ -z "$owner" ] || [ "$owner" = "$ROOT" ] || die "This installation already runs from another folder."
 done <<< "$homes"
 
+# An installation from before web calls has no port for them yet.
+if [ -z "$(env_value RUNVO_HOOKS_PORT)" ]; then
+  port=8082
+  while [ "$port" = "$(env_value RUNVO_PORT)" ] || (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null ||
+    [ -n "$(docker volume ls -q --filter "label=runvo.port=$port")$(docker volume ls -q --filter "label=runvo.hooks.port=$port")" ]; do
+    port=$((port + 1))
+  done
+  { sed -e '/^RUNVO_HOOKS_PORT=/d' -e '$a\' "$ENV_FILE"; printf 'RUNVO_HOOKS_PORT=%s\n' "$port"; } > "$ENV_FILE.update"
+  mv "$ENV_FILE.update" "$ENV_FILE"
+fi
+
 labels=(--label "runvo.installation=$id" --label runvo.role=update)
 test_id="$(env_value RUNVO_TEST_ID)"
 if [ -n "$test_id" ]; then labels+=(--label "runvo.test=$test_id"); fi

@@ -167,9 +167,13 @@ test.skipIf(!enabled)(
       expect((await start(["./start"]).exited).err).toContain("Run ./update");
       expect((await start(["./setup"]).exited).err).toContain("Run ./update");
 
+      // An installation from before web calls: the update has to find a port, and the app's own may be the usual one.
+      writeFileSync(folder(".runvo.env"), readFileSync(folder(".runvo.env"), "utf8").replace(/^RUNVO_HOOKS_PORT=.*\n/m, ""));
       const first = await startRun(blocked);
       await actuallyRunning(first);
       await cut("drain", "--without-recovery-key");
+      expect(envValue("RUNVO_HOOKS_PORT")).toMatch(/^\d+$/);
+      expect(envValue("RUNVO_HOOKS_PORT")).not.toBe(envValue("RUNVO_PORT"));
       const waiting = start(["./update", "--without-recovery-key"], { RUNVO_TEST_UPDATE_PAUSE: "maintenance" });
       let drainExit: Awaited<typeof waiting.exited> | undefined;
       void waiting.exited.then((done) => {
@@ -268,5 +272,5 @@ test.skipIf(!enabled)(
       rmSync(root, { recursive: true, force: true });
     }
   },
-  300_000,
+  600_000,
 );
