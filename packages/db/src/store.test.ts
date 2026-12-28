@@ -3,6 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { id } from "@runvo/core";
 import { storeContract } from "@runvo/fakes/store.contract";
 import { createStore, openStore } from "./store";
 
@@ -22,6 +23,34 @@ storeContract("SQLite", () => {
   const file = fresh();
   createStore(file, undefined, small);
   return openStore(file, small);
+});
+
+test("recovery reads current call headers and bounded details in activity order", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  const store = openStore(file, small);
+  const attempt = id<"attempt">().parse("01890f3d-4f4a-7000-8000-000000000001");
+  try {
+    store.change((tx) => {
+      const rows = tx.table("activities");
+      const call = { id: `${attempt}/00000000`, attempt, key: "first", activity: { id: "first", begin: 0, title: "Check", kind: "command" as const, status: "running" as const } };
+      rows.add(call);
+      rows.add({ id: `${attempt}/00000001`, attempt, key: "second", activity: { id: "second", begin: 0, title: "Done.", kind: "message", status: "done" } });
+      rows.add({ id: `${attempt}/00000002`, attempt, key: "third", activity: { id: "third", begin: 0, title: "Usage", kind: "usage", status: "done", result: 10 } });
+      rows.replace(call, { ...call, activity: { ...call.activity, result: { output: "界".repeat(100_000) }, status: "done" } });
+      const history = tx.activityHistory(attempt);
+      expect(history.present).toBe(true);
+      expect([...history.calls]).toEqual([{ id: call.id, title: "Check", status: "done" }]);
+      expect([...history.details].map(({ call, read }) => [call, read(16)])).toEqual([
+        [false, "Done."],
+        [true, '{"output":"界界界界界界'],
+      ]);
+      rows.remove(call.id);
+      expect([...tx.activityHistory(attempt).calls]).toEqual([]);
+    });
+  } finally {
+    store.close();
+  }
 });
 
 test("only setup creates the database and keeps its reserved space", () => {

@@ -1,4 +1,4 @@
-import type { RunId } from "@runvo/core";
+import { isCall, type RunId } from "@runvo/core";
 import type { SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 
 type Data = { tables: Record<string, Record<string, { id: string }>>; events: SavedEvent[]; jobs: (Taken & { until: number })[]; claims: Record<string, RunId>; count: number };
@@ -12,6 +12,29 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
   const listeners = new Set<(upTo: number) => void>();
 
   const open = (d: Data, check: () => void): Tx => ({
+    activityHistory(attempt) {
+      check();
+      const rows = Object.values(d.tables.activities ?? {}) as Tables["activities"][];
+      const found = rows.filter((row) => row.attempt === attempt).sort((a, b) => (a.id < b.id ? 1 : -1));
+      return {
+        present: found.length > 0,
+        calls: found.filter(({ activity }) => isCall(activity)).map(({ id, activity: { title, status } }) => ({ id, title, status })),
+        details: {
+          *[Symbol.iterator]() {
+            for (const { id, activity } of found) {
+              const call = isCall(activity);
+              const { kind, result, title } = activity;
+              if (!(kind === "message" || kind === "thinking" || (call && result !== undefined))) continue;
+              yield {
+                id,
+                call,
+                read: (limit: number) => (result === undefined ? title : typeof result === "string" ? result : JSON.stringify(result)).slice(0, limit + 1),
+              };
+            }
+          },
+        },
+      };
+    },
     table<N extends keyof Tables>(name: N): Table<Tables[N]> {
       check();
       type R = Tables[N];
@@ -137,6 +160,7 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
     read: (work) =>
       transaction(structuredClone(data), (tx) =>
         work({
+          activityHistory: tx.activityHistory,
           events: { last: tx.events.last, after: tx.events.after },
           table(name) {
             const { get, find } = tx.table(name);

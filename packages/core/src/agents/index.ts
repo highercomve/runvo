@@ -2,6 +2,7 @@ import {
   type AgentCommand,
   type AgentEvent,
   type AgentFacts,
+  type AgentHistory,
   type AgentJob,
   type AgentMessage,
   type AgentRules,
@@ -12,6 +13,9 @@ import {
   id,
   type Wait,
 } from "../types";
+import { RECORD_TOO_LONG, record, said } from "./record";
+
+export { isCall, RECORD_TOO_LONG } from "./record";
 
 const minute = 60_000;
 const HUMAN_WAIT_GRACE = 10 * minute;
@@ -20,8 +24,6 @@ const askId = id<"ask">();
 const CALLS = 500;
 /** Of a step that names none. */
 export const STEP_TIMEOUT = "2h";
-/** Characters of the record that a new conversation gets instead of the old one. */
-const RECORD = 200_000;
 /** An unloadable conversation is tried so often. */
 const LOADS = 2;
 type Change = { facts: AgentFacts; jobs: AgentJob[]; given: Given; settings: AgentSettings };
@@ -114,9 +116,6 @@ function retry(change: Change, reason: string) {
   jobs.push({ do: "agent_time", at: facts.tryAt });
 }
 
-/** Several answers may go in one message, so each names its question. */
-const said = ({ text, about }: AgentMessage) => (about ? `You asked: ${about}\nAnswer: ${text}` : text);
-
 function tell(change: Change, work: "message" | "checkpoint" | "finish", humanCheckpoint?: true) {
   const { facts, jobs, given, settings } = change;
   const id = given.newId();
@@ -129,28 +128,6 @@ function tell(change: Change, work: "message" | "checkpoint" | "finish", humanCh
     jobs.push({ do: "agent_time", at: facts.command.until });
   }
   jobs.push({ do: "agent_command", command: wire });
-}
-
-/** For a new conversation: what the old one was about. When it gets too long, the oldest calls are left out. */
-function record(facts: AgentFacts, calls: string[]): string {
-  const known = facts.messages.filter((item) => item.state === "applied");
-  const prompt = known.find((item) => item.kind === "prompt");
-  const answers = known.filter((item) => item.kind === "answer");
-  const doubts = [...(facts.doubtBefore ?? []), ...facts.inDoubt.map((item) => item.text)];
-  const part = (title: string, lines: string[], between = "\n") => (lines.length ? [`${title}\n${lines.join(between)}`] : []);
-  const parts = [
-    "Your earlier conversation about this task can't be loaded. This is what is known about it. Check the real state before you repeat something.",
-    ...part("The task:", prompt ? [prompt.text] : []),
-    ...part("The owner wrote:", answers.map(said), "\n\n"),
-    ...part("Nobody knows whether this took effect:", doubts),
-  ];
-  let room = RECORD - parts.join("\n\n").length - 200;
-  const kept = calls.toReversed().filter((call) => {
-    room -= call.length + 1;
-    return room >= 0;
-  });
-  const title = kept.length < calls.length ? "Your last tool calls (older ones are left out):" : "Your tool calls:";
-  return [...parts, ...part(title, kept.reverse())].join("\n\n");
 }
 
 function warning(change: Change) {
@@ -411,7 +388,7 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
     delete facts.ending;
     facts.result ??= { output: facts.lastText ?? "" };
   } else if (command?.saveFailed) {
-    useRecord(change, event.calls);
+    useRecord(change, event.history);
   } else if (event.again && !facts.ending) {
     facts.tryAt = change.given.now + minute;
     change.jobs.push({ do: "agent_time", at: facts.tryAt });
@@ -422,14 +399,21 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
   if (!notLoaded) return;
   facts.notLoaded = (facts.notLoaded ?? 0) + 1;
   if (facts.notLoaded < LOADS) return;
-  useRecord(change, event.calls);
+  useRecord(change, event.history);
 }
 
-function useRecord({ facts, given }: Change, calls: string[] = []) {
+function useRecord(change: Change, history: AgentHistory[] = []) {
+  const { facts, given } = change;
+  const text = record(facts, history);
+  if (text === undefined) {
+    end(change, { state: "lost", reason: RECORD_TOO_LONG });
+    return;
+  }
   delete facts.session;
   delete facts.notLoaded;
   delete facts.tryAt;
-  facts.messages.unshift(message(given, "record", record(facts, calls)));
+  facts.messages = facts.messages.map((item) => (item.kind === "prompt" && item.state === "due" ? { ...item, state: "withdrawn" } : item));
+  facts.messages.unshift(message(given, "record", text));
 }
 
 function decide(change: Change, wait: Wait, id: NonNullable<Wait["ask"]>, allow: boolean, outcome: "answered" | "expired") {

@@ -1,4 +1,4 @@
-import type { Actor, ExecutionId, FileId, Given, KnowledgeId, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
+import type { Actor, AgentHistory, AttemptId, ExecutionId, FileId, Given, KnowledgeId, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
 import type { Tables } from "./rows";
 
 /** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
@@ -49,6 +49,8 @@ export type Taken = Job & { id: string; lease: string; tries: number };
 export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };
 export interface ReadTx {
   table<N extends keyof Tables>(name: N): ReadTable<Tables[N]>;
+  /** The masked rows, with summaries and detail bodies read separately. Consume inside this transaction. */
+  activityHistory(attempt: AttemptId): Omit<AgentHistory, "missing"> & { present: boolean };
   events: { after(number: number, limit: number): SavedEvent[]; last(): number };
 }
 export interface Tx extends ReadTx {

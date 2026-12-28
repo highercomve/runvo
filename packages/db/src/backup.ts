@@ -18,6 +18,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { finished } from "node:stream/promises";
 import { ok, type Result, refuse, type Time } from "@runvo/core";
 import type { Recovery, SealedMaster } from "./recovery";
 import { readRecoveryKey } from "./recovery";
@@ -374,10 +375,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     }
 
     const out = createWriteStream(tmpArchive, { mode: 0o600, flags: "wx" });
-    const outDone = new Promise<void>((res, rej) => {
-      out.once("finish", res);
-      out.once("error", rej);
-    });
+    const outDone = finished(out);
+    void outDone.catch(() => {});
 
     let manifest: BackupManifest | undefined;
     try {
@@ -459,6 +458,7 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       await outDone;
     } catch (error) {
       out.destroy();
+      await outDone.catch(() => {});
       throw error;
     }
 

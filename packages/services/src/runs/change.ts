@@ -1,5 +1,21 @@
 import { createHash } from "node:crypto";
-import { type AgentName, type AskId, type Attempt, type AttemptId, type ExecutionId, id, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
+import {
+  type AgentName,
+  type AskId,
+  type Attempt,
+  type AttemptId,
+  type ExecutionId,
+  id,
+  ok,
+  RECORD_TOO_LONG,
+  type Result,
+  type RunEvent,
+  type RunFacts,
+  type RunId,
+  type RunJob,
+  refuse,
+  runRules,
+} from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
 import { unfinished } from "../projects";
 import { advanceQueue } from "../queue";
@@ -93,7 +109,10 @@ function syncUnclear(tx: Tx, clock: Clock, run: Row<"runs">) {
       putAsk(tx, clock, run, attempt, {
         id: id<"ask">().parse(attempt.id),
         kind: "unclear",
-        text: "Nobody knows how far the agent got. Look at the step, then choose Resume, Restart or Continue anyway.",
+        text:
+          attempt.reason === RECORD_TOO_LONG
+            ? `${RECORD_TOO_LONG} Choose Restart or Continue anyway.`
+            : "Nobody knows how far the agent got. Look at the step, then choose Resume, Restart or Continue anyway.",
       });
     if (undecided || attempt.state !== "lost") continue;
     for (const ask of tx.table("asks").find({ attempt: attempt.id, state: "open" })) closeAsk(tx, clock, ask.id, "cancelled");

@@ -1,9 +1,9 @@
-import type { AgentEvent, Attempt, ExecutionId, LogLine, RunEvent } from "@runvo/core";
+import type { AgentEvent, AgentHistory, Attempt, ExecutionId, LogLine, RunEvent } from "@runvo/core";
 import type { MaskStream, Ports, ReadTx, Row, Tx } from "@runvo/ports";
-import { isCall } from "../agents/line";
+import { MAX_ACTIVITY_ITEMS } from "../agents/line";
 import { maskFor, NOTHING_TO_HIDE } from "../connections";
 import type { Services } from "../interfaces";
-import { apply, type ExecutionFacts, logEnded, mark } from "./change";
+import { apply, type ExecutionFacts, executionOf, logEnded, mark } from "./change";
 
 const LOOK_AGAIN = 500;
 const TRY_AGAIN = 1000;
@@ -34,8 +34,21 @@ const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | u
 /** The runner noted these before it ended an agent, also if nobody knows how the agent itself ended. */
 const RUNNER_ENDS = ["log_limit", "disk"];
 
+function historyOf(tx: ReadTx, attempt: Attempt, row: Row<"executions">): AgentHistory[] {
+  const attempts = tx.table("runs").get(row.run)?.facts.attempts ?? [];
+  const session = attempt.agent?.session;
+  const earlier = session === undefined ? [] : attempts.filter((entry) => entry.id !== attempt.id && entry.step === attempt.step && entry.agent?.session === session);
+  return [...earlier, attempt].map((entry) => {
+    const count = (entry === attempt ? row : executionOf(tx, entry.id))?.activity;
+    const { present, calls, details } = tx.activityHistory(entry.id);
+    const missing = Boolean(count && (count.shortened || count.items > MAX_ACTIVITY_ITEMS || (count.items > 0 && !present)));
+    return { missing, calls, details };
+  });
+}
+
 /** What the end of its container means for an agent step. What the agent itself said is in the spool, and counts first. */
-function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, facts: ExecutionFacts, read: boolean): Extract<AgentEvent, { is: "gone" }> {
+function gone(tx: ReadTx, attempt: Attempt, row: Row<"executions">, facts: ExecutionFacts, read: boolean): Extract<AgentEvent, { is: "gone" }> {
+  const { agent } = attempt;
   const { ending } = facts;
   const ours = row.stopReason !== undefined || agent?.ending !== undefined || agent?.interrupting;
   const byRunner = ending?.known && !ending.success && !ending.endedBeforeSignal && !ours;
@@ -43,14 +56,7 @@ function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, fact
   // Files that may have been cut short are no result, whatever the agent said.
   const unclear = agent?.result && (!ending?.known || facts.result === "lost");
   // A failed save or load needs the record.
-  const wantsCalls = agent?.command?.saveFailed || (agent?.box === "starting" && agent.session !== undefined);
-  const calls = !wantsCalls
-    ? undefined
-    : (tx.table("runs").get(row.run)?.facts.attempts ?? [])
-        .filter((entry) => entry.step === step && entry.agent?.session === agent.session)
-        .flatMap(({ id }) => tx.table("activities").find({ attempt: id }).reverse())
-        .filter(({ activity }) => isCall(activity))
-        .map(({ activity: { title, status } }) => `- ${title}${status === "done" ? "" : status === "failed" ? " (failed)" : " (no result)"}`);
+  const wantsHistory = agent?.command?.saveFailed || (agent?.box === "starting" && agent.session !== undefined);
   return {
     is: "gone",
     spool: read ? "read" : "unreadable",
@@ -58,7 +64,7 @@ function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, fact
     ...(byRunner && { ending: { state: "failed", reason: ending.reason ?? "The runner stopped this step." } }),
     ...(noted && { ending: { state: "failed", reason: noted } }),
     ...(facts.filesUnsafe && { filesUnsafe: true }),
-    ...(calls && { calls }),
+    ...(wantsHistory && { history: historyOf(tx, attempt, row) }),
   };
 }
 

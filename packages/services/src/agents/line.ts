@@ -1,4 +1,4 @@
-import type { Activity, AttemptId, ExecutionId } from "@runvo/core";
+import { type Activity, type AttemptId, type ExecutionId, isCall } from "@runvo/core";
 import type { Mask, Ports, Row, ShimAnswer, ShimCommand, ShimEvent, ShimLine, Tx } from "@runvo/ports";
 import { maskFor } from "../connections";
 import { apply, mark } from "../runs/change";
@@ -9,10 +9,8 @@ const TRY_AGAIN = 1000;
 const BATCH = 200;
 const BATCH_SIZE = 1_000_000;
 const BATCH_TIME = 250;
-const MAX_ITEMS = 10_000;
+export const MAX_ACTIVITY_ITEMS = 10_000;
 const MAX_BYTES = 50_000_000;
-const CALLS: Activity["kind"][] = ["tool_call", "mcp_call", "command", "file_edit", "search", "subagent"];
-export const isCall = ({ kind }: Activity): boolean => CALLS.includes(kind);
 const NO_MORE = "There is more, but only this much of an agent's activity is kept.";
 
 export const activityId = (attempt: AttemptId, position: number): string => `${attempt}/${String(position).padStart(8, "0")}`;
@@ -58,7 +56,7 @@ function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, a
   const before = table.find({ attempt, key: activity.id }, { limit: 1 })[0];
   const size = JSON.stringify(activity).length;
   const grows = size - (before ? JSON.stringify(before.activity).length : 0);
-  const full = count.items > MAX_ITEMS || count.bytes + grows > MAX_BYTES;
+  const full = count.items > MAX_ACTIVITY_ITEMS || count.bytes + grows > MAX_BYTES;
   const tell = (id: string) => tx.events.add({ at: now, about: { run: row.run, execution: row.id }, is: "activity", data: { attempt, row: id } });
   const add = (key: string, what: Activity) => {
     const id = activityId(attempt, count.items);
@@ -69,15 +67,15 @@ function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, a
     const { input: _, result: __, ...short } = activity;
     table.replace(before, { ...before, activity: full && grows > 0 ? short : activity });
     tell(before.id);
-    return full && grows > 0 ? count : { ...count, bytes: count.bytes + grows };
+    return full && grows > 0 ? { ...count, shortened: true } : { ...count, bytes: count.bytes + grows };
   }
-  if (count.items > MAX_ITEMS) return count;
-  if (full || count.items === MAX_ITEMS) {
+  if (count.items > MAX_ACTIVITY_ITEMS) return count;
+  if (full || count.items === MAX_ACTIVITY_ITEMS) {
     add("no more", { id: "no more", kind: "unknown", status: "done", title: NO_MORE, begin: activity.begin });
-    return { ...count, items: MAX_ITEMS + 1 };
+    return { ...count, items: MAX_ACTIVITY_ITEMS + 1 };
   }
   add(activity.id, activity);
-  return { items: count.items + 1, bytes: count.bytes + size, calls: count.calls + (isCall(activity) ? 1 : 0) };
+  return { ...count, items: count.items + 1, bytes: count.bytes + size, calls: count.calls + (isCall(activity) ? 1 : 0) };
 }
 
 /** The live line to each shim, and what it wrote down while nobody listened. */

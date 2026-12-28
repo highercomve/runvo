@@ -125,7 +125,7 @@ export interface Tables {
     /** The number of the last event of the shim that is saved. */
     spool?: number;
     /** What of its activity is kept, and how many calls it made. */
-    activity?: { items: number; bytes: number; calls: number };
+    activity?: { items: number; bytes: number; calls: number; shortened?: true };
     secretRefs?: { id: import("@runvo/core").SecretId; version: number; as: string }[];
     facts?: ExecutionFacts;
     stopReason?: string;

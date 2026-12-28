@@ -2,7 +2,7 @@ import { constants, Database, type SQLQueryBindings, type Statement } from "bun:
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type RunId, reached } from "@runvo/core";
+import { type Activity, type AttemptId, type RunId, reached } from "@runvo/core";
 import type { Job, Page, ReadTx, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 import { replaceFile } from "./disk";
 
@@ -13,10 +13,10 @@ const migrations = readdirSync(migrationsDir)
 const appSchema = migrations.length;
 const versionOf = (db: Database) => queries(db)<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
 const mib = 1024 * 1024;
-type Query = <R = unknown>(sql: string) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
+type Query = <R = unknown>(sql: string, repeated?: true) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run" | "iterate">;
 
 function queries(db: Database, check: () => void = () => {}): Query {
-  return <R>(sql: string) => {
+  return <R>(sql: string, repeated?: true) => {
     function use<T>(work: (statement: Statement<R, SQLQueryBindings[]>) => T): T {
       check();
       const statement = db.prepare<R, SQLQueryBindings[]>(sql);
@@ -33,7 +33,23 @@ function queries(db: Database, check: () => void = () => {}): Query {
     }
     return {
       all: (...args) => use((statement) => statement.all(...args)),
-      get: (...args) => use((statement) => statement.get(...args)),
+      *iterate(...args) {
+        check();
+        const statement = db.prepare<R, SQLQueryBindings[]>(sql);
+        try {
+          for (const row of statement.iterate(...args)) {
+            check();
+            yield row;
+          }
+        } finally {
+          statement.finalize();
+        }
+      },
+      get: (...args) => {
+        if (!repeated) return use((statement) => statement.get(...args));
+        check();
+        return db.query<R, SQLQueryBindings[]>(sql).get(...args);
+      },
       run: (...args) => use((statement) => statement.run(...args)),
     };
   };
@@ -263,8 +279,40 @@ function table<N extends keyof Tables>(query: Query, name: N, check: () => void)
   };
 }
 
+function activityHistory(query: Query, attempt: AttemptId): ReturnType<ReadTx["activityHistory"]> {
+  const present = query("SELECT 1 FROM activities WHERE json_extract(body, '$.attempt') = ? LIMIT 1").get(attempt) !== null;
+  return {
+    present,
+    calls: query<Pick<Activity, "id" | "title" | "status">>("SELECT id, title, status FROM activity_headers WHERE attempt = ? AND is_call ORDER BY id DESC").iterate(attempt),
+    details: {
+      *[Symbol.iterator]() {
+        const rows = query<{ id: string; is_call: number }>("SELECT id, is_call FROM activity_headers WHERE attempt = ? AND has_detail ORDER BY id DESC");
+        const body = query<{ text: Uint8Array }>(
+          `SELECT substr(CAST(COALESCE(CASE json_type(body, '$.activity.result')
+             WHEN 'text' THEN json_extract(body, '$.activity.result')
+             ELSE body -> '$.activity.result'
+           END, json_extract(body, '$.activity.title')) AS BLOB), 1, ?) AS text FROM activities WHERE id = ?`,
+          true,
+        );
+        const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+        for (const { id, is_call } of rows.iterate(attempt)) {
+          yield {
+            id,
+            call: is_call === 1,
+            read(limit: number) {
+              const bytes = body.get((limit + 1) * 3, id)?.text;
+              return bytes ? decoder.decode(bytes).slice(0, limit + 1) : "";
+            },
+          };
+        }
+      },
+    },
+  };
+}
+
 function readTx(query: Query, check: () => void): ReadTx {
   return {
+    activityHistory: (attempt) => activityHistory(query, attempt),
     table<N extends keyof Tables>(name: N) {
       const { get, find } = table(query, name, check);
       return { get, find };
@@ -301,6 +349,7 @@ function jobs(query: Query): Tx["jobs"] {
 function changeTx(query: Query, check: () => void): Tx {
   const read = readTx(query, check);
   return {
+    activityHistory: read.activityHistory,
     table: (name) => table(query, name, check),
     events: {
       ...read.events,

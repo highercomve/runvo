@@ -233,6 +233,7 @@ test("Finish after a failed save gives the new conversation the task and schema"
   const shim = execution && s.world.runner.shims.get(execution);
   const wait = s.asks()[0];
   if (!execution || !shim || !wait) throw new Error("No finish wait");
+  shim.emit({ is: "activity", activity: { id: "last-check", kind: "command", title: "Check output", begin: 0, status: "done", result: "Output checked." } });
   s.world.clock.pass(grace);
   await s.until(() => shim.commands.some((command) => command.do === "checkpoint"));
   shim.emit({ is: "checkpoint_failed" });
@@ -242,6 +243,7 @@ test("Finish after a failed save gives the new conversation the task and schema"
   expect(s.latest().output).toBe(output);
   expect(s.heard()[1]?.[0]).toContain("Do one.");
   expect(s.heard()[1]?.[0]).toContain("It must match this schema:");
+  expect(s.heard()[1]?.[0]).toContain("- Check output\n  Result: Output checked.");
 });
 
 test("an output that doesn't match may be corrected once", async () => {
@@ -403,10 +405,11 @@ test("a container that only waits is let go for an update; the answer starts a n
   expect(s.world.broken()).toEqual([]);
 });
 
-test("a conversation that can't be loaded twice goes on in a new one that knows the old", async () => {
+test.each(["normal", "shortened", "masked", "removed"] as const)("a new conversation hears the old record with %s activity", async (kind) => {
   let runner: ReturnType<typeof makeWorld>["runner"] | undefined;
-  const s = await story([agent("one")], {
-    think: (heard) => (heard.length === 1 && heard[0] === "Do one." ? { asks: ["Which way?"], calls: ["npm test"] } : {}),
+  const s = await story([agent("one", kind === "masked" ? "    secrets: [HIDDEN]\n" : "")], {
+    ...(kind === "masked" && { vault: fakeVault() }),
+    think: (heard) => (heard[0] === "Do one." ? { holds: true } : {}),
     prepare: (world) => {
       runner = world.runner;
     },
@@ -418,15 +421,57 @@ test("a conversation that can't be loaded twice goes on in a new one that knows 
       },
     }),
   });
+  await s.until(() => s.latest().agent?.active === true);
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("No shim");
+  const result = kind === "masked" ? "verylonghiddenvalue" : "Tests passed.";
+  if (kind === "shortened") {
+    for (let i = 0; i < 5; i++) {
+      shim.emit({ is: "activity", activity: { id: `old-${i}`, kind: "message", title: "Older text.", begin: 0, status: "done", result: `Old message ${i} ${"o".repeat(49_000)}` } });
+    }
+  }
+  shim.emit({ is: "activity", activity: { id: "a", kind: "message", title: "I will check.", begin: 0, status: "done" } });
+  shim.emit({ is: "activity", activity: { id: "b", kind: "command", title: "npm test", begin: 0, status: "running" } });
+  shim.emit({ is: "activity", activity: { id: "c", kind: "message", title: "The check finished.", begin: 0, status: "done" } });
+  shim.emit({ is: "activity", activity: { id: "b", kind: "command", title: "npm test", begin: 0, status: "done", result: { output: result } } });
+  if (kind === "shortened") {
+    shim.emit({ is: "activity", activity: { id: "big", kind: "command", title: "Large report", begin: 0, status: "done", result: "Report starts. " + "r".repeat(210_000) } });
+  }
+  shim.emit({ is: "asks", ask: askIdOf(question), kind: "question", text: question });
+  shim.emit({ is: "turn_ended", turn: 1, how: "normal", text: "The check finished.", calls: { total: 1, open: [], failed: [] }, used: { calls: 1, milliseconds: 0 } });
   await s.becomes("waiting_input");
   await s.services().agents.rest();
   await s.quiet();
+  if (kind === "removed") {
+    const attempt = s.latest().id;
+    s.world.store.change((tx) => {
+      for (const row of tx.table("activities").find({ attempt })) tx.table("activities").remove(row.id);
+    });
+  }
   await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next());
   // The second try comes after some minutes.
   await s.until(() => s.latest().state === "succeeded", 3000);
   expect(s.launches().map(({ spec }) => spec.agent?.session)).toEqual([undefined, "session 1", "session 1", undefined]);
   const [heard = ""] = s.heard()[1] ?? [];
-  for (const part of ["Do one.", "npm test", answered("Which way?", "left")]) expect(heard).toContain(part);
+  if (kind === "removed") {
+    expect(heard).toContain("Some earlier activity was removed or could not be kept.");
+    expect(heard).toContain(answered(question, "left"));
+    return;
+  }
+  let after = -1;
+  for (const part of ["Do one.", "I will check.", "npm test", kind === "masked" ? "*******************" : result, "The check finished.", answered(question, "left")]) {
+    expect(heard).toContain(part);
+    expect(heard.indexOf(part)).toBeGreaterThan(after);
+    after = heard.indexOf(part);
+  }
+  if (kind === "masked") expect(heard).not.toContain(result);
+  if (kind === "shortened") {
+    expect(heard).toContain("Large report\n  Result: Report starts.");
+    expect(heard).toContain("Old message 4");
+    expect(heard).not.toContain("Old message 0");
+    expect(heard).toContain("shortened or left out");
+    expect(heard.length).toBeLessThanOrEqual(200_000 + answered(question, "left").length + 2);
+  }
 });
 
 test("a full log ends the step for that reason, not as unclear", async () => {

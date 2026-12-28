@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type AgentEvent, type AgentJob, type AgentSettings, type AgentSpoolEvent, id } from "../types";
+import { type AgentEvent, type AgentHistory, type AgentJob, type AgentSettings, type AgentSpoolEvent, id } from "../types";
 import { agentLeft, agentRules, agentText } from "./index";
 
 const minute = 60_000;
@@ -512,28 +512,72 @@ test("more work is allowed with the next message, also when that is an answer", 
   if (again) expect(command(a.next({ is: "work", ask: again, goOn: true }))).toMatchObject({ moreCalls: 3 });
 });
 
-test("the record of an old conversation has its end and at most 200,000 characters", () => {
+function withoutSession(history: AgentHistory[]) {
   const a = agent();
   a.launch();
   a.begin(1);
   a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which way?" });
   a.ended(1, "normal", 1);
-  a.gone();
   a.next({ is: "answer", ask: ask(1), text: "left" });
-  const calls = Array.from({ length: 5000 }, (_, i) => `- call ${i} ${"x".repeat(80)}`);
+  a.begin(2);
+  a.spool({ is: "asks", ask: ask(2), kind: "question", text: "How far?" });
+  a.ended(2, "normal", 1);
+  a.gone();
+  a.next({ is: "answer", ask: ask(2), text: "all the way" });
   for (let tries = 0; tries < 2; tries++) {
     expect(a.facts.session).toBe("session-1");
     a.time((tries + 1) * 60 * minute);
     a.next({ is: "launch" });
-    a.next({ is: "gone", spool: "read", calls });
+    a.next({ is: "gone", spool: "read", history });
   }
-  expect(a.facts.session).toBeUndefined();
-  const text = a.facts.messages.find((item) => item.kind === "record")?.text ?? "";
+  return a.facts;
+}
+
+test("the record gives the newest details the space left by the task, answers and every call", () => {
+  const calls = Array.from({ length: 1400 }, (_, i) => ({ id: String(i).padStart(4, "0"), title: `call ${i} ${"x".repeat(80)}`, status: "done" as const }));
+  const read = (text: string) => (limit: number) => text.slice(0, limit + 1);
+  const facts = withoutSession([
+    {
+      missing: true,
+      calls,
+      details: [
+        { id: "1399", call: true, read: read("Recent result. " + "r".repeat(210_000)) },
+        { id: "1398", call: true, read: read("Older result. " + "o".repeat(80_000)) },
+        {
+          id: "1397",
+          call: true,
+          read: () => {
+            throw new Error("Read a result that has no room");
+          },
+        },
+      ],
+    },
+  ]);
+  expect(facts.session).toBeUndefined();
+  const text = facts.messages.find((item) => item.kind === "record")?.text ?? "";
   expect(text.length).toBeLessThanOrEqual(200_000);
   expect(text.length).toBeGreaterThan(190_000);
-  expect(text).toContain("Initial prompt");
-  expect(text).toEndWith(calls.at(-1) ?? "");
-  expect(text).toContain("older ones are left out");
+  for (const part of ["Initial prompt", "Answer: left", "removed or could not be kept", "- call 0 ", "- call 1399 ", "Recent result.", "Older result.", "shortened or left out"]) {
+    expect(text).toContain(part);
+  }
+  expect(text).not.toContain("Answer: all the way");
+});
+
+test("the owner decides when the required record is too long", () => {
+  const calls = [{ id: "1", title: "x".repeat(200_000), status: "running" as const }];
+  const facts = withoutSession([
+    {
+      missing: false,
+      calls,
+      details: {
+        [Symbol.iterator]() {
+          throw new Error("Read details before checking the minimum");
+        },
+      },
+    },
+  ]);
+  expect(facts.ending).toMatchObject({ state: "lost", reason: "The earlier conversation's required record is too long to send." });
+  expect(facts.messages.some((item) => item.kind === "record")).toBe(false);
 });
 
 test("a container that never started uses up no try", () => {
