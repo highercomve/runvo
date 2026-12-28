@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { extname, join } from "node:path";
-import { type Activity, type AskId, id as idType, isMemoryRead, MEMORY_FOLDER, ok, type SessionCheck } from "@runvo/core";
+import { type Activity, type AskId, id as idType, isMemoryRead, MEMORY_FOLDER, ok, refuse, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
 import { short, title } from "../claude/activity";
 import { queue } from "../claude/driver";
@@ -53,11 +53,11 @@ export const agy: AgentDriver = {
   agent: "agy",
   async start(options) {
     if (options.session && !(await inspect(options, options.session, options.sessionCheck ?? { turns: [] }))) return unreadableSession();
-    return ok(conversation(options));
+    return options.tools && !options.explainer ? ok(conversation({ ...options, tools: options.tools })) : refuse("invalid", "Antigravity cannot run as an explainer.");
   },
 };
 
-function conversation(options: StartOptions): AgentSession {
+function conversation(options: StartOptions & Required<Pick<StartOptions, "tools">>): AgentSession {
   const [command = "", ...args] = options.tools.command;
   const ownTool = `mcp_${options.tools.name}_`;
   const wanted = options.model && [options.model, options.effort].filter(Boolean).join("-");

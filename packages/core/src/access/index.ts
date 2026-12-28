@@ -133,6 +133,8 @@ function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
 function can(caller: Caller, action: Action, on: Subject): Verdict {
   if (!isOwners(caller, on.owner)) return "no";
   const { entry } = caller;
+  if (action === "run.press" && on.fields?.some((field) => field === "explain_failure" || field === "stop_explanation"))
+    return !caller.key && "user" in caller.actor && (entry === "app" || entry === "public_app") ? "yes" : "no";
   // "Continue anyway" is an approval: never for a program.
   if (action === "run.press" && on.fields?.includes("continue_anyway") && (entry === "cli" || entry === "main_agent")) return "no";
   if (entry === "cli" && caller.key) {

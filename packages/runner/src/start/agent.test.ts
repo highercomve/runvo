@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id } from "@runvo/core";
 import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
-import { type ExecutionFacts, launchSpec, SHIM_FILES } from "@runvo/protocol";
+import { type ExecutionFacts, explainerHosts, launchSpec, SHIM_FILES } from "@runvo/protocol";
 import type { RunnerSettings } from "../interfaces";
 import { agentFiles } from "./agent-files";
 import { makeContainers, nameOf } from "./containers";
@@ -60,7 +60,14 @@ for (const { cli, config, privateFolder } of layouts) {
             "--clear-groups",
             "/bin/sh",
             "-c",
-            `set -e; state="${config}/${privateFolder}/test"; output=done; if [ -f "$state" ]; then output=resumed; else touch "$state"; fi
+            `set -e; output=done
+          if [ -f "${config}/.credentials.json" ] && [ ! -f "${config}/account" ]; then
+            grep -q original "${config}/.credentials.json"
+            printf '{"fixture":"renewed"}' > "${config}/.credentials.json"
+            output=explained
+          else
+            state="${config}/${privateFolder}/test"; if [ -f "$state" ]; then output=resumed; else touch "$state"; fi
+          fi
           printf '{"number":1,"at":1,"is":"finished","output":"%s"}\n' "$output" > /run/runvo-shim/spool.ndjson`,
           ];
           await docker(["commit", "--change", `LABEL ${label}`, "--change", `ENTRYPOINT ${JSON.stringify(entrypoint)}`, base, tag]);
@@ -187,6 +194,25 @@ for (const { cli, config, privateFolder } of layouts) {
         expect(await Array.fromAsync(runner.read_spool(resumed.execution, 0))).toEqual([{ number: 1, at: 1, is: "finished", output: "resumed" }]);
         await runner.cleanup(step.execution, "saved", "nothing");
         await runner.cleanup(resumed.execution, "saved", "nothing");
+        if (cli === "claude") {
+          const auth = join(home, loginFolder, ".credentials.json");
+          await writeFile(auth, '{"fixture":"original"}');
+          const helper = launchSpec.parse({
+            ...spec,
+            owner: "explain",
+            generation: 1,
+            execution: Bun.randomUUIDv7(),
+            kind: "explainer",
+            agent: { agent: cli, explainer: true, permissions: "allow", callLimit: 50 },
+            hosts: explainerHosts(cli),
+            files: { from: "empty", siblings: {} },
+          });
+          expect(await runner.launch(helper)).toEqual({ admitted: true });
+          expect(await quiet(helper.execution)).toMatchObject({ ending: { known: true, success: true }, spool: "complete" });
+          expect(await Array.fromAsync(runner.read_spool(helper.execution, 0))).toMatchObject([{ is: "finished", output: "explained" }]);
+          await runner.cleanup(helper.execution, "saved", "nothing");
+          expect(await readFile(auth, "utf8")).toBe('{"fixture":"renewed"}');
+        }
         if (cli === "agy") {
           const parent = join(home, loginFolder, "antigravity-cli");
           await rm(parent, { recursive: true, force: true });

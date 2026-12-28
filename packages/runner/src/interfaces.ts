@@ -48,6 +48,7 @@ export interface Networks {
 }
 /** Files that steps wrote. Read only when quiet, no links followed. */
 export interface StepFiles {
+  hasWorkspace(file: c.FileId): Promise<boolean>;
   /** The mounts of an execution: its own copy, output, artifacts, siblings, and private folders for `/tmp`, home and the image's volumes. */
   prepare(spec: LaunchSpec, volumes: string[]): Promise<c.Result<{ mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[] }>>;
   /** Everything the step wrote is safely on disk. Noted together with "ended". */
@@ -62,6 +63,7 @@ export interface StepFiles {
 }
 export type DiskLevel = "low" | "emergency" | undefined;
 export type AttemptUsage = { bytes: number; files: number; overLimit: boolean; unreadable?: true };
+export type ExplainerDiskLimits = ReadonlyMap<c.ExecutionId, { bytes: number; cli: string }>;
 /** Measures and guards the space (CONTRACTS 6). */
 export interface Disk {
   free(): Promise<{ mb: number; inodesPercent: number }>;
@@ -69,11 +71,12 @@ export interface Disk {
   ensureBallast(): Promise<boolean>;
   dropBallast(): Promise<boolean>;
   hasBallast(): Promise<boolean>;
-  measureAttempts(executions: c.ExecutionId[], deadlineAt?: number): Promise<Map<c.ExecutionId, AttemptUsage>>;
+  measureAttempts(executions: c.ExecutionId[], deadlineAt?: number, explainers?: ExplainerDiskLimits): Promise<Map<c.ExecutionId, AttemptUsage>>;
   pickVictim(
     executions: c.ExecutionId[],
     previous?: Map<c.ExecutionId, AttemptUsage>,
     deadlineAt?: number,
+    explainers?: ExplainerDiskLimits,
   ): Promise<{ victim?: c.ExecutionId; usage: Map<c.ExecutionId, AttemptUsage>; overLimit: c.ExecutionId[]; timedOut?: true }>;
   watch(tooFull: (level: "low" | "emergency") => void): () => void;
 }

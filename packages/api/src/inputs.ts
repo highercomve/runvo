@@ -43,7 +43,9 @@ export const inputs = {
   "run.get": z.strictObject({ id: run }),
   "run.press": z.strictObject({
     id: run,
-    button: buttonName,
+    button: z.union([buttonName, z.enum(["explain_failure", "stop_explanation"])]),
+    failedAttempt: id<"attempt">().optional(),
+    explanation: execution.optional(),
     step: stepName.optional(),
     basis: z.string(),
     /** Resume, when an answer is in doubt: give it to the agent again, or go on without it. */ sendAgain: z.boolean().optional(),

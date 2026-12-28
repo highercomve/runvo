@@ -22,6 +22,7 @@ export function fakeNetworks(): Networks & { made: Set<ExecutionId>; restored: E
 /** Step files without a disk: no mounts, an empty output. */
 export function fakeStepFiles(output = ""): StepFiles {
   return {
+    hasWorkspace: async () => true,
     prepare: async () => ok({ mounts: [] }),
     sync: async () => {},
     collect: async () => ok({ output, artifacts: [] }),
@@ -99,6 +100,7 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
     },
     connect(): Line {
       let closed = false;
+      let reading = false;
       const close = () => {
         closed = true;
         lines.delete(close);
@@ -108,21 +110,25 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
       return {
         async send(command) {
           if (closed || ended) throw new Error("The agent connection is unavailable.");
+          if (!reading) throw new Error("Read agent events before sending a command.");
           const old = answers.get(command.id);
           if (old) return old;
           commands.push(structuredClone(command));
           answers.set(command.id, nextAnswer);
           return nextAnswer;
         },
-        async *events(after) {
-          while (!closed) {
-            const event = events[after];
-            if (event) {
-              after++;
-              yield event;
-            } else if (ended) return;
-            else await new Promise<void>((resolve) => readers.add(resolve));
-          }
+        events(after) {
+          reading = true;
+          return (async function* () {
+            while (!closed) {
+              const event = events[after];
+              if (event) {
+                after++;
+                yield event;
+              } else if (ended) return;
+              else await new Promise<void>((resolve) => readers.add(resolve));
+            }
+          })();
         },
         close,
       };

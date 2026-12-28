@@ -407,9 +407,8 @@ test("the tool login and saved agent migrations open the older database and pres
   const file = fresh();
   createStore(file, undefined, small);
   const db = new Database(file);
-  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-  if (!version) throw new Error("No schema version");
-  db.exec(`DROP TABLE saved_agent_versions; DROP TABLE saved_agents; DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = ${version - 3};`);
+  // Schema after 014.sql, before tool logins and saved agents.
+  db.exec("DROP TRIGGER delete_run_explanations; DROP TABLE saved_agent_versions; DROP TABLE saved_agents; DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = 13;");
   db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run("tool-migration-test", JSON.stringify({ id: "tool-migration-test", value: "kept" }));
   db.close(true);
   migrateApp(file);
@@ -432,15 +431,14 @@ test("the GitLab migration keeps GitHub login folders and an in-flight account c
   const file = fresh();
   createStore(file, undefined, small);
   const db = new Database(file);
-  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-  if (!version) throw new Error("No schema version");
   const login = id<"login">().parse(Bun.randomUUIDv7());
   const execution = id<"execution">().parse(Bun.randomUUIDv7());
   const check = id<"execution">().parse(Bun.randomUUIDv7());
   const project = id<"project">().parse(Bun.randomUUIDv7());
   const selection = { tool: "gh", id: login, name: "work", account: "github-bot", accountId: "42", folder: "saved-folder" } as const;
   const loginRow = { ...selection, enabled: true, projects: [project], defaults: [project], revision: 3 };
-  db.exec(`PRAGMA user_version = ${version - 1};`);
+  // Schema after 016.sql, before GitLab and failure explanations.
+  db.exec("DROP TRIGGER delete_run_explanations; PRAGMA user_version = 15;");
   db.query("INSERT INTO tool_logins (id, body) VALUES (?, ?)").run(login, JSON.stringify(loginRow));
   db.query("INSERT INTO tool_accounts (id, body) VALUES (?, ?)").run("gh/42", JSON.stringify({ id: "gh/42", account: "github-bot" }));
   db.query("INSERT INTO executions (id, body) VALUES (?, ?)").run(execution, JSON.stringify({ id: execution, tool: { ...selection, check }, notStarted: "Checking" }));

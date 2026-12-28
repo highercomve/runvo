@@ -103,6 +103,11 @@ const steps: Record<string, (rest: string) => unknown> = {
     last = text;
     assistant({ type: "text", text }, {}, "end_turn");
   },
+  "say-login-fixture": () => {
+    const value = field(parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR ?? "", ".credentials.json"), "utf8")), "accessToken");
+    last = `Cause: ${value}`;
+    assistant({ type: "text", text: last }, {}, "end_turn");
+  },
   subagent: () => {
     const call = id("toolu");
     const parent_tool_use_id = id("parent");

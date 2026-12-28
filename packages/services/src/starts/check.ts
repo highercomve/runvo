@@ -154,7 +154,14 @@ export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId):
   }
 }
 
-function buildSpec(req: Row<"start_requests">, kind: "source_check" | "checkout", execution: ExecutionId, epoch: number, host: string, env: Record<string, string>): LaunchSpec {
+export function buildSpec(
+  req: Pick<Row<"start_requests">, "id" | "startKey">,
+  kind: "source_check" | "checkout",
+  execution: ExecutionId,
+  epoch: number,
+  host: string,
+  env: Record<string, string>,
+): LaunchSpec {
   return {
     owner: `${req.id}/${kind}`,
     epoch,

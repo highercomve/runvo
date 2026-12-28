@@ -1,7 +1,7 @@
 // R2 may extend the events, facts and jobs in this file while it builds `RunRules`; nobody else changes it.
 import { z } from "zod";
 import type { AgentEvent, AgentFacts, AgentJob } from "./agents";
-import type { AttemptId, FileId, Given, Result, RunId, Time, UserId } from "./base";
+import type { AttemptId, ExecutionId, FileId, Given, Result, RunId, Time, UserId } from "./base";
 import type { Compiled, StepName, Value } from "./pipeline";
 
 export const runState = z.enum(["queued", "running", "waiting", "succeeded", "failed", "stopped", "interrupted"]);
@@ -110,3 +110,21 @@ export interface RunRules {
 export interface QueueRules {
   arrive(mode: "cancel_previous" | "queue" | "skip", holder: RunId | undefined, waiting: RunId[], arriving: RunId): { hold: boolean; replace: RunId[]; skip: boolean };
 }
+
+export const failureAnswer = z.strictObject({
+  cause: z.string().trim().min(1).max(500),
+  lines: z.array(z.string().min(1).max(2000)).max(5),
+  sure: z.enum(["high", "medium", "low"]),
+  suggestion: z
+    .strictObject({
+      text: z.string().trim().min(1).max(4000),
+      diff: z
+        .string()
+        .max(64_000)
+        .refine((text) => /(?:^|\n)--- [^\n]+\n\+\+\+ [^\n]+\n@@ /m.test(text))
+        .optional(),
+    })
+    .optional(),
+});
+export type FailureAnswer = z.infer<typeof failureAnswer>;
+export type FailureExplanation = { state: "running"; id: ExecutionId; earlierAttempt?: true } | { state: "done"; answer: FailureAnswer; checkoutNote?: string } | { state: "failed"; reason: string };

@@ -32,7 +32,7 @@ const keyOf = (spec: LaunchSpec): string => `${spec.owner}/${spec.epoch}/${spec.
 const wordsOf = (error: unknown, spec: LaunchSpec): string =>
   spec.secrets.filter((secret) => secret.value).reduce((text, secret) => text.replaceAll(secret.value, "***"), maskToolTokens(error instanceof Error ? error.message : String(error)));
 /** For these the shim counts the time, since only turns count. */
-const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent", "explainer", "learner"];
+const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent", "learner"];
 const LOGIN_CANDIDATE_MS = 86_400_000;
 const SWEEP = 5000;
 const PROXY = 1000;
@@ -42,17 +42,21 @@ const EMERGENCY_WALK_MS = 2_000;
 async function* nothing() {}
 
 export function factsOf(row: Entry): ExecutionFacts {
-  const { execution, logGap } = row;
+  const { execution, logGap, checkoutMissing } = row;
   const outcome = outcomeOf(row);
-  if (!outcome) return { execution, state: row.ran ? "running" : "possibly_started", log: row.logLost ? "lost" : 0, result: "none", spool: 0, logGap };
+  if (!outcome) return { execution, state: row.ran ? "running" : "possibly_started", log: row.logLost ? "lost" : 0, result: "none", spool: 0, logGap, checkoutMissing };
   if (row.state === "fenced_never") return { execution, state: "never_started", why: outcome.why, ...(row.refused && { final: true as const }), log: "complete", result: "none", spool: "complete" };
   if (row.cleaned) return { execution, state: "over", ending: outcome.ending, why: "cleaned up", log: "lost", result: "lost", spool: "lost", cleaned: true, logGap };
-  return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: outcome.spool ?? "complete", logGap };
+  return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: outcome.spool ?? "complete", logGap, checkoutMissing };
 }
 
 /** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
 export function makeRunner({ journal, gate, containers, images, networks, files, disk, helperImage, agents, tools }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
   const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents });
+  const explainerUsage = (rows: Entry[]) =>
+    new Map(
+      rows.flatMap((row) => (row.explainerDiskMb === undefined ? [] : [[row.execution, { bytes: row.explainerDiskMb * 1_000_000 - 2 * (row.logMb ?? 0) * 1_048_576, cli: rowCli(row) }] as const])),
+    );
   const cleanups = new Map<ExecutionId, Promise<null>>();
   const deletingSessions = new Set<ExecutionId>();
   const terminals = new Map<ExecutionId, SignInTerminal>();
@@ -114,6 +118,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       if (selected !== spec.login.folder && (selected !== undefined || spec.agent || spec.ask)) return no("login_changed", true);
     }
     if (cli) {
+      const folder = spec.login?.folder;
+      const using = spec.kind === "explainer" && journal.open().some((row) => row.cli === cli && usesFolder(row, folder));
+      const renewing = journal.agentRows?.().some((row) => row.explainerDiskMb !== undefined && !row.cleaned && row.cli === cli && usesFolder(row, folder));
+      if (using || renewing) return no("blocked", true);
       if (!spec.login || !loginBelongs(spec.login.id, spec.login.folder, cli)) return no("login_changed", true);
       const prior = spec.files.goOnWith && journal.row(spec.files.goOnWith);
       if (spec.agent && prior?.agent && (!prior.session || rowCli(prior) !== cli)) return no("blocked");
@@ -170,6 +178,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         ...((spec.login || (signIn && tool)) && { loginFolder: spec.login?.folder ?? tool?.folder }),
         ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
         logMb: spec.limits.logMb,
+        ...(spec.kind === "explainer" && { explainerDiskMb: spec.limits.diskMb }),
       });
     });
   }
@@ -214,10 +223,13 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const destinations = toolHostsForStep.some((host) => host.includes(":")) ? { hosts, toolHosts: toolHostsForStep } : hosts;
     const network = await networks.make(resolvedSpec.execution, destinations);
     const fileSpec = cli && !spec.agent ? { ...resolvedSpec, files: { from: "none" as const, siblings: {} } } : resolvedSpec;
-    const prepared = await files.prepare(fileSpec, volumes);
+    let prepared = await files.prepare(fileSpec, volumes);
+    const checkoutMissing = spec.kind === "explainer" && spec.files.from !== "empty" && spec.files.from !== "none" && !prepared.ok && prepared.problems.some(({ code }) => code === "not_found");
+    if (checkoutMissing) prepared = await files.prepare({ ...fileSpec, files: { from: "empty", siblings: {} } }, volumes);
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
     const row = journal.row(spec.execution);
     if (row?.state !== "unknown") throw new Error("It was stopped meanwhile.");
+    if (checkoutMissing) journal.write({ ...row, checkoutMissing: true });
     const mountedTools = await Promise.all(toolFilesForStep.map(({ tool, configured }) => configured.prepare(tool, !!signIn, !signIn && spec.toolCheck === "candidate")));
     const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn, spec.tools.length ? toolEnvironment(spec.tools, path, true, spec.footer) : undefined) : undefined;
     if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
@@ -356,16 +368,14 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     measuring = (async () => {
       const level = await disk.level().catch(() => diskLevelNow);
       if (level === undefined) await disk.ensureBallast().catch(() => {});
-      const running = journal
-        .open()
-        .filter(isSent)
-        .map((row) => row.execution);
+      const rows = journal.open().filter(isSent);
+      const running = rows.map((row) => row.execution);
       if (!running.length) {
         previousUsage = undefined;
         lastUsage = undefined;
         return;
       }
-      const { usage, overLimit } = await disk.pickVictim(running, lastUsage);
+      const { usage, overLimit } = await disk.pickVictim(running, lastUsage, undefined, explainerUsage(rows));
       previousUsage = lastUsage;
       lastUsage = usage;
       if (overLimit.length) await forbid(() => overLimit.flatMap((id) => journal.row(id) ?? []), "disk");
@@ -423,7 +433,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       victim = lastUsage ? chooseVictim(ids, lastUsage, previousUsage) : ids[0];
     } else {
       measuring = (async () => {
-        const result = await disk.pickVictim(ids, lastUsage, Date.now() + EMERGENCY_WALK_MS);
+        const result = await disk.pickVictim(ids, lastUsage, Date.now() + EMERGENCY_WALK_MS, explainerUsage(running));
         if (result.timedOut) {
           victim = lastUsage ? chooseVictim(ids, lastUsage, previousUsage) : ids[0];
         } else {
@@ -489,6 +499,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     await containers.remove(row.containerId ?? nameOf(execution), execution);
     await networks.remove(execution);
     await files.remove({ execution, privateOnly: keep === "files" });
+    if (row.explainerDiskMb !== undefined && row.loginFolder && row.session) await agents?.keepRenewedLogin(rowCli(row), row.session, row.loginFolder);
     await agents?.removeRun(execution);
     const remove = await gate.through(async () => {
       const current = known(execution);
@@ -526,6 +537,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         if (before) return { admitted: true as const, facts: factsOf(before) };
         const refused = refusal(spec);
         if (refused) return refused;
+        const from = spec.files.from;
+        if (spec.kind === "explainer" && from !== "empty" && from !== "none" && !(await files.hasWorkspace(from))) {
+          return { admitted: false as const, why: "checkout_missing" as const, again: false };
+        }
         const seconds = spec.kind === "ask_cli" ? 60 : spec.kind === "account_check" ? 120 : spec.limits.seconds;
         const bounded = { ...spec, limits: { ...spec.limits, seconds: Math.min(seconds, spec.limits.seconds) } };
         admit(bounded);

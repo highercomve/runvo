@@ -32,6 +32,8 @@ export type Job = {
   notBefore?: Time;
   job:
     | RunJob
+    | { do: "explain_failure"; execution: ExecutionId }
+    | { do: "stop_explanation"; execution: ExecutionId }
     | { do: "prepare_image"; version: string; image: string }
     | { do: "check_start"; start: string }
     | { do: "cleanup_check"; execution: ExecutionId; disposition: "saved" | "dropped" }

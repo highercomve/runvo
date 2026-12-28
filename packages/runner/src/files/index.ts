@@ -199,6 +199,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
   };
 
   return {
+    hasWorkspace: async (file) => (await statIfPresent(join(generation(file), "workspace")))?.isDirectory() === true,
     prepare: (spec, volumes) =>
       separate(spec.execution, async () => {
         try {
@@ -208,7 +209,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           const cliOnly = spec.ask !== undefined;
           const mounts = cliOnly ? [] : [mount(results, resultsMount)];
           if (workspace) {
-            mounts.push(mount(join(saved, "workspace"), stepWorkingDirectory));
+            mounts.push(mount(join(saved, "workspace"), stepWorkingDirectory, spec.kind === "explainer"));
             for (const [step, file] of Object.entries(spec.files.siblings)) {
               if (!/^[\w-]+$/.test(step)) return refuse("invalid", "A sibling has an invalid step name.");
               const path = join(generation(file), "workspace");

@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { type Activity, type AskId, id as idType, isMemoryFile, ok, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
+import { checkoutPath } from "../explainer";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
 import { checkFile, unreadableSession } from "../saved";
 import { transcript } from "../transcript";
@@ -41,20 +42,22 @@ export const claude: AgentDriver = {
 
 function conversation(options: StartOptions): AgentSession {
   const session = options.session ?? randomUUID();
-  const ownTool = `mcp__${options.tools.name}__`;
-  const [command = "", ...args] = options.tools.command;
+  const ownTool = options.tools && `mcp__${options.tools.name}__`;
+  const [command = "", ...args] = options.tools?.command ?? [];
+  const mcpServers = options.tools ? { [options.tools.name]: { command, args } } : {};
   const cli = options.spawn(
     [
       ...["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages"],
       // Only our settings count, at every start (M0: the managed settings alone aren't enough). In "allow" the answer comes from below.
       ...["--permission-prompt-tool", "stdio", "--setting-sources", "", "--strict-mcp-config"],
-      ...["--mcp-config", JSON.stringify({ mcpServers: { [options.tools.name]: { command, args } } }), "--disallowedTools", OFF.join(",")],
+      ...["--mcp-config", JSON.stringify({ mcpServers }), "--disallowedTools", [...OFF, ...(options.explainer ? ["WebSearch", "WebFetch", "mcp__*"] : [])].join(",")],
+      ...(options.explainer ? ["--disable-slash-commands", "--permission-mode", "default", "--tools", "Read,Grep,Glob"] : []),
       ...(options.memoryIndex ? ["--append-system-prompt", options.memoryIndex] : []),
       ...(options.model ? ["--model", options.model] : []),
       ...(options.effort ? ["--effort", options.effort] : []),
       ...(options.session ? ["--resume", session] : ["--session-id", session]),
     ],
-    { cwd: options.folder, env },
+    { cwd: options.folder, env: options.explainer ? { ...env, CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" } : env },
   );
   const said = queue<Said>();
   let ready = false;
@@ -126,7 +129,7 @@ function conversation(options: StartOptions): AgentSession {
     } else if (part.type === "thinking") {
       if (part.thinking) once("thinking", part.thinking, { ...child, result: short(part.thinking) });
     } else if (part.type === "tool_use" && part.id && part.name) {
-      const mine = part.name.startsWith(ownTool);
+      const mine = ownTool !== undefined && part.name.startsWith(ownTool);
       const remember = part.name === `${ownTool}remember`;
       const about = remember
         ? { kind: "memory" as const, title: "Suggest a memory" }
@@ -147,15 +150,37 @@ function conversation(options: StartOptions): AgentSession {
     show(call.activity, call.activity.parent ? `subagent:${id}` : id);
     for (const [ask, { tool }] of asks) if (tool === id) settle(ask, true);
   }
+  function checkoutTool(name: unknown, input: unknown) {
+    if (typeof input !== "object" || input === null || (name !== "Read" && name !== "Grep" && name !== "Glob")) return undefined;
+    const key = name === "Read" ? "file_path" : "path";
+    const path = checkoutPath(options.explainerWorkspace, Reflect.get(input, key));
+    const pattern = Reflect.get(input, "pattern");
+    if (!path || (name === "Glob" && (typeof pattern !== "string" || pattern.startsWith("/") || pattern.includes("..") || pattern.includes("~")))) return undefined;
+    return { ...input, [key]: path };
+  }
   function onPermission(from: Message) {
     const { request, request_id: id } = from;
     if (!id) return;
+    if (options.explainer && request?.subtype === "hook_callback" && request.callback_id === "checkout") {
+      const input = request.input;
+      const updatedInput = typeof input === "object" && input !== null && checkoutTool(Reflect.get(input, "tool_name"), Reflect.get(input, "tool_input"));
+      return answer(id, {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          ...(updatedInput ? { permissionDecision: "allow", updatedInput } : { permissionDecision: "deny", permissionDecisionReason: "Only read and search in the checkout are allowed." }),
+        },
+      });
+    }
     if (request?.subtype !== "can_use_tool" || !request.tool_name) {
       write({ type: "control_response", response: { subtype: "error", request_id: id, error: "Runvo doesn't support this." } });
       return once("unknown", `Claude Code asks: ${request?.subtype}`);
     }
+    if (options.explainer) {
+      const input = checkoutTool(request.tool_name, request.input);
+      return answer(id, input ? allowed(input) : { behavior: "deny", message: "Only read and search in the checkout are allowed." });
+    }
     const readMemory = options.memoryIndex && request.tool_name === "Read" && typeof request.input === "object" && request.input !== null && isMemoryFile(Reflect.get(request.input, "file_path"));
-    if (options.permissions === "allow" || request.tool_name.startsWith(ownTool) || readMemory) return answer(id, allowed(request.input));
+    if (options.permissions === "allow" || (ownTool && request.tool_name.startsWith(ownTool)) || readMemory) return answer(id, allowed(request.input));
     begin();
     const text = permissionText(request.tool_name, request.input);
     const ask = askId.parse(Bun.randomUUIDv7());
@@ -268,13 +293,17 @@ function conversation(options: StartOptions): AgentSession {
   }
   async function listenToErrors() {
     for await (const line of linesOf(cli.errors)) {
-      console.error(line);
+      if (!options.explainer) console.error(line);
       if (line.trim()) lastWords = title(line);
     }
   }
   const over = listen();
   // Answered before the first message, so we know that it runs and which model it takes.
-  write({ type: "control_request", request_id: "initialize", request: { subtype: "initialize" } });
+  write({
+    type: "control_request",
+    request_id: "initialize",
+    request: { subtype: "initialize", ...(options.explainer && { hooks: { PreToolUse: [{ hookCallbackIds: ["checkout"], onFailure: "block" }] } }) },
+  });
 
   return {
     events: said.values,

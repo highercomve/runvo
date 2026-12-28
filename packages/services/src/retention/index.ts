@@ -113,6 +113,10 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
     }
   }
 
+  if (run.trust === "trusted" && run.checkoutFile && executions.some((row) => row.explanation && !row.cleaned)) {
+    add(`checkout:${run.checkoutFile}`, { file: run.checkoutFile, by: "checkout", reason: "input" });
+  }
+
   const existingById = new Map(existing.map((row) => [row.id, row]));
   for (const pin of existing) {
     if (!wanted.has(pin.id)) tx.table("pins").remove(pin.id);

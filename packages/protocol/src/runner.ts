@@ -2,6 +2,7 @@
 import type * as c from "@runvo/core";
 import { gitLabHost, id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, SKILL_NAME, skillFile, toolName } from "@runvo/core";
 import { z } from "zod";
+import { explainerHosts } from "./agents";
 import type { ShimEvent, ShimLine } from "./shim";
 import { shimStart } from "./shim";
 
@@ -88,9 +89,40 @@ export const launchSpec = z
   .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check" || (spec.kind === "account_check" && spec.toolCheck !== undefined), {
     message: 'Image "helper" is only allowed for checkout and source_check.',
   })
-  .refine((spec) => (spec.kind === "agent") === (spec.agent !== undefined) && (spec.kind === "ask_cli" || (spec.kind === "account_check" && !spec.toolCheck)) === (spec.ask !== undefined), {
-    message: "`agent` belongs to an agent step, `ask` to a question to a CLI.",
-  })
+  .refine(
+    (spec) =>
+      (spec.kind === "agent" || spec.kind === "explainer") === (spec.agent !== undefined) &&
+      (spec.kind === "ask_cli" || (spec.kind === "account_check" && !spec.toolCheck)) === (spec.ask !== undefined),
+    {
+      message: "`agent` belongs to an agent step, `ask` to a question to a CLI.",
+    },
+  )
+  .refine(
+    (spec) =>
+      spec.kind === "explainer"
+        ? !!spec.agent &&
+          spec.agent.explainer === true &&
+          !!explainerHosts(spec.agent.agent) &&
+          Array.isArray(spec.hosts) &&
+          spec.hosts.every((host) => explainerHosts(spec.agent?.agent)?.includes(host)) &&
+          spec.image === "agent" &&
+          spec.agent.permissions === "allow" &&
+          !spec.agent.session &&
+          !spec.agent.sessionCheck &&
+          !spec.agent.remember &&
+          !spec.agent.memoryIndex &&
+          !spec.memories &&
+          !spec.secrets.length &&
+          !Object.keys(spec.env).length &&
+          !spec.files.goOnWith &&
+          !Object.keys(spec.files.siblings).length &&
+          spec.limits.seconds <= 600 &&
+          spec.limits.memoryMb <= 2048 &&
+          spec.limits.diskMb <= 2000 &&
+          spec.agent.callLimit <= 50
+        : !spec.agent?.explainer,
+    { message: "The explainer may only use its input and a supported provider." },
+  )
   .refine((spec) => (spec.agent === undefined && spec.ask === undefined) || (spec.login !== undefined && spec.image !== "helper"), { message: "A CLI needs its login and its image." });
 export type LaunchSpec = z.infer<typeof launchSpec>;
 /** The only facts the engine uses. Container ids, folders and exit codes stay with the backend. */
@@ -106,6 +138,7 @@ export type ExecutionFacts = {
   cleaned?: true;
   /** Set when `never_started` came from a final refusal (Docker refused it, unusable image). */
   final?: true;
+  checkoutMissing?: true;
   /** True when the step's files couldn't be synced safely to disk. */
   filesUnsafe?: true;
   /** Why lines of the log may be missing, in words for a person. The lines that are left can still be read. */
@@ -125,7 +158,7 @@ export interface RunnerRequests {
     | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
     | {
         admitted: false;
-        why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "tool_unavailable" | "footer_unavailable" | "other_run" /** False: this is final. */;
+        why: "checkout_missing" | "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "tool_unavailable" | "footer_unavailable" | "other_run" /** False: this is final. */;
         again: boolean;
       }
   >;
@@ -209,6 +242,6 @@ export const runnerInputs = {
 /** HTTP over the runner's unix socket: `POST /<request>` with the parameters as a JSON array.
  *  An answer is JSON. `STREAMS` answer with one JSON value per line until they end. A refused parameter is status 400, anything unexpected 500 with `{ error }`. */
 export const RUNNER_SOCKET = "/run/runvo/runner.sock";
-export const RUNNER_PROTOCOL_VERSION = 3;
+export const RUNNER_PROTOCOL_VERSION = 4;
 export const RUNNER_PROTOCOL_HEADER = "x-runvo-protocol";
 export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_spool"];

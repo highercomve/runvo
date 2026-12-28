@@ -50,3 +50,12 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
     empty: ["config", "skills", "AGENTS.md", "GEMINI.md", ...["settings.json", "hooks.json", "skills", "plugins"].map((name) => `antigravity-cli/${name}`)],
   },
 };
+
+export const CLAUDE_RUN_HOSTS = ["api.anthropic.com", "platform.claude.com"];
+export const CODEX_RUN_HOSTS = ["chatgpt.com", "auth.openai.com"];
+
+export const explainerCredential = (cli: string) => (cli === "claude" ? ".credentials.json" : "auth.json");
+
+export function explainerHosts(agent: string | undefined): readonly string[] | undefined {
+  return agent === "claude" ? CLAUDE_RUN_HOSTS : agent === "codex" ? CODEX_RUN_HOSTS : undefined;
+}

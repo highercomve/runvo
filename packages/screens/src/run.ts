@@ -147,6 +147,27 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         void sendPress(button, basis);
       }
     },
+    async explain(step, failedAttempt, stop) {
+      if (stop ? stopping : busy) return ok(null);
+      const watched = view.now();
+      if (watched.is !== "ready") return ok(null);
+      const working = stop ? setStopping : setBusy;
+      pickedByPerson = true;
+      working(true);
+      try {
+        const result = await client.call("run.press", {
+          id: runId,
+          step,
+          failedAttempt,
+          basis: watched.value.basis,
+          button: stop ? "stop_explanation" : "explain_failure",
+          ...(stop && { explanation: stop }),
+        });
+        return result.ok ? ok(null) : result;
+      } finally {
+        working(false);
+      }
+    },
     async confirm(yes, sendAgain) {
       problems = [];
       const pending = pendingConfirm;

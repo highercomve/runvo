@@ -5,6 +5,7 @@ import { callLimitOf } from "../agents/steps";
 import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
 import { formatStartedBy } from "../triggers";
+import { explanationView, knownFailure } from "./explainer";
 
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
 const SHOWN = 20_000;
@@ -105,24 +106,19 @@ function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): str
   return agent.tryAt === undefined ? undefined : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
 }
 
-function stepView(
-  tx: ReadTx,
-  { step }: Compiled["steps"][number],
-  { facts, project }: Run,
-  executions: Row<"executions">[],
-  asks: Row<"asks">[],
-  users: Row<"users">[],
-  agents?: AgentCatalog,
-): StepView {
+function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, executions: Row<"executions">[], asks: Row<"asks">[], users: Row<"users">[], agents?: AgentCatalog): StepView {
+  const { facts, project } = run;
   const attempt = facts.attempts.findLast((entry) => entry.step === step.id);
   const ask = asks.find((item) => item.attempt === attempt?.id);
-  const own = executions.filter((entry) => entry.step === step.id);
+  const own = executions.filter((entry) => !entry.explanation && entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
   const used = own.findLast((entry) => entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started");
   const configured = !current?.tools && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id) : undefined;
   const tools = (current?.tools ?? (configured?.ok ? configured.value : [])).map(({ tool, name }) => ({ name: tool, login: name }));
   const state = stateOf(attempt);
   const signIn = state === "starting" && asks.find((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
+  const plain = attempt && knownFailure(attempt, current);
+  const explain = attempt ? explanationView(tx, run, attempt, executions, agents, plain) : undefined;
   const reason =
     (signIn && signIn.tool ? signIn.text : undefined) ??
     (signIn && step.type === "agent" && step.agent ? `Sign in to ${agents?.facts(step.agent).name ?? step.agent}. Then this step starts.` : undefined) ??
@@ -132,6 +128,8 @@ function stepView(
   return {
     name: step.id,
     ...(attempt && { attempt: attempt.id }),
+    ...(explain && { explain }),
+    ...(plain && { failureHelp: plain }),
     state,
     ...(tools.length && { tool: tools[0], tools }),
     ...(reason && { reason }),

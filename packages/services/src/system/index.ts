@@ -1,5 +1,5 @@
 import { API, type Operations } from "@runvo/api";
-import { type Actor, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
+import { type Actor, type ExecutionId, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
@@ -13,7 +13,7 @@ const MAX_PAUSE_HISTORY = 200;
 const STOP_ALL_KEY = "stop_all";
 type Pause = { since?: Time; until?: Time; note?: string };
 type PauseEntry = Pause & { endedAt?: Time };
-type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[] };
+type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[]; explainers?: ExecutionId[] };
 const pauseId = (project?: ProjectId): string => (project ? `pause:${project}` : "pause");
 const pauseHistoryId = (project?: ProjectId): string => (project ? `pause_history:${project}` : "pause_history");
 
@@ -80,6 +80,10 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
     }
   }
   left += record.signIns?.length ?? 0;
+  for (const id of record.explainers ?? []) {
+    const execution = tx.table("executions").get(id);
+    if (execution && !execution.cleaned) left++;
+  }
   return { left, done: left === 0, unclear };
 }
 
@@ -274,7 +278,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
           endToolCheck(tx, tool.check, key);
           signIns.add(key);
         }
-        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns] };
+        const explainers = tx
+          .table("executions")
+          .find({ logOver: false })
+          .filter((row) => row.explanation)
+          .map(({ id }) => id);
+        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns], explainers };
         put(tx, STOP_ALL_KEY, record);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);

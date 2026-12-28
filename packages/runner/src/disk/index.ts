@@ -3,7 +3,7 @@ import { mkdir, open, readdir, rename, rm, statfs, unlink } from "node:fs/promis
 import { join } from "node:path";
 import type { ExecutionId } from "@runvo/core";
 import { walkFiles } from "../files/walk";
-import type { AttemptUsage, Disk, DiskLevel, RunnerSettings } from "../interfaces";
+import type { AttemptUsage, Disk, DiskLevel, ExplainerDiskLimits, RunnerSettings } from "../interfaces";
 
 const mb = 1_000_000;
 const chunkBytes = mb;
@@ -191,13 +191,30 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
     }
   };
 
-  const measureAttempts = async (executions: ExecutionId[], deadlineAt?: number): Promise<Map<ExecutionId, AttemptUsage>> => {
+  const measureAttempts = async (executions: ExecutionId[], deadlineAt?: number, explainers?: ExplainerDiskLimits): Promise<Map<ExecutionId, AttemptUsage>> => {
     const usage = new Map<ExecutionId, AttemptUsage>();
     for (const execution of executions) {
       if (deadlineAt !== undefined && Date.now() >= deadlineAt) break;
-      const result = await measureTree(join(settings.filesFolder, "attempts", execution), maxStepBytes, maxStepFiles, deadlineAt);
-      if (result === TIMEOUT) break;
-      usage.set(execution, result);
+      const attempt = join(settings.filesFolder, "attempts", execution);
+      const explainer = explainers?.get(execution);
+      const home = explainer && settings.agent?.homes[explainer.cli]?.homeFolder;
+      const roots = explainer ? [join(attempt, "private"), join(attempt, "results")] : [attempt];
+      if (explainer && settings.agent) roots.push(join(settings.agent.runFolder, "steps", execution));
+      if (home) roots.push(join(home, "steps/private", execution));
+      const limit = Math.min(maxStepBytes, explainer?.bytes ?? maxStepBytes);
+      const total: AttemptUsage = { bytes: 0, files: 0, overLimit: false };
+      for (const root of roots) {
+        const result = await measureTree(root, limit - total.bytes, maxStepFiles - total.files, deadlineAt);
+        if (result === TIMEOUT) return usage;
+        total.bytes += result.bytes;
+        total.files += result.files;
+        if (result.unreadable) total.unreadable = true;
+        if (result.overLimit) {
+          total.overLimit = true;
+          break;
+        }
+      }
+      usage.set(execution, total);
       await yieldLoop();
     }
     return usage;
@@ -215,8 +232,8 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
     dropBallast,
     hasBallast,
     measureAttempts,
-    async pickVictim(executions, previous, deadlineAt) {
-      const usage = await measureAttempts(executions, deadlineAt);
+    async pickVictim(executions, previous, deadlineAt, explainers) {
+      const usage = await measureAttempts(executions, deadlineAt, explainers);
       const timedOut = deadlineAt !== undefined && Date.now() >= deadlineAt && usage.size < executions.length;
       const overLimit = [...usage.entries()].filter(([, value]) => value.overLimit || value.unreadable).map(([id]) => id);
       return { victim: chooseVictim(executions, usage, previous), usage, overLimit, ...(timedOut && { timedOut: true as const }) };
