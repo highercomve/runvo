@@ -15,6 +15,17 @@ const fresh = () => {
   folders.push(folder);
   return join(folder, "app.db");
 };
+function oldSchema(file: string, newest: string): Database {
+  const db = new Database(file);
+  const dir = join(import.meta.dir, "migrations");
+  const files = readdirSync(dir)
+    .filter((name) => /^\d{3}\.sql$/.test(name) && name <= newest)
+    .sort();
+  for (const name of files) db.run(readFileSync(join(dir, name), "utf8"));
+  db.run(`PRAGMA user_version = ${files.length}`);
+  return db;
+}
+
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
@@ -405,10 +416,7 @@ test("a database with shared skills migrates to memories and keeps them in snaps
 
 test("the tool login and saved agent migrations open the older database and preserve existing settings", () => {
   const file = fresh();
-  createStore(file, undefined, small);
-  const db = new Database(file);
-  // Schema after 014.sql, before tool logins and saved agents.
-  db.exec("DROP TRIGGER delete_run_explanations; DROP TABLE saved_agent_versions; DROP TABLE saved_agents; DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = 13;");
+  const db = oldSchema(file, "014.sql");
   db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run("tool-migration-test", JSON.stringify({ id: "tool-migration-test", value: "kept" }));
   db.close(true);
   migrateApp(file);
@@ -429,16 +437,13 @@ test("the tool login and saved agent migrations open the older database and pres
 
 test("the GitLab migration keeps GitHub login folders and an in-flight account check", () => {
   const file = fresh();
-  createStore(file, undefined, small);
-  const db = new Database(file);
+  const db = oldSchema(file, "016.sql");
   const login = id<"login">().parse(Bun.randomUUIDv7());
   const execution = id<"execution">().parse(Bun.randomUUIDv7());
   const check = id<"execution">().parse(Bun.randomUUIDv7());
   const project = id<"project">().parse(Bun.randomUUIDv7());
   const selection = { tool: "gh", id: login, name: "work", account: "github-bot", accountId: "42", folder: "saved-folder" } as const;
   const loginRow = { ...selection, enabled: true, projects: [project], defaults: [project], revision: 3 };
-  // Schema after 016.sql, before GitLab and failure explanations.
-  db.exec("DROP TRIGGER delete_run_explanations; PRAGMA user_version = 15;");
   db.query("INSERT INTO tool_logins (id, body) VALUES (?, ?)").run(login, JSON.stringify(loginRow));
   db.query("INSERT INTO tool_accounts (id, body) VALUES (?, ?)").run("gh/42", JSON.stringify({ id: "gh/42", account: "github-bot" }));
   db.query("INSERT INTO executions (id, body) VALUES (?, ?)").run(execution, JSON.stringify({ id: execution, tool: { ...selection, check }, notStarted: "Checking" }));
@@ -450,6 +455,103 @@ test("the GitLab migration keeps GitHub login folders and an in-flight account c
     expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual(loginRow);
     expect(store.read((tx) => tx.table("tool_accounts").get("gh/42"))?.account).toBe("github-bot");
     expect(store.read((tx) => tx.table("executions").get(execution))).toMatchObject({ id: execution, tools: [{ ...selection, check }], notStarted: "Checking" });
+  } finally {
+    store.close();
+  }
+});
+
+test("019 indexes existing approved lessons and keeps the index transactional and scoped", () => {
+  const file = fresh();
+  const old = oldSchema(file, "018.sql");
+  const memory = id<"knowledge">().parse(Bun.randomUUIDv7());
+  const project = id<"project">().parse(Bun.randomUUIDv7());
+  const foreign = id<"project">().parse(Bun.randomUUIDv7());
+  const actor = { service: "app", id: "migration" } as const;
+  old.run("INSERT INTO projects VALUES (?, ?)", [project, JSON.stringify({ id: project, name: "Cache", createdAt: 1, createdBy: actor })]);
+  old.run("INSERT INTO knowledge_items (id, project_id, kind, state, version, created_at) VALUES (?, ?, 'lesson', 'in_use', 1, 1)", [memory, project]);
+  old.run("INSERT INTO knowledge_versions (item_id,version,title,applies_when,body,actor,created_at) VALUES (?,1,'Caching','During builds','Start Redis',?,1)", [memory, JSON.stringify(actor)]);
+  old.close(true);
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    const search = (words: string, scope = project) => store.read((tx) => tx.searchKnowledge?.({ project: scope, words, limit: 10 }).map(({ id }) => id));
+    expect(search("cache")).toEqual([memory]);
+    expect(search("Redis", foreign)).toEqual([]);
+    store.change((tx) => {
+      const table = tx.table("knowledge_items");
+      const item = table.get(memory);
+      if (!item) throw new Error("Missing migrated lesson");
+      expect(item).toMatchObject({ kind: "lesson", topic: "", from_internet: 0, always_given: 1 });
+      const version = tx.table("knowledge_versions").get(`${memory}/1`);
+      if (!version) throw new Error("Missing migrated version");
+      tx.table("knowledge_versions").add({ ...version, id: `${memory}/2`, version: 2, title: "Database", body: "Start PostgreSQL" });
+      expect(table.replace(item, { ...item, version: 2, topic: "Development" })).toBe(true);
+    });
+    expect(search("Redis")).toEqual([]);
+    expect(search("development")).toEqual([memory]);
+    expect(() =>
+      store.change((tx) => {
+        const item = tx.table("knowledge_items").get(memory);
+        if (!item) throw new Error("Missing lesson");
+        tx.table("knowledge_items").replace(item, { ...item, state: "still_true" });
+        expect(tx.searchKnowledge?.({ project, words: "development", limit: 10 })).toEqual([]);
+        throw new Error("rollback");
+      }),
+    ).toThrow("rollback");
+    expect(search("development")).toEqual([memory]);
+    const proposal = id<"knowledge">().parse(Bun.randomUUIDv7());
+    store.change((tx) => {
+      const item = tx.table("knowledge_items").get(memory);
+      const version = tx.table("knowledge_versions").get(`${memory}/2`);
+      if (!item || !version) throw new Error("Missing version");
+      tx.table("knowledge_items").add({ ...item, id: proposal, project_id: foreign, state: "suggested", version: 1 });
+      tx.table("knowledge_versions").add({ ...version, id: `${proposal}/1`, item_id: proposal, version: 1 });
+      tx.table("knowledge_proposals").add({ id: proposal, target_id: memory, target_version: 2, action: "wrong", reason: "Old advice" });
+      tx.table("knowledge_items").remove(memory);
+      expect(tx.table("knowledge_items").get(proposal)).toBeUndefined();
+      expect(tx.table("knowledge_versions").get(`${proposal}/1`)).toBeUndefined();
+      tx.table("knowledge_items").add({ ...item, version: 1 });
+      tx.table("knowledge_versions").add({ ...version, id: `${memory}/1`, version: 1 });
+    });
+    store.change((tx) => {
+      const row = tx.table("projects").get(project);
+      if (!row) throw new Error("Missing project");
+      tx.table("projects").replace(row, { ...row, removedAt: 2 });
+    });
+    expect(search("development")).toEqual([]);
+    expect(store.read((tx) => tx.table("knowledge_versions").get(`${memory}/1`))).toBeUndefined();
+  } finally {
+    store.close();
+  }
+});
+
+test("search ranks 5,000 entries in under 100 ms", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  const store = openStore(file, small);
+  const project = id<"project">().parse(Bun.randomUUIDv7());
+  try {
+    store.change((tx) => {
+      for (let i = 0; i < 5000; i++) {
+        const item = id<"knowledge">().parse(Bun.randomUUIDv7());
+        tx.table("knowledge_items").add({ id: item, project_id: project, kind: "finding", state: "in_use", version: 1, created_at: 1, topic: i % 2 ? "Build" : "Tests" });
+        tx.table("knowledge_versions").add({
+          id: `${item}/1`,
+          item_id: item,
+          version: 1,
+          title: `Run checks ${i}`,
+          body: "Cache build artifacts",
+          applies_when: "Before building.",
+          actor: { service: "app", id: "test" },
+          created_at: 1,
+        });
+      }
+    });
+    const begin = performance.now();
+    const found = store.read((tx) => tx.searchKnowledge?.({ project, words: "Build cache", kind: "finding", topic: "Build", limit: 10 }));
+    expect(performance.now() - begin).toBeLessThan(100);
+    expect(found).toHaveLength(10);
+    expect(found?.every(({ topic }) => topic === "Build")).toBe(true);
   } finally {
     store.close();
   }

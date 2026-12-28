@@ -261,7 +261,7 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
       return true;
     }
     if (facts.state === "possibly_started") return false;
-    if (facts.state === "running" && row.facts?.state !== "running") tell({ is: "started", attempt });
+    if (facts.state === "running" && row.facts?.state !== "running") tell({ is: "started", attempt }, { observedRunning: true });
     const ending = facts.state === "over" ? facts.ending : undefined;
     // Files that may have been cut short are no success, whatever the script said.
     const powerCut = Boolean(ending?.known && ending.success && facts.result === "lost");

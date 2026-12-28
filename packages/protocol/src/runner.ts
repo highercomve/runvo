@@ -110,6 +110,8 @@ export const launchSpec = z
           !spec.agent.session &&
           !spec.agent.sessionCheck &&
           !spec.agent.remember &&
+          !spec.agent.knowledge &&
+          !spec.agent.knowledgeNotes &&
           !spec.agent.memoryIndex &&
           !spec.memories &&
           !spec.secrets.length &&

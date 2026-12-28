@@ -134,6 +134,16 @@ test("Inbox review and the Memories page show text, versions and scope", async (
     });
     await region.getByRole("button", { name: "Edit and approve" }).last().click();
     await region.getByRole("button", { name: "Approve edited memory" }).waitFor();
+    suggestions = [memory, { ...other, body: "Use the new cache folder.", proposal: { action: "edit", before: { ...text, body: "Use the old cache folder." }, reason: "The folder moved." } }];
+    changed();
+    await region.getByText("Current text").waitFor();
+    await region.getByText("Use the old cache folder.").waitFor();
+    await region.getByText("Proposed text").waitFor();
+    await region.getByText("Use the new cache folder.").waitFor();
+    suggestions = [memory, { ...other, proposal: { action: "replaces", before: other, otherTitle: "Current cache setup", reason: "Use the newer entry." } }];
+    changed();
+    await region.getByText("Retire Another memory", { exact: true }).waitFor();
+    await region.getByText("Keep Current cache setup", { exact: true }).waitFor();
     suggestions = [memory];
     changed();
     await region.getByRole("button", { name: "Approve edited memory" }).waitFor({ state: "detached" });

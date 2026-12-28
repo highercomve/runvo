@@ -137,7 +137,9 @@ function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, exe
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
-    ...(used?.memories?.entries.length && { memories: used.memories.entries.map(({ title }) => title) }),
+    ...((used?.memories?.entries.length || used?.fittingKnowledge?.length) && {
+      memories: [...new Set([...(used?.memories?.entries ?? []), ...(used?.fittingKnowledge ?? [])].map(({ title }) => title))],
+    }),
     ...(used?.skills?.entries.length && { skills: used.skills.entries.map(({ name }) => name) }),
     ...(attempt &&
       agentView(step, attempt, current?.activity?.calls ?? 0, asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && !item.choices && item.state === "answered").length)),

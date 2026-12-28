@@ -1,7 +1,7 @@
 // For the tests of this folder: a server that can be killed at any point, and a runner, a disk and an owner that outlive it.
 import { type Caller, type ExecutionId, type LoginId, onPoint, type RequestId, type RunFacts, type RunId, type UserId } from "@runvo/core";
 import { fakeAgent, fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore, type Turn } from "@runvo/fakes";
-import type { Backend, Clock, Ports, Vault } from "@runvo/ports";
+import type { Backend, Clock, Ports, Store, Vault } from "@runvo/ports";
 import { makeServices } from "..";
 import type { Services } from "../interfaces";
 
@@ -19,13 +19,22 @@ export const LOGIN = "01890000-0000-7000-8000-00000000000a" as LoginId;
 export const agent = (id: string, more = "") => `  - id: ${id}\n    type: agent\n    agent: claude\n    prompt: Do ${id}.\n${more}`;
 
 /** `think`: what the agent does with what it hears. By default it is signed in and does its work in one turn. */
-export function makeWorld(
+export function makeWorld(play?: Play, change?: (backend: Backend, clock: Clock) => Partial<Backend>, vault?: Vault, think?: (heard: string[], step: string) => Turn) {
+  const store = fakeStore();
+  const world = makeWorldOnStore(store, play, change, vault, think);
+  const idle = () =>
+    store.everything().jobs.every(({ job, notBefore }) => job.do === "expire_resume" || (["tidy_up", "agent_time", "ask_models"].includes(job.do) && (notBefore ?? 0) > world.clock.now()));
+  return { ...world, idle };
+}
+
+export function makeWorldOnStore<S extends Store>(
+  store: S,
   play: Play = (step) => ({ success: true, output: `from ${step}` }),
   change: (backend: Backend, clock: Clock) => Partial<Backend> = () => ({}),
   vault?: Vault,
   think: (heard: string[], step: string) => Turn = () => ({}),
 ) {
-  const disk = { store: fakeStore(), logs: fakeLogs(), files: fakeFiles(), clock: fakeClock() };
+  const disk = { store, logs: fakeLogs(), files: fakeFiles(), clock: fakeClock() };
   const runner = fakeBackend();
   const logins = fakeLogins(runner, disk.clock);
   const cli = fakeAgent(runner, think);
@@ -133,9 +142,6 @@ export function makeWorld(
     return row.facts;
   };
   const rows = () => disk.store.read((tx) => tx.table("executions").find()).reverse();
-  /** Nothing left to do but future housekeeping (kept files and daily tidy_up). */
-  const idle = () =>
-    disk.store.everything().jobs.every(({ job, notBefore }) => job.do === "expire_resume" || (["tidy_up", "agent_time", "ask_models"].includes(job.do) && (notBefore ?? 0) > disk.clock.now()));
 
   /** Laws that hold in every world, whatever happened. */
   function broken(): string[] {
@@ -154,7 +160,7 @@ export function makeWorld(
     if (new Set([...runner.executions.values()].map(({ spec }) => `${spec.attempt}/${spec.generation}`)).size < runner.executions.size) found.push("an attempt was started twice");
     return found;
   }
-  return { ...disk, runner, logins, cli, live, boot, pass, facts, rows, idle, launched, broken };
+  return { ...disk, runner, logins, cli, live, boot, pass, facts, rows, launched, broken };
 }
 
 /** Whoever answers questions must be a person of this installation. */

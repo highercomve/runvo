@@ -126,7 +126,7 @@ export const inputs = {
       .array(z.strictObject({ id: knowledge, version: z.int().positive() }))
       .min(1)
       .max(200),
-    decision: z.enum(["approve", "reject", "retire"]),
+    decision: z.enum(["approve", "reject", "retire", "still_true"]),
     reason: z.string().max(4000).optional(),
     edit: memoryText.optional(),
   }),

@@ -42,6 +42,7 @@ export const claude: AgentDriver = {
 
 function conversation(options: StartOptions): AgentSession {
   const session = options.session ?? randomUUID();
+  const notes = [options.memoryIndex, options.knowledgeNotes].filter(Boolean).join("\n\n");
   const ownTool = options.tools && `mcp__${options.tools.name}__`;
   const [command = "", ...args] = options.tools?.command ?? [];
   const mcpServers = options.tools ? { [options.tools.name]: { command, args } } : {};
@@ -52,7 +53,7 @@ function conversation(options: StartOptions): AgentSession {
       ...["--permission-prompt-tool", "stdio", "--setting-sources", "", "--strict-mcp-config"],
       ...["--mcp-config", JSON.stringify({ mcpServers }), "--disallowedTools", [...OFF, ...(options.explainer ? ["WebSearch", "WebFetch", "mcp__*"] : [])].join(",")],
       ...(options.explainer ? ["--disable-slash-commands", "--permission-mode", "default", "--tools", "Read,Grep,Glob"] : []),
-      ...(options.memoryIndex ? ["--append-system-prompt", options.memoryIndex] : []),
+      ...(notes ? ["--append-system-prompt", notes] : []),
       ...(options.model ? ["--model", options.model] : []),
       ...(options.effort ? ["--effort", options.effort] : []),
       ...(options.session ? ["--resume", session] : ["--session-id", session]),
@@ -130,9 +131,9 @@ function conversation(options: StartOptions): AgentSession {
       if (part.thinking) once("thinking", part.thinking, { ...child, result: short(part.thinking) });
     } else if (part.type === "tool_use" && part.id && part.name) {
       const mine = ownTool !== undefined && part.name.startsWith(ownTool);
-      const remember = part.name === `${ownTool}remember`;
+      const remember = mine && part.name !== `${ownTool}ask_human`;
       const about = remember
-        ? { kind: "memory" as const, title: "Suggest a memory" }
+        ? { kind: "memory" as const, title: part.name.slice(ownTool?.length) }
         : mine
           ? { kind: "question" as const, title: describeCall("question", part.input).title }
           : describeCall(part.name, part.input);

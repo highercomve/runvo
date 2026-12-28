@@ -1,10 +1,74 @@
 import type { Client } from "@runvo/client";
-import type { MemoryBasis, MemoryText, RunId } from "@runvo/core";
+import type { Memory, MemoryBasis, MemoryText, RunId } from "@runvo/core";
 import { memoryBasis, openMemoryReview, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { ProblemsList } from "./components";
 import { MemoryFields, MemoryOrigin, MemoryQuote } from "./MemoriesPage";
 import { useWatch, useWatched } from "./useScreen";
+
+const proposalLabels: Record<string, string> = {
+  edit: "Edit entry",
+  wrong: "Retire an incorrect entry",
+  double: "Retire a duplicate entry",
+  replaces: "Replace an entry",
+  supports: "Supports",
+  contradicts: "Contradicts",
+  part_of: "Part of",
+  confirm: "Still true?",
+};
+
+export function KnowledgeSuggestionText({ memory }: { memory: Memory }) {
+  const proposal = memory.proposal;
+  return (
+    <>
+      {proposal ? (
+        <div>
+          <h3 className="font-semibold">{proposalLabels[proposal.action]}</h3>
+          {proposal.targetProject === null && memory.project ? <p>Global entry</p> : null}
+          {proposal.reason ? <p>{showHiddenChars(proposal.reason)}</p> : null}
+          {proposal.action === "replaces" ? (
+            <>
+              <p>Retire {showHiddenChars(proposal.before.title)}</p>
+              <p>Keep {showHiddenChars(proposal.otherTitle ?? "")}</p>
+            </>
+          ) : proposal.otherTitle ? (
+            <p>Related entry {showHiddenChars(proposal.otherTitle)}</p>
+          ) : null}
+        </div>
+      ) : memory.kind !== "lesson" || memory.topic ? (
+        <p>
+          {memory.kind}
+          {memory.topic ? ` · ${showHiddenChars(memory.topic)}` : ""}
+        </p>
+      ) : null}
+      {proposal?.action === "edit" ? (
+        <>
+          <div>
+            <h4 className="font-semibold">Current text</h4>
+            <MemoryQuote memory={proposal.before} />
+          </div>
+          <div>
+            <h4 className="font-semibold">Proposed text</h4>
+            <MemoryQuote memory={memory} />
+          </div>
+        </>
+      ) : (
+        <MemoryQuote memory={memory} />
+      )}
+      {memory.sources?.length ? (
+        <ul className="list-disc pl-5" aria-label="Sources">
+          {[...new Map(memory.sources.map((source) => [JSON.stringify(source), source]))].map(([key, { kind, ref, atCommit, quote }]) => (
+            <li key={key}>
+              {kind} {showHiddenChars(ref)}
+              {atCommit ? ` at ${showHiddenChars(atCommit)}` : ""}
+              {quote ? <blockquote>{showHiddenChars(quote)}</blockquote> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
 
 export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (id: RunId) => void }) {
   const [next, setNext] = useState<string>();
@@ -64,9 +128,9 @@ export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (i
         const checked = selected.some(({ id }) => id === memory.id);
         return (
           <article className="card p-4 space-y-3" key={memory.id}>
-            <div className="text-sm font-semibold">Project {showHiddenChars(project ?? memory.project ?? "")}</div>
+            <div className="text-sm font-semibold">{memory.project ? `Project ${showHiddenChars(project ?? memory.project)}` : "Global"}</div>
             <MemoryOrigin memory={memory} onRun={onRun} />
-            <MemoryQuote memory={memory} />
+            <KnowledgeSuggestionText memory={memory} />
             {editing?.basis.id === memory.id ? (
               <form
                 className="space-y-3"
@@ -89,13 +153,15 @@ export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (i
                   <input type="checkbox" checked={checked} disabled={busy || !!rejecting || !!editing} onChange={(event) => review.select(memory, event.target.checked)} /> Select
                 </label>
                 <button type="button" className="btn btn-primary" disabled={busy || !!rejecting || !!editing} onClick={() => void decide([memoryBasis(memory)], "approve")}>
-                  Approve
+                  {memory.proposal?.action === "confirm" ? "Still true" : "Approve"}
                 </button>
-                <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.edit(memory)}>
-                  Edit and approve
-                </button>
+                {!memory.proposal ? (
+                  <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.edit(memory)}>
+                    Edit and approve
+                  </button>
+                ) : null}
                 <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.reject([memoryBasis(memory)])}>
-                  Reject
+                  {memory.proposal?.action === "confirm" ? "No longer true" : "Reject"}
                 </button>
               </div>
             )}

@@ -3,7 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { type ExecutionId, id } from "@runvo/core";
-import { SHIM_FILES, type ShimAnswer, type ShimEvent, type ShimHello, type ShimLine } from "@runvo/protocol";
+import { knowledgeRequest, SHIM_FILES, type ShimAnswer, type ShimEvent, type ShimHello, type ShimLine } from "@runvo/protocol";
 
 const executionId = id<"execution">();
 const unavailable = () => new Error("The agent connection is unavailable.");
@@ -61,6 +61,7 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
 
   const answers = new Map<string, ReturnType<typeof Promise.withResolvers<ShimAnswer>>>();
   const events: { event: ShimEvent; bytes: number }[] = [];
+  let knowledge: Parameters<NonNullable<ShimLine["knowledge"]>>[0] | undefined;
   let queuedBytes = 0;
   let ready = Promise.withResolvers<void>();
   let started = false;
@@ -92,6 +93,15 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
       if (rest.length > 4 * 1024 * 1024) throw unavailable();
       for (const line of lines) {
         const message: unknown = JSON.parse(line);
+        if (typeof message === "object" && message !== null && "knowledge" in message) {
+          const request = knowledgeRequest.safeParse(message.knowledge);
+          if (!request.success) throw unavailable();
+          if (knowledge) {
+            const reply = knowledge(request.data);
+            socket.write(`${JSON.stringify({ knowledgeReply: { id: request.data.id, ...reply } })}\n`);
+          }
+          continue;
+        }
         const answer = answerOf(message);
         if (answer) {
           answers.get(answer.id)?.resolve(answer.value);
@@ -126,6 +136,9 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
     }
   }
   return {
+    knowledge(handle) {
+      knowledge = handle;
+    },
     async send(command) {
       if (ended) throw unavailable();
       if (!reading) throw new Error("Read agent events before sending a command.");

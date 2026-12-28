@@ -108,15 +108,16 @@ test("choosing a saved agent keeps the step's knowledge setting", async () => {
           name: "reviewer",
           archived: false,
           pipelines: [],
-          versions: [{ version: 1, purpose: "Review changes", definition: { cli: "codex", instructions: "Review the changes." } }],
+          versions: [{ version: 1, purpose: "Review changes", definition: { cli: "codex", instructions: "Review the changes.", knowledge: "off" } }],
         },
       ]),
   });
   const screen = openEditor(api, device(), { project, yaml });
   await flush();
   screen.pick("review");
-  screen.set("knowledge", "suggest");
   screen.set("use", "reviewer@1");
+  expect(screen.now().fields.find((field) => field.name === "knowledge")?.value).toBe("off");
+  screen.set("knowledge", "suggest");
   expect(screen.now().yaml).toContain("use: reviewer@1");
   expect(screen.now().yaml).toContain("knowledge: suggest");
   expect(screen.now().fields.find((field) => field.name === "knowledge")?.value).toBe("suggest");

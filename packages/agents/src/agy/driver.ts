@@ -59,6 +59,7 @@ export const agy: AgentDriver = {
 
 function conversation(options: StartOptions & Required<Pick<StartOptions, "tools">>): AgentSession {
   const [command = "", ...args] = options.tools.command;
+  const notes = [options.memoryIndex, options.knowledgeNotes].filter(Boolean).join("\n\n");
   const ownTool = `mcp_${options.tools.name}_`;
   const wanted = options.model && [options.model, options.effort].filter(Boolean).join("-");
   const cli = options.spawn(["agy", "acp", ...(options.memoryIndex ? ["--add-dir", MEMORY_FOLDER] : [])], { cwd: START, env });
@@ -162,9 +163,10 @@ function conversation(options: StartOptions & Required<Pick<StartOptions, "tools
     if (!call) {
       const other = isOurs(from) || name === OWN_QUESTION;
       if (name === OWN_QUESTION) turn.tell = NOBODY_SEES;
-      const remember = name === `${ownTool}remember` || (isOurs(from) && typeof from.args === "object" && from.args !== null && Reflect.get(from.args, "ToolName") === "remember");
+      const nameOfTool = name.startsWith(ownTool) ? name.slice(ownTool.length) : typeof from.args === "object" && from.args !== null ? Reflect.get(from.args, "ToolName") : undefined;
+      const remember = isOurs(from) && typeof nameOfTool === "string" && nameOfTool !== "ask_human";
       const about = remember
-        ? { kind: "memory" as const, title: "Suggest a memory" }
+        ? { kind: "memory" as const, title: typeof nameOfTool === "string" ? nameOfTool : "Knowledge" }
         : other
           ? { kind: "question" as const, title: describeCall("question", from.args).title }
           : describeCall(name, from.args);
@@ -321,7 +323,7 @@ function conversation(options: StartOptions & Required<Pick<StartOptions, "tools
       `The project is in ${options.folder}. Work there, although you start in another folder: begin every shell command with \`cd ${options.folder} && \`, and give whole paths to your file tools.`,
       `If you need an answer from the owner, ask with the tool ask_human, never with ${OWN_QUESTION}.`,
       ...(rules.trim() ? [`These are the project's own rules for agents. Follow them.\n<project-rules>${rules}\n</project-rules>`] : []),
-      ...(options.memoryIndex ? [options.memoryIndex] : []),
+      ...(notes ? [notes] : []),
       "Your task:",
     ].join("\n\n");
   }
@@ -354,7 +356,7 @@ function conversation(options: StartOptions & Required<Pick<StartOptions, "tools
     }
     // Our id comes first, so that `saved` finds the message, and so that a text with "/" at its beginning is no command.
     const mark = `[message ${id}]\n\n`;
-    const intro = briefed ? (indexSent ? undefined : options.memoryIndex) : await briefing();
+    const intro = briefed ? (indexSent ? undefined : notes) : await briefing();
     let next: string | undefined = intro ? `${intro}\n\n${text}` : text;
     let stopReason = "cancelled";
     while (next && !turn.interrupted) {

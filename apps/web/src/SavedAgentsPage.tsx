@@ -17,6 +17,7 @@ const templates = [
 const labels: Record<keyof SavedAgentDefinition, string> = {
   cli: "CLI",
   model: "Model",
+  knowledge: "Knowledge",
   effort: "Effort",
   instructions: "Instructions",
   tools: "Command-line tools",
@@ -235,6 +236,14 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
               {showHiddenChars(choice.name)}
             </option>
           ))}
+        </select>
+      </label>
+      <label className="block space-y-1">
+        <span>Knowledge</span>
+        <select className="input w-full" value={definition.knowledge ?? "read"} onChange={(event) => set("knowledge", savedAgentDefinition.shape.knowledge.parse(event.target.value))}>
+          <option value="off">Off</option>
+          <option value="read">Read</option>
+          <option value="suggest">Read and suggest</option>
         </select>
       </label>
       {login && models.is === "failed" ? <ProblemsList problems={models.problems} /> : null}

@@ -1,4 +1,4 @@
-import type { Actor, ExecutionId, FileId, Given, KnowledgeId, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
+import type { Actor, ExecutionId, FileId, Given, KnowledgeKind, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
 import type { Tables } from "./rows";
 
 /** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
@@ -53,6 +53,13 @@ export type Job = {
 export type Taken = Job & { id: string; lease: string; tries: number };
 export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };
 export interface ReadTx {
+  searchKnowledge?(search: { words: string; project: ProjectId; kind?: KnowledgeKind; topic?: string; rejected?: boolean; limit: number; exclude?: readonly string[] }): Tables["knowledge_items"][];
+  knowledgeHistory?(query: {
+    project: ProjectId;
+    pipeline?: string;
+    step?: string;
+  }): { pipeline: string; pipeline_id: string; step?: string; agent?: string; model?: string; runs: number; failed: number; timed: number; total_ms: number; average_ms?: number }[];
+  knowledgeDue?(project: ProjectId | undefined, cutoff: Time): Tables["knowledge_items"][];
   table<N extends keyof Tables>(name: N): ReadTable<Tables[N]>;
   events: { after(number: number, limit: number): SavedEvent[]; last(): number };
 }
@@ -69,8 +76,6 @@ export interface Tx extends ReadTx {
   };
   /** The run that has this start key; the first one to ask gets it for good. One event starts one run. */
   claim(startKey: string, run: RunId): RunId;
-  /** M2c */
-  searchKnowledge?(words: string, project: ProjectId | undefined, limit: number): KnowledgeId[];
 }
 
 /** One append-only file per execution (CONTRACTS 8). */

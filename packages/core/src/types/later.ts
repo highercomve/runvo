@@ -28,3 +28,22 @@ export interface KnowledgeRules {
 }
 
 export type LogLine = { at: Time; stream: "out" | "err"; text: string; position: number; lineEnd?: boolean };
+
+export const knowledgeMode = z.enum(["off", "read", "suggest"]);
+export const knowledgeSource = z
+  .strictObject({
+    kind: z.enum(["link", "run", "commit", "issue", "file", "person"]),
+    ref: z.string().trim().min(1).max(1000),
+    at_commit: z
+      .string()
+      .regex(/^[a-f0-9]{7,64}$/i)
+      .optional(),
+    quote: z.string().max(500).optional(),
+  })
+  .refine((source) => source.kind !== "file" || source.at_commit !== undefined, "A file source needs its commit.");
+export const knowledgeRelation = z.enum(["supports", "contradicts", "part_of"]);
+export const knowledgeVerdict = z.enum(["helped", "not_needed", "wrong"]);
+export const knowledgeChange = z.enum(["edit", "wrong", "double", "replaces"]);
+export const knowledgeTool = z.enum(["search_knowledge", "read_knowledge", "ask_history", "knowledge_feedback", "remember", "suggest_change", "link_knowledge"]);
+export type KnowledgeTool = z.infer<typeof knowledgeTool>;
+export const suggestsKnowledge = (tool: KnowledgeTool) => tool === "remember" || tool === "suggest_change" || tool === "link_knowledge";

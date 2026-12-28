@@ -3,7 +3,7 @@ import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, rea
 import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type RunId, reached } from "@runvo/core";
-import type { Job, Page, ReadTx, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
+import type { Job, Page, ReadTx, Row, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 import { replaceFile } from "./disk";
 
 const migrationsDir = join(import.meta.dir, "migrations");
@@ -74,6 +74,7 @@ export function storeProblem(database: string, installation: string): string | u
 }
 
 function migrate(db: Database, setup: boolean, installation?: string, beforeCommit?: () => void): void {
+  db.run("PRAGMA recursive_triggers = ON");
   transact(
     db,
     () => {
@@ -170,7 +171,7 @@ function connect(file: string, setup: boolean, target: number, installation?: st
   const db = new Database(file, { readwrite: true, create: false, strict: true });
   try {
     if (!setup) checkVersion(versionOf(db), false);
-    db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1");
+    db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1; PRAGMA recursive_triggers = ON");
     // SQLite reads one number; newer versions of Bun refuse a buffer below 8 bytes.
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1, 0]));
     if (setup) migrate(db, true, installation);
@@ -240,8 +241,13 @@ function find<R>(query: Query, name: keyof Tables, where: Partial<R>, page?: Pag
 }
 
 const knowledgeColumns: Partial<Record<keyof Tables, readonly string[]>> = {
-  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "attempt_id"],
-  knowledge_versions: ["item_id", "version", "title", "applies_when", "body", "actor", "run_id", "step_id", "created_at"],
+  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "attempt_id", "topic", "from_internet", "always_given"],
+  knowledge_versions: ["item_id", "version", "title", "applies_when", "body", "actor", "run_id", "step_id", "created_at", "reason"],
+  knowledge_sources: ["id", "item_id", "version", "kind", "ref", "web_ref", "at_commit", "quote", "seen_at"],
+  knowledge_links: ["id", "from_id", "to_id", "relation"],
+  knowledge_uses: ["id", "item_id", "version", "run_id", "step_id", "attempt_id", "how", "verdict", "sentence", "feedback_at", "at"],
+  knowledge_proposals: ["id", "target_id", "target_version", "other_id", "other_version", "action", "reason"],
+  knowledge_calls: ["id", "project_id", "result"],
   knowledge_decisions: ["id", "item_id", "version", "decision", "actor", "reason", "at"],
 };
 
@@ -260,7 +266,8 @@ function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tabl
     if (typeof value === "string" || typeof value === "number") return value;
     return JSON.stringify(value);
   };
-  const values = (row: R, fields: readonly string[]) => fields.map((field) => bind(Reflect.get(row, field)));
+  const defaults: Record<string, unknown> = name === "knowledge_items" ? { topic: "", from_internet: 0, always_given: 1 } : {};
+  const values = (row: R, fields: readonly string[]) => fields.map((field) => bind(Reflect.get(row, field) ?? defaults[field]));
   const select = `SELECT *, ${identifier} AS id FROM ${name}`;
   const get = (id: R["id"]) => {
     const row = query<R>(`${select} WHERE ${identifier} = ?`).get(id);
@@ -286,7 +293,8 @@ function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tabl
     add: (row) => void query(`INSERT INTO ${name} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...values(row, columns)),
     replace(was, row) {
       if (was.id !== row.id) throw new Error("A row keeps its id.");
-      if (!Bun.deepEquals(get(was.id), decode<R>(JSON.stringify(was)))) return false;
+      const found = get(was.id);
+      if (!found || !Bun.deepEquals(values(found, columns), values(was, columns))) return false;
       const fields = columns.filter((field) => field !== "id");
       query(`UPDATE ${name} SET ${fields.map((field) => `${field} = ?`).join(", ")} WHERE ${identifier} = ?`).run(...values(row, fields), row.id);
       return true;
@@ -321,8 +329,99 @@ function table<N extends keyof Tables>(query: Query, name: N, check: () => void)
   };
 }
 
+const commonWords = new Set(
+  "a an and are as at be been but by can could did do does doing each for from had has have how i if in into is it its may me more most my no not of on one only or our out over please should so some than that the their them then there these they this those to under up use using was we were what when where which who will with would you your".split(
+    " ",
+  ),
+);
+
 function readTx(query: Query, check: () => void): ReadTx {
+  const rows = (sql: string, ...params: SQLQueryBindings[]) =>
+    query<Row<"knowledge_items">>(sql)
+      .all(...params)
+      .map((row) => {
+        if (row.confirmed_at === null) delete row.confirmed_at;
+        if (row.attempt_id === null) delete row.attempt_id;
+        return row;
+      });
   return {
+    searchKnowledge({ words, project, kind, topic, rejected, limit, exclude }) {
+      const terms = [...new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
+      const matches = exclude === undefined ? terms : terms.filter((term) => term.length > 2 && !commonWords.has(term));
+      const scope = "(i.project_id = ? OR i.project_id IS NULL) AND (? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)";
+      const params = [project, kind ?? null, kind ?? null, topic ?? null, topic ?? null];
+      if (rejected) {
+        const match = terms.length ? " AND (" + terms.map(() => "instr(lower(v.title || ' ' || v.body || ' ' || i.topic), ?) > 0").join(" OR ") + ")" : "";
+        return rows(
+          `SELECT i.* FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
+          WHERE i.state = 'rejected' AND NOT EXISTS (SELECT 1 FROM knowledge_proposals p WHERE p.id = i.id)
+            AND ${scope}${match} ORDER BY i.id DESC LIMIT ?`,
+          ...params,
+          ...terms,
+          limit,
+        );
+      }
+      if (!matches.length) return [];
+      return rows(
+        `SELECT i.* FROM knowledge_text JOIN knowledge_items i ON i.id = knowledge_text.item_id
+        WHERE knowledge_text MATCH ? AND i.state = 'in_use' AND ${scope}
+          AND i.id NOT IN (SELECT value FROM json_each(?))
+        ORDER BY bm25(knowledge_text, 0, 3, 1, 2, 4), i.id DESC LIMIT ?`,
+        matches.map((term) => JSON.stringify(term)).join(" OR "),
+        ...params,
+        JSON.stringify(exclude ?? []),
+        limit,
+      );
+    },
+    knowledgeHistory({ project, pipeline, step }) {
+      type History = ReturnType<NonNullable<ReadTx["knowledgeHistory"]>>[number];
+      const relevantRuns = `SELECT id, body, json_extract(body, '$.facts.compiled.pipeline.name') AS pipeline,
+        json_extract(body, '$.pipeline') AS pipeline_id
+        FROM runs WHERE json_extract(body, '$.project') = ?
+        AND (? IS NULL OR pipeline_id = ? OR pipeline = ?)`;
+      const params = [project, pipeline ?? null, pipeline ?? null, pipeline ?? null];
+      const stats = "COUNT(*) AS runs, SUM(failed) AS failed, COUNT(ms) AS timed, COALESCE(SUM(ms), 0) AS total_ms, ROUND(AVG(ms)) AS average_ms";
+      const runRows = step
+        ? []
+        : query<History>(`WITH relevant AS (${relevantRuns}), totals AS (
+        SELECT pipeline, pipeline_id, json_extract(body, '$.state') = 'failed' AS failed,
+          json_extract(body, '$.end') - json_extract(body, '$.begin') AS ms
+        FROM relevant WHERE json_extract(body, '$.state') <> 'queued'
+      ) SELECT pipeline, pipeline_id, ${stats} FROM totals GROUP BY pipeline_id, pipeline ORDER BY runs DESC, pipeline, pipeline_id LIMIT 10`).all(...params);
+      const stepRows = query<History>(`WITH relevant AS (${relevantRuns}), duration AS (
+        SELECT r.id, json_extract(e.body, '$.attempt') AS attempt,
+          json_extract(e.body, '$.agent') AS agent,
+          CASE WHEN COUNT(*) = COUNT(json_extract(e.body, '$.end')) THEN
+            SUM(json_extract(e.body, '$.end') - json_extract(e.body, '$.begin')) END AS ms
+        FROM relevant r JOIN executions e ON json_extract(e.body, '$.run') = r.id
+        WHERE (json_extract(e.body, '$.observedRunning') = 1 OR json_extract(e.body, '$.facts.state') = 'running'
+          OR (json_extract(e.body, '$.facts.state') = 'over' AND json_extract(e.body, '$.facts.ending.endedBeforeSignal') = 1))
+          AND json_extract(e.body, '$.explanation') IS NULL
+        GROUP BY r.id, attempt, agent
+      ), totals AS (
+        SELECT r.pipeline, r.pipeline_id, json_extract(a.value, '$.step') AS step, d.agent, d.ms,
+          json_extract(a.value, '$.state') = 'failed' AS failed,
+          COALESCE(json_extract(a.value, '$.agent.model'),
+            (SELECT json_extract(s.value, '$.step.model') FROM json_each(r.body, '$.facts.compiled.steps') s
+              WHERE json_extract(s.value, '$.step.id') = json_extract(a.value, '$.step')),
+            CASE WHEN d.agent IS NOT NULL THEN 'default' END) AS model
+        FROM duration d JOIN relevant r ON r.id = d.id JOIN json_each(r.body, '$.facts.attempts') a
+          ON json_extract(a.value, '$.id') = d.attempt
+        WHERE ? IS NULL OR step = ?
+      ) SELECT pipeline, pipeline_id, step, agent, model, ${stats} FROM totals
+        GROUP BY pipeline_id, pipeline, step, agent, model ORDER BY runs DESC, pipeline, pipeline_id, step, agent, model LIMIT 10`).all(...params, step ?? null, step ?? null);
+      return [...runRows, ...stepRows];
+    },
+    knowledgeDue(project, cutoff) {
+      return rows(
+        `SELECT i.* FROM knowledge_items i WHERE (? IS NULL OR i.project_id = ? OR i.project_id IS NULL)
+        AND i.state = 'in_use' AND coalesce(i.confirmed_at, i.created_at) <= ?
+        AND EXISTS (SELECT 1 FROM knowledge_uses u WHERE u.item_id = i.id AND u.version = i.version)`,
+        project ?? null,
+        project ?? null,
+        cutoff,
+      );
+    },
     table<N extends keyof Tables>(name: N) {
       const { get, find } = table(query, name, check);
       return { get, find };
@@ -359,6 +458,7 @@ function jobs(query: Query): Tx["jobs"] {
 function changeTx(query: Query, check: () => void): Tx {
   const read = readTx(query, check);
   return {
+    ...read,
     table: (name) => table(query, name, check),
     events: {
       ...read.events,

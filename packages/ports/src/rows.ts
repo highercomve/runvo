@@ -14,9 +14,10 @@ import type {
   FileId,
   Footer,
   KnowledgeId,
+  KnowledgeKind,
+  KnowledgeState,
   LoginId,
   MemorySnapshot,
-  MemoryState,
   Origin,
   PipelineId,
   ProjectId,
@@ -27,6 +28,7 @@ import type {
   RunState,
   SkillContent,
   SkillInfo,
+  Source,
   StepFooter,
   StepName,
   Time,
@@ -44,8 +46,11 @@ export interface Tables {
   knowledge_items: {
     id: KnowledgeId;
     project_id: ProjectId | null;
-    kind: "lesson";
-    state: MemoryState;
+    kind: KnowledgeKind;
+    state: KnowledgeState;
+    topic?: string;
+    from_internet?: number;
+    always_given?: number;
     version: number;
     created_at: Time;
     confirmed_at?: Time;
@@ -67,11 +72,36 @@ export interface Tables {
     id: string;
     item_id: KnowledgeId;
     version: number;
-    decision: "approve" | "reject" | "retire" | "edit";
+    decision: "approve" | "reject" | "still_true" | "retire" | "edit";
     actor: Actor;
     reason?: string;
     at: Time;
   };
+  knowledge_sources: { id: string; item_id: KnowledgeId; version: number; kind: Source["kind"]; ref: string; web_ref?: string; at_commit?: string; quote?: string; seen_at: Time };
+  knowledge_links: { id: string; from_id: KnowledgeId; to_id: KnowledgeId; relation: "supports" | "contradicts" | "part_of" | "replaces" | "led_to" };
+  knowledge_uses: {
+    id: string;
+    item_id: KnowledgeId;
+    version: number;
+    run_id: RunId;
+    step_id: StepName;
+    attempt_id: AttemptId;
+    how: "given" | "searched";
+    verdict?: "helped" | "not_needed" | "wrong";
+    sentence?: string;
+    feedback_at?: Time;
+    at: Time;
+  };
+  knowledge_proposals: {
+    id: KnowledgeId;
+    target_id: KnowledgeId;
+    target_version: number;
+    other_id?: KnowledgeId;
+    other_version?: number;
+    action: "edit" | "wrong" | "double" | "replaces" | "supports" | "contradicts" | "part_of" | "confirm";
+    reason: string;
+  };
+  knowledge_calls: { id: string; project_id: ProjectId; result: string };
   /** Skills. Revisions are immutable, including when a skill is edited or deleted. */
   skills: SkillInfo;
   skill_revisions: SkillContent & { id: string; retired?: true };
@@ -181,6 +211,8 @@ export interface Tables {
     footer?: StepFooter;
     skills?: SkillSnapshot;
     memories?: MemorySnapshot;
+    knowledgeNotes?: string;
+    fittingKnowledge?: { id: KnowledgeId; version: number; title: string }[];
     remember?: true;
     /** The login it was started with. */
     login?: { id: LoginId; folder: string };
@@ -193,6 +225,7 @@ export interface Tables {
     activity?: { items: number; bytes: number; calls: number };
     secretRefs?: { id: import("@runvo/core").SecretId; version: number; as: string }[];
     facts?: ExecutionFacts;
+    observedRunning?: true;
     stopReason?: string;
     explanation?: {
       source: AttemptId;

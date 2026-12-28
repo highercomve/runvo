@@ -19,6 +19,7 @@ import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { launchMemories, memorySnapshot } from "../knowledge";
+import { ageKnowledge, fittingKnowledge } from "../knowledge/tools";
 import { sendPush } from "../notifications";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
@@ -119,6 +120,16 @@ export function makeWork(ports: Ports, all: () => Services) {
       const now = find(run.id, attempt.id)?.attempt;
       return now?.state === "starting" && !now.stopRequested && now.launchVersion === attempt.launchVersion;
     };
+    const accepted = async (facts?: ExecutionFacts) => {
+      if (facts?.cleaned && stillWanted()) {
+        await all().system.lock(CLEANED);
+        return task.done((tx) => {
+          mark(tx, execution.id, { logOver: true, logMissing: GAP, cleaned: true, end: clock.now() });
+          apply(tx, clock, run.id, { is: "ended", attempt: attempt.id, ending: { known: false }, powerCut: true });
+        });
+      }
+      admitted(facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 });
+    };
     if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
     const tool = await prepareTool(run, attempt, execution);
     if (tool === "wait") return task.again(3000);
@@ -139,7 +150,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
       if (selected?.some((tool) => !toolStillAllowed(tx, run, tool))) return "recheck" as const;
       if (!hasSlot(tx, current)) return "wait" as const;
-      // Chosen once, together with the slot: from here on the runner may have been asked, and a repeated request must be the same.
+      // Keep the slot, login, skills and secret references stable on retries.
       const chosen = all().connections.forStep(tx, run.project, (step?.type !== "approval" && step?.secrets) || [], run.trust);
       if (!chosen.ok) return chosen;
       if (chosen.value.length) mark(tx, current.id, { secretRefs: chosen.value });
@@ -147,9 +158,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       const prior = current.agent && lastThatRan(tx, attempt.id);
       // An older execution without this field started with no skills.
       const skills = current.agent && (prior ? (prior.skills ?? { hash: "", entries: [] }) : skillSnapshot(tx));
-      const memories = step?.type === "agent" && step.knowledge !== "off" ? (prior ? prior.memories : memorySnapshot(tx, run.project)) : undefined;
       const remember = step?.type === "agent" && maySuggest(step.knowledge, run.trust);
-      if (((skills && skills.entries.length) || memories?.entries.length) && !tx.table("settings").get(SHARED_SKILLS_USED)) {
+      if (skills && skills.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) {
         tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
       }
       const footer = selected?.length ? stepFooter(tx.table("projects").get(run.project)?.footer, { pipeline: run.facts.compiled.pipeline.name, step: attempt.step, run: run.id }) : undefined;
@@ -160,7 +170,6 @@ export function makeWork(ports: Ports, all: () => Services) {
         notStarted: undefined,
         ...(login && { login }),
         ...(skills && { skills }),
-        ...(memories && { memories }),
         ...(remember && { remember: true }),
       });
       return "proceed" as const;
@@ -171,7 +180,11 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: waitReason(tx, execution), ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }) }));
     if (typeof slot === "object") return refused(slot.problems[0]?.text ?? "A secret of this step can't be used.", false);
     await ports.logs.create(execution.id);
-    // The connection may have broken meanwhile. Nothing may come between this and the request.
+    // The connection may have broken while the log was opened.
+    if (!allowed()) return task.again(SOON);
+    const reading = step?.type === "agent" && step.knowledge !== "off";
+    // A lost reply can leave a launch accepted with the notes already saved for it.
+    const previous = reading && (execution.slotAt !== undefined || execution.facts) ? await backend.inspect(execution.id) : undefined;
     if (!allowed()) return task.again(SOON);
     const secrets = store.read((tx) => openSecrets(tx, ports.vault, tx.table("executions").get(execution.id)?.secretRefs ?? []));
     if (!secrets) {
@@ -181,10 +194,40 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (!facts || facts.state === "never_started") return refused(`A secret of step ${attempt.step} was deleted or switched off, or can't be opened.`, false);
       return admitted(facts);
     }
+    if (previous) return accepted(previous);
+    if (selected && !store.read((tx) => selected.every((tool) => toolStillAllowed(tx, run, tool)))) {
+      const facts = await backend.inspect(execution.id);
+      if (facts && facts.state !== "never_started") return admitted(facts);
+      return refused("A tool login changed before this step could start.", true);
+    }
+    if (!stillWanted()) return task.done();
+    if (reading)
+      store.change((tx) => {
+        ageKnowledge(tx, clock, run.project);
+        const prior = lastThatRan(tx, attempt.id);
+        const memories = memorySnapshot(tx, run.project, prior ? (prior.memories ?? { hash: "", entries: [] }) : undefined);
+        const words = [run.facts.compiled.pipeline.name, step.id, attempt.agent?.messages.find(({ kind }) => kind === "prompt")?.text ?? step.prompt].join(" ");
+        const fitting = fittingKnowledge(
+          tx,
+          run.project,
+          words,
+          memories?.entries.map(({ id }) => id),
+        );
+        mark(tx, execution.id, { memories, fittingKnowledge: fitting?.fittingKnowledge, knowledgeNotes: fitting?.knowledgeNotes });
+        if (memories?.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
+      });
     spec.value.secrets = secrets;
     const saved = store.read((tx) => {
       const row = tx.table("executions").get(execution.id);
-      return { footer: row?.footer, login: row?.login, skills: launchSkills(tx, row?.skills), memories: launchMemories(tx, row?.memories), index: row?.memories?.index, remember: row?.remember };
+      return {
+        footer: row?.footer,
+        login: row?.login,
+        skills: launchSkills(tx, row?.skills),
+        memories: launchMemories(tx, row?.memories),
+        index: row?.memories?.index,
+        remember: row?.remember,
+        notes: row?.knowledgeNotes,
+      };
     });
     if (selected) spec.value.tools = selected.flatMap(({ tool, id, folder, host }) => (folder ? [{ tool, id, folder, ...(host && { host }) }] : []));
     if (saved.footer && spec.value.tools.length) spec.value.footer = saved.footer;
@@ -192,13 +235,11 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (saved.skills) spec.value.skills = saved.skills;
     if (saved.memories) spec.value.memories = saved.memories;
     if (spec.value.agent && saved.index) spec.value.agent.memoryIndex = saved.index;
-    if (spec.value.agent && saved.remember) spec.value.agent.remember = saved.remember;
-    if (selected && !store.read((tx) => selected.every((tool) => toolStillAllowed(tx, run, tool)))) {
-      const facts = await backend.inspect(execution.id);
-      if (facts && facts.state !== "never_started") return admitted(facts);
-      return refused("A tool login changed before this step could start.", true);
+    if (spec.value.agent && step?.type === "agent") {
+      spec.value.agent.knowledge = step.knowledge === "off" ? "off" : saved.remember ? "suggest" : "read";
+      if (saved.remember) spec.value.agent.remember = saved.remember;
+      if (saved.notes) spec.value.agent.knowledgeNotes = saved.notes;
     }
-    if (selected && !stillWanted()) return task.done();
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
@@ -213,6 +254,8 @@ export function makeWork(ports: Ports, all: () => Services) {
             footer: undefined,
             memories: undefined,
             remember: undefined,
+            knowledgeNotes: undefined,
+            fittingKnowledge: undefined,
             ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }),
             waitReason: REFUSED.update,
           }),
@@ -226,15 +269,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       }
       return refused(REFUSED[answer.why], answer.again);
     }
-    if (answer.facts?.cleaned && stillWanted()) {
-      await all().system.lock(CLEANED);
-      // It did run once, but nothing says any more how it ended.
-      return task.done((tx) => {
-        mark(tx, execution.id, { logOver: true, logMissing: GAP, cleaned: true, end: clock.now() });
-        apply(tx, clock, run.id, { is: "ended", attempt: attempt.id, ending: { known: false }, powerCut: true });
-      });
-    }
-    admitted(answer.facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 });
+    return accepted(answer.facts);
   }
 
   function waitReason(tx: ReadTx, { agent }: Row<"executions">): string {
@@ -516,7 +551,10 @@ export function makeWork(ports: Ports, all: () => Services) {
       case "tidy_up":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
         await tidyUp(ports);
-        return task.done((tx) => tx.jobs.add({ key: "tidy_up", notBefore: clock.now() + DAY_MS, job: { do: "tidy_up" } }));
+        return task.done((tx) => {
+          ageKnowledge(tx, clock);
+          tx.jobs.add({ key: "tidy_up", notBefore: clock.now() + DAY_MS, job: { do: "tidy_up" } });
+        });
       default: {
         const step = run && find(run, job.attempt);
         return step ? steps[job.do](step, task, "launchVersion" in job ? job.launchVersion : undefined) : task.done();
