@@ -66,7 +66,16 @@ export const locked = (command: string[]) => ({
   Cmd: [],
   Healthcheck: { Test: ["NONE"] },
 });
-export const closed = { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, Init: true, RestartPolicy: { Name: "no" }, PidsLimit: 1024 };
+export const closed = {
+  CapDrop: ["ALL"],
+  SecurityOpt: ["no-new-privileges"],
+  ReadonlyRootfs: true,
+  Init: true,
+  RestartPolicy: { Name: "no" },
+  PidsLimit: 1024,
+  // A crash must not write the program's memory to the host's disk. Linux starts no dump at all for 1; for 0 it still hands it to a collector such as systemd's.
+  Ulimits: [{ Name: "core", Soft: 1, Hard: 1 }],
+};
 
 export const markerOf = (execution: string) => `runvo log of ${execution}`;
 /** The usual names, in both spellings, since programs differ in which they read. Without these a step can't find its only way out. */

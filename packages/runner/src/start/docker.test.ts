@@ -160,6 +160,7 @@ test("the template is closed, and refuses what this version can't do", () => {
     RestartPolicy: { Name: "no" },
     Memory: 64 * 1024 * 1024,
     ShmSize: 32 * 1024 * 1024,
+    Ulimits: [{ Name: "core", Soft: 1, Hard: 1 }],
   });
   expect(body.HostConfig.Mounts).toEqual([{ Type: "volume", Source: "files", Target: "/workspace", ReadOnly: false, VolumeOptions: { Subpath: "steps/1", NoCopy: true } }]);
   expect(body.HostConfig).not.toHaveProperty("Privileged");
@@ -176,6 +177,18 @@ test.concurrent("a helper container gives its output and leaves nothing", async 
   expect(await containers.helper({ command: ["/bin/sh", "-c", "echo out; echo err >&2"], mounts: [], seconds: 20 })).toEqual({ code: 0, output: "out" });
   expect(await containers.helper({ command: ["/bin/sh", "-c", "echo err >&2; exit 2"], mounts: [], seconds: 20 })).toEqual({ code: 2, output: "err" });
   await expect(containers.helper({ command: ["/bin/sh", "-c", "sleep 30"], mounts: [], seconds: 0.5 })).rejects.toThrow();
+});
+test.concurrent("a program that crashes doesn't write its memory to the disk", async () => {
+  // Linux starts no dump for a limit of exactly 1 byte.
+  const { output } = await containers.helper({
+    command: ["/bin/sh", "-c", "grep 'core file' /proc/self/limits; ulimit -S -c unlimited 2>/dev/null; grep 'core file' /proc/self/limits"],
+    mounts: [],
+    seconds: 20,
+  });
+  expect(output.split("\n").map((line) => line.trim().split(/\s+/).slice(4, 6))).toEqual([
+    ["1", "1"],
+    ["1", "1"],
+  ]);
 });
 test.concurrent("an image that is here is described, one that isn't is refused in words", async () => {
   expect(await images.look(IMAGE)).toEqual({ user: "", volumes: [], path: expect.stringContaining("/usr/bin") });
