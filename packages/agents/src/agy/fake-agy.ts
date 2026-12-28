@@ -16,7 +16,7 @@ if (command === "login") {
   else console.log("Signed in as someone@example.com (Google OAuth).");
   process.exit(has("signed-out") || has("no-network") ? 1 : 0);
 }
-if (command === "usage") {
+if (command === "usage" || (command === "-p" && process.argv[3] === "/usage")) {
   if (!has("no-reset"))
     console.log(
       "Gemini Models\tWeekly Limit Remaining\t38%\t2030-03-20T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t0%\t2030-03-17T17:46:40Z\nClaude and GPT models\tWeekly Limit Remaining\t0%\t2031-01-01T00:00:00Z",

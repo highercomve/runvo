@@ -3,6 +3,7 @@ import type { AccountFacts, DriverFacts, ModelChoice } from "@runvo/ports";
 import { CLAUDE_RUN_HOSTS } from "@runvo/protocol";
 import { z } from "zod";
 import { jsonIn } from "./messages";
+import { usage } from "./usage";
 
 /** Seen in M0: the first for the work, the second for signing in and renewing the login. */
 const hosts = CLAUDE_RUN_HOSTS;
@@ -20,6 +21,7 @@ const accountFacts = z.object({ loggedIn: z.boolean(), email: z.string().nullish
 
 export const claudeEntry = {
   facts,
+  usage,
   models: {
     /** `models.ts` in the image, since the CLI has no command for it. */
     command: ["bun", "/opt/runvo/claude-models.js"],

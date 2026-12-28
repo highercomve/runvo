@@ -21,6 +21,9 @@ test("models and the account come from the CLI; a level is no model of its own",
         { id: "gemini-one", name: "Gemini One" },
       ],
     });
+    const checked = Bun.spawnSync([process.execPath, join(import.meta.dir, "models.ts"), "usage"], { env });
+    expect(checked.exitCode).toBe(0);
+    expect(agentCatalog.usage("agy").read(checked.stdout.toString())).toMatchObject({ ok: true, value: [{ used: 62 }, { used: 100 }, { used: 100 }] });
     // Steps mount their own folders there. Anything that a question leaves could be in their way.
     expect(readdirSync(login).sort()).toEqual(files);
     const { command, read } = agentCatalog.account("agy");

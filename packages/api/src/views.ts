@@ -146,6 +146,7 @@ export type Ask = {
   until?: c.Time;
   basis: string;
 };
+export type AgentUsage = { windows: (Omit<c.UsageWindow, "used"> & { used?: number })[]; at?: c.Time; checking: boolean; failed: boolean };
 export type Choice = { id: string; name: string; description?: string; efforts?: string[] };
 export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
   projects: c.ProjectId[];
@@ -286,6 +287,8 @@ export interface Outputs {
   "inbox.allow_more_work": null;
   "inbox.finish": null;
   "agent.list": AgentView[];
+  "agent.usage": AgentUsage;
+  "agent.refresh_usage": null;
   "agent.choices": { models: Choice[]; at: c.Time };
   "agent.sign_in": { terminal: string };
   "agent.accept": null;

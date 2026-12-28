@@ -64,6 +64,8 @@ export const inputs = {
   /** For a step that stays open until the owner is done with it (`interactive`). */
   "inbox.finish": z.strictObject({ id: ask }),
   "agent.list": none,
+  "agent.usage": z.strictObject({ login }),
+  "agent.refresh_usage": z.strictObject({ login, refresh: z.enum(["stale", "now"]) }),
   "agent.choices": z.strictObject({ login, askAgain: z.boolean().optional() }),
   "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),

@@ -3,6 +3,7 @@ import type { AccountFacts, DriverFacts, ModelChoice } from "@runvo/ports";
 import { CODEX_RUN_HOSTS } from "@runvo/protocol";
 import { z } from "zod";
 import { jsonIn } from "../claude/messages";
+import { usage } from "./usage";
 
 const hosts = CODEX_RUN_HOSTS;
 const facts: DriverFacts = {
@@ -29,6 +30,7 @@ const script = "/opt/runvo/codex-catalog.js";
 
 export const codexEntry = {
   facts,
+  usage,
   models: {
     command: [command, script, "models"],
     read(output: string): Result<ModelChoice[]> {

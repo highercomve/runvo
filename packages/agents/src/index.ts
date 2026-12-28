@@ -5,7 +5,8 @@ import { codexEntry } from "./codex/catalog";
 
 export * from "./interfaces";
 
-const entries: Record<string, typeof claudeEntry> = { claude: claudeEntry, codex: codexEntry, agy: agyEntry };
+type Entry = { [K in "models" | "account" | "usage"]: ReturnType<AgentCatalog[K]> } & { facts: ReturnType<AgentCatalog["facts"]> };
+const entries: Record<string, Entry> = { claude: claudeEntry, codex: codexEntry, agy: agyEntry };
 const entry = (agent: string) => {
   const found = entries[agent];
   if (!found) throw new Error(`There is no agent "${agent}".`);
@@ -16,5 +17,6 @@ export const agentCatalog: AgentCatalog = {
   list: () => Object.keys(entries),
   facts: (agent) => entry(agent).facts,
   models: (agent) => entry(agent).models,
+  usage: (agent) => entry(agent).usage,
   account: (agent) => entry(agent).account,
 };

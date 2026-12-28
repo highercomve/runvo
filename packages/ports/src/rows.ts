@@ -34,6 +34,7 @@ import type {
   Time,
   TriggerId,
   Trust,
+  UsageWindow,
   UserId,
   Value,
   WebhookView,
@@ -287,6 +288,10 @@ export interface Tables {
     signIn?: { step: "terminal" | "asking" | "accept" | "use"; execution: ExecutionId; folder: string; check?: ExecutionId; account?: string };
     models?: ModelChoice[];
     modelsAt?: Time;
+    usage?: { windows: UsageWindow[]; at: Time };
+    usageFailedAt?: Time;
+    /** The pending question. Once started, sign-out keeps it until the runner confirms it has stopped. */
+    usageAsk?: { execution: ExecutionId; started?: true; stopping?: true };
     /** The CLI is being asked for its models by this execution. */
     asking?: ExecutionId;
   };

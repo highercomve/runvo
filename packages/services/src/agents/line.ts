@@ -4,7 +4,7 @@ import { knownSecretIn, maskFor } from "../connections";
 import { memoryRequests, saveSuggestion } from "../knowledge";
 import { knowledgeCall, knowledgeHistoryCall, recordGivenKnowledge } from "../knowledge/tools";
 import { apply, mark } from "../runs/change";
-import { changeLogin, signedIn } from "./logins";
+import { askUsage, changeLogin, signedIn } from "./logins";
 
 const TRY_AGAIN = 1000;
 /** Activities decide nothing, so this many, or as many characters, or what came in this time is saved together. */
@@ -164,7 +164,10 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
       if (result && result !== doing) tell(result, true);
       if (doing) tell(doing, doing !== last || activity?.calls === row.activity?.calls);
       if (doing !== last) tell(last, false);
-      if (last.is === "turn_ended" && last.how === "sign_in" && row.login) signedOut(tx, row.login);
+      if (last.is === "turn_ended" && row.login) {
+        if (last.how === "sign_in") signedOut(tx, row.login);
+        if (last.how === "quota" && agents) askUsage(tx, clock, row.login.id, "limit", row.login.folder);
+      }
     });
   }
 

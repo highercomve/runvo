@@ -17,6 +17,7 @@ export interface AgentCatalog {
   list(): c.AgentName[];
   facts(agent: c.AgentName): DriverFacts;
   models(agent: c.AgentName): { command: string[]; read(output: string): c.Result<ModelChoice[]> };
+  usage(agent: c.AgentName): { command: string[]; read(output: string, now?: c.Time): c.Result<c.UsageWindow[]> };
   account(agent: c.AgentName): { command: string[]; read(output: string): c.Result<AccountFacts> };
 }
 

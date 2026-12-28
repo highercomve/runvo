@@ -278,6 +278,7 @@ quota works the same way and wakes by itself. A **permission** is different: the
   - The editor shows names and descriptions as the CLI gives them, and for each model only the effort levels it names. A model without any shows no effort setting.
   - Without a choice, the app passes no model at all, so the CLI's own default applies, also when that changes. The run page shows which model really worked, as the CLI reports it.
   - If a chosen model is no longer offered, the step shows it, saving needs another choice, and a run that comes to that step waits for the owner. The app never takes another model by itself.
+- The Agents page shows usage windows and their reset times when the signed-in CLI reports them. Runvo asks after sign-in, when the page opens with an answer older than ten minutes, when the owner taps “Ask again”, and when a step reaches a subscription limit. A failed check keeps the previous answer and its time, and a window past its reset has unknown usage until the CLI answers again.
 - **The same for everything from outside:** agents (only those signed in can be picked), saved agents, tools and their logins, secrets by name, repositories, branches and labels, chat channels. The editor offers what the app or the provider really has at that moment, never a built-in list.
 
 ### 5.5 Volumes for agents
