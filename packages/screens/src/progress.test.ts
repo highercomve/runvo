@@ -28,7 +28,7 @@ test("a group is one column, and what works, asks and comes next is named", () =
 
 test("a run that is over says where it broke, and what it went on without", () => {
   const lint: StepLine = { name: "lint", state: "failed", continuedAnyway: true, reason: "exit 2" };
-  expect(of("failed", lint, { name: "test", state: "failed", reason: "exit 1" })).toMatchObject({ done: 1, note: "test: exit 1" });
+  expect(of("failed", lint, { name: "test", state: "failed", reason: "exit 1" })).toMatchObject({ done: 1, broken: "test", note: "test: exit 1" });
   expect(of("succeeded", lint, { name: "test", state: "succeeded" }).note).toBe("lint failed, and the run went on");
   expect(of("stopped", { name: "test", state: "stopped" }).note).toBe("Stopped at test");
   expect(of("succeeded", { name: "test", state: "succeeded" }).note).toBeUndefined();
@@ -44,9 +44,9 @@ test("what needs the owner comes before what runs, and the line is in its order"
 });
 
 test("what an agent does is said in words, and a long silence is noticed", () => {
-  expect(describeDoing({ title: "ls", kind: "command", at: 0 }, 60_000)).toEqual({ text: "Command: ls" });
-  expect(describeDoing({ title: "Read: a.ts", kind: "tool_call", at: 0 }, 180_000)).toEqual({ text: "Read: a.ts", silentSince: 0 });
-  expect(describeDoing({ title: "Read: a.ts" }, 180_000)).toEqual({ text: "Read: a.ts" });
+  expect(describeDoing({ title: "ls", kind: "command", at: 0 }, 60_000)).toEqual({ text: "Command: ls", silent: false });
+  expect(describeDoing({ title: "Read: a.ts", kind: "tool_call", at: 0 }, 180_000)).toEqual({ text: "Read: a.ts", silent: true });
+  expect(describeDoing({ title: "Read: a.ts" }, 180_000)).toEqual({ text: "Read: a.ts", silent: false });
 });
 
 test("of the runs that are over, the one that ended last is first", () => {

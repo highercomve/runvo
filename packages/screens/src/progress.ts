@@ -14,6 +14,8 @@ type RunProgress = {
   next?: string;
   /** The steps that failed and were allowed to. */
   tolerated: number;
+  /** The step that ended the run. */
+  broken?: c.StepName;
   /** Why the run ended as it did, or what went wrong although it ended well. */
   note?: string;
 };
@@ -28,17 +30,21 @@ export const endedRuns = (runs: api.RunLine[]): api.RunLine[] => runs.filter(isR
 /** So long without news from an agent is worth a word. */
 const LONG_SILENCE = 2 * 60_000;
 
-/** What an agent did last, in words, and since when nothing more came from it if that is long. */
-export function describeDoing({ title, kind, at }: NonNullable<api.StepLine["doing"]>, now: c.Time): { text: string; silentSince?: c.Time } {
-  return { text: kind === "command" ? `Command: ${title}` : title, ...(at !== undefined && now - at >= LONG_SILENCE && { silentSince: at }) };
+/** What an agent did last, in words, and whether it is long since anything came from it. */
+export function describeDoing({ title, kind, at }: NonNullable<api.StepLine["doing"]>, now: c.Time): { text: string; silent: boolean } {
+  return { text: kind === "command" ? `Command: ${title}` : title, silent: at !== undefined && now - at >= LONG_SILENCE };
 }
 
-function noteOf({ state, progress }: api.RunLine): string | undefined {
+const brokenOf = ({ state, progress }: api.RunLine) =>
+  state === "failed" || state === "interrupted" ? progress.find((step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway) : undefined;
+
+function noteOf(run: api.RunLine): string | undefined {
+  const { state, progress } = run;
   const allowed = progress.filter((step) => step.continuedAnyway).map(({ name }) => name);
   if (state === "succeeded") return allowed.length ? `${allowed.join(", ")} failed, and the run went on` : undefined;
   const stopped = progress.find((step) => step.state === "stopped");
   if (state === "stopped") return stopped && `Stopped at ${stopped.name}`;
-  const broken = progress.find((step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway);
+  const broken = brokenOf(run);
   return broken && `${broken.name}: ${broken.reason ?? (broken.state === "lost" ? "It is unclear how it ended." : "It failed.")}`;
 }
 
@@ -51,6 +57,7 @@ export function runProgress(run: api.RunLine): RunProgress {
     else columns.push({ name: step.group ?? step.name, steps: [step] });
   }
   const next = columns.find(({ steps }) => steps.every(({ state }) => state === "waiting"));
+  const broken = brokenOf(run);
   const note = isRunOver(run) ? noteOf(run) : undefined;
   return {
     columns,
@@ -60,6 +67,7 @@ export function runProgress(run: api.RunLine): RunProgress {
     asking: run.progress.filter(({ ask }) => ask),
     tolerated: run.progress.filter(({ continuedAnyway }) => continuedAnyway).length,
     ...(next && { next: next.steps.map(({ name }) => name).join(", ") }),
+    ...(broken && { broken: broken.name }),
     ...(note && { note }),
   };
 }

@@ -18,7 +18,7 @@ export function HomePage({
   client: Client;
   device: Device;
   onOpenProject: (id: c.ProjectId) => void;
-  onOpenRun: (id: c.RunId) => void;
+  onOpenRun: (id: c.RunId, step?: c.StepName) => void;
   onOpenKeys: () => void;
   onOpenSecrets: () => void;
   onOpenRecovery: () => void;
@@ -34,6 +34,7 @@ export function HomePage({
   const newest = useWatch(() => client.watch("run.list", {}), [client]);
   const ended = newest.is === "ready" ? endedRuns(newest.value.items) : [];
   const now = useNow(30_000);
+  const liveOf = (project: c.ProjectId) => live.filter((run) => run.project === project);
   const projects = new Map(state?.projects.is === "ready" ? state.projects.value.map(({ id, name }) => [id, name]) : []);
   const bigMonitor = useBigMonitor();
   const startChecking = useStartChecking(client, onOpenRun);
@@ -183,19 +184,25 @@ export function HomePage({
                   <Arrow />
                 )}
               </div>
-              <LastRun last={ended.find((run) => run.project === project.id)} live={live.filter((run) => run.project === project.id)} now={now} none="Nothing is running" />
+              {liveOf(project.id).length ? <LastRun last={undefined} live={liveOf(project.id)} now={now} none="" /> : null}
+              <LastRun
+                last={ended.find((run) => run.project === project.id)}
+                live={[]}
+                now={now}
+                none={newest.is === "ready" && newest.value.next ? "No finished runs lately" : "No finished runs yet"}
+              />
             </button>
           ))}
         </div>
       )}
 
       {firstProjectInList ? null : (
-        <form onSubmit={addProject} className="flex flex-col sm:flex-row gap-2 max-w-xl">
-          <label htmlFor="new-project-name" className="sr-only">
+        <form onSubmit={addProject} className="grid sm:grid-cols-[minmax(0,1fr)_auto] gap-2 max-w-xl">
+          <label htmlFor="new-project-name" className="sm:col-span-2 text-sm font-semibold">
             New project name
           </label>
-          <input id="new-project-name" type="text" className="input flex-1" placeholder="New project name" value={newName} onChange={(e) => setNewName(e.target.value)} disabled={creating} />
-          <button type="submit" className={`btn shrink-0 ${newName.trim() ? "btn-primary" : ""}`} disabled={creating || !newName.trim()}>
+          <input id="new-project-name" type="text" className="input flex-1" placeholder="Website" value={newName} onChange={(e) => setNewName(e.target.value)} disabled={creating} />
+          <button type="submit" className={`btn shrink-0 ${newName.trim() ? "btn-primary" : ""}`} disabled={creating}>
             {creating ? "Creating..." : "New project"}
           </button>
         </form>
@@ -214,31 +221,23 @@ export function HomePage({
         <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
           Recovery key
         </button>
+        <button type="button" className="btn text-sm min-h-11" onClick={onOpenKeys}>
+          Keys for programs
+        </button>
         {showGettingStartedToggle ? (
           <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
             Show getting started
           </button>
         ) : null}
+        <button type="button" className="btn text-sm min-h-11" onClick={() => void signOut()}>
+          Sign out
+        </button>
       </div>
     </section>
   );
 
   return (
-    <PageShell
-      wide
-      onHome={() => {}}
-      offline={Boolean(state) && isOffline}
-      right={
-        <>
-          <button type="button" className="btn text-sm min-h-[44px]" onClick={onOpenKeys}>
-            Keys
-          </button>
-          <button type="button" className="btn text-sm min-h-[44px]" onClick={() => void signOut()}>
-            Sign out
-          </button>
-        </>
-      }
-    >
+    <PageShell wide onHome={() => {}} offline={Boolean(state) && isOffline}>
       <div className="space-y-6">
         {state?.updating && <p role="status">Runvo is being updated.</p>}
         {showGettingStarted && gettingStarted ? (
@@ -442,8 +441,8 @@ export function HomePage({
             {waitingForYou}
             {runningNow}
             {inLine}
-            {projectList}
             {recentRuns}
+            {projectList}
             {settings}
           </>
         )}

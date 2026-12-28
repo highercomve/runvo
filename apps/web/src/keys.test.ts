@@ -86,7 +86,7 @@ for (const viewport of [
       await page.goto(`http://127.0.0.1:${server.port}/`);
 
       if (viewport.width < 640) await page.getByRole("button", { name: "Menu" }).click();
-      await page.getByRole("button", { name: "Keys" }).click();
+      await page.getByRole("button", { name: "Keys for programs" }).click();
       await page.getByRole("heading", { name: "Keys", exact: true }).waitFor();
       await page.getByText("Build box").waitFor();
       await page.getByText(/Last used/).waitFor();

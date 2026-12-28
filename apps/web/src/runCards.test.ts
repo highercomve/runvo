@@ -148,6 +148,12 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     tell({ is: "activity", attempt, activity: { id: "a", kind: "command", status: "running", title: "bun test packages", begin: 0 } });
     await now.getByText("bun test packages").waitFor();
 
+    // A broken run leads to the step that broke it.
+    await page.getByRole("button", { name: "See what build did" }).click();
+    await page.waitForURL(/\/runs\/.*step=build/);
+    await page.goBack();
+    await now.getByText("GitHub's own tool inside agent steps").waitFor();
+
     const shots = process.env.RUNVO_SHOTS;
     for (const width of [390, 1440, 2560]) {
       await page.setViewportSize({ width, height: 900 });

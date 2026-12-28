@@ -71,7 +71,7 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
           </ul>
         )}
 
-        <form onSubmit={(e) => void handleAdd(e)} className="space-y-2">
+        <form onSubmit={(e) => void handleAdd(e)} className="space-y-2 max-w-xl">
           <label htmlFor="trusted-repo-input" className="block text-sm font-semibold">
             Repository address
           </label>
@@ -117,7 +117,7 @@ export function ProjectPage({
   onOpenPipeline: (id: c.PipelineId) => void;
   onNewPipeline: () => void;
   onOpenMemories?: () => void;
-  onOpenRun: (id: c.RunId) => void;
+  onOpenRun: (id: c.RunId, step?: c.StepName) => void;
 }) {
   const projectsView = useWatch(() => client.watch("project.list", {}), [client]);
   const pipelinesView = useWatch(() => client.watch("pipeline.list", { project: projectId }), [client, projectId]);
@@ -246,9 +246,11 @@ export function ProjectPage({
         </>
       }
       right={
-        <button type="button" className={`btn text-sm ${isNew ? "" : "btn-primary"}`} onClick={onNewPipeline}>
-          New pipeline
-        </button>
+        isNew ? undefined : (
+          <button type="button" className="btn text-sm btn-primary" onClick={onNewPipeline}>
+            New pipeline
+          </button>
+        )
       }
     >
       <div className="space-y-8">

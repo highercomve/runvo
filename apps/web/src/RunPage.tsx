@@ -524,6 +524,7 @@ export function RunPage({
   client,
   device,
   runId,
+  step,
   onHome,
   onOpenProject,
   onOpenRun,
@@ -532,6 +533,8 @@ export function RunPage({
   client: Client;
   device: Device;
   runId: c.RunId;
+  /** The step to show first. */
+  step?: c.StepName | undefined;
   onHome: () => void;
   onOpenProject?: (id: c.ProjectId) => void;
   onOpenRun?: (id: c.RunId) => void;
@@ -592,6 +595,13 @@ export function RunPage({
       problemRef.current?.focus();
     }
   }, [hasProblems]);
+
+  const isReady = state?.run.is === "ready";
+  useEffect(() => {
+    if (!isReady || !step) return;
+    screen?.pick(step);
+    requestAnimationFrame(() => stepPanelRef.current?.scrollIntoView({ block: "start" }));
+  }, [isReady, step, screen]);
 
   const offline = liveState !== "connected" || (state?.run.is === "ready" && state.run.old);
 

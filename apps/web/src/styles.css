@@ -124,8 +124,6 @@ body {
 }
 
 .btn-danger {
-  background: var(--bad-soft);
-  border-color: var(--bad);
   color: var(--bad);
 }
 
@@ -151,6 +149,12 @@ body {
   .input {
     min-height: 44px;
   }
+}
+
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
 }
 
 .textarea-code {
@@ -851,6 +855,7 @@ body {
 }
 .bar-broken {
   height: 12px;
+  border-radius: 6px;
   margin-block: -2px;
 }
 .bar-allowed {
@@ -871,6 +876,18 @@ body {
   to {
     background-position: -50% 0;
   }
+}
+
+/* Short facts with a dot between them. Every fact has one before it; the one that begins a line is cut off. */
+.facts {
+  margin-left: -1em;
+  clip-path: inset(-4px -4px -4px 1em);
+}
+.facts > *::before {
+  content: "·";
+  display: inline-block;
+  width: 1em;
+  text-align: center;
 }
 
 /* A card or a row that opens something. */

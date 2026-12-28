@@ -63,8 +63,8 @@ function look({ state, continuedAnyway }: StepLine): { sign: string; color: stri
 
 const timeOf = ({ begin, end }: StepLine, now: number) => (begin === undefined ? undefined : formatDuration(begin, end ?? now));
 
-/** The steps from left to right, those of a group below each other. `now`: with their names and times where there is room. */
-function StepMap({ run, now }: { run: RunLine; now?: number }) {
+/** The steps from left to right, those of a group below each other. `now`: with their names and times where there is room. `silent`: the steps without news. */
+function StepMap({ run, now, silent }: { run: RunLine; now?: number; silent?: Set<string> }) {
   const { columns, done, total } = runProgress(run);
   return (
     <div>
@@ -80,7 +80,7 @@ function StepMap({ run, now }: { run: RunLine; now?: number }) {
               const time = now === undefined || step.end === undefined ? undefined : timeOf(step, now);
               return (
                 <div key={step.name} title={`${showHiddenChars(step.name)}: ${step.continuedAnyway ? "Failed, and the run went on" : words.state(step.state).label}`}>
-                  <div className={`bar ${bar}`} style={{ color }} />
+                  <div className={`bar ${silent?.has(step.name) ? "bar-full" : bar}`} style={{ color }} />
                   {now !== undefined ? (
                     <div className="hidden md:block text-xs 2xl:text-sm pt-1 leading-snug" style={{ color, fontWeight: bar.includes("bar-busy") || bar === "bar-asks" ? 600 : 400 }}>
                       <div className="truncate">
@@ -105,7 +105,7 @@ const by = ({ startedBy }: RunLine) => `${startedBy.startsWith("schedule ") ? "b
 /** Short facts beside each other. Each stays whole when the line breaks. */
 function Facts({ children }: { children: ReactNode[] }) {
   return (
-    <div className="text-xs 2xl:text-sm flex flex-wrap items-center gap-x-3 gap-y-0.5" style={{ color: "var(--muted)" }}>
+    <div className="facts text-xs 2xl:text-sm flex flex-wrap items-center gap-y-0.5" style={{ color: "var(--muted)" }}>
       {children}
     </div>
   );
@@ -114,28 +114,32 @@ const Fact = ({ children }: { children: ReactNode }) => <span className="max-w-f
 
 function ActiveStep({ step, doing, now }: { step: StepLine; doing: Doing | undefined; now: number }) {
   const { sign, color } = look(step);
-  const last = doing ?? step.doing;
-  const { text, silentSince } = step.reason ? { text: step.reason } : last ? describeDoing(last, now) : { text: words.state(step.state).label };
+  const { text, silent } = step.reason || !doing ? { text: step.reason ?? words.state(step.state).label, silent: false } : describeDoing(doing, now);
+  const time = timeOf(step, now);
   return (
-    <div className="flex flex-wrap md:flex-nowrap items-baseline gap-x-3 text-sm min-w-0">
-      <span className="font-semibold shrink-0" style={{ color }}>
-        {sign} {showHiddenChars(step.name)}
-      </span>
-      <span className="shrink-0 tabular-nums">{timeOf(step, now)}</span>
-      <span className="w-full md:w-auto min-w-0 line-clamp-2 md:line-clamp-1 [overflow-wrap:anywhere]" style={{ color: "var(--muted)" }}>
-        {showHiddenChars(text)}
-      </span>
-      {silentSince === undefined ? null : (
-        <span className="shrink-0 font-medium" style={{ color: "var(--asks-ink)" }}>
-          no news for {formatDuration(silentSince, now).split(" ")[0]}
+    <div className="text-sm min-w-0">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <span className="font-semibold" style={{ color }}>
+          {sign} {showHiddenChars(step.name)}
         </span>
-      )}
+        {time ? <span className="tabular-nums">for {time}</span> : null}
+        {doing?.at === undefined ? null : silent ? (
+          <span className="font-semibold" style={{ color: "var(--asks-ink)" }}>
+            no news for {formatDuration(doing.at, now).split(" ")[0]}
+          </span>
+        ) : (
+          <span style={{ color: "var(--muted)" }}>last news {words.time(doing.at, now)}</span>
+        )}
+      </div>
+      <div className="[overflow-wrap:anywhere]" style={{ color: "var(--muted)" }}>
+        {showHiddenChars(text)}
+      </div>
     </div>
   );
 }
 
 /** For a phone, where the map has no room for names. */
-function StepList({ run, now }: { run: RunLine; now: number }) {
+function StepList({ run, now, silent }: { run: RunLine; now: number; silent: Set<string> }) {
   return (
     <ol className="list-none p-0 text-sm space-y-1.5">
       {runProgress(run).columns.map((column) => (
@@ -149,6 +153,7 @@ function StepList({ run, now }: { run: RunLine; now: number }) {
                 </span>
                 <span className="shrink-0 tabular-nums" style={{ color: "var(--muted)" }}>
                   {step.continuedAnyway ? "Failed, went on" : step.state === "waiting" ? "Not yet" : words.state(step.state).label} {timeOf(step, now)}
+                  {silent.has(step.name) ? <span style={{ color: "var(--asks-ink)" }}>, no news</span> : null}
                 </span>
               </div>
             );
@@ -165,10 +170,13 @@ export const Arrow = () => (
   </span>
 );
 
-type Shown = { client: Client; runs: RunLine[]; projects?: Map<c.ProjectId, string>; onOpenRun: (id: c.RunId) => void };
+type OpenRun = (id: c.RunId, step?: c.StepName) => void;
+type Shown = { client: Client; runs: RunLine[]; projects?: Map<c.ProjectId, string>; onOpenRun: OpenRun };
 
 function LiveCard({ run, now, doing, project, onOpen }: { run: RunLine; now: number; doing: Map<c.AttemptId, Doing>; project: string | undefined; onOpen: () => void }) {
   const { active, asking, done, total, next } = runProgress(run);
+  const newest = (step: StepLine) => (step.attempt && doing.get(step.attempt)) ?? step.doing;
+  const silent = new Set<string>(active.filter((step) => describeDoing(newest(step) ?? { title: "" }, now).silent).map(({ name }) => name));
   const [showSteps, setShowSteps] = useState(false);
   const ask = asking[0]?.ask;
   const title = showHiddenChars(run.title ?? run.name);
@@ -217,21 +225,21 @@ function LiveCard({ run, now, doing, project, onOpen }: { run: RunLine; now: num
           {active
             .filter((step) => !step.ask)
             .map((step) => (
-              <ActiveStep key={step.name} step={step} now={now} doing={step.attempt && doing.get(step.attempt)} />
+              <ActiveStep key={step.name} step={step} now={now} doing={newest(step)} />
             ))}
         </div>
       ) : null}
       <div className="w-full">
-        <StepMap run={run} now={now} />
+        <StepMap run={run} now={now} silent={silent} />
       </div>
       <div className="md:hidden space-y-2">
         <div className="flex items-center justify-between gap-3 text-sm" style={{ color: "var(--muted)" }}>
-          <span className="min-w-0 break-words">{next ? `Next: ${showHiddenChars(next)}` : ""}</span>
+          <span className="min-w-0 break-words">{next ? `${ask ? "After your answer" : "Next"}: ${showHiddenChars(next)}` : ""}</span>
           <button type="button" className="btn text-sm min-h-11 shrink-0 relative" aria-expanded={showSteps} onClick={() => setShowSteps((shown) => !shown)}>
             {showSteps ? "Hide steps" : "Show steps"}
           </button>
         </div>
-        {showSteps ? <StepList run={run} now={now} /> : null}
+        {showSteps ? <StepList run={run} now={now} silent={silent} /> : null}
       </div>
     </div>
   );
@@ -293,26 +301,27 @@ function EndBadge({ run }: { run: RunLine }) {
   const { tolerated } = runProgress(run);
   if (run.state !== "succeeded" || tolerated === 0) return <StateBadge state={run.state} />;
   return (
-    <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border border-dashed" style={{ color: "var(--good)", borderColor: "var(--good)" }}>
+    <span
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border border-dashed 2xl:text-sm"
+      style={{ color: "var(--asks-ink)", borderColor: "var(--asks-ink)" }}
+    >
       Done, {tolerated} failed
     </span>
   );
 }
 
 /** One line for a run that is over. */
-function RunRow({ run, now, project, onOpen }: { run: RunLine; now: number; project: string | undefined; onOpen: () => void }) {
-  const { note } = runProgress(run);
+function RunRow({ run, now, project, onOpen }: { run: RunLine; now: number; project: string | undefined; onOpen: (step?: c.StepName) => void }) {
+  const { note, broken } = runProgress(run);
+  const title = showHiddenChars(run.title ?? run.name);
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="card-open w-full px-4 py-3 text-left grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[7rem_minmax(0,3fr)_minmax(10rem,2fr)_auto] items-center gap-x-4 gap-y-2"
-    >
+    <div className="card-open relative w-full px-4 py-3 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[7rem_minmax(0,3fr)_minmax(10rem,2fr)_auto] items-center gap-x-4 gap-y-2">
+      <button type="button" onClick={() => onOpen()} className="card-cover" aria-label={`Open ${title}`} />
       <div className="hidden md:block">
         <EndBadge run={run} />
       </div>
       <div className="min-w-0 space-y-1 md:space-y-0.5">
-        <div className="font-semibold text-sm 2xl:text-base break-words text-pretty">{showHiddenChars(run.title ?? run.name)}</div>
+        <div className="font-semibold text-sm 2xl:text-base break-words text-pretty">{title}</div>
         <Facts>
           <span className="md:hidden">
             <EndBadge run={run} />
@@ -328,12 +337,17 @@ function RunRow({ run, now, project, onOpen }: { run: RunLine; now: number; proj
             {showHiddenChars(note)}
           </div>
         ) : null}
+        {broken ? (
+          <button type="button" onClick={() => onOpen(broken)} className="relative text-sm font-semibold underline cursor-pointer min-h-11 md:min-h-0">
+            See what {showHiddenChars(broken)} did
+          </button>
+        ) : null}
       </div>
-      <div className={`${note ? "" : "hidden"} md:block order-last md:order-none col-span-2 md:col-span-1`}>
+      <div className={`${note ? "" : "hidden"} md:block order-last md:order-none col-span-2 md:col-span-1`} style={{ opacity: note ? 1 : 0.45 }}>
         <StepMap run={run} />
       </div>
       <Arrow />
-    </button>
+    </div>
   );
 }
 
@@ -342,7 +356,7 @@ export function RecentRuns({ runs, projects, now, onOpenRun }: Omit<Shown, "clie
   return (
     <div className="card divide-y divide-(--line)">
       {runs.map((run) => (
-        <RunRow key={run.id} run={run} now={now} project={projects?.get(run.project)} onOpen={() => onOpenRun(run.id)} />
+        <RunRow key={run.id} run={run} now={now} project={projects?.get(run.project)} onOpen={(step) => onOpenRun(run.id, step)} />
       ))}
     </div>
   );

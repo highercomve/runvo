@@ -118,7 +118,7 @@ export function StateBadge({ state }: { state: api.StepView["state"] | c.RunStat
   const style = toneStyles[info.tone];
   return (
     <span
-      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border"
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs 2xl:text-sm font-semibold whitespace-nowrap border"
       style={{ backgroundColor: style.bg, color: style.color, borderColor: style.border }}
     >
       {info.label}
@@ -372,7 +372,7 @@ const barrierStyles: Record<"waiting" | "passed" | "blocked" | "skipped", { bg: 
 export function AskPill({ children }: { children: ReactNode }) {
   return (
     <span
-      className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold border whitespace-nowrap"
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs 2xl:text-sm font-semibold border whitespace-nowrap"
       style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }}
     >
       {children}
