@@ -4,7 +4,7 @@ declare module "ws" {
   import type { Duplex } from "node:stream";
   export interface WebSocket {
     send(data: Uint8Array): void;
-    close(): void;
+    close(code: number): void;
     terminate(): void;
     on(event: "message", tell: (data: Uint8Array, binary: boolean) => void): void;
     on(event: "close" | "error", tell: () => void): void;

@@ -6,7 +6,7 @@ import type { Backend, Clock, Files, Listener, Store, Terminal } from "@runvo/po
 import { beyondKey, originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
 import { type WebSocket, WebSocketServer } from "ws";
 import { page } from "./static";
-import { relay } from "./terminal";
+import { OVER, relay } from "./terminal";
 
 const BEAT = 15_000;
 const STALL = 60_000;
@@ -158,7 +158,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   }
 
   /** Only whoever may sign in to an agent, from our own pages, and only while that sign-in is open. */
-  async function terminalOf(request: Request, from: string): Promise<{ terminal: Terminal; signedIn: () => boolean; isOpen: () => boolean } | { refused: Response }> {
+  async function terminalOf(request: Request, from: string): Promise<{ terminal: Terminal; signedIn: () => boolean; isOpen: () => boolean } | { refused: Response; over?: true }> {
     const { sameOrigin, callerOf } = proofOf(request, from);
     if (!sameOrigin) return { refused: wrongOrigin() };
     const caller = callerOf(false);
@@ -168,7 +168,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const gone = answer(refuse("not_found", "This sign-in is over. Open it again."));
     const id = new URL(request.url).pathname.slice(TERMINALS.length);
     const execution = services.agents.terminal(id);
-    if (!execution) return { refused: gone };
+    if (!execution) return { refused: gone, over: true };
     try {
       return { terminal: await backend.open_terminal(execution), signedIn: () => callerOf(false).ok, isOpen: () => services.agents.terminal(id) !== undefined };
     } catch {
@@ -180,6 +180,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const request = requestOf(req, null);
     const found = new URL(request.url).pathname.startsWith(TERMINALS) ? await terminalOf(request, req.socket.remoteAddress ?? "unknown") : { refused: noSuch() };
     if ("refused" in found) {
+      // A page can't read why a WebSocket is refused, and would try for ever.
+      if (found.over) return sockets.handleUpgrade(req, socket, head, (page) => page.close(OVER));
       const { status } = found.refused;
       return void socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nconnection: close\r\ncontent-type: application/json\r\n\r\n${await found.refused.text()}`);
     }
@@ -187,10 +189,11 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     sockets.handleUpgrade(req, socket, head, (page) => {
       let stopBeat = () => {};
       const check = () => {
-        if (!signedIn() || !isOpen()) page.terminate();
+        if (!signedIn()) page.terminate();
+        else if (!isOpen()) page.close(OVER);
       };
       const forget = store.saved(() => {
-        if (!isOpen()) page.terminate();
+        if (!isOpen()) page.close(OVER);
       });
       const beat = () => {
         stopBeat = clock.after(BEAT, () => {

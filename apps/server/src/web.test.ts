@@ -271,14 +271,14 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
   expect(await refused(path, { cookie: "", origin: address, authorization: `Bearer ${key}` })).toBe(403);
   expect(await refused("/api/terminals/x", { cookie: session.cookie, origin: address })).toBe(404);
 
-  const connect = (headers: Record<string, string>) => {
-    const socket = new WebSocket(url(path).replace("http", "ws"), { headers } as never);
+  const connect = (headers: Record<string, string>, at = path) => {
+    const socket = new WebSocket(url(at).replace("http", "ws"), { headers } as never);
     socket.binaryType = "arraybuffer";
     let shown = "";
     socket.onmessage = ({ data }) => {
       shown += new TextDecoder().decode(data);
     };
-    const over = new Promise<string>((done) => socket.addEventListener("close", () => done("closed")));
+    const over = new Promise<string>((done) => socket.addEventListener("close", ({ code }) => done(code === 1000 ? "ended" : "lost")));
     return {
       socket,
       over,
@@ -288,7 +288,10 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
       },
     };
   };
-  expect(await within(connect({ cookie: session.cookie, origin: "http://evil.example" }).over)).toBe("closed");
+  expect(await within(connect({ cookie: session.cookie, origin: "http://evil.example" }).over)).toBe("lost");
+  // A page that comes back too late hears that the sign-in is over; anybody else hears nothing.
+  expect(await within(connect({ cookie: session.cookie, origin: address }, "/api/terminals/x").over)).toBe("ended");
+  expect(await within(connect({ cookie: "", origin: address }, "/api/terminals/x").over)).toBe("lost");
   const page = connect({ cookie: session.cookie, origin: address });
   expect(await page.shows("paste the code")).toContain("paste the code");
   page.socket.send(JSON.stringify({ columns: 80, rows: 24 }));
@@ -304,7 +307,7 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
   const { system } = services;
   services.system = { ...system, locked: () => "a database is missing" };
   store.change((tx) => tx.events.add({ at: 0, about: {}, is: "changed", data: { what: "system" } }));
-  expect(await within(watched.over)).toBe("closed");
+  expect(await within(watched.over)).toBe("ended");
   expect(await refused(path, { cookie: session.cookie, origin: address })).toBe(404);
   services.system = { ...system, standby: () => ({ originals: [] }) };
   expect(await refused(path, { cookie: session.cookie, origin: address })).toBe(404);
@@ -317,6 +320,17 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
   const second = connect({ cookie: session.cookie, origin: address });
   await second.shows("paste the code");
   await send("person.sign_out", {});
-  expect(await within(second.over)).toBe("closed");
+  expect(await within(second.over)).toBe("lost");
   expect(await refused(path, { cookie: session.cookie, origin: address })).toBe(401);
+});
+
+test("the page hears it when the program in the terminal ends", async () => {
+  const session = await signIn();
+  const { value } = await (await post("agent.sign_in", { agent: "codex" }, { cookie: session.cookie, [CSRF_HEADER]: session.csrf })).json();
+  const socket = new WebSocket(url(`/api/terminals/${value.terminal}`).replace("http", "ws"), { headers: { cookie: session.cookie, origin: address } } as never);
+  const code = new Promise<number>((done) => socket.addEventListener("close", (event) => done(event.code)));
+  await new Promise((done) => socket.addEventListener("message", done, { once: true }));
+  const execution = [...logins.terminals.keys()].at(-1);
+  if (execution) logins.signIn(execution, "sam");
+  expect(await within(code)).toBe(1000);
 });

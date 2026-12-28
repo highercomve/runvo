@@ -32,6 +32,20 @@ function readBufferLinks(term: import("@xterm/xterm").Terminal): string[] {
   return extractLinksFromBufferLines(lines);
 }
 
+/** xterm writes its colours and sizes into `<style>` elements, which our security rules block. A sheet made by our own code may do it. */
+function adoptStyles(host: HTMLElement): () => void {
+  const sheet = new CSSStyleSheet();
+  const copy = () => sheet.replaceSync([...host.querySelectorAll("style")].map((style) => style.textContent).join("\n"));
+  copy();
+  const changes = new MutationObserver(copy);
+  changes.observe(host, { childList: true, subtree: true, characterData: true });
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  return () => {
+    changes.disconnect();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet);
+  };
+}
+
 export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { client: Client; terminalId: string; onHome: () => void; onBack: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sendRef = useRef<(data: Uint8Array) => void>(() => {});
@@ -58,6 +72,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
       setLinks((prev) => mergeTerminalLinks(prev, found, 2));
     };
 
+    let forgetStyles = () => {};
     const scheduleReconnect = () => {
       if (disposed || ended || reconnectTimer) return;
       reconnectTimer = setTimeout(() => {
@@ -143,6 +158,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
       fitAddon = new FitAddon();
       term.loadAddon(fitAddon);
       term.open(hostRef.current);
+      forgetStyles = adoptStyles(hostRef.current);
       fitAddon.fit();
 
       term.onData((data) => {
@@ -169,6 +185,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
       resizeObserver?.disconnect();
       activeSocket?.close();
       activeSocket = undefined;
+      forgetStyles();
       term?.dispose();
     };
   }, [client, terminalId]);

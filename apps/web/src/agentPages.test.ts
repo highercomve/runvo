@@ -18,6 +18,9 @@ const askF = "01900000-0000-7000-8000-000000000304";
 const login1 = "01900000-0000-7000-8000-000000000401";
 const login2 = "01900000-0000-7000-8000-000000000402";
 
+/** The same rules for the browser as from the real server. They have hidden the terminal's styles before. */
+const security = /"content-security-policy": "([^"]+)"/.exec(await Bun.file(join(import.meta.dir, "../../server/src/web.ts")).text())?.[1] ?? "";
+
 const mime = (path: string) => {
   if (path.endsWith(".html")) return "text/html; charset=utf-8";
   if (path.endsWith(".js")) return "application/javascript; charset=utf-8";
@@ -246,8 +249,8 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
       }
       const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath), "content-security-policy": security } });
+      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": security } });
     },
     websocket: {
       open(ws) {
@@ -345,6 +348,14 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
         await page.getByRole("heading", { name: "Agent sign-in" }).waitFor();
         await page.locator(`a[href="${longUrl}"]`).waitFor({ timeout: 5000 });
         await page.getByText("The sign-in terminal ended.").waitFor({ timeout: 5000 });
+        const shown = await page.locator(".xterm-rows").evaluate((rows) => {
+          const { color, fontFamily } = getComputedStyle(rows);
+          return { color, fontFamily, height: rows.firstElementChild?.getBoundingClientRect().height ?? 0 };
+        });
+        expect(security).toContain("default-src 'self'");
+        expect(shown.color).toBe("rgb(255, 255, 255)");
+        expect(shown.fontFamily).toContain("monospace");
+        expect(shown.height).toBeGreaterThan(10);
         await assertNoOverlapOrOverflow(page, `terminal-${width}`);
         await page.screenshot({ path: join(shots, `a5-terminal-${width}.png`), fullPage: true });
       }

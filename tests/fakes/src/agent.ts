@@ -108,6 +108,8 @@ export function fakeAgent(runner: Runner, think: (heard: string[], step: string)
 /** The runner's side of logins: terminals, folders and the short questions to a CLI. */
 export function fakeLogins(runner: Runner, clock: { newId(): string }) {
   const terminals = new Map<ExecutionId, { login: LoginId; folder: string; facts: ExecutionFacts; removed?: true; typed: string }>();
+  /** Lets the open terminals see that their program has ended. */
+  const wakes = new Set<() => void>();
   const current = new Map<LoginId, string>();
   const accounts = new Map<string, string>();
   const models = new Map<string, string>([["claude", '[{"id":"best","name":"Best","efforts":["high"]}]']]);
@@ -115,6 +117,7 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
   const over = (execution: ExecutionId, success: boolean) => {
     const found = terminals.get(execution);
     if (found?.facts.state === "running") found.facts = { ...found.facts, state: "over", log: "complete", ending: { known: true, success, endedBeforeSignal: true } };
+    for (const wake of wakes) wake();
   };
   const requests: Partial<Backend> = {
     async auth_session({ login }) {
@@ -140,6 +143,7 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
       let wake = () => {};
       const shown: Uint8Array[] = [new TextEncoder().encode("Open the page and paste the code. ")];
       let closed = false;
+      wakes.add(() => wake());
       return {
         write(keys) {
           found.typed += new TextDecoder().decode(keys);
@@ -152,6 +156,7 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
         output: (async function* () {
           while (!closed) {
             const piece = shown.shift();
+            if (!piece && terminals.get(execution)?.facts.state !== "running") return;
             if (piece) yield piece;
             else await new Promise<void>((done) => (wake = done));
           }
