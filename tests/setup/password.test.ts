@@ -26,6 +26,7 @@ async function start({ owner = true, running = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "runvo-password-"));
   ends.push(() => rmSync(root, { recursive: true, force: true }));
   cpSync(join(REPO, "setup"), join(root, "setup"));
+  cpSync(join(REPO, "docker/agent-home.sh"), join(root, "docker/agent-home.sh"));
   writeFileSync(join(root, ".runvo.env"), `RUNVO_INSTALLATION=${ID}\nRUNVO_HOME=${root}\n`);
   mkdirSync(join(root, "bin"));
   const docker = join(root, "bin/docker");
