@@ -33,6 +33,7 @@ steps:
       Do only this. Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit.
       Docker isn't available here: name the tests that you couldn't run.
       Run `bun run fix`, `bun run check` and the tests of the folders you changed.
+      Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never copy or write gigabytes to the disk, also not to measure something.
       End with a short report: what changed, what you tested, what is open.
   # Without a change there is nothing to review, and "fix" would build it with nobody looking.
   - id: changed
@@ -90,6 +91,7 @@ steps:
       The uncommitted change in /workspace was reviewed. Read CLAUDE.md and LAWS.md, check each finding in the code, and fix those that are right.
       Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit.
       Run `bun run fix`, `bun run check` and the tests of the folders you changed.
+      Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never copy or write gigabytes to the disk, also not to measure something.
       End with one line for each finding: fixed, or why not.
 
       The task was: ${{ inputs.task }}
@@ -101,7 +103,7 @@ steps:
       Simplicity (${{ steps.simplicity.status }}): ${{ steps.simplicity.output }}
   # The tests save a lot, so they do it in memory: /dev/shm may hold half of the memory limit.
   - id: checks
-    fix: { agent: codex, model: gpt-6.2-sol, effort: medium, rounds: 2, prompt: "Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit." }
+    fix: { agent: codex, model: gpt-6.2-sol, effort: medium, rounds: 2, prompt: "Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit. Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never copy or write gigabytes to the disk, also not to measure something." }
     parallel:
       - id: types
         type: script
