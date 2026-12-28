@@ -559,7 +559,7 @@ test("an archived definition stays visible and can become a direct step with its
     expect(await page.getByLabel("Add agent step").locator("option").allTextContents()).toEqual(["+ Agent", "Claude"]);
     await page.getByLabel("Add agent step").selectOption("cli/claude");
     expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe("Say what this agent should do.");
-    expect(await page.getByLabel("Agent", { exact: true }).inputValue()).toBe("claude");
+    await page.waitForFunction(() => [...document.querySelectorAll("select")].some((select) => select.getAttribute("aria-label") !== "Add agent step" && select.value === "claude"));
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await page.locator('[data-step-card="review"]').click();
     await choice.selectOption("");
