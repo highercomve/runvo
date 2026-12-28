@@ -186,6 +186,9 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
 
   let termHits = 0;
   let use5k = false;
+  let quotaWait = false;
+  let quotaPress: unknown;
+  const quotaUntil = Date.parse("2030-01-10T09:00:00Z");
   let termMode: "wrapped" | "hard" | "reconnect" = "wrapped";
   const server = Bun.serve({
     port: 0,
@@ -217,7 +220,22 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
         if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
         if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 1, asks: asks.length }]);
         if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Agent Run", on: true, version: 1, yaml: "", images: [], savedInputs: [] });
-        if (action === "run.get") return ok(makeRunView(use5k ? attempt5k : attempt1));
+        if (action === "run.get") {
+          const run = makeRunView(use5k ? attempt5k : attempt1);
+          if (!quotaWait) return ok(run);
+          return ok({
+            ...run,
+            state: "waiting",
+            steps: run.steps.map(({ inDoubt: _, ...step }) => ({
+              ...step,
+              state: "waiting_input",
+              quotaUntil,
+              reason: "The usage limit is reached. You've hit your 5-hour limit",
+            })),
+            buttons: [{ name: "try_now", step: "work", runsAgain: [] }],
+            basis: "quota-1",
+          });
+        }
         if (action === "run.files") return ok([]);
         if (action === "run.activity") {
           const attempt = (input as { attempt?: string }).attempt;
@@ -229,7 +247,13 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
           asks = asks.filter((a) => a.id !== id);
           return ok(null);
         }
-        if (action === "run.press") return ok(makeRunView(attempt1));
+        if (action === "run.press") {
+          if (quotaWait) {
+            quotaPress = input;
+            return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.", 409);
+          }
+          return ok(makeRunView(attempt1));
+        }
         if (action === "agent.list") return ok(agents);
         if (action === "agent.choices") {
           return ok({
@@ -362,6 +386,22 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
 
       await context.close();
     }
+
+    quotaWait = true;
+    const quotaContext = await browser.newContext({ timezoneId: "Asia/Kolkata", viewport: { width: 390, height: 900 } });
+    const quotaPage = await quotaContext.newPage();
+    await quotaPage.clock.setFixedTime(new Date("2030-01-09T22:00:00Z"));
+    await quotaPage.goto(`${server.url}runs/${run1}`);
+    await quotaPage.getByText("The usage limit is reached. You've hit your 5-hour limit", { exact: true }).waitFor();
+    await quotaPage.getByText("Goes on at 14:30.", { exact: true }).waitFor();
+    await quotaPage.getByRole("button", { name: "Try now", exact: true }).click();
+    await quotaPage.getByText("The run changed. Check it again before choosing an action.").waitFor();
+    expect(quotaPress).toEqual({ id: run1, step: "work", button: "try_now", basis: "quota-1" });
+    await quotaPage.clock.setFixedTime(new Date("2030-01-09T15:00:00Z"));
+    await quotaPage.reload();
+    await quotaPage.getByText("Goes on at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
+    await quotaContext.close();
+    quotaWait = false;
 
     // 5. Activity 5000 items: scroll through and confirm rows still touch after resize
     const ctx5k = await browser.newContext({ viewport: { width: 1200, height: 900 } });

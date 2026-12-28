@@ -24,15 +24,19 @@ function decidedBy(by: Actor | undefined, users: Row<"users">[]): string | undef
 }
 
 /** What only an agent step has. */
-function agentView(step: Compiled["steps"][number]["step"], { agent }: Attempt, calls: number, moreWork: number): Partial<StepView> {
+function agentView(step: Compiled["steps"][number]["step"], { agent, state }: Attempt, calls: number, moreWork: number): Partial<StepView> {
   if (step.type !== "agent" || !agent) return {};
   const waitsFor = agent.waits.flatMap(({ for: kind, ask, until, decision }) => (kind === "quota" || decision ? [] : [{ kind, ...(ask && { ask }), until }]));
+  const quotaDeadlines = state === "waiting_input" ? agent.waits.flatMap((wait) => (wait.for === "quota" ? [wait.until] : [])) : [];
+  const reset = quotaDeadlines.length ? Math.max(...quotaDeadlines) : undefined;
+  const quotaUntil = reset === undefined || waitsFor.length ? reset : Math.max(reset, agent.tryAt ?? reset);
   const answers = agent.messages.filter((message) => message.state === "in_doubt").map(({ text }) => ({ kind: "answer" as const, text }));
   const inDoubt = [...answers, ...agent.inDoubt.map(({ kind, text }) => ({ kind: kind === "turn" ? ("call" as const) : kind, text }))];
   return {
     ...(agent.model && { model: agent.model }),
     calls,
     callLimit: callLimitOf(step) * (1 + moreWork),
+    ...(quotaUntil !== undefined && { quotaUntil }),
     ...(waitsFor.length && { waitsFor }),
     ...(inDoubt.length && { inDoubt }),
   };

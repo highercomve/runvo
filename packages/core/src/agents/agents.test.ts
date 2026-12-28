@@ -219,19 +219,23 @@ test("a lost login ends the container, and the step goes on in a new one after t
 
 test("a used-up quota waits for its reset, at least five minutes, and not for ever", () => {
   const a = agent();
-  a.launch();
   let now = 0;
   for (let turn = 1; turn <= 5; turn++) {
-    a.begin(turn);
+    expect(command(a.launch())).toMatchObject({ do: "message", text: turn === 1 ? "Initial prompt" : "Continue." });
+    a.begin(1);
     const reset = turn === 1 ? 20 * minute : now;
-    a.ended(turn, "quota", 1, [], [], reset);
+    expect(command(a.ended(1, "quota", 1, [], [], reset))).toMatchObject({ do: "checkpoint", turn: 1 });
+    a.spool({ is: "checkpointed" });
+    a.gone();
     expect(a.state).toBe("waiting_input");
     expect(command(a.time(now + 5 * minute - 1))).toBeUndefined();
     now = Math.max(reset, now + 5 * minute);
-    expect(command(a.time(now))).toMatchObject({ do: "message", text: "Continue." });
+    a.time(now);
+    expect(a.state).toBe("pending");
   }
-  a.begin(6);
-  expect(a.ended(6, "quota", 1, [], [], now)).toContainEqual({ do: "agent_stop" });
+  a.launch();
+  a.begin(1);
+  expect(a.ended(1, "quota", 1, [], [], now)).toContainEqual({ do: "agent_stop" });
   a.gone();
   expect(a.state).toBe("failed");
 });

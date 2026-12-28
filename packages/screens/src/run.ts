@@ -123,7 +123,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
       pickedByPerson = true;
       update();
     },
-    press(button, sendAgain) {
+    press(button, basis, sendAgain) {
       const stop = isStopButton(button);
       if (stop ? stopping : busy) return;
       problems = [];
@@ -134,17 +134,17 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
       }
       if (sendAgain !== undefined) {
         update();
-        void sendPress(button, watched.value.basis, sendAgain);
+        void sendPress(button, basis, sendAgain);
         return;
       }
       const needsLostConfirm = button.name === "continue_anyway" && watched.value.steps.find((s) => s.name === button.step)?.state === "lost";
       if (button.runsAgain.length > 0 || button.warning || needsLostConfirm) {
         pickedByPerson = true; // the question must not move away while it is read
-        pendingConfirm = { button, text: confirmTextFor(button, watched.value), basis: watched.value.basis };
+        pendingConfirm = { button, text: confirmTextFor(button, watched.value), basis };
         update();
       } else {
         update();
-        void sendPress(button, watched.value.basis);
+        void sendPress(button, basis);
       }
     },
     async confirm(yes, sendAgain) {

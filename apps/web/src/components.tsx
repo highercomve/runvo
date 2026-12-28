@@ -31,11 +31,14 @@ export const PauseContext = createContext<{
   onDismissPauseError?: () => void;
 }>({});
 
-export function formatPauseTime(ms: c.Time): string {
+export function localTime(ms: c.Time, locales: string[] = []) {
   const date = new Date(ms);
-  const now = new Date();
-  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  const time = date.toLocaleTimeString(locales, { hour: "2-digit", minute: "2-digit" });
+  return { date, time, sameDay: date.toDateString() === new Date().toDateString() };
+}
+
+export function formatPauseTime(ms: c.Time): string {
+  const { date, time, sameDay } = localTime(ms);
   if (sameDay) return time;
   return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
