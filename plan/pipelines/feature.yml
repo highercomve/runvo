@@ -116,7 +116,7 @@ steps:
         continue_on_error: true
         retry: 1
         resources: { memory: 3g }
-        run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens
+        run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens tests/models
       - id: services
         type: script
         image: "oven/bun:1.5.0"

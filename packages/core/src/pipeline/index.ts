@@ -1,3 +1,4 @@
+export { continuedOnError, ranInEpoch } from "./attempts";
 export { envFits, parseDuration } from "./duration";
 export { deepEqual, pipelineEdit } from "./edit";
 export { fixAnswer } from "./fix";

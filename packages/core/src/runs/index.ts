@@ -1,5 +1,5 @@
 import { agentRules, agentText, STEP_TIMEOUT } from "../agents";
-import { parseDuration, pipelineText, repairPlan } from "../pipeline";
+import { parseDuration, pipelineText, ranInEpoch, repairPlan } from "../pipeline";
 import {
   type AgentEvent,
   type AgentSettings,
@@ -17,9 +17,6 @@ import {
   refuse,
   type ScriptStep,
 } from "../types";
-import { ranInEpoch } from "./attempts";
-
-export { continuedOnError } from "./attempts";
 
 const attemptId = id<"attempt">();
 const fileId = id<"file">();

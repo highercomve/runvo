@@ -1,5 +1,5 @@
-import { continuedOnError, ranInEpoch } from "../runs/attempts";
 import { type Compiled, ok, type RepairChoice, type RunFacts, refuse, type Step, stepName } from "../types";
+import { continuedOnError, ranInEpoch } from "./attempts";
 import { fixReferences, fixRound, resultStep } from "./fix";
 
 type Entry = Compiled["steps"][number];
