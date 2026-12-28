@@ -11,9 +11,11 @@ Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
 
 ## Start Runvo
 
-1. Run setup from the project folder:
+1. Get Runvo and run setup in its folder:
 
    ```sh
+   git clone https://github.com/highercomve/runvo.git
+   cd runvo
    ./setup
    ```
 

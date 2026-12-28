@@ -106,7 +106,7 @@ Log out and connect over SSH again for the group change to take effect. Note tha
 2. Clone Runvo into a folder in your home directory:
 
    ```sh
-   git clone <repository-url> runvo
+   git clone https://github.com/highercomve/runvo.git runvo
    cd runvo
    ```
 
