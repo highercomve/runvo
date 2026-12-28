@@ -161,7 +161,7 @@ if [ -n "${RUNVO_BUILD_LABEL:-}" ]; then TEST_LABEL=(--label "$RUNVO_BUILD_LABEL
 test_id="$(sed -n 's/^RUNVO_TEST_ID=//p' "$ENV_FILE" | tail -n 1)"
 if [ -n "$test_id" ]; then TEST_LABEL=(--label "runvo.test=$test_id"); fi
 . "$ROOT/docker/agent-home.sh"
-ensure_agent_home "$RUNVO_INSTALLATION" "${TEST_LABEL[@]}"
+prepare_agent_homes "$RUNVO_INSTALLATION" "${TEST_LABEL[@]}"
 : "${RUNVO_SETUP_IMAGE:=runvo-${RUNVO_INSTALLATION:0:12}-setup:local}"
 if [ -f "$ROOT/docker/schemas.sh" ]; then
   . "$ROOT/docker/schemas.sh"

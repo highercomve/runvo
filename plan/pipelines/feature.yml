@@ -1,0 +1,155 @@
+# Builds one feature of Runvo with Runvo: an agent writes it, three others review it (all Claude until Codex and agy can run), and it ends as a pull request.
+# Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
+version: 1
+name: Build a feature
+inputs:
+  branch: { type: string, required: true }
+  title: { type: string, required: true }
+  task: { type: string, required: true }
+workspace:
+  connection: public
+  repo: "https://github.com/highercomve/runvo"
+  ref: main
+steps:
+  - id: install
+    type: script
+    image: "node:24"
+    run: |
+      set -eu
+      git rev-parse HEAD | tr -d "\n" > "$RUNVO_OUTPUT"
+      npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile
+  - id: build
+    type: agent
+    agent: claude
+    timeout: 3h
+    prompt: |
+      Read CLAUDE.md and LAWS.md first. Then build this in /workspace, with tests:
+
+      ${{ inputs.task }}
+
+      Do only this. Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit.
+      Docker isn't available here: name the tests that you couldn't run.
+      Run `bun run fix`, `bun run check` and the tests of the folders you changed.
+      End with a short report: what changed, what you tested, what is open.
+  - id: council
+    parallel:
+      - id: correctness
+        type: agent
+        agent: claude
+        continue_on_error: true
+        prompt: |
+          Review the uncommitted change in /workspace (`git status`, `git diff HEAD`). Read CLAUDE.md and LAWS.md first. Change no files.
+          The task was: ${{ inputs.task }}
+          Look for wrong behavior: missing cases, races, crashes at a bad moment, tests that can't fail.
+          Report only what you have checked in the code: file and line, what goes wrong and when. Say "Nothing found" if so.
+      - id: security
+        type: agent
+        agent: claude
+        continue_on_error: true
+        prompt: |
+          Review the uncommitted change in /workspace (`git status`, `git diff HEAD`). Read CLAUDE.md and LAWS.md first. Change no files.
+          The task was: ${{ inputs.task }}
+          Look for security problems: secrets in logs or errors, missing checks of who may do something, input that is trusted too early.
+          Report only what you have checked in the code: file and line, what goes wrong and when. Say "Nothing found" if so.
+      - id: simplicity
+        type: agent
+        agent: claude
+        continue_on_error: true
+        prompt: |
+          Review the uncommitted change in /workspace (`git status`, `git diff HEAD`). Read CLAUDE.md and LAWS.md first. Change no files.
+          The task was: ${{ inputs.task }}
+          Look for code that isn't needed, code that exists already elsewhere, broken layer rules and texts a person wouldn't understand.
+          Report only what you have checked in the code: file and line, what is wrong and what to do instead. Say "Nothing found" if so.
+  - id: fix
+    type: agent
+    agent: claude
+    timeout: 2h
+    prompt: |
+      The uncommitted change in /workspace was reviewed. Read CLAUDE.md and LAWS.md, check each finding in the code, and fix those that are right.
+      Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit.
+      Run `bun run fix`, `bun run check` and the tests of the folders you changed.
+      End with one line for each finding: fixed, or why not.
+
+      The task was: ${{ inputs.task }}
+
+      Correctness (${{ steps.correctness.status }}): ${{ steps.correctness.output }}
+
+      Security (${{ steps.security.status }}): ${{ steps.security.output }}
+
+      Simplicity (${{ steps.simplicity.status }}): ${{ steps.simplicity.output }}
+  - id: checks
+    parallel:
+      - id: types
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        resources: { memory: 2g }
+        run: bun run check
+      - id: rules
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        resources: { memory: 2g }
+        run: bun test --timeout 30000 packages/core packages/db packages/screens
+      - id: services
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        resources: { memory: 2g }
+        run: bun test --timeout 30000 packages/services
+      - id: programs
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        resources: { memory: 2g }
+        run: bun test --timeout 30000 packages/agents apps/setup apps/cli apps/server apps/shim
+  # The change leaves the agents' folder as a patch. The step with the token never runs git in a folder that an agent could change.
+  - id: patch
+    type: script
+    image: "node:24"
+    env: { BASE: "${{ steps.install.output }}" }
+    run: |
+      set -eu
+      git rev-parse --verify --quiet "$BASE^{commit}"
+      git add --all
+      if ! git diff --cached --quiet "$BASE" -- LAWS.md LAWS.lock lawgate.json tests/laws plan/model; then
+        echo "The change touches the laws. Only the owner may do that." >&2
+        exit 1
+      fi
+      git diff --cached --binary --no-ext-diff --no-textconv "$BASE" > /tmp/change.patch
+      test -s /tmp/change.patch || { echo "The agent changed nothing." >&2; exit 1; }
+      find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      mv /tmp/change.patch change.patch
+  - id: pull_request
+    type: script
+    image: "node:24"
+    secrets: [GITHUB_TOKEN]
+    network: [github.com, api.github.com]
+    env:
+      BASE: "${{ steps.install.output }}"
+      BRANCH: "${{ inputs.branch }}"
+      TITLE: "${{ inputs.title }}"
+      TASK: "${{ inputs.task }}"
+      REPORT: "${{ steps.build.output }}"
+      FIXES: "${{ steps.fix.output }}"
+      CHECKS: "types ${{ steps.types.status }}, rules ${{ steps.rules.status }}, services ${{ steps.services.status }}, programs ${{ steps.programs.status }}"
+    run: |
+      set -eu
+      git check-ref-format "refs/heads/runvo/$BRANCH"
+      git clone --quiet https://github.com/highercomve/runvo /tmp/repo
+      git -C /tmp/repo checkout --quiet -b "runvo/$BRANCH" "$BASE"
+      git -C /tmp/repo apply --index --binary "$PWD/change.patch"
+      cd /tmp/repo
+      git -c user.name="Sergio Marin" -c user.email="highercomve@users.noreply.github.com" commit --quiet -m "$TITLE"
+      printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
+      chmod 700 /tmp/askpass
+      GIT_ASKPASS=/tmp/askpass git push --quiet origin "runvo/$BRANCH"
+      node -e '
+        const { TITLE, TASK, REPORT, FIXES, CHECKS, BRANCH } = process.env;
+        const body = `${TASK}\n\n## Report\n${REPORT}\n\n## After the review\n${FIXES}\n\nChecks: ${CHECKS}`.slice(0, 60000);
+        console.log(JSON.stringify({ title: TITLE, head: `runvo/${BRANCH}`, base: "main", draft: /failed|lost/.test(CHECKS), body }));
+      ' > /tmp/request.json
+      printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" > /tmp/header
+      curl --silent --show-error --fail-with-body -H @/tmp/header -H "Accept: application/vnd.github+json" --data @/tmp/request.json https://api.github.com/repos/highercomve/runvo/pulls > /tmp/answer.json
+      node -p 'JSON.parse(require("fs").readFileSync("/tmp/answer.json", "utf8")).html_url' | tee "$RUNVO_OUTPUT"

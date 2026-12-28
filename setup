@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
 STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
 EXTRA_LABEL="${RUNVO_BUILD_LABEL:-}"
+. "$ROOT/docker/agent-home.sh"
 
 # `./setup stop <id>`: fence runner for launches, wait until quiet, release live claim, stop services.
 if [ "${1:-}" = "stop" ]; then
@@ -121,7 +122,7 @@ if [ -n "$RESTORE_FILE" ]; then
         echo "The earlier restore is still working. Wait until it has finished." >&2
         exit 1
       fi
-      for vol in app runner files run proxy-run tailscale outside keys agent-home-claude; do
+      for vol in app runner files run proxy-run tailscale outside keys "${agent_clis[@]/#/agent-home-}"; do
         name="${STATE_ID}-${vol}"
         owner="$(docker volume inspect --format '{{index .Labels "runvo.installation"}}' "$name" 2>/dev/null || true)"
         restore_owner="$(docker volume inspect --format '{{index .Labels "runvo.restore"}}' "$name" 2>/dev/null || true)"
@@ -147,7 +148,9 @@ if [ -n "$RESTORE_FILE" ]; then
   cleanup_restore_images() {
     docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true
     if [ "$RESTORE_DONE" -eq 0 ] && [ "$RESTORE_IMAGES_BUILT" -eq 1 ]; then
-      docker image rm "$HELPER_TAG" "runvo-${SHORT}-agent-claude:local" "$RUNVO_SETUP_IMAGE" "$RUNVO_RUNNER_IMAGE" "$RUNVO_PROXY_IMAGE" "$RUNVO_SERVER_IMAGE" >/dev/null 2>&1 || true
+      local cli
+      for cli in "${agent_clis[@]}"; do docker image rm "runvo-${SHORT}-agent-$cli:local" >/dev/null 2>&1 || true; done
+      docker image rm "$HELPER_TAG" "$RUNVO_SETUP_IMAGE" "$RUNVO_RUNNER_IMAGE" "$RUNVO_PROXY_IMAGE" "$RUNVO_SERVER_IMAGE" >/dev/null 2>&1 || true
     fi
   }
   trap cleanup_restore_images EXIT
@@ -402,11 +405,17 @@ docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.helper" -t "$HELPER_
 HELPER_ID="$(docker image inspect --format '{{.Id}}' "$HELPER_TAG")"
 set_env_var RUNVO_HELPER_IMAGE "$HELPER_ID"
 
-if [ -f "$ROOT/docker/Dockerfile.agent-claude" ]; then
-  AGENT_TAG="runvo-${SHORT}-agent-claude:local"
-  docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t "$AGENT_TAG" "$ROOT"
-  set_env_var RUNVO_AGENT_CLAUDE_IMAGE "$(docker image inspect --format '{{.Id}}' "$AGENT_TAG")"
-fi
+for cli in "${agent_clis[@]}"; do
+  key="RUNVO_AGENT_${cli^^}"
+  if [ -f "$ROOT/docker/Dockerfile.agent-$cli" ]; then
+    AGENT_TAG="runvo-${SHORT}-agent-$cli:local"
+    build_agent_image "$cli" "$AGENT_TAG" "${BUILD_ARGS[@]}"
+    set_env_var "${key}_IMAGE" "$(docker image inspect --format '{{.Id}}' "$AGENT_TAG")"
+    set_env_var "${key}_FOLDER" "/var/lib/runvo-agent-$cli"
+  else
+    sed -i -e "/^${key}_IMAGE=/d" -e "/^${key}_FOLDER=/d" "$ENV_FILE"
+  fi
+done
 
 # Build per-installation service and setup images and record their tags.
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$RUNVO_SETUP_IMAGE" "$ROOT"
@@ -420,16 +429,12 @@ set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
 
 # Create the installation's labeled external volumes (idempotent).
 # Port and Tailscale name are stored as labels on the app volume so stopped installations are seen.
-for vol in app runner files run proxy-run tailscale outside keys agent-home-claude; do
+for vol in app runner files run proxy-run tailscale outside keys; do
   extra_vol_labels=()
   if [ "$vol" = "app" ]; then
     extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")
   fi
   if [ -n "$RESTORE_FILE" ]; then extra_vol_labels+=(--label "runvo.restore=${RUNVO_INSTALLATION}"); fi
-  if [ "$vol" = agent-home-claude ] && docker volume inspect "${RUNVO_INSTALLATION}-${vol}" >/dev/null 2>&1; then
-    owner="$(docker volume inspect --format '{{index .Labels "runvo.installation"}}/{{index .Labels "runvo.volume"}}' "${RUNVO_INSTALLATION}-${vol}")"
-    [ "$owner" = "${RUNVO_INSTALLATION}/${vol}" ] || { echo "The Claude home volume belongs to another installation." >&2; exit 1; }
-  fi
   docker volume create \
     "${VOL_ARGS[@]}" \
     "${extra_vol_labels[@]}" \
@@ -438,6 +443,10 @@ for vol in app runner files run proxy-run tailscale outside keys agent-home-clau
     --label "runvo.volume=${vol}" \
     "${RUNVO_INSTALLATION}-${vol}" >/dev/null
 done
+restore_labels=()
+if [ -n "$RESTORE_FILE" ]; then restore_labels+=(--label "runvo.restore=${RUNVO_INSTALLATION}"); fi
+prepare_agent_homes "$RUNVO_INSTALLATION" "${VOL_ARGS[@]}" "${restore_labels[@]}"
+set_env_var RUNVO_AGENT_MOUNTS "$(realpath --relative-to="$ROOT/docker" "$STATE_DIR")/agent-mounts.yml"
 
 RESTORE_ARGS=()
 if [ -n "$RESTORE_FILE" ]; then

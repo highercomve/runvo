@@ -26,9 +26,9 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
   },
   codex: {
     config: "/home/agent/.codex",
-    private: ["sessions", "shell_snapshots", "plugins", "skills", "cache", "log", "tmp"],
-    env: { CODEX_HOME: "/home/agent/.codex" },
-    keep: ["auth.json", "installation_id"],
+    private: ["sessions", "archived_sessions", "shell_snapshots", "plugins", "skills", "cache", "log", "tmp", "sqlite", "memories", "goals", "generated_skills"],
+    env: { CODEX_HOME: "/home/agent/.codex", CODEX_SQLITE_HOME: "/home/agent/.codex/sqlite" },
+    empty: ["rules"],
   },
   agy: {
     config: "/home/agent/.gemini",

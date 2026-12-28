@@ -678,8 +678,10 @@ function agentFolders() {
   const root = mkdtempSync(join(folder, "agent-"));
   const run = join(root, "run");
   const home = join(root, "home");
+  const agy = join(root, "agy");
   mkdirSync(run);
   mkdirSync(home);
+  mkdirSync(agy);
   const agents = agentFiles({
     installation: "installation-1",
     dockerSocket: "",
@@ -690,7 +692,7 @@ function agentFolders() {
     proxyContainer: "",
     labels: {},
     graceSeconds: 0,
-    agent: { image: "test-image", runFolder: run, homeFolder: home, serverGroup: process.getgid?.() ?? 2000 },
+    agent: { homes: { claude: { image: "test-image", homeFolder: home }, agy: { image: "agy-image", homeFolder: agy } }, runFolder: run, serverGroup: process.getgid?.() ?? 2000 },
   });
   return { run, home, agents };
 }
@@ -765,6 +767,77 @@ test.concurrent("a restart ends an unfinished sign-in and won't let an old login
   await expect(Bun.file(join(home, loginPath(old))).stat()).rejects.toThrow();
 });
 
+test.concurrent("a login and session journaled before CLI names can only be used with Claude", async () => {
+  const t = setUp();
+  const { agents } = agentFolders();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const signedIn = t.left(
+    "start_sent",
+    "exited",
+    {
+      signIn: true,
+      uses: [`login/${login}`],
+      outcome: JSON.stringify({ ending: { known: true, success: true } }),
+    },
+    0,
+  );
+  const folder = loginPath(signedIn);
+  const row = t.journal.row(signedIn);
+  if (!row) throw new Error("Missing sign-in journal row.");
+  t.journal.write({ ...row, loginFolder: folder });
+  const runner = await t.boot(agents);
+  expect(
+    await runner.launch(
+      specOf({
+        kind: "account_check",
+        script: undefined,
+        image: "agent",
+        ask: { agent: "agy", command: ["true"] },
+        login: { id: login, folder },
+      }),
+    ),
+  ).toEqual({ admitted: false, again: true, why: "login_changed" });
+  const agyLogin = t.left(
+    "start_sent",
+    "exited",
+    {
+      signIn: true,
+      uses: row.uses,
+      outcome: row.outcome,
+      cli: "agy",
+    },
+    0,
+  );
+  const agyRow = t.journal.row(agyLogin);
+  if (!agyRow) throw new Error("Missing Agy sign-in journal row.");
+  const agyFolder = loginPath(agyLogin);
+  t.journal.write({ ...agyRow, loginFolder: agyFolder });
+  await runner.use_login(login, agyFolder);
+  const previous = executionId.parse(Bun.randomUUIDv7());
+  t.journal.write({ execution: previous, key: previous, epoch: 0, state: "start_sent", agent: true, session: previous, outcome: JSON.stringify({ ending: { known: true, success: true } }) });
+  expect(
+    await runner.launch(
+      specOf({
+        kind: "agent",
+        script: undefined,
+        image: "agent",
+        agent: { agent: "agy", permissions: "ask", callLimit: 1 },
+        login: { id: login, folder: agyFolder },
+        files: { from: "none", siblings: {}, goOnWith: previous },
+      }),
+    ),
+  ).toEqual({ admitted: false, again: false, why: "blocked" });
+  const unavailable = specOf({
+    kind: "account_check",
+    script: undefined,
+    image: "agent",
+    ask: { agent: "codex", command: ["true"] },
+    login: { id: login, folder },
+  });
+  expect(await runner.launch(unavailable)).toEqual({ admitted: true });
+  expect(await over(runner, unavailable.execution)).toMatchObject({ state: "never_started", final: true, why: "This CLI image isn't available." });
+});
+
 test.concurrent("SIGKILL across the agent start, sign-in create and login change keeps the journal fences", async () => {
   for (const operation of ["agent", "sign-in", "use-login"]) {
     const root = mkdtempSync(join(folder, "crash-"));
@@ -790,7 +863,7 @@ test.concurrent("SIGKILL across the agent start, sign-in create and login change
         mkdirSync(homeFolder);
         const agents = agentFiles({
           installation: "installation-1",
-          agent: { runFolder, homeFolder, image: "test-image", serverGroup: process.getgid() },
+          agent: { runFolder, homes: { claude: { homeFolder, image: "test-image" } }, serverGroup: process.getgid() },
         });
         const login = id().parse(Bun.randomUUIDv7());
         const candidates = [0, 1].map(() => {

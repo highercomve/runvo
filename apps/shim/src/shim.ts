@@ -152,7 +152,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         record(said);
         if (said.is === "activity") watchLimit();
         if (said.is === "ready") {
-          quiet = processKeys();
+          if (!progress.active) quiet = processKeys();
           clearTimeout(starting);
           ready.resolve();
         }

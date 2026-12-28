@@ -271,7 +271,7 @@ test("row 33: runner killed while stopping a step on a full disk finishes the st
     const gate = makeGate(parts);
     await gate.atBoot();
     const runner = makeRunner({ ...parts, gate }, 1, 5);
-    await Bun.sleep(350);
+    for (let i = 0; i < 100 && (await runner.inspect(EXEC_1))?.state !== "over"; i++) await Bun.sleep(50);
 
     expect(signals).toEqual([{ id: containerId, how: "kill" }]);
     const after = await runner.inspect(EXEC_1);

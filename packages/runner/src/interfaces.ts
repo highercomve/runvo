@@ -89,7 +89,7 @@ export type RunnerSettings = {
   labels: Record<string, string>;
   graceSeconds: number;
   helperImage?: string;
-  agent?: { image: string; homeFolder: string; runFolder: string; serverGroup: number };
+  agent?: { homes: Record<string, { image: string; homeFolder: string }>; runFolder: string; serverGroup: number };
   outsideAddresses?: string[];
 };
 /** Folders are made in the runner itself with calls that follow no link, copies and collecting in helper containers (CONTRACTS 1). */

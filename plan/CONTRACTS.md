@@ -237,12 +237,13 @@ Several at once: it wakes when none is left, with one message.
 
 ## 5. Agent container layout
 
-One volume per CLI, `agent-home-<cli>`, mounted **by subpath**, never whole:
+Each installed CLI has its own image and volume, `agent-home-<cli>`. Execution containers mount the volume **by subpath**, never whole. A login or resume belongs to the CLI that created it. Runner journal rows written before CLI names were recorded belong to Claude.
 
 | Subpath | Mounted | In |
 |---|---|---|
 | `steps/login-1/<random id>/` (each sign-in has its own random id, also for a CLI with several logins) | The CLI's config folder; only login data may live here | Steps using that slot |
-| `steps/private/<attempt>/…` | Over every other writable subfolder: sessions, projects, caches, history, plugins | That attempt; Resume hands it over |
+| `steps/private/<attempt>/…` | Over writable subfolders named for the CLI in `AGENT_HOMES`, including nested paths | That attempt; Resume hands it over |
+| `steps/empty/` | Empty and read-only over settings folders named in `AGENT_HOMES` | The CLI using that home |
 | `main/login/<random id>/` | Config folder with its own login | Main agent, normal conversations |
 | `main/closed/<random id>/` | The same, another login of its own | Closed conversations |
 | `main/tools/<tool>/<random id>/` (volume `tool-logins`) | Its own `gh` and `glab` logins | Main agent, normal conversations |
@@ -251,11 +252,11 @@ One volume per CLI, `agent-home-<cli>`, mounted **by subpath**, never whole:
 `agent-shared` is a copy the app writes from its own files and can rebuild: `skills/`, `memories/global/`, `memories/projects/<this project>/`, read-only by subpath.
 *Tested:* read-only files mounted inside the writable folder can't be written, renamed or replaced, while a login still renews itself. Mounting only the login *file* fails.
 
-**Settings come only from us.** Read-only files cover every known settings path, also ones that don't exist yet. Nothing from the user, project or workspace is loaded, since a repository can contain hooks and permission rules.
+**Settings come only from us.** Read-only files and directories cover known settings paths, including ones that do not exist yet. Nothing from the user, project or workspace is loaded, since a repository can contain hooks and permission rules.
 
 - **Claude:** `/etc/claude-code/managed-settings.json` with `allowManagedHooksOnly`, `allowManagedPermissionRulesOnly`, `allowManagedMcpServersOnly`, `allowManagedModsOnly`, `strictPluginOnlyCustomization`, no marketplaces, auto memory off; **and** an empty `--setting-sources` with `--strict-mcp-config` at every start and resume (M0: both are needed). Our skills are in `/etc/claude-code/.claude/skills`. A repository's `CLAUDE.md` is passed as text in trusted runs. A failed turn says `subtype: "success"`: use `is_error` and `api_error_status`.
 - **Codex:** every project is untrusted; `features.plugins` and `features.apps` off. Without commands or files: `environments: []` at `thread/start` and every `turn/start`. Failed turns: `turn.status` and `codexErrorInfo`.
-- **agy** starts in an empty read-only folder owned by root, never in the project or with it as additional folder, because it runs that folder's hooks (M0). The prompt gives the project's path and the text of `AGENTS.md`/`GEMINI.md`, read by a helper with user 1000: regular files, 64 KB at most. A refused permission ends its turn (M0), so the message "The owner refused that permission. Continue without it." is due. `~/.gemini/config` is ours.
+- **agy** starts in an empty read-only folder owned by root, never in the project or with it as additional folder, because it runs that folder's hooks (M0). The prompt gives the project's path and the text of `AGENTS.md`/`GEMINI.md`, read by a helper with user 1000: regular files, 64 KB at most. A refused permission ends its turn (M0), so the message "The owner refused that permission. Continue without it." is due. `~/.gemini/config` is mounted empty and read-only.
 - Any other CLI must reach the same, or it fails M0.
 - Importing a skill refuses `allowed-tools`, hooks and commands that run while it loads.
 

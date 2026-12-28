@@ -1,0 +1,21 @@
+FROM oven/bun:1.5.0-debian AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+COPY packages ./packages
+COPY apps ./apps
+COPY tests/fakes ./tests/fakes
+RUN bun install --frozen-lockfile --ignore-scripts
+RUN bun build --target=bun --outdir=/out --entry-naming=[name].js apps/shim/src/index.ts apps/shim/src/ask.ts \
+ && bun build --target=bun --outfile=/out/codex-catalog.js packages/agents/src/codex/catalog-command.ts
+
+FROM node:24-trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git procps ripgrep tini \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
+RUN npm install --global --no-audit --no-fund @openai/codex@0.180.0 && npm cache clean --force && test "$(codex --version)" = "codex-cli 0.180.0"
+RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
+COPY docker/agent-codex/requirements.toml /etc/codex/requirements.toml
+COPY --from=build /out /opt/runvo
+WORKDIR /workspace
+ENTRYPOINT ["tini", "-s", "--", "bun", "/opt/runvo/index.js"]

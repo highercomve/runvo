@@ -1,0 +1,7 @@
+[features]
+plugins = false
+apps = false
+hooks = false
+default_mode_request_user_input = false
+goals = false
+memories = false

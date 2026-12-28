@@ -63,8 +63,10 @@ test.skipIf(!enabled)(
         writeFileSync(dockerfile, readFileSync(dockerfile, "utf8").replace("--interval=5s", "--interval=500ms"));
       }
       const composeFile = folder("docker/compose.prod.yml");
-      writeFileSync(composeFile, readFileSync(composeFile, "utf8").replaceAll("restart: unless-stopped", "restart: unless-stopped\n    stop_grace_period: 2s"));
+      writeFileSync(composeFile, readFileSync(composeFile, "utf8").replaceAll("restart: unless-stopped", "restart: unless-stopped\n    stop_grace_period: 2s\n    mem_limit: 2g"));
+      for (const cli of ["codex", "agy"]) rmSync(folder(`docker/Dockerfile.agent-${cli}`), { force: true });
       await run(["./setup"]);
+      writeFileSync(folder(".runvo.env"), readFileSync(folder(".runvo.env"), "utf8").replace(/^RUNVO_AGENT_(?:MOUNTS|CLAUDE_FOLDER)=.*\n/gm, ""));
       const id = envValue("RUNVO_INSTALLATION");
       const compose = ["compose", "-p", envValue("RUNVO_PROJECT"), "-f", folder("docker/compose.prod.yml"), "--env-file", folder(".runvo.env")];
       // Seed a fixture owner before start, so the lab never needs to read a setup code from a log.
@@ -155,6 +157,10 @@ test.skipIf(!enabled)(
       await release();
       await finished(missing);
 
+      for (const cli of ["codex", "agy"]) {
+        expect(await docker("volume", "ls", "-q", "--filter", `name=^${id}-agent-home-${cli}$`)).toBe("");
+        writeFileSync(folder(`docker/Dockerfile.agent-${cli}`), 'FROM alpine:3\nCMD ["true"]\n');
+      }
       writeFileSync(folder("packages/db/src/migrations/099.sql"), "CREATE TABLE updated_app (one TEXT);");
       mkdirSync(folder("packages/runner/src/start/migrations"), { recursive: true });
       writeFileSync(folder("packages/runner/src/start/migrations/099.sql"), "CREATE TABLE updated_runner (one TEXT);");
@@ -208,7 +214,17 @@ test.skipIf(!enabled)(
       const tags = (await docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", "--filter", `label=${label}`)).split("\n").filter((name) => name.startsWith(`runvo-${id.slice(0, 12)}-`));
       const version = envValue("RUNVO_SERVER_IMAGE").split(":")[1];
       // Docker keeps the old name of the helper image while a container of the installation uses it.
-      expect(tags.filter((name) => !name.includes("-helper:")).sort()).toEqual(["agent-claude", "proxy", "runner", "server", "setup"].map((part) => `runvo-${id.slice(0, 12)}-${part}:${version}`));
+      expect(tags.filter((name) => !name.includes("-helper:")).sort()).toEqual(
+        ["agent-agy", "agent-claude", "agent-codex", "proxy", "runner", "server", "setup"].map((part) => `runvo-${id.slice(0, 12)}-${part}:${version}`),
+      );
+      const runnerId = await docker(...compose, "ps", "-q", "runner");
+      for (const cli of ["claude", "codex", "agy"]) {
+        expect(envValue(`RUNVO_AGENT_${cli.toUpperCase()}_IMAGE`)).toMatch(/^sha256:/);
+        expect(await docker("inspect", "-f", "{{range .Mounts}}{{println .Name .Destination}}{{end}}", runnerId)).toContain(`${id}-agent-home-${cli} /var/lib/runvo-agent-${cli}`);
+      }
+      await docker("kill", runnerId);
+      await docker("exec", await docker(...compose, "ps", "-q", "server"), "test", "-S", "/run/runvo/runner.sock");
+      await docker(...compose, "up", "-d", "--wait", "runner");
       const backups = readdirSync(folder("backups"));
       expect(await run(["./update"])).not.toContain("Making a backup");
       expect(readdirSync(folder("backups"))).toEqual(backups);

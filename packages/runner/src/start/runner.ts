@@ -15,6 +15,8 @@ export type StartParts = Omit<RunnerParts, "journal" | "containers"> & { journal
 type Refusal = Extract<Awaited<ReturnType<RunnerRequests["launch"]>>, { admitted: false }>;
 
 const isSent = (row: Entry): boolean => row.state === "start_sent" || row.state === "fenced_started";
+const cliOf = (spec: LaunchSpec) => spec.agent?.agent ?? spec.ask?.agent;
+const rowCli = (row: Entry) => row.cli ?? "claude";
 const keyOf = (spec: LaunchSpec): string => `${spec.owner}/${spec.epoch}/${spec.attempt ?? ""}/${spec.generation}`;
 /** Docker may repeat what it was given, so secrets are taken out. */
 const wordsOf = (error: unknown, spec: LaunchSpec): string =>
@@ -86,16 +88,19 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journal.noted("update") && spec.kind !== "account_check") return no("update", true);
     if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
+    const cli = cliOf(spec);
     if (spec.login && folderBlocked(spec.login.id, spec.login.folder)) return no("blocked");
     if (spec.secrets.some(({ id, version }) => journal.noted(`blocked/secret/${id}/${version}`))) return no("blocked");
+    // Record a final launch refusal with the image error, even when a login cannot exist for that CLI.
+    if (cli && !agents?.image(cli)) return undefined;
     if (spec.login && spec.kind !== "account_check") {
       const selected = journal.noted(`login/${spec.login.id}`);
       if (selected !== spec.login.folder && (selected !== undefined || spec.agent || spec.ask)) return no("login_changed", true);
     }
-    if (spec.agent || spec.ask) {
-      if (!spec.login || !loginBelongs(spec.login.id, spec.login.folder)) return no("login_changed", true);
+    if (cli) {
+      if (!spec.login || !loginBelongs(spec.login.id, spec.login.folder, cli)) return no("login_changed", true);
       const prior = spec.files.goOnWith && journal.row(spec.files.goOnWith);
-      if (spec.agent && prior?.agent && !prior.session) return no("blocked");
+      if (spec.agent && prior?.agent && (!prior.session || rowCli(prior) !== cli)) return no("blocked");
       const session = prior?.session ?? spec.execution;
       if (spec.agent && (deletingSessions.has(session) || journal.open().some((row) => row.execution === spec.files.goOnWith || row.session === session))) return no("blocked", true);
     }
@@ -106,17 +111,29 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const signedInAt = row.signedInAt ?? row.sentAt;
     return row.signIn && row.outcome !== undefined && slot && row.loginFolder !== journal.noted(slot) && signedInAt !== undefined && Date.now() - signedInAt >= LOGIN_CANDIDATE_MS;
   };
-  const loginBelongs = (login: string, folder: string) => {
+  const loginBelongs = (login: string, folder: string, cli?: string) => {
     const execution = loginExecution(folder);
     const row = execution && journal.row(execution);
     const ending = row && outcomeOf(row)?.ending;
-    return !!row?.signIn && row.loginFolder === folder && !row.discardLogin && !expiredLogin(row) && row.uses?.includes(`login/${login}`) === true && ending?.known === true && ending.success;
+    return (
+      !!row?.signIn &&
+      (cli === undefined || rowCli(row) === cli) &&
+      row.loginFolder === folder &&
+      !row.discardLogin &&
+      !expiredLogin(row) &&
+      row.uses?.includes(`login/${login}`) === true &&
+      ending?.known === true &&
+      ending.success
+    );
   };
   const blockedFolder = (login: string, folder: string) => `blocked/login/${login}/${folder}`;
   const folderBlocked = (login: string, folder: string) => journal.noted(blockedFolder(login, folder)) || (journal.noted(`login/${login}`) === folder && journal.noted(`blocked/login/${login}`));
   const usesOf = (spec: LaunchSpec) => [...spec.secrets.map((secret) => `secret/${secret.id}/${secret.version}`), ...(spec.login ? [`login/${spec.login.id}`] : [])];
 
   function admit(spec: LaunchSpec, signIn?: SignIn): void {
+    const cli = cliOf(spec);
+    const previous = spec.agent && spec.files.goOnWith && journal.row(spec.files.goOnWith);
+    const session = previous && rowCli(previous) === cli ? previous.session : undefined;
     journal.together(() => {
       if (spec.run) journal.note(`start/${spec.startKey}`, spec.run);
       journal.write({
@@ -126,8 +143,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         epoch: spec.epoch,
         state: "unknown",
         uses: usesOf(spec),
+        ...(cli && { cli }),
         ...(signIn ? { signIn: true } : spec.ask ? { cliQuestion: true } : {}),
-        ...(spec.agent && { agent: true, session: (spec.files.goOnWith && journal.row(spec.files.goOnWith)?.session) || spec.execution }),
+        ...(spec.agent && { agent: true, session: session ?? spec.execution }),
         ...(spec.login && { loginFolder: spec.login.folder }),
         ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
         logMb: spec.limits.logMb,
@@ -145,22 +163,23 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     }
   }
   async function prepare(spec: LaunchSpec, signIn?: SignIn): Promise<string> {
-    await restored;
     const isHelper = spec.image === "helper";
     if (isHelper && spec.kind !== "checkout" && spec.kind !== "source_check") throw new Refused(400, 'Image "helper" is only allowed for checkout and source_check.');
     if (isHelper && !helperImage) throw new Refused(500, "No image for helper containers is set.");
-    const cli = spec.agent?.agent ?? spec.ask?.agent;
-    if ((cli || spec.image === "agent") && (!agents || cli !== "claude" || spec.image !== "agent")) throw new Refused(400, "This CLI image isn't available.");
-    const resolvedSpec: LaunchSpec = { ...spec, image: (isHelper ? helperImage : cli ? agents?.image : spec.image) ?? spec.image };
+    const cli = cliOf(spec);
+    const agentImage = cli ? agents?.image(cli) : undefined;
+    if ((cli || spec.image === "agent") && (!agentImage || spec.image !== "agent")) throw new Refused(400, "This CLI image isn't available.");
+    await restored;
+    const resolvedSpec: LaunchSpec = { ...spec, image: (isHelper ? helperImage : agentImage) ?? spec.image };
     if (!cli && !isHelper && !images.allowed(resolvedSpec.image)) throw new Refused(403, "The image isn't approved.");
-    const { volumes } = cli && agents ? await images.look(agents.image) : isHelper ? { volumes: [] } : await lookOrFetch(resolvedSpec.image);
+    const { volumes } = agentImage ? await images.look(agentImage) : isHelper ? { volumes: [] } : await lookOrFetch(resolvedSpec.image);
     const network = await networks.make(resolvedSpec.execution, resolvedSpec.hosts);
     const fileSpec = cli && !spec.agent ? { ...resolvedSpec, files: { from: "none" as const, siblings: {} } } : resolvedSpec;
     const prepared = await files.prepare(fileSpec, volumes);
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
     const row = journal.row(spec.execution);
     if (row?.state !== "unknown") throw new Error("It was stopped meanwhile.");
-    const extra = cli ? await agents?.prepare(spec, row.session, !!signIn) : undefined;
+    const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn) : undefined;
     if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
     const id = await containers.create(resolvedSpec, network.name, [...prepared.value.mounts, ...(extra ?? [])], network.proxy, signIn);
@@ -235,7 +254,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     for (const row of journal.agentRows?.() ?? []) {
       if (!row.signIn || !row.discardLogin || !row.loginFolder || beginnings.has(row.execution)) continue;
       if (journal.open().some((other) => other.loginFolder === row.loginFolder) || [...beginnings.keys()].some((execution) => journal.row(execution)?.loginFolder === row.loginFolder)) continue;
-      await agents.removeLogin(row.loginFolder);
+      const cli = rowCli(row);
+      if (!agents.image(cli)) continue;
+      await agents.removeLogin(cli, row.loginFolder);
       const now = journal.row(row.execution) ?? row;
       journal.write({ ...now, loginFolder: undefined });
     }
@@ -427,7 +448,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     });
     if (remove) {
       try {
-        await agents?.removeSession(remove);
+        await agents?.removeSession(rowCli(row), remove);
         const current = known(execution);
         journal.write({ ...current, cleaned: true, session: undefined });
       } finally {
@@ -591,12 +612,13 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     },
 
     async auth_session({ login, agent, command, hosts }: SignInSpec) {
-      if (!agents || agent !== "claude") return refuse("unavailable", "This CLI image isn't available.");
+      if (!agents?.image(agent)) return refuse("unavailable", "This CLI image isn't available.");
       const answer = await gate.through(async () => {
         const current = journal.noted(`login/${login}`);
         const previous = (journal.agentRows?.() ?? journal.open()).find(
           (row) =>
             row.signIn &&
+            rowCli(row) === agent &&
             row.loginFolder !== undefined &&
             row.loginFolder !== current &&
             !row.discardLogin &&

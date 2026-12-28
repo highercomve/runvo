@@ -13,6 +13,7 @@ export type Entry = JournalRow & {
   uses?: string[];
   loginFolder?: string;
   agent?: true;
+  cli?: string;
   signIn?: true;
   signedInAt?: Time;
   signInRestartedAt?: Time;

@@ -11,7 +11,6 @@ import type { Mount } from "./containers";
 import { Refused } from "./docker";
 
 const executionId = id<"execution">();
-const homeOf = AGENT_HOMES.claude;
 export const loginPath = (execution: ExecutionId) => `steps/login-1/${execution}`;
 export function loginExecution(folder: string) {
   if (!folder.startsWith("steps/login-1/")) return undefined;
@@ -43,17 +42,12 @@ async function save(path: string, value: string, group: number) {
 
 export function agentFiles(settings: RunnerSettings) {
   const configured = settings.agent;
-  if (!configured || !homeOf) return undefined;
-  const { homeFolder, runFolder, serverGroup, image } = configured;
+  if (!configured || !Object.keys(configured.homes).length) return undefined;
+  const { homes, runFolder, serverGroup } = configured;
+  const home = (cli: string) => (Object.hasOwn(AGENT_HOMES, cli) && Object.hasOwn(homes, cli) ? homes[cli] : undefined);
   const steps = join(runFolder, "steps");
   const runPath = (execution: ExecutionId) => join(steps, executionId.parse(execution));
   const privatePath = (execution: ExecutionId) => `steps/private/${executionId.parse(execution)}`;
-  const mount = (subpath: string, at: string, readOnly = false): Mount => ({
-    volume: `${settings.installation}-agent-home-claude`,
-    subpath,
-    at,
-    readOnly,
-  });
   async function safeDirectory(path: string) {
     const info = await statIfPresent(path);
     return info?.isDirectory() === true;
@@ -97,8 +91,18 @@ export function agentFiles(settings: RunnerSettings) {
     }
   }
   return {
-    image,
-    async prepare(spec: LaunchSpec, session: ExecutionId | undefined, signIn: boolean): Promise<Mount[]> {
+    image: (cli: string) => home(cli)?.image,
+    async prepare(cli: string, spec: LaunchSpec, session: ExecutionId | undefined, signIn: boolean): Promise<Mount[]> {
+      const configured = home(cli);
+      const layout = AGENT_HOMES[cli];
+      if (!configured || !layout) throw new Refused(400, "This CLI image isn't available.");
+      const { homeFolder } = configured;
+      const mount = (subpath: string, at: string, readOnly = false): Mount => ({
+        volume: `${settings.installation}-agent-home-${cli}`,
+        subpath,
+        at,
+        readOnly,
+      });
       const folder = spec.login?.folder;
       if (!folder || !loginExecution(folder)) throw new Refused(400, "This login folder is invalid.");
       const login = join(homeFolder, folder);
@@ -109,17 +113,41 @@ export function agentFiles(settings: RunnerSettings) {
       } else if (!(await safeDirectory(join(homeFolder, "steps"))) || !(await safeDirectory(join(homeFolder, "steps/login-1"))) || !(await safeDirectory(login))) {
         throw new Refused(400, "The login folder is missing.");
       }
-      const mounts = [mount(folder, homeOf.config, !signIn && !spec.agent)];
+      const mounts = [mount(folder, layout.config, !signIn && !spec.agent)];
+      async function checkTarget(name: string) {
+        let path = login;
+        for (const part of name.split("/")) {
+          path = join(path, part);
+          const target = await statIfPresent(path);
+          if (!target) break;
+          if (!target.isDirectory()) throw new Refused(400, "A mount folder in this login is invalid.");
+        }
+      }
+      if (layout.empty?.length) {
+        const empty = "steps/empty";
+        await directory(join(homeFolder, empty), 0o755);
+        for (const name of layout.empty) {
+          await checkTarget(name);
+          mounts.push(mount(empty, `${layout.config}/${name}`, true));
+        }
+      }
       if (!spec.agent || !session) return mounts;
       const privateFolder = privatePath(session);
       await directory(join(homeFolder, "steps/private"), 0o700);
       await directory(join(homeFolder, privateFolder), 0o700);
-      for (const name of homeOf.private) {
+      for (const name of layout.private) {
         // Docker must not resolve a symlink supplied by a sign-in CLI at a mount target.
-        const target = await statIfPresent(join(login, name));
-        if (target && !target.isDirectory()) throw new Refused(400, "A private folder in this login is invalid.");
-        await directory(join(homeFolder, privateFolder, name), 0o700, AGENT_USER, AGENT_USER);
-        mounts.push(mount(`${privateFolder}/${name}`, `${homeOf.config}/${name}`));
+        await checkTarget(name);
+        const parts = name.split("/");
+        const leaf = parts.pop();
+        if (!leaf) throw new Error("A private folder has no name.");
+        let path = join(homeFolder, privateFolder);
+        for (const part of parts) {
+          path = join(path, part);
+          await directory(path, 0o700);
+        }
+        await directory(join(path, leaf), 0o700, AGENT_USER, AGENT_USER);
+        mounts.push(mount(`${privateFolder}/${name}`, `${layout.config}/${name}`));
       }
       await directory(steps, 0o2750, 0, serverGroup);
       const root = runPath(spec.execution);
@@ -155,11 +183,15 @@ export function agentFiles(settings: RunnerSettings) {
       const root = await checkRun(execution);
       if (root) await removeTree(root);
     },
-    async removeLogin(folder: string) {
+    async removeLogin(cli: string, folder: string) {
+      const homeFolder = home(cli)?.homeFolder;
+      if (!homeFolder) return;
       if (!loginExecution(folder)) throw new Error("This login folder is invalid.");
       if ((await safeDirectory(join(homeFolder, "steps"))) && (await safeDirectory(join(homeFolder, "steps/login-1")))) await removeTree(join(homeFolder, folder));
     },
-    async removeSession(session: ExecutionId) {
+    async removeSession(cli: string, session: ExecutionId) {
+      const homeFolder = home(cli)?.homeFolder;
+      if (!homeFolder) return;
       if ((await safeDirectory(join(homeFolder, "steps"))) && (await safeDirectory(join(homeFolder, "steps/private")))) await removeTree(join(homeFolder, privatePath(session)));
     },
   };

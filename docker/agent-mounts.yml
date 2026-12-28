@@ -1,0 +1,5 @@
+# Existing installations have the Claude volume and no generated mounts file.
+services:
+  agent-homes:
+    volumes:
+      - agent-home-claude:${RUNVO_AGENT_CLAUDE_FOLDER:-/var/lib/runvo-agent-claude}

@@ -66,7 +66,7 @@ if [ -n "$test_id" ]; then labels+=(--label "runvo.test=$test_id"); fi
 . "$ROOT/docker/agent-home.sh"
 agent_labels=()
 if [ -n "$test_id" ]; then agent_labels+=(--label "runvo.test=$test_id"); fi
-ensure_agent_home "$id" "${agent_labels[@]}"
+prepare_agent_homes "$id" "${agent_labels[@]}"
 save_phase() {
   save "$STATE" "$1"
   if [ -n "$test_id" ] && [ "${RUNVO_TEST_UPDATE_PAUSE:-}" = "$1" ]; then
@@ -161,12 +161,14 @@ keys() {
 }
 # Images of other versions, which nothing uses any more. Docker keeps one that a container still needs.
 remove_unused_images() {
-  local name
+  local name part
   while IFS= read -r name; do
+    part="${name#runvo-${id:0:12}-}"
+    part="${part%%:*}"
     # The env file names the helper by its id, not by this tag.
-    if [ "$name" = "$(image helper)" ] || [ "$name" = "$(image agent-claude)" ] || grep -Fxq -e "RUNVO_SETUP_IMAGE=$name" -e "RUNVO_RUNNER_IMAGE=$name" -e "RUNVO_PROXY_IMAGE=$name" -e "RUNVO_SERVER_IMAGE=$name" "$ENV_FILE"; then continue; fi
+    if [ "$name" = "$(image "$part")" ] || grep -Fxq -e "RUNVO_SETUP_IMAGE=$name" -e "RUNVO_RUNNER_IMAGE=$name" -e "RUNVO_PROXY_IMAGE=$name" -e "RUNVO_SERVER_IMAGE=$name" "$ENV_FILE"; then continue; fi
     docker image rm "$name" >/dev/null 2>&1 || true
-  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^runvo-${id:0:12}-(helper|agent-claude|setup|runner|proxy|server):" || true)
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^runvo-${id:0:12}-(helper|agent-[a-z]+|setup|runner|proxy|server):" || true)
 }
 finish_server() {
   local status=0
@@ -195,12 +197,14 @@ build_images() {
     echo "Building the new $part image."
     docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.$part" -t "$(image "$part")" "$context"
   done
-  if [ -f "$ROOT/docker/Dockerfile.agent-claude" ]; then
-    if ! docker image inspect "$(image agent-claude)" >/dev/null 2>&1; then
-      echo "Building the new image for Claude."
-      docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t "$(image agent-claude)" "$ROOT"
-    fi
-  fi
+  local cli
+  for cli in "${agent_clis[@]}"; do
+    [ -f "$ROOT/docker/Dockerfile.agent-$cli" ] || continue
+    local agent_tag
+    agent_tag="$(image "agent-$cli")"
+    if docker image inspect "$agent_tag" >/dev/null 2>&1; then continue; fi
+    build_agent_image "$cli" "$agent_tag" "${build_labels[@]}"
+  done
   readarray -t wanted < <(docker run --rm --network none "${labels[@]}" "$(image setup)" sh -c "$versions")
   target_app="${wanted[0]:?Could not check the new app version.}"
   target_runner="${wanted[1]:?Could not check the new runner version.}"
@@ -429,16 +433,21 @@ if ! docker volume inspect "$id-keys" >/dev/null 2>&1; then compose stop server;
 keys
 helper="$(docker image inspect --format '{{.Id}}' "$(image helper)")"
 {
-  sed -e '/^RUNVO_\(HELPER\|AGENT_CLAUDE\|SETUP\|RUNNER\|PROXY\|SERVER\)_IMAGE=/d' -e '$a\' "$ENV_FILE"
+  sed -E -e '/^RUNVO_(HELPER|SETUP|RUNNER|PROXY|SERVER)_IMAGE=/d' -e '/^RUNVO_AGENT_([A-Z]+_(IMAGE|FOLDER)|MOUNTS)=/d' -e '$a\' "$ENV_FILE"
   printf 'RUNVO_HELPER_IMAGE=%s\n' "$helper"
-  if [ -f "$ROOT/docker/Dockerfile.agent-claude" ]; then
-    printf 'RUNVO_AGENT_CLAUDE_IMAGE=%s\n' "$(docker image inspect --format '{{.Id}}' "$(image agent-claude)")"
-  fi
+  printf 'RUNVO_AGENT_MOUNTS=%s/agent-mounts.yml\n' "$(realpath --relative-to="$ROOT/docker" "$state_mount")"
+  for cli in "${agent_clis[@]}"; do
+    [ -f "$ROOT/docker/Dockerfile.agent-$cli" ] || continue
+    agent_image="$(docker image inspect --format '{{.Id}}' "$(image "agent-$cli")")"
+    printf 'RUNVO_AGENT_%s_IMAGE=%s\n' "${cli^^}" "$agent_image"
+    printf 'RUNVO_AGENT_%s_FOLDER=/var/lib/runvo-agent-%s\n' "${cli^^}" "$cli"
+  done
   for part in setup runner proxy server; do printf 'RUNVO_%s_IMAGE=%s\n' "${part^^}" "$(image "$part")"; done
 } > "$ENV_FILE.update"
 sync "$ENV_FILE.update"
 mv "$ENV_FILE.update" "$ENV_FILE"
 sync "$(dirname "$ENV_FILE")"
+prepare_agent_homes "$id" "${agent_labels[@]}"
 broken="The new version did not start. See ./start logs. Run ./update to try again, or after git pull when a repaired version exists."
 compose up -d --wait --wait-timeout 60 runner || die "$broken"
 ask_runner check

@@ -31,6 +31,9 @@ services:
       - internal
 
   runner:
+    extends:
+      file: ${RUNVO_AGENT_MOUNTS:-agent-mounts.yml}
+      service: agent-homes
     build:
       context: ..
       dockerfile: docker/Dockerfile.dev
@@ -44,7 +47,11 @@ services:
       RUNVO_PROXY_CONTAINER: ${RUNVO_PROJECT:-runvo-dev}-proxy
       RUNVO_HELPER_IMAGE: ${RUNVO_HELPER_IMAGE:-runvo-helper:local}
       RUNVO_AGENT_CLAUDE_IMAGE: ${RUNVO_AGENT_CLAUDE_IMAGE:-}
-      RUNVO_AGENT_CLAUDE_FOLDER: /var/lib/runvo-agent-claude
+      RUNVO_AGENT_CLAUDE_FOLDER: ${RUNVO_AGENT_CLAUDE_FOLDER:-/var/lib/runvo-agent-claude}
+      RUNVO_AGENT_CODEX_IMAGE: ${RUNVO_AGENT_CODEX_IMAGE:-}
+      RUNVO_AGENT_CODEX_FOLDER: ${RUNVO_AGENT_CODEX_FOLDER:-/var/lib/runvo-agent-codex}
+      RUNVO_AGENT_AGY_IMAGE: ${RUNVO_AGENT_AGY_IMAGE:-}
+      RUNVO_AGENT_AGY_FOLDER: ${RUNVO_AGENT_AGY_FOLDER:-/var/lib/runvo-agent-agy}
       RUNVO_SERVER_USER: "2000"
       RUNVO_DOCKER_SOCKET: /var/run/docker.sock
       RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
@@ -56,7 +63,6 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - runner:/var/lib/runvo-runner
       - files:/var/lib/runvo-files
-      - agent-home-claude:/var/lib/runvo-agent-claude
       - run:/run/runvo
       - proxy-run:/run/runvo-proxy
       - outside:/var/lib/runvo-outside:ro
@@ -140,3 +146,9 @@ volumes:
   agent-home-claude:
     external: true
     name: ${RUNVO_INSTALLATION}-agent-home-claude
+  agent-home-codex:
+    external: true
+    name: ${RUNVO_INSTALLATION}-agent-home-codex
+  agent-home-agy:
+    external: true
+    name: ${RUNVO_INSTALLATION}-agent-home-agy

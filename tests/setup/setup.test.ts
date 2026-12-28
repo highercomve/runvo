@@ -70,6 +70,7 @@ describe("setup and start guards", () => {
       mkdirSync(first, { recursive: true });
       mkdirSync(copied, { recursive: true });
       cpSync(join(REPO, "setup"), join(first, "setup"));
+      cpSync(join(REPO, "docker/agent-home.sh"), join(first, "docker/agent-home.sh"));
       cpSync(join(REPO, "start"), join(first, "start"));
       chmodSync(join(first, "setup"), 0o755);
       chmodSync(join(first, "start"), 0o755);
@@ -81,6 +82,7 @@ describe("setup and start guards", () => {
       expect(env1.RUNVO_PRIVATE_PORT).toBeUndefined();
 
       cpSync(join(first, "setup"), join(copied, "setup"));
+      cpSync(join(first, "docker/agent-home.sh"), join(copied, "docker/agent-home.sh"));
       cpSync(join(first, "start"), join(copied, "start"));
       cpSync(join(first, ".runvo.env"), join(copied, ".runvo.env"));
       mkdirSync(join(copied, ".runvo"), { recursive: true });
@@ -142,15 +144,22 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
           .split("\n")
           .filter(Boolean);
         if (claims.length) Bun.spawnSync(["docker", "rm", "-f", ...claims]);
-        for (const vol of ["app", "runner", "files", "run", "proxy-run", "tailscale", "outside", "keys"]) {
-          Bun.spawnSync(["docker", "volume", "rm", `${env.RUNVO_INSTALLATION}-${vol}`]);
-        }
+        const volumes = Bun.spawnSync(["docker", "volume", "ls", "-q", "--filter", `label=${label}`, "--filter", `label=runvo.installation=${env.RUNVO_INSTALLATION}`])
+          .stdout.toString()
+          .trim()
+          .split("\n")
+          .filter(Boolean);
+        if (volumes.length) Bun.spawnSync(["docker", "volume", "rm", ...volumes]);
       }
       for (const key of ["RUNVO_SERVER_IMAGE", "RUNVO_RUNNER_IMAGE", "RUNVO_PROXY_IMAGE", "RUNVO_SETUP_IMAGE"]) {
         if (env[key]) createdImages.push(env[key]);
       }
       if (env.RUNVO_INSTALLATION) {
         createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-helper:local`);
+        for (const key of Object.keys(env).filter((key) => /^RUNVO_AGENT_[A-Z]+_IMAGE$/.test(key) && env[key])) {
+          const cli = key.slice("RUNVO_AGENT_".length, -"_IMAGE".length).toLowerCase();
+          createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-agent-${cli}:local`);
+        }
       }
     };
 
@@ -175,6 +184,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       createdImages.push(standinTag);
 
       copyRepo(install1);
+      for (const cli of ["codex", "agy"]) rmSync(join(install1, "docker", `Dockerfile.agent-${cli}`), { force: true });
       // Pin stand-in Tailscale entrypoint by overriding image in env after setup creates it.
       const tSetup0 = Date.now();
       const setup1 = Bun.spawnSync([join(install1, "setup")], {
@@ -194,10 +204,9 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       writeFileSync(envFile1, `${readFileSync(envFile1, "utf8")}RUNVO_TAILSCALE_IMAGE=${standinTag}\n`);
       // Override tailscale entrypoint for the offline stand-in.
       const compose1 = join(install1, "docker/compose.prod.yml");
-      const composeText = readFileSync(compose1, "utf8").replace(
-        'entrypoint: ["/bin/sh", "/tailscale-entry.sh"]',
-        'entrypoint: ["/bin/sh", "-c", "TS_OUTSIDE_INTERVAL=1 TS_POLL_SECONDS=1 exec /bin/sh /tailscale-entry.sh"]',
-      );
+      const composeText = readFileSync(compose1, "utf8")
+        .replaceAll("restart: unless-stopped", "restart: unless-stopped\n    mem_limit: 2g")
+        .replace('entrypoint: ["/bin/sh", "/tailscale-entry.sh"]', 'entrypoint: ["/bin/sh", "-c", "TS_OUTSIDE_INTERVAL=1 TS_POLL_SECONDS=1 exec /bin/sh /tailscale-entry.sh"]');
       writeFileSync(compose1, composeText);
 
       const tStart0 = Date.now();
@@ -338,7 +347,11 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       expect(signInJson.ok).toBe(true);
 
       // 4. Set up a second installation beside the first.
+      expect(Bun.spawnSync([join(install1, "start"), "stop"], { cwd: install1 }).exitCode).toBe(0);
       copyRepo(install2);
+      for (const cli of ["codex", "agy"]) {
+        writeFileSync(join(install2, "docker", `Dockerfile.agent-${cli}`), 'FROM alpine:3\nCMD ["true"]\n');
+      }
       const setup2 = Bun.spawnSync([join(install2, "setup")], {
         cwd: install2,
         env: { ...process.env, RUNVO_BUILD_LABEL: label },
@@ -349,6 +362,14 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       expect(env2.RUNVO_PORT).not.toBe(env1.RUNVO_PORT);
       expect(env2.RUNVO_TS_NAME).not.toBe(env1.RUNVO_TS_NAME);
       expect(env2.RUNVO_SERVER_IMAGE).not.toBe(env1.RUNVO_SERVER_IMAGE);
+      for (const cli of ["codex", "agy"]) {
+        const key = `RUNVO_AGENT_${cli.toUpperCase()}`;
+        expect(env1[`${key}_IMAGE`]).toBeUndefined();
+        expect(env2[`${key}_IMAGE`]).toMatch(/^sha256:/);
+        expect(env2[`${key}_FOLDER`]).toBe(`/var/lib/runvo-agent-${cli}`);
+        const volume = Bun.spawnSync(["docker", "volume", "inspect", "-f", '{{index .Labels "runvo.volume"}}', `${env2.RUNVO_INSTALLATION}-agent-home-${cli}`]);
+        expect(volume.stdout.toString().trim()).toBe(`agent-home-${cli}`);
+      }
     } finally {
       cleanupInstall(install2);
       cleanupInstall(install1);
