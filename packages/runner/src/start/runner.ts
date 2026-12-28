@@ -291,11 +291,11 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     else if (row && isSent(row)) void follow(execution);
   }
 
-  /** What never started leaves nothing behind. Its copy of the files goes with the server's `cleanup`. */
+  /** What never started leaves nothing behind. */
   async function tidy(row: Entry): Promise<void> {
     await containers.remove(row.containerId ?? nameOf(row.execution), row.execution);
     await networks.remove(row.execution);
-    await files.remove({ execution: row.execution, privateOnly: true });
+    await files.remove({ execution: row.execution, privateOnly: false });
     terminals.get(row.execution)?.close();
     terminals.delete(row.execution);
     await agents?.removeRun(row.execution);

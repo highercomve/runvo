@@ -1,3 +1,12 @@
+import { LABEL } from "@runvo/protocol";
+import type { RunnerSettings } from "../interfaces";
+
+export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
+  ...settings.labels,
+  [LABEL.installation]: settings.installation,
+  [LABEL.role]: "execution",
+});
+
 /** Docker answered and said no. Any other error means that nobody knows whether it was done. */
 export class Refused extends Error {
   constructor(

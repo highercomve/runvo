@@ -54,7 +54,7 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
   const artifacts: { name: string; file: string; size: number }[] = [];
   const scanned = (collecting: boolean) => async (path: Buffer, name: Buffer, info: import("node:fs").BigIntStats) => {
     current = name.toString() || (collecting ? "artifacts" : "workspace");
-    if (++entries > 2_000_000) fail();
+    if (++entries > 2_000_000) throw Object.assign(new Error(), { code: "ENTRIES" });
     const encoded = name.toString("base64");
     const artifactName = collecting ? decode.decode(name) : "";
     if (info.isDirectory()) {
@@ -113,8 +113,10 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
       await fs.writeFile("/destination/manifest", JSON.stringify(artifacts), { flag: "wx" });
     } else {
       await walk("/source", scanned(false));
-      if (mode === "copy") {
-        const copy = Bun.spawnSync(["cp", "-a", "--reflink=auto", "--no-preserve=ownership", "--", "/source/.", "/destination"], {
+      current = "";
+      if (mode === "copy" || mode === "snapshot") {
+        const target = "/destination";
+        const copy = Bun.spawnSync(["cp", "-a", "--reflink=auto", "--no-preserve=ownership", "--", "/source/.", target], {
           env: { ...process.env, LC_ALL: "C" },
           stdout: "ignore",
           stderr: "pipe",
@@ -123,21 +125,21 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
           if (/No space left on device|Disk quota exceeded/.test(copy.stderr.toString())) throw Object.assign(new Error(), { code: "ENOSPC" });
           fail();
         }
-        await walk("/destination", async (path, _, info) => {
+        await walk(target, async (path, _, info) => {
           if (info.isFIFO() || info.isSocket()) await fs.unlink(path);
         });
-      } else {
+      } else if (mode === "hash") {
         console.log(hash.digest("hex"));
       }
     }
     console.log(done);
   } catch (error) {
-    console.log(JSON.stringify(current));
+    if (current) console.log(JSON.stringify(current));
     const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-    process.exitCode = code === "ENOSPC" || code === "EDQUOT" ? 2 : code === "LIMIT" ? 3 : code === "COUNT" ? 4 : code === "OUTPUT_LIMIT" ? 5 : 1;
+    process.exitCode = code === "ENOSPC" || code === "EDQUOT" ? 2 : code === "LIMIT" ? 3 : code === "COUNT" ? 4 : code === "OUTPUT_LIMIT" ? 5 : code === "ENTRIES" ? 6 : 1;
   }
 }
 
-export function helperCommand(mode: "copy" | "collect" | "hash", limit: number): string[] {
+export function helperCommand(mode: "copy" | "collect" | "hash" | "scan" | "snapshot", limit: number): string[] {
   return ["bun", "-e", `await (${stepFilesHelper.toString()})(${walkFiles.toString()}, ${JSON.stringify(helperDone)}, ${artifactCount});`, mode, String(limit)];
 }

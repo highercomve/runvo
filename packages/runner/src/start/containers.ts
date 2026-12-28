@@ -4,18 +4,13 @@ import { AGENT_HOMES, AGENT_USER, LABEL, type LaunchSpec } from "@runvo/protocol
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
-import { isGone, isLeftover, openDocker, Refused, removeOurs, withContainer } from "./docker";
+import { isGone, isLeftover, labelsOf, openDocker, Refused, removeOurs, withContainer } from "./docker";
 import { attachTerminal } from "./terminal";
 import { toolCheck, toolEnvironment, toolPath } from "./tool-files";
 
 export const EXECUTION = "runvo.execution";
 const SKILLS = "runvo.skills";
 const MEMORIES = "runvo.memories";
-export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
-  ...settings.labels,
-  [LABEL.installation]: settings.installation,
-  [LABEL.role]: "execution",
-});
 /** Known before Docker answers, so that a container whose `create` had no reply is found. */
 export const nameOf = (execution: ExecutionId): string => `runvo-${execution}`;
 /** Two witnesses prove Docker ran on if the boot id matches and at least one service container kept its id and start time. */
@@ -58,7 +53,7 @@ export type SignIn = { command: string[]; method?: "device" | "token" };
 export type ToolImage = { tool: ToolName; image: string; path?: string };
 export type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
 export const mountsFor = (mounts: Mount[]) =>
-  mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { Subpath: mount.subpath, NoCopy: true } }));
+  mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { ...(mount.subpath && { Subpath: mount.subpath }), NoCopy: true } }));
 /** What every container gets that runs something: no rights, no writable system, nothing of the image's own start. */
 export const locked = (command: string[]) => ({
   User: "1000:1000",

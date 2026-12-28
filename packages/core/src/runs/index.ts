@@ -376,7 +376,7 @@ function addRepairRound(facts: RunFacts, { step, basis, repair: choice }: Extrac
     if (!attempt) continue;
     attempt.toleratedBy = { service: "app", id: "continue_on_error" };
     const entry = entryOf(next, id);
-    if (entry?.group && entry.step.type === "script" && entry.step.workspace !== "none" && attempt.resumeUntil !== undefined && !attempt.files && !attempt.filesReleased && attempt.mayHaveRun) {
+    if (entry?.group && entry.step.type === "script" && entry.step.workspace === undefined && attempt.resumeUntil !== undefined && !attempt.files && !attempt.filesReleased && attempt.mayHaveRun) {
       attempt.publication = "publishing";
       attempt.publicationFile = fileId.parse(given.newId());
       jobs.push({ do: "publish", attempt: attempt.id });
@@ -782,7 +782,7 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
         step &&
         step.type !== "approval" &&
         step.continue_on_error &&
-        step.workspace !== "none" &&
+        step.workspace === undefined &&
         !event.filesUnsafe &&
         attempt.tries >= limit &&
         !stopping &&
@@ -815,7 +815,7 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
   if (event.is === "publishing" && !attempt.publication) {
     attempt.publication = "publishing";
     const step = entryOf(facts, attempt.step)?.step;
-    if (step && step.type !== "approval" && step.workspace !== "none") attempt.publicationFile = fileId.parse(given.newId());
+    if (step && step.type !== "approval" && step.workspace === undefined) attempt.publicationFile = fileId.parse(given.newId());
     job("publish");
   }
   if (event.is === "publish_failed" && attempt.publication === "publishing") {
