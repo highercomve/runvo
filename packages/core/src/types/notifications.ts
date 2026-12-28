@@ -7,3 +7,30 @@ export type PushNotice = { kind: AskKind | "quota"; ask: AskId } | { kind: "fail
 export type PushItem = { ask: AskId } | { failed: RunId } | { test: string };
 export type PushDelivery = { tag: string; items: PushItem[]; devices: string[]; failures: number };
 export type PushQueue = { pending: PushItem[]; nextAt: Time; active?: PushDelivery };
+
+export const webhookEndings = ["succeeded", "failed", "stopped", "unclear"] as const;
+export type WebhookEnding = (typeof webhookEndings)[number];
+export type WebhookResult = { at: Time; status: number | "no_answer" | "blocked"; retryAt?: Time };
+export type WebhookView = {
+  id: string;
+  name: string;
+  host: string;
+  lastFour: string;
+  ownNetwork: boolean;
+  sign: boolean;
+  waits: boolean;
+  pipelines: import("./base").PipelineId[] | "all";
+  endings: WebhookEnding[];
+  on: boolean;
+  last?: WebhookResult;
+};
+
+export type WebhookMessage = {
+  id: string;
+  event: "run_ended" | "run_waits" | "test";
+  run: RunId | null;
+  pipeline: string | null;
+  project: string;
+  state: WebhookEnding | "waiting" | "test";
+  at: Time;
+};

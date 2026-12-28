@@ -15,6 +15,7 @@ import { serveLocked } from "./locked";
 import { browserPush } from "./push";
 import { serveMaintenance, updateStatus } from "./update";
 import { type At, serve } from "./web";
+import { runWebhooks } from "./webhooks";
 
 const uid = process.getuid?.();
 if (uid === 0 || uid === 1000) {
@@ -100,6 +101,8 @@ const services = makeServices({
   hooksAddress,
   agents: agentCatalog,
   push: browserPush(),
+  // The address for web calls is Runvo itself too.
+  webhooks: runWebhooks([...listeners, { listener: "local", address: hooksAddress, port: hooksPort, hostname }]),
   ...(vault.ok && { vault: vault.value }),
 });
 if (!vault.ok) services.system.problem("keys", vault.problems[0]?.text);

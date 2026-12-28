@@ -1,4 +1,4 @@
-import type { Actor, ExecutionId, FileId, Given, KnowledgeKind, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
+import type { Actor, ExecutionId, FileId, Given, KnowledgeId, KnowledgeKind, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId, WebhookMessage } from "@runvo/core";
 import type { Tables } from "./rows";
 
 /** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
@@ -41,6 +41,7 @@ export type Job = {
     | { do: "http_dispatch" | "http_expire"; start: string }
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
     | { do: "push"; batch: string }
+    | { do: "webhook"; project: ProjectId; address: string; revision: number; message: WebhookMessage; failures: number }
     | { do: "tidy_up" }
     | { do: "lock_runner" }
     | { do: "sign_in"; login: LoginId }

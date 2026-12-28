@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type AgentName, type AskId, type Attempt, type AttemptId, type ExecutionId, id, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
 import { askNotification, failureNotification } from "../notifications";
+import { endedWebhook } from "../notifications/webhooks";
 import { unfinished } from "../projects";
 import { advanceQueue } from "../queue";
 import { syncPins } from "../retention";
@@ -20,6 +21,7 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   const next = { ...rest, facts, state, ...(finished && { end }) };
   tx.table("runs").replace(was, next);
   failureNotification(tx, clock, was, next);
+  endedWebhook(tx, clock, was, next);
   for (const job of jobs) {
     if (job.do === "agent_open") openAsk(tx, clock, next, job);
     if (job.do === "agent_close") closeAsk(tx, clock, job.ask, job.outcome);

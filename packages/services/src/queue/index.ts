@@ -1,6 +1,7 @@
 import { type Compiled, type PipelineId, pipelineText, queueRules, type Result, type RunId, refuse, type Value } from "@runvo/core";
 import type { Clock, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import { maskRunText } from "../connections";
+import { endedWebhook } from "../notifications/webhooks";
 import { unfinished } from "../projects";
 import { titleOf } from "../runs/view";
 
@@ -87,7 +88,8 @@ export function arriveQueue(
       const waited = waiting.find((run) => run.id === oldId);
       if (waited) {
         const now = clock.now();
-        tx.table("runs").replace(waited, { ...waited, queueState: "replaced", state: "stopped", end: now });
+        const stopped = { ...waited, queueState: "replaced" as const, state: "stopped" as const, end: now };
+        if (tx.table("runs").replace(waited, stopped)) endedWebhook(tx, clock, waited, stopped);
         stopWaiting(waited);
       }
     }
@@ -112,8 +114,10 @@ export function advanceQueue(tx: Tx, clock: Clock, queueKey: string | undefined)
   const next = line.waiting[0];
   if (!next) return;
   const now = clock.now();
-  const state = next.facts.state === "stopped" ? "stopped" : next.facts.state;
-  tx.table("runs").replace(next, { ...next, queueState: "holder", state });
+  const state = next.facts.state;
+  const current = { ...next, queueState: "holder" as const, state };
+  tx.table("runs").replace(next, current);
+  endedWebhook(tx, clock, next, current);
   tx.events.add({ at: now, about: { run: next.id, project: next.project }, is: "run", data: null });
   tx.jobs.add({ key: `look_again:${next.id}:${now}`, run: next.id, notBefore: now, job: { do: "look_again", at: now } });
 }

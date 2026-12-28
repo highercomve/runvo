@@ -853,6 +853,7 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
         if (action === "start.now") return ok({ checking: "chk-repo" });
         if (action === "start.get") return ok({ state: "refused", problem: "The repository isn't on the project's trusted list." });
         if (action === "project.trusted_repos.get") return ok({ repos });
+        if (action === "notification.webhook_list") return ok({ addresses: [], pipelines: [], standby: false });
         if (action === "project.trusted_repos.set") {
           if (rejectNext) {
             rejectNext = false;
@@ -1028,6 +1029,7 @@ steps:
           return ok([{ id: p1, name: "Website", paused: Boolean(globalPause || projectPause), ...(projectPause && { pause: projectPause }), running: 2, asks: 0 }]);
         }
         if (action === "project.trusted_repos.get") return ok({ repos: [] });
+        if (action === "notification.webhook_list") return ok({ addresses: [], pipelines: [], standby: false });
         if (action === "pipeline.list") {
           return ok({ items: [{ id: pipe1, project: p1, name: "Deploy site", on: true, version: 1, images: [], savedInputs }] });
         }

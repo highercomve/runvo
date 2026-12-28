@@ -29,6 +29,7 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
       if (pathname === "/api/inbox.list") return ok({ items: [] });
       if (pathname === "/api/pipeline.list" || pathname === "/api/run.list") return ok({ items: [] });
       if (pathname === "/api/project.trusted_repos.get") return ok({ repos: [] });
+      if (pathname === "/api/notification.webhook_list") return ok({ addresses: [], pipelines: [], standby: false });
       if (pathname === "/api/agent.list") return ok([]);
       if (pathname === "/api/tool.list")
         return ok([
