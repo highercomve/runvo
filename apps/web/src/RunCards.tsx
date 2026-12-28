@@ -87,6 +87,7 @@ function StepMap({ run, now, silent }: { run: RunLine; now?: number; silent?: Se
                         {sign ? `${sign} ` : ""}
                         {showHiddenChars(step.name)}
                       </div>
+                      {silent?.has(step.name) ? <div style={{ color: "var(--asks-ink)" }}>No news</div> : null}
                       {time ? <div className="tabular-nums font-normal">{time}</div> : null}
                     </div>
                   ) : null}
@@ -298,14 +299,14 @@ export function InLine({ runs, projects, onOpenRun }: Omit<Shown, "client">) {
 
 /** How a run ended. One that went on without a failed step isn't as good as the others. */
 function EndBadge({ run }: { run: RunLine }) {
-  const { tolerated } = runProgress(run);
-  if (run.state !== "succeeded" || tolerated === 0) return <StateBadge state={run.state} />;
+  const { broken } = runProgress(run);
+  if (run.state !== "succeeded" || broken.length === 0) return <StateBadge state={run.state} />;
   return (
     <span
       className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border border-dashed 2xl:text-sm"
       style={{ color: "var(--asks-ink)", borderColor: "var(--asks-ink)" }}
     >
-      Done, {tolerated} failed
+      Done, {broken.length} failed
     </span>
   );
 }
@@ -337,11 +338,11 @@ function RunRow({ run, now, project, onOpen }: { run: RunLine; now: number; proj
             {showHiddenChars(note)}
           </div>
         ) : null}
-        {broken ? (
-          <button type="button" onClick={() => onOpen(broken)} className="relative text-sm font-semibold underline cursor-pointer min-h-11 md:min-h-0">
-            See what {showHiddenChars(broken)} did
+        {broken.map((step) => (
+          <button key={step} type="button" onClick={() => onOpen(step)} className="relative block text-sm font-semibold underline cursor-pointer min-h-11 md:min-h-0">
+            See what {showHiddenChars(step)} did
           </button>
-        ) : null}
+        ))}
       </div>
       <div className={`${note ? "" : "hidden"} md:block order-last md:order-none col-span-2 md:col-span-1`} style={{ opacity: note ? 1 : 0.45 }}>
         <StepMap run={run} />

@@ -28,8 +28,8 @@ test("a group is one column, and what works, asks and comes next is named", () =
 
 test("a run that is over says where it broke, and what it went on without", () => {
   const lint: StepLine = { name: "lint", state: "failed", continuedAnyway: true, reason: "exit 2" };
-  expect(of("failed", lint, { name: "test", state: "failed", reason: "exit 1" })).toMatchObject({ done: 1, broken: "test", note: "test: exit 1" });
-  expect(of("succeeded", lint, { name: "test", state: "succeeded" }).note).toBe("lint failed, and the run went on");
+  expect(of("failed", lint, { name: "test", state: "failed", reason: "exit 1" })).toMatchObject({ done: 1, broken: ["test"], note: "test: exit 1" });
+  expect(of("succeeded", lint, { name: "test", state: "succeeded" })).toMatchObject({ broken: ["lint"], note: "lint failed, and the run went on" });
   expect(of("stopped", { name: "test", state: "stopped" }).note).toBe("Stopped at test");
   expect(of("succeeded", { name: "test", state: "succeeded" }).note).toBeUndefined();
 });
