@@ -7,6 +7,8 @@ export type AgentHome = {
   env: Record<string, string>;
   /** Folders below `config` for settings. They are always empty and read-only, so that nothing but our own flags counts. Some are names of files: a folder there counts as no file. */
   empty?: string[];
+  /** Even a question about models or the account may renew the login. In a read-only folder the new one would be lost, and the old one no longer counts. */
+  renewsWhenAsked?: true;
 };
 export const AGENT_USER = 1000;
 /** `private` and `env` come from what M0 found in the folder of a real login. */
@@ -27,6 +29,7 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
     private: ["sessions", "archived_sessions", "shell_snapshots", "plugins", "skills", "cache", "log", "tmp", "sqlite", "memories", "goals", "generated_skills"],
     env: { CODEX_HOME: "/home/agent/.codex", CODEX_SQLITE_HOME: "/home/agent/.codex/sqlite" },
     empty: ["rules"],
+    renewsWhenAsked: true,
   },
   // A sign-in leaves only `antigravity-cli/antigravity-oauth-token-unified` and its `-session` there (seen by their times in the login of M0). All the rest comes from conversations.
   agy: {

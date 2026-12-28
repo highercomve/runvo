@@ -93,13 +93,15 @@ for (const { cli, config, privateFolder } of layouts) {
         });
         const login = id<"login">().parse(Bun.randomUUIDv7());
         const checkEmpty = cli === "agy" ? `test -z "$(ls -A "${config}/config")" && ! touch "${config}/config/unexpected" 2>/dev/null || exit 9; ` : "";
+        // Only Codex may renew its login while it answers a question.
+        const mayWrite = `${cli === "codex" ? "" : "! "}touch "${config}/renewed" 2>/dev/null || exit 8; `;
         const loginSpec = {
           login,
           agent: cli,
           command: [
             "/bin/sh",
             "-c",
-            `${checkEmpty}${cli === "agy" ? `mkdir -p "${config}/antigravity-cli/conversations" "${config}/antigravity-cli/cache"; ` : ""}printf "Sign in as %s\\n" "$(id -u)"; read -r typed; printf "%s" "$typed" > "${config}/account"`,
+            `${checkEmpty}${cli === "agy" ? `touch "${config}/antigravity-cli/token" || exit 7; ` : ""}printf "Sign in as %s\\n" "$(id -u)"; read -r typed; printf "%s" "$typed" > "${config}/account"`,
           ],
           hosts: [],
         };
@@ -142,7 +144,12 @@ for (const { cli, config, privateFolder } of layouts) {
           hosts: [],
           limits: { seconds: 5, cpu: 1, memoryMb: 64, diskMb: 10, logMb: 1 },
         };
-        const question = launchSpec.parse({ ...spec, execution: Bun.randomUUIDv7(), kind: "ask_cli", ask: { agent: cli, command: ["/bin/sh", "-c", `${checkEmpty}cat "${config}/account"; echo`] } });
+        const question = launchSpec.parse({
+          ...spec,
+          execution: Bun.randomUUIDv7(),
+          kind: "ask_cli",
+          ask: { agent: cli, command: ["/bin/sh", "-c", `${checkEmpty}${mayWrite}cat "${config}/account"; echo`] },
+        });
         expect(await runner.launch(question)).toEqual({ admitted: true });
         expect(await quiet(question.execution)).toMatchObject({ ending: { known: true, success: true } });
         expect((await Array.fromAsync(runner.read_log(question.execution, 0))).map((line) => line.text)).toEqual(["account"]);

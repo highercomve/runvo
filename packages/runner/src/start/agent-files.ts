@@ -113,11 +113,13 @@ export function agentFiles(settings: RunnerSettings) {
       } else if (!(await safeDirectory(join(homeFolder, "steps"))) || !(await safeDirectory(join(homeFolder, "steps/login-1"))) || !(await safeDirectory(login))) {
         throw new Refused(400, "The login folder is missing.");
       }
-      const mounts = [mount(folder, layout.config, !signIn && !spec.agent)];
+      const mounts = [mount(folder, layout.config, !signIn && !spec.agent && !layout.renewsWhenAsked)];
       async function checkTarget(name: string) {
         let path = login;
         for (const part of name.split("/")) {
           path = join(path, part);
+          // Docker would make a missing one as root, and the CLI couldn't write beside it. Only here nobody else has the folder yet.
+          if (signIn) await directory(path, 0o700, AGENT_USER, AGENT_USER);
           const target = await statIfPresent(path);
           if (!target) break;
           if (!target.isDirectory()) throw new Refused(400, "A mount folder in this login is invalid.");

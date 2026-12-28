@@ -1,11 +1,16 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AGENT_HOMES } from "@runvo/protocol";
 import { APP_SERVER, connect, fields, initialize, rows, text } from "./messages";
 
 const env = AGENT_HOMES.codex?.env ?? {};
 const cwd = process.env.HOME ?? "/home/agent";
-const cli = Bun.spawn([...APP_SERVER, "--log-dir", `${env.CODEX_HOME}/log`, "-c", `projects.${JSON.stringify(cwd)}.trust_level="untrusted"`], {
+/** Steps have private folders for these below the login folder, a question hasn't. */
+const temporary = mkdtempSync(join(tmpdir(), "codex-"));
+const cli = Bun.spawn([...APP_SERVER, "--log-dir", temporary, "-c", `projects.${JSON.stringify(cwd)}.trust_level="untrusted"`], {
   cwd,
-  env: { ...process.env, ...env },
+  env: { ...process.env, ...env, CODEX_SQLITE_HOME: temporary },
   stderr: "pipe",
   stdin: "pipe",
   stdout: "pipe",
