@@ -102,6 +102,16 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       });
     });
   }
+  /** An approved image may be missing here: on the new machine of a restored copy, or after somebody cleaned up Docker. */
+  async function lookOrFetch(image: string) {
+    try {
+      return await images.look(image);
+    } catch (error) {
+      if (!isGone(error)) throw error;
+      await images.fetch(image);
+      return images.look(image);
+    }
+  }
   async function prepare(spec: LaunchSpec): Promise<string> {
     await restored;
     const isHelper = spec.image === "helper";
@@ -109,7 +119,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (isHelper && !helperImage) throw new Refused(500, "No image for helper containers is set.");
     const resolvedSpec: LaunchSpec = isHelper && helperImage ? { ...spec, image: helperImage } : spec;
     if (!isHelper && !images.allowed(resolvedSpec.image)) throw new Refused(403, "The image isn't approved.");
-    const { volumes } = isHelper ? { volumes: [] } : await images.look(resolvedSpec.image);
+    const { volumes } = isHelper ? { volumes: [] } : await lookOrFetch(resolvedSpec.image);
     const network = await networks.make(resolvedSpec.execution, resolvedSpec.hosts);
     const prepared = await files.prepare(resolvedSpec, volumes);
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));

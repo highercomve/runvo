@@ -49,6 +49,7 @@ function setUp() {
     witness?: string;
     proxy?: string;
     freeMb: number;
+    imageGone?: boolean;
     up: boolean;
     create(): Promise<void>;
     start(id: string): Promise<void>;
@@ -123,8 +124,15 @@ function setUp() {
   };
   let approved: string[] = [IMAGE];
   const images: Images = {
-    look: async () => ({ user: "", volumes: [] }),
-    fetch: async () => ({ digest: IMAGE }),
+    look: async () => {
+      if (docker.imageGone) throw new Refused(404, "No such image");
+      return { user: "", volumes: [] };
+    },
+    fetch: async (name) => {
+      asked.push(`fetch ${name}`);
+      docker.imageGone = false;
+      return { digest: IMAGE };
+    },
     allow: (digests) => {
       approved = digests;
     },
@@ -603,6 +611,16 @@ test("item 6: a final preparation refusal reports final: true", async () => {
   await runner.launch(spec);
   await until(async () => (await runner.inspect(spec.execution))?.state === "never_started");
   expect(await runner.inspect(spec.execution)).toMatchObject({ state: "never_started", final: true, why: "No such image" });
+});
+
+test("an approved image that is missing here is fetched again before the step starts", async () => {
+  const t = setUp();
+  t.docker.imageGone = true;
+  const runner = await t.boot();
+  const spec = specOf();
+  await runner.launch(spec);
+  await until(async () => (await runner.inspect(spec.execution))?.state === "running");
+  expect(t.asked.filter((what) => what.startsWith("fetch"))).toEqual([`fetch ${IMAGE}`]);
 });
 
 test("item 7: files.sync failing three times sets filesUnsafe on stopped and failed scripts too", async () => {
