@@ -1,0 +1,41 @@
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+
+function values(path: string): string[] {
+  try {
+    const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = fstatSync(file);
+      if (!info.isFile() || info.nlink !== 1 || info.size > 1_048_576) return [];
+      const data = Buffer.alloc(info.size + 1);
+      const length = readSync(file, data);
+      if (length !== info.size) return [];
+      const strings = (value: unknown, secret = false): string[] => {
+        if (typeof value === "string") return secret && value ? [value] : [];
+        if (!value || typeof value !== "object") return [];
+        return Object.entries(value).flatMap(([name, item]) => strings(item, secret || /token|secret|password|api.?key/i.test(name)));
+      };
+      return strings(JSON.parse(data.toString("utf8", 0, length)));
+    } finally {
+      closeSync(file);
+    }
+  } catch {
+    return [];
+  }
+}
+
+export function maskCredentials(path: string) {
+  const known = new Set(values(path));
+  return () => {
+    for (const value of values(path)) known.add(value);
+    const forms = [...known].flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]).sort((a, b) => b.length - a.length);
+    const pattern = forms.length ? new RegExp(forms.map((value) => RegExp.escape(value)).join("|"), "g") : undefined;
+    const hide = (value: unknown): unknown => {
+      if (!pattern) return value;
+      if (typeof value === "string") return value.replace(pattern, "***");
+      if (Array.isArray(value)) return value.map(hide);
+      if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key.replace(pattern, "***"), hide(item)]));
+      return value;
+    };
+    return { text: (value: string) => (pattern ? value.replace(pattern, "***") : value), hide };
+  };
+}

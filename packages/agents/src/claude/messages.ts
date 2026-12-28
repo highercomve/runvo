@@ -27,7 +27,7 @@ export const message = z.object({
   is_api_error_message: maybe(z.boolean()),
   // control_request, control_cancel_request, control_response
   request_id: text,
-  request: maybe(z.object({ subtype: z.string(), tool_name: text, display_name: text, tool_use_id: text, input: z.unknown().optional() })),
+  request: maybe(z.object({ subtype: z.string(), tool_name: text, callback_id: text, display_name: text, tool_use_id: text, input: z.unknown().optional() })),
   response: maybe(z.object({ request_id: z.string(), response: z.unknown().optional() })),
   rate_limit_info: maybe(z.object({ status: text, resetsAt: maybe(z.number()) })),
   // system

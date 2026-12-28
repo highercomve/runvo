@@ -456,17 +456,38 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
 });
 
 /** Suggestions may contain a credential even when it was not passed to this run. */
-export function knownSecretIn(tx: ReadTx, vault: Vault | undefined): (text: string) => boolean {
+function knownSecretValues(tx: ReadTx, vault: Vault | undefined): string[] | undefined {
   const rows = [...tx.table("secrets").find(), ...tx.table("connections").find()];
   const entries = rows.flatMap((row) => [row, ...row.old].filter(({ sealed }) => sealed).map(({ sealed, version }) => ({ id: row.id, sealed, version })));
-  if (!entries.length) return () => false;
-  if (!vault) return () => true;
+  if (!entries.length) return [];
+  if (!vault) return undefined;
   try {
-    const values = entries.map(({ id, sealed, version }) => vault.open(sealed, id, version));
-    const mask = vault.mask(values);
-    const short = values.filter((value) => value.length > 0 && value.length < 4);
-    return (text) => mask.text(text) !== text || short.some((value) => text.includes(value));
+    return entries.map(({ id, sealed, version }) => vault.open(sealed, id, version));
   } catch {
-    return () => true;
+    return undefined;
   }
+}
+export function knownSecretIn(tx: ReadTx, vault: Vault | undefined): (text: string) => boolean {
+  const values = knownSecretValues(tx, vault);
+  if (!values) return () => true;
+  if (!values.length || !vault) return () => false;
+  const mask = vault.mask(values);
+  const short = values.filter((value) => value.length > 0 && value.length < 4);
+  return (text) => mask.text(text) !== text || short.some((value) => text.includes(value));
+}
+
+export function explainerMask(tx: ReadTx, vault: Vault | undefined): (text: string) => string {
+  const values = knownSecretValues(tx, vault);
+  if (!values) return HIDE_ALL.text;
+  const mask = vault?.mask(values);
+  const short = values.filter((value) => value.length > 0 && value.length < 4);
+  return (text) => {
+    const hidden = maskToolTokens(mask?.text(text) ?? text)
+      .replace(/(?:sk-ant-|sk-proj-|sk-|sess-|eyJ)[\w.-]{8,}/g, "***")
+      .replace(/(\bBearer\s+)[\w.+/=-]+/gi, "$1***");
+    return hidden
+      .split(/(\*\*\*)/)
+      .map((part) => (part === "***" ? part : short.reduce((safe, value) => safe.replaceAll(value, "***"), part)))
+      .join("");
+  };
 }

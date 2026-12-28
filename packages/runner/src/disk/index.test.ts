@@ -18,6 +18,25 @@ const settings: RunnerSettings = {
   graceSeconds: 1,
 };
 
+test("the explainer limit combines its scratch files, CLI home and shim spool", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "runvo-explainer-disk-"));
+  try {
+    const execution = Bun.randomUUIDv7() as ExecutionId;
+    const runFolder = join(root, "run");
+    const homeFolder = join(root, "home");
+    const disk = makeDisk({ ...settings, filesFolder: root, agent: { runFolder, serverGroup: 0, homes: { claude: { image: "image", homeFolder } } } });
+    const limit = new Map([[execution, { bytes: 10_000, cli: "claude" }]]);
+    for (const path of [join(root, "attempts", execution, "private"), join(homeFolder, "steps/private", execution), join(runFolder, "steps", execution)]) {
+      await fs.mkdir(path, { recursive: true });
+      await fs.writeFile(join(path, "data"), Buffer.alloc(4096, 1));
+    }
+    expect((await disk.pickVictim([execution], undefined, undefined, limit)).overLimit).toEqual([execution]);
+    expect((await disk.pickVictim([execution])).overLimit).toEqual([]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("free space and inode percentage come from the configured filesystem", async () => {
   const folder = await fs.mkdtemp(join(tmpdir(), "runvo-r6-disk-"));
   try {

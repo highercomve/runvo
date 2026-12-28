@@ -264,6 +264,10 @@ describe("backup format, verification and restore", () => {
         { path: "notes.txt", text: "Keep notes." },
       ];
       const subscriber = id<"user">().parse("01900000-0000-7000-8000-000000000009");
+      const finished = id<"execution">().parse("01900000-0000-7000-8000-000000000011");
+      const active = id<"execution">().parse("01900000-0000-7000-8000-000000000012");
+      const attempt = id<"attempt">().parse("01900000-0000-7000-8000-000000000013");
+      const explanation = { source: attempt, result: { state: "done" as const, answer: { cause: "Missing file.", sure: "high" as const, lines: ["file missing"] } } };
       src.store.change((tx) => {
         tx.table("saved_agents").add(agent);
         tx.table("saved_agent_versions").add(agentVersion);
@@ -289,6 +293,23 @@ describe("backup format, verification and restore", () => {
             attempts: [{ id: "att-1" as never, step: "build" as never, epoch: 1, state: "running", held: false, tries: 1, quiet: false, resumeUntil: 999999 }],
           },
         });
+        for (const execution of [finished, active]) {
+          const done = execution === finished;
+          tx.table("executions").add({
+            id: execution,
+            run: "run-active" as RunId,
+            step: "build",
+            attempt: execution,
+            epoch: 0,
+            generation: 1,
+            position: 0,
+            logOver: done,
+            logDeleted: true,
+            cleaned: done,
+            begin: 1000,
+            explanation: done ? explanation : { source: attempt },
+          });
+        }
         tx.table("sessions").add({ id: "sess-1", user: "u1" as never, listener: "local", csrf: "c", createdAt: 1000, lastUsed: 1000, until: 999999 });
         tx.table("settings").add({ id: "push_vapid", value: { publicKey: "public", sealed: "sealed-vapid" } });
         tx.table("push_subscriptions").add({ id: "sub-1", user: subscriber, session: "sess-1", device: "device-1", endpoint: "https://push.apple.com/endpoint", p256dh: "public", auth: "fixture" });
@@ -395,7 +416,19 @@ describe("backup format, verification and restore", () => {
       expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM skill_revisions").get()?.body ?? "{}").files).toEqual(files);
       expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM saved_agents").get()?.body ?? "{}")).toEqual(agent);
       expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM saved_agent_versions").get()?.body ?? "{}")).toEqual(agentVersion);
+      const execution = checkDb1.query<{ body: string }, [string]>("SELECT body FROM executions WHERE id = ?");
+      expect(JSON.parse(execution.get(finished)?.body ?? "{}").explanation).toEqual(explanation);
+      expect(JSON.parse(execution.get(active)?.body ?? "{}")).toMatchObject({
+        cleaned: true,
+        logOver: true,
+        explanation: { result: { state: "failed", reason: "The explanation was interrupted by restore." } },
+      });
       checkDb1.close(false);
+      const restored = openStore(join(extract1, "app", "app.db"), 1024 * 1024, "new-1");
+      restored.change((tx) => tx.table("runs").remove("run-active" as RunId));
+      expect(restored.read((tx) => tx.table("executions").get(finished))).toBeUndefined();
+      expect(restored.read((tx) => tx.table("executions").get(active))).toBeUndefined();
+      restored.close();
 
       // Restore WITHOUT recovery key -> new master key, secrets marked "Enter it again."
       const extract2 = join(base, "restore-no-key");

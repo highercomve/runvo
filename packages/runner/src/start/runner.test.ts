@@ -1,11 +1,12 @@
 // The rules of CONTRACTS 1 against a Docker that does exactly what a test says.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExecutionId, id } from "@runvo/core";
 import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
-import { type LaunchSpec, launchSpec, SHIM_FILES, type ShimEvent } from "@runvo/protocol";
+import { explainerHosts, type LaunchSpec, launchSpec, SHIM_FILES, type ShimEvent } from "@runvo/protocol";
 import type { ContainerFacts, Images } from "../interfaces";
 import { agentFiles, loginPath } from "./agent-files";
 import { LogProblem, nameOf, type RunnerContainers } from "./containers";
@@ -42,7 +43,7 @@ function specOf(change: object = {}): LaunchSpec {
 }
 
 function setUp() {
-  type Box = { state: ContainerFacts["state"]; exit?: number; endedAt?: number; wrote?: number; begins?: number | "gone" | "unreadable" | "empty" };
+  type Box = { state: ContainerFacts["state"]; exit?: number; endedAt?: number; oom?: boolean; wrote?: number; begins?: number | "gone" | "unreadable" | "empty" };
   const boxes = new Map<string, Box>();
   const asked: string[] = [];
   const docker: {
@@ -93,7 +94,7 @@ function setUp() {
       reach();
       const box = boxes.get(id);
       docker.looked?.();
-      return { id, state: box?.state ?? "missing", started: box?.state === "running" || box?.state === "exited", exit: box?.exit, endedAt: box?.endedAt };
+      return { id, state: box?.state ?? "missing", started: box?.state === "running" || box?.state === "exited", exit: box?.exit, endedAt: box?.endedAt, oom: box?.oom };
     },
     async remove(id) {
       reach();
@@ -167,6 +168,13 @@ async function until(check: () => unknown): Promise<void> {
 }
 const over = (runner: Awaited<ReturnType<ReturnType<typeof setUp>["boot"]>>, execution: ExecutionId) =>
   until(async () => ["over", "never_started"].includes((await runner.inspect(execution))?.state ?? "")).then(() => runner.inspect(execution));
+
+test.concurrent("a script that handles a child's OOM still succeeds and keeps its result", async () => {
+  const lab = setUp();
+  const execution = lab.left("start_sent", "exited", {}, 0, { oom: true });
+  const runner = await lab.boot();
+  expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: true }, result: "complete" });
+});
 
 // The table "Journal, Docker, Action", line by line.
 test.concurrent("fenced, no start sent: quiet, and removed also when it appears later", async () => {
@@ -696,6 +704,70 @@ function agentFolders() {
   });
   return { run, home, agents };
 }
+
+test.concurrent("row 68: the runner's explainer reaches the shim, which refuses a command through the CLI tool interface", async () => {
+  const t = setUp();
+  const { agents, home, run } = agentFolders();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const signedIn = t.left("start_sent", "exited", { cli: "claude", signIn: true, uses: [`login/${login}`], outcome: JSON.stringify({ ending: { known: true, success: true } }) });
+  const row = t.journal.row(signedIn);
+  if (!row) throw new Error("no login");
+  const folder = loginPath(signedIn);
+  t.journal.write({ ...row, loginFolder: folder });
+  t.journal.note(`login/${login}`, folder);
+  mkdirSync(join(home, folder), { recursive: true });
+  writeFileSync(join(home, folder, ".credentials.json"), "{}");
+  const workspace = join(run, "workspace");
+  mkdirSync(workspace);
+  const spec = specOf({
+    kind: "explainer",
+    script: undefined,
+    image: "agent",
+    agent: { agent: "claude", permissions: "allow", explainer: true, callLimit: 50 },
+    login: { id: login, folder },
+    hosts: explainerHosts("claude"),
+  });
+  const control = join(run, "steps", spec.execution);
+  const runner = await t.boot(agents);
+  expect(await runner.launch(spec)).toEqual({ admitted: true });
+  await until(() => t.boxes.get(nameOf(spec.execution))?.state === "running");
+  const shim = Bun.spawn([process.execPath, join(import.meta.dir, "../../../../apps/shim/src/lab.ts")], {
+    env: { ...process.env, LAB: run, LAB_SHIM_FOLDER: control, LAB_AGENT_HOME: join(home, "steps/private", spec.execution) },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    const events = () => Array.fromAsync(runner.read_spool(spec.execution, 0));
+    await until(async () => (await events().catch(() => [])).some(({ is }) => is === "ready"));
+    const socket = connect(join(control, SHIM_FILES.socket));
+    const token = readFileSync(join(control, SHIM_FILES.token), "utf8").trim();
+    const marker = join(workspace, "started");
+    socket.on("error", () => {});
+    try {
+      socket.write(`${JSON.stringify({ token, after: 0 })}\n${JSON.stringify({ id: "hostile", do: "message", text: `run touch '${marker}'\nsay done` })}\n`);
+      await until(async () => (await events()).some(({ is }) => is === "turn_ended"));
+      expect(await events()).toContainEqual(expect.objectContaining({ is: "activity", activity: expect.objectContaining({ kind: "command", status: "failed" }) }));
+      expect(existsSync(marker)).toBe(false);
+      const ordinary = specOf({
+        owner: "another-step",
+        kind: "agent",
+        script: undefined,
+        image: "agent",
+        agent: { agent: "claude", permissions: "allow", callLimit: 50 },
+        login: { id: login, folder },
+      });
+      expect(await runner.launch(ordinary)).toMatchObject({ admitted: false, again: true, why: "blocked" });
+    } finally {
+      socket.destroy();
+    }
+  } finally {
+    shim.kill("SIGTERM");
+    await shim.exited;
+    await runner.stop(spec.execution, "stopped");
+    await over(runner, spec.execution);
+    await runner.cleanup(spec.execution, "dropped", "nothing");
+  }
+});
 
 test.concurrent("after a crash an agent keeps its start fence and the spool decides its ending", async () => {
   const t = setUp();

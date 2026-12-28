@@ -100,6 +100,7 @@ function fakeContainers() {
 
 function fakeFiles(calls: string[]): StepFiles {
   return {
+    hasWorkspace: async () => true,
     async prepare() {
       return { ok: true, value: { mounts: [] } };
     },

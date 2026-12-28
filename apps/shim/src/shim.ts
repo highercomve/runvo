@@ -5,8 +5,9 @@ import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { AgentDriver, AgentProcess, AgentSession, Said } from "@runvo/agents";
 import { id, memoryText, REQUEST_LIMIT, reached, sessionTurn } from "@runvo/core";
-import { SHIM_FILES, type ShimAnswer, type ShimCommand, type ShimEvent, shimCommand, shimStart } from "@runvo/protocol";
+import { AGENT_HOMES, explainerCredential, SHIM_FILES, type ShimAnswer, type ShimCommand, type ShimEvent, shimCommand, shimStart } from "@runvo/protocol";
 import { z } from "zod";
+import { maskCredentials } from "./credentials";
 import { openLines } from "./files";
 import { readLines } from "./lines";
 import { endAll, type Running } from "./processes";
@@ -28,6 +29,7 @@ export type Surroundings = {
   mayCall(caller: Socket): boolean;
   waits?: Partial<typeof WAITS>;
   spoolLimit?: number;
+  credentialFile?: string;
 };
 const WAITS = {
   /** After the work limit: how long running calls may go on once the agent has started another one, and how many more it may start. */
@@ -69,6 +71,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   const driver = around.drivers[start.agent];
   if (!driver) throw new Error(`There is no agent "${start.agent}" in this image.`);
 
+  const home = AGENT_HOMES[start.agent];
+  const credentials = start.explainer && home ? maskCredentials(around.credentialFile ?? join(home.config, explainerCredential(start.agent))) : undefined;
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
   const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
@@ -113,6 +117,17 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     if (cut) return;
     const about = { number: progress.number + 1, at: Date.now() };
     let whole: ShimEvent = { ...about, ...event };
+    if (credentials) {
+      const mask = credentials();
+      if (whole.is === "turn_ended") {
+        if (whole.text) whole.text = mask.text(whole.text);
+        if (whole.reason) whole.reason = mask.text(whole.reason);
+        whole.calls = { ...whole.calls, open: whole.calls.open.map(mask.text), failed: whole.calls.failed.map(mask.text) };
+      } else if (whole.is === "activity") {
+        const { title, input, result } = whole.activity;
+        whole.activity = { ...whole.activity, title: mask.text(title), ...(input !== undefined && { input: mask.hide(input) }), ...(result !== undefined && { result: mask.hide(result) }) };
+      } else if (whole.is === "finished") whole.output = mask.text(whole.output);
+    }
     if (!spool.add(whole, (around.spoolLimit ?? SPOOL_LIMIT) - LAST_EVENT)) {
       whole = { ...about, is: "log_limit" };
       spool.add(whole);
@@ -138,7 +153,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   function watchLimit() {
     const over = progress.calls - callLimit;
     if (!progress.active || paused || over < 0) return;
-    if (!progress.running.size) return pause("work_limit");
+    if (start.explainer || !progress.running.size) return pause("work_limit");
     const now = () => {
       pause("work_limit");
       void endLeftovers();
@@ -212,7 +227,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       reached("shim.message_came");
       record({ is: "turn_began", turn: progress.turn + 1, message: command.id, ...(command.ownerAnswer && { ownerAnswer: true }) });
       reached("shim.turn_noted");
-      await session.send(command.text, command.id);
+      await session.send(credentials?.().text(command.text) ?? command.text, command.id);
       return { answer: { done: true }, callLimit };
     }
     if (command.turn < progress.turn) return no("newer_turn");
@@ -370,7 +385,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   async function run(agent: AgentDriver) {
     const control = join(folder, SHIM_FILES.socket);
     rmSync(control, { force: true });
-    await Promise.all([listenAt(control, onServer), listenAt(`\0${around.askSocket}`, onAgent)]);
+    await Promise.all([listenAt(control, onServer), ...(!start.explainer ? [listenAt(`\0${around.askSocket}`, onAgent)] : [])]);
     chmodSync(control, 0o660);
     const { agent: name, model, effort, permissions } = start;
     const resume = progress.turn ? progress.session : start.session;
@@ -387,8 +402,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       // After a restart the conversation goes on where it was, if it had begun.
       session: resume,
       sessionCheck,
-      folder: around.workspace,
-      tools: { name: "runvo", command: askCommand },
+      folder: start.explainer ? "/tmp" : around.workspace,
+      ...(start.explainer ? { explainer: true, explainerWorkspace: around.workspace } : { tools: { name: "runvo", command: askCommand } }),
       ...(start.memoryIndex && { memoryIndex: start.memoryIndex }),
       spawn(command, options) {
         if (cut) throw new Error("The shim has stopped.");
@@ -413,7 +428,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   }
   run(driver).catch((error) => {
     if (cut) return;
-    console.error(error);
+    console.error(start.explainer ? "The explainer could not continue." : error);
     void leave(1);
   });
 

@@ -41,6 +41,8 @@ export type StepLine = {
   ask?: { id: c.AskId; text: string; since: c.Time };
 };
 export type StepView = {
+  failureHelp?: string;
+  explain?: { available: boolean; reason?: string; latest?: c.FailureExplanation };
   skills?: string[];
   memories?: string[];
   name: c.StepName;

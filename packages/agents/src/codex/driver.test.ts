@@ -202,3 +202,20 @@ test("approved memory index is passed as Codex thread developer instructions", a
   expect(params.developerInstructions).toBe(index);
   await session.close();
 });
+
+test("the explainer disables Codex web search and starts without MCP servers", async () => {
+  const { home, session } = await talk({ explainer: true, tools: undefined });
+  const settings = await Bun.file(join(home, "settings.json")).json();
+  expect(settings.args).toContain('web_search="disabled"');
+  expect(settings.params.config).toMatchObject({ web_search: "disabled", mcp_servers: {}, project_doc_max_bytes: 0 });
+  expect(settings.params).toMatchObject({
+    sandbox: "read-only",
+    ephemeral: true,
+    isolatedDynamicTools: true,
+    environments: [],
+    baseInstructions: expect.any(String),
+    developerInstructions: expect.any(String),
+  });
+  expect(settings.params.dynamicTools.map(({ name }: { name: string }) => name)).toEqual(["list_checkout", "read_checkout", "search_checkout_file"]);
+  await session.close();
+});

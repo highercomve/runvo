@@ -583,7 +583,7 @@ function expire(change: Change) {
     } else {
       if (wait.for === "question") facts.closed = true;
       close(change, wait, "expired");
-      end(change, { state: "failed", reason: wait.for === "quota" ? "The usage limit wait expired." : "Expired." });
+      end(change, { state: "failed", reason: wait.for === "quota" ? "The usage limit wait expired." : wait.for === "sign_in" ? "The sign-in wait expired." : "Expired." });
     }
     if (facts.ending) return;
   }

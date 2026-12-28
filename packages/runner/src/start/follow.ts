@@ -134,19 +134,21 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     const runnerReason = row.signalled || OWN_REASONS.includes(row.reason ?? "") ? row.reason : undefined;
     await finish(
       row,
-      terminal && complete && proven
-        ? {
-            ending: {
-              known: true,
-              success: terminal === "finished" && runnerReason === undefined,
-              endedBeforeSignal: !row.signalled,
-              ...(runnerReason ? { reason: runnerReason } : terminal !== "finished" ? { reason: terminal } : {}),
-            },
-            log: "complete",
-            result: terminal === "finished" ? "complete" : "none",
-            spool: "complete",
-          }
-        : { ending: { known: false }, why: proven ? why : RESTARTED, log: "lost", result: "lost", spool: complete ? "complete" : "lost" },
+      row.explainerDiskMb !== undefined && runnerReason && proven && !terminal
+        ? { ending: forced(row), log: "lost", result: "none", spool: complete ? "complete" : "lost" }
+        : terminal && complete && proven
+          ? {
+              ending: {
+                known: true,
+                success: terminal === "finished" && runnerReason === undefined,
+                endedBeforeSignal: !row.signalled,
+                ...(runnerReason ? { reason: runnerReason } : terminal !== "finished" ? { reason: terminal } : {}),
+              },
+              log: "complete",
+              result: terminal === "finished" ? "complete" : "none",
+              spool: "complete",
+            }
+          : { ending: { known: false }, why: proven ? why : RESTARTED, log: "lost", result: "lost", spool: complete ? "complete" : "lost" },
     );
   }
 
@@ -176,7 +178,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     if (row.seconds !== undefined && row.sentAt !== undefined && endedAt !== undefined && endedAt > row.sentAt + row.seconds * 1000) return finish(row, failed("timeout"));
     if (row.cliQuestion && exit === 124) return finish(row, failed("timeout"));
     if (tooMuch) return finish(row, failed("log_limit"));
-    if (exit !== 0) return finish(row, failed(`exit code ${exit}`));
+    if (exit !== 0) return finish(row, failed(oom ? "It ran out of memory." : `exit code ${exit}`));
     return finish(row, { ending: { known: true, success: true, endedBeforeSignal: true }, log, result: "complete" });
   }
 

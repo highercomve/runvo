@@ -1,10 +1,11 @@
 import { ok, type Result, refuse } from "@runvo/core";
 import type { AccountFacts, DriverFacts, ModelChoice } from "@runvo/ports";
+import { CLAUDE_RUN_HOSTS } from "@runvo/protocol";
 import { z } from "zod";
 import { jsonIn } from "./messages";
 
 /** Seen in M0: the first for the work, the second for signing in and renewing the login. */
-const hosts = ["api.anthropic.com", "platform.claude.com"];
+const hosts = CLAUDE_RUN_HOSTS;
 const facts: DriverFacts = {
   name: "Claude Code",
   hosts: { run: hosts, signIn: hosts },

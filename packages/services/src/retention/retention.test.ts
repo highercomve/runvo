@@ -246,6 +246,21 @@ test("checkoutFile is pinned while run exists and deleted via still-to-delete wh
   expect(backend.asked.filter((a) => a.request === "delete_files")).toHaveLength(1);
 });
 
+test("a failed run's checkout expires with Restart when no explanation is active", async () => {
+  const ports = makePorts();
+  const { clock, store } = ports;
+  const checkoutFile = "01890000-0000-7000-8000-000000000099" as FileId;
+  store.change((tx) => {
+    const run = { ...twoStepRun([failedTry(1, clock.now())], "failed"), checkoutFile, trust: "trusted" as const };
+    tx.table("runs").add(run);
+    tx.table("generations").add({ id: checkoutFile, run: RUN, step: "checkout" as StepName, execution: EXEC_1, state: "published", at: clock.now() });
+    syncPins(tx, run);
+  });
+  clock.pass(400 * DAY_MS);
+  expect((await tidyUp(ports)).generationsRemoved).toBe(1);
+  expect(store.read((tx) => tx.table("generations").get(checkoutFile)?.state)).toBe("removed");
+});
+
 const failedTry = (n: number, end: number): Attempt => ({
   id: `01890000-0000-7000-8000-0000000003${String(n).padStart(2, "0")}` as AttemptId,
   step: "test" as StepName,

@@ -12,9 +12,10 @@ export type Said =
   | { is: "asks"; ask: c.AskId; kind: "permission"; text: string }
   | { is: "settled"; ask: c.AskId };
 export type StartOptions = Omit<ShimStart, "execution" | "callLimit" | "seconds" | "env"> & {
+  explainerWorkspace?: string;
   folder: string;
   /** Our own tools for the agent (`ask_human`), as the command of an MCP server that speaks over its standard input and output. */
-  tools: { name: string; command: string[] };
+  tools?: { name: string; command: string[] };
   /** Starts a program as the agent's user, with the step's variables. What is in `env` counts more. File readers and other programs before the CLI use `helper`. */
   spawn(command: string[], options: { cwd: string; env: Record<string, string>; helper?: true }): AgentProcess;
 };

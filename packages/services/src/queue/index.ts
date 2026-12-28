@@ -19,7 +19,7 @@ export function isRunQuiet(tx: ReadTx, run: Row<"runs">): boolean {
   return tx
     .table("executions")
     .find({ run: run.id })
-    .every((execution) => !execution.facts || execution.facts.state === "over" || execution.facts.state === "never_started");
+    .every((execution) => execution.cleaned || !execution.facts || execution.facts.state === "over" || execution.facts.state === "never_started");
 }
 
 /** Current holder and FIFO waiting line for a queue key. Queries only active queue rows via `runs_queue_key_state`. */

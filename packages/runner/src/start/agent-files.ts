@@ -1,9 +1,9 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, chown, mkdir, open, unlink } from "node:fs/promises";
+import { chmod, chown, mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
-import { AGENT_HOMES, AGENT_USER, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
+import { AGENT_HOMES, AGENT_USER, explainerCredential, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
 import { stepEnvironment } from "../files";
 import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tree";
 import type { RunnerSettings } from "../interfaces";
@@ -35,6 +35,34 @@ async function save(path: string, value: string, group: number) {
     if (process.getuid?.() === 0) await file.chown(0, group);
     await file.chmod(0o640);
     await file.writeFile(value);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
+async function readCredential(path: string) {
+  const from = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined);
+  if (!from) throw new Refused(400, "The login is missing. Sign in again.");
+  try {
+    const info = await from.stat();
+    if (!info.isFile() || info.nlink !== 1 || info.size > 1024 * 1024) throw new Refused(400, "The login file can't be used. Sign in again.");
+    const data = Buffer.alloc(info.size + 1);
+    const { bytesRead } = await from.read(data);
+    if (bytesRead !== info.size) throw new Refused(400, "The login changed. Try again.");
+    return data.subarray(0, bytesRead);
+  } finally {
+    await from.close();
+  }
+}
+
+const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
+
+async function writeCredential(path: string, data: Uint8Array) {
+  const file = await open(path, "wx", 0o600);
+  try {
+    if (process.getuid?.() === 0) await file.chown(AGENT_USER, AGENT_USER);
+    await file.writeFile(data);
     await file.sync();
   } finally {
     await file.close();
@@ -116,7 +144,21 @@ export function agentFiles(settings: RunnerSettings) {
       } else if (!(await safeDirectory(join(homeFolder, "steps"))) || !(await safeDirectory(join(homeFolder, "steps/login-1"))) || !(await safeDirectory(login))) {
         throw new Refused(400, "The login folder is missing.");
       }
-      const mounts = [mount(folder, layout.config, !signIn && !spec.agent && !layout.renewsWhenAsked)];
+      const isolatedLogin = spec.kind === "explainer" && session ? privatePath(session) : undefined;
+      if (isolatedLogin) {
+        await directory(join(homeFolder, "steps/private"), 0o700);
+        const isolated = join(homeFolder, isolatedLogin);
+        const name = explainerCredential(cli);
+        const data = await readCredential(join(login, name));
+        await directory(isolated, 0o700, AGENT_USER, AGENT_USER);
+        await writeCredential(join(isolated, name), data);
+        if (cli === "codex") await directory(join(isolated, "log"), 0o700, AGENT_USER, AGENT_USER);
+        await directory(steps, 0o2750, 0, serverGroup);
+        const root = runPath(spec.execution);
+        await directory(root, 0o2750, 0, serverGroup);
+        await save(join(root, "login-digest"), digest(data), 0);
+      }
+      const mounts = [mount(isolatedLogin ?? folder, layout.config, !signIn && !spec.agent && !layout.renewsWhenAsked)];
       async function checkTarget(name: string) {
         let path = login;
         for (const part of name.split("/")) {
@@ -134,7 +176,7 @@ export function agentFiles(settings: RunnerSettings) {
       if (useSkills && nested) await checkTarget(nested);
       const set = useSkills && shared ? await shared.prepare(useSkills) : undefined;
       const sharedMount = (subpath: string, at: string): Mount => ({ volume: `${settings.installation}-agent-shared`, subpath, at, readOnly: true });
-      if (layout.empty?.length) {
+      if (!isolatedLogin && layout.empty?.length) {
         const empty = "steps/empty";
         await directory(join(homeFolder, empty), 0o755);
         for (const name of layout.empty) {
@@ -154,8 +196,8 @@ export function agentFiles(settings: RunnerSettings) {
       if (!spec.agent || !session) return mounts;
       const privateFolder = privatePath(session);
       await directory(join(homeFolder, "steps/private"), 0o700);
-      await directory(join(homeFolder, privateFolder), 0o700);
-      for (const name of layout.private) {
+      if (!isolatedLogin) await directory(join(homeFolder, privateFolder), 0o700);
+      for (const name of isolatedLogin ? [] : layout.private) {
         // Docker must not resolve a symlink supplied by a sign-in CLI at a mount target.
         await checkTarget(name);
         const parts = name.split("/");
@@ -180,6 +222,36 @@ export function agentFiles(settings: RunnerSettings) {
       await syncDirectory(steps);
       mounts.push({ volume: `${settings.installation}-run`, subpath: `steps/${spec.execution}`, at: SHIM_FOLDER, readOnly: false });
       return mounts;
+    },
+    async keepRenewedLogin(cli: string, session: ExecutionId, folder: string) {
+      const homeFolder = home(cli)?.homeFolder;
+      const root = await checkRun(session);
+      if (!homeFolder || !root || !loginExecution(folder)) return;
+      const login = join(homeFolder, folder);
+      if (!(await safeDirectory(join(homeFolder, "steps"))) || !(await safeDirectory(join(homeFolder, "steps/login-1"))) || !(await safeDirectory(login))) return;
+      const original = await readCredential(join(root, "login-digest")).catch(() => undefined);
+      if (!original) return;
+      const name = explainerCredential(cli);
+      const active = join(login, name);
+      const current = await readCredential(active).catch(() => undefined);
+      if (!current || digest(current) !== original.toString()) return;
+      const isolated = join(homeFolder, privatePath(session));
+      if (!(await safeDirectory(isolated))) return;
+      const renewed = await readCredential(join(isolated, name)).catch(() => undefined);
+      if (!renewed || renewed.equals(current)) return;
+      try {
+        const value: unknown = JSON.parse(renewed.toString());
+        if (!value || typeof value !== "object" || Array.isArray(value)) return;
+      } catch {
+        return; // The CLI may have been stopped during a write.
+      }
+      const temp = join(login, `.runvo-renewed-${session}`);
+      await unlink(temp).catch((error: unknown) => {
+        if (errorCode(error) !== "ENOENT") throw error;
+      });
+      await writeCredential(temp, renewed);
+      await rename(temp, active);
+      await syncDirectory(login);
     },
     async alive(execution: ExecutionId) {
       const root = await checkRun(execution);

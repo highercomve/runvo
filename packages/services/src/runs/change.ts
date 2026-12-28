@@ -325,6 +325,7 @@ export function startWaiting(tx: Tx) {
     return waiting.slice(0, Math.max(0, free));
   });
   for (const row of next) {
+    if (row.explanation) continue;
     const run = tx.table("runs").get(row.run);
     const attempt = run?.facts.attempts.find((entry) => entry.id === row.attempt);
     if (!attempt) continue;

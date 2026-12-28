@@ -13,6 +13,7 @@ import { signInEnded } from "../system";
 import { endToolCheck } from "../tools";
 import { toolForStep, toolStillAllowed } from "../tools/step";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
+import { makeExplainer } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
 
@@ -26,6 +27,7 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "expire_resume",
   "expire_approval",
   "stop",
+  "stop_explanation",
   "raise_epoch",
   "lock_runner",
   "schedule_due",
@@ -43,6 +45,7 @@ const REFUSED = {
   blocked: "This step may not start any more.",
   update: "Runvo is being updated.",
   login_changed: "The login has changed.",
+  checkout_missing: "The checkout is missing.",
   disk_full: "The disk is full.",
   locked: "The app is locked.",
   other_run: "The runner knows this start as another run.",
@@ -59,6 +62,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   const { store, files, backend, clock } = ports;
   const theirs = jobsOfServices(ports);
   const prepareTool = toolForStep(ports);
+  const explain = makeExplainer(ports, () => all().connections);
   const life: Life = { over: false, connection: 0, ready: false };
   let compared = false;
   let notConnected: (() => void) | undefined;
@@ -236,7 +240,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   /** From here on nothing of an earlier round of this step can start, and what runs is told to stop. */
   async function endOldRounds({ run, attempt }: Step) {
     await backend.raise_epoch({ owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch });
-    const old = store.read((tx) => tx.table("executions").find({ run: run.id, step: attempt.step })).filter((entry) => entry.epoch < attempt.epoch && !entry.logOver);
+    const old = store.read((tx) => tx.table("executions").find({ run: run.id, step: attempt.step })).filter((entry) => !entry.explanation && entry.epoch < attempt.epoch && !entry.logOver);
     for (const { id } of old) await backend.stop(id, "restarted");
     return old;
   }
@@ -422,6 +426,14 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   async function perform({ run, job }: Taken, task: Task): Promise<void> {
     switch (job.do) {
+      case "explain_failure":
+        return explain(job.execution, task, () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby());
+      case "stop_explanation": {
+        const checkout = store.read((tx) => tx.table("executions").get(job.execution)?.explanation?.checkout);
+        await backend.stop(job.execution, "stopped");
+        if (checkout) await backend.stop(checkout.execution, "stopped");
+        return task.done();
+      }
       case "push":
         return sendPush(ports, job.batch, task);
       case "look_again":
@@ -495,6 +507,9 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   /** Tells the runner every Stop and new round that it hasn't confirmed. Their jobs note the answer. */
   async function sendFences() {
+    for (const row of store.read((tx) => tx.table("executions").find({ logOver: false }))) {
+      if (row.explanation && (row.stopReason || row.explanation.result)) await backend.stop(row.id, "explanation ended");
+    }
     for (const run of store.read(unfinishedRuns)) {
       for (const attempt of run.facts.attempts) {
         if (attempt.epochConfirmed === false) await endOldRounds({ run, attempt });
@@ -571,7 +586,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (life.connection === connection) life.ready = false;
         return;
       }
-      const rows = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => row.facts || row.stopReason);
+      const rows = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => !row.explanation && (row.facts || row.stopReason));
       for (const row of rows) if (follows(row.id) || (await openLog(row))) open.push(row.id);
       const locked = all().system.locked();
       if (locked !== undefined) await backend.lock(locked);

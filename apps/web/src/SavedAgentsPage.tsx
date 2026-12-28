@@ -11,6 +11,7 @@ const templates = [
   { name: "code-reviewer", purpose: "Code reviewer", instructions: "Review the changes for bugs, regressions, and missing tests. Report actionable findings with file and line references." },
   { name: "security-reviewer", purpose: "Security reviewer", instructions: "Review the changes for security risks. Describe each finding, its impact, and how to fix it." },
   { name: "summary-writer", purpose: "Summary writer", instructions: "Summarize the work and results. Note what changed, what was verified, and what still needs attention." },
+  { name: "failure-explainer", purpose: "Failure explainer", instructions: "Find the most likely cause of the failure. Base the explanation on the evidence and suggest one small fix if you can." },
 ];
 
 const labels: Record<keyof SavedAgentDefinition, string> = {
@@ -179,7 +180,12 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
               if (!template) return;
               setName(template.name);
               setPurpose(template.purpose);
-              setDefinition({ cli: templateCli?.agent ?? "", instructions: template.instructions });
+              const supported = (agent: string | undefined) => agent === "claude" || agent === "codex";
+              const chosen =
+                template.name === "failure-explainer" && !supported(templateCli?.agent)
+                  ? (clis.find((agent) => agent.state === "ready" && supported(agent.agent)) ?? clis.find((agent) => supported(agent.agent)))
+                  : templateCli;
+              setDefinition({ cli: chosen?.agent ?? "", instructions: template.instructions });
               setSchema("");
             }}
           >

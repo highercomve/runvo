@@ -925,6 +925,19 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         runSql("UPDATE executions SET body = ? WHERE id = ?", JSON.stringify({ ...execution, logOver: true, logMissing: "Missing from backup.", logDeleted: true }), row.id);
       }
 
+      // The restored server has no live helper or login to rejoin.
+      db.run(
+        `UPDATE executions SET body = json_set(
+        json_remove(body, '$.slotAt', '$.waitReason', '$.login', '$.stopReason', '$.explanation.input', '$.explanation.instructions', '$.explanation.checkout'),
+        '$.logOver', json('true'), '$.cleaned', json('true'), '$.filesGone', json('true'), '$.end', ?,
+        '$.explanation.result', json(COALESCE(json_extract(body, '$.explanation.result'),
+          '{"state":"failed","reason":"The explanation was interrupted by restore."}')))
+        WHERE json_type(body, '$.explanation') = 'object' AND json_extract(body, '$.cleaned') = 0`,
+        [now],
+      );
+
+      db.run("DELETE FROM executions WHERE json_type(body, '$.explanation') = 'object' AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = json_extract(executions.body, '$.run'))");
+
       // Invalidate everything given out before
       db.run("DELETE FROM jobs");
       db.run("DELETE FROM sessions");

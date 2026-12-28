@@ -17,6 +17,8 @@ export type Entry = JournalRow & {
   toolFolders?: { id: string; folder: string }[];
   toolHost?: string;
   agent?: true;
+  checkoutMissing?: true;
+  explainerDiskMb?: number;
   skills?: string;
   memories?: string;
   cli?: string;

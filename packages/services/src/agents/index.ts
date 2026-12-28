@@ -3,6 +3,7 @@ import { type AgentName, type LoginId, ok, refuse } from "@runvo/core";
 import type { ReadTx, Row, Tx } from "@runvo/ports";
 import type { Agents, Make } from "../interfaces";
 import { agentLimit, apply, mark, readyLogin, workingWith } from "../runs/change";
+import { stopExplanation } from "../runs/explainer";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { makeLines } from "./line";
 import { askModels, changeLogin, dropSignIn, ensureLogin, makeLoginJobs, openLoginTerminal, removeFolder } from "./logins";
@@ -42,7 +43,12 @@ export const makeAgents: Make<Agents> = (ports, all) => {
 
   /** Steps that work with it stop. What waits, waits for the next sign-in. */
   function stopSteps(tx: Tx, login: Row<"logins">) {
-    for (const { run, attempt: id } of workingOn(tx, login)) {
+    for (const row of workingOn(tx, login)) {
+      if (row.explanation) {
+        stopExplanation(tx, clock, row);
+        continue;
+      }
+      const { run, attempt: id } = row;
       const attempt = tx
         .table("runs")
         .get(run)

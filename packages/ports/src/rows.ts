@@ -191,6 +191,16 @@ export interface Tables {
     secretRefs?: { id: import("@runvo/core").SecretId; version: number; as: string }[];
     facts?: ExecutionFacts;
     stopReason?: string;
+    explanation?: {
+      source: AttemptId;
+      model?: string;
+      effort?: string;
+      instructions?: string;
+      input?: { lines: string[]; note?: string };
+      checkoutNote?: string;
+      checkout?: { execution: ExecutionId; file: FileId; ready?: boolean };
+      result?: import("@runvo/core").FailureExplanation;
+    };
     position: number;
     logOver: boolean;
     logMissing?: string;

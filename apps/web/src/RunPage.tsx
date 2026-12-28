@@ -20,6 +20,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ActivityPanel } from "./ActivityPanel";
 import { AskCard } from "./AskCard";
 import { AskPill, breakableName, CheckingBanner, DrawingView, localTime, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
+import { FailureExplanation } from "./FailureExplanation";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 const ROW_HEIGHT = 20;
@@ -628,6 +629,7 @@ export function RunPage({
   const run = state.run.value;
   const pickedName = state.picked;
   const pickedStep = run.steps.find((s) => s.name === pickedName);
+  const pickedAttempt = pickedStep?.attempt;
   const quotaTime = pickedStep?.quotaExpiresAt ?? pickedStep?.quotaUntil;
   const quotaReset = quotaTime === undefined ? undefined : localTime(quotaTime, ["en-GB"]);
   const executionId = pickedStep?.executions.at(-1);
@@ -906,10 +908,17 @@ export function RunPage({
                   {quotaReset.sameDay ? "" : ` on ${quotaReset.date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}.
                 </p>
               </div>
+            ) : pickedStep?.failureHelp ? (
+              <p className="text-sm" style={{ color: "var(--bad)" }}>
+                {showHiddenChars(pickedStep.failureHelp)}
+              </p>
             ) : pickedStep?.reason ? (
               <p className="text-sm" style={{ color: pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
                 {showHiddenChars(pickedStep.reason)}
               </p>
+            ) : null}
+            {pickedStep?.explain && pickedAttempt && screen ? (
+              <FailureExplanation key={pickedStep.attempt} view={pickedStep.explain} device={device} busy={busy || stopping} onPress={(stop) => screen.explain(pickedStep.name, pickedAttempt, stop)} />
             ) : null}
             {pickedStep?.inDoubt && pickedStep.inDoubt.length > 0 ? (
               <section className="rounded-lg border p-4 space-y-2" aria-label="In doubt" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>

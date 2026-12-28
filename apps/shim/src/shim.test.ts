@@ -6,6 +6,22 @@ import { cleanUp, done, lab, line, no, token, until } from "./lab-line";
 
 cleanUp();
 
+test("row 68: an explainer refuses model-directed commands and reads outside the checkout", async () => {
+  const at = lab({ explainer: true });
+  const credential = ["opaque", "fixture", "value"].join("-");
+  writeFileSync(join(at.folder, "home", ".credentials.json"), JSON.stringify({ accessToken: credential }));
+  at.start();
+  const server = await line(at.folder);
+  const request = JSON.stringify({ name: "Read", input: { file_path: join(at.folder, "home", ".credentials.json") } });
+  expect(await server.ask({ do: "message", text: `run touch '${at.file("started")}'\nuse ${request}\nsay-login-fixture` })).toEqual(done);
+  await until("the explainer ends its turn", () => at.count("turn_ended") === 1);
+  expect(at.last("turn_ended")).toMatchObject({ text: "Cause: ***" });
+  const refusals = at.events().filter((event) => event.is === "activity" && event.activity.status === "failed");
+  expect(refusals).toHaveLength(2);
+  expect(() => statSync(at.file("started"))).toThrow();
+  expect(readFileSync(at.spool, "utf8").includes(credential)).toBe(false);
+});
+
 test("prompt, answer and finish: every event is numbered, and the program ends with 0", async () => {
   const at = lab();
   const shim = at.start();

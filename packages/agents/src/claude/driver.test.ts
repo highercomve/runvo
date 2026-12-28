@@ -387,3 +387,13 @@ test("approved memory index is passed in Claude's appended system prompt", async
   expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(index);
   await session.close();
 });
+
+test("the explainer disables Claude web search and only allows local read tools", async () => {
+  const { turn, home, session } = await talk({ explainer: true, tools: undefined });
+  await turn("say Done");
+  const args: string[] = JSON.parse(readFileSync(join(home, "projects", "starts"), "utf8"));
+  expect(args).toContain("--disable-slash-commands");
+  expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
+  expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]));
+  await session.close();
+});

@@ -83,3 +83,12 @@ test("the public address has no setup and no pairing", () => {
   expect(can(me("public_app"), "person.pair")).toBe("no");
   expect(can(me("public_app"), "person.sign_in")).toBe("yes");
 });
+
+test("only the owner in the app may explain a failure or stop an explanation", () => {
+  for (const button of ["explain_failure", "stop_explanation"]) {
+    for (const entry of entries) expect(can(me(entry), "run.press", [button])).toBe(entry === "app" || entry === "public_app" ? "yes" : "no");
+    expect(can(agent, "run.press", [button])).toBe("no");
+    const key = { ...me("app"), key: { id: "key", name: "CLI", may: "read_and_run" as const, projects: "all" as const } };
+    expect(can(key, "run.press", [button])).toBe("no");
+  }
+});

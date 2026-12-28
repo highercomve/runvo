@@ -1,9 +1,10 @@
 import { ok, type Result, refuse } from "@runvo/core";
 import type { AccountFacts, DriverFacts, ModelChoice } from "@runvo/ports";
+import { CODEX_RUN_HOSTS } from "@runvo/protocol";
 import { z } from "zod";
 import { jsonIn } from "../claude/messages";
 
-const hosts = ["chatgpt.com", "auth.openai.com"];
+const hosts = CODEX_RUN_HOSTS;
 const facts: DriverFacts = {
   name: "Codex",
   hosts: { run: hosts, signIn: hosts },

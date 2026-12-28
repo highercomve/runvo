@@ -8,6 +8,7 @@ import { byOwner, startKeyOf, startRun } from "../starts/request";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
 import { addJobs, apply, unfinishedRuns } from "./change";
+import { pressExplanation, stopExplanation } from "./explainer";
 import { previewOf, runLine, runView } from "./view";
 import { makeWork } from "./work";
 
@@ -82,6 +83,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       return id;
     },
     stopAll(tx) {
+      for (const row of tx.table("executions").find({ logOver: false })) if (row.explanation) stopExplanation(tx, clock, row);
       for (const row of unfinishedRuns(tx)) {
         if (row.queueState === "waiting") {
           const { queueState: _, ...rest } = row;
@@ -111,10 +113,15 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         return row ? ok(runView(tx, row, ports.agents)) : missing();
       });
     },
-    async "run.press"(who, { id, button, step, basis, sendAgain }, request) {
+    async "run.press"(who, { id, button, step, basis, sendAgain, failedAttempt, explanation }, request) {
       const pressed = store.change((tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
+        if (button === "explain_failure" || button === "stop_explanation") {
+          if (button === "explain_failure" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
+          const answer = pressExplanation(tx, ports, row, who, step, failedAttempt, button === "stop_explanation", explanation);
+          return answer.ok ? ok(runView(tx, row, ports.agents)) : answer;
+        }
         if (button !== "stop_run" && button !== "stop_step" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
         if (who.key && button !== "stop_run" && button !== "stop_step" && all().system.pausedAt(row.project, clock.now())) return refuse("paused", "Runvo is paused.");
         let shown: RunId | undefined = id;
@@ -174,10 +181,16 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             if (!done.ok) return done;
           }
         }
+        if (button === "stop_run" || button === "stop_step") {
+          for (const execution of tx.table("executions").find({ run: id, logOver: false })) {
+            if (execution.explanation && (button === "stop_run" || execution.step === step)) stopExplanation(tx, clock, execution);
+          }
+        }
         const now = shown && tx.table("runs").get(shown);
         return now ? ok({ ...runView(tx, now, ports.agents), ...(checking && { checking }) }) : missing();
       });
-      if (pressed.ok) reached(button === "restart_run" ? "server.start_saved" : button === "stop_run" || button === "stop_step" ? "server.stop_saved" : "server.restart_saved");
+      if (pressed.ok && button !== "explain_failure")
+        reached(button === "restart_run" ? "server.start_saved" : button === "stop_run" || button === "stop_step" || button === "stop_explanation" ? "server.stop_saved" : "server.restart_saved");
       return pressed;
     },
     async "run.log"(_who, { execution, from }) {

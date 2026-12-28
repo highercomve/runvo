@@ -72,6 +72,7 @@ export const shimStart = z.strictObject({
     })
     .optional(),
   permissions: z.enum(["allow", "ask"]),
+  explainer: z.literal(true).optional(),
   remember: z.literal(true).optional(),
   memoryIndex: z
     .string()

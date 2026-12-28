@@ -126,7 +126,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
     const subject = { ...(owner && { owner }), ...(project && { project }), ...(typeof button === "string" && { fields: [button] }) };
     const verdict = accessRules.can(who.caller, action, subject);
-    const needsSession = action.startsWith("notification.") || action.startsWith("skill.") || action.startsWith("knowledge.");
+    const needsSession = button === "explain_failure" || button === "stop_explanation" || action.startsWith("notification.") || action.startsWith("skill.") || action.startsWith("knowledge.");
     if (verdict === "yes" && (!needsSession || (who.session && !who.caller.key))) return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
@@ -177,7 +177,13 @@ export const makeDoor: Make<Door> = (ports, all) => {
       }
       // These writes save their audit record in the same transaction.
       const audited =
-        action.startsWith("skill.") || action.startsWith("knowledge.") || action.startsWith("tool.") || action === "agent.save" || action === "agent.archive" || action === "agent.delete";
+        action.startsWith("skill.") ||
+        action.startsWith("knowledge.") ||
+        action.startsWith("tool.") ||
+        action === "agent.save" ||
+        action === "agent.archive" ||
+        action === "agent.delete" ||
+        (action === "run.press" && "button" in input && input.button === "explain_failure");
       if (!audited || !result.ok) record(caller, action, input, true);
       store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
       return result;

@@ -541,3 +541,52 @@ dockerTest(
   },
   60_000,
 );
+
+dockerTest(
+  "explainer mounts the clean checkout read-only and never mounts failed-step files (row 68)",
+  async () => {
+    await withDocker(async (helper) => {
+      const files = makeStepFiles(settings, helper);
+      const checkout = launch();
+      const clean = fileId();
+      expect((await files.prepare(checkout, [])).ok).toBe(true);
+      const workspace = (execution: string) => join(root, "attempts", execution, "copy", "workspace");
+      await writeFile(join(workspace(checkout.execution), "source.txt"), "commit source");
+      expect((await files.publish(checkout.execution, clean)).ok).toBe(true);
+
+      const failed = await prepareNext(files, clean);
+      await writeFile(join(workspace(failed.execution), "step-output.txt"), "only on the failed step");
+      const explainer = launchSpec.parse({
+        ...launch(),
+        kind: "explainer",
+        image: "agent",
+        login: { id: Bun.randomUUIDv7(), folder: "test" },
+        agent: { agent: "codex", permissions: "allow", explainer: true, callLimit: 50 },
+        files: { from: clean, siblings: {} },
+      });
+      const prepared = await files.prepare(explainer, []);
+      if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
+      const mounts = prepared.value.mounts.flatMap(({ volume, subpath, at, readOnly }) => ["--mount", `type=volume,src=${volume},dst=${at},volume-subpath=${subpath}${readOnly ? ",readonly" : ""}`]);
+      expect(
+        await docker(
+          "run",
+          "--rm",
+          "--label",
+          "runvo-test=R6",
+          "--network",
+          "none",
+          "--user",
+          "1000:1000",
+          "--read-only",
+          ...mounts,
+          "--entrypoint",
+          "/bin/sh",
+          "harnessnitor-m0",
+          "-ec",
+          "test \"$(cat /workspace/source.txt)\" = 'commit source'; test ! -e /workspace/step-output.txt; if touch /workspace/other; then exit 8; fi; touch /tmp/scratch",
+        ),
+      ).toMatchObject({ code: 0 });
+    });
+  },
+  30_000,
+);
