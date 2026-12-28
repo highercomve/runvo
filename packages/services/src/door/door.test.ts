@@ -66,8 +66,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "tool.sign_in": { tool: "gh" },
   "knowledge.search": {},
   "knowledge.get": { id },
-  "knowledge.save": { entry: { kind: "lesson", topic: "t", title: "t", appliesWhen: "", body: "b", fromInternet: false, sources: [] } },
-  "knowledge.decide": { ids: [id], decision: "approve" },
+  "knowledge.save": { project: null, entry: { title: "t", appliesWhen: "When it applies.", body: "b" } },
+  "knowledge.decide": { items: [{ id, version: 1 }], decision: "approve" },
   "knowledge.link": { from: id, to: id, how: "h" },
   "chat.list": {},
   "chat.open": { id },
@@ -263,4 +263,24 @@ test("only the owner in an app session can write skills and the changes are audi
     ["skill.switch", target.id],
     ["skill.delete", target.id],
   ]);
+});
+
+test("memory writes require the signed-in owner, including decisions made with a CLI key", async () => {
+  const { door, visitor, owner, audit } = await start();
+  const app = visitor(owner);
+  const { session: _, ...withoutSession } = app;
+  const cli = { ...app, caller: { actor: { user: owner }, entry: "cli", key: { id, name: "CLI", may: "read_and_run", projects: "all" } } } satisfies Visitor;
+  const save = { project: null, entry: { title: "Cache", appliesWhen: "When running the tests.", body: "Start the local cache." } };
+  expect(code(await door.handle(withoutSession, "knowledge.save", save, request(1)))).toBe("not_allowed");
+  expect(code(await door.handle(cli, "knowledge.save", save, request(1)))).toBe("not_allowed");
+  const result = await door.handle(app, "knowledge.save", save, request(1));
+  if (!result.ok) throw new Error("The memory was not added");
+  const items = [{ id: result.value.id, version: result.value.version }];
+  expect(code(await door.handle(cli, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("not_allowed");
+  expect(code(await door.handle(app, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("ok");
+  expect(
+    audit()
+      .filter(({ about, allowed }) => allowed && about === result.value.id)
+      .map(({ action }) => action),
+  ).toEqual(["knowledge.save", "knowledge.decide"]);
 });

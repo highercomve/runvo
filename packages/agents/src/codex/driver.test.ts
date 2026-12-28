@@ -190,3 +190,11 @@ test("a legacy rollout without an end cannot resume without a verification recor
   writeFileSync(file, '{"type":"session_meta","payload":{"history_mode":"legacy"}}\n{"type":"event_msg","payload":{"type":"task_started","turn_id":"cut"}}\n');
   await expect(talk({ session: first.ready.session }, first.home)).rejects.toThrow("saved conversation is missing");
 });
+
+test("approved memory index is passed as Codex thread developer instructions", async () => {
+  const index = "Approved memories\n- Cache | /runvo/memories/global/one.md";
+  const { session, home } = await talk({ memoryIndex: index });
+  const { params } = await Bun.file(join(home, "settings.json")).json();
+  expect(params.developerInstructions).toBe(index);
+  await session.close();
+});

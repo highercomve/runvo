@@ -1,7 +1,8 @@
 import type { AskId, Given, Time } from "./base";
 import type { AttemptState } from "./runs";
 
-export type ActivityKind = "message" | "thinking" | "tool_call" | "mcp_call" | "command" | "file_edit" | "search" | "subagent" | "permission" | "question" | "plan" | "usage" | "error" | "unknown";
+export type ActivityKind =
+  "message" | "thinking" | "tool_call" | "mcp_call" | "command" | "file_edit" | "search" | "subagent" | "permission" | "question" | "memory" | "plan" | "usage" | "error" | "unknown";
 /** One format for what any agent does. Drivers write it, the activity view draws it. */
 export type Activity = { id: string; parent?: string; kind: ActivityKind; status: "running" | "done" | "failed"; title: string; begin: Time; end?: Time; input?: unknown; result?: unknown };
 
@@ -33,7 +34,7 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
       used?: AgentUse;
     }
   | { is: "activity"; activity: Activity; savedCall?: string }
-  | { is: "asks"; ask: AskId; kind: "question" | "permission"; text: string; choices?: string[] }
+  | { is: "asks"; ask: AskId; kind: "question" | "permission"; text: string; choices?: string[]; memories?: { open: number; all: number } }
   | { is: "settled"; ask: AskId }
   | { is: "checkpointed" }
   | { is: "checkpoint_failed" }

@@ -11,6 +11,7 @@ import { GoLivePage } from "./GoLivePage";
 import { HomePage } from "./HomePage";
 import { InboxPage } from "./InboxPage";
 import { KeysPage } from "./KeysPage";
+import { MemoriesPage } from "./MemoriesPage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
 import { RecoveryPage } from "./RecoveryPage";
@@ -113,6 +114,7 @@ function buildRouter(client: Client, device: Device) {
         <AgentsPage
           client={client}
           onHome={() => void navigate({ to: "/" })}
+          onOpenMemories={() => void navigate({ to: "/agents/memories" })}
           onOpenSkills={() => void navigate({ to: "/agents/skills" })}
           onOpenTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })}
         />
@@ -126,6 +128,41 @@ function buildRouter(client: Client, device: Device) {
     component: function SkillsRoute() {
       const navigate = useNavigate();
       return <SkillsPage client={client} onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents" })} />;
+    },
+  });
+
+  const globalMemoriesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/memories",
+    component: function GlobalMemoriesRoute() {
+      const navigate = useNavigate();
+      return (
+        <MemoriesPage
+          client={client}
+          onHome={() => void navigate({ to: "/" })}
+          onBack={() => void navigate({ to: "/agents" })}
+          onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
+        />
+      );
+    },
+  });
+
+  const projectMemoriesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/projects/$projectId/memories",
+    component: function ProjectMemoriesRoute() {
+      const navigate = useNavigate();
+      const { projectId } = projectMemoriesRoute.useParams();
+      return (
+        <MemoriesPage
+          key={projectId}
+          client={client}
+          project={id<"project">().parse(projectId)}
+          onHome={() => void navigate({ to: "/" })}
+          onBack={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
+          onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
+        />
+      );
     },
   });
 
@@ -150,6 +187,7 @@ function buildRouter(client: Client, device: Device) {
         <ProjectPage
           client={client}
           projectId={pid}
+          onOpenMemories={() => void navigate({ to: "/projects/$projectId/memories", params: { projectId } })}
           onHome={() => void navigate({ to: "/" })}
           onNewPipeline={() => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId } })}
           onOpenPipeline={(id) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } })}
@@ -292,6 +330,8 @@ function buildRouter(client: Client, device: Device) {
       inboxRoute,
       agentsRoute,
       skillsRoute,
+      globalMemoriesRoute,
+      projectMemoriesRoute,
       terminalSignInRoute,
       projectRoute,
       newPipelineRoute,

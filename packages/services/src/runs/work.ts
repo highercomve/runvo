@@ -1,13 +1,14 @@
-import { type AgentCommand, type AgentEvent, type AgentJob, type Attempt, type AttemptId, type ExecutionId, type FileId, ok, type RunJob, reached } from "@runvo/core";
+import { type AgentCommand, type AgentEvent, type AgentJob, type Attempt, type AttemptId, type ExecutionId, type FileId, maySuggest, ok, type RunJob, reached } from "@runvo/core";
 import { type Ports, type ReadTx, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
 import { outputFits } from "../agents/schema";
 import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
+import { launchMemories, memorySnapshot } from "../knowledge";
 import { sendPush } from "../notifications";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
-import { activeSkillSnapshots, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
+import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
@@ -112,10 +113,20 @@ export function makeWork(ports: Ports, all: () => Services) {
       const prior = current.agent && lastThatRan(tx, attempt.id);
       // An older execution without this field started with no skills.
       const skills = current.agent && (prior ? (prior.skills ?? { hash: "", entries: [] }) : skillSnapshot(tx));
-      if (skills && skills.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) {
+      const memories = step?.type === "agent" && step.knowledge !== "off" ? (prior ? prior.memories : memorySnapshot(tx, run.project)) : undefined;
+      const remember = step?.type === "agent" && maySuggest(step.knowledge, run.trust);
+      if (((skills && skills.entries.length) || memories?.entries.length) && !tx.table("settings").get(SHARED_SKILLS_USED)) {
         tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
       }
-      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined, notStarted: undefined, ...(login && { login }), ...(skills && { skills }) });
+      mark(tx, current.id, {
+        slotAt: clock.now(),
+        waitReason: undefined,
+        notStarted: undefined,
+        ...(login && { login }),
+        ...(skills && { skills }),
+        ...(memories && { memories }),
+        ...(remember && { remember: true }),
+      });
       return "proceed" as const;
     });
     if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
@@ -136,16 +147,21 @@ export function makeWork(ports: Ports, all: () => Services) {
     spec.value.secrets = secrets;
     const saved = store.read((tx) => {
       const row = tx.table("executions").get(execution.id);
-      return { login: row?.login, skills: launchSkills(tx, row?.skills) };
+      return { login: row?.login, skills: launchSkills(tx, row?.skills), memories: launchMemories(tx, row?.memories), index: row?.memories?.index, remember: row?.remember };
     });
     if (saved.login) spec.value.login = saved.login;
     if (saved.skills) spec.value.skills = saved.skills;
+    if (saved.memories) spec.value.memories = saved.memories;
+    if (spec.value.agent && saved.index) spec.value.agent.memoryIndex = saved.index;
+    if (spec.value.agent && saved.remember) spec.value.agent.remember = saved.remember;
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
       if (answer.why === "update") {
-        return task.again(SOON, (tx) => mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, login: undefined, skills: undefined, waitReason: REFUSED.update }));
+        return task.again(SOON, (tx) =>
+          mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, login: undefined, skills: undefined, memories: undefined, remember: undefined, waitReason: REFUSED.update }),
+        );
       }
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
       if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
@@ -470,12 +486,13 @@ export function makeWork(ports: Ports, all: () => Services) {
     tidyingSkills = true;
     try {
       const active = store.change((tx) => {
-        const snapshots = activeSkillSnapshots(tx);
-        pruneSkillRevisions(tx, snapshots);
-        return snapshots;
+        const executions = activeSharedExecutions(tx);
+        const skills = executions.flatMap(({ skills }) => (skills?.entries.length ? [skills] : []));
+        pruneSkillRevisions(tx, skills);
+        return [...skills.map(({ hash }) => hash), ...executions.flatMap(({ memories }) => (memories ? [memories.hash] : []))];
       });
       // The runner also keeps sets in use by containers and launches admitted meanwhile.
-      await backend.tidy_skills([...new Set(active.map(({ hash }) => hash))]);
+      await backend.tidy_skills([...new Set(active)]);
       all().system.problem("shared_skills", undefined);
     } catch {
       if (!life.over) all().system.problem("shared_skills", "Could not remove old shared skill copies. Runvo will try again.");

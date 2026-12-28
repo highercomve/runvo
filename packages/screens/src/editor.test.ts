@@ -44,6 +44,19 @@ test("editor loads, exposes every field group, and gets choices from the server"
   await flush();
   expect(screen.now().fields.map((f) => f.name)).toContain("interaction.notify");
   expect(screen.now().fields.map((f) => f.name)).toContain("resources.cpu");
+  expect(screen.now().fields.find((f) => f.name === "knowledge")).toMatchObject({
+    value: "read",
+    choices: {
+      is: "ready",
+      value: [
+        { id: "off", name: "Off" },
+        { id: "read", name: "Read" },
+        { id: "suggest", name: "Read and suggest" },
+      ],
+    },
+  });
+  screen.set("knowledge", "suggest");
+  expect(screen.now().fields.find((f) => f.name === "knowledge")?.value).toBe("suggest");
   expect(screen.now().fields.find((f) => f.name === "agent")?.choices).toMatchObject({ is: "ready", value: [{ id: "codex" }] });
   expect(screen.now().fields.find((f) => f.name === "model")?.choices).toMatchObject({ is: "ready", value: [{ id: "server-model" }] });
   screen.set("model", "server-model");

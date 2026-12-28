@@ -1,0 +1,252 @@
+import { expect, test } from "bun:test";
+import { id, type KnowledgeId, type Memory, type Result } from "@runvo/core";
+import { askIdOf, fakeVault } from "@runvo/fakes";
+import { story } from "../agents/story.test";
+import { agent, who } from "../runs/world.test";
+
+const take = <T>(result: Result<T>): T => {
+  if (!result.ok) throw new Error(JSON.stringify(result.problems));
+  return result.value;
+};
+const lesson = { title: "Local cache", appliesWhen: "When checking a change.", body: "Run the cache service first." };
+const call = () => id<"knowledge">().parse(Bun.randomUUIDv7());
+const basis = ({ id, version }: Memory) => ({ id, version });
+
+test("suggestions replay once, survive completion, and a stale batch approves nothing", async () => {
+  const s = await story([agent("one", "    knowledge: suggest\n"), agent("two")], {
+    think: (heard, step) => (step === "one" && heard.length === 1 ? { asks: ["Go on?"] } : {}),
+  });
+  await s.becomes("waiting_input");
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("No shim");
+  const first = call();
+  const second = call();
+  const suggest = (call: KnowledgeId, text = lesson) => shim.emit({ is: "remember", call, delivery: call, text });
+  suggest(first);
+  suggest(first);
+  suggest(second, { ...lesson, title: "Second memory" });
+  await s.until(() => s.world.store.read((tx) => tx.table("knowledge_items").find().length) === 2);
+  const get = () => s.services().knowledge;
+  const list = async () => take(await get()["knowledge.search"](who, { state: "suggested" }, s.next())).items;
+  expect((await list()).map(({ id }) => id).sort()).toEqual([first, second].sort());
+  const items = await list();
+  expect(items[0]?.origin).toEqual({ run: s.run, step: "one" });
+  const shown = items.map(basis);
+  const edited = { ...lesson, body: "Use the newer cache." };
+  take(await get()["knowledge.decide"](who, { items: [{ id: first, version: 1 }], decision: "approve", edit: edited }, s.next()));
+  expect(await get()["knowledge.decide"](who, { items: shown, decision: "approve" }, s.next())).toMatchObject({ ok: false, problems: [{ code: "changed_meanwhile" }] });
+  expect((await list()).map(({ id }) => id)).toEqual([second]);
+
+  take(await s.services().inbox["inbox.answer"](who, { id: askIdOf("Go on?"), text: "Go on" }, s.next()));
+  await s.becomes("succeeded", "two");
+  const launch = s.launches().at(-1)?.spec;
+  expect(launch?.agent?.remember).toBeUndefined();
+  expect(launch?.agent?.memoryIndex).toContain("Local cache");
+  expect(launch?.agent?.memoryIndex).not.toContain("Second memory");
+  expect(launch?.memories?.files[0]?.text).toContain(edited.body);
+  expect(launch?.memories?.files).toHaveLength(1);
+  expect((await s.view()).steps[1]?.memories).toEqual([lesson.title]);
+  expect((await list()).map(({ id }) => id)).toEqual([second]);
+});
+
+test("rejected repeats, credentials and excess suggestions leave only a reason in activity", async () => {
+  const s = await story([agent("one", "    knowledge: suggest\n")], { vault: fakeVault(), think: () => ({ asks: ["Wait?"] }) });
+  await s.becomes("waiting_input");
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("No shim");
+  const send = (text: typeof lesson, item = call()) => shim.emit({ is: "remember", call: item, delivery: item, text });
+  const first = call();
+  send(lesson, first);
+  const attempt = s.latest().id;
+  await s.until(() => !!s.world.store.read((tx) => tx.table("knowledge_items").get(first)));
+  send({ ...lesson, appliesWhen: "When checking anything." });
+  await s.until(() =>
+    s.world.store.read((tx) =>
+      tx
+        .table("activities")
+        .find({ attempt })
+        .some(({ activity }) => activity.title === "This memory is already in the Inbox."),
+    ),
+  );
+  take(await s.services().knowledge["knowledge.decide"](who, { items: [{ id: first, version: 1 }], decision: "reject", reason: "Already documented." }, s.next()));
+  s.world.store.change((tx) => {
+    const execution = tx.table("executions").find({ attempt })[0];
+    if (!execution) throw new Error("Missing execution");
+    tx.table("executions").replace(execution, { ...execution, activity: { items: 10_001, bytes: 50_000_001, calls: 0 } });
+  });
+  send({ ...lesson, appliesWhen: "When checking anything." });
+  // The same text in use for every project isn't suggested again either.
+  const known = { title: "Known everywhere", appliesWhen: "When building.", body: "Build with one worker." };
+  const everywhere = take(await s.services().knowledge["knowledge.save"](who, { project: null, entry: known }, s.next()));
+  send(known);
+  const value = ["fixture", "credential", "from", "vault"].join("-");
+  take(await s.services().connections["secret.save"](who, { name: "CACHE_TEST", value }, s.next()));
+  send({ ...lesson, title: "Private", body: value });
+  send({ ...lesson, title: "Private", body: ["-----BEGIN", "PRIVATE KEY-----"].join(" ") });
+  // Create project-wide pending suggestions from earlier attempts, independent of this attempt's request limit.
+  const run = s.world.store.read((tx) => tx.table("runs").get(s.run));
+  if (!run) throw new Error("No run");
+  s.world.store.change((tx) => {
+    const item = tx.table("knowledge_items").get(first);
+    if (!item) throw new Error("No memory");
+    const version = tx.table("knowledge_versions").get(`${first}/1`);
+    if (!version) throw new Error("No version");
+    for (let i = 0; i < 20; i++) {
+      const item = call();
+      tx.table("knowledge_items").add({ id: item, project_id: run.project, kind: "lesson", state: "suggested", version: 1, created_at: i });
+      tx.table("knowledge_versions").add({ ...version, id: `${item}/1`, item_id: item, title: `Earlier suggestion ${i}` });
+    }
+  });
+  send({ ...lesson, title: "Too many" });
+  const activity = () =>
+    s.world.store.read((tx) =>
+      tx
+        .table("activities")
+        .find({ attempt })
+        .map(({ activity }) => activity.title),
+    );
+  await s.until(() => activity().includes("This project already has 20 open memory suggestions."));
+  expect(
+    s.world.store.read(
+      (tx) =>
+        tx
+          .table("activities")
+          .find({ attempt })
+          .find(({ activity }) => activity.title === "The memory may contain a secret.")?.activity.result,
+    ),
+  ).toBe(2);
+  expect(activity()).toContain("You already rejected this memory.");
+  expect(activity()).toContain("This memory is already in use.");
+  expect(activity().join()).not.toContain(value);
+  expect(s.world.store.read((tx) => tx.table("knowledge_items").find({ state: "suggested" }).length)).toBe(20);
+  expect(take(await s.services().knowledge["knowledge.search"](who, { global: true }, s.next())).items.map(({ id }) => id)).toEqual([everywhere.id]);
+  expect(take(await s.services().knowledge["knowledge.get"](who, { id: first }, s.next()))).toMatchObject({ state: "rejected", reason: "Already documented." });
+});
+
+test("only a signed-in owner can manage memories and project scopes are isolated", async () => {
+  const s = await story([agent("one"), agent("two", "    knowledge: off\n")]);
+  const services = s.services();
+  const origin = s.world.store.read((tx) => tx.table("runs").get(s.run)?.project);
+  if (!origin) throw new Error("No project");
+  const other = take(await services.projects["project.save"](who, { name: "Another site" }, s.next())).id;
+  const input = { project: origin, entry: lesson };
+  expect(await services.door.handle({ caller: who, listener: "local", address: "local" }, "knowledge.save", input, s.next())).toMatchObject({ ok: false });
+  expect(await services.knowledge["knowledge.save"]({ ...who, entry: "cli" }, input, s.next())).toMatchObject({ ok: false });
+  const global = take(await services.knowledge["knowledge.save"](who, { project: null, entry: { ...lesson, title: "Shared" } }, s.next()));
+  const privateMemory = take(await services.knowledge["knowledge.save"](who, { project: origin, entry: lesson }, s.next()));
+  expect(await services.knowledge["knowledge.save"](who, { id: privateMemory.id, basedOn: 1, project: other, entry: lesson }, s.next())).toMatchObject({ ok: false });
+  take(await services.knowledge["knowledge.save"](who, { project: other, entry: { ...lesson, title: "Other project only" } }, s.next()));
+  await s.becomes("succeeded", "two");
+  const [reading, off] = s.launches().map(({ spec }) => spec);
+  expect(reading?.memories?.files.map(({ path }) => path).sort()).toEqual([`global/${global.id}.md`, `projects/${origin}/${privateMemory.id}.md`]);
+  expect(reading?.agent?.memoryIndex).not.toContain("Other project only");
+  expect(off?.memories).toBeUndefined();
+  expect(off?.agent?.memoryIndex).toBeUndefined();
+
+  const moved = take(await services.knowledge["knowledge.save"](who, { id: privateMemory.id, basedOn: 1, project: null, entry: { ...lesson, title: "Moved" } }, s.next()));
+  expect(moved.project).toBeNull();
+  const restored = take(await services.knowledge["knowledge.save"](who, { id: moved.id, basedOn: 2, project: origin, entry: lesson, restore: 1 }, s.next()));
+  expect(restored).toMatchObject({ title: lesson.title, version: 3, project: origin });
+  take(await services.knowledge["knowledge.decide"](who, { items: [basis(restored)], decision: "retire" }, s.next()));
+  const audit = s.world.store.read((tx) => tx.table("audit").find({ about: restored.id }));
+  expect(audit.map(({ action }) => action).sort()).toEqual(["knowledge.decide", "knowledge.save", "knowledge.save", "knowledge.save"]);
+});
+
+test("a checkpoint keeps the snapshot and a new attempt gets the latest approved version", async () => {
+  const question = "Continue this attempt?";
+  const s = await story([agent("one")], { think: (heard) => (heard.length === 1 ? { asks: [question] } : {}) });
+  const project = s.world.store.read((tx) => tx.table("runs").get(s.run)?.project);
+  if (!project) throw new Error("No project");
+  const first = take(await s.services().knowledge["knowledge.save"](who, { project, entry: lesson }, s.next()));
+  await s.becomes("waiting_input");
+  const original = s.launches()[0]?.spec.memories;
+  if (!original) throw new Error("Missing memories");
+  const after = { ...lesson, title: "Updated cache", body: "Start the new cache." };
+  take(await s.services().knowledge["knowledge.save"](who, { id: first.id, basedOn: first.version, project, entry: after }, s.next()));
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("No shim");
+  s.world.clock.pass(600_000);
+  await s.until(() => shim.commands.some(({ do: action }) => action === "checkpoint"));
+  shim.emit({ is: "checkpointed" });
+  await s.until(() => s.latest().quiet);
+  await s.restart();
+  await s.services().runs.reconcile();
+  expect(s.world.runner.asked.findLast(({ request }) => request === "tidy_skills")?.what).toEqual([[original.hash]]);
+  take(await s.services().inbox["inbox.answer"](who, { id: askIdOf(question), text: "Yes" }, s.next()));
+  await s.becomes("succeeded");
+  expect(s.launches()[1]?.spec.memories).toEqual(original);
+  expect((await s.view()).steps[0]?.memories).toEqual([lesson.title]);
+
+  await s.quiet();
+  take(await s.press("restart_step", "one"));
+  await s.becomes("waiting_input");
+  expect(s.launches()[2]?.spec.memories?.files[0]?.text).toContain(after.body);
+  expect((await s.view()).steps[0]?.memories).toEqual([after.title]);
+});
+
+test("questions and suggestions share the attempt's open request limit", async () => {
+  const s = await story([agent("one", "    knowledge: suggest\n")], {
+    think: () => ({ asks: Array.from({ length: 19 }, (_, i) => `Question ${i}?`) }),
+  });
+  await s.becomes("waiting_input");
+  const shim = [...s.world.runner.shims.values()][0];
+  if (!shim) throw new Error("No shim");
+  for (const title of ["Fits", "Does not fit"]) {
+    const item = call();
+    shim.emit({ is: "remember", call: item, delivery: item, text: { ...lesson, title } });
+  }
+  const attempt = s.latest().id;
+  await s.until(() =>
+    s.world.store.read((tx) =>
+      tx
+        .table("activities")
+        .find({ attempt })
+        .some(({ activity }) => activity.title === "This attempt has reached its request limit."),
+    ),
+  );
+  expect(take(await s.services().knowledge["knowledge.search"](who, { state: "suggested" }, s.next())).items.map(({ title }) => title)).toEqual(["Fits"]);
+  expect(s.asks().filter(({ kind }) => kind === "question")).toHaveLength(19);
+});
+
+test("suggestions at capacity refuse later questions and permissions without failing the step", async () => {
+  const s = await story([agent("one", "    knowledge: suggest\n")], { think: (heard) => (heard.length === 1 ? { holds: true } : {}) });
+  const execution = () => [...s.world.runner.shims.values()][0];
+  await s.until(() => s.latest().agent?.active === true);
+  const shim = execution();
+  if (!shim) throw new Error("No shim");
+  for (let i = 0; i < 20; i++) {
+    const item = call();
+    shim.emit({ is: "remember", call: item, delivery: item, text: { ...lesson, title: `Memory ${i}` } });
+  }
+  const question = askIdOf("One more question");
+  const permission = askIdOf("One more permission");
+  shim.emit({ is: "asks", ask: question, kind: "question", text: "One more question" });
+  shim.emit({ is: "asks", ask: permission, kind: "permission", text: "One more permission" });
+  await s.until(() => shim.commands.some((command) => command.do === "decide" && command.ask === permission && !command.allow));
+  expect(s.asks()).toEqual([]);
+  shim.emit({ is: "settled", ask: permission });
+  shim.emit({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 0, open: [], failed: [] }, used: { calls: 0, milliseconds: 0 }, text: "Done" });
+  await s.becomes("succeeded");
+  expect(s.heard().flat()).toContain("Your request was refused because this attempt has reached its request limit.");
+  expect(take(await s.services().knowledge["knowledge.search"](who, { state: "suggested" }, s.next())).items).toHaveLength(20);
+});
+
+test("deleting a project hides its suggestions and invalidates a decision from an old Inbox", async () => {
+  const s = await story([agent("one", "    knowledge: suggest\n")], { think: (heard) => (heard.length === 1 ? { holds: true } : {}) });
+  await s.until(() => s.latest().agent?.active === true);
+  const shim = [...s.world.runner.shims.values()][0];
+  const project = s.world.store.read((tx) => tx.table("runs").get(s.run)?.project);
+  if (!shim || !project) throw new Error("No shim or project");
+  const item = call();
+  shim.emit({ is: "remember", call: item, delivery: item, text: lesson });
+  shim.emit({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 0, open: [], failed: [] }, used: { calls: 0, milliseconds: 0 } });
+  await s.becomes("succeeded");
+  const services = s.services();
+  expect(take(await services.knowledge["knowledge.search"](who, { state: "suggested" }, s.next())).items.map(({ id }) => id)).toEqual([item]);
+  take(await services.projects["project.delete"](who, { id: project }, s.next()));
+  expect(take(await services.knowledge["knowledge.search"](who, { state: "suggested" }, s.next())).items).toEqual([]);
+  expect(await services.knowledge["knowledge.decide"](who, { items: [{ id: item, version: 1 }], decision: "approve" }, s.next())).toMatchObject({
+    ok: false,
+    problems: [{ code: "changed_meanwhile" }],
+  });
+});

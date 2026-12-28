@@ -139,6 +139,19 @@ test("a permission shows every field, and one too large to show whole is refused
   expect(shown().findLast((one) => one.kind === "file_edit")).toMatchObject({ status: "failed", result: expect.stringContaining("too large to show") });
 });
 
+test("Claude can read approved memory paths with permissions set to ask", async () => {
+  const { session, turn, heard, until } = await talk({ permissions: "ask", memoryIndex: "Approved memories" });
+  const path = "/runvo/memories/global/01900000-0000-7000-8000-000000000999.md";
+  expect(await turn(`use ${JSON.stringify({ name: "Read", input: { file_path: path } })}\nsay Read`)).toMatchObject({ how: "normal", text: "Read" });
+  expect(heard.filter(({ is }) => is === "asks")).toEqual([]);
+  await session.send(`use ${JSON.stringify({ name: "Write", input: { file_path: path, content: "Changed" } })}`, "write");
+  const asked = await until("asks");
+  expect(asked).toMatchObject({ kind: "permission" });
+  await session.decide(asked.ask, false);
+  await until("turn_ended");
+  await session.close();
+});
+
 test("what you allowed isn't settled when the CLI takes its request back; what nobody answered is", async () => {
   const { session, until, heard } = await talk({ permissions: "ask" });
   await session.send("start sleep 0.5\nsleep 200\ncancel\nwait\nstart echo never\nsleep 100\ncancel\nsay Done", "first");
@@ -362,4 +375,12 @@ test("a turn with no message must match its own reply and a subagent result must
   const all = readFileSync(file, "utf8").trimEnd().split("\n");
   writeFileSync(file, `${all.slice(0, -1).join("\n")}\n`);
   await expect(resume()).rejects.toThrow("saved conversation is missing");
+});
+
+test("approved memory index is passed in Claude's appended system prompt", async () => {
+  const index = "Approved memories\n- Cache | /runvo/memories/global/one.md";
+  const { session, home } = await talk({ memoryIndex: index });
+  const args: string[] = JSON.parse(readFileSync(join(home, "projects", "starts"), "utf8"));
+  expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(index);
+  await session.close();
 });

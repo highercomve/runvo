@@ -25,6 +25,7 @@ export type RunLine = {
 };
 export type StepView = {
   skills?: string[];
+  memories?: string[];
   name: c.StepName;
   attempt?: c.AttemptId;
   state: c.AttemptState | "waiting";
@@ -213,9 +214,9 @@ export interface Outputs {
   "secret.switch": SecretView;
   "secret.delete": null;
   "tool.sign_in": { terminal: string };
-  "knowledge.search": Page<c.KnowledgeEntry>;
-  "knowledge.get": c.KnowledgeEntry & { uses: number; helped: number; wrong: number; links: { to: c.KnowledgeId; how: string }[] };
-  "knowledge.save": c.KnowledgeEntry;
+  "knowledge.search": Page<c.Memory>;
+  "knowledge.get": c.MemoryDetail;
+  "knowledge.save": c.Memory;
   "knowledge.decide": null;
   "knowledge.link": null;
   "chat.list": Page<Conversation>;

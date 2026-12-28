@@ -107,6 +107,7 @@ export function ProjectPage({
   onHome,
   onOpenPipeline,
   onNewPipeline,
+  onOpenMemories,
   onOpenRun,
 }: {
   client: Client;
@@ -114,6 +115,7 @@ export function ProjectPage({
   onHome: () => void;
   onOpenPipeline: (id: c.PipelineId) => void;
   onNewPipeline: () => void;
+  onOpenMemories?: () => void;
   onOpenRun: (id: c.RunId) => void;
 }) {
   const projectsView = useWatch(() => client.watch("project.list", {}), [client]);
@@ -221,6 +223,11 @@ export function ProjectPage({
               {!projectPause ? (
                 <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)}>
                   Pause this project
+                </button>
+              ) : null}
+              {onOpenMemories ? (
+                <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onOpenMemories}>
+                  Memories
                 </button>
               ) : null}
               <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onHome}>

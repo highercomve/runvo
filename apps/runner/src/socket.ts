@@ -9,12 +9,13 @@ import { callerOf } from "./caller";
 const LARGEST = 4 * 1024 * 1024;
 const isRequest = (name: string): name is keyof RunnerRequests => Object.hasOwn(runnerInputs, name);
 
-async function bodyOf(request: IncomingMessage): Promise<unknown> {
+const LARGEST_LAUNCH = 12 * 1024 * 1024;
+async function bodyOf(request: IncomingMessage, limit = LARGEST): Promise<unknown> {
   const pieces: Uint8Array[] = [];
   let size = 0;
   for await (const piece of request) {
     size += piece.length;
-    if (size > LARGEST) return undefined;
+    if (size > limit) return undefined;
     pieces.push(piece);
   }
   try {
@@ -35,7 +36,7 @@ async function skillLaunch(request: IncomingMessage): Promise<unknown> {
       const newline = bytes.indexOf(10, start);
       const end = newline < 0 ? bytes.length : newline;
       size += end - start;
-      if (size > LARGEST || lines.length > MAX_SKILLS) return undefined;
+      if (size > (lines.length ? LARGEST : LARGEST_LAUNCH) || lines.length > MAX_SKILLS) return undefined;
       pieces.push(bytes.subarray(start, end));
       if (newline < 0) break;
       try {
@@ -88,7 +89,7 @@ async function answer(request: IncomingMessage, response: ServerResponse, runner
   if (typeof callerVersion === "string" && callerVersion !== String(RUNNER_PROTOCOL_VERSION) && name === "launch") {
     return reply(409, { error: "The parts of Runvo have different versions. Run ./start again." });
   }
-  const body = name === "launch" && request.headers["content-type"] === SKILL_LAUNCH_TYPE ? await skillLaunch(request) : await bodyOf(request);
+  const body = name === "launch" && request.headers["content-type"] === SKILL_LAUNCH_TYPE ? await skillLaunch(request) : await bodyOf(request, name === "launch" ? LARGEST_LAUNCH : LARGEST);
   const input = runnerInputs[name].safeParse(body);
   if (!input.success) return reply(400, { error: `Wrong parameters: ${input.error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join(", ")}` });
   try {

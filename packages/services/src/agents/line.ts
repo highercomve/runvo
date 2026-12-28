@@ -1,6 +1,7 @@
 import type { Activity, AttemptId, ExecutionId } from "@runvo/core";
 import type { Mask, Ports, Row, ShimAnswer, ShimCommand, ShimEvent, ShimLine, Tx } from "@runvo/ports";
-import { maskFor } from "../connections";
+import { knownSecretIn, maskFor } from "../connections";
+import { memoryRequests, saveSuggestion } from "../knowledge";
 import { apply, mark } from "../runs/change";
 import { changeLogin, signedIn } from "./logins";
 
@@ -53,7 +54,7 @@ function hide(mask: Mask, event: ShimEvent): ShimEvent {
 }
 
 /** Keeps one row for each activity of an attempt. What is said again replaces what was said before. */
-function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, activity: Activity): Row<"executions">["activity"] {
+function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, activity: Activity, notice = false): Row<"executions">["activity"] {
   const count = row.activity ?? { items: 0, bytes: 0, calls: 0 };
   const table = tx.table("activities");
   const before = table.find({ attempt, key: activity.id }, { limit: 1 })[0];
@@ -68,14 +69,18 @@ function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, a
   };
   if (before) {
     const { input: _, result: __, ...short } = activity;
-    table.replace(before, { ...before, activity: full && grows > 0 ? short : activity });
+    table.replace(before, { ...before, activity: !notice && full && grows > 0 ? short : activity });
     tell(before.id);
-    return full && grows > 0 ? count : { ...count, bytes: count.bytes + grows };
+    return !notice && full && grows > 0 ? count : { ...count, bytes: count.bytes + grows };
   }
-  if (count.items > MAX_ITEMS) return count;
-  if (full || count.items === MAX_ITEMS) {
+  if (notice) {
+    add(activity.id, activity);
+    return { ...count, items: count.items + 1, bytes: count.bytes + size };
+  }
+  if (full || count.items >= MAX_ITEMS) {
+    if (table.find({ attempt, key: NO_MORE_KEY }, { limit: 1 }).length) return count;
     add(NO_MORE_KEY, { id: NO_MORE_KEY, kind: "unknown", status: "done", title: NO_MORE, begin: activity.begin });
-    return { ...count, items: MAX_ITEMS + 1 };
+    return { ...count, items: count.items + 1 };
   }
   add(activity.id, activity);
   return { items: count.items + 1, bytes: count.bytes + size, calls: count.calls + (isCall(activity) ? 1 : 0) };
@@ -88,28 +93,51 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
   let over = false;
   const rowOf = (id: ExecutionId) => store.read((tx) => tx.table("executions").get(id));
 
-  /** Saves events that follow each other, with all that they change. Only the last one may be more than an activity. Whoever comes second changes nothing. */
+  /** Saves activities and suggestions with the next engine event. Whoever comes second changes nothing. */
   function save(id: ExecutionId, events: ShimEvent[], mask: Mask) {
     if (over) throw new Error("the program ends");
     const hidden = events.map((event) => hide(mask, event));
+    const known = hidden.some(({ is }) => is === "remember") ? store.read((tx) => knownSecretIn(tx, vault)) : undefined;
     store.change((tx) => {
       const row = tx.table("executions").get(id);
-      const attempt =
-        row &&
-        tx
-          .table("runs")
-          .get(row.run)
-          ?.facts.attempts.find((entry) => entry.id === row.attempt);
-      if (!row || !attempt || row.launchVersion === undefined) return;
+      const run = row && tx.table("runs").get(row.run);
+      const attempt = run?.facts.attempts.find((entry) => entry.id === row?.attempt);
+      if (!row || !run || !attempt || row.launchVersion === undefined) return;
       const { launchVersion, spool = 0 } = row;
       const fresh = hidden.filter((event) => event.number > spool);
       const last = fresh.at(-1);
       if (!last) return;
       if (fresh[0]?.number !== spool + 1) throw new Error("an event of the agent is missing");
       let { activity } = row;
-      for (const event of fresh) if (event.is === "activity") activity = keep(tx, clock.now(), { ...row, activity }, attempt.id, event.activity);
+      for (const event of fresh) {
+        if (event.is === "activity") activity = keep(tx, clock.now(), { ...row, activity }, attempt.id, event.activity);
+        if (event.is !== "remember") continue;
+        const problem = saveSuggestion(tx, clock, row, run, attempt, event, (text) => mask.text(text) !== text || known?.(text) === true);
+        if (!problem) continue;
+        const key = `remember refusal/${problem}`;
+        const previous = tx.table("activities").find({ attempt: attempt.id, key }, { limit: 1 })[0]?.activity.result;
+        activity = keep(
+          tx,
+          clock.now(),
+          { ...row, activity },
+          attempt.id,
+          {
+            id: key,
+            kind: "error",
+            status: "failed",
+            title: problem,
+            begin: event.at,
+            result: typeof previous === "number" ? previous + 1 : 1,
+          },
+          true,
+        );
+      }
       mark(tx, id, { spool: last.number, ...(activity && { activity }) });
-      const tell = (event: ShimEvent, quiet: boolean) => apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion, event: { is: "spool", event } }, quiet);
+      const tell = (event: ShimEvent, quiet: boolean) => {
+        if (event.is === "remember") return;
+        const input = event.is === "asks" ? { ...event, memories: memoryRequests(tx, attempt) } : event;
+        return apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion, event: { is: "spool", event: input } }, quiet);
+      };
       const doing = fresh.findLast((event) => event.is === "activity");
       const result = fresh.findLast((event) => event.is === "activity" && event.savedCall !== undefined);
       if (result && result !== doing) tell(result, true);

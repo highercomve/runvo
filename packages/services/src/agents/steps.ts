@@ -12,7 +12,6 @@ export function agentStepsOf({ steps }: Compiled, agents: AgentCatalog | undefin
     const no = (text: string, field: string) => refuse("unavailable", text, { step: step.id, field });
     if (step.use) return no("Saved agents can't run yet. Name the agent in the step instead.", "use");
     if (step.tools?.length) return no("Agent steps can't use tools of connections yet.", "tools");
-    if (step.knowledge && step.knowledge !== "off") return no("Agent steps can't use knowledge yet.", "knowledge");
     if (step.interaction?.notify?.length) return no("Questions of agents can't be sent to channels yet. They are in the Inbox.", "interaction.notify");
     if (!agents) return no("Agents aren't available here.", "agent");
     if (!step.agent || !agents.list().includes(step.agent)) return no(`There is no agent "${step.agent}". Use one of: ${agents.list().join(", ")}.`, "agent");

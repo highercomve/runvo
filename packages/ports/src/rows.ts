@@ -12,7 +12,10 @@ import type {
   Entry,
   ExecutionId,
   FileId,
+  KnowledgeId,
   LoginId,
+  MemorySnapshot,
+  MemoryState,
   Origin,
   PipelineId,
   ProjectId,
@@ -36,6 +39,37 @@ import type { ModelChoice } from "./outside";
 export type SkillSnapshot = { hash: string; entries: { name: string; revision: string }[] };
 
 export interface Tables {
+  knowledge_items: {
+    id: KnowledgeId;
+    project_id: ProjectId | null;
+    kind: "lesson";
+    state: MemoryState;
+    version: number;
+    created_at: Time;
+    confirmed_at?: Time;
+    attempt_id?: AttemptId;
+  };
+  knowledge_versions: {
+    id: string;
+    item_id: KnowledgeId;
+    version: number;
+    title: string;
+    applies_when: string;
+    body: string;
+    actor: Actor;
+    run_id?: RunId;
+    step_id?: StepName;
+    created_at: Time;
+  };
+  knowledge_decisions: {
+    id: string;
+    item_id: KnowledgeId;
+    version: number;
+    decision: "approve" | "reject" | "retire" | "edit";
+    actor: Actor;
+    reason?: string;
+    at: Time;
+  };
   /** Skills. Revisions are immutable, including when a skill is edited or deleted. */
   skills: SkillInfo;
   skill_revisions: SkillContent & { id: string; retired?: true };
@@ -130,6 +164,8 @@ export interface Tables {
     agent?: AgentName;
     /** The shared skills chosen for this execution. An empty set is saved too. */
     skills?: SkillSnapshot;
+    memories?: MemorySnapshot;
+    remember?: true;
     /** The login it was started with. */
     login?: { id: LoginId; folder: string };
     /** Which launch of the attempt this is, so that what it says can't be taken for another one's. */

@@ -9,6 +9,7 @@ import { attachTerminal } from "./terminal";
 
 export const EXECUTION = "runvo.execution";
 const SKILLS = "runvo.skills";
+const MEMORIES = "runvo.memories";
 export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
   ...settings.labels,
   [LABEL.installation]: settings.installation,
@@ -42,7 +43,7 @@ export interface RunnerContainers extends Omit<Containers, "signal" | "create"> 
   /** Follows the log until the script ends. `begins` gets the time of our marker, or nothing if Docker has thrown it away, and says whether the log is still whole. */
   log(id: string, from: number, begins?: (at: Time | undefined) => boolean): AsyncIterable<LogLine>;
   /** The containers of executions, and helpers that a crash left behind. Not what other parts of the runner made for themselves. */
-  list(): Promise<{ id: string; execution?: ExecutionId; skills?: string }[]>;
+  list(): Promise<{ id: string; execution?: ExecutionId; skills?: string; memories?: string }[]>;
   installations(): Promise<{ id: string; roles: string[] }[]>;
   claimLive(firstOriginal: string, originals: string[]): Promise<Result<{ container: string }>>;
   releaseLive(firstOriginal: string): Promise<null>;
@@ -108,7 +109,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
       ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
     }).map(([name, value]) => `${name}=${value}`),
     ...(mounts.some((mount) => mount.at === stepWorkingDirectory) && { WorkingDir: stepWorkingDirectory }),
-    Labels: { ...labels, [EXECUTION]: spec.execution, ...(spec.skills && { [SKILLS]: spec.skills.hash }) },
+    Labels: { ...labels, [EXECUTION]: spec.execution, ...(spec.skills && { [SKILLS]: spec.skills.hash }), ...(spec.memories && { [MEMORIES]: spec.memories.hash }) },
     HostConfig: {
       ...closed,
       ...(agent && { CapAdd: ["SETUID", "SETGID", "KILL"] }),
@@ -203,7 +204,13 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
     async list() {
       const found = await docker.ask<Listed>("GET", `/containers/json?all=1&filters=${filter(Object.entries(labels).map(([name, value]) => `${name}=${value}`))}`);
       return found
-        .map((one) => ({ id: one.Id, execution: executionIn(one.Labels), ...(one.Labels[SKILLS] && { skills: one.Labels[SKILLS] }), name: one.Names[0]?.slice(1) ?? "" }))
+        .map((one) => ({
+          id: one.Id,
+          execution: executionIn(one.Labels),
+          ...(one.Labels[SKILLS] && { skills: one.Labels[SKILLS] }),
+          ...(one.Labels[MEMORIES] && { memories: one.Labels[MEMORIES] }),
+          name: one.Names[0]?.slice(1) ?? "",
+        }))
         .filter(({ execution, name }) => execution || isLeftover(name));
     },
     async installations() {

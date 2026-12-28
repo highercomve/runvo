@@ -425,3 +425,19 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
     }
   },
 });
+
+/** Suggestions may contain a credential even when it was not passed to this run. */
+export function knownSecretIn(tx: ReadTx, vault: Vault | undefined): (text: string) => boolean {
+  const rows = [...tx.table("secrets").find(), ...tx.table("connections").find()];
+  const entries = rows.flatMap((row) => [row, ...row.old].filter(({ sealed }) => sealed).map(({ sealed, version }) => ({ id: row.id, sealed, version })));
+  if (!entries.length) return () => false;
+  if (!vault) return () => true;
+  try {
+    const values = entries.map(({ id, sealed, version }) => vault.open(sealed, id, version));
+    const mask = vault.mask(values);
+    const short = values.filter((value) => value.length > 0 && value.length < 4);
+    return (text) => mask.text(text) !== text || short.some((value) => text.includes(value));
+  } catch {
+    return () => true;
+  }
+}

@@ -19,7 +19,8 @@ export function activityFor(item: Record<string, unknown>, ownServer: string, co
   const type = text(item.type);
   if (!id || !type || type === "userMessage" || type === "functionCallOutput") return;
   const ours = type === "mcpToolCall" && item.server === ownServer;
-  const kind = ours ? "question" : type === "agentMessage" ? "message" : type === "reasoning" ? "thinking" : type === "plan" ? "plan" : (kinds[type] ?? "unknown");
+  const remember = ours && item.tool === "remember";
+  const kind = remember ? "memory" : ours ? "question" : type === "agentMessage" ? "message" : type === "reasoning" ? "thinking" : type === "plan" ? "plan" : (kinds[type] ?? "unknown");
   if (!completed && (kind === "message" || kind === "thinking")) return;
   const changes = rows(item.changes);
   const words =
@@ -38,7 +39,7 @@ export function activityFor(item: Record<string, unknown>, ownServer: string, co
     begin: before?.begin ?? now,
     status: completed ? (failed ? "failed" : "done") : "running",
     ...(completed && { end: now, result: short(result) }),
-    input: short(item.command ?? item.changes ?? item.arguments ?? item.query),
+    ...(!remember && { input: short(item.command ?? item.changes ?? item.arguments ?? item.query) }),
   };
 }
 

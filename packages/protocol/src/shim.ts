@@ -41,6 +41,7 @@ export type ShimEvent = { number: number; at: c.Time } & (
   | { is: "activity"; activity: c.Activity; savedCall?: string }
   | { is: "asks"; ask: c.AskId; kind: "question" | "permission"; text: string; choices?: string[] }
   /** A permission is over: the CLI took your no or stopped waiting, or what you allowed has ended (as in agent.model.ts). That the CLI took a decision says the answer to `decide`. */
+  | { is: "remember"; call: c.KnowledgeId; delivery: string; text: c.MemoryText }
   | { is: "settled"; ask: c.AskId }
   | { is: "checkpointed" }
   | { is: "checkpoint_failed" }
@@ -71,6 +72,11 @@ export const shimStart = z.strictObject({
     })
     .optional(),
   permissions: z.enum(["allow", "ask"]),
+  remember: z.literal(true).optional(),
+  memoryIndex: z
+    .string()
+    .max(16 * 1024)
+    .optional(),
   /** The step's own variables and secrets. Only for the CLI: they must not reach the shim itself, which is root. */
   env: z.record(z.string(), z.string()),
   callLimit: z.int().positive(),

@@ -70,7 +70,7 @@ const labels: Record<string, string> = {
   continue: "Continue",
   off: "Off",
   read: "Read",
-  suggest: "Suggest",
+  suggest: "Read and suggest",
   string: "Text",
   number: "Number",
   boolean: "Yes or no",
