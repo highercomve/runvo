@@ -1,4 +1,4 @@
-# Builds one feature of Runvo with Runvo: Codex writes it, three others review it (Claude twice, and a fresh Codex), and it ends as a pull request.
+# Builds one feature of Runvo with Runvo: Codex writes it, three others review it (Claude, Antigravity and a fresh Codex), and it ends as a pull request.
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
 version: 1
 name: Build a feature
@@ -60,7 +60,9 @@ steps:
           Report only what you have checked in the code: file and line, what goes wrong and when. Say "Nothing found" if so.
       - id: security
         type: agent
-        agent: claude
+        agent: agy
+        model: gemini-helium
+        effort: medium
         continue_on_error: true
         prompt: |
           Review the uncommitted change in /workspace (`git status`, `git diff HEAD`). Read CLAUDE.md and LAWS.md first. Change no files.
