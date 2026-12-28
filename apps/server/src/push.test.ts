@@ -75,6 +75,7 @@ function pushServer(clock: ReturnType<typeof fakeClock>) {
         expect(JSON.parse(b64(header).toString())).toEqual({ typ: "JWT", alg: "ES256" });
         const jwtClaims = JSON.parse(b64(claims).toString());
         expect(jwtClaims.aud).toBe(ORIGIN);
+        expect(jwtClaims.sub).toBe("mailto:push@example.com");
         const now = Math.floor(clock.now() / 1000);
         expect(jwtClaims.exp).toBeGreaterThan(now + 43_180);
         expect(jwtClaims.exp).toBeLessThanOrEqual(now + 43_200);

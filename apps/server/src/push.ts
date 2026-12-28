@@ -5,6 +5,8 @@ import type { Push } from "@runvo/ports";
 const HOSTS = ["fcm.googleapis.com", "android.googleapis.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com"];
 const DNS_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]+$/;
 const CURVE = "prime256v1";
+/** Apple refuses messages without a contact. This one names nobody, so that a push service learns nothing about the owner. */
+const CONTACT = "mailto:push@example.com";
 const from64 = (value: string) => Buffer.from(value, "base64url");
 
 function endpoint(value: string) {
@@ -58,7 +60,7 @@ function authorization(origin: string, { publicKey, privateKey }: ReturnType<Pus
       d: privateKey,
     },
   });
-  const jwt = `${encoded({ typ: "JWT", alg: "ES256" })}.${encoded({ aud: origin, exp: Math.floor(now / 1000) + 12 * 3600 })}`;
+  const jwt = `${encoded({ typ: "JWT", alg: "ES256" })}.${encoded({ aud: origin, exp: Math.floor(now / 1000) + 12 * 3600, sub: CONTACT })}`;
   const signature = sign("sha256", Buffer.from(jwt), { key, dsaEncoding: "ieee-p1363" }).toString("base64url");
   return `vapid t=${jwt}.${signature}, k=${publicKey}`;
 }
