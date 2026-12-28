@@ -164,6 +164,7 @@ export function ProjectPage({
 
   return (
     <PageShell
+      wide
       onHome={onHome}
       offline={offline}
       breadcrumbs={
@@ -252,7 +253,7 @@ export function ProjectPage({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
               {pipelinesView.value.items.map((pipeline) => (
                 <button key={pipeline.id} type="button" onClick={() => onOpenPipeline(pipeline.id)} className="card p-4 text-left space-y-2 cursor-pointer hover:opacity-95">
                   <div className="flex items-center justify-between gap-2">

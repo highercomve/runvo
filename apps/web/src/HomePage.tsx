@@ -129,6 +129,7 @@ export function HomePage({
 
   return (
     <PageShell
+      wide
       onHome={() => {}}
       offline={Boolean(state) && isOffline}
       right={
@@ -400,7 +401,7 @@ export function HomePage({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
             {state.projects.value.map((project) => (
               <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card p-4 text-left flex flex-col gap-3 cursor-pointer hover:opacity-95">
                 <div className="flex items-start justify-between gap-2">

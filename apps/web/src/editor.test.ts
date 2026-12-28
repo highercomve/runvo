@@ -1,6 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
+import { shots } from "./shots";
 
 // Starting a browser can take long while the computer is busy.
 setDefaultTimeout(30_000);
@@ -119,7 +120,7 @@ test("Approval can be added and dragged at desktop and phone sizes", async () =>
   const { server, base } = startServer();
   const browser = await chromium.launch();
   try {
-    for (const width of [1200, 390]) {
+    for (const width of [2560, 1200, 390]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: width === 390 ? "dark" : "light", hasTouch: width === 390 });
       const page = await context.newPage();
       await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
@@ -135,6 +136,7 @@ test("Approval can be added and dragged at desktop and phone sizes", async () =>
       if (width === 390) await touchDrag(await context.newCDPSession(page), from, to);
       else await mouseDrag(page, from, to);
       await page.locator('[data-step-card="approval-2"]').waitFor();
+      await page.screenshot({ path: `${shots}/editor-${width}.png` });
       await context.close();
     }
   } finally {
