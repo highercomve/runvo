@@ -3,6 +3,7 @@ import type * as c from "@runvo/core";
 import { describeLive, endedRuns, isRunOver, openTrustedRepos, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { LiveSign, PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
+import { ProjectFooter } from "./ProjectFooter";
 import { InLine, LastRun, RecentRuns, RunningNow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
@@ -173,7 +174,12 @@ export function ProjectPage({
   const waitingForYou = <WaitingForYou client={client} runs={live} onOpenRun={onOpenRun} />;
   const runningNow = <RunningNow client={client} runs={live} onOpenRun={onOpenRun} />;
   const inLine = <InLine runs={live} onOpenRun={onOpenRun} />;
-  const repositories = <TrustedReposSection client={client} projectId={projectId} />;
+  const repositories = (
+    <>
+      <TrustedReposSection client={client} projectId={projectId} />
+      {project && <ProjectFooter key={project.id} client={client} project={project} />}
+    </>
+  );
   const pipelines = (
     <section className="space-y-3">
       <h2 className="text-lg font-bold tracking-tight">Pipelines</h2>

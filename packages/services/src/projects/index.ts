@@ -1,4 +1,4 @@
-import { ok, type ProjectId, parseRepoUrl, type RunState, refuse } from "@runvo/core";
+import { footerProblem, ok, type ProjectId, parseRepoUrl, type RunState, refuse, validFooter } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import type { Make, Projects } from "../interfaces";
 import { allowsProject } from "../people";
@@ -15,13 +15,22 @@ export function projectOf(tx: ReadTx, id: ProjectId): Row<"projects"> | undefine
 
 export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
   const missing = () => refuse("not_found", "There is no such project.");
-  const view = (tx: ReadTx, { id, name }: Row<"projects">) => {
+  const readyToolProjects = (tx: ReadTx) =>
+    new Set(
+      tx
+        .table("tool_logins")
+        .find()
+        .flatMap((login) => (login.enabled && login.folder ? login.projects : [])),
+    );
+  const view = (tx: ReadTx, { id, name, footer, footerHint }: Row<"projects">, withTool = false) => {
     const now = clock.now();
     const raw = tx.table("settings").get(`pause:${id}`)?.value as { since?: number; until?: number; note?: string } | undefined;
     const pause = raw && (raw.since === undefined || now >= raw.since) && (raw.until === undefined || now < raw.until) ? raw : undefined;
     return {
       id,
       name,
+      ...(footer && { footer }),
+      ...((footerHint === "pending" || (footerHint === undefined && withTool)) && { footerHint: true as const }),
       paused: all().system.pausedAt(id, now),
       ...(pause && { pause }),
       running: tx.table("runs").find({ project: id, state: "running" }).length,
@@ -32,13 +41,14 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
   return {
     async "project.list"(who) {
       return ok(
-        store.read((tx) =>
-          tx
+        store.read((tx) => {
+          const rows = tx
             .table("projects")
             .find()
-            .filter((row) => row.removedAt === undefined && allowsProject(who, row.id))
-            .map((row) => view(tx, row)),
-        ),
+            .filter((row) => row.removedAt === undefined && allowsProject(who, row.id));
+          const withTool = rows.some((row) => row.footerHint === undefined) ? readyToolProjects(tx) : undefined;
+          return rows.map((row) => view(tx, row, withTool?.has(row.id)));
+        }),
       );
     },
     async "project.save"(who, { id, name }) {
@@ -49,7 +59,30 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
         if (before) tx.table("projects").replace(before, row);
         else tx.table("projects").add(row);
         changed(tx, clock.now(), "projects", who.actor);
-        return ok(view(tx, row));
+        return ok(view(tx, row, !!before && before.footerHint === undefined && readyToolProjects(tx).has(row.id)));
+      });
+    },
+    async "project.footer.save"(who, { project, ...footer }) {
+      if (!validFooter(footer.template)) return refuse("invalid", footerProblem, { field: "template" });
+      return store.change((tx) => {
+        const row = projectOf(tx, project);
+        if (!row) return missing();
+        const now = clock.now();
+        tx.table("projects").replace(row, { ...row, footer, footerHint: "seen" });
+        tx.table("audit").add({ id: clock.newId(), at: now, by: who.actor, entry: who.entry, action: "project.footer.save", about: project, allowed: true });
+        changed(tx, now, "projects", who.actor);
+        return ok(footer);
+      });
+    },
+    async "project.footer.dismiss"(who, { project }) {
+      return store.change((tx) => {
+        const row = projectOf(tx, project);
+        if (!row) return missing();
+        if (row.footerHint !== "seen") {
+          tx.table("projects").replace(row, { ...row, footerHint: "seen" });
+          changed(tx, clock.now(), "projects", who.actor);
+        }
+        return ok(null);
       });
     },
     async "project.delete"(who, { id }) {

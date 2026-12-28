@@ -34,7 +34,7 @@ export interface Containers {
 }
 export interface Images {
   supportsImageMounts?(): Promise<boolean>;
-  look(digest: string): Promise<{ user: string; volumes: string[]; path?: string }>;
+  look(digest: string): Promise<{ user: string; volumes: string[]; path?: string; toolFooter?: boolean }>;
   fetch(name: string): Promise<{ digest: string }>;
   allow(digests: string[]): void;
   allowed(digest: string): boolean;

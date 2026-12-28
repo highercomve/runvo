@@ -580,16 +580,18 @@ for (const count of migrations.keys()) {
   });
 }
 
-test("a portable backup remembers the GitLab host and account and requires sign-in after restore", async () => {
+test("a portable backup keeps project footer approval and the GitLab host and account and requires sign-in after restore", async () => {
   const base = makeTemp();
   const src = setupSource(base);
   try {
     const login = id<"login">().parse(Bun.randomUUIDv7());
     const project = id<"project">().parse(Bun.randomUUIDv7());
+    const footer = { template: "Runvo · {run}", comments: true, descriptions: false };
     const host = "gitlab.example.org:8443";
     const account = { id: `glab/${host}/42`, host, account: "team.bot" };
     const row = { id: login, tool: "glab" as const, host, account: account.account, accountId: "42", name: "work", revision: 0, projects: [project], defaults: [project] };
     src.store.change((tx) => {
+      tx.table("projects").add({ id: project, name: "Site", footer, footerHint: "seen", createdBy: { service: "app", id: "test" }, createdAt: 500 });
       tx.table("tool_logins").add({ ...row, folder: "login-folder", enabled: true });
       tx.table("tool_accounts").add(account);
     });
@@ -603,6 +605,7 @@ test("a portable backup remembers the GitLab host and account and requires sign-
     expect(prepareRestoredStore({ database, installation, keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 1000 }).ok).toBe(true);
     const store = openStore(database, 0, installation);
     try {
+      expect(store.read((tx) => tx.table("projects").get(project))).toMatchObject({ footer, footerHint: "seen" });
       expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual({ ...row, enabled: false });
       expect(store.read((tx) => tx.table("tool_accounts").get(account.id))).toEqual(account);
     } finally {

@@ -177,7 +177,13 @@ export const makeDoor: Make<Door> = (ports, all) => {
       }
       // These writes save their audit record in the same transaction.
       const audited =
-        action.startsWith("skill.") || action.startsWith("knowledge.") || action.startsWith("tool.") || action === "agent.save" || action === "agent.archive" || action === "agent.delete";
+        action.startsWith("skill.") ||
+        action.startsWith("knowledge.") ||
+        action.startsWith("tool.") ||
+        action === "project.footer.save" ||
+        action === "agent.save" ||
+        action === "agent.archive" ||
+        action === "agent.delete";
       if (!audited || !result.ok) record(caller, action, input, true);
       store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
       return result;

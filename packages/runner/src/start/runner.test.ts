@@ -1203,3 +1203,32 @@ test("a mixed step gets only its tools' hosts and blocking the second login stop
   expect(t.journal.row(spec.execution)?.state).toBe("fenced_started");
   await runner.stop(spec.execution, "stopped");
 });
+
+test("an old tool image can run ordinary steps but reports why a footer step could not start", async () => {
+  const t = setUp();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const execution = executionId.parse(Bun.randomUUIDv7());
+  const folder = `${login}/${execution}`;
+  t.journal.write({
+    execution,
+    key: execution,
+    epoch: 0,
+    state: "start_sent",
+    signIn: true,
+    cli: "gh",
+    loginFolder: folder,
+    toolLogin: login,
+    uses: [`login/${login}`],
+    cleaned: true,
+    outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none", spool: "complete" }),
+  });
+  t.journal.note(`login/${login}`, folder);
+  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], remove: async () => {} }));
+  const tools = [{ tool: "gh", id: login, folder }];
+  const spec = specOf({ tools, footer: { line: "Runvo run abcd", comments: true, descriptions: false } });
+  expect(await runner.launch(spec)).toMatchObject({ admitted: true });
+  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", final: true, why: "Update the Runvo tool images to use project footers." });
+  expect(t.asked).not.toContain("start");
+  expect(await runner.launch(specOf({ owner: "run/other", tools }))).toMatchObject({ admitted: true });
+  await until(() => t.asked.includes("start"));
+});

@@ -12,6 +12,7 @@ const dist = join(import.meta.dir, "../dist");
 test("the phone Tools page saves access and opens GitHub and GitLab sign-in in the terminal", async () => {
   const writes: { action: string; input: unknown }[] = [];
   let exists = false;
+  let footerDismissed = false;
   let gitlabHost: string | undefined;
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const server = Bun.serve<{ token: boolean }>({
@@ -23,8 +24,10 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
       if (pathname === "/api/live") return new Response(": connected\n\n", { headers: { "content-type": "text/event-stream" } });
       if (pathname === "/api/system.status") return ok({ signedIn: true, api: 1, problems: [] });
       if (pathname === "/api/person.me") return ok({ name: "Owner", csrf: "test" });
-      if (pathname === "/api/project.list") return ok([{ id: project, name: "Repo", running: 0, asks: 0 }]);
+      if (pathname === "/api/project.list") return ok([{ id: project, name: "Repo", running: 0, asks: 0, footerHint: exists && !footerDismissed }]);
       if (pathname === "/api/inbox.list") return ok({ items: [] });
+      if (pathname === "/api/pipeline.list" || pathname === "/api/run.list") return ok({ items: [] });
+      if (pathname === "/api/project.trusted_repos.get") return ok({ repos: [] });
       if (pathname === "/api/agent.list") return ok([]);
       if (pathname === "/api/tool.list")
         return ok([
@@ -43,6 +46,8 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
           return ok(login);
         }
         if (pathname === "/api/tool.sign_in") return ok({ terminal: input.method === "token" ? tokenTerminal : deviceTerminal });
+        if (pathname === "/api/project.footer.dismiss") footerDismissed = true;
+        if (pathname === "/api/project.footer.save") return ok(input);
         return ok(null);
       }
       if (pathname.startsWith("/api/")) return ok([]);
@@ -72,7 +77,30 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
     // Reload as a second browser could after the write.
     await page.reload();
     await page.getByText(/octocat/).waitFor();
-    await page.getByText("for Repo").waitFor();
+    await page.getByText("for Repo", { exact: true }).waitFor();
+    const footerLink = page.getByRole("link", { name: "Set up a Runvo footer for Repo" });
+    expect(await footerLink.getAttribute("href")).toBe(`/projects/${project}#footer`);
+    await footerLink.click();
+    await page.getByRole("heading", { name: "Runvo footer" }).waitFor();
+    const comments = page.getByLabel("Comments and reviews");
+    const descriptions = page.getByLabel("Descriptions of new issues and pull requests");
+    expect(await comments.isChecked()).toBe(false);
+    expect(await descriptions.isChecked()).toBe(false);
+    await page.getByText(/A step can bypass it.*gh api/).waitFor();
+    await comments.check();
+    const input = page.getByLabel("Footer text");
+    await input.fill("Runvo only");
+    expect(await page.getByRole("button", { name: "Approve footer" }).isDisabled()).toBe(true);
+    await input.fill("Runvo wrote this for {step} · {run}");
+    await page.getByText("Runvo wrote this for security · 7f3a0000-0000-7000-8000-000000000000", { exact: true }).waitFor();
+    expect(writes.filter(({ action }) => action === "/api/project.footer.save")).toHaveLength(0);
+    const save = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/project.footer.save");
+    await page.getByRole("button", { name: "Approve footer" }).click();
+    await save;
+    expect(writes).toContainEqual({ action: "/api/project.footer.save", input: { project, template: "Runvo wrote this for {step} · {run}", comments: true, descriptions: false } });
+    await page.goto(new URL("/agents/tools", server.url).href);
+    await page.getByText("for Repo", { exact: true }).waitFor();
+    expect(await footerLink.count()).toBe(0);
     if (process.env.RUNVO_SHOTS) await page.screenshot({ path: join(process.env.RUNVO_SHOTS, "tools.png"), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     for (const [button, method] of [

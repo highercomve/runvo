@@ -433,3 +433,76 @@ test("the GitLab terminal uses stdin and its account check keeps only the accoun
     expect(refused.stderr.toString()).toBe(status === 502 ? "" : `HTTP ${status}\n`);
   }
 });
+
+test("a footer launch keeps the mounted tools in their original PATH order", () => {
+  const tools = [gh(), glab()];
+  const footer = { line: "Written by Runvo · run abcd", comments: true, descriptions: false };
+  const mounts = tools.map(({ tool }) => ({ tool, image: digest, path: "/image/bin" }));
+  const agent = { kind: "agent", image: "agent", agent: { agent: "claude", permissions: "allow", callLimit: 5 }, login: { id: loginId(), folder: "agent" } };
+  const original = template(spec({ tools }), "none", [], {}, undefined, undefined, mounts);
+  expect(original.Env).toContain(`PATH=${ghPath}:${toolPath("glab")}:/image/bin`);
+  expect(original.Env.some((value) => value.startsWith("RUNVO_TOOL_FOOTER"))).toBe(false);
+  const paths = `${ghPath}/footer:${toolPath("glab")}/footer`;
+  for (const kind of [{}, agent]) {
+    const body = template(spec({ tools, footer, ...kind }), "none", [], {}, undefined, undefined, mounts);
+    expect(body.Env).toContain(kind === agent ? `PATH=/image/bin:${paths}` : `PATH=${paths}:/image/bin`);
+    expect(body.Env).toContain(`RUNVO_TOOL_FOOTER=${footer.line}`);
+    expect(body.Env).toContain("RUNVO_TOOL_FOOTER_COMMENTS=1");
+    expect(body.Env).toContain("RUNVO_TOOL_FOOTER_DESCRIPTIONS=");
+  }
+});
+
+test.skipIf(process.env.RUNVO_DOCKER !== "1")(
+  "Docker runs both project footer wrappers on Alpine, Debian and Claude",
+  async () => {
+    const root = resolve(import.meta.dir, "../../../..");
+    const installation = `footer-${Bun.randomUUIDv7()}`;
+    const label = `runvo.test=${installation}`;
+    const path = await mkdtemp(join(tmpdir(), "runvo-footer-docker-"));
+    const agentTag = `${installation}-claude:local`;
+    const toolTags: string[] = [];
+    try {
+      const mounted: ToolImage[] = [];
+      const tools = [gh(), glab()];
+      for (const { tool } of tools) {
+        const original = `${installation}-${tool}:original`;
+        const fake = `${installation}-${tool}:fake`;
+        toolTags.unshift(fake, original);
+        await docker(["build", "--label", label, "-f", `docker/Dockerfile.tool-${tool}`, "-t", original, join(root, "docker")]);
+        expect(await docker(["image", "inspect", "--format", '{{index .Config.Labels "runvo.tool-footer"}}', original])).toBe("1");
+        await writeFile(join(path, "Dockerfile"), `FROM ${original}\nCOPY --chmod=755 fake /tools/${tool}\n`);
+        await writeFile(join(path, "fake"), '#!/bin/sh\ncase "$3" in -F) exec cat "$4";; -m) printf "%s" "$4";; *) exit 5;; esac\n');
+        await docker(["build", "--label", label, "-t", fake, path]);
+        mounted.push({ tool, image: await docker(["image", "inspect", "--format", "{{.Id}}", fake]) });
+      }
+      await docker(["build", "--label", label, "-f", "docker/Dockerfile.agent-claude", "-t", agentTag, root]);
+      const line = "Written by Runvo · run abcd";
+      const footer = { line, comments: true, descriptions: false };
+      const script = `set -e
+      test "$(command -v gh)" = "${ghPath}/footer/gh"
+      test "$(command -v glab)" = "${toolPath("glab")}/footer/glab"
+      test "$(printf 'GitHub body' | gh issue comment -F -)" = "$(printf 'GitHub body\\n\\n%s' "$RUNVO_TOOL_FOOTER")"
+      test "$(glab mr note -m 'GitLab body')" = "$(printf 'GitLab body\\n\\n%s' "$RUNVO_TOOL_FOOTER")"`;
+      for (const image of ["alpine:3.23", "debian:trixie-slim", agentTag]) {
+        const isAgent = image === agentTag;
+        if (!isAgent) await docker(["pull", image]);
+        const target = isAgent ? { kind: "agent", image: "agent", agent: { agent: "claude", permissions: "allow", callLimit: 5 }, login: { id: loginId(), folder: "agent" } } : {};
+        const launch = { ...spec({ tools, footer, script, ...target }), image };
+        const body = template(launch, "none", [], { "runvo.test": installation }, undefined, undefined, mounted);
+        const api = openDocker("/var/run/docker.sock");
+        const entry = ["/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "/bin/sh", "-ec", script];
+        const { Id } = await api.ask<{ Id: string }>("POST", "/containers/create", isAgent ? { ...body, Entrypoint: entry } : body);
+        try {
+          await docker(["start", Id]);
+          expect(await docker(["wait", Id])).toBe("0");
+        } finally {
+          await docker(["rm", "-f", Id], true);
+        }
+      }
+    } finally {
+      await docker(["image", "rm", ...toolTags, agentTag], true);
+      await rm(path, { recursive: true, force: true });
+    }
+  },
+  600_000,
+);

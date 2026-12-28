@@ -309,3 +309,42 @@ test("an older runner gets no GitLab launch or sign-in image request", async () 
     server.stop(true);
   }
 });
+
+test("a footer launch asks about runner support before sending the new field", async () => {
+  const asked: string[] = [];
+  let supported = false;
+  const socket = place();
+  const server = runner(socket, (path) => {
+    asked.push(path);
+    if (path === "POST /usage") return Response.json({ protocolVersion: 3, ...(supported && { toolFooters: true }) });
+    return Response.json({ admitted: true });
+  });
+  try {
+    const backend = connectRunner(socket);
+    const spec = launchSpec.parse({
+      kind: "script",
+      owner: "run/step",
+      epoch: 1,
+      execution: id,
+      generation: 1,
+      startKey: "started",
+      image: `alpine@sha256:${"a".repeat(64)}`,
+      script: "true",
+      env: {},
+      secrets: [],
+      tools: [{ tool: "gh", id, folder: "login" }],
+      files: { from: "none", siblings: {} },
+      hosts: [],
+      limits: { seconds: 10, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 1 },
+    });
+    const footer = { line: "Runvo run abcd", comments: true, descriptions: false };
+    expect(await backend.launch({ ...spec, footer })).toEqual({ admitted: false, why: "footer_unavailable", again: true });
+    expect(asked).toEqual(["POST /usage"]);
+    expect(await backend.launch(spec)).toEqual({ admitted: true });
+    supported = true;
+    expect(await backend.launch({ ...spec, footer })).toEqual({ admitted: true });
+    expect(asked).toEqual(["POST /usage", "POST /launch", "POST /usage", "POST /launch"]);
+  } finally {
+    server.stop(true);
+  }
+});

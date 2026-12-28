@@ -199,7 +199,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         const configured = tools?.(tool.tool);
         if (!configured || !/^sha256:[0-9a-f]{64}$/.test(configured.image)) throw new Refused(400, toolImageUnavailable(tool.tool));
         try {
-          await images.look(configured.image);
+          const image = await images.look(configured.image);
+          if (spec.footer && !image.toolFooter) throw new Refused(400, "Update the Runvo tool images to use project footers.");
         } catch (error) {
           if (!isGone(error)) throw error;
           throw new Refused(400, toolImageUnavailable(tool.tool));
@@ -218,7 +219,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const row = journal.row(spec.execution);
     if (row?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     const mountedTools = await Promise.all(toolFilesForStep.map(({ tool, configured }) => configured.prepare(tool, !!signIn, !signIn && spec.toolCheck === "candidate")));
-    const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn, spec.tools.length ? toolEnvironment(spec.tools, path, true) : undefined) : undefined;
+    const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn, spec.tools.length ? toolEnvironment(spec.tools, path, true, spec.footer) : undefined) : undefined;
     if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
     const id = await containers.create(
@@ -622,6 +623,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         memoryFreeMb: Math.floor(freemem() / 1024 / 1024),
         protocolVersion: RUNNER_PROTOCOL_VERSION,
         gitlabTools: true,
+        toolFooters: true,
         ...(locked !== undefined && { locked }),
       };
     },

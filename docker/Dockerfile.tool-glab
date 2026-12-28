@@ -1,17 +1,18 @@
-FROM alpine:3.23 AS download
+FROM --platform=$BUILDPLATFORM golang:1.26.4-alpine AS build
 ARG TARGETARCH
 ENV GLAB_VERSION=1.105.0
-RUN apk add --no-cache curl binutils && \
-    case "$TARGETARCH" in \
-      amd64) checksum=d8c92c640d7adf84c9dd01d1621fca45471fb61454f025c2fa3046dfc52d0d2f ;; \
-      arm64) checksum=77e982e659e57b1d5554b74f6f6bd4b47642a6e735df97f4eae6e5a4ab27bde9 ;; \
-      *) exit 1 ;; \
-    esac && \
-    release="glab_${GLAB_VERSION}_linux_${TARGETARCH}" && \
-    curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/${release}.tar.gz" -o /tmp/glab.tar.gz && \
-    echo "$checksum  /tmp/glab.tar.gz" | sha256sum -c - && \
-    mkdir /tools && tar xzf /tmp/glab.tar.gz -C /tools --strip-components=1 bin/glab && \
-    readelf -l /tools/glab > /tmp/glab.elf && ! grep -q INTERP /tmp/glab.elf
+RUN apk add --no-cache curl patch && \
+    curl -fsSL "https://gitlab.com/gitlab-org/cli/-/archive/v${GLAB_VERSION}/cli-v${GLAB_VERSION}.tar.gz" -o /tmp/glab.tar.gz && \
+    echo "c717f60244479f07076d677969b3d02a3f1ebc64f83601780f45489653b6b820  /tmp/glab.tar.gz" | sha256sum -c - && \
+    mkdir /src && tar xzf /tmp/glab.tar.gz --strip-components=1 -C /src
+WORKDIR /src
+COPY tool-footer/glab.patch /tmp/glab.patch
+COPY tool-footer/main.go /tmp/footer.go
+RUN patch -p1 -i /tmp/glab.patch && \
+    export CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" && \
+    go build -trimpath -ldflags="-s -w -X main.version=${GLAB_VERSION} -X main.commit=45c9976d" -o /out/glab ./cmd/glab && \
+    go build -trimpath -ldflags="-s -w" -o /out/footer/glab /tmp/footer.go
 
 FROM scratch
-COPY --from=download /tools /tools
+COPY --from=build /out /tools
+LABEL runvo.tool-footer="1"

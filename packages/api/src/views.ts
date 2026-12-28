@@ -1,7 +1,16 @@
 // A contract: everything a client can ask of the server, and what the server tells by itself. Nothing here is ever a secret's value.
 import type * as c from "@runvo/core";
 
-export type ProjectView = { id: c.ProjectId; name: string; paused: boolean; pause?: { since?: c.Time; until?: c.Time; note?: string }; running: number; asks: number };
+export type ProjectView = {
+  id: c.ProjectId;
+  name: string;
+  paused: boolean;
+  footer?: c.Footer;
+  footerHint?: true;
+  pause?: { since?: c.Time; until?: c.Time; note?: string };
+  running: number;
+  asks: number;
+};
 export type PipelineView = {
   id: c.PipelineId;
   project: c.ProjectId;
@@ -198,6 +207,8 @@ export type StandbyView = {
 export interface Outputs {
   "project.list": ProjectView[];
   "project.save": ProjectView;
+  "project.footer.save": c.Footer;
+  "project.footer.dismiss": null;
   "project.delete": null;
   "project.trusted_repos.get": { repos: string[] };
   "project.trusted_repos.set": { repos: string[] };
