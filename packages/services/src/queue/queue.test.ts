@@ -53,17 +53,17 @@ test("queue mode runs first-come first-served and reports waitingFor", async () 
   const [r1, r2, r3] = [s1.value.run, s2.value.run, s3.value.run];
 
   expect(await world.pass(100, () => world.runner.executions.size === 1)).toBe(true);
-  expect((await view(r2)).waitingFor).toEqual({ id: r1, name: "Build" });
-  expect((await view(r3)).waitingFor).toEqual({ id: r1, name: "Build" });
+  expect((await view(r2)).waitingFor).toEqual({ id: r1, name: "pr-1" });
+  expect((await view(r3)).waitingFor).toEqual({ id: r1, name: "pr-1" });
   const listed = await services.runs["run.list"](who, {}, request("list"));
-  expect(listed.ok && listed.value.items.find((item) => item.id === r2)?.waitingFor).toEqual({ id: r1, name: "Build" });
+  expect(listed.ok && listed.value.items.find((item) => item.id === r2)?.waitingFor).toEqual({ id: r1, name: "pr-1" });
 
   // Finish r1 -> r2 runs (not r3).
   world.runner.end(execOf(world, r1), { success: true });
   expect(await world.pass(200, () => world.runner.executions.size === 2)).toBe(true);
   expect(world.rows().some((r) => r.run === r2)).toBe(true);
   expect(world.rows().some((r) => r.run === r3)).toBe(false);
-  expect((await view(r3)).waitingFor).toEqual({ id: r2, name: "Build" });
+  expect((await view(r3)).waitingFor).toEqual({ id: r2, name: "pr-1" });
 
   // Finish r2 -> r3 runs.
   world.runner.end(execOf(world, r2), { success: true });
@@ -84,7 +84,7 @@ test("cancel_previous stops holder until quiet and replaces waiting runs", async
   const [r2, r3] = [s2.value.run, s3.value.run];
 
   expect((await view(r2)).state).toBe("stopped");
-  expect((await view(r3)).waitingFor).toEqual({ id: r1, name: "Build" });
+  expect((await view(r3)).waitingFor).toEqual({ id: r1, name: "pr-1" });
 
   expect(await world.pass(300, () => world.facts(r1).state === "stopped" && world.runner.executions.size === 2)).toBe(true);
   expect(world.rows().some((r) => r.run === r2)).toBe(false);
@@ -122,7 +122,7 @@ test("resume of a finished run queues behind the current holder and never cancel
   // Resume r1 while r2 holds the key: r1 must queue and NOT stop r2.
   const resumed = await services.runs["run.press"](who, { id: r1, button: "resume_run", basis: String(world.facts(r1).basis) }, request("resume-r1"));
   expect(resumed.ok).toBe(true);
-  expect((await view(r1)).waitingFor).toEqual({ id: r2, name: "Build" });
+  expect((await view(r1)).waitingFor).toEqual({ id: r2, name: "pr-1" });
   expect(world.facts(r2).wantStop).toBe(false);
 
   // Once r2 finishes, r1 gets the key and completes.

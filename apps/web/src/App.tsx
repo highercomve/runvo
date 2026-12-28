@@ -40,8 +40,6 @@ function buildRouter(client: Client, device: Device) {
           onOpenKeys={() => void navigate({ to: "/keys" })}
           onOpenSecrets={() => void navigate({ to: "/connections-and-secrets" })}
           onOpenRecovery={() => void navigate({ to: "/recovery-key" })}
-          onOpenInbox={() => void navigate({ to: "/inbox" })}
-          onOpenAgents={() => void navigate({ to: "/agents" })}
         />
       );
     },

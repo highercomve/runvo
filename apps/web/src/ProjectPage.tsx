@@ -1,9 +1,9 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { isRunOver, openTrustedRepos, showHiddenChars } from "@runvo/screens";
+import { describeLive, isRunOver, openTrustedRepos, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
-import { LastRun, RunningNow, RunRow, useNow } from "./RunCards";
+import { InLine, PipelineRuns, RunningNow, RunRow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
@@ -129,7 +129,14 @@ export function ProjectPage({
 
   const now = useNow(30_000);
   const runs = runsView.is === "ready" ? runsView.value.items : [];
+  const live = runs.filter((run) => !isRunOver(run));
   const finished = runs.filter(isRunOver);
+  const liveOf = (pipeline: c.PipelineId) => {
+    const own = live.filter((run) => run.pipeline === pipeline);
+    return own.length ? describeLive(own) : undefined;
+  };
+  const bigMonitor = useBigMonitor();
+  const isNew = pipelinesView.is === "ready" && pipelinesView.value.items.length === 0;
 
   const [showPauseForm, setShowPauseForm] = useState(false);
   const [pauseNote, setPauseNote] = useState("");
@@ -167,6 +174,69 @@ export function ProjectPage({
     }
   };
 
+  const waitingForYou = <WaitingForYou client={client} runs={live} onOpenRun={onOpenRun} />;
+  const runningNow = <RunningNow client={client} runs={live} onOpenRun={onOpenRun} />;
+  const inLine = <InLine runs={live} onOpenRun={onOpenRun} />;
+  const repositories = <TrustedReposSection client={client} projectId={projectId} />;
+  const pipelines = (
+    <section className="space-y-3">
+      <h2 className="text-lg font-bold tracking-tight">Pipelines</h2>
+      {pipelinesView.is === "loading" ? (
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
+          Loading pipelines...
+        </p>
+      ) : pipelinesView.is === "failed" ? (
+        <ProblemsList problems={pipelinesView.problems} title="Could not load pipelines" />
+      ) : pipelinesView.value.items.length === 0 ? (
+        <div className="card p-6 text-center space-y-3">
+          <p className="font-semibold">No pipelines yet</p>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
+            A pipeline is a list of steps. Each step is a script or an AI agent, and Runvo runs them for you, one after another or side by side.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={onNewPipeline}>
+            New pipeline
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-2 gap-3">
+          {pipelinesView.value.items.map((pipeline) => (
+            <button key={pipeline.id} type="button" onClick={() => onOpenPipeline(pipeline.id)} className="card card-open p-4 text-left flex flex-col gap-2 items-stretch justify-start">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold truncate">{showHiddenChars(pipeline.name)}</span>
+                <span className="text-xs shrink-0" style={{ color: "var(--muted)" }}>
+                  v{pipeline.version}
+                </span>
+              </div>
+              <PipelineRuns last={pipeline.lastRun} live={liveOf(pipeline.id)} now={now} />
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+  const recentRuns = (
+    <section className="space-y-3">
+      <h2 className="text-lg font-bold tracking-tight">Recent runs</h2>
+      {runsView.is === "loading" ? (
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
+          Loading runs...
+        </p>
+      ) : runsView.is === "failed" ? (
+        <ProblemsList problems={runsView.problems} title="Could not load runs" />
+      ) : finished.length === 0 ? (
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
+          {runs.length === 0 ? "No runs yet." : "No finished runs yet."}
+        </p>
+      ) : (
+        <div className="card divide-y divide-(--line)">
+          {finished.map((run) => (
+            <RunRow key={run.id} run={run} now={now} onOpen={() => onOpenRun(run.id)} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
   return (
     <PageShell
       wide
@@ -181,12 +251,37 @@ export function ProjectPage({
         </>
       }
       right={
-        <button type="button" className="btn btn-primary text-sm" onClick={onNewPipeline}>
+        <button type="button" className={`btn text-sm ${isNew ? "" : "btn-primary"}`} onClick={onNewPipeline}>
           New pipeline
         </button>
       }
     >
       <div className="space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight break-words">
+              <ProjectName client={client} id={projectId} />
+            </h1>
+            {runsView.is === "ready" ? (
+              <p className="text-sm" style={{ color: "var(--muted)" }}>
+                {describeLive(runs)}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {!projectPause && !isNew ? (
+              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)}>
+                Pause this project
+              </button>
+            ) : null}
+            {onOpenMemories ? (
+              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onOpenMemories}>
+                Memories
+              </button>
+            ) : null}
+          </div>
+        </div>
+
         <ProjectPauseBanner client={client} projectId={projectId} />
 
         {showPauseForm && !projectPause ? (
@@ -222,88 +317,29 @@ export function ProjectPage({
 
         <ProblemsList problems={pauseProblems} />
 
-        <RunningNow client={client} runs={runs.filter((run) => !isRunOver(run))} onOpenRun={onOpenRun} />
-
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-2xl font-bold tracking-tight">Pipelines</h1>
-            <div className="flex flex-wrap items-center gap-2">
-              {!projectPause ? (
-                <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)}>
-                  Pause this project
-                </button>
-              ) : null}
-              {onOpenMemories ? (
-                <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onOpenMemories}>
-                  Memories
-                </button>
-              ) : null}
-              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onHome}>
-                All projects
-              </button>
+        {bigMonitor ? (
+          <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,3fr)] gap-6 items-start">
+            <div className="space-y-8">
+              {runningNow}
+              {recentRuns}
+            </div>
+            <div className="space-y-8">
+              {waitingForYou}
+              {inLine}
+              {pipelines}
+              {repositories}
             </div>
           </div>
-          {pipelinesView.is === "loading" ? (
-            <p className="text-sm" style={{ color: "var(--muted)" }}>
-              Loading pipelines...
-            </p>
-          ) : pipelinesView.is === "failed" ? (
-            <ProblemsList problems={pipelinesView.problems} title="Could not load pipelines" />
-          ) : pipelinesView.value.items.length === 0 ? (
-            <div className="card p-6 text-center space-y-3">
-              <p className="font-semibold">No pipelines yet</p>
-              <p className="text-sm" style={{ color: "var(--muted)" }}>
-                Write a YAML pipeline to get started.
-              </p>
-              <button type="button" className="btn btn-primary" onClick={onNewPipeline}>
-                New pipeline
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
-              {pipelinesView.value.items.map((pipeline) => (
-                <button key={pipeline.id} type="button" onClick={() => onOpenPipeline(pipeline.id)} className="card p-4 text-left space-y-2 cursor-pointer hover:opacity-95">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold truncate">{showHiddenChars(pipeline.name)}</span>
-                    <span className="text-xs shrink-0" style={{ color: "var(--muted)" }}>
-                      v{pipeline.version}
-                    </span>
-                  </div>
-                  {pipeline.lastRun ? (
-                    <LastRun run={pipeline.lastRun} now={now} />
-                  ) : (
-                    <span className="text-xs" style={{ color: "var(--muted)" }}>
-                      No runs yet
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="space-y-3">
-          <h2 className="text-lg font-bold tracking-tight">Recent runs</h2>
-          {runsView.is === "loading" ? (
-            <p className="text-sm" style={{ color: "var(--muted)" }}>
-              Loading runs...
-            </p>
-          ) : runsView.is === "failed" ? (
-            <ProblemsList problems={runsView.problems} title="Could not load runs" />
-          ) : finished.length === 0 ? (
-            <p className="text-sm" style={{ color: "var(--muted)" }}>
-              {runs.length === 0 ? "No runs yet." : "No finished runs yet."}
-            </p>
-          ) : (
-            <div className="card divide-y" style={{ borderColor: "var(--line)" }}>
-              {finished.map((run) => (
-                <RunRow key={run.id} run={run} now={now} onOpen={() => onOpenRun(run.id)} />
-              ))}
-            </div>
-          )}
-        </section>
-
-        <TrustedReposSection client={client} projectId={projectId} />
+        ) : (
+          <>
+            {waitingForYou}
+            {runningNow}
+            {inLine}
+            {pipelines}
+            {recentRuns}
+            {repositories}
+          </>
+        )}
       </div>
     </PageShell>
   );

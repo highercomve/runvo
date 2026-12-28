@@ -14,6 +14,7 @@ export type PipelineView = {
 };
 export type RunLine = {
   id: c.RunId;
+  project: c.ProjectId;
   pipeline: c.PipelineId;
   name: string;
   state: c.RunState;
@@ -26,8 +27,19 @@ export type RunLine = {
   title?: string;
   progress: StepLine[];
 };
-/** A step in a list of runs. `doing` is what its agent did last. */
-export type StepLine = { name: c.StepName; group?: c.StepName; attempt?: c.AttemptId; state: StepView["state"]; continuedAnyway?: true; reason?: string; doing?: string };
+/** A step in a list of runs. The times and the open question are only there while the run isn't over. `doing` is what the agent did last. */
+export type StepLine = {
+  name: c.StepName;
+  group?: c.StepName;
+  attempt?: c.AttemptId;
+  state: StepView["state"];
+  continuedAnyway?: true;
+  reason?: string;
+  doing?: string;
+  begin?: c.Time;
+  end?: c.Time;
+  ask?: { id: c.AskId; text: string };
+};
 export type StepView = {
   skills?: string[];
   memories?: string[];

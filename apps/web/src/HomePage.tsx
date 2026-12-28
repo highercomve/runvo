@@ -1,9 +1,9 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, openHome, showHiddenChars } from "@runvo/screens";
+import { type Device, describeLive, liveRuns, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
-import { browserTimers, PageShell, ProblemsList, useStartChecking } from "./components";
-import { RunningNow } from "./RunCards";
+import { AskPill, browserTimers, PageShell, ProblemsList, useStartChecking } from "./components";
+import { InLine, RunningNow, useBigMonitor, WaitingForYou } from "./RunCards";
 import { useScreen, useWatch } from "./useScreen";
 
 export function HomePage({
@@ -14,8 +14,6 @@ export function HomePage({
   onOpenKeys,
   onOpenSecrets,
   onOpenRecovery,
-  onOpenInbox,
-  onOpenAgents,
 }: {
   client: Client;
   device: Device;
@@ -24,14 +22,19 @@ export function HomePage({
   onOpenKeys: () => void;
   onOpenSecrets: () => void;
   onOpenRecovery: () => void;
-  onOpenInbox?: () => void;
-  onOpenAgents?: () => void;
 }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
-  const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
   const running = useWatch(() => client.watch("run.list", { state: "running" }), [client]);
   const waiting = useWatch(() => client.watch("run.list", { state: "waiting" }), [client]);
-  const active = [...(running.is === "ready" ? running.value.items : []), ...(waiting.is === "ready" ? waiting.value.items : [])];
+  const queued = useWatch(() => client.watch("run.list", { state: "queued" }), [client]);
+  const listed = [running, waiting, queued].flatMap((view) => (view.is === "ready" ? view.value.items : []));
+  // A run that changes its state can be in two of the lists for a moment.
+  const live = [...new Map(listed.map((run) => [run.id, run])).values()];
+  const { asking, working, inLine: queue } = liveRuns(live);
+  const others = [...working, ...queue];
+  const quiet = (project: c.ProjectId) => !others.some((run) => run.project === project);
+  const projects = new Map(state?.projects.is === "ready" ? state.projects.value.map(({ id, name }) => [id, name]) : []);
+  const bigMonitor = useBigMonitor();
   const startChecking = useStartChecking(client, onOpenRun);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -131,6 +134,10 @@ export function HomePage({
     setPauseUntil("");
   };
 
+  const waitingForYou = <WaitingForYou client={client} runs={live} projects={projects} onOpenRun={onOpenRun} />;
+  const runningNow = <RunningNow client={client} runs={live} projects={projects} onOpenRun={onOpenRun} />;
+  const inLine = <InLine runs={live} projects={projects} onOpenRun={onOpenRun} />;
+
   return (
     <PageShell
       wide
@@ -164,35 +171,6 @@ export function HomePage({
     >
       <div className="space-y-6">
         {state?.updating && <p role="status">Runvo is being updated.</p>}
-        <div className="flex flex-wrap gap-2">
-          {onOpenInbox ? (
-            <button type="button" className="btn text-sm min-h-11 inline-flex items-center gap-1.5" onClick={onOpenInbox}>
-              <span>Inbox</span>
-              {openAsks > 0 ? (
-                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold" style={{ backgroundColor: "var(--asks)", color: "var(--asks-ink)" }}>
-                  {openAsks}
-                </span>
-              ) : null}
-            </button>
-          ) : null}
-          {onOpenAgents ? (
-            <button type="button" className="btn text-sm min-h-11" onClick={onOpenAgents}>
-              Agents
-            </button>
-          ) : null}
-          <button type="button" className="btn text-sm min-h-11" onClick={onOpenSecrets}>
-            Connections and secrets
-          </button>
-          <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
-            Recovery key
-          </button>
-          {showGettingStartedToggle ? (
-            <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
-              Show getting started
-            </button>
-          ) : null}
-        </div>
-
         {showGettingStarted && gettingStarted ? (
           <section className="card p-4 sm:p-5 space-y-4" aria-labelledby="getting-started-title">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -299,7 +277,7 @@ export function HomePage({
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Projects</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Overview</h1>
             <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
               {openAsks > 0 ? `${openAsks} waiting for your answer` : "All clear"}
             </p>
@@ -374,25 +352,23 @@ export function HomePage({
 
         <ProblemsList problems={[...(state?.problems ?? []), ...problems]} />
 
-        {inbox.is === "ready" && inbox.value.items.some((ask) => ask.kind === "approval" && ask.run) ? (
-          <section className="card p-4 space-y-2" aria-label="Waiting for you">
-            <h2 className="text-lg font-semibold">Waiting for you</h2>
-            <ul className="p-0 list-none space-y-2">
-              {inbox.value.items
-                .filter((ask) => ask.kind === "approval" && ask.run)
-                .map((ask) => (
-                  <li key={ask.id}>
-                    <button type="button" className="btn min-h-11 w-full text-left break-all min-w-0" onClick={() => ask.run && onOpenRun(ask.run)}>
-                      {showHiddenChars(ask.title)} · {showHiddenChars(ask.text.split("\n")[0] ?? "Approval")}
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          </section>
-        ) : null}
+        {bigMonitor && working.length > 0 && asking.length + queue.length > 0 ? (
+          <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,3fr)] gap-6 items-start">
+            <div className="space-y-6">{runningNow}</div>
+            <div className="space-y-6">
+              {waitingForYou}
+              {inLine}
+            </div>
+          </div>
+        ) : (
+          <>
+            {waitingForYou}
+            {runningNow}
+            {inLine}
+          </>
+        )}
 
-        <RunningNow client={client} runs={active} onOpenRun={onOpenRun} />
-
+        <h2 className="text-lg font-bold tracking-tight">Projects</h2>
         {!state || state.projects.is === "loading" ? (
           <p className="text-sm" style={{ color: "var(--muted)" }}>
             Loading projects...
@@ -409,7 +385,7 @@ export function HomePage({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
             {state.projects.value.map((project) => (
-              <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card p-4 text-left flex flex-col gap-3 cursor-pointer hover:opacity-95">
+              <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card card-open p-4 text-left flex flex-col gap-3 justify-start">
                 <div className="flex items-start justify-between gap-2">
                   <span className="font-semibold text-base truncate">{showHiddenChars(project.name)}</span>
                   {project.paused ? (
@@ -421,15 +397,9 @@ export function HomePage({
                     </span>
                   ) : null}
                 </div>
-                <div className="flex items-center gap-3 text-xs" style={{ color: "var(--muted)" }}>
-                  <span>{project.running} running</span>
-                  {project.asks > 0 ? (
-                    <span className="font-semibold px-2 py-0.5 rounded-full" style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)" }}>
-                      {project.asks} waiting for you
-                    </span>
-                  ) : (
-                    <span>0 waiting</span>
-                  )}
+                <div className="flex flex-wrap items-center gap-3 text-sm" style={{ color: "var(--muted)" }}>
+                  {project.asks > 0 ? <AskPill>{project.asks} waiting for you</AskPill> : null}
+                  {quiet(project.id) && project.asks > 0 ? null : <span>{describeLive(others.filter((run) => run.project === project.id))}</span>}
                 </div>
               </button>
             ))}
@@ -447,6 +417,25 @@ export function HomePage({
             </button>
           </form>
         )}
+
+        <section className="space-y-3" aria-labelledby="settings">
+          <h2 id="settings" className="text-lg font-bold tracking-tight">
+            Settings
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn text-sm min-h-11" onClick={onOpenSecrets}>
+              Connections and secrets
+            </button>
+            <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
+              Recovery key
+            </button>
+            {showGettingStartedToggle ? (
+              <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
+                Show getting started
+              </button>
+            ) : null}
+          </div>
+        </section>
       </div>
     </PageShell>
   );
