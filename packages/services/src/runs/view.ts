@@ -16,14 +16,17 @@ type Run = Row<"runs">;
 
 const oneLine = (text: string) => text.trim().split("\n", 1)[0]?.slice(0, IN_LIST) ?? "";
 
-function titleOf({ compiled, inputs }: Run["facts"]): string | undefined {
+export function titleOf({ compiled, inputs }: Run["facts"]): string | undefined {
   const texts = ["title", ...Object.keys(compiled.pipeline.inputs ?? {})].map((name) => inputs[name]);
   return texts.flatMap((text) => (typeof text === "string" && oneLine(text) ? [oneLine(text)] : []))[0];
 }
 
-function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[]): StepLine {
+function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[], executions: Row<"executions">[], asks: Row<"asks">[]): StepLine {
   const attempt = attempts.findLast((entry) => entry.step === step.id);
   const reason = attempt && (attempt.reason ?? pauseOf(attempt, undefined));
+  const own = executions.filter((entry) => entry.attempt === attempt?.id).sort((a, b) => a.begin - b.begin);
+  const end = own.at(-1)?.end;
+  const ask = asks.find((entry) => entry.attempt === attempt?.id);
   return {
     name: step.id,
     ...(group && { group }),
@@ -31,18 +34,24 @@ function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[
     ...(attempt?.toleratedBy && { continuedAnyway: true as const }),
     ...(reason && { reason: oneLine(reason) }),
     ...(attempt?.state === "running" && attempt.agent && { attempt: attempt.id, ...(attempt.agent.lastActivity && { doing: oneLine(attempt.agent.lastActivity) }) }),
+    ...(own[0] && { begin: own[0].begin }),
+    ...(end !== undefined && { end }),
+    ...(ask && { ask: { id: ask.id, text: oneLine(ask.text) } }),
   };
 }
 
 const stateOf = (attempt: Attempt | undefined): StepView["state"] => (!attempt || attempt.state === "pending" ? "waiting" : attempt.state);
 
 export function runLine(tx: ReadTx, run: Run, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
-  const { id, pipeline, facts, state, by, begin, end, trust } = run;
+  const { id, project, pipeline, facts, state, by, begin, end, trust } = run;
+  const executions = unfinished(state) ? tx.table("executions").find({ run: id }) : [];
+  const asks = unfinished(state) ? tx.table("asks").find({ run: id, state: "open" }) : [];
   const startedBy = formatStartedBy(tx, by, begin);
   const waitingFor = waitingForOf(tx, run, knownHolders);
   const title = titleOf(facts);
   return {
     id,
+    project,
     pipeline,
     name: facts.compiled.pipeline.name,
     state,
@@ -52,7 +61,7 @@ export function runLine(tx: ReadTx, run: Run, knownHolders?: Map<string, { id: R
     trust,
     ...(waitingFor && { waitingFor }),
     ...(title && { title }),
-    progress: facts.compiled.steps.map((step) => stepLine(step, facts.attempts)),
+    progress: facts.compiled.steps.map((step) => stepLine(step, facts.attempts, executions, asks)),
   };
 }
 

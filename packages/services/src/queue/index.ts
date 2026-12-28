@@ -1,6 +1,7 @@
 import { type Compiled, type PipelineId, pipelineText, queueRules, type Result, type RunId, refuse, type Value } from "@runvo/core";
 import type { Clock, ReadTx, Row, Tx } from "@runvo/ports";
 import { unfinished } from "../projects";
+import { titleOf } from "../runs/view";
 
 /** Computes the concurrency key scoped to one pipeline (not its version), if declared. */
 export function queueKeyOf(pipeline: PipelineId, compiled: Compiled, inputs: Record<string, Value>): Result<string | undefined> {
@@ -40,18 +41,20 @@ function nextSeq(tx: Tx, queueKey: string): number {
   return seq;
 }
 
+const nameOf = ({ facts }: Row<"runs">) => titleOf(facts) ?? facts.compiled.pipeline.name;
+
 /** Who this run is waiting for, if it is currently queued behind a holder. */
 export function waitingForOf(tx: ReadTx, run: Row<"runs">, knownHolders?: Map<string, { id: RunId; name: string }>): { id: RunId; name: string } | undefined {
   if (!run.queueKey || run.queueState !== "waiting") return undefined;
   if (knownHolders) {
     if (!knownHolders.has(run.queueKey)) {
       const holder = tx.table("runs").find({ queueKey: run.queueKey, queueState: "holder" }, { limit: 1 })[0];
-      if (holder) knownHolders.set(run.queueKey, { id: holder.id, name: holder.facts.compiled.pipeline.name });
+      if (holder) knownHolders.set(run.queueKey, { id: holder.id, name: nameOf(holder) });
     }
     return knownHolders.get(run.queueKey);
   }
   const holder = tx.table("runs").find({ queueKey: run.queueKey, queueState: "holder" }, { limit: 1 })[0];
-  return holder ? { id: holder.id, name: holder.facts.compiled.pipeline.name } : undefined;
+  return holder ? { id: holder.id, name: nameOf(holder) } : undefined;
 }
 
 /**

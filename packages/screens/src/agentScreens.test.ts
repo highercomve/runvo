@@ -367,6 +367,7 @@ describe("openRunView sendAgain", () => {
       name: "Agent Run",
       state: "interrupted",
       startedBy: "Sam",
+      project: "01900000-0000-7000-8000-000000000100" as c.ProjectId,
       progress: [],
       begin: 1000,
       trust: "trusted",

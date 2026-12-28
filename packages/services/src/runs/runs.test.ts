@@ -279,6 +279,8 @@ test("a list of runs says which run it is, how far it is and where it broke", as
     ],
   };
   expect(await services.runs["run.list"](who, {}, request("list"))).toMatchObject({ ok: true, value: { items: [line] } });
+  // A run that is over needs no times, and most runs of a list are over.
+  expect(JSON.stringify(await services.runs["run.list"](who, {}, request("again")))).not.toContain('"attempt"');
   expect(await services.pipelines["pipeline.list"](who, {}, request("pipelines"))).toMatchObject({ ok: true, value: { items: [{ lastRun: line }] } });
 });
 

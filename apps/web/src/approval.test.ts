@@ -45,6 +45,25 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
         if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
         if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
         if (action === "project.list") return ok([{ id: project, name: "Website", paused: false, running: decided ? 0 : 1, asks: decided ? 0 : 1 }]);
+        if (action === "run.list") {
+          const state = decided ? "succeeded" : "waiting";
+          if (JSON.parse(url.searchParams.get("input") ?? "{}").state !== state) return ok({ items: [] });
+          return ok({
+            items: [
+              {
+                id: run,
+                project,
+                pipeline,
+                name: "Release",
+                state,
+                startedBy: "Sam",
+                begin: 1000,
+                trust: "trusted",
+                progress: [{ name: "approval", state: decided ? "succeeded" : "waiting_input", ...(!decided && { begin: 1000, ask: { id: ask, text: longMessage } }) }],
+              },
+            ],
+          });
+        }
         if (action === "inbox.list") return ok({ items: decided ? [] : [{ id: ask, run, step: "approval", kind: "approval", title: "approval", text: longMessage, basis: "shown-hash" }] });
         if (action === "run.get") {
           const value = {
@@ -127,7 +146,7 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
       await page.goto(`http://127.0.0.1:${server.port}`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Waiting for you" }).waitFor();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.getByRole("button", { name: /approval · Go on/ }).click();
+      await page.getByRole("button", { name: /Go on\?.*Review/ }).click();
       await page.getByRole("button", { name: "Approve" }).waitFor();
       for (let i = 0; i < 50 && !live; i++) await Bun.sleep(100);
       expect(live).toBeDefined();

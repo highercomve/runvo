@@ -22,6 +22,8 @@
   --bad-soft: #fdecee;
   --quiet: #4c586f;
   --quiet-soft: #eceff4;
+  --track: #7d8f89;
+  --on-asks: #3d2600;
   color-scheme: light;
 }
 
@@ -48,6 +50,8 @@
     --bad-soft: #3a191d;
     --quiet: #bcc8dc;
     --quiet-soft: #232c3a;
+    --track: #6f8780;
+    --on-asks: #3d2600;
     color-scheme: dark;
   }
 }
@@ -830,7 +834,30 @@ body {
   }
 }
 
-/* A step that works now, in a list of runs. */
+/* A step in a list of runs. Its shape says the state too: hollow, full, high or striped. */
+.bar {
+  height: 8px;
+  border-radius: 4px;
+}
+.bar-open {
+  border: 1px solid var(--track);
+}
+.bar-full {
+  background-color: currentColor;
+}
+.bar-asks {
+  background-color: var(--asks);
+  border: 1px solid var(--asks-ink);
+}
+.bar-broken {
+  border-radius: 1px;
+  height: 14px;
+  margin-top: -6px;
+}
+.bar-allowed {
+  border: 1px solid currentColor;
+  background-image: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 6px);
+}
 @media (prefers-reduced-motion: no-preference) {
   .bar-busy {
     background-image: linear-gradient(90deg, transparent 30%, rgb(255 255 255 / 0.65) 50%, transparent 70%);
@@ -845,4 +872,17 @@ body {
   to {
     background-position: -50% 0;
   }
+}
+
+/* A card or a row that opens something. */
+.card-open {
+  cursor: pointer;
+}
+.card-open:hover {
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+.card-arrow {
+  color: var(--muted);
+  font-size: 1.5rem;
+  line-height: 1;
 }

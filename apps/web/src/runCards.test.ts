@@ -7,6 +7,7 @@ import { id } from "@runvo/core";
 const project = id<"project">().parse("01900000-0000-7000-8000-000000000100");
 const pipeline = id<"pipeline">().parse("01900000-0000-7000-8000-000000000101");
 const attempt = id<"attempt">().parse("01900000-0000-7000-8000-000000000102");
+const askId = id<"ask">().parse("01900000-0000-7000-8000-000000000103");
 const runId = (n: number) => id<"run">().parse(`01900000-0000-7000-8000-00000000020${n}`);
 
 const names: [string, string?][] = [
@@ -24,6 +25,7 @@ const names: [string, string?][] = [
 const steps = (state: (index: number) => Partial<StepLine>): StepLine[] => names.map(([name, group], index) => ({ name, ...(group && { group }), state: "waiting", ...state(index) }));
 const line = (n: number, change: Partial<RunLine>): RunLine => ({
   id: runId(n),
+  project,
   pipeline,
   name: "Build a feature",
   state: "succeeded",
@@ -40,10 +42,22 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     title: "GitHub's own tool inside agent steps",
     state: "running",
     begin: Date.now() - 65_000,
-    progress: steps((index) => (index < 3 || index === 4 ? { state: "succeeded" } : index === 3 ? { state: "running", attempt, doing: "Read the diff" } : index === 5 ? { state: "running" } : {})),
+    progress: steps((index) =>
+      index < 3 || index === 4 ? { state: "succeeded" } : index === 3 ? { state: "running", attempt, doing: "Read the diff", begin: Date.now() - 30_000 } : index === 5 ? { state: "running" } : {},
+    ),
   });
+  const { end: _end, ...open } = line(4, { begin: Date.now() - 65_000 });
+  const asking: RunLine = {
+    ...open,
+    title: "release-2026-12",
+    state: "waiting",
+    progress: steps((index) => (index === 0 ? { state: "succeeded" } : index === 1 ? { state: "waiting_input", begin: Date.now() - 30_000, ask: { id: askId, text: "Publish it?" } } : {})),
+  };
+  const queued: RunLine = { ...open, id: runId(5), title: "GitLab's tool", state: "queued", waitingFor: { id: runId(1), name: "GitHub's own tool" }, progress: steps(() => ({})) };
   let runs: RunLine[] = [
     running,
+    asking,
+    queued,
     line(2, { title: "Memories that the owner approves" }),
     line(3, {
       title: "Skills that every agent step knows",
@@ -108,9 +122,16 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     const now = page.getByRole("region", { name: "Running now" });
     await now.getByText("GitHub's own tool inside agent steps").waitFor();
     await now.getByText("4 of 10 steps done").first().waitFor();
+    await now.getByText("✓ build").waitFor();
     await now.getByText("Read the diff").waitFor();
-    await now.getByText("1m 10s").waitFor();
+    await now.getByText(/^1m \d+s$/).waitFor();
     await page.getByText("build: The agent stopped.").waitFor();
+    await page.getByText("1 waiting for you, 1 running, 1 in line").first().waitFor();
+    await page
+      .getByRole("region", { name: "Waiting for you" })
+      .getByRole("button", { name: /release-2026-12.*Publish it\?.*Review/ })
+      .waitFor();
+    await page.getByRole("region", { name: "In line" }).getByText("Starts after: GitHub's own tool").waitFor();
 
     // The agent's next action comes by the live line alone.
     const until = Date.now() + 5000;

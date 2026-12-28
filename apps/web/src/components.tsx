@@ -224,7 +224,7 @@ export function PageShell({
               <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3" onClick={pause.onOpenInbox}>
                 <span>Inbox</span>
                 {(pause.openAsks ?? 0) > 0 ? (
-                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold" style={{ backgroundColor: "var(--asks)", color: "var(--asks-ink)" }}>
+                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold" style={{ backgroundColor: "var(--asks)", color: "var(--on-asks)" }}>
                     {pause.openAsks}
                   </span>
                 ) : null}

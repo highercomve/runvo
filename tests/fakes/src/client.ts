@@ -90,6 +90,7 @@ export function sampleRun(change: Partial<RunView> = {}): RunView {
   });
   return {
     id: sampleId(1),
+    project: sampleId(3),
     pipeline: sampleId(2),
     name: "Build the site",
     state: "running",
