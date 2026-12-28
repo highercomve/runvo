@@ -2,6 +2,7 @@ import {
   type AgentStep,
   type Attempt,
   agentLeft,
+  continuedOnError,
   envFits,
   fixAnswer,
   type Known,
@@ -48,8 +49,7 @@ function environment(step: ScriptStep | AgentStep, facts: RunFacts): Result<Reco
   return fits.ok ? ok(env) : fits;
 }
 
-const mayHaveFailed = (attempt: Attempt | undefined) =>
-  attempt?.state === "failed" && attempt.toleratedBy !== undefined && "service" in attempt.toleratedBy && attempt.toleratedBy.id === "continue_on_error";
+const mayHaveFailed = (attempt: Attempt | undefined) => attempt?.state === "failed" && continuedOnError(attempt);
 
 function stepFiles(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?: LaunchSpec["files"]["from"]) {
   const siblings: LaunchSpec["files"]["siblings"] = {};
@@ -61,7 +61,7 @@ function stepFiles(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?:
   const itemOf = (name: string) => items.findIndex((item) => ("parallel" in item ? item.parallel.some(({ id }) => id === name) : item.id === name));
   const index = itemOf(step.id);
   const { repair, recheck } = entries.get(step.id) ?? {};
-  const firstCheck = recheck?.original ?? repair?.checks[0];
+  const firstCheck = recheck?.original ?? repair?.checks[0]?.split("|")[0];
   const checkEntry = firstCheck && entries.get(firstCheck);
   const original = checkEntry && (checkEntry.recheck?.original ?? checkEntry.step.id);
   const checkIndex = original ? itemOf(original) : -1;

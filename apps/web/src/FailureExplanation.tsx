@@ -1,9 +1,23 @@
 import type { StepView } from "@runvo/api";
 import type { ExecutionId, Result } from "@runvo/core";
 import { type Device, showHiddenChars } from "@runvo/screens";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
-export function FailureExplanation({ view, device, busy, onPress }: { view: NonNullable<StepView["explain"]>; device: Device; busy: boolean; onPress(stop?: ExecutionId): Promise<Result<null>> }) {
+export function FailureExplanation({
+  view,
+  device,
+  busy,
+  onPress,
+  repair,
+  dialog,
+}: {
+  view: NonNullable<StepView["explain"]>;
+  device: Device;
+  busy: boolean;
+  repair?: ReactNode;
+  dialog?: ReactNode;
+  onPress(stop?: ExecutionId): Promise<Result<null>>;
+}) {
   const [notice, setNotice] = useState("");
   const { latest } = view;
   const answer = latest?.state === "done" ? latest.answer : undefined;
@@ -79,11 +93,15 @@ export function FailureExplanation({ view, device, busy, onPress }: { view: NonN
         </>
       )}
       {view.reason && <p>{showHiddenChars(view.reason)}</p>}
-      {view.available && (
-        <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void press()}>
-          Explain this failure
-        </button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {view.available && (
+          <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void press()}>
+            Explain this failure
+          </button>
+        )}
+        {repair}
+      </div>
+      {dialog}
       {notice && <p role="status">{showHiddenChars(notice)}</p>}
     </section>
   );

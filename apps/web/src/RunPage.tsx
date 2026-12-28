@@ -21,6 +21,7 @@ import { ActivityPanel } from "./ActivityPanel";
 import { AskCard } from "./AskCard";
 import { AskPill, breakableName, CheckingBanner, DrawingView, localTime, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
 import { FailureExplanation } from "./FailureExplanation";
+import { FailureRepair } from "./FailureRepair";
 import { GivenPanel } from "./GivenPanel";
 import { StartedWith } from "./StartedWith";
 import { StepInDoubt } from "./StepInDoubt";
@@ -652,7 +653,8 @@ export function RunPage({
   const hasAnswerInDoubt = (step: api.StepView | undefined) => Boolean(step?.inDoubt?.some((d) => d.kind === "answer"));
   const anyRunAnswerInDoubt = run.steps.some((s) => s.state === "lost" && hasAnswerInDoubt(s));
   const runButtons = run.buttons.filter((b) => !b.step && !(b.name === "resume_run" && anyRunAnswerInDoubt));
-  const stepButtons = pickedStep ? run.buttons.filter((b) => b.step === pickedStep.name && !(b.name === "resume_step" && hasAnswerInDoubt(pickedStep))) : [];
+  const repairButton = run.buttons.find((b) => b.name === "fix_failure" && b.step === pickedStep?.name);
+  const stepButtons = pickedStep ? run.buttons.filter((b) => b.step === pickedStep.name && b.name !== "fix_failure" && !(b.name === "resume_step" && hasAnswerInDoubt(pickedStep))) : [];
   const confirmForRun = state.confirm && !state.confirm.button.step ? state.confirm : undefined;
   const confirmForStep = state.confirm && state.confirm.button.step === pickedStep?.name ? state.confirm : undefined;
 
@@ -933,8 +935,35 @@ export function RunPage({
               </p>
             ) : null}
             {pickedStep?.fix?.why ? <p className="text-sm break-words">{showHiddenChars(pickedStep.fix.why)}</p> : null}
-            {pickedStep?.explain && pickedAttempt && screen ? (
-              <FailureExplanation key={pickedStep.attempt} view={pickedStep.explain} device={device} busy={busy || stopping} onPress={(stop) => screen.explain(pickedStep.name, pickedAttempt, stop)} />
+            {pickedStep && pickedAttempt && screen && (pickedStep.explain || repairButton) ? (
+              <FailureRepair
+                key={pickedAttempt}
+                client={client}
+                step={pickedStep}
+                basis={run.basis}
+                button={repairButton}
+                compiled={run.compiled}
+                disabled={busy || stopping || offline}
+                onPress={(basis, choice) => screen.repair(pickedStep.name, basis, choice)}
+              >
+                {(repair, dialog) =>
+                  pickedStep.explain ? (
+                    <FailureExplanation
+                      view={pickedStep.explain}
+                      device={device}
+                      busy={busy || stopping}
+                      repair={repair}
+                      dialog={dialog}
+                      onPress={(stop) => screen.explain(pickedStep.name, pickedAttempt, stop)}
+                    />
+                  ) : (
+                    <>
+                      {repair}
+                      {dialog}
+                    </>
+                  )
+                }
+              </FailureRepair>
             ) : null}
             {pickedStep?.inDoubt && pickedStep.inDoubt.length > 0 ? (
               <StepInDoubt

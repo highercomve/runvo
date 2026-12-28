@@ -53,6 +53,7 @@ export type StepLine = {
 export type StepView = {
   fix?: { fixed: boolean; why: string };
   failureHelp?: string;
+  repairDefault?: Omit<c.RepairChoice, "note">;
   explain?: { available: boolean; reason?: string; latest?: c.FailureExplanation };
   skills?: string[];
   memories?: string[];

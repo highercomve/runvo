@@ -390,11 +390,22 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   async function publish({ run, attempt, execution }: Step, task: Task) {
-    if (!execution || attempt.publication !== "publishing") return task.done();
+    if (attempt.publication !== "publishing") return task.done();
+    if (!execution) return task.done((tx) => void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files are missing." }));
+    if (!execution.logOver) return task.again(SOON);
     const file = attempt.publicationFile;
     const epoch = { owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch };
     const moved = file ? await backend.publish(execution.id, file, epoch) : undefined;
     reached("server.published");
+    if (attempt.state === "failed") {
+      task.done((tx) => {
+        if (!moved?.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files can't be saved." });
+        markFiles(tx, file, { state: "published", hash: moved.value.hash });
+        apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: "", files: file });
+      });
+      reached("server.result_saved");
+      return;
+    }
     const result = moved?.ok === false ? moved : await backend.collect(execution.id);
     const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
     task.done((tx) => {
@@ -409,11 +420,11 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   async function takeBack({ run, attempt, execution }: Step, task: Task) {
-    if (!execution || attempt.publication !== "taking_back") return task.done();
+    if (attempt.publication !== "taking_back") return task.done();
     const file = attempt.publicationFile;
-    const back = file ? await backend.take_back(file, execution.id) : undefined;
+    const back = file && execution ? await backend.take_back(file, execution.id) : undefined;
     // Until the files are back nothing can go on with them.
-    if (back?.ok === false) throw new Error("the files can't be taken back");
+    if (back?.ok === false && !(attempt.state === "failed" && back.problems[0]?.code === "not_found")) throw new Error("the files can't be taken back");
     task.done((tx) => {
       markFiles(tx, file, { state: "taken_back" });
       apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: attempt.reason ?? "The files can't be saved." });

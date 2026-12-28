@@ -46,7 +46,8 @@ export function stepGiven(tx: ReadTx, vault: Vault | undefined, input: Input) {
       : !prompt || prompt.state === "due"
         ? { state: attempt?.state === "skipped" ? "skipped" : "template", prompt: mask(step.prompt ?? "") }
         : { state: "recorded", prompt: mask(prompt.text), messages: messagesOf(attempt, run.facts.attempts, mask) };
-  const saved = tx.table("pipeline_versions").get(`${run.pipeline}/${run.version}`)?.savedAgents?.[entry.repair?.of ?? step.id];
+  const savedKey = entry.repair?.manual ? entry.repair.savedAgentOf : (entry.repair?.of ?? step.id);
+  const saved = savedKey && tx.table("pipeline_versions").get(`${run.pipeline}/${run.version}`)?.savedAgents?.[savedKey];
   const moreWork = attempt
     ? tx
         .table("asks")

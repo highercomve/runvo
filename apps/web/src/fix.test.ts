@@ -27,7 +27,7 @@ steps:
         run: ./types.sh
 `;
 
-function fixture() {
+function fixture(presses?: unknown[]) {
   const source = pipelineText.read(yaml.replace("    parallel:", "    fix: { agent: codex }\n    parallel:"));
   if (!source.ok) throw new Error("Invalid test YAML");
   const compiled = pipelineText.compile(source.value);
@@ -44,7 +44,7 @@ function fixture() {
     begin: 0,
     end: 10,
     basis: "basis",
-    buttons: [],
+    buttons: presses ? [{ name: "fix_failure", step: "rules", runsAgain: ["rules", "types"], warning: "types uses network and may do something outside this run twice." }] : [],
     progress: [],
     compiled: compiled.value,
     inputs: {},
@@ -53,6 +53,7 @@ function fixture() {
       executions: [],
       continuedAnyway: step.id === "rules",
       state: step.id === "rules" ? "failed" : ["checks-fix-2", "rules-3", "types-3", "checks-result"].includes(step.id) ? "skipped" : "succeeded",
+      ...(presses && step.id === "rules" && { attempt: id<"attempt">().parse(uuid("5")), explain: { available: true }, repairDefault: { agent: "codex", model: "model" } }),
       ...(step.id === "checks-fix-1" && { fix: { fixed: true, why: "Repaired the parser." } }),
     })),
   };
@@ -60,7 +61,7 @@ function fixture() {
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 0,
-    fetch(request) {
+    async fetch(request) {
       const path = new URL(request.url).pathname;
       const ok = (value: unknown) => Response.json({ ok: true, value });
       switch (path) {
@@ -82,6 +83,9 @@ function fixture() {
           return ok([{ id: project, name: "Checks", paused: false, running: 0, asks: 0 }]);
         case "/api/inbox.list":
           return ok({ items: [] });
+        case "/api/run.press":
+          presses?.push(await request.json());
+          return ok({ ...result, state: "running" });
         case "/api/run.get":
           return ok(result);
         default:
@@ -132,6 +136,38 @@ for (const width of [360, 1400]) {
       await expect(steps.getByText("No fix needed", { exact: true })).toHaveCount(1);
       await expect(steps.getByText("Fix 2", { exact: true })).toHaveCount(0);
       await fits();
+    } finally {
+      server.stop(true);
+      await browser.close();
+    }
+  });
+}
+
+for (const width of [360, 1400]) {
+  test.skipIf(!browserAvailable)(`the Fix this failure dialog fits and sends the owner's choices at ${width}px`, async () => {
+    const presses: unknown[] = [];
+    const server = fixture(presses);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width, height: 920 } });
+      page.setDefaultTimeout(5000);
+      await page.goto(new URL(`/runs/${run}?step=rules`, server.url).href);
+      await expect(page.getByRole("button", { name: "Explain this failure" })).toBeVisible();
+      await page.getByRole("button", { name: "Fix this failure", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Fix this failure" });
+      await expect(dialog.getByText("rules (in checks)", { exact: true })).toBeVisible();
+      await expect(dialog.getByText("types (in checks)", { exact: true })).toBeVisible();
+      await expect(dialog.getByText("types uses network and may do something outside this run twice.")).toBeVisible();
+      await expect(dialog.getByRole("combobox", { name: "Agent", exact: true })).toHaveValue("codex");
+      await expect(dialog.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("model");
+      await dialog.getByRole("combobox", { name: "Effort", exact: true }).selectOption("medium");
+      await dialog.getByLabel("Note for the agent (optional)").fill("Keep every check.");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await dialog.getByRole("button", { name: "Start fix" }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(presses).toMatchObject([
+        { input: { id: run, step: "rules", basis: "basis", button: "fix_failure", repair: { agent: "codex", model: "model", effort: "medium", note: "Keep every check." } } },
+      ]);
     } finally {
       server.stop(true);
       await browser.close();

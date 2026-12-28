@@ -1,14 +1,17 @@
 import { type Activity, ok, type RunId, reached, refuse, runRules } from "@runvo/core";
 import { given } from "@runvo/ports";
 import { activityId } from "../agents/line";
+import { modelOffered } from "../agents/steps";
+import { explainerMask } from "../connections";
 import type { Make, Runs } from "../interfaces";
 import { endedWebhook } from "../notifications/webhooks";
+import { ownerOf } from "../people";
 import { unfinished } from "../projects";
 import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
-import { addJobs, apply, unfinishedRuns } from "./change";
+import { addJobs, apply, readyLogin, unfinishedRuns } from "./change";
 import { pressExplanation, stopExplanation } from "./explainer";
 import { stepGiven } from "./given";
 import { previewOf, runLine, runView } from "./view";
@@ -116,7 +119,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         return row ? ok(runView(tx, row, ports)) : missing();
       });
     },
-    async "run.press"(who, { id, button, step, basis, sendAgain, failedAttempt, explanation }, request) {
+    async "run.press"(who, { id, button, step, basis, sendAgain, failedAttempt, explanation, repair }, request) {
       const pressed = store.change((tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
@@ -127,6 +130,34 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         }
         if (button !== "stop_run" && button !== "stop_step" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
         if (who.key && button !== "stop_run" && button !== "stop_step" && all().system.pausedAt(row.project, clock.now())) return refuse("paused", "Runvo is paused.");
+        if (button === "fix_failure") {
+          if (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app"))
+            return refuse("not_allowed", "Only a person in the app can do this.");
+          const locked = all().system.locked();
+          if (locked) return refuse("locked", `The app is locked: ${locked}`);
+          if (basis !== String(row.facts.basis)) return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
+          if (row.trust !== "trusted") return refuse("not_allowed", "Only trusted runs can use a fixing agent.");
+          if (
+            row.state === "queued" ||
+            row.queueState === "waiting" ||
+            tx
+              .table("executions")
+              .find({ run: id })
+              .some((execution) => execution.explanation && !execution.cleaned)
+          )
+            return refuse("not_allowed", "Wait until the run is quiet.");
+          if (!repair || !ports.agents?.list().includes(repair.agent)) return refuse("invalid", "Choose an agent to fix this failure.");
+          if (repair.effort && !repair.model) return refuse("invalid", "Choose a model before setting effort.");
+          const login = readyLogin(tx, repair.agent);
+          if (login) {
+            const row = tx.table("logins").get(login.id);
+            if (row) {
+              const offered = modelOffered({ ...repair, type: "agent", id: "fix" }, ports.agents.facts(repair.agent).name, row);
+              if (!offered.ok) return offered;
+            }
+          }
+          repair = { ...repair, note: repair.note && explainerMask(tx, ports.vault)(repair.note) };
+        }
         let shown: RunId | undefined = id;
         let checking: string | undefined;
         if (button === "restart_run") {
@@ -143,9 +174,10 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             basis: basis === String(row.facts.basis) ? row.facts.basis : -1,
             ...(step && { step }),
             ...(sendAgain !== undefined && { sendAgain }),
+            ...(button === "fix_failure" && { repair }),
           };
           // Every button that lets steps begin needs the key. Who already stands in line keeps the place.
-          const begins = button === "resume_run" || button === "resume_step" || button === "restart_step" || button === "continue_anyway";
+          const begins = button === "resume_run" || button === "resume_step" || button === "restart_step" || button === "continue_anyway" || button === "fix_failure";
           const takesKey = begins && row.queueState !== "holder" && row.queueState !== "waiting";
           if (button === "stop_run" && row.queueState === "waiting") {
             const { queueState: _, ...rest } = row;
@@ -190,6 +222,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             if (execution.explanation && (button === "stop_run" || execution.step === step)) stopExplanation(tx, clock, execution);
           }
         }
+        if (button === "fix_failure") tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "run.fix_failure", about: id, allowed: true });
         const now = shown && tx.table("runs").get(shown);
         return now ? ok({ ...runView(tx, now, ports), ...(checking && { checking }) }) : missing();
       });

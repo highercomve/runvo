@@ -141,6 +141,8 @@ does not start; `fail_fast: true` stops them. With `continue_on_error: true` on 
 
 A failed check with `fix` runs a repair agent and repeats the checks as ordinary steps. A passed check, a Stop or an unclear result does not start a repair. The repair can say it made no fix, and the last checks still count. If a check that must pass still fails, an ordinary result step fails and offers Continue anyway.
 
+On a quiet trusted run with files still available for Restart, the owner can choose an agent and add one fix round to a failed script check in the app, even without YAML `fix`. The run keeps that round and repeats the checks and later work under the Restart queue rules, up to five rounds per check including any from YAML. The confirmation lists work that may run again and warns about secrets, network or publishing.
+
 ### 4.3 Durable engine
 
 1. Every transition is one transaction with a compare-and-set, and adds an `events` row and any follow-up `jobs`.

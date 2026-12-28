@@ -203,6 +203,9 @@ export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {
     // The execution gets its id here, so that a repeated request to the runner is always the same one.
     const before = executionOf(tx, attempt?.id);
     const step = facts.compiled.steps.find((entry) => entry.step.id === attempt?.step)?.step;
+    if (job.do === "publish" && attempt?.state === "failed" && attempt.publicationFile && before) {
+      tx.table("generations").add({ id: attempt.publicationFile, state: "publishing", run: facts.id, step: attempt.step, execution: before.id, at: clock.now() });
+    }
     const ofAgent = step?.type === "agent" && job.do === "launch" && { agent: step.agent, launchVersion: job.launchVersion };
     // The runner never knew it, so the same one may be asked for again. What it did know can't start twice: that needs a new one.
     if (job.do === "launch" && before && !before.facts && !before.stopReason) mark(tx, before.id, { logOver: false, end: undefined, ...(ofAgent && { ...ofAgent, login: undefined }) });

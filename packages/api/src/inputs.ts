@@ -44,6 +44,7 @@ export const inputs = {
   "run.press": z.strictObject({
     id: run,
     button: z.union([buttonName, z.enum(["explain_failure", "stop_explanation"])]),
+    repair: z.strictObject({ agent: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional(), note: z.string().max(16_000).optional() }).optional(),
     failedAttempt: id<"attempt">().optional(),
     explanation: execution.optional(),
     step: stepName.optional(),
