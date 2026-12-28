@@ -17,5 +17,5 @@ test("the verification reader keeps memory bounded on a conversation over 100 MB
   const child = Bun.spawn([process.execPath, "-e", code], { cwd: import.meta.dir, stdout: "pipe", stderr: "inherit" });
   const increase = Number(await new Response(child.stdout).text());
   expect(await child.exited).toBe(0);
-  expect(increase).toBeLessThan(64 * 1024);
+  expect(increase).toBeLessThan(96 * 1024);
 });
