@@ -1,14 +1,18 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentCatalog } from "../index";
 
 test("models and the account come from the CLI; a level is no model of its own", () => {
   const home = mkdtempSync(join(tmpdir(), "runvo-models-"));
-  const env = { ...process.env, PATH: `${home}:${process.env.PATH}`, HOME: home };
+  const env = { ...process.env, PATH: `${home}:${process.env.PATH}`, HOME: home, TMPDIR: home };
+  const login = join(home, ".gemini/antigravity-cli");
+  const files = ["antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"];
   try {
     writeFileSync(join(home, "agy"), `#!/bin/sh\nexec ${process.execPath} ${join(import.meta.dir, "fake-agy.ts")} "$@"\n`, { mode: 0o755 });
+    mkdirSync(login, { recursive: true });
+    for (const file of files) writeFileSync(join(login, file), "");
     const asked = Bun.spawnSync([process.execPath, join(import.meta.dir, "models.ts")], { env });
     expect(agentCatalog.models("agy").read(asked.stdout.toString())).toEqual({
       ok: true,
@@ -17,6 +21,8 @@ test("models and the account come from the CLI; a level is no model of its own",
         { id: "gemini-one", name: "Gemini One" },
       ],
     });
+    // Steps mount their own folders there. Anything that a question leaves could be in their way.
+    expect(readdirSync(login).sort()).toEqual(files);
     const { command, read } = agentCatalog.account("agy");
     const who = () => read(Bun.spawnSync(command, { env }).stdout.toString());
     expect(who()).toEqual({ ok: true, value: { signedIn: true, account: "someone@example.com" } });
