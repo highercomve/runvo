@@ -29,7 +29,7 @@ const cases: { args: string[]; want?: string[]; stdin?: string; file?: string; s
   ...(process.arch === "x64"
     ? [
         { args: ["gh", "issue", "comment", "-b", "x".repeat(131_070)], want: ["issue", "comment", "--body-file=FILE"], file: `${"x".repeat(131_070)}\n\n${line}` },
-        { args: ["glab", "issue", "note", "1", "-m", "x".repeat(131_070)], want: ["issue", "note", "1", "-m", `${"x".repeat(131_070)}\n\n${line}`] },
+        { args: ["glab", "issue", "note", "1", "-m", "x".repeat(131_070)] },
       ]
     : []),
   { args: ["glab", "issue", "create", "-t", "a title", "-d", body], want: ["issue", "create", "-t", "a title", "-d", added] },
@@ -89,10 +89,6 @@ for (const shell of shells) {
       await writeFile(fake, `
         import { readFileSync } from "node:fs";
         const args = process.argv.slice(2);
-        if (process.env.RUNVO_GLAB_BODY_ARG) {
-          const [at, fd] = process.env.RUNVO_GLAB_BODY_ARG.split(":").map(Number);
-          args[at - 1] = readFileSync(fd, "utf8");
-        }
         let file;
         for (const [i, arg] of args.entries()) {
           const at = arg.indexOf("/proc/self/fd/");
@@ -153,8 +149,8 @@ for (const shell of shells) {
 
 // Point this at glab from Dockerfile.tool-glab to exercise the pinned CLI against a local API.
 const pinnedGlab = process.env.RUNVO_TEST_GLAB;
-test.skipIf(!go || !pinnedGlab || process.platform !== "linux")("pinned glab submits closing references before the footer and accepts a large note", async () => {
-  if (!go || !pinnedGlab) throw new Error("Go and the Runvo glab build are required");
+test.skipIf(!go || !pinnedGlab || process.platform !== "linux")("pinned glab sends the footer, and a text at the size limit without it", async () => {
+  if (!go || !pinnedGlab) throw new Error("Go and glab are required");
   const dir = await mkdtemp(join(tmpdir(), "runvo-glab-footer-"));
   const descriptions: string[] = [];
   const notes: string[] = [];
@@ -174,7 +170,6 @@ test.skipIf(!go || !pinnedGlab || process.platform !== "linux")("pinned glab sub
         notes.push((await request.json()).body);
         return Response.json({ id: "discussion", notes: [{ id: 1 }] });
       }
-      if (path.endsWith("/issues/5")) return Response.json({ id: 5, iid: 5, title: "Issue five" });
       if (path.endsWith("/merge_requests/1")) return Response.json(mr);
       if (path.endsWith("/users")) return Response.json([]);
       if (path.startsWith("/api/v4/projects/")) return Response.json(project);
@@ -211,12 +206,12 @@ test.skipIf(!go || !pinnedGlab || process.platform !== "linux")("pinned glab sub
       const stderr = await child.stderr.text();
       expect(await child.exited, stderr).toBe(0);
     };
-    await run(["mr", "new", "--related-issue", "5", "--description", "Body", "--title", "Title", "--source-branch", "feature", "--target-branch", "main", "--yes"]);
-    expect(descriptions).toEqual([`Body\n\nCloses #5\n\n${line}`]);
+    await run(["mr", "new", "--description", "Body", "--title", "Title", "--source-branch", "feature", "--target-branch", "main", "--yes"]);
+    expect(descriptions).toEqual([`Body\n\n${line}`]);
     if (process.arch === "x64") {
       const message = "x".repeat(131_070);
       await run(["mr", "note", "create", "1", "-m", message]);
-      expect(notes).toEqual([`${message}\n\n${line}`]);
+      expect(notes).toEqual([message]);
     }
   } finally {
     await server.stop(true);

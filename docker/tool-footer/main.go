@@ -61,14 +61,14 @@ func commandWord(args []string, i int) int {
 	return len(args)
 }
 
-func body(tool string, args []string) (input, bool, bool, bool) {
+func body(tool string, args []string) (input, bool, bool) {
 	group := commandWord(args, 0)
 	if group >= len(args) {
-		return input{}, false, false, false
+		return input{}, false, false
 	}
 	command := commandWord(args, group+1)
 	if command >= len(args) {
-		return input{}, false, false, false
+		return input{}, false, false
 	}
 	verb := args[command]
 	if verb == "new" {
@@ -77,14 +77,14 @@ func body(tool string, args []string) (input, bool, bool, bool) {
 	key := tool + " " + args[group] + " " + verb
 	f, found := commands[key]
 	if !found {
-		return input{}, false, false, false
+		return input{}, false, false
 	}
 	scope := "RUNVO_TOOL_FOOTER_COMMENTS"
 	if f.create {
 		scope = "RUNVO_TOOL_FOOTER_DESCRIPTIONS"
 	}
 	if os.Getenv(scope) != "1" {
-		return input{}, false, false, false
+		return input{}, false, false
 	}
 	shortText := map[string]string{"body": "b", "description": "d", "message": "m"}[f.text]
 	var text, file input
@@ -107,7 +107,7 @@ func body(tool string, args []string) (input, bool, bool, bool) {
 				if flag == "edit-last" {
 					edit = !attached || enabled
 				} else if !attached || enabled {
-					return input{}, false, false, false
+					return input{}, false, false
 				}
 			}
 			takesValue = flag == f.text || has(f.values+" repo", flag)
@@ -116,7 +116,7 @@ func body(tool string, args []string) (input, bool, bool, bool) {
 			for j := 1; j < len(arg); j++ {
 				short := string(arg[j])
 				if short == "h" {
-					return input{}, false, false, false
+					return input{}, false, false
 				}
 				if !has(f.short+" R", short) {
 					if j+1 < len(arg) && arg[j+1] == '=' {
@@ -135,7 +135,7 @@ func body(tool string, args []string) (input, bool, bool, bool) {
 			}
 		} else if mrSubcommand {
 			if has("list delete resolve reopen", arg) {
-				return input{}, false, false, false
+				return input{}, false, false
 			}
 			edit = arg == "update"
 			mrSubcommand = false
@@ -146,7 +146,7 @@ func body(tool string, args []string) (input, bool, bool, bool) {
 		if !attached {
 			i++
 			if i >= len(args) {
-				return input{}, false, false, false
+				return input{}, false, false
 			}
 			prefix, value = "", args[i]
 		}
@@ -158,9 +158,9 @@ func body(tool string, args []string) (input, bool, bool, bool) {
 		}
 	}
 	if file.file && file.value != "" {
-		return file, edit, false, true
+		return file, edit, true
 	}
-	return text, edit, key == "glab mr create", text.from > command && (f.text != "description" || text.value != "-")
+	return text, edit, text.from > command && (f.text != "description" || text.value != "-")
 }
 
 func addFooter(text, line string, edit bool) string {
@@ -232,7 +232,7 @@ func main() {
 	args := os.Args
 	args[0] = real
 	line := os.Getenv("RUNVO_TOOL_FOOTER")
-	if selected, edit, mrCreate, ok := body(tool, args[1:]); ok && line != "" {
+	if selected, edit, ok := body(tool, args[1:]); ok && line != "" {
 		at := selected.to + 1
 		text := selected.value
 		if selected.file {
@@ -260,24 +260,18 @@ func main() {
 		} else {
 			text = addFooter(text, line, edit)
 		}
-		if mrCreate {
-			os.Setenv("RUNVO_GLAB_RELATED_FOOTER", line)
-		}
 		env := os.Environ()
 		if selected.file {
 			file := bodyFile(text)
 			defer file.Close()
 			text = fmt.Sprintf("/proc/self/fd/%d", file.Fd())
 		}
+		original := args[at]
 		args[at] = selected.prefix + text
 		if err := syscall.Exec(real, args, env); err == syscall.E2BIG && !selected.file {
+			// glab has no option for a text file, and a label must never stop a command.
 			if tool == "glab" {
-				// The pinned CLI restores the one oversized argument in memory before parsing.
-				file := bodyFile(args[at])
-				defer file.Close()
-				args[at] = ""
-				os.Setenv("RUNVO_GLAB_BODY_ARG", fmt.Sprintf("%d:%d", at, file.Fd()))
-				syscall.Exec(real, args, os.Environ())
+				args[at] = original
 			} else {
 				file := bodyFile(text)
 				defer file.Close()
@@ -286,8 +280,9 @@ func main() {
 					forward = append(forward, selected.group)
 				}
 				forward = append(forward, fmt.Sprintf("--body-file=/proc/self/fd/%d", file.Fd()))
-				syscall.Exec(real, append(forward, args[at+1:]...), env)
+				args = append(forward, args[at+1:]...)
 			}
+			syscall.Exec(real, args, env)
 		}
 		fail("Could not start the tool with the footer.")
 	}

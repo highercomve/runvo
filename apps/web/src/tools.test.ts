@@ -86,7 +86,7 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
     const descriptions = page.getByLabel("Descriptions of new issues and pull requests");
     expect(await comments.isChecked()).toBe(false);
     expect(await descriptions.isChecked()).toBe(false);
-    await page.getByText(/A step can bypass it.*gh api/).waitFor();
+    await page.getByText(/gh api.*get around it/).waitFor();
     await comments.check();
     const input = page.getByLabel("Footer text");
     await input.fill("Runvo only");
