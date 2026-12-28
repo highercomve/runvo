@@ -1,5 +1,25 @@
 import { expect, test } from "bun:test";
-import { serveMaintenance } from "./update";
+import type { LoginId } from "@runvo/core";
+import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore } from "@runvo/fakes";
+import { makeServices } from "@runvo/services";
+import { serveMaintenance, updateStatus } from "./update";
+
+test("an update waits for an open sign-in, but not for the ended one that a login came from", async () => {
+  const [store, clock, runner] = [fakeStore(), fakeClock(), fakeBackend()];
+  const logins = fakeLogins(runner, clock);
+  const list = async () => [...logins.terminals.values()].map(({ facts }) => facts);
+  const backend: typeof runner = new Proxy(runner, { get: (target, name) => (name === "list" ? list : (Reflect.get(logins.requests, name) ?? Reflect.get(target, name))) });
+  const services = makeServices({ store, clock, backend, files: fakeFiles(), logs: fakeLogs(), agents: fakeAgents });
+  const login = "01890000-0000-7000-8000-00000000000a" as LoginId;
+  const opened = await backend.auth_session({ login, agent: "claude", command: [], hosts: [] });
+  if (!opened.ok) throw new Error("no sign-in");
+  const { execution, folder } = opened.value;
+  store.change((tx) => tx.table("logins").add({ id: login, agent: "claude", signIn: { step: "terminal", execution, folder } }));
+  expect(await updateStatus({ store, clock, backend }, services, "status")).toEqual(["Sign-in to claude"]);
+  logins.signIn(execution, "me@example.com");
+  store.change((tx) => tx.table("logins").replace({ id: login, agent: "claude", signIn: { step: "terminal", execution, folder } }, { id: login, agent: "claude", folder, madeBy: execution }));
+  expect(await updateStatus({ store, clock, backend }, services, "status")).toEqual([]);
+});
 
 test("maintenance gives browsers a refreshing page and other callers a retryable 503", async () => {
   const maintenance = serveMaintenance({ port: 0, hostname: "127.0.0.1" });

@@ -1,13 +1,16 @@
 // Every table of `app.db` in M1a, and the one service that writes it. Later milestones add theirs.
 import type {
   Action,
+  Activity,
   Actor,
+  AgentName,
   AskId,
   AttemptId,
   Compiled,
   Entry,
   ExecutionId,
   FileId,
+  LoginId,
   Origin,
   PipelineId,
   ProjectId,
@@ -22,6 +25,7 @@ import type {
   Value,
 } from "@runvo/core";
 import type { ExecutionFacts } from "@runvo/protocol";
+import type { ModelChoice } from "./outside";
 
 export interface Tables {
   /** Projects */
@@ -111,6 +115,16 @@ export interface Tables {
     attempt: string;
     epoch: number;
     generation: number;
+    /** Set for an agent step: the CLI whose login it needs. */
+    agent?: AgentName;
+    /** The login it was started with. */
+    login?: { id: LoginId; folder: string };
+    /** Which launch of the attempt this is, so that what it says can't be taken for another one's. */
+    launchVersion?: number;
+    /** The number of the last event of the shim that is saved. */
+    spool?: number;
+    /** What of its activity is kept, and how many calls it made. */
+    activity?: { items: number; bytes: number; calls: number };
     secretRefs?: { id: import("@runvo/core").SecretId; version: number; as: string }[];
     facts?: ExecutionFacts;
     stopReason?: string;
@@ -139,6 +153,27 @@ export interface Tables {
   pins: { id: string; run: RunId; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
   /** Runs */
   artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true };
+  /** Agents. What an agent did, masked. `id` is `<attempt>/<position>`, `key` the CLI's own id. */
+  activities: { id: string; attempt: AttemptId; key: string; activity: Activity };
+  /** Agents. One login for each CLI. `folder` is the one that steps use; without it nobody is signed in. */
+  logins: {
+    id: LoginId;
+    agent: AgentName;
+    folder?: string;
+    /** The sign-in that made `folder`. Cleaning it up deletes the folder too. */
+    madeBy?: ExecutionId;
+    /** Kept after a sign-out, since steps may wait for exactly this account. */
+    account?: string;
+    /** Set when the CLI said that this login doesn't work any more. */
+    expired?: true;
+    problem?: string;
+    /** A sign-in that isn't over. `terminal`: a person types; `asking`: the CLI is asked who that is; `accept`: the owner must decide; `use`: from now on steps get it. */
+    signIn?: { step: "terminal" | "asking" | "accept" | "use"; execution: ExecutionId; folder: string; check?: ExecutionId; account?: string };
+    models?: ModelChoice[];
+    modelsAt?: Time;
+    /** The CLI is being asked for its models by this execution. */
+    asking?: ExecutionId;
+  };
   /** People. `secret` is Argon2id, made by `Bun.password`. */
   users: { id: UserId; name: string; secret: string; createdAt: Time };
   /** People. `id` is the hash of the cookie, never the cookie. */

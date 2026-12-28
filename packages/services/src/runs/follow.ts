@@ -1,12 +1,13 @@
-import type { ExecutionId, LogLine, RunEvent } from "@runvo/core";
-import type { MaskStream, Ports, Row, Tx } from "@runvo/ports";
+import type { AgentEvent, Attempt, ExecutionId, LogLine, RunEvent } from "@runvo/core";
+import type { MaskStream, Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import { isCall } from "../agents/line";
 import { maskFor, NOTHING_TO_HIDE } from "../connections";
-import type { System } from "../interfaces";
+import type { Services } from "../interfaces";
 import { apply, type ExecutionFacts, logEnded, mark } from "./change";
 
 const LOOK_AGAIN = 500;
 const TRY_AGAIN = 1000;
-const LOG_TRIES = 5;
+const READ_TRIES = 5;
 /** So many lines or characters are read ahead and saved together. */
 const BATCH = 5000;
 const BATCH_SIZE = 4_000_000;
@@ -24,15 +25,65 @@ export type Life = { over: boolean; connection: number; ready: boolean };
 /** How far a log was read and masked. The lines in `waiting` aren't saved yet. */
 type Copy = { next: number; streams: Record<LogLine["stream"], MaskStream>; waiting: LogLine[]; since: number };
 
+const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | undefined =>
+  tx
+    .table("runs")
+    .get(run)
+    ?.facts.attempts.find((entry) => entry.id === attempt);
+
+/** What the end of its container means for an agent step. What the agent itself said is in the spool, and counts first. */
+function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, facts: ExecutionFacts, read: boolean): Extract<AgentEvent, { is: "gone" }> {
+  const { ending } = facts;
+  const ours = row.stopReason !== undefined || agent?.ending !== undefined || agent?.interrupting;
+  const byRunner = ending?.known && !ending.success && !ending.endedBeforeSignal && !ours;
+  // Files that may have been cut short are no result, whatever the agent said.
+  const unclear = agent?.result && (!ending?.known || facts.result === "lost");
+  // Only a conversation that couldn't be loaded needs them.
+  const wantsCalls = agent?.box === "starting" && agent.session !== undefined;
+  const calls = !wantsCalls
+    ? undefined
+    : (tx.table("runs").get(row.run)?.facts.attempts ?? [])
+        .filter((entry) => entry.step === step && entry.agent?.session === agent.session)
+        .flatMap(({ id }) => tx.table("activities").find({ attempt: id }).reverse())
+        .filter(({ activity }) => isCall(activity))
+        .map(({ activity: { title, status } }) => `- ${title}${status === "done" ? "" : status === "failed" ? " (failed)" : " (no result)"}`);
+  return {
+    is: "gone",
+    spool: read ? "read" : "unreadable",
+    ...(unclear && { ending: { state: "lost", reason: "The step's result is unclear." } }),
+    ...(byRunner && { ending: { state: "failed", reason: ending.reason ?? "The runner stopped this step." } }),
+    ...(facts.filesUnsafe && { filesUnsafe: true }),
+    ...(calls && { calls }),
+  };
+}
+
 /** Watches executions until they are over and their whole log is saved. */
-export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: Life, system: () => System) {
+export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: Life, all: () => Services) {
+  const system = () => all().system;
   const followed = new Map<ExecutionId, Promise<void>>();
-  const logFailures = new Map<ExecutionId, number>();
+  const failures = new Map<string, number>();
   const pause = (milliseconds: number) => new Promise<void>((done) => void clock.after(milliseconds, done));
 
   function change(work: (tx: Tx) => void) {
     if (life.over) throw new Error("the program ends");
     store.change(work);
+  }
+
+  /** Reads something of an ended execution. False if it can't be read although the runner is there. */
+  async function readWhole(what: string, ended: boolean, read: () => Promise<boolean>): Promise<boolean> {
+    const { connection } = life;
+    try {
+      const whole = await read();
+      failures.delete(what);
+      return whole;
+    } catch (error) {
+      if (!ended || life.over || life.connection !== connection) throw error;
+      const tries = (failures.get(what) ?? 0) + 1;
+      failures.set(what, tries);
+      if (tries < READ_TRIES) throw error;
+      failures.delete(what);
+      return false;
+    }
   }
 
   /** Cuts off what the database doesn't know. If the database is the older one, the app locks. */
@@ -175,6 +226,14 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
       });
     // Only we ask for a clean-up, and only after the log is saved: this database is an old copy.
     if (facts.cleaned) await system().lock(CLEANED);
+    if (facts.state === "never_started" && row.agent) {
+      const again = !facts.final || row.stopReason !== undefined;
+      tell(
+        { is: "refused", attempt, reason: facts.why ?? "This step can't start.", again, ...(row.launchVersion !== undefined && { launchVersion: row.launchVersion }) },
+        { logOver: true, end: clock.now(), notStarted: facts.why },
+      );
+      return true;
+    }
     if (facts.state === "never_started") {
       if (facts.final) tell({ is: "refused", attempt, reason: facts.why ?? "This step can't start.", again: false }, { logOver: true, end: clock.now() });
       else tell({ is: "never_started", attempt }, { logOver: true, end: clock.now(), notStarted: facts.why });
@@ -187,29 +246,32 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     const powerCut = Boolean(ending?.known && ending.success && facts.result === "lost");
     const filesUnsafe = facts.filesUnsafe ? true : undefined;
     // The step shows that its result is being collected while the rest of the log is still read.
-    if (ending?.known && ending.success && !powerCut) tell({ is: "ended", attempt, ending, ...(filesUnsafe && { filesUnsafe }) });
+    if (!row.agent && ending?.known && ending.success && !powerCut) tell({ is: "ended", attempt, ending, ...(filesUnsafe && { filesUnsafe }) });
     const readable = !facts.cleaned && (facts.log !== "lost" || facts.logGap !== undefined);
-    const { connection } = life;
-    let whole = false;
-    if (readable) {
-      try {
-        whole = await copyLog(id, copy, ending !== undefined && typeof facts.log !== "number");
-        logFailures.delete(id);
-      } catch (error) {
-        if (!ending || typeof facts.log === "number" || life.connection !== connection) throw error;
-        const tries = (logFailures.get(id) ?? 0) + 1;
-        logFailures.set(id, tries);
-        if (tries < LOG_TRIES) throw error;
-        logFailures.delete(id);
-        whole = false;
-      }
-    }
+    const logEnds = ending !== undefined && typeof facts.log !== "number";
+    if (row.agent && !ending) void all().agents.follow(id);
+    const whole = readable && (await readWhole(`log ${id}`, logEnds, () => copyLog(id, copy, logEnds)));
     if (!ending || typeof facts.log === "number") return false;
     const missing = facts.logGap ?? (whole ? undefined : GAP);
-    tell(
-      { is: "ended", attempt, ending: powerCut ? { known: false } : ending, powerCut, ...(filesUnsafe && { filesUnsafe }) },
-      { logOver: true, end: clock.now(), ...(missing && { logMissing: missing }) },
-    );
+    const over = { logOver: true, end: clock.now(), ...(missing && { logMissing: missing }) };
+    if (row.agent) {
+      // Also of a damaged one everything is read that still can be.
+      const read =
+        !facts.cleaned &&
+        (await readWhole(`spool ${id}`, true, async () => {
+          await all().agents.drain(id);
+          return facts.spool !== "lost";
+        }));
+      change((tx) => {
+        mark(tx, id, { facts, ...over });
+        const now = attemptOf(tx, row);
+        const event = now && gone(tx, now, tx.table("executions").get(id) ?? row, facts, read);
+        if (event && row.launchVersion !== undefined) apply(tx, clock, row.run, { is: "agent", attempt: now.id, launchVersion: row.launchVersion, event });
+        logEnded(tx, clock, row);
+      });
+      return true;
+    }
+    tell({ is: "ended", attempt, ending: powerCut ? { known: false } : ending, powerCut, ...(filesUnsafe && { filesUnsafe }) }, over);
     return true;
   }
 

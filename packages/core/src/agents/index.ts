@@ -3,10 +3,17 @@ import { type AgentCommand, type AgentEvent, type AgentFacts, type AgentJob, typ
 const minute = 60_000;
 const retryMinutes = [1, 5, 15, 30, 60];
 const askId = id<"ask">();
+/** Characters of the record that a new conversation gets instead of the old one. */
+const RECORD = 200_000;
+/** An unloadable conversation is tried so often. */
+const LOADS = 2;
 type Change = { facts: AgentFacts; jobs: AgentJob[]; given: Given; settings: AgentSettings };
 type TurnEnd = Extract<AgentSpoolEvent, { is: "turn_ended" }>;
 
-export function agentText(kind: "continue" | "warning" | "closed" | "expired" | "question_sent" | "permission_pending" | "work_limit" | "finish" | "correct_output", calls: string[] = []): string {
+export function agentText(
+  kind: "continue" | "warning" | "closed" | "expired" | "question_sent" | "permission_pending" | "work_limit" | "finish" | "output" | "correct_output",
+  calls: string[] = [],
+): string {
   switch (kind) {
     case "continue":
       return calls.length ? `Continue. These may or may not have taken effect. Check their real state before you repeat them.\n${calls.join("\n")}` : "Continue.";
@@ -24,6 +31,8 @@ export function agentText(kind: "continue" | "warning" | "closed" | "expired" | 
       return "The agent reached its work limit.";
     case "finish":
       return "Finish the step or write to the agent.";
+    case "output":
+      return `End with JSON only, without any other text. It must match this schema:\n${calls.join("\n")}`;
     case "correct_output":
       return "Return JSON that matches the output schema.";
   }
@@ -95,6 +104,28 @@ function tell(change: Change, work: "message" | "checkpoint" | "finish") {
   jobs.push({ do: "agent_command", command: wire });
 }
 
+/** For a new conversation: what the old one was about. When it gets too long, the oldest calls are left out. */
+function record(facts: AgentFacts, calls: string[]): string {
+  const known = facts.messages.filter((item) => item.state === "applied");
+  const prompt = known.find((item) => item.kind === "prompt");
+  const answers = known.filter((item) => item.kind === "answer");
+  const doubts = [...(facts.doubtBefore ?? []), ...facts.inDoubt.map((item) => item.text)];
+  const part = (title: string, lines: string[], between = "\n") => (lines.length ? [`${title}\n${lines.join(between)}`] : []);
+  const parts = [
+    "Your earlier conversation about this task can't be loaded. This is what is known about it. Check the real state before you repeat something.",
+    ...part("The task:", prompt ? [prompt.text] : []),
+    ...part("The owner wrote:", answers.map(said), "\n\n"),
+    ...part("Nobody knows whether this took effect:", doubts),
+  ];
+  let room = RECORD - parts.join("\n\n").length - 200;
+  const kept = calls.toReversed().filter((call) => {
+    room -= call.length + 1;
+    return room >= 0;
+  });
+  const title = kept.length < calls.length ? "Your last tool calls (older ones are left out):" : "Your tool calls:";
+  return [...parts, ...part(title, kept.reverse())].join("\n\n");
+}
+
 function warning(change: Change) {
   const { facts } = change;
   if (facts.warn) add(change, "warning", agentText("warning"));
@@ -159,17 +190,30 @@ function doubt(facts: AgentFacts, calls: string[], reason: string) {
   });
 }
 
+/** A turn that reached a limit has no success any more, also when the owner had stopped the step before. */
+function cutOff(change: Change, reason: string, calls: string[]) {
+  const { facts } = change;
+  facts.active = false;
+  facts.inDoubt.push(...calls.map((text) => ({ kind: "call" as const, text })));
+  facts.messages = facts.messages.map((item) => (item.state === "handed" ? { ...item, state: "applied" } : item));
+  if (facts.ending?.state === "stopped") facts.ending = { ...facts.ending, force: true };
+  end(change, { state: "failed", reason });
+}
+
 function turnEnded(change: Change, event: TurnEnd) {
   const { facts, given } = change;
   if (!facts.active || event.turn !== facts.turn) return;
   facts.active = false;
   facts.lastText = event.text;
+  if (event.how === "timeout") return cutOff(change, "timeout", event.calls.open);
   const openCalls = event.calls.open.filter((call) => !["search_knowledge", "read_knowledge", "ask_history"].includes(call));
   if (openCalls.length) {
     doubt(facts, openCalls, event.text || "The turn ended with a call still open.");
     end(change, { state: "lost", reason: "The agent's last turn is unclear." });
     return;
   }
+  // Every call has its result, so what was allowed is over too.
+  for (const wait of facts.waits.filter((item) => item.for === "permission")) close(change, wait, "cancelled");
   const early = event.how !== "normal" && event.how !== "work_limit";
   facts.messages = facts.messages.map((item) => (item.state === "handed" ? { ...item, state: early && !event.calls.total ? "due" : "applied" } : item));
   if (event.how === "normal") {
@@ -202,6 +246,7 @@ function spool(change: Change, event: AgentSpoolEvent) {
   facts.spool = event.number;
   if (event.is === "ready") {
     facts.box = "ready";
+    delete facts.notLoaded;
     if (event.session !== undefined) facts.session = event.session;
     if (event.model !== undefined) facts.model = event.model;
   } else if (event.is === "turn_began") {
@@ -209,6 +254,8 @@ function spool(change: Change, event: AgentSpoolEvent) {
     if (facts.awaitTurn !== undefined && facts.turn > facts.awaitTurn) delete facts.awaitTurn;
   } else if (event.is === "turn_ended") {
     turnEnded(change, event);
+  } else if (event.is === "log_limit") {
+    cutOff(change, "log_limit", facts.active && facts.lastActivity ? [facts.lastActivity] : []);
   } else if (event.is === "activity" && facts.active) {
     facts.lastActivity = event.activity.title;
   } else if (event.is === "asks" && !facts.result && !facts.requests.includes(event.ask)) {
@@ -241,6 +288,7 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
   const { facts } = change;
   if (facts.box === "off") return;
   const checkpointed = facts.checkpointed;
+  const notLoaded = facts.box === "starting" && facts.session !== undefined && !event.again && !facts.ending && !facts.interrupting;
   const command = facts.command;
   if (event.spool === "unreadable" && command?.wire.do === "message") handed(facts, facts.turn + 1, command.wire.id);
   if (event.spool === "unreadable" && !facts.result) facts.active = true;
@@ -278,8 +326,18 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
   } else if (completeBeforeStop) {
     delete facts.ending;
     facts.result ??= { output: facts.lastText ?? "" };
+  } else if (event.again && !facts.ending) {
+    facts.tryAt = change.given.now + minute;
+    change.jobs.push({ do: "agent_time", at: facts.tryAt });
   } else if (!checkpointed && due(facts).length && !facts.ending && !facts.waits.some((wait) => wait.for === "sign_in")) retry(change, "The agent did not take the message.");
   facts.active = false;
+  if (!notLoaded) return;
+  facts.notLoaded = (facts.notLoaded ?? 0) + 1;
+  if (facts.notLoaded < LOADS) return;
+  delete facts.session;
+  delete facts.notLoaded;
+  delete facts.tryAt;
+  facts.messages.unshift(message(change.given, "record", record(facts, event.calls ?? [])));
 }
 
 function decide(change: Change, wait: Wait, id: NonNullable<Wait["ask"]>, allow: boolean, outcome: "answered" | "expired") {
@@ -296,7 +354,8 @@ function expire(change: Change) {
   if (facts.ending || facts.result) return;
   if (facts.tryAt !== undefined && facts.tryAt <= given.now) delete facts.tryAt;
   for (const wait of facts.waits) {
-    if ((wait.decision?.until ?? wait.until) > given.now) continue;
+    const until = wait.decision ? wait.decision.until : wait.until;
+    if (until === undefined || until > given.now) continue;
     if (wait.decision) {
       end(change, { state: "lost", reason: "The agent did not take the permission decision." });
     } else if (wait.for === "quota") {
@@ -370,6 +429,8 @@ export const agentRules: AgentRules = {
     else if (event.is === "gone") gone(change, event);
     else if (event.is === "end") end(change, event.ending);
     else if (event.is === "time") expire(change);
+    else if (event.is === "decision_taken")
+      facts.waits = facts.waits.map((wait) => (wait.for === "permission" && wait.ask === event.ask && wait.decision ? { ...wait, decision: { allow: wait.decision.allow } } : wait));
     else if (event.is === "signed_in") facts.waits = facts.waits.filter((wait) => wait.for !== "sign_in");
     else if (event.is === "output_checked" && !facts.ending && !facts.active && facts.outputCheck?.turn === event.turn && !facts.outputCheck.valid) {
       if (event.valid) facts.outputCheck = { turn: event.turn, valid: true };
@@ -415,7 +476,17 @@ export const agentRules: AgentRules = {
     messages.push(message(given, warn ? "warning" : "continue", agentText(warn ? "warning" : "continue")));
     if (closed) messages.push(message(given, "closed", agentText("closed")));
     const waits = old.waits.filter((wait) => wait.for === "question");
-    return { ...empty(), session: old.session, model: old.model, messages: [...again, ...messages], waits, requests: waits.flatMap((wait) => (wait.ask ? [wait.ask] : [])), lastText: old.lastText };
+    const doubtBefore = [...(old.doubtBefore ?? []), ...old.inDoubt.map((item) => item.text)];
+    return {
+      ...empty(),
+      session: old.session,
+      model: old.model,
+      messages: [...again, ...messages],
+      waits,
+      requests: waits.flatMap((wait) => (wait.ask ? [wait.ask] : [])),
+      lastText: old.lastText,
+      ...(doubtBefore.length && { doubtBefore }),
+    };
   },
   state(facts) {
     if (facts.box === "off" && facts.result) return "collecting";

@@ -1,6 +1,7 @@
 import type { RunLine, RunView, StepView } from "@runvo/api";
-import { type Actor, type Compiled, id, runRules } from "@runvo/core";
+import { type Actor, type Attempt, type Compiled, id, runRules } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
+import { callLimitOf } from "../agents/steps";
 import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
 import { formatStartedBy } from "../triggers";
@@ -22,22 +23,47 @@ function decidedBy(by: Actor | undefined, users: Row<"users">[]): string | undef
   return "user" in by ? (users.find((user) => user.id === by.user)?.name ?? by.user) : by.id;
 }
 
+/** What only an agent step has. */
+function agentView(step: Compiled["steps"][number]["step"], { agent }: Attempt, calls: number, moreWork: number): Partial<StepView> {
+  if (step.type !== "agent" || !agent) return {};
+  const waitsFor = agent.waits.flatMap(({ for: kind, ask, until, decision }) => (kind === "quota" || decision ? [] : [{ kind, ...(ask && { ask }), until }]));
+  const answers = agent.messages.filter((message) => message.state === "in_doubt").map(({ text }) => ({ kind: "answer" as const, text }));
+  const inDoubt = [...answers, ...agent.inDoubt.map(({ kind, text }) => ({ kind: kind === "turn" ? ("call" as const) : kind, text }))];
+  return {
+    ...(agent.model && { model: agent.model }),
+    calls,
+    callLimit: callLimitOf(step) * (1 + moreWork),
+    ...(waitsFor.length && { waitsFor }),
+    ...(inDoubt.length && { inDoubt }),
+  };
+}
+
+/** Why an agent step stands still although nobody has to answer. */
+function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): string | undefined {
+  if (state !== "waiting_input" || !agent) return undefined;
+  const quota = agent.waits.find((wait) => wait.for === "quota");
+  if (quota) return `The usage limit is reached. ${quota.text}`.trim();
+  return agent.tryAt === undefined ? undefined : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
+}
+
 function stepView({ step }: Compiled["steps"][number], { facts }: Run, executions: Row<"executions">[], asks: Row<"asks">[], users: Row<"users">[]): StepView {
   const attempt = facts.attempts.findLast((entry) => entry.step === step.id);
   const ask = asks.find((item) => item.attempt === attempt?.id);
   const own = executions.filter((entry) => entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
   const state = !attempt || attempt.state === "pending" ? "waiting" : attempt.state;
-  const reason = attempt?.reason ?? (state === "starting" || state === "waiting" ? (current?.waitReason ?? (current ?? own.at(-1))?.notStarted) : undefined);
+  const reason =
+    attempt?.reason ?? (attempt && pauseOf(attempt, current?.notStarted)) ?? (state === "starting" || state === "waiting" ? (current?.waitReason ?? (current ?? own.at(-1))?.notStarted) : undefined);
   return {
     name: step.id,
     ...(attempt && { attempt: attempt.id }),
     state,
     ...(reason && { reason }),
-    ...(current && { begin: current.begin }),
+    ...(current && { begin: (own.find((entry) => entry.attempt === attempt?.id) ?? current).begin }),
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
+    ...(attempt && agentView(step, attempt, current?.activity?.calls ?? 0, asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && item.state === "answered").length)),
     ...(attempt?.when && { when: attempt.when }),
     ...(attempt?.approval && {
       approval: {

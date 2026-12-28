@@ -1,12 +1,16 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse, STATUS_CODES } from "node:http";
+import type { Duplex } from "node:stream";
 import { CSRF_HEADER, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
 import { type Action, accessRules, type Caller, ok, type RequestId, type Result, refuse } from "@runvo/core";
-import type { Clock, Files, Listener, Store } from "@runvo/ports";
+import type { Backend, Clock, Files, Listener, Store, Terminal } from "@runvo/ports";
 import { beyondKey, originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
+import { type WebSocket, WebSocketServer } from "ws";
 import { page } from "./static";
+import { relay } from "./terminal";
 
 const BEAT = 15_000;
 const STALL = 60_000;
+const TERMINALS = "/api/terminals/";
 const BODY_LIMIT = 5 * 1024 * 1024;
 const SECURITY = {
   "content-security-policy": "default-src 'self'; script-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -15,7 +19,7 @@ const SECURITY = {
   "referrer-policy": "no-referrer",
 };
 
-export type Web = { services: Services; store: Store; files: Files; pages: string; clock: Clock };
+export type Web = { services: Services; store: Store; files: Files; pages: string; clock: Clock; backend: Pick<Backend, "open_terminal"> };
 /** One listener: where it listens, and the address people use for it. */
 export type At = { listener: Listener; address: string; port: number; hostname: string };
 
@@ -127,12 +131,21 @@ async function bodyOf(request: IncomingMessage): Promise<string | undefined> {
   return size > BODY_LIMIT ? undefined : Buffer.concat(parts).toString();
 }
 
-export async function serve({ services, store, files, pages, clock }: Web, { listener, address, port, hostname }: At) {
-  const { door, people, live } = services;
+function requestOf(req: IncomingMessage, body: string | null): Request {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, String(value));
+  return new Request(new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`), { method: req.method ?? "GET", headers, body });
+}
 
-  async function handle(request: Request, from: string): Promise<Response> {
-    const url = new URL(request.url);
-    if (!url.pathname.startsWith("/api/")) return request.method === "GET" ? page(pages, url.pathname) : noSuch();
+export async function serve({ services, store, files, pages, clock, backend }: Web, { listener, address, port, hostname }: At) {
+  const { door, people, live } = services;
+  const sockets = new WebSocketServer({ noServer: true });
+  const open = new Set<WebSocket>();
+
+  const wrongOrigin = () => answer(refuse("not_allowed", "This request came from another address."));
+
+  /** Who asks, as far as the request itself can prove it. */
+  function proofOf(request: Request, from: string) {
     const jar = cookies(address);
     const auth = request.headers.get("authorization");
     const bearer = auth?.startsWith("Bearer ") ? auth.slice(7).trim() : undefined;
@@ -141,7 +154,62 @@ export async function serve({ services, store, files, pages, clock }: Web, { lis
     const sameOrigin = originAllowed(request.headers.get("origin") ?? undefined, address);
     const callerOf = (write: boolean): Result<Caller> =>
       bearer !== undefined ? people.callerByKey(bearer, listener, from) : people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
-    const wrongOrigin = () => answer(refuse("not_allowed", "This request came from another address."));
+    return { jar, bearer, cookie, sameOrigin, callerOf };
+  }
+
+  /** Only whoever may sign in to an agent, from our own pages, and only while that sign-in is open. */
+  async function terminalOf(request: Request, from: string): Promise<{ terminal: Terminal; signedIn: () => boolean } | { refused: Response }> {
+    const { sameOrigin, callerOf } = proofOf(request, from);
+    if (!sameOrigin) return { refused: wrongOrigin() };
+    const caller = callerOf(false);
+    if (!caller.ok) return { refused: answer(caller) };
+    const owner = store.read((tx) => ownerOf(tx)?.id);
+    if (accessRules.can(caller.value, "agent.sign_in", { ...(owner && { owner }) }) !== "yes") return { refused: answer(refuse("not_allowed", "You aren't allowed to do this.")) };
+    const gone = answer(refuse("not_found", "This sign-in is over. Open it again."));
+    const execution = services.agents.terminal(new URL(request.url).pathname.slice(TERMINALS.length));
+    if (!execution) return { refused: gone };
+    try {
+      return { terminal: await backend.open_terminal(execution), signedIn: () => callerOf(false).ok };
+    } catch {
+      return { refused: gone };
+    }
+  }
+
+  async function upgrade(req: IncomingMessage, socket: Duplex, head: Uint8Array): Promise<void> {
+    const request = requestOf(req, null);
+    const found = new URL(request.url).pathname.startsWith(TERMINALS) ? await terminalOf(request, req.socket.remoteAddress ?? "unknown") : { refused: noSuch() };
+    if ("refused" in found) {
+      const { status } = found.refused;
+      return void socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nconnection: close\r\ncontent-type: application/json\r\n\r\n${await found.refused.text()}`);
+    }
+    const { terminal, signedIn } = found;
+    sockets.handleUpgrade(req, socket, head, (page) => {
+      let stopBeat = () => {};
+      const check = () => {
+        if (!signedIn()) page.terminate();
+      };
+      const beat = () => {
+        stopBeat = clock.after(BEAT, () => {
+          check();
+          beat();
+        });
+      };
+      lines.add(check);
+      open.add(page);
+      page.on("close", () => {
+        stopBeat();
+        lines.delete(check);
+        open.delete(page);
+      });
+      beat();
+      relay(page, terminal);
+    });
+  }
+
+  async function handle(request: Request, from: string): Promise<Response> {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) return request.method === "GET" ? page(pages, url.pathname) : noSuch();
+    const { jar, bearer, cookie, sameOrigin, callerOf } = proofOf(request, from);
 
     if (url.pathname === LIVE_PATH) {
       const caller = callerOf(false);
@@ -157,10 +225,11 @@ export async function serve({ services, store, files, pages, clock }: Web, { lis
       if (!caller.ok) return answer(caller);
       return download(caller.value, url.pathname.slice("/api/files/".length));
     }
-    if (url.pathname.startsWith("/api/terminals/")) {
-      if (!sameOrigin) return wrongOrigin();
-      const caller = callerOf(false);
-      return answer(caller.ok ? refuse("unavailable", "Terminals aren't available yet.") : caller);
+    if (url.pathname.startsWith(TERMINALS)) {
+      const found = await terminalOf(request, from);
+      if ("refused" in found) return found.refused;
+      found.terminal.close();
+      return answer(refuse("invalid", "A terminal needs a WebSocket."));
     }
 
     const name = url.pathname.slice("/api/".length);
@@ -216,15 +285,9 @@ export async function serve({ services, store, files, pages, clock }: Web, { lis
     let response: Response;
     let path = "";
     try {
-      const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
-      path = url.pathname;
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, String(value));
+      path = req.url?.split("?")[0] ?? "/";
       const body = req.method === "POST" ? await bodyOf(req) : null;
-      response =
-        body === undefined
-          ? answer(refuse("invalid", "This request is too large."))
-          : await handle(new Request(url, { method: req.method ?? "GET", headers, body }), req.socket.remoteAddress ?? "unknown");
+      response = body === undefined ? answer(refuse("invalid", "This request is too large.")) : await handle(requestOf(req, body), req.socket.remoteAddress ?? "unknown");
     } catch (error) {
       console.error(path, error instanceof Error ? error.message : "unknown error");
       response = answer(refuse("unavailable", "Something went wrong. Try again."));
@@ -234,6 +297,7 @@ export async function serve({ services, store, files, pages, clock }: Web, { lis
   }
 
   const server = createServer((req, out) => void incoming(req, out).catch(() => out.destroy()));
+  server.on("upgrade", (req, socket, head) => void upgrade(req, socket, head).catch(() => socket.destroy()));
   // A live line is silent between two beats, longer than the usual wait.
   server.timeout = 0;
   await new Promise<void>((listening) => server.listen(port, hostname, listening));
@@ -241,6 +305,7 @@ export async function serve({ services, store, files, pages, clock }: Web, { lis
   return {
     port: typeof at === "object" && at ? at.port : port,
     stop() {
+      for (const page of open) page.terminate();
       server.close();
       server.closeAllConnections();
     },

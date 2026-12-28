@@ -339,6 +339,7 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     try {
       privateDb.run("DELETE FROM sessions");
       privateDb.run("DELETE FROM api_keys");
+      privateDb.run("DELETE FROM logins");
       privateDb.run("DELETE FROM settings WHERE id = 'setup_code'");
       const vacuum = privateDb.prepare("VACUUM INTO ?");
       try {
@@ -919,6 +920,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       db.run("DELETE FROM jobs");
       db.run("DELETE FROM sessions");
       if (tableExists(db, "api_keys")) db.run("DELETE FROM api_keys");
+      if (tableExists(db, "logins")) db.run("DELETE FROM logins");
       db.run("DELETE FROM requests");
       db.run("DELETE FROM settings WHERE id = 'setup_code'");
       db.run("DELETE FROM settings WHERE id = 'stop_all'");

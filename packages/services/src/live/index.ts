@@ -14,6 +14,7 @@ const wantsLog = (topics: Topic[], execution: ExecutionId) => topics.some((topic
 /**
  * What the writers of events must keep to:
  * `changed` with `data.what`; `log` with `about.execution` and `data` `{ from, to }`, the positions of the new lines;
+ * `activity` with `about.run` and `data` `{ attempt, row }`, the row in `activities`;
  * every other event with `about.run` sends that run as it is now.
  */
 export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
@@ -25,7 +26,7 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
 
   async function eventOf(saved: SavedEvent, who: Caller, topics: Topic[]): Promise<LiveEvent | undefined> {
     const { number, about } = saved;
-    const data = saved.data as { what?: Extract<LiveEvent, { is: "changed" }>["what"]; from?: number; to?: number } | null;
+    const data = saved.data as { what?: Extract<LiveEvent, { is: "changed" }>["what"]; from?: number; to?: number; attempt?: string; row?: string } | null;
     if (saved.is === "changed") return data?.what && { number, is: "changed", what: data.what };
     if (saved.is === "asks" && topics.includes("overview")) {
       const open = store.read(
@@ -47,6 +48,14 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
       });
       if (!meta || (who.key && who.key.projects !== "all" && (!meta.project || !allowsProject(who, meta.project)))) return undefined;
       return { number, is: "log", execution, lines: await logs.read(execution, data.from, data.to - data.from) };
+    }
+    if (saved.is === "activity") {
+      const attempt = topics.flatMap((topic) => (typeof topic === "object" && "activity" in topic && topic.activity === data?.attempt ? [topic.activity] : []))[0];
+      if (!attempt || !data?.row) return undefined;
+      const { row } = data;
+      const { project, found } = store.read((tx) => ({ project: about.run && tx.table("runs").get(about.run)?.project, found: tx.table("activities").get(row) }));
+      if (!found || (who.key && who.key.projects !== "all" && (!project || !allowsProject(who, project)))) return undefined;
+      return { number, is: "activity", attempt, activity: found.activity };
     }
     if (!about.run || !wantsRun(topics, about.run)) return undefined;
     const runId = about.run;

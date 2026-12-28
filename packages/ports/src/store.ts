@@ -1,4 +1,4 @@
-import type { Actor, ExecutionId, FileId, Given, KnowledgeId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
+import type { Actor, ExecutionId, FileId, Given, KnowledgeId, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId } from "@runvo/core";
 import type { Tables } from "./rows";
 
 /** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
@@ -39,6 +39,10 @@ export type Job = {
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
     | { do: "tidy_up" }
     | { do: "lock_runner" }
+    | { do: "sign_in"; login: LoginId }
+    | { do: "ask_models"; login: LoginId }
+    /** Ends what isn't a step, and removes the folder as soon as no step works with it. */
+    | { do: "clean_login"; login: LoginId; folder: string; executions: ExecutionId[] }
     | { do: "block_secret"; secret: import("@runvo/core").SecretId; version: number; executions: ExecutionId[] };
 };
 export type Taken = Job & { id: string; lease: string; tries: number };

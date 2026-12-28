@@ -92,6 +92,8 @@ export type AgentView = {
   slots: number;
   /** Steps that work with it now. */
   working: number;
+  /** Those steps by name: signing out stops them. */
+  workingOn?: { run: c.RunId; name: string; step: c.StepName }[];
   until?: c.Time;
 };
 export type TriggerView = {

@@ -7,6 +7,7 @@
   },
   "dependencies": {
     "@runvo/core": "workspace:*",
+    "@runvo/agents": "workspace:*",
     "@runvo/api": "workspace:*",
     "@runvo/ports": "workspace:*",
     "@runvo/services": "workspace:*",

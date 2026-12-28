@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { agentCatalog } from "@runvo/agents";
 import { connectRunner } from "@runvo/backend";
 import { cleanupBackupTemps, createBackup, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
@@ -86,7 +87,7 @@ cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
 const vault = openVault(store, keys);
-const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock, ...(vault.ok && { vault: vault.value }) });
+const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock, agents: agentCatalog, ...(vault.ok && { vault: vault.value }) });
 if (!vault.ok) services.system.problem("keys", vault.problems[0]?.text);
 const sealHash = store.read((tx) => tx.table("settings").get("seal_hash")?.value);
 if (typeof sealHash === "string") {
@@ -116,7 +117,7 @@ const code = services.people.setUpCode();
 // The one code that is meant to be read in the log.
 if (code) console.log(`Setup code, valid for 15 minutes: ${code}`);
 
-const web = { services, store, files, pages, clock: realClock };
+const web = { services, store, files, pages, clock: realClock, backend };
 const servers = await Promise.all(listeners.map((at) => serve(web, at)));
 for (const at of listeners) console.log(`Listening for ${at.address}`);
 

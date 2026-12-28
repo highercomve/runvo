@@ -38,9 +38,17 @@ export async function updateStatus({ store, clock, backend }: Pick<Ports, "store
     tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "system" } });
   });
   if (!on) return [];
+  await services.agents.rest();
   const pending = await backend.list();
   const work = store.read((tx) =>
-    pending.map(({ execution, state }) => {
+    pending.flatMap(({ execution, state }) => {
+      const active = state === "running" || state === "possibly_started";
+      // The runner keeps a sign-in as long as its login, long after its terminal has ended.
+      const login = tx
+        .table("logins")
+        .find()
+        .find((entry) => entry.madeBy === execution || entry.signIn?.execution === execution);
+      if (login) return active ? [{ execution, run: undefined, active, name: `Sign-in to ${login.agent}` }] : [];
       const row = tx.table("executions").get(execution);
       const run = row && tx.table("runs").get(row.run);
       const start =
@@ -50,7 +58,7 @@ export async function updateStatus({ store, clock, backend }: Pick<Ports, "store
           .find({ state: "checking" })
           .find((entry) => entry.checkExecution === execution);
       const pipeline = start ? tx.table("pipelines").get(start.pipeline) : undefined;
-      return { execution, run, active: state === "running" || state === "possibly_started", name: run?.facts.compiled.pipeline.name ?? pipeline?.name ?? execution };
+      return [{ execution, run, active, name: run?.facts.compiled.pipeline.name ?? pipeline?.name ?? execution }];
     }),
   );
   if (action === "stop") {

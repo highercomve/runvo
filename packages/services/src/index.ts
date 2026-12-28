@@ -1,3 +1,4 @@
+export * from "./agents";
 export { UNREADABLE } from "./connections";
 export * from "./door";
 export * from "./inbox";
@@ -13,6 +14,7 @@ export * from "./system";
 export * from "./triggers";
 
 import type { Ports } from "@runvo/ports";
+import { makeAgents } from "./agents";
 import { makeConnections } from "./connections";
 import { makeDoor } from "./door";
 import { makeInbox } from "./inbox";
@@ -36,6 +38,7 @@ export function makeServices(ports: Ports): Services {
     starts: makeStarts(ports, all),
     runs: makeRuns(ports, all),
     inbox: makeInbox(ports, all),
+    agents: makeAgents(ports, all),
     people: makePeople(ports, all),
     system: makeSystem(ports, all),
     triggers: makeTriggers(ports, all),

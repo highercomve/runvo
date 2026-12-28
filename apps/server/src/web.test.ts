@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CSRF_HEADER, LIVE_PATH } from "@runvo/api";
 import type { FileId, RunId } from "@runvo/core";
-import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
+import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
 import { realClock } from "./clock";
 import { serve } from "./web";
@@ -17,12 +17,15 @@ writeFileSync(join(root, "private.txt"), "not a page");
 const store = fakeStore();
 const files = fakeFiles();
 const logs = fakeLogs();
-const services = makeServices({ store, files, logs, backend: fakeBackend(), clock: realClock });
+const backend = fakeBackend();
+const logins = fakeLogins(backend, realClock);
+const own: typeof backend = new Proxy(backend, { get: (target, name) => Reflect.get(logins.requests, name) ?? Reflect.get(target, name) });
+const services = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents });
 /** Moves only the beats and time limits of the web layer. */
 const clock = fakeClock();
 const address = "http://localhost:8080";
-const server = await serve({ services, store, files, pages, clock }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
-const secure = await serve({ services, store, files, pages, clock }, { listener: "private", address: "https://runvo.example", port: 0, hostname: "127.0.0.1" });
+const server = await serve({ services, store, files, pages, clock, backend: own }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
+const secure = await serve({ services, store, files, pages, clock, backend: own }, { listener: "private", address: "https://runvo.example", port: 0, hostname: "127.0.0.1" });
 afterAll(() => {
   server.stop();
   secure.stop();
@@ -73,10 +76,7 @@ test("a write needs the sign-in, the origin and the CSRF value", async () => {
 
 test("what isn't built says so", async () => {
   expect(await call("system.backup", {})).toMatchObject({ problems: [{ code: "unavailable" }] });
-  expect(await (await get("/api/agent.list?input=%7B%7D")).json()).toMatchObject({ problems: [{ code: "unavailable", text: "This isn't available yet." }] });
   expect((await get("/api/nothing.here")).status).toBe(404);
-  expect((await get("/api/terminals/x", { origin: address })).status).toBe(503);
-  expect((await get("/api/terminals/x")).status).toBe(403);
 });
 
 test("a broken request gets an answer", async () => {
@@ -255,4 +255,56 @@ test("a key for chosen projects downloads only their files, and can't tell other
   expect(other.status).toBe(404);
   place(own);
   expect((await load(file)).status).toBe(200);
+});
+
+test("the terminal of a sign-in passes keys, size and output, and only the owner on our own page gets it", async () => {
+  const session = await signIn();
+  const owner = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
+  const send = async (action: string, input: unknown) => (await post(action, input, owner)).json();
+  const { value } = await send("agent.sign_in", { agent: "claude" });
+  const path = `/api/terminals/${value.terminal}`;
+  const { key } = (await send("person.make_key", { name: "Pages", may: "read_and_run", projects: "all" })).value;
+  const refused = async (at: string, headers: Record<string, string>) => (await get(at, headers)).status;
+  expect(await refused(path, { cookie: session.cookie })).toBe(403);
+  expect(await refused(path, { cookie: session.cookie, origin: "http://evil.example" })).toBe(403);
+  expect(await refused(path, { cookie: "", origin: address })).toBe(401);
+  expect(await refused(path, { cookie: "", origin: address, authorization: `Bearer ${key}` })).toBe(403);
+  expect(await refused("/api/terminals/x", { cookie: session.cookie, origin: address })).toBe(404);
+
+  const connect = (headers: Record<string, string>) => {
+    const socket = new WebSocket(url(path).replace("http", "ws"), { headers } as never);
+    socket.binaryType = "arraybuffer";
+    let shown = "";
+    socket.onmessage = ({ data }) => {
+      shown += new TextDecoder().decode(data);
+    };
+    const over = new Promise<string>((done) => socket.addEventListener("close", () => done("closed")));
+    return {
+      socket,
+      over,
+      shows: async (text: string) => {
+        for (let i = 0; i < 100 && !shown.includes(text); i++) await Bun.sleep(10);
+        return shown;
+      },
+    };
+  };
+  expect(await within(connect({ cookie: session.cookie, origin: "http://evil.example" }).over)).toBe("closed");
+  const page = connect({ cookie: session.cookie, origin: address });
+  expect(await page.shows("paste the code")).toContain("paste the code");
+  page.socket.send(JSON.stringify({ columns: 80, rows: 24 }));
+  page.socket.send('{"columns":-1,"rows":24}');
+  page.socket.send(new TextEncoder().encode("abc"));
+  expect(await page.shows("abc")).toContain("abc");
+  const terminal = [...logins.terminals.values()][0];
+  expect(terminal?.typed).toBe("[80x24]abc");
+
+  // Leaving the page doesn't end the sign-in; signing out leaves the page.
+  page.socket.close();
+  await page.over;
+  expect(terminal?.facts.state).toBe("running");
+  const second = connect({ cookie: session.cookie, origin: address });
+  await second.shows("paste the code");
+  await send("person.sign_out", {});
+  expect(await within(second.over)).toBe("closed");
+  expect(await refused(path, { cookie: session.cookie, origin: address })).toBe(401);
 });

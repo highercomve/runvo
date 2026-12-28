@@ -279,6 +279,7 @@ describe("backup format, verification and restore", () => {
         });
         tx.table("sessions").add({ id: "sess-1", user: "u1" as never, listener: "local", csrf: "c", createdAt: 1000, lastUsed: 1000, until: 999999 });
         tx.table("api_keys").add({ id: "key-1", user: "u1" as never, name: "cli", hash: "h", may: "read", projects: "all", createdAt: 1000 });
+        tx.table("logins").add({ id: "login-1" as never, agent: "claude", folder: "folder of a login", account: "me@example.com" });
         tx.jobs.add({ key: "j1", job: { do: "tidy_up" } });
         tx.table("asks").add({ id: "ask-1" as never, kind: "approval", title: "ok?", text: "ok?", mayAnswer: [], basis: "b", state: "open" });
         tx.table("start_requests").add({
@@ -330,6 +331,7 @@ describe("backup format, verification and restore", () => {
       expect(snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM settings WHERE id = 'setup_code'").get()?.count).toBe(0);
       snapshotDb.close(false);
       expect(readFileSync(backupFile).includes(Buffer.from("sess-1"))).toBe(false);
+      expect(readFileSync(backupFile).includes(Buffer.from("folder of a login"))).toBe(false);
       expect(readFileSync(backupFile).includes(Buffer.from("123456"))).toBe(false);
 
       // Restore WITH recovery key
@@ -338,6 +340,10 @@ describe("backup format, verification and restore", () => {
       const v1 = verifyBackup(backupFile, { recoveryKey: src.recoveryKey, extractTo: extract1 });
       expect(v1.ok).toBe(true);
       if (!v1.ok) return;
+      // An older backup may still have one.
+      const older = new Database(join(extract1, "app", "app.db"), { readwrite: true });
+      older.run("INSERT INTO logins (id, body) VALUES ('login-1', '{}')");
+      older.close(true);
       const r1 = prepareRestoredStore({
         database: join(extract1, "app", "app.db"),
         installation: "new-1",
@@ -358,6 +364,7 @@ describe("backup format, verification and restore", () => {
       expect(runRow1.state).toBe("interrupted");
       expect(runRow1.facts.restartsExpired).toBe(true);
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions").get()?.c).toBe(0);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM logins").get()?.c).toBe(0);
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM api_keys").get()?.c).toBe(0);
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM jobs").get()?.c).toBe(0);
       expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM asks WHERE id = 'ask-1'").get()?.body ?? "{}").state).toBe("cancelled");

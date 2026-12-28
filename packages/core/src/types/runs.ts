@@ -31,6 +31,8 @@ export type Attempt = {
   files?: FileId;
   epochConfirmed?: boolean;
   mayHaveRun?: boolean;
+  /** The same for the launches before the last one. */
+  ranBefore?: boolean;
   stopRequested?: boolean;
   stopConfirmed?: boolean;
   publication?: "publishing" | "taking_back";

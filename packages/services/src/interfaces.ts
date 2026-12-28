@@ -1,7 +1,7 @@
 // What the app does. Pages, triggers, bots, the CLI and the main agent all end up here, so a rule holds for all of them.
 import type { LiveEvent, Operations, Topic } from "@runvo/api";
 import type * as c from "@runvo/core";
-import type { Incoming, Listener, Ports, ReadTx, Tx } from "@runvo/ports";
+import type { Incoming, Job, Listener, Ports, ReadTx, ShimAnswer, ShimCommand, Tx } from "@runvo/ports";
 
 type Of<Group extends string> = Extract<c.Action, `${Group}.${string}`>;
 /** A module answers all operations of its groups. A missing one doesn't compile. */
@@ -38,11 +38,23 @@ export interface Inbox extends Handles<"inbox"> {
   ask(tx: Tx, ask: { run?: c.RunId; attempt?: c.AttemptId; kind: string; text: string; choices?: string[]; mayAnswer: c.UserId[]; until?: c.Time }): c.AskId;
   close(tx: Tx, ask: c.AskId, why: "answered" | "expired" | "cancelled"): void;
 }
-/** Agent logins, slots, quota, model lists, and the live line to each shim. */
+/** Agent logins, model lists, and the live line to each shim. The slots are counted with those of the scripts (runs/change.ts). */
 export interface Agents extends Handles<"agent"> {
-  slot(tx: Tx, agent: c.AgentName, attempt: c.AttemptId): { login: c.LoginId; folder: string } | undefined;
-  release(tx: Tx, attempt: c.AttemptId): void;
-  follow(attempt: c.AttemptId, execution: c.ExecutionId): Promise<void>;
+  /** What agent steps of a pipeline ask for and can't have. */
+  check(compiled: c.Compiled): c.Result<null>;
+  /** Saves what the agent says until its execution is over. Following twice is the same. */
+  follow(execution: c.ExecutionId): Promise<void>;
+  /** After the end: saves what is still in the spool. Throws if that can't be read. */
+  drain(execution: c.ExecutionId): Promise<void>;
+  /** Undefined without a line, or if it ended before the answer: send the same command again. */
+  send(execution: c.ExecutionId, command: ShimCommand): Promise<ShimAnswer | undefined>;
+  close(): void;
+  /** Ends containers in which an agent only waits for a person. Its step goes on in a new one after the answer. */
+  rest(): Promise<void>;
+  /** Works on a job of a login. Answers after how many milliseconds it wants to be called again. */
+  perform(job: Extract<Job["job"], { do: "sign_in" | "ask_models" | "clean_login" }>): Promise<number | undefined>;
+  /** The execution behind the terminal of an open sign-in. */
+  terminal(id: string): c.ExecutionId | undefined;
 }
 export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
@@ -99,6 +111,7 @@ export type Services = {
   starts: Starts;
   runs: Runs;
   inbox: Inbox;
+  agents: Agents;
   people: People;
   system: System;
   triggers: Triggers;

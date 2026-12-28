@@ -1,5 +1,6 @@
-import { ok, type RunId, reached, refuse, runRules } from "@runvo/core";
+import { type Activity, ok, type RunId, reached, refuse, runRules } from "@runvo/core";
 import { given } from "@runvo/ports";
+import { activityId } from "../agents/line";
 import type { Make, Runs } from "../interfaces";
 import { unfinished } from "../projects";
 import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
@@ -12,6 +13,7 @@ import { makeWork } from "./work";
 
 const PAGE = 50;
 const LINES = 1000;
+const ACTIVITIES = 100;
 
 export const makeRuns: Make<Runs> = (ports, all) => {
   const { store, logs, clock } = ports;
@@ -190,8 +192,19 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       const next = begin + lines.length;
       return ok({ lines, next, over: row.logOver && next >= row.position, ...(row.logMissing && { missing: row.logMissing }) });
     },
-    // Only agents have activity, and there are none yet.
-    "run.activity": async () => ok({ items: [] }),
+    /** In the order in which the agent began them. The numbers in the ids have no gaps. */
+    async "run.activity"(_who, { attempt, next }) {
+      return store.read((tx) => {
+        const first = next === undefined ? 0 : Number(next) + 1;
+        const items: Activity[] = [];
+        for (let i = first; items.length < ACTIVITIES; i++) {
+          const row = tx.table("activities").get(activityId(attempt, i));
+          if (!row) return ok({ items });
+          items.push(row.activity);
+        }
+        return ok({ items, next: String(first + ACTIVITIES - 1) });
+      });
+    },
     async "run.files"(_who, { id }) {
       return store.read((tx) => {
         if (!tx.table("runs").get(id)) return missing();

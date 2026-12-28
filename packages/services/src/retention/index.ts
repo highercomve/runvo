@@ -73,7 +73,8 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
   const { facts } = run;
   const executions = tx.table("executions").find({ run: run.id });
   const executionByAttempt = new Map<string, Row<"executions">>();
-  for (const row of executions) executionByAttempt.set(row.attempt, row);
+  // The newest one that worked has the files.
+  for (const row of executions.toReversed()) if (row.agent === undefined || (row.facts && row.facts.state !== "never_started")) executionByAttempt.set(row.attempt, row);
 
   // Publishing and resume pins on attempts/executions.
   for (const attempt of facts.attempts) {
@@ -101,7 +102,7 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
     }
   }
   for (const { step } of mayBeginAgain(run) ? facts.compiled.steps : []) {
-    if (step.type !== "script" || step.workspace === "none") continue;
+    if (step.type === "approval" || step.workspace === "none") continue;
     const { from, siblings } = filesForStep(facts, step, run.checkoutFile);
     if (from !== "empty" && from !== "none") {
       if (from === run.checkoutFile) add(`checkout:${from}`, { file: from, by: "checkout", reason: "input" });
@@ -250,6 +251,22 @@ export async function tidyUp(ports: Pick<Ports, "store" | "backend" | "files" | 
         store.change((tx) => {
           const row = tx.table("executions").get(id);
           if (row && row.logMissing === LOG_RETENTION_REASON && !row.logDeleted) tx.table("executions").replace(row, { ...row, logDeleted: true });
+          // What an agent did goes with the last of its logs.
+          const attempt =
+            row?.agent !== undefined &&
+            tx
+              .table("runs")
+              .get(row.run)
+              ?.facts.attempts.find((entry) => entry.id === row.attempt)?.id;
+          if (
+            !attempt ||
+            tx
+              .table("executions")
+              .find({ attempt })
+              .some((other) => !other.logDeleted)
+          )
+            return;
+          for (const { id } of tx.table("activities").find({ attempt })) tx.table("activities").remove(id);
         });
       }
       logsRemoved = logIds.length;

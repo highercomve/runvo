@@ -54,6 +54,7 @@
     "apps/server": {
       "name": "@runvo/app-server",
       "dependencies": {
+        "@runvo/agents": "workspace:*",
         "@runvo/api": "workspace:*",
         "@runvo/backend": "workspace:*",
         "@runvo/core": "workspace:*",

@@ -103,7 +103,13 @@ export async function prepareImage({ store, backend, clock }: Pick<Ports, "store
   await sendAllowedImages({ store, backend });
 }
 
-export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
+export const makePipelines: Make<Pipelines> = ({ store, clock }, all) => {
+  /** Also refuses what an agent step can't do yet, so that nobody finds out only at the start. */
+  function check(yaml: string): Result<Compiled> {
+    const checked = compile(yaml);
+    const able = checked.ok ? all().agents.check(checked.value) : checked;
+    return able.ok ? checked : able;
+  }
   const missing = () => refuse("not_found", "There is no such pipeline.");
   const noProject = () => refuse("not_found", "There is no such project.");
 
@@ -153,11 +159,11 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }) => {
     },
     async "pipeline.check"(_who, { project, yaml }) {
       if (!store.read((tx) => projectOf(tx, project))) return noProject();
-      const checked = compile(yaml);
+      const checked = check(yaml);
       return ok({ problems: checked.ok ? [] : checked.problems });
     },
     async "pipeline.save"(who, { project, id, basedOn, yaml }) {
-      const checked = compile(yaml);
+      const checked = check(yaml);
       if (!checked.ok) return checked;
       return store.change((tx) => {
         if (!projectOf(tx, project)) return noProject();

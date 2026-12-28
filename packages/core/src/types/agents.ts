@@ -12,7 +12,7 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
   | {
       is: "turn_ended";
       turn: number;
-      how: "normal" | "error" | "quota" | "sign_in" | "work_limit";
+      how: "normal" | "error" | "quota" | "sign_in" | "work_limit" | "timeout";
       until?: Time;
       reason?: string;
       text?: string;
@@ -23,6 +23,8 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
   | { is: "settled"; ask: AskId }
   | { is: "checkpointed" }
   | { is: "finished"; output: string }
+  /** Nothing comes after it, although a turn may still be open. */
+  | { is: "log_limit" }
 );
 
 export type AgentCommand =
@@ -30,7 +32,7 @@ export type AgentCommand =
 
 export type AgentMessage = {
   id: string;
-  kind: "prompt" | "answer" | "continue" | "closed" | "warning" | "expired" | "call_warning";
+  kind: "prompt" | "answer" | "continue" | "closed" | "warning" | "expired" | "call_warning" | "record";
   text: string;
   /** The question that this answers. */
   about?: string;
@@ -42,7 +44,8 @@ export type Wait = {
   text: string;
   choices?: string[];
   until: Time;
-  decision?: { allow: boolean; until: Time };
+  /** `until`: the CLI must take it by then. Gone once it has. */
+  decision?: { allow: boolean; until?: Time };
 };
 export type AgentEnding = { state: "failed" | "stopped" | "lost" | "replaced"; reason: string; force?: true; retry?: true };
 export type AgentFacts = {
@@ -72,6 +75,10 @@ export type AgentFacts = {
   outputCheck?: { turn: number; valid: boolean };
   corrected?: true;
   goingOn: number;
+  /** Starts in a row that ended before the CLI could go on with `session`. */
+  notLoaded?: number;
+  /** What was in doubt in the attempts that this one goes on from. */
+  doubtBefore?: string[];
   tryAt?: Time;
 };
 export type AgentSettings = { interactive: boolean; waitMs: number; onTimeout: "fail" | "continue"; callLimit?: number; checkOutput?: boolean };
@@ -83,12 +90,15 @@ export type AgentEvent =
   | { is: "output_checked"; turn: number; valid: boolean }
   | { is: "command_refused"; id: string; why: "too_late" | "turn_active" | "newer_turn" }
   /** Send after the execution is quiet and the spool has been drained. */
-  | { is: "gone"; spool: "read" | "unreadable"; ending?: AgentEnding; filesUnsafe?: true }
+  /** `again`: it never started, and that uses up no try. `calls`: one line for each tool call so far, needed if the conversation can't be loaded. */
+  | { is: "gone"; spool: "read" | "unreadable"; ending?: AgentEnding; filesUnsafe?: true; again?: true; calls?: string[] }
   | { is: "end"; ending: AgentEnding }
   | { is: "answer"; ask: AskId; text: string }
   | { is: "permission"; ask: AskId; allow: boolean }
   | { is: "work"; ask: AskId; goOn: boolean }
   | { is: "finish"; ask: AskId }
+  /** The shim has answered `decide`: the CLI took it, or nobody waits for it any more. */
+  | { is: "decision_taken"; ask: AskId }
   /** The login works again. */
   | { is: "signed_in" }
   | { is: "checkpoint" }

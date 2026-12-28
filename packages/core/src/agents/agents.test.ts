@@ -235,3 +235,110 @@ test("a used-up quota waits for its reset, at least five minutes, and not for ev
   a.gone();
   expect(a.state).toBe("failed");
 });
+
+test("a turn that takes too long fails the step, also after a Stop, and Resume goes on", () => {
+  for (const stopped of [false, true]) {
+    const a = agent();
+    a.launch();
+    a.begin(1);
+    if (stopped) a.next({ is: "end", ending: { state: "stopped", reason: "stopped" } });
+    a.spool({ is: "turn_ended", turn: 1, how: "timeout", text: "Half of it", calls: { total: 1, open: ["npm test"], failed: [] } });
+    a.gone();
+    expect(a.state).toBe(stopped ? "stopped" : "failed");
+    expect(a.facts.result).toBeUndefined();
+    expect(a.facts.inDoubt.map((item) => item.text)).toEqual(["npm test"]);
+    expect(
+      agentRules
+        .resume(a.facts, false, { now: 0, newId: () => uuid(1) })
+        .messages.filter((item) => item.state === "due")
+        .map((item) => item.text),
+    ).toEqual(["Continue."]);
+  }
+});
+
+test("a full log fails the step and says what was still going on", () => {
+  const a = agent();
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "activity", activity: { id: "1", kind: "command", status: "running", title: "npm test", begin: 0 } });
+  a.spool({ is: "log_limit" });
+  a.gone();
+  expect(a.state).toBe("failed");
+  expect(a.facts.ending?.reason).toBe("log_limit");
+  expect(a.facts.inDoubt.map((item) => item.text)).toEqual(["npm test"]);
+});
+
+test("an allowed command may work for half an hour; a crash before its end is warned about", () => {
+  const a = agent({ waitMs: 100 * minute });
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "asks", ask: ask(1), kind: "permission", text: "npm test" });
+  a.next({ is: "permission", ask: ask(1), allow: true });
+  a.next({ is: "decision_taken", ask: ask(1) });
+  a.time(30 * minute);
+  expect(a.state).not.toBe("lost");
+  a.gone();
+  expect(a.state).toBe("lost");
+  expect(a.facts.warn).toBe(true);
+
+  const never = agent({ waitMs: 100 * minute });
+  never.launch();
+  never.begin(1);
+  never.spool({ is: "asks", ask: ask(1), kind: "permission", text: "npm test" });
+  never.next({ is: "permission", ask: ask(1), allow: true });
+  never.time(3 * minute);
+  expect(never.facts.ending?.state).toBe("lost");
+});
+
+test("more work is allowed with the next message, also when that is an answer", () => {
+  const a = agent();
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which way?" });
+  a.ended(1, "work_limit", 3);
+  const limit = a.facts.waits.find((wait) => wait.for === "work_limit")?.ask;
+  if (!limit) throw new Error("no limit");
+  expect(command(a.next({ is: "work", ask: limit, goOn: true }))).toBeUndefined();
+  const sent = command(a.next({ is: "answer", ask: ask(1), text: "left" }));
+  expect(sent).toMatchObject({ do: "message", moreCalls: 3 });
+  expect(sent && "text" in sent && sent.text).toContain("Answer: left");
+  a.begin(2);
+  a.ended(2, "work_limit", 3);
+  const again = a.facts.waits.find((wait) => wait.for === "work_limit")?.ask;
+  if (again) expect(command(a.next({ is: "work", ask: again, goOn: true }))).toMatchObject({ moreCalls: 3 });
+});
+
+test("the record of an old conversation has its end and at most 200,000 characters", () => {
+  const a = agent();
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which way?" });
+  a.ended(1, "normal", 1);
+  a.gone();
+  a.next({ is: "answer", ask: ask(1), text: "left" });
+  const calls = Array.from({ length: 5000 }, (_, i) => `- call ${i} ${"x".repeat(80)}`);
+  for (let tries = 0; tries < 2; tries++) {
+    expect(a.facts.session).toBe("session-1");
+    a.time((tries + 1) * 60 * minute);
+    a.next({ is: "launch" });
+    a.next({ is: "gone", spool: "read", calls });
+  }
+  expect(a.facts.session).toBeUndefined();
+  const text = a.facts.messages.find((item) => item.kind === "record")?.text ?? "";
+  expect(text.length).toBeLessThanOrEqual(200_000);
+  expect(text.length).toBeGreaterThan(190_000);
+  expect(text).toContain("Initial prompt");
+  expect(text).toEndWith(calls.at(-1) ?? "");
+  expect(text).toContain("older ones are left out");
+});
+
+test("a container that never started uses up no try", () => {
+  const a = agent();
+  for (let i = 1; i < 20; i++) {
+    a.next({ is: "launch" });
+    a.next({ is: "gone", spool: "read", again: true });
+    a.time(i * 2 * minute);
+  }
+  expect(a.state).not.toBe("failed");
+  expect(a.facts.goingOn).toBe(0);
+});

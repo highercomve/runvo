@@ -1,4 +1,4 @@
-import { agentRules } from "../agents";
+import { agentRules, agentText } from "../agents";
 import { parseDuration, pipelineText } from "../pipeline";
 import {
   type AgentEvent,
@@ -257,7 +257,8 @@ function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | 
     if (outcome === "failed" && step && step.type !== "approval" && step.continue_on_error && !willBeReplaced(facts, attempt)) {
       attempt.toleratedBy = { service: "app", id: "continue_on_error" };
     }
-    if (attempt.mayHaveRun && (outcome !== "lost" || filesUnsafe)) releaseSource(facts, attempt, jobs);
+    // A script begins again on the files it got; an agent goes on with its own.
+    if (attempt.mayHaveRun && (outcome !== "lost" || filesUnsafe || attempt.agent)) releaseSource(facts, attempt, jobs);
     if (filesUnsafe) release(attempt, jobs);
     else if (attempt.mayHaveRun || attempt.resumeFrom) keep(attempt, given.now, jobs);
     const mayFail = outcome === "failed" && step !== undefined && step.type !== "approval" && Boolean(step.continue_on_error);
@@ -553,9 +554,10 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
       finish(facts, attempt, "failed", prompt.ok ? "The agent prompt is empty." : (prompt.problems[0]?.text ?? "Could not fill in the agent prompt."), given, jobs);
       return;
     }
-    attempt.agent = agentRules.begin(prompt.value, given);
+    attempt.agent = agentRules.begin(step.output_schema ? `${prompt.value}\n\n${agentText("output", [JSON.stringify(step.output_schema)])}` : prompt.value, given);
   }
   attempt.state = "starting";
+  if (attempt.mayHaveRun) attempt.ranBefore = true;
   attempt.mayHaveRun = true;
   attempt.quiet = false;
   attempt.launchVersion = (attempt.launchVersion ?? 0) + 1;
@@ -651,8 +653,8 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
     // The same agent attempt can have more than one execution. Only the launch refusal already carries a version.
     if (event.is === "refused") {
       if (event.launchVersion !== attempt.launchVersion) return;
-      if (attempt.launchVersion === 1 && attempt.agent.box === "starting") attempt.mayHaveRun = false;
-      updateAgent(facts, attempt, { is: "gone", spool: "read", ...(!event.again && { ending: { state: "failed", reason: event.reason } }) }, given, jobs);
+      if (attempt.agent.box === "starting") attempt.mayHaveRun = attempt.ranBefore === true;
+      updateAgent(facts, attempt, { is: "gone", spool: "read", ...(event.again ? { again: true } : { ending: { state: "failed", reason: event.reason } }) }, given, jobs);
       return;
     }
     if (event.is === "ended" || event.is === "never_started" || event.is === "quiet" || event.is === "started") return;

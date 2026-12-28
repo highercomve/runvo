@@ -1,0 +1,203 @@
+import type { AgentName, ExecutionId, LoginId } from "@runvo/core";
+import type { AgentCatalog, Backend, Clock, Job, Ports, Row, Tx } from "@runvo/ports";
+import type { Services } from "../interfaces";
+import { apply, loginOf, startWaiting, unfinishedRuns } from "../runs/change";
+import { changed } from "../system";
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const DAY = 24 * 60 * MINUTE;
+const TOO_LATE = "This sign-in can't be used any more. Sign in again.";
+type LaunchSpec = Parameters<Backend["launch"]>[0];
+type Login = Row<"logins">;
+type SignIn = NonNullable<Login["signIn"]>;
+type LoginJob = Extract<Job["job"], { do: "sign_in" | "ask_models" | "clean_login" }>;
+
+/** Lets every step go on that waited for this sign-in. */
+export function signedIn(tx: Tx, clock: Clock, agent: AgentName) {
+  for (const run of unfinishedRuns(tx))
+    for (const attempt of run.facts.attempts) {
+      const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+      if (step?.type !== "agent" || step.agent !== agent || !attempt.agent?.waits.some((wait) => wait.for === "sign_in")) continue;
+      apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "signed_in" } });
+    }
+  startWaiting(tx);
+}
+
+export function changeLogin(tx: Tx, clock: Clock, id: LoginId, fields: Partial<Login>) {
+  const row = tx.table("logins").get(id);
+  if (!row) return;
+  tx.table("logins").replace(row, { ...row, ...fields });
+  changed(tx, clock.now(), "agents");
+}
+
+/** Forgets a sign-in that isn't used: its terminal ends and its folder goes. */
+export function dropSignIn(tx: Tx, clock: Clock, login: LoginId, { execution, folder, check }: SignIn, problem?: string) {
+  changeLogin(tx, clock, login, { signIn: undefined, ...(problem && { problem }) });
+  removeFolder(tx, login, folder, [execution, check]);
+}
+
+/** `executions`: the sign-in that made the folder, and questions that may still be asked with it. */
+export function removeFolder(tx: Tx, login: LoginId, folder: string, executions: (ExecutionId | undefined)[]) {
+  tx.jobs.add({ key: `clean_login:${folder}`, job: { do: "clean_login", login, folder, executions: executions.filter((one) => one !== undefined) } });
+}
+
+export const askModels = (tx: Tx, login: LoginId) => tx.jobs.add({ key: `ask_models:${login}:now`, job: { do: "ask_models", login } });
+
+/** A short question to a CLI, in a container of its own. Asking again for the same execution is the same question. */
+function question(kind: "ask_cli" | "account_check", execution: ExecutionId, agent: AgentName, login: { id: LoginId; folder: string }, command: string[], agents: AgentCatalog): LaunchSpec {
+  return {
+    owner: `login/${execution}`,
+    epoch: 1,
+    execution,
+    startKey: `login:${execution}`,
+    generation: 1,
+    kind,
+    image: "agent",
+    ask: { agent, command },
+    env: {},
+    secrets: [],
+    login,
+    tools: [],
+    files: { from: "none", siblings: {} },
+    hosts: agents.facts(agent).hosts.run,
+    limits: { seconds: 120, cpu: 1, memoryMb: 1024, diskMb: 1024, logMb: 10 },
+  };
+}
+
+/** The work behind a sign-in and the list of models. Each answers after how many milliseconds it wants to be called again; nothing means that it is done. */
+export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () => Services) {
+  const rowOf = (id: LoginId) => store.read((tx) => tx.table("logins").get(id));
+
+  /** What the CLI printed, a refusal, or "wait". */
+  async function ask(spec: LaunchSpec): Promise<{ output: string } | { problem: string } | "wait"> {
+    const launched = await backend.launch(spec);
+    if (!launched.admitted) return launched.again && launched.why !== "login_changed" ? "wait" : { problem: TOO_LATE };
+    const facts = launched.facts ?? (await backend.inspect(spec.execution));
+    if (!facts || facts.state === "possibly_started" || facts.state === "running") return "wait";
+    if (facts.state === "never_started" || facts.cleaned) return { problem: facts.why ?? "The agent couldn't be asked." };
+    const lines: string[] = [];
+    for await (const line of backend.read_log(spec.execution, 0)) if (line.stream === "out") lines.push(line.text);
+    return { output: lines.join("\n") };
+  }
+  const cleanUp = (tx: Tx, execution: ExecutionId) => tx.jobs.add({ key: `cleanup_check:${execution}`, job: { do: "cleanup_check", execution, disposition: "saved" } });
+
+  /** False if the runner answers, but refuses. */
+  async function useLogin(id: LoginId, folder: string): Promise<boolean> {
+    try {
+      await backend.use_login(id, folder);
+      return true;
+    } catch {
+      // Throws if the runner is away: then the job is tried again.
+      await backend.usage();
+    }
+    return backend.use_login(id, folder).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  async function signIn({ login: id }: Extract<LoginJob, { do: "sign_in" }>): Promise<number | undefined> {
+    const row = rowOf(id);
+    const now = row?.signIn;
+    if (!row || !now || !agents || now.step === "accept") return undefined;
+    /** Changes nothing if this sign-in was given up meanwhile. */
+    const change = (work: (tx: Tx, login: Login) => void) =>
+      store.change((tx) => {
+        const login = tx.table("logins").get(id);
+        if (login?.signIn?.execution === now.execution) work(tx, login);
+      });
+    if (now.step === "terminal") {
+      const facts = await backend.inspect(now.execution);
+      if (facts?.state === "running" || facts?.state === "possibly_started") return SECOND;
+      const good = facts?.state === "over" && facts.ending?.known && facts.ending.success;
+      change((tx) => {
+        if (!good) return dropSignIn(tx, clock, id, now, "The sign-in wasn't finished. Open it again.");
+        changeLogin(tx, clock, id, { signIn: { ...now, step: "asking", check: clock.newId() as ExecutionId } });
+      });
+      return 0;
+    }
+    if (now.step === "asking" && now.check) {
+      const { command, read } = agents.account(row.agent);
+      const { check } = now;
+      const answer = await ask(question("account_check", check, row.agent, { id, folder: now.folder }, command, agents));
+      if (answer === "wait") return SECOND;
+      const found = "output" in answer ? read(answer.output) : undefined;
+      const problem = "problem" in answer ? answer.problem : found && !found.ok ? (found.problems[0]?.text ?? "The agent didn't say who is signed in.") : undefined;
+      const account = found?.ok && found.value.signedIn ? found.value : undefined;
+      change((tx, login) => {
+        cleanUp(tx, check);
+        if (!account) return dropSignIn(tx, clock, id, now, problem ?? "Nobody signed in. Open the sign-in again.");
+        const other = login.account !== undefined && login.account !== account.account;
+        changeLogin(tx, clock, id, { signIn: { ...now, step: other ? "accept" : "use", ...(account.account && { account: account.account }) }, problem: undefined });
+      });
+      return 0;
+    }
+    if (!(await useLogin(id, now.folder))) {
+      change((tx) => dropSignIn(tx, clock, id, now, TOO_LATE));
+      return undefined;
+    }
+    change((tx, { asking, folder, madeBy }) => {
+      const { account } = now;
+      if (folder !== undefined && folder !== now.folder) removeFolder(tx, id, folder, [madeBy, asking]);
+      changeLogin(tx, clock, id, { folder: now.folder, madeBy: now.execution, account, signIn: undefined, expired: undefined, problem: undefined, asking: undefined });
+      signedIn(tx, clock, row.agent);
+      askModels(tx, id);
+    });
+    return undefined;
+  }
+
+  async function models({ login: id }: Extract<LoginJob, { do: "ask_models" }>): Promise<number | undefined> {
+    const row = rowOf(id);
+    if (!row?.folder || row.expired || !agents) return undefined;
+    const { folder } = row;
+    const execution = row.asking ?? (clock.newId() as ExecutionId);
+    if (!row.asking) store.change((tx) => changeLogin(tx, clock, id, { asking: execution }));
+    const { command, read } = agents.models(row.agent);
+    const answer = await ask(question("ask_cli", execution, row.agent, { id, folder }, command, agents));
+    if (answer === "wait") return SECOND;
+    const found = "output" in answer ? read(answer.output) : undefined;
+    store.change((tx) => {
+      cleanUp(tx, execution);
+      if (tx.table("logins").get(id)?.asking !== execution) return;
+      // What is stored stays when the CLI can't be asked.
+      changeLogin(tx, clock, id, { asking: undefined, ...(found?.ok && { models: found.value, modelsAt: clock.now() }) });
+      tx.jobs.add({ key: `ask_models:${id}`, notBefore: clock.now() + DAY, job: { do: "ask_models", login: id } });
+    });
+    return undefined;
+  }
+
+  async function clean({ login, folder, executions }: Extract<LoginJob, { do: "clean_login" }>): Promise<number | undefined> {
+    for (const execution of executions) {
+      await backend.stop(execution, "stopped");
+      const facts = await backend.inspect(execution);
+      if (facts?.state === "running" || facts?.state === "possibly_started") return SECOND;
+    }
+    const used = store.read((tx) =>
+      tx
+        .table("executions")
+        .find({ logOver: false })
+        .some((row) => row.login?.folder === folder),
+    );
+    if (used) return 5 * SECOND;
+    for (const execution of executions) await backend.cleanup(execution, "dropped", "nothing");
+    await backend.clean_login(login, folder);
+    return undefined;
+  }
+
+  return async (job: LoginJob): Promise<number | undefined> => {
+    if (job.do === "clean_login") return clean(job);
+    // Nothing starts then, so there is nobody to ask.
+    if (all().system.locked() !== undefined || all().system.standby()) return MINUTE;
+    return job.do === "sign_in" ? signIn(job) : models(job);
+  };
+}
+
+/** Every CLI has one login, also before anybody signed in. */
+export function ensureLogin(tx: Tx, clock: Clock, agent: AgentName): Login {
+  const found = loginOf(tx, agent);
+  if (found) return found;
+  const row: Login = { id: clock.newId() as LoginId, agent };
+  tx.table("logins").add(row);
+  return row;
+}

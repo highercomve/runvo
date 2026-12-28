@@ -1,4 +1,4 @@
-import { accessRules, id, ok, refuse } from "@runvo/core";
+import { type Action, type AgentEvent, type AskId, accessRules, type Caller, id, ok, type Result, refuse } from "@runvo/core";
 import type { Row } from "@runvo/ports";
 import type { Inbox, Make } from "../interfaces";
 
@@ -6,8 +6,30 @@ const PAGE = 50;
 /** Characters of a question in a list. */
 const LISTED = 500;
 
+type Kind = Row<"asks">["kind"];
+type Answer = Extract<AgentEvent, { ask: unknown }>;
+
 export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
-  const unavailable = () => refuse("unavailable", "Agent questions aren't available yet.");
+  /** The first valid answer counts. It becomes a message for the agent in the same transaction. */
+  function answer(who: Caller, action: Action, ask: AskId, kinds: Kind[], event: Exclude<Answer, { is: "decision_taken" }>, basis?: string): Result<null> {
+    return store.change((tx) => {
+      const row = tx.table("asks").get(ask);
+      const owner = tx.table("users").find()[0]?.id;
+      if (!row || !kinds.includes(row.kind)) return refuse("not_found", "There is no such question.");
+      if (!owner || accessRules.can(who, action, { owner }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user)) return refuse("not_allowed", "You can't answer this.");
+      if (basis !== undefined && row.basis !== basis) return refuse("changed_meanwhile", "This question changed. Open it again.");
+      if (row.state === "answered") return refuse("changed_meanwhile", "This was already answered.");
+      if (row.state === "expired") return refuse("changed_meanwhile", "This expired before your answer.");
+      if (row.state !== "open" || !row.run || !row.attempt) return refuse("changed_meanwhile", "This is closed. The step no longer waits for it.");
+      const done = all().runs.apply(tx, row.run, { is: "agent", attempt: row.attempt, event });
+      if (!done.ok) return done;
+      const now = tx.table("asks").get(ask);
+      if (now?.state !== "answered")
+        return refuse("changed_meanwhile", row.until !== undefined && clock.now() >= row.until ? "This expired before your answer." : "The step can't take this now. Look at the run.");
+      tx.table("asks").replace(now, { ...now, by: who.actor, at: clock.now() });
+      return ok(null);
+    });
+  }
 
   return {
     ask(tx, request) {
@@ -65,7 +87,7 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
         const row = tx.table("asks").get(id);
         const owner = tx.table("users").find()[0]?.id;
         if (!row?.parts || !owner || accessRules.can(who, "inbox.get", { owner }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
-          return refuse("not_found", "There is no such approval.");
+          return refuse("not_found", "There is no such question.");
         return ok({ message: row.parts.message, shown: row.parts.results });
       });
     },
@@ -88,17 +110,17 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
         return result.ok ? ok(null) : result;
       });
     },
-    async "inbox.answer"() {
-      return unavailable();
+    async "inbox.answer"(who, { id: ask, text }) {
+      return answer(who, "inbox.answer", ask, ["question", "finish"], { is: "answer", ask, text });
     },
-    async "inbox.permit"() {
-      return unavailable();
+    async "inbox.permit"(who, { id: ask, allow, basis }) {
+      return answer(who, "inbox.permit", ask, ["permission"], { is: "permission", ask, allow }, basis);
     },
-    async "inbox.allow_more_work"() {
-      return unavailable();
+    async "inbox.allow_more_work"(who, { id: ask, goOn }) {
+      return answer(who, "inbox.allow_more_work", ask, ["work_limit"], { is: "work", ask, goOn });
     },
-    async "inbox.finish"() {
-      return unavailable();
+    async "inbox.finish"(who, { id: ask }) {
+      return answer(who, "inbox.finish", ask, ["finish"], { is: "finish", ask });
     },
   };
 };

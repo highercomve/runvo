@@ -17,10 +17,9 @@ export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "orig
 });
 
 /** What a pipeline may say, but the engine can't do yet. */
-function notYet({ steps }: Compiled): Result<null> {
+function notYet(compiled: Compiled): Result<null> {
   const no = (what: string, step?: string) => refuse("unavailable", `${what} can't run yet.`, step ? { step } : undefined);
-  for (const { step } of steps) {
-    if (step.type === "agent") return no("Agent steps", step.id);
+  for (const { step } of compiled.steps) {
     if (step.type === "approval") continue;
     if (step.tools?.length) return no("Steps with tools", step.id);
     if (step.resources?.memory && !memoryMb(step.resources.memory)) return refuse("invalid", 'Write the memory like "512m" or "2g".', { step: step.id, field: "resources.memory" });
@@ -43,7 +42,14 @@ function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Re
 }
 
 /** Checks a start and makes its run, in one transaction. Without a version it takes the newest. The same start key always gives the same run. */
-export function startRun(tx: Tx, clock: Clock, { runs, system, connections }: Services, start: StartRequest, version?: number, mustBeVersion?: number): Result<{ run?: RunId; checking?: string }> {
+export function startRun(
+  tx: Tx,
+  clock: Clock,
+  { runs, system, connections, agents }: Services,
+  start: StartRequest,
+  version?: number,
+  mustBeVersion?: number,
+): Result<{ run?: RunId; checking?: string }> {
   const { pipeline: id, by, startKey, origin, tapped } = start;
   const before = tx.table("start_requests").get(startKey);
   if (before?.run) return ok({ run: before.run });
@@ -58,10 +64,9 @@ export function startRun(tx: Tx, clock: Clock, { runs, system, connections }: Se
   if (system.standby()) return refuse("paused", STANDBY_REFUSAL);
   if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
   if (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length) return refuse("unavailable", "Only you can start runs yet.");
-  const able = notYet(saved.compiled);
-  if (!able.ok) return able;
+  for (const able of [agents.check(saved.compiled), notYet(saved.compiled)]) if (!able.ok) return able;
   for (const { step } of saved.compiled.steps) {
-    if (step.type !== "script" || !step.secrets?.length) continue;
+    if (step.type === "approval" || !step.secrets?.length) continue;
     const found = connections.forStep(tx, pipeline.project, step.secrets, "trusted");
     if (!found.ok) return refuse("unavailable", `${step.id}: ${found.problems[0]?.text ?? "A secret is unavailable."}`);
   }

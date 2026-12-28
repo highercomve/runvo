@@ -1,6 +1,7 @@
-import { type Attempt, type Compiled, envFits, type Known, ok, parseDuration, pipelineText, type Result, type RunFacts, refuse, type ScriptStep } from "@runvo/core";
-import type { Backend, ReadTx, Row } from "@runvo/ports";
-import { executionOf } from "./change";
+import { type AgentStep, type Attempt, type Compiled, envFits, type Known, ok, parseDuration, pipelineText, type Result, type RunFacts, refuse, type ScriptStep } from "@runvo/core";
+import type { AgentCatalog, Backend, ReadTx, Row } from "@runvo/ports";
+import { callLimitOf, modelOffered } from "../agents/steps";
+import { executionOf, lastThatRan, loginOf } from "./change";
 
 type LaunchSpec = Parameters<Backend["launch"]>[0];
 const LIMITS = { timeout: "2h", cpu: 2, memory: "4g", diskMb: 20_480, logMb: 200 };
@@ -20,7 +21,7 @@ function known(facts: RunFacts): Known {
   return { inputs: facts.inputs, steps };
 }
 
-function environment(step: ScriptStep, facts: RunFacts): Result<Record<string, string>> {
+function environment(step: ScriptStep | AgentStep, facts: RunFacts): Result<Record<string, string>> {
   const env: Record<string, string> = {};
   const values = known(facts);
   for (const [name, text] of Object.entries(step.env ?? {})) {
@@ -41,7 +42,7 @@ const mayHaveFailed = (attempt: Attempt | undefined) =>
   attempt?.state === "failed" && attempt.toleratedBy !== undefined && "service" in attempt.toleratedBy && attempt.toleratedBy.id === "continue_on_error";
 
 /** Computes `files.from` and `files.siblings` for a step, respecting parallel groups (CONTRACTS §4). */
-export function filesForStep(facts: RunFacts, step: ScriptStep, checkoutFile?: LaunchSpec["files"]["from"]): Pick<LaunchSpec["files"], "from" | "siblings"> {
+export function filesForStep(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?: LaunchSpec["files"]["from"]): Pick<LaunchSpec["files"], "from" | "siblings"> {
   if (step.workspace === "none") return { from: "none", siblings: {} };
   const items = facts.compiled.pipeline.steps;
   const itemIndex = items.findIndex((item) => ("parallel" in item ? item.parallel.some((member) => member.id === step.id) : item.id === step.id));
@@ -76,13 +77,36 @@ export function filesForStep(facts: RunFacts, step: ScriptStep, checkoutFile?: L
   return { from, siblings };
 }
 
+/** What differs between a script and an agent. */
+function programOf(tx: ReadTx, { pipeline, version }: Row<"runs">, step: ScriptStep | AgentStep, attempt: Attempt, agents: AgentCatalog | undefined) {
+  if (step.type === "script") {
+    const image = tx.table("pipeline_versions").get(`${pipeline}/${version}`)?.images[step.image];
+    if (!image) return refuse("not_found", `The image ${step.image} isn't part of this version.`);
+    if (!image.digest) return image.problem ? refuse("unavailable", `The image ${step.image} can't be fetched: ${image.problem}`) : "wait";
+    return ok({ kind: "script" as const, image: image.digest, script: step.run, hosts: step.network ?? ("any_public" as const) });
+  }
+  const { agent, model, effort } = step;
+  if (!agent || !agents?.list().includes(agent)) return refuse("unavailable", `There is no agent "${agent}".`);
+  const { name, hosts } = agents.facts(agent);
+  const login = loginOf(tx, agent);
+  const offered = login ? modelOffered(step, name, login) : ok(null);
+  if (!offered.ok) return offered;
+  const session = attempt.agent?.session;
+  return ok({
+    kind: "agent" as const,
+    image: "agent" as const,
+    agent: { agent, ...(model && { model }), ...(effort && { effort }), ...(session && { session }), permissions: step.interaction?.permissions ?? ("allow" as const), callLimit: callLimitOf(step) },
+    hosts: step.network ? [...new Set([...hosts.run, ...step.network])] : ("any_public" as const),
+  });
+}
+
 /** What the runner is asked to start. Made only from saved facts, so it is the same each time. "wait": the image is still being fetched. */
-export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, checkoutFile }: Row<"runs">, attempt: Attempt, execution: Row<"executions">): Result<LaunchSpec> | "wait" {
+export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execution: Row<"executions">, agents?: AgentCatalog): Result<LaunchSpec> | "wait" {
+  const { facts, startKey, checkoutFile } = run;
   const step = facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-  if (step?.type !== "script") return refuse("invalid", "Only script steps can run here.");
-  const image = tx.table("pipeline_versions").get(`${pipeline}/${version}`)?.images[step.image];
-  if (!image) return refuse("not_found", `The image ${step.image} isn't part of this version.`);
-  if (!image.digest) return image.problem ? refuse("unavailable", `The image ${step.image} can't be fetched: ${image.problem}`) : "wait";
+  if (!step || step.type === "approval") return refuse("invalid", "Only scripts and agents can run here.");
+  const program = programOf(tx, run, step, attempt, agents);
+  if (program === "wait" || !program.ok) return program;
   const env = environment(step, facts);
   if (!env.ok) return env;
   delete env.value.RUNVO_FAILED_SIBLINGS;
@@ -94,8 +118,10 @@ export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, che
   const failed = group && "parallel" in group ? group.parallel.filter(({ id }) => mayHaveFailed(facts.attempts.findLast((entry) => entry.step === id))) : [];
   if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.map(({ id }) => id).join(",");
   const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
-  const resumeFile = source?.filesReleased ? undefined : source?.files;
-  const goOnWith = resumeFile ? undefined : executionOf(tx, attempt.resumeFrom)?.id;
+  // An agent that waited goes on with its own files and conversation.
+  const own = step.type === "agent" ? lastThatRan(tx, attempt.id) : undefined;
+  const resumeFile = own || source?.filesReleased ? undefined : source?.files;
+  const goOnWith = resumeFile ? undefined : (own ?? (step.type === "agent" ? lastThatRan(tx, attempt.resumeFrom) : executionOf(tx, attempt.resumeFrom)))?.id;
   const memory = memoryMb(step.resources?.memory ?? LIMITS.memory);
   const milliseconds = parseDuration(step.timeout ?? LIMITS.timeout);
   if (!memory || !milliseconds) return refuse("invalid", "The limits of this step can't be read.");
@@ -107,14 +133,12 @@ export function launchSpec(tx: ReadTx, { facts, pipeline, version, startKey, che
     run: facts.id,
     attempt: attempt.id,
     generation: execution.generation,
-    kind: "script",
-    image: image.digest,
-    script: step.run,
+    ...program.value,
     env: env.value,
     secrets: [],
     tools: [],
     files: { ...filesForStep(facts, step, checkoutFile), ...(resumeFile ? { from: resumeFile } : goOnWith ? { goOnWith } : {}) },
-    hosts: step.network ?? "any_public",
+    ...(execution.login && { login: execution.login }),
     limits: { seconds: milliseconds / 1000, cpu: step.resources?.cpu ?? LIMITS.cpu, memoryMb: memory, diskMb: LIMITS.diskMb, logMb: LIMITS.logMb },
   });
 }

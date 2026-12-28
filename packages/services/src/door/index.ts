@@ -27,6 +27,7 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
     start: services.starts,
     run: services.runs,
     inbox: services.inbox,
+    agent: services.agents,
     person: services.people,
     system: services.system,
     trigger: services.triggers,
@@ -83,6 +84,8 @@ function projectOf(tx: ReadTx, action: Action, input: object): ProjectId | undef
       return ofRun(id as RunId);
     case "run.log":
       return ofRun(tx.table("executions").get(fields.get("execution") as ExecutionId)?.run);
+    case "run.activity":
+      return ofRun(tx.table("executions").find({ attempt: String(fields.get("attempt")) }, { limit: 1 })[0]?.run);
     default:
       return undefined;
   }

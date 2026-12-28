@@ -1,11 +1,12 @@
-import { type AgentJob, type Attempt, type AttemptId, type ExecutionId, type FileId, type RunJob, reached } from "@runvo/core";
-import { type Ports, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
+import { type AgentCommand, type AgentEvent, type AgentJob, type Attempt, type AttemptId, type ExecutionId, type FileId, ok, type RunJob, reached } from "@runvo/core";
+import { type Ports, type ReadTx, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
+import { outputFits } from "../agents/schema";
 import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
-import { apply, type ExecutionFacts, executionOf, hasSlot, mark, scriptLimit, startWaiting, unfinishedRuns } from "./change";
+import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
 
@@ -13,7 +14,19 @@ const TICK = 500;
 const LEASE_SECONDS = 10;
 /** Places for jobs that ask the runner for something that may take long. All others are worked on at once, so nothing holds up a Stop. */
 const PLACES = 50;
-const AT_ONCE: Taken["job"]["do"][] = ["look_again", "expire_resume", "expire_approval", "stop", "raise_epoch", "lock_runner", "schedule_due"];
+const AT_ONCE: Taken["job"]["do"][] = [
+  "look_again",
+  "expire_resume",
+  "expire_approval",
+  "stop",
+  "raise_epoch",
+  "lock_runner",
+  "schedule_due",
+  "agent_command",
+  "agent_time",
+  "agent_stop",
+  "agent_check_output",
+];
 const RECONCILE = 60_000;
 const SOON = 1000;
 /** One kept copy goes each time while the disk is in an emergency, and the disk is measured in between. */
@@ -31,6 +44,7 @@ type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> 
 /** A job that is being worked on. `done` ends it together with what it changes. */
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
 type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval" | AgentJob["do"]>;
+type AgentWork = Extract<RunJob, { do: AgentJob["do"] }>;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
 export function makeWork(ports: Ports, all: () => Services) {
@@ -40,7 +54,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   let compared = false;
   let notConnected: (() => void) | undefined;
   let lastDiskTidyAt = Number.NEGATIVE_INFINITY;
-  const { follow, openLog, follows } = makeFollow(ports, life, () => all().system);
+  const { follow, openLog, follows } = makeFollow(ports, life, all);
 
   function find(run: Row<"runs">["id"], id: AttemptId): Step | undefined {
     return store.read((tx) => {
@@ -55,8 +69,9 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!execution || attempt.state !== "starting" || attempt.stopRequested) return task.done();
     const allowed = () => life.ready && all().system.locked() === undefined && !all().system.standby();
     if (!allowed()) return task.again(SOON);
-    const spec = store.read((tx) => launchSpec(tx, run, attempt, execution));
+    const spec = store.read((tx) => launchSpec(tx, run, attempt, execution, ports.agents));
     if (spec === "wait") return task.again(SOON);
+    const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
     const refused = (reason: string, again: boolean) =>
       task.done((tx) => {
         mark(tx, execution.id, { logOver: true, end: clock.now(), slotAt: undefined, waitReason: undefined, notStarted: again ? reason : undefined, ...(!again && { disposition: "dropped" }) });
@@ -86,16 +101,16 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
       if (!hasSlot(tx, current)) return "wait" as const;
       // Chosen once, together with the slot: from here on the runner may have been asked, and a repeated request must be the same.
-      const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-      const chosen = all().connections.forStep(tx, run.project, (step?.type === "script" && step.secrets) || [], run.trust);
+      const chosen = all().connections.forStep(tx, run.project, (step?.type !== "approval" && step?.secrets) || [], run.trust);
       if (!chosen.ok) return chosen;
       if (chosen.value.length) mark(tx, current.id, { secretRefs: chosen.value });
-      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined, notStarted: undefined });
+      const login = current.agent !== undefined && readyLogin(tx, current.agent);
+      mark(tx, current.id, { slotAt: clock.now(), waitReason: undefined, notStarted: undefined, ...(login && { login }) });
       return "proceed" as const;
     });
     if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
     // The job ends here: whatever frees a slot adds it again.
-    if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: `Waiting for a free script slot (${scriptLimit(tx)} run at a time).` }));
+    if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: waitReason(tx, execution) }));
     if (typeof slot === "object") return refused(slot.problems[0]?.text ?? "A secret of this step can't be used.", false);
     await ports.logs.create(execution.id);
     // The connection may have broken meanwhile. Nothing may come between this and the request.
@@ -109,12 +124,14 @@ export function makeWork(ports: Ports, all: () => Services) {
       return admitted(facts);
     }
     spec.value.secrets = secrets;
+    const login = store.read((tx) => tx.table("executions").get(execution.id)?.login);
+    if (login) spec.value.login = login;
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
       if (answer.why === "update") {
-        return task.again(SOON, (tx) => mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, waitReason: REFUSED.update }));
+        return task.again(SOON, (tx) => mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, login: undefined, waitReason: REFUSED.update }));
       }
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
       if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
@@ -133,6 +150,12 @@ export function makeWork(ports: Ports, all: () => Services) {
       });
     }
     admitted(answer.facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 });
+  }
+
+  function waitReason(tx: ReadTx, { agent }: Row<"executions">): string {
+    if (agent === undefined) return `Waiting for a free script slot (${scriptLimit(tx)} run at a time).`;
+    const name = ports.agents?.facts(agent).name ?? agent;
+    return readyLogin(tx, agent) ? `Waiting for other steps with ${name} (${agentLimit(tx)} run at a time).` : `Sign in to ${name}. Then this step starts.`;
   }
 
   async function stop({ run, attempt, execution }: Step, task: Task) {
@@ -187,6 +210,8 @@ export function makeWork(ports: Ports, all: () => Services) {
     const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
     const artifacts = found.ok ? found.value.artifacts.map((artifact) => ({ ...artifact, name: mask.text(artifact.name) })) : [];
     let problem = mask === HIDE_ALL ? UNREADABLE : found.ok ? undefined : mask.text(found.problems[0]?.text ?? "The result can't be read.");
+    const fits = checkOutput(run, attempt, attempt.output ?? "");
+    if (!problem && !fits.ok) problem = fits.problems[0]?.text;
     for (const artifact of artifacts) if (!problem && !(await copyArtifact(artifact))) problem = `The file ${artifact.name} can't be saved.`;
     reached("server.result_copied");
     task.done((tx) => {
@@ -227,7 +252,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (mask === HIDE_ALL) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: UNREADABLE });
       if (!result.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: mask.text(result.problems[0]?.text ?? "The files can't be saved.") });
       markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash }) });
-      apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: mask.text(result.value.output), ...(file && { files: file }) });
+      apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: attempt.agent ? (attempt.output ?? "") : mask.text(result.value.output), ...(file && { files: file }) });
       const updated = tx.table("runs").get(run.id);
       if (updated) syncPins(tx, updated);
     });
@@ -249,6 +274,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   /** Container and network go at once, the step's own files only when Resume can't need them any more. `release_files` comes back here. */
   async function cleanUp({ run, attempt, execution }: Step, task: Task) {
     const wanted = !attempt.filesReleased && (attempt.resumeUntil !== undefined || run.facts.attempts.some((entry) => entry.resumeFrom === attempt.id));
+    if (attempt.agent) return cleanUpAgent({ run, attempt, execution }, task, wanted);
     if (!execution || execution.filesGone || (execution.cleaned && wanted)) return task.done();
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     if (execution.facts || execution.stopReason) {
@@ -257,6 +283,64 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
     task.done((tx) => {
       mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition, slotAt: undefined, waitReason: undefined });
+    });
+  }
+
+  /** An agent step has an execution for each time it went on. The newest has the files and the conversation, the ones before are used up. */
+  async function cleanUpAgent({ attempt }: Step, task: Task, wanted: boolean) {
+    const goesOn = ["pending", "starting", "running", "waiting_input", "collecting"].includes(attempt.state);
+    const { rows, newest } = store.read((tx) => ({ rows: tx.table("executions").find({ attempt: attempt.id, logOver: true }), newest: lastThatRan(tx, attempt.id)?.id }));
+    const disposition = attempt.state === "replaced" ? "dropped" : "saved";
+    const done: { id: ExecutionId; keep: boolean }[] = [];
+    for (const row of rows) {
+      const keep = row.id === newest && (wanted || goesOn);
+      if (row.filesGone || (row.cleaned && keep)) continue;
+      if (row.facts || row.stopReason) await backend.cleanup(row.id, disposition, keep ? "files" : "nothing");
+      done.push({ id: row.id, keep });
+    }
+    task.done((tx) => {
+      for (const { id, keep } of done) mark(tx, id, { cleaned: true, filesGone: !keep, disposition });
+    });
+  }
+
+  const checkOutput = (run: Row<"runs">, attempt: Attempt, text: string) => {
+    const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+    return step?.type === "agent" && step.output_schema ? outputFits(text, step.output_schema) : ok(null);
+  };
+
+  /** Whether the agent still waits for exactly this. */
+  function isWanted({ agent }: Attempt, command: AgentCommand): boolean {
+    if (agent?.box !== "ready") return false;
+    return command.do === "decide" ? agent.waits.some((wait) => wait.ask === command.ask && wait.decision?.until !== undefined) : agent.command?.wire.id === command.id;
+  }
+
+  async function agentWork(job: AgentWork, { run, attempt }: Step, task: Task) {
+    const tell = (tx: Tx, event: Extract<AgentEvent, { is: "command_refused" | "output_checked" }>) =>
+      void apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, launchVersion: job.launchVersion, event });
+    if (job.do === "agent_time")
+      return task.done((tx) => {
+        apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "time" } });
+        // A step that is over doesn't expire any more, but nobody may answer its questions either.
+        for (const ask of tx.table("asks").find({ attempt: attempt.id, state: "open" })) if (ask.until !== undefined && ask.until <= clock.now()) all().inbox.close(tx, ask.id, "expired");
+      });
+    if (job.do === "agent_check_output") return task.done((tx) => tell(tx, { is: "output_checked", turn: job.turn, valid: checkOutput(run, attempt, job.text).ok }));
+    const execution = store.read((tx) => tx.table("executions").find({ attempt: attempt.id, launchVersion: job.launchVersion }, { limit: 1 })[0]);
+    if (!execution || attempt.launchVersion !== job.launchVersion || attempt.quiet) return task.done();
+    if (job.do === "agent_stop") {
+      // Noted first, so that its end isn't taken for something that went wrong.
+      store.change((tx) => mark(tx, execution.id, { stopReason: "stopped", waitReason: undefined }));
+      await backend.stop(execution.id, "stopped");
+      task.done();
+      return void follow(execution.id);
+    }
+    // It is told to stop, so it can't take anything any more. What is due goes to the next one.
+    if (job.do !== "agent_command" || execution.stopReason || !isWanted(attempt, job.command)) return task.done();
+    const answer = all().system.locked() === undefined ? await all().agents.send(execution.id, job.command) : undefined;
+    if (!answer) return task.again(SOON);
+    const { command } = job;
+    task.done((tx) => {
+      if (command.do === "decide") apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "decision_taken", ask: command.ask } });
+      else if (!answer.done) tell(tx, { is: "command_refused", id: command.id, why: answer.why });
     });
   }
 
@@ -281,11 +365,21 @@ export function makeWork(ports: Ports, all: () => Services) {
         return task.done((tx) => run && void apply(tx, clock, run, { is: "approval_expired", attempt: job.attempt }));
       case "agent_check_output":
       case "agent_command":
+      case "agent_time":
+      case "agent_stop": {
+        const step = run && find(run, job.attempt);
+        return step ? agentWork(job, step, task) : task.done();
+      }
+      // Done in the transaction of the event that brought them.
       case "agent_open":
       case "agent_close":
-      case "agent_time":
-      case "agent_stop":
-        throw new Error("The agent worker is unavailable.");
+        return task.done();
+      case "sign_in":
+      case "ask_models":
+      case "clean_login": {
+        const wait = await all().agents.perform(job);
+        return wait === undefined ? task.done() : task.again(wait);
+      }
       // Jobs of other modules. Each may be repeated, and throws if it must be tried again.
       case "prepare_image":
       case "lock_runner":
@@ -325,6 +419,9 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (attempt.epochConfirmed === false) await endOldRounds({ run, attempt });
         const execution = attempt.stopRequested && !attempt.stopConfirmed && !attempt.quiet ? find(run.id, attempt.id)?.execution : undefined;
         if (execution) await backend.stop(execution.id, "stopped");
+        if (attempt.quiet || !attempt.agent) continue;
+        const ofAgent = find(run.id, attempt.id)?.execution;
+        if (ofAgent && (ofAgent.stopReason || attempt.agent.ending || attempt.agent.interrupting)) await backend.stop(ofAgent.id, "stopped");
       }
     }
   }
@@ -485,6 +582,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       /** Doesn't wait for the runner: what isn't saved yet is simply done again after the next start. */
       async stop() {
         life.over = true;
+        all().agents.close();
         nextTick();
         nextReconcile();
         notSaved();
