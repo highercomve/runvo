@@ -172,3 +172,7 @@ Stop Runvo:
 ```sh
 ./start stop
 ```
+
+## License
+
+Runvo is free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, change and share it. Commercial use needs written permission from the owner.
