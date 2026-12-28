@@ -22,6 +22,8 @@ export type Point =
   | "runner.signal_sent"
   | "runner.renamed"
   | "runner.cleaning"
+  | "shim.message_came"
+  | "shim.turn_noted"
   | "setup.first_database"
   | "setup.databases"
   | "setup.markers"

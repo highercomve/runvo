@@ -1,0 +1,341 @@
+// Keeps the conversation with the agent. Everything that happens is in the spool before anybody hears of it.
+import { timingSafeEqual } from "node:crypto";
+import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import { join } from "node:path";
+import type { AgentDriver, AgentProcess, AgentSession, Said } from "@runvo/agents";
+import { id, reached } from "@runvo/core";
+import { SHIM_FILES, type ShimAnswer, type ShimCommand, type ShimEvent, shimCommand, shimStart } from "@runvo/protocol";
+import { z } from "zod";
+import { openLines } from "./files";
+import { readLines } from "./lines";
+import { endAll, type Running } from "./processes";
+import { newProgress, questionKey } from "./progress";
+
+export type ShimProcess = AgentProcess & { pid: number /** Asks it to end, while `kill` doesn't ask. */; end(): void };
+export type Surroundings = {
+  /** `SHIM_FOLDER`. */
+  folder: string;
+  workspace: string;
+  drivers: Record<string, AgentDriver>;
+  spawn(command: string[], options: { cwd: string; env: Record<string, string> }): ShimProcess;
+  /** Every process of the agent's user. */
+  processes(): Running[];
+  /** The command of `ask_human`, and the name of the socket (without a file) that it finds us at. */
+  askCommand: string[];
+  askSocket: string;
+  /** False: this caller gets no answer at the control socket. */
+  mayCall(caller: Socket): boolean;
+  waits?: Partial<typeof WAITS>;
+};
+const WAITS = {
+  /** After the work limit: how long running calls may go on once the agent has started another one, and how many more it may start. */
+  overLimit: 120_000,
+  callsOver: 25,
+  /** How long the CLI may take to pause. */
+  pause: 30_000,
+  alive: 30_000,
+};
+const OPEN_QUESTIONS = 20;
+const ALL_QUESTIONS = 200;
+/** As the program `timeout` says it. */
+const TIMED_OUT = 124;
+
+const SENT = "Your question was sent. Finish what you can, then end your turn. The answer will come as the next message.";
+const hello = z.strictObject({ token: z.string(), after: z.int().min(0) });
+const question = z.strictObject({ question: z.string().trim().min(1).max(8_000), choices: z.array(z.string().trim().min(1).max(200)).max(20).optional() });
+const askId = id<"ask">();
+type Decision = { id: string; answer: ShimAnswer /** After a message: the work limit from now on. */; callLimit?: number };
+type Without<T> = T extends unknown ? Omit<T, "number" | "at"> : never;
+
+const isEvent = (value: unknown, before: number): value is ShimEvent =>
+  typeof value === "object" && value !== null && "is" in value && typeof value.is === "string" && "at" in value && "number" in value && value.number === before + 1;
+const isDecision = (value: unknown): value is Decision => typeof value === "object" && value !== null && "id" in value && "answer" in value;
+
+/** Works until the agent is finished or lost. `code` is for the end of the program: 0 only after `finish` or `checkpoint`. */
+export function startShim(around: Surroundings): { code: Promise<number>; stop(): void } {
+  const { folder } = around;
+  const waits = { ...WAITS, ...around.waits };
+  const start = shimStart.parse(JSON.parse(readFileSync(join(folder, SHIM_FILES.start), "utf8")));
+  const token = Buffer.from(readFileSync(join(folder, SHIM_FILES.token), "utf8").trim());
+  const driver = around.drivers[start.agent];
+  if (!driver) throw new Error(`There is no agent "${start.agent}" in this image.`);
+
+  const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
+  const progress = newProgress();
+  for (const event of spool.old) progress.note(event);
+  // Whoever stopped in the middle of a turn doesn't know what the agent did. Only you may decide how it goes on.
+  if (progress.over || progress.active) return { code: Promise.resolve(progress.over ? 0 : 1), stop() {} };
+
+  const saved = openLines(join(folder, "decisions.ndjson"), isDecision);
+  const decisions = new Map<string, Promise<ShimAnswer | undefined>>();
+  for (const message of progress.handed) decisions.set(message, Promise.resolve({ done: true }));
+  for (const { id, answer } of saved.old) decisions.set(id, Promise.resolve(answer));
+  let callLimit = saved.old.findLast((one) => one.callLimit)?.callLimit ?? start.callLimit;
+
+  const { promise: code, resolve: setCode } = Promise.withResolvers<number>();
+  const ready = Promise.withResolvers<void>();
+  const followers = new Set<() => void>();
+  let session: AgentSession | undefined;
+  let cli: ShimProcess | undefined;
+  /** Processes that were there before the turn. */
+  let quiet = new Set<string>();
+  /** We paused the turn, and why. */
+  let paused: "work_limit" | "timeout" | undefined;
+  let overLimit: Timer | undefined;
+  let closing = false;
+  /** From here on nothing is written down any more: what the CLI still says is only its end. */
+  let cut = false;
+
+  function record(event: Without<ShimEvent>) {
+    const whole = { number: progress.number + 1, at: Date.now(), ...event };
+    spool.add(whole);
+    progress.note(whole);
+    for (const follow of followers) follow();
+  }
+
+  // Turns
+  const processKeys = () => new Set(around.processes().map((one) => one.key));
+  const isAskServer = (one: Running) => one.parent === cli?.pid && one.command === `${around.askCommand.join("\0")}\0`;
+  const endLeftovers = () => endAll(() => around.processes().filter((one) => one.pid !== cli?.pid && !quiet.has(one.key) && !isAskServer(one)));
+  function pause(why: "work_limit" | "timeout") {
+    if (paused) return;
+    paused = why;
+    clearTimeout(overLimit);
+    void session?.interrupt();
+    const { turn } = progress;
+    setTimeout(() => progress.active && progress.turn === turn && cli?.kill(), waits.pause).unref();
+  }
+  function watchLimit() {
+    const over = progress.calls - callLimit;
+    if (!progress.active || paused || over < 0) return;
+    if (!progress.running.size) return pause("work_limit");
+    const now = () => {
+      pause("work_limit");
+      void endLeftovers();
+    };
+    if (over >= waits.callsOver) now();
+    else if (over > 0) overLimit ??= setTimeout(now, waits.overLimit);
+  }
+  async function onEnded(said: Extract<Said, { is: "turn_ended" }>) {
+    if (!progress.active) return;
+    clearTimeout(overLimit);
+    overLimit = undefined;
+    await endLeftovers();
+    if (cut) return;
+    const how = paused && said.how === "error" ? paused : said.how;
+    paused = undefined;
+    record({ ...said, turn: progress.turn, how });
+    if (how === "timeout") await leave(TIMED_OUT);
+  }
+  async function listen(events: AsyncIterable<Said>) {
+    for await (const said of events) {
+      if (cut) return;
+      if (said.is === "turn_ended") await onEnded(said);
+      else if (said.is === "began_by_itself") {
+        if (!progress.active) record({ is: "turn_began", turn: progress.turn + 1 });
+      } else {
+        record(said);
+        if (said.is === "activity") watchLimit();
+        if (said.is === "ready") {
+          quiet = processKeys();
+          ready.resolve();
+        }
+      }
+    }
+  }
+
+  // Commands
+  async function carryOut(command: ShimCommand): Promise<{ answer: ShimAnswer; callLimit?: number; leave?: number }> {
+    const no = (why: Extract<ShimAnswer, { done: false }>["why"]) => ({ answer: { done: false, why } as const });
+    await ready.promise;
+    if (closing || !session) return no("too_late");
+    if (command.do === "decide") {
+      if (!progress.permissions.has(command.ask)) return no("too_late");
+      progress.pass(Date.now());
+      progress.permissions.delete(command.ask);
+      const { taken } = await session.decide(command.ask, command.allow);
+      return taken ? { answer: { done: true } } : no("too_late");
+    }
+    if (progress.active) return no("turn_active");
+    if (command.do === "message") {
+      if (command.moreCalls) callLimit = progress.calls + command.moreCalls;
+      quiet = processKeys();
+      reached("shim.message_came");
+      record({ is: "turn_began", turn: progress.turn + 1, message: command.id });
+      reached("shim.turn_noted");
+      await session.send(command.text, command.id);
+      return { answer: { done: true }, callLimit };
+    }
+    if (command.turn < progress.turn) return no("newer_turn");
+    closing = true;
+    await session.close();
+    await listening;
+    // It had begun something by itself, and the CLI ended after that: there is more to say than you knew.
+    if (progress.turn !== command.turn) return { ...no("newer_turn"), leave: 1 };
+    if (command.do === "finish") {
+      await endLeftovers();
+      record({ is: "finished", output: progress.text });
+    } else if (progress.message && (await session.saved(progress.message))) record({ is: "checkpointed" });
+    return { answer: { done: true }, leave: 0 };
+  }
+  function onCommand(command: ShimCommand, tell: (answer: ShimAnswer) => void) {
+    let decision = decisions.get(command.id);
+    if (!decision) {
+      const work = carryOut(command);
+      decision = work.then(({ answer, callLimit }) => {
+        if (cut) return undefined;
+        saved.add({ id: command.id, answer, ...(callLimit && { callLimit }) });
+        return answer;
+      });
+      decisions.set(command.id, decision);
+      void decision.then(async () => {
+        const { leave: code } = await work;
+        if (code !== undefined) await leave(code);
+      });
+    }
+    void decision.then((answer) => answer && tell(answer));
+  }
+
+  // Sockets
+  const servers: Server[] = [];
+  const sockets = new Set<Socket>();
+  function listenAt(path: string, onSocket: (socket: Socket) => void) {
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      onSocket(socket);
+    });
+    servers.push(server);
+    return new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
+  }
+  /** Sends what is in the spool after that number, and then everything new. It reads the file, so nobody hears of what isn't on disk. */
+  function follow(socket: Socket, after: number) {
+    let next = 0;
+    let full = false;
+    const send = () => {
+      while (!full && !socket.destroyed) {
+        const read = spool.read(next);
+        if (!read.lines.length) return;
+        next = read.next;
+        for (const line of read.lines) {
+          const event: ShimEvent = JSON.parse(line);
+          if (event.number > after) full = !socket.write(`{"event":${line}}\n`);
+        }
+      }
+    };
+    socket.on("drain", () => {
+      full = false;
+      send();
+    });
+    followers.add(send);
+    socket.on("close", () => followers.delete(send));
+    send();
+  }
+  function onServer(socket: Socket) {
+    if (!around.mayCall(socket)) return void socket.destroy();
+    let known = false;
+    readLines(socket, 16 * 1024 * 1024, (value) => {
+      if (!known) {
+        const first = hello.safeParse(value);
+        const given = Buffer.from(first.data?.token ?? "");
+        known = first.success && given.length === token.length && timingSafeEqual(given, token);
+        return known && first.data ? follow(socket, first.data.after) : void socket.destroy();
+      }
+      const command = shimCommand.safeParse(value);
+      if (!command.success) return void socket.destroy();
+      onCommand(command.data, (answer) => socket.write(`${JSON.stringify({ answer: { id: command.data.id, ...answer } })}\n`));
+    });
+  }
+  function ask(value: unknown): { sent: boolean; text: string } {
+    const no = (text: string) => ({ sent: false, text });
+    const asked = question.safeParse(value);
+    if (!asked.success) return no("Your question wasn't sent: it needs a text of at most 8,000 characters and at most 20 choices of 200 characters.");
+    const { question: text, choices } = asked.data;
+    if (!progress.active || cut) return no("Your question wasn't sent: ask while you work on something.");
+    if (progress.asked.has(questionKey(text, choices))) return { sent: true, text: SENT };
+    if (progress.questions.all >= ALL_QUESTIONS) return no("Your question wasn't sent: this step has asked too often. Decide yourself.");
+    if (progress.questions.open >= OPEN_QUESTIONS) return no("Your question wasn't sent: too many are open. End your turn; the answers will come as the next message.");
+    record({ is: "asks", ask: askId.parse(Bun.randomUUIDv7()), kind: "question", text, ...(choices?.length && { choices }) });
+    return { sent: true, text: SENT };
+  }
+  /** Anything of the agent can talk here, so it can only ask. */
+  function onAgent(socket: Socket) {
+    if (sockets.size > 100) return void socket.destroy();
+    readLines(socket, 64 * 1024, (value) => socket.end(`${JSON.stringify(ask(value))}\n`));
+  }
+
+  const alive = () => {
+    try {
+      writeFileSync(join(folder, SHIM_FILES.alive), `${Date.now()}\n`, { mode: 0o640 });
+    } catch (error) {
+      console.error(`Can't write the sign of life: ${error}`);
+    }
+  };
+  alive();
+  const timers = [
+    setInterval(alive, waits.alive),
+    setInterval(() => {
+      progress.pass(Date.now());
+      if (progress.active && progress.worked >= start.seconds * 1000) pause("timeout");
+    }, 1000),
+  ];
+
+  let left: Promise<void> | undefined;
+  /** Ends everything of the agent, tells the last events, and lets the program end. */
+  function leave(code: number): Promise<void> {
+    left ??= (async () => {
+      cut = true;
+      for (const timer of timers) clearInterval(timer);
+      await endAll(around.processes);
+      for (const server of servers) server.close();
+      const last = [...sockets].map((socket) => new Promise<void>((resolve) => socket.once("close", () => resolve()).end()));
+      await Promise.race([Promise.all(last), Bun.sleep(2000)]);
+      for (const socket of sockets) socket.destroy();
+      setCode(code);
+    })();
+    return left;
+  }
+
+  let listening: Promise<void> = Promise.resolve();
+  async function run(agent: AgentDriver) {
+    const control = join(folder, SHIM_FILES.socket);
+    rmSync(control, { force: true });
+    await Promise.all([listenAt(control, onServer), listenAt(`\0${around.askSocket}`, onAgent)]);
+    chmodSync(control, 0o660);
+    const { agent: name, model, effort, permissions } = start;
+    session = await agent.start({
+      agent: name,
+      model,
+      effort,
+      permissions,
+      // After a restart the conversation goes on where it was, if it had begun.
+      session: progress.turn ? progress.session : start.session,
+      folder: around.workspace,
+      tools: { name: "runvo", command: around.askCommand },
+      spawn(command, options) {
+        const started = around.spawn(command, { ...options, env: { ...start.env, ...options.env } });
+        cli ??= started;
+        return started;
+      },
+    });
+    listening = listen(session.events);
+    await listening;
+    // The CLI has ended. Unless we wanted that, somebody else must see how it goes on.
+    if (!closing && !cut) await leave(1);
+  }
+  run(driver).catch((error) => {
+    console.error(error);
+    void leave(1);
+  });
+
+  return {
+    code,
+    /** No event says how the turn ended: it was cut off. */
+    stop() {
+      cut = true;
+      cli?.end();
+      void Promise.race([cli?.exited, Bun.sleep(3000)]).then(() => leave(143));
+    },
+  };
+}

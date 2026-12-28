@@ -1,0 +1,202 @@
+#!/usr/bin/env bun
+// For tests: speaks stream-json as Claude Code 2.1.358 does, without a login or a provider. Each line of a message is something to do; see `steps`.
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { linesOf, parse } from "./messages";
+
+const args = process.argv.slice(2);
+const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true, email: "someone@example.com" }, null, 2));
+  process.exit(0);
+}
+const field = (value: unknown, ...path: string[]): unknown => path.reduce<unknown>((from, name) => (typeof from === "object" && from !== null ? Reflect.get(from, name) : undefined), value);
+const say = (value: object) => process.stdout.write(`${JSON.stringify({ ...value, session_id: session })}\n`);
+const session = option("--resume") ?? option("--session-id") ?? crypto.randomUUID();
+const folder = join(process.env.CLAUDE_CONFIG_DIR ?? "/tmp", "projects", "-w");
+const file = join(folder, `${session}.jsonl`);
+mkdirSync(folder, { recursive: true });
+const keep = (value: object) => appendFileSync(file, `${JSON.stringify(value)}\n`);
+// What it was started with, for the tests.
+appendFileSync(join(folder, "..", "starts"), `${JSON.stringify(args)}\n`);
+
+let number = 0;
+let stop = Promise.withResolvers<"stop">();
+let running: { id: string; ends: Promise<unknown>; kill(): void }[] = [];
+const answers = new Map<string, (answer: unknown) => void>();
+const id = (kind: string) => `${kind}_${process.pid}_${++number}`;
+const assistant = (part: object, more: object = {}) => say({ type: "assistant", uuid: crypto.randomUUID(), parent_tool_use_id: null, message: { role: "assistant", content: [part] }, ...more });
+const result = (call: string, content: unknown, is_error = false) =>
+  say({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: call, content, is_error }] } });
+const request = (value: object) => {
+  const request_id = crypto.randomUUID();
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  answers.set(request_id, resolve);
+  say({ type: "control_request", request_id, request: value });
+  return promise;
+};
+
+// Our tool server, started as the real CLI does, but only when it is needed.
+const server = field(parse(option("--mcp-config") ?? ""), "mcpServers", "runvo");
+let tools: ReturnType<typeof startTools> | undefined;
+const startTools = () => Bun.spawn([String(field(server, "command")), ...(field(server, "args") as string[])], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+const rpc = (method: string, params: object) => {
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  answers.set(String(++number), resolve);
+  tools?.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: number, method, params })}\n`);
+  tools?.stdin.flush();
+  return promise;
+};
+async function hear(from: NonNullable<typeof tools>) {
+  for await (const line of linesOf(from.stdout)) answers.get(String(field(parse(line), "id")))?.(field(parse(line), "result"));
+}
+
+function bash(command: string, call = id("toolu")) {
+  assistant({ type: "tool_use", id: call, name: "Bash", input: { command } });
+  const run = async () => {
+    const answer = await request({ subtype: "can_use_tool", tool_name: "Bash", tool_use_id: call, input: { command } });
+    if (field(answer, "behavior") !== "allow") return result(call, String(field(answer, "message")), true);
+    const program = Bun.spawn(["sh", "-c", command], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    one.kill = () => program.kill("SIGKILL");
+    const text = await new Response(program.stdout).text();
+    const code = await program.exited;
+    if (running.includes(one)) result(call, text.trim(), code !== 0);
+  };
+  const one = { id: call, ends: Promise.resolve() as Promise<unknown>, kill() {} };
+  running.push(one);
+  one.ends = run().then(() => {
+    running = running.filter((other) => other !== one);
+  });
+  return one.ends;
+}
+const failure = (text: string, more: object): object => {
+  assistant({ type: "text", text }, { is_api_error_message: true });
+  return { is_error: true, terminal_reason: "api_error", result: text, ...more };
+};
+const steps: Record<string, (rest: string) => unknown> = {
+  say: (text) => {
+    last = text;
+    assistant({ type: "text", text });
+  },
+  think: (thinking) => assistant({ type: "thinking", thinking }),
+  /** Runs a command and waits for it; `start` doesn't wait. */
+  run: (command) => bash(command),
+  start: (command) => void bash(command),
+  /** Until all that was started has ended. */
+  wait: () => Promise.all(running.map((one) => one.ends)),
+  sleep: (ms) => Bun.sleep(Number(ms)),
+  /** Until this file is there. */
+  until: async (name) => {
+    while (!existsSync(name)) await Bun.sleep(5);
+  },
+  ask: async (json) => {
+    if (!tools) {
+      tools = startTools();
+      void hear(tools);
+      await rpc("initialize", { protocolVersion: "2025-06-18" });
+    }
+    const call = id("toolu");
+    assistant({ type: "tool_use", id: call, name: "mcp__runvo__ask_human", input: parse(json) });
+    result(call, field(await rpc("tools/call", { name: "ask_human", arguments: parse(json) }), "content"));
+  },
+  /** Something runs on after the turn, as with `&`. */
+  leave: (command) => void Bun.spawn(["setsid", "sh", "-c", command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref(),
+  /** After this turn it begins one that nobody asked for. */
+  later: (rest) => {
+    const [, ms, script] = /^(\d+) (.*)$/.exec(rest) ?? [];
+    after = () =>
+      setTimeout(() => {
+        line = line.then(() => turn(String(script).replaceAll(";", "\n")));
+      }, Number(ms));
+  },
+  /** The same, but only once its input is closed. */
+  finally: (script) => {
+    atEnd = script.replaceAll(";", "\n");
+  },
+  raw: (line) => void process.stdout.write(`${line}\n`),
+  die: () => process.exit(7),
+  /** It doesn't listen when it is interrupted. */
+  deaf: () => {
+    deaf = true;
+  },
+};
+const failures: Record<string, () => object> = {
+  quota: () => {
+    say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1900000000 } });
+    return failure("You've hit your 5-hour limit", { api_error_status: 429, api_error: "usage_limit_reached" });
+  },
+  "sign-in": () => failure("API Error: 401", { api_error_status: 401 }),
+  "no-login": () => failure("Not logged in", { api_error_status: null, api_error: "no_credential" }),
+  busy: () => {
+    say({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } });
+    return failure("Server is temporarily limiting requests", { api_error_status: 429 });
+  },
+};
+let deaf = false;
+let atEnd: string | undefined;
+process.on("SIGTERM", () => {
+  say({ type: "result", is_error: true, terminal_reason: "aborted_tools", errors: ["terminated"] });
+  process.exit(143);
+});
+let line: Promise<void> = Promise.resolve();
+let last = "";
+let after: (() => void) | undefined;
+
+async function turn(script: string, uuid?: string) {
+  say({ type: "system", subtype: "init", model: "claude-fake", tools: [] });
+  if (uuid) say({ type: "user", uuid, isReplay: true, message: { role: "user", content: script } });
+  stop = Promise.withResolvers();
+  last = "";
+  let how: object = { is_error: false, api_error_status: null, terminal_reason: "completed" };
+  const work = async () => {
+    for (const line of script.split("\n")) {
+      const [name = "", rest = ""] = [line.split(" ")[0], line.slice(line.indexOf(" ") + 1)];
+      const fails = failures[name];
+      if (fails) {
+        how = fails();
+        return;
+      }
+      await steps[name]?.(rest);
+    }
+    how = { ...how, result: last };
+  };
+  if ((await Promise.race([work(), stop.promise])) === "stop") {
+    for (const one of running) one.kill();
+    running = [];
+    say({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+    keep({ type: "user", uuid: crypto.randomUUID(), message: { content: "[Request interrupted by user]" } });
+    how = { is_error: true, subtype: "error_during_execution", terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic]"] };
+  } else keep({ type: "assistant", uuid: crypto.randomUUID(), message: { stop_reason: "end_turn", content: last } });
+  say({ type: "result", subtype: "success", uuid: crypto.randomUUID(), usage: { input_tokens: 10, output_tokens: 5 }, ...(uuid && { user_message_uuids: [uuid] }), ...how });
+  after?.();
+  after = undefined;
+}
+
+if (args.includes("--resume") && !existsSync(file)) {
+  say({ type: "result", subtype: "error_during_execution", is_error: true, errors: [`No conversation found with session ID: ${session}`] });
+  process.exit(1);
+}
+for await (const text of linesOf(Bun.stdin.stream())) {
+  const value = parse(text);
+  const kind = field(value, "type");
+  if (kind === "user") {
+    const uuid = String(field(value, "uuid"));
+    const content = field(value, "message", "content", "0", "text");
+    keep({ type: "user", uuid, message: { role: "user", content } });
+    line = line.then(() => turn(String(content), uuid));
+  } else if (kind === "control_response") {
+    const from = String(field(value, "response", "request_id"));
+    say({ type: "control_response", response: field(value, "response") });
+    answers.get(from)?.(field(value, "response", "response"));
+  } else if (field(value, "request", "subtype") === "interrupt") {
+    if (!deaf) stop.resolve("stop");
+  } else if (field(value, "request", "subtype") === "initialize")
+    say({
+      type: "control_response",
+      response: { subtype: "success", request_id: field(value, "request_id"), response: { models: [{ value: "default", resolvedModel: "claude-fake", displayName: "Default" }] } },
+    });
+}
+// As the real one: what it works on ends first.
+await line;
+if (atEnd) await turn(atEnd);
+process.exit(0);

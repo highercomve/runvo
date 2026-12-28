@@ -23,8 +23,8 @@ export type ShimEvent = { number: number; at: c.Time } & (
   | {
       is: "turn_ended";
       turn: number;
-      /** `work_limit`: paused after its running calls had ended. */
-      how: "normal" | "error" | "quota" | "sign_in" | "work_limit";
+      /** `work_limit`: paused after its running calls had ended. `timeout`: `seconds` were used up, and the shim ends too. */
+      how: "normal" | "error" | "quota" | "sign_in" | "work_limit" | "timeout";
       until?: c.Time;
       reason?: string;
       /** What the agent said last. */
@@ -35,7 +35,7 @@ export type ShimEvent = { number: number; at: c.Time } & (
   /** The same id again replaces what was said before. */
   | { is: "activity"; activity: c.Activity }
   | { is: "asks"; ask: c.AskId; kind: "question" | "permission"; text: string; choices?: string[] }
-  /** The CLI took the decision about a permission. */
+  /** A permission is over: the CLI took your no or stopped waiting, or what you allowed has ended (as in agent.model.ts). That the CLI took a decision says the answer to `decide`. */
   | { is: "settled"; ask: c.AskId }
   | { is: "checkpointed" }
   | { is: "finished"; output: string }
@@ -57,6 +57,8 @@ export const shimStart = z.strictObject({
   /** Goes on with this conversation of the CLI. */
   session: z.string().optional(),
   permissions: z.enum(["allow", "ask"]),
+  /** The step's own variables and secrets. Only for the CLI: they must not reach the shim itself, which is root. */
+  env: z.record(z.string(), z.string()),
   callLimit: z.int().positive(),
   /** Only turns count, and not while only a permission is open. */
   seconds: z.number().positive(),

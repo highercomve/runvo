@@ -1,0 +1,216 @@
+import { expect, test } from "bun:test";
+import { appendFileSync, chmodSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { cleanUp, done, lab, line, no, token, until } from "./lab-line";
+
+cleanUp();
+
+test("prompt, answer and finish: every event is numbered, and the program ends with 0", async () => {
+  const at = lab();
+  const shim = at.start();
+  const server = await line(at.folder);
+  expect(await server.ask({ do: "message", text: "say Hello" }, "prompt")).toEqual(done);
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  expect(await server.ask({ do: "finish", turn: 1 })).toEqual(done);
+  expect(await shim.exited).toBe(0);
+  await until("the line ends", server.isClosed);
+  expect(at.kinds()).toEqual(["turn_began", "turn_ended", "finished"]);
+  expect(at.last("turn_began")).toMatchObject({ turn: 1, message: "prompt" });
+  expect(at.last("finished")?.output).toBe("Hello");
+  expect(server.heard).toEqual(at.events());
+  expect(server.heard.map((one) => one.number)).toEqual(server.heard.map((_, i) => i + 1));
+  expect(at.agents()).toEqual([]);
+  // Started once more in the same folder, it does nothing again.
+  expect(await at.start().exited).toBe(0);
+  expect(server.heard).toEqual(at.events());
+});
+
+test("without the token nobody gets an answer, and a second line hears only what came after its number", async () => {
+  const at = lab();
+  at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: "say Hello" });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  for (const hello of [{ token: "b".repeat(64), after: 0 }, { token: "", after: 0 }, { after: 0 }]) {
+    const stranger = await line(at.folder, 0, hello);
+    await until("the stranger is sent away", stranger.isClosed);
+    expect(stranger.heard).toEqual([]);
+  }
+  const second = await line(at.folder, 2);
+  await until("the rest comes", () => second.heard.length === at.events().length - 2);
+  expect(second.heard).toEqual(at.events().slice(2));
+  await until("a sign of life", () => Date.now() - Number(readFileSync(join(at.folder, "shim", "alive"), "utf8")) < 1000);
+});
+
+test("a repeated command gets the same answer and is carried out once, also after a restart", async () => {
+  const at = lab();
+  const shim = at.start();
+  const server = await line(at.folder);
+  const prompt = { do: "message", text: "run echo x >> times\nuntil go" } as const;
+  expect(await server.ask(prompt, "same")).toEqual(done);
+  expect(await server.ask({ do: "message", text: "say Too early" }, "early")).toEqual(no("turn_active"));
+  writeFileSync(at.file("go"), "");
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  expect(await server.ask(prompt, "same")).toEqual(done);
+  expect(await server.ask({ do: "message", text: "say Too early" }, "early")).toEqual(no("turn_active"));
+  shim.kill("SIGKILL");
+  await shim.exited;
+  const number = at.events().length;
+  at.start();
+  await until("it is ready again", () => at.count("ready") === 2);
+  const again = await line(at.folder, number);
+  expect(await again.ask(prompt, "same")).toEqual(done);
+  expect(await again.ask({ do: "message", text: "say Too early" }, "early")).toEqual(no("turn_active"));
+  expect(await again.ask({ do: "message", text: "say On we go" })).toEqual(done);
+  await until("the next turn ends", () => at.count("turn_ended") === 2);
+  // The same conversation, and the numbers go on.
+  expect(new Set(at.events().flatMap((one) => (one.is === "ready" ? [one.session] : []))).size).toBe(1);
+  expect(at.events().map((one) => one.number)).toEqual(at.events().map((_, i) => i + 1));
+  expect(at.last("turn_ended")?.turn).toBe(2);
+  expect(readFileSync(at.file("times"), "utf8")).toBe("x\n");
+});
+
+test("killed just before the turn is noted: the agent got nothing, and the repeated message is given once", async () => {
+  const at = lab();
+  writeFileSync(join(at.folder, "kill-at"), "shim.message_came");
+  const shim = at.start();
+  (await line(at.folder)).send({ do: "message", text: "say Only once" }, "prompt");
+  await shim.exited;
+  expect(at.count("turn_began")).toBe(0);
+  expect(at.given("Only once")).toBe(0);
+  at.start();
+  await until("it is ready again", () => at.count("ready") === 2);
+  expect(await (await line(at.folder)).ask({ do: "message", text: "say Only once" }, "prompt")).toEqual(done);
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  expect(at.given("Only once")).toBe(1);
+});
+
+test("killed just after the turn is noted: it is never given again, and the turn stays cut off", async () => {
+  const at = lab();
+  writeFileSync(join(at.folder, "kill-at"), "shim.turn_noted");
+  const shim = at.start();
+  (await line(at.folder)).send({ do: "message", text: "say Only once" }, "prompt");
+  await shim.exited;
+  expect(at.last("turn_began")).toMatchObject({ turn: 1, message: "prompt" });
+  const before = readFileSync(at.spool, "utf8");
+  expect(await at.start().exited).toBe(1);
+  expect(readFileSync(at.spool, "utf8")).toBe(before);
+  expect(at.given("Only once")).toBe(0);
+});
+
+test("a cut last line in the spool is taken off, and the numbers go on after the last whole one", async () => {
+  const at = lab();
+  const shim = at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: "say Hello" });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  shim.kill("SIGKILL");
+  await shim.exited;
+  const whole = at.events();
+  appendFileSync(at.spool, `{"number":${whole.length + 1},"at":17,"is":"turn_be`);
+  at.start();
+  await until("it is ready again", () => at.count("ready") === 2);
+  expect(at.events().slice(0, whole.length)).toEqual(whole);
+  expect(at.events()[whole.length]).toMatchObject({ number: whole.length + 1, is: "ready" });
+});
+
+test("a finish that comes as the agent begins by itself, or names an older turn, is refused", async () => {
+  const at = lab();
+  const shim = at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: "later 150 sleep 400;say Something more\nsay First" });
+  await until("it begins by itself", () => at.count("turn_began") === 2);
+  expect(at.last("turn_began")).toEqual(expect.not.objectContaining({ message: expect.anything() }));
+  expect(await server.ask({ do: "finish", turn: 1 })).toEqual(no("turn_active"));
+  expect(await server.ask({ do: "checkpoint", turn: 1 })).toEqual(no("turn_active"));
+  await until("that turn ends", () => at.count("turn_ended") === 2);
+  expect(await server.ask({ do: "finish", turn: 1 })).toEqual(no("newer_turn"));
+  expect(await server.ask({ do: "checkpoint", turn: 1 })).toEqual(no("newer_turn"));
+  expect(await server.ask({ do: "finish", turn: 2 })).toEqual(done);
+  expect(await shim.exited).toBe(0);
+  expect(at.last("finished")?.output).toBe("Something more");
+});
+
+test("when the agent begins by itself while it is being ended, that turn ends first and nothing is finished", async () => {
+  const at = lab();
+  const shim = at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: "finally sleep 300;say Late\nsay First" });
+  await until("the first turn ends", () => at.count("turn_ended") === 1);
+  expect(await server.ask({ do: "finish", turn: 1 })).toEqual(no("newer_turn"));
+  expect(await shim.exited).toBe(1);
+  expect(at.kinds()).toEqual(["turn_began", "turn_ended", "turn_began", "turn_ended"]);
+  expect(at.last("turn_ended")).toMatchObject({ how: "normal", text: "Late" });
+});
+
+test("what a turn leaves running is ended with it; the tool server stays", async () => {
+  const at = lab();
+  at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: 'leave while :; do echo x >> ticks; sleep 0.02; done\nask {"question":"There?"}\nsleep 300\nsay Done' });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  const size = statSync(at.file("ticks")).size;
+  expect(size).toBeGreaterThan(0);
+  await Bun.sleep(300);
+  expect(statSync(at.file("ticks")).size).toBe(size);
+  await server.ask({ do: "message", text: 'ask {"question":"Still there?"}' });
+  await until("the question comes", () => at.count("asks") === 2);
+});
+
+test("SIGTERM ends the CLI in the middle of a turn, and nothing claims that it ended well", async () => {
+  const at = lab();
+  const shim = at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: "say Working\nsleep 30000" });
+  await until("it works", () => at.count("activity") === 1);
+  shim.kill("SIGTERM");
+  expect(await shim.exited).toBe(143);
+  expect(at.kinds()).toEqual(["turn_began"]);
+  expect(at.agents()).toEqual([]);
+});
+
+test("a checkpoint says that the conversation is saved, and ends", async () => {
+  const at = lab();
+  const shim = at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: "say Hello" });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  expect(await server.ask({ do: "checkpoint", turn: 1 })).toEqual(done);
+  expect(await shim.exited).toBe(0);
+  expect(at.kinds()).toEqual(["turn_began", "turn_ended", "checkpointed"]);
+});
+
+test("when the spool can't be written, the shim ends instead of going on in silence", async () => {
+  const at = lab();
+  writeFileSync(at.spool, "");
+  chmodSync(at.spool, 0o400);
+  const shim = at.start();
+  expect(await shim.exited).not.toBe(0);
+  expect(at.agents()).toEqual([]);
+});
+
+test("the step's variables reach the agent and nothing before it, and ours win", async () => {
+  const step = { MY_SECRET: 'it\'s\nof the "step" $HOME', LD_PRELOAD: "/nowhere.so", BUN_OPTIONS: "--smol", HOME: "/elsewhere", PATH: "/elsewhere", CLAUDE_CODE_DISABLE_CRON: "0" };
+  const at = lab({ env: step });
+  const shim = at.start();
+  await (await line(at.folder)).ask({ do: "message", text: "run env -0 > all" });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  const all = Object.fromEntries(
+    readFileSync(at.file("all"), "utf8")
+      .split("\0")
+      .map((one) => [one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]),
+  );
+  expect(all).toMatchObject({ ...step, HOME: "/home/agent", PATH: process.env.PATH, CLAUDE_CODE_DISABLE_CRON: "1" });
+  expect(JSON.stringify(all)).not.toContain(token);
+  for (const seen of [readFileSync(`/proc/${shim.pid}/environ`, "utf8"), readFileSync(join(at.folder, "changer"), "utf8")]) {
+    expect(seen).toContain("PATH=");
+    expect(seen).not.toMatch(/MY_SECRET|of the "step"|nowhere|BUN_OPTIONS/);
+  }
+});
+
+test("a conversation that is missing: no turn is claimed, the reason is shown, and the program ends", async () => {
+  const at = lab({ session: crypto.randomUUID() });
+  expect(await at.start().exited).toBe(1);
+  expect(at.kinds()).toEqual([]);
+  expect(at.last("activity")?.activity).toMatchObject({ kind: "error", title: expect.stringContaining("No conversation found") });
+});

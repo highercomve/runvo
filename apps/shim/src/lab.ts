@@ -1,0 +1,41 @@
+// For tests: the shim as its own program that can be killed, with the fake `claude`, and only with processes that this test started.
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import { drivers } from "@runvo/agents/drivers";
+import { onPoint } from "@runvo/core";
+import { processesOf } from "./processes";
+import { startShim } from "./shim";
+import { spawnWith } from "./spawn";
+
+const folder = process.env.LAB ?? "";
+const fake = join(import.meta.dir, "../../../packages/agents/src/claude/fake-claude.ts");
+/** Stands for the program that changes the user, and writes down what it could see. */
+const changeUser = ["sh", "-c", 'cat /proc/$$/environ /proc/$$/cmdline > "$LAB/changer"; exec "$@"', "sh"];
+const mark = `LAB_AGENT=${folder}\0`;
+onPoint((point) => {
+  const armed = join(folder, "kill-at");
+  if (!existsSync(armed) || readFileSync(armed, "utf8") !== point) return;
+  unlinkSync(armed);
+  process.kill(process.pid, "SIGKILL");
+});
+const shim = startShim({
+  folder: join(folder, "shim"),
+  workspace: join(folder, "workspace"),
+  drivers,
+  spawn: (command, { cwd, env }) =>
+    spawnWith(changeUser)(command[0] === "claude" ? [process.execPath, fake, ...command.slice(1)] : command, { cwd, env: { ...env, CLAUDE_CONFIG_DIR: join(folder, "home"), LAB_AGENT: folder } }),
+  processes: () =>
+    processesOf(process.getuid?.() ?? -1).filter(({ pid }) => {
+      try {
+        return `${readFileSync(`/proc/${pid}/environ`, "utf8")}\0`.includes(mark);
+      } catch {
+        return false;
+      }
+    }),
+  askCommand: [process.execPath, join(import.meta.dir, "ask.ts"), `runvo-lab-${folder}`],
+  askSocket: `runvo-lab-${folder}`,
+  mayCall: () => true,
+  waits: { overLimit: 700, callsOver: 3, pause: 1500, alive: 100 },
+});
+process.on("SIGTERM", shim.stop);
+process.exit(await shim.code);

@@ -11,11 +11,11 @@ export type Said =
   | { is: "activity"; activity: c.Activity }
   | { is: "asks"; ask: c.AskId; kind: "permission"; text: string }
   | { is: "settled"; ask: c.AskId };
-export type StartOptions = Omit<ShimStart, "execution" | "callLimit" | "seconds"> & {
+export type StartOptions = Omit<ShimStart, "execution" | "callLimit" | "seconds" | "env"> & {
   folder: string;
   /** Our own tools for the agent (`ask_human`), as the command of an MCP server that speaks over its standard input and output. */
   tools: { name: string; command: string[] };
-  /** Starts a program as the agent's user. */
+  /** Starts a program as the agent's user, with the step's variables. What is in `env` counts more. */
   spawn(command: string[], options: { cwd: string; env: Record<string, string> }): AgentProcess;
 };
 export type AgentProcess = { write(text: string): void; closeInput(): void; output: AsyncIterable<Uint8Array>; errors: AsyncIterable<Uint8Array>; exited: Promise<number>; kill(): void };
@@ -26,12 +26,13 @@ export interface AgentDriver {
 }
 export interface AgentSession {
   events: AsyncIterable<Said>;
-  send(text: string): Promise<void>;
+  /** `message` is the id of our message, so that `saved` can find it again. */
+  send(text: string, message: string): Promise<void>;
   /** `taken: false`: nobody waits for that decision any more. */
   decide(ask: c.AskId, allow: boolean): Promise<{ taken: boolean }>;
   /** Pauses the turn. Its end is then reported as usual. */
   interrupt(): Promise<void>;
-  /** The conversation is on disk and can be loaded again. False if the CLI can't say so. */
+  /** This message and the end of its turn are on disk in the conversation, so it can be loaded again. False if the CLI can't say so. */
   saved(message: string): Promise<boolean>;
   close(): Promise<void>;
 }

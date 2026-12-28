@@ -27,7 +27,7 @@ export const launchSpec = z
     /** For a script the text of `run`. */
     script: z.string().max(100_000).optional(),
     /** For an agent: how the shim starts its CLI. */
-    agent: shimStart.omit({ execution: true, seconds: true }).optional(),
+    agent: shimStart.omit({ execution: true, seconds: true, env: true }).optional(),
     /** For `ask_cli` and `account_check`: one short command of the CLI, without the shim. Its answer is the log. */
     ask: z.strictObject({ agent: z.string().min(1), command: z.array(z.string()).min(1) }).optional(),
     env: z.record(z.string(), z.string()),
