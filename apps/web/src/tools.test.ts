@@ -63,6 +63,8 @@ test("the phone Tools page saves access and opens both GitHub sign-in methods in
     // Reload as a second browser could after the write.
     await page.reload();
     await page.getByText(/octocat/).waitFor();
+    await page.getByText("for Repo").waitFor();
+    if (process.env.RUNVO_SHOTS) await page.screenshot({ path: join(process.env.RUNVO_SHOTS, "tools.png"), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     for (const [button, method] of [
       ["Sign in again", "device"],

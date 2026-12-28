@@ -113,17 +113,21 @@ export const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg
   asks: { bg: "var(--asks-soft)", color: "var(--asks-ink)", border: "var(--asks)" },
 };
 
-export function StateBadge({ state }: { state: api.StepView["state"] | c.RunState }) {
-  const info = words.state(state);
-  const style = toneStyles[info.tone];
+export function Badge({ tone, children }: { tone: keyof typeof toneStyles; children: ReactNode }) {
+  const style = toneStyles[tone];
   return (
     <span
       className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs 2xl:text-sm font-semibold whitespace-nowrap border"
       style={{ backgroundColor: style.bg, color: style.color, borderColor: style.border }}
     >
-      {info.label}
+      {children}
     </span>
   );
+}
+
+export function StateBadge({ state }: { state: api.StepView["state"] | c.RunState }) {
+  const { tone, label } = words.state(state);
+  return <Badge tone={tone}>{label}</Badge>;
 }
 
 /** Whether what the page shows is still news. */
@@ -369,16 +373,7 @@ const barrierStyles: Record<"waiting" | "passed" | "blocked" | "skipped", { bg: 
   skipped: { bg: "var(--quiet-soft)", color: "var(--muted)", border: "var(--line)" },
 };
 
-export function AskPill({ children }: { children: ReactNode }) {
-  return (
-    <span
-      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs 2xl:text-sm font-semibold border whitespace-nowrap"
-      style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }}
-    >
-      {children}
-    </span>
-  );
-}
+export const AskPill = ({ children }: { children: ReactNode }) => <Badge tone="asks">{children}</Badge>;
 
 /** Allows long underscore-separated identifiers to wrap cleanly on underscore boundaries. */
 export function breakableName(text: string): ReactNode {

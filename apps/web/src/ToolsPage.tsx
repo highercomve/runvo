@@ -3,7 +3,7 @@ import type { Client } from "@runvo/client";
 import { GH, type ProjectId } from "@runvo/core";
 import { openTools, showHiddenChars } from "@runvo/screens";
 import { useState } from "react";
-import { PageShell, ProblemsList } from "./components";
+import { Badge, PageShell, ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
 
 type Screen = ReturnType<typeof openTools>;
@@ -24,7 +24,7 @@ function LoginForm({ login, projects, screen, busy, close }: { login?: ToolLogin
       }}
     >
       <label className="block space-y-1">
-        <span>Login name</span>
+        <span className="text-sm font-semibold">Login name</span>
         <input className="input block" required maxLength={64} pattern={String.raw`[a-zA-Z0-9][a-zA-Z0-9_\-]{0,63}`} value={name} onChange={(event) => setName(event.target.value)} />
       </label>
       <fieldset className="space-y-2">
@@ -78,33 +78,46 @@ export function ToolsPage({ client, onHome, onBack, onOpenTerminal }: { client: 
   const logins = state?.logins;
   const projects = state?.projects;
   const busy = state?.busy ?? false;
+  const namesOf = (ids: ProjectId[]) =>
+    (projects?.is === "ready" ? projects.value.filter(({ id }) => ids.includes(id)).map(({ name }) => showHiddenChars(name)) : []).join(", ") || "a deleted project";
 
   return (
     <PageShell
       onHome={onHome}
       breadcrumbs={
         <>
-          <button type="button" className="btn" onClick={onBack}>
+          <span>/</span>
+          <button type="button" onClick={onBack} className="cursor-pointer hover:underline">
             Agents
           </button>
-          <span>/ Tools</span>
+          <span>/</span>
+          <span className="font-semibold" style={{ color: "var(--ink)" }}>
+            Tools
+          </span>
         </>
       }
     >
       <div className="space-y-5">
-        <h1 className="text-2xl font-bold">Tools</h1>
-        <h2 className="text-lg font-semibold">gh · GitHub CLI</h2>
-        <p>A step can do everything this login can do. Use a bot account or a narrow token to limit what it can do.</p>
-        <p>
-          After turning off or deleting a login, revoke its credential at GitHub.{" "}
-          <a href={GH.revoke[0]} className="underline" target="_blank" rel="noreferrer">
-            Authorized applications
-          </a>
-          {" · "}
-          <a href={GH.revoke[1]} className="underline" target="_blank" rel="noreferrer">
-            Personal access tokens
-          </a>
-        </p>
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Tools</h1>
+          <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
+            Programs that steps may use with your sign-in.
+          </p>
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-lg font-bold tracking-tight">gh, the GitHub CLI</h2>
+          <p className="text-sm">A step can do everything this login can do. Use a bot account or a narrow token to limit what it can do.</p>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
+            After turning off or deleting a login, also revoke it at GitHub:{" "}
+            <a href={GH.revoke[0]} className="underline" target="_blank" rel="noreferrer">
+              Authorized applications
+            </a>
+            {" · "}
+            <a href={GH.revoke[1]} className="underline" target="_blank" rel="noreferrer">
+              Personal access tokens
+            </a>
+          </p>
+        </div>
         {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
         {projects?.is === "failed" ? <ProblemsList problems={projects.problems} /> : null}
         {editor && screen && projects?.is === "ready" ? (
@@ -117,7 +130,12 @@ export function ToolsPage({ client, onHome, onBack, onOpenTerminal }: { client: 
             close={() => setEditor(undefined)}
           />
         ) : (
-          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy || projects?.is !== "ready"} onClick={() => setEditor("new")}>
+          <button
+            type="button"
+            className={`btn min-h-[44px] ${logins?.is === "ready" && logins.value.length === 0 ? "btn-primary" : ""}`}
+            disabled={busy || projects?.is !== "ready"}
+            onClick={() => setEditor("new")}
+          >
             Add login
           </button>
         )}
@@ -150,13 +168,23 @@ export function ToolsPage({ client, onHome, onBack, onOpenTerminal }: { client: 
         ) : logins?.is === "ready" ? (
           logins.value.map((login) => (
             <section key={login.id} aria-label={login.name} className="card p-4 space-y-3">
-              <h3 className="font-semibold">{showHiddenChars(login.name)}</h3>
-              <p>
-                {login.account ? showHiddenChars(login.account) : "No account"} · {login.checking ? "Checking…" : login.ready ? "Ready" : "Signed out"}
-              </p>
-              {login.problem ? <p role="status">{showHiddenChars(login.problem)}</p> : null}
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-lg font-bold break-words">{showHiddenChars(login.name)}</h3>
+                  <Badge tone={login.checking ? "busy" : login.ready ? "good" : "quiet"}>{login.checking ? "Checking" : login.ready ? "Ready" : "Signed out"}</Badge>
+                </div>
+                <div className="facts flex flex-wrap items-center text-sm" style={{ color: "var(--muted)" }}>
+                  <span>{login.account ? showHiddenChars(login.account) : "No account"}</span>
+                  <span>{login.projects.length === 0 ? "no project may use it" : `for ${namesOf(login.projects)}`}</span>
+                </div>
+              </div>
+              {login.problem ? (
+                <p role="status" className="text-sm font-medium" style={{ color: "var(--bad)" }}>
+                  {showHiddenChars(login.problem)}
+                </p>
+              ) : null}
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn min-h-[44px]" disabled={busy || login.checking} onClick={() => void signIn(login, "device")}>
+                <button type="button" className={`btn min-h-[44px] ${login.ready ? "" : "btn-primary"}`} disabled={busy || login.checking} onClick={() => void signIn(login, "device")}>
                   {login.ready ? "Sign in again" : "Sign in"}
                 </button>
                 <button type="button" className="btn min-h-[44px]" disabled={busy || login.checking} onClick={() => void signIn(login, "token")}>
@@ -171,13 +199,13 @@ export function ToolsPage({ client, onHome, onBack, onOpenTerminal }: { client: 
                 <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => setConfirm({ login, action: "tool.switch_off" })}>
                   Turn off
                 </button>
-                <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => setConfirm({ login, action: "tool.delete" })}>
+                <button type="button" className="btn btn-danger min-h-[44px]" disabled={busy} onClick={() => setConfirm({ login, action: "tool.delete" })}>
                   Delete
                 </button>
               </div>
               {login.otherAccount ? (
-                <div className="space-y-2">
-                  <p>Signed in as {showHiddenChars(login.otherAccount.account)}. Use this account for future steps?</p>
+                <div className="rounded-lg border p-3.5 space-y-2.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+                  <p className="text-sm font-semibold">Signed in as {showHiddenChars(login.otherAccount.account)}. Use this account for future steps?</p>
                   {[true, false].map((accept) => (
                     <button
                       key={String(accept)}
