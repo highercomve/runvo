@@ -24,7 +24,8 @@ function ago(milliseconds: number) {
 function resetsIn(milliseconds: number) {
   if (milliseconds <= 0) return "Reset passed";
   if (milliseconds < 3_600_000) return `Resets in ${Math.ceil(milliseconds / 60_000)} min`;
-  return `Resets in ${Math.ceil(milliseconds / 3_600_000)} h`;
+  if (milliseconds < 48 * 3_600_000) return `Resets in ${Math.ceil(milliseconds / 3_600_000)} h`;
+  return `Resets in ${Math.ceil(milliseconds / 86_400_000)} days`;
 }
 
 const usagePercent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
