@@ -137,8 +137,8 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
       Mounts: [...mountsFor(mounts), ...(tools ?? []).map(({ tool, image }) => ({ Type: "image", Source: image, Target: toolPath(tool), ReadOnly: true, ImageOptions: { Subpath: "tools" } }))],
       Memory: memory,
       MemorySwap: memory,
-      // Files in /dev/shm are fast and count as the step's memory.
-      ShmSize: Math.floor(memory / 2),
+      // Files here never reach the disk, and count as the step's memory. Docker's own /dev/shm would refuse to run programs, which /tmp allows.
+      Tmpfs: { "/dev/shm": `rw,exec,nosuid,nodev,mode=1777,size=${Math.floor(memory / 2)}` },
       NanoCpus: Math.round(spec.limits.cpu * 1e9),
       LogConfig: signIn ? { Type: "none" } : { Type: "json-file", Config: { "max-size": `${spec.limits.logMb}m`, "max-file": "2" } },
     },

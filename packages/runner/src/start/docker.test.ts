@@ -103,6 +103,11 @@ test.concurrent("a script gets its values, has no rights, and its log is read wi
   expect(log.map((line) => line.position)).toEqual([0, 1, 2, 3]);
   expect(log.every((line) => Math.abs(Date.now() - line.at) < 60_000)).toBe(true);
 });
+test.concurrent("a script may keep files and programs in memory, up to half of its limit", async () => {
+  const execution = await launch('printf "#!/bin/sh\\necho ran\\n" > /dev/shm/x; chmod +x /dev/shm/x; /dev/shm/x; df -k /dev/shm | tail -1 | tr -s " " | cut -d " " -f 1,2');
+  expect(await ending(execution)).toMatchObject({ known: true, success: true });
+  expect((await readAll(execution)).map((line) => line.text)).toEqual(["ran", `tmpfs ${32 * 1024}`]);
+});
 test.concurrent("reading the log goes on at a position, also of equal lines, and follows a running script", async () => {
   const execution = await launch("for i in 1 2 3; do echo same; done; sleep 1; echo last");
   const log = await readAll(execution, 2);
@@ -159,7 +164,7 @@ test("the template is closed, and refuses what this version can't do", () => {
     NetworkMode: "net",
     RestartPolicy: { Name: "no" },
     Memory: 64 * 1024 * 1024,
-    ShmSize: 32 * 1024 * 1024,
+    Tmpfs: { "/dev/shm": `rw,exec,nosuid,nodev,mode=1777,size=${32 * 1024 * 1024}` },
     Ulimits: [{ Name: "core", Soft: 1, Hard: 1 }],
   });
   expect(body.HostConfig.Mounts).toEqual([{ Type: "volume", Source: "files", Target: "/workspace", ReadOnly: false, VolumeOptions: { Subpath: "steps/1", NoCopy: true } }]);

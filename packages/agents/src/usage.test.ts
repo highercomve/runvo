@@ -72,7 +72,7 @@ test("the Codex catalog asks app-server for usage and prints only the limits", (
   const home = mkdtempSync(join(tmpdir(), "runvo-codex-catalog-"));
   const env = { ...process.env, HOME: home, TMPDIR: home, PATH: `${home}:${process.env.PATH}` };
   try {
-    writeFileSync(join(home, "codex"), `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, "codex/fake-codex.ts")}" "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(home, "codex"), `#!/bin/sh\nexport CODEX_HOME="${home}"\nexec "${process.execPath}" "${join(import.meta.dir, "codex/fake-codex.ts")}" "$@"\n`, { mode: 0o755 });
     const asked = Bun.spawnSync([process.execPath, join(import.meta.dir, "codex/catalog-command.ts"), "usage"], { env });
     expect(asked.exitCode).toBe(0);
     expect(JSON.parse(asked.stdout.toString())).toEqual({ rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1_900_000_000 } } });
