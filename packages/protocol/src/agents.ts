@@ -5,6 +5,10 @@ export type AgentHome = {
   /** Folders below `config` that must not be shared: each gets the attempt's own folder. */
   private: string[];
   env: Record<string, string>;
+  /** Only for a CLI whose login serves one step at a time (`sharedLogin: false`): what stays in the login folder. The runner removes all the rest after every execution that could write there. */
+  keep?: string[];
+  /** Folders below `config` for settings. They are always empty and read-only, so that nothing but our own flags counts. */
+  empty?: string[];
 };
 export const AGENT_USER = 1000;
 /** `private` and `env` come from what M0 found in the folder of a real login. */
@@ -19,5 +23,17 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
       DISABLE_AUTOUPDATER: "1",
     },
+  },
+  codex: {
+    config: "/home/agent/.codex",
+    private: ["sessions", "shell_snapshots", "plugins", "skills", "cache", "log", "tmp"],
+    env: { CODEX_HOME: "/home/agent/.codex" },
+    keep: ["auth.json", "installation_id"],
+  },
+  agy: {
+    config: "/home/agent/.gemini",
+    private: ["antigravity-cli/conversations", "antigravity-cli/cache"],
+    env: {},
+    empty: ["config"],
   },
 };

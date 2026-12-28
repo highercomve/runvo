@@ -241,7 +241,7 @@ One volume per CLI, `agent-home-<cli>`, mounted **by subpath**, never whole:
 
 | Subpath | Mounted | In |
 |---|---|---|
-| `steps/login-<n>/<random id>/` | The CLI's config folder; only login data may live here | Steps using that slot |
+| `steps/login-1/<random id>/` (each sign-in has its own random id, also for a CLI with several logins) | The CLI's config folder; only login data may live here | Steps using that slot |
 | `steps/private/<attempt>/…` | Over every other writable subfolder: sessions, projects, caches, history, plugins | That attempt; Resume hands it over |
 | `main/login/<random id>/` | Config folder with its own login | Main agent, normal conversations |
 | `main/closed/<random id>/` | The same, another login of its own | Closed conversations |
@@ -266,7 +266,7 @@ One volume per CLI, `agent-home-<cli>`, mounted **by subpath**, never whole:
 | Mode | When |
 |---|---|
 | Shared (`login-1` for all) | Only login data or proven harmless content, **and** the refresh test passed, **and** the provider doesn't advise against it |
-| Per slot (`login-1` … `login-4`) | Everything else, one sign-in per slot. Codex always, by OpenAI's advice |
+| Per slot (up to 4 logins) | Everything else, one sign-in per slot. Codex always, by OpenAI's advice |
 
 A slot's folder is cleaned after each step and is free only when the cleaner has succeeded for exactly that folder; otherwise it stays taken until a cleaning or a new sign-in. A shared folder is never cleaned in place. A main agent on a per-slot CLI answers one conversation at a time.
 

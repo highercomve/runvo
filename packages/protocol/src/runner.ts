@@ -73,13 +73,14 @@ export type ExecutionFacts = {
 export const signInSpec = z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()) });
 export type SignInSpec = z.infer<typeof signInSpec>;
 
-/** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
+/** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch.
+ *  `login_busy`, only for a CLI whose home has `keep`: another execution has this login, or its folder isn't clean yet. */
 export interface RunnerRequests {
   launch(
     spec: LaunchSpec,
   ): Promise<
     | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
-    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "other_run" /** False: this is final. */; again: boolean }
+    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "login_busy" | "disk_full" | "locked" | "other_run" /** False: this is final. */; again: boolean }
   >;
   /** A fence: confirmed means that it can never start any more. */
   stop(execution: c.ExecutionId, reason: string): Promise<{ confirmed: true }>;
@@ -100,7 +101,8 @@ export interface RunnerRequests {
   take_back(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   delete_files(files: c.FileId[]): Promise<null>;
-  /** Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
+  /** For a CLI whose home has `keep`, this answers only when the login folder is clean again. Otherwise it fails and is asked again.
+   *  Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
   prepare_image(name: string): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
   set_allowed_images(digests: string[], version: number): Promise<null>;

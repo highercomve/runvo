@@ -36,6 +36,7 @@ const REFUSED = {
   blocked: "This step may not start any more.",
   update: "Runvo is being updated.",
   login_changed: "The login has changed.",
+  login_busy: "The login is still being cleaned.",
   disk_full: "The disk is full.",
   locked: "The app is locked.",
   other_run: "The runner knows this start as another run.",
