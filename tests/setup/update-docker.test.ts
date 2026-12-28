@@ -215,7 +215,7 @@ test.skipIf(!enabled)(
       const version = envValue("RUNVO_SERVER_IMAGE").split(":")[1];
       // Docker keeps the old name of the helper image while a container of the installation uses it.
       expect(tags.filter((name) => !name.includes("-helper:")).sort()).toEqual(
-        ["agent-agy", "agent-claude", "agent-codex", "proxy", "runner", "server", "setup", "tool-gh"].map((part) => `runvo-${id.slice(0, 12)}-${part}:${version}`),
+        ["agent-agy", "agent-claude", "agent-codex", "proxy", "runner", "server", "setup", "tool-gh", "tool-glab"].map((part) => `runvo-${id.slice(0, 12)}-${part}:${version}`),
       );
       const runnerId = await docker(...compose, "ps", "-q", "runner");
       for (const cli of ["claude", "codex", "agy"]) {

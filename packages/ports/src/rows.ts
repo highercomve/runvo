@@ -181,7 +181,7 @@ export interface Tables {
     remember?: true;
     /** The login it was started with. */
     login?: { id: LoginId; folder: string };
-    tool?: import("@runvo/core").ToolLoginRef & { folder?: string; check?: ExecutionId; checked?: boolean; waiting?: boolean; failedFolder?: string };
+    tools?: (import("@runvo/core").ToolLoginRef & { folder?: string; check?: ExecutionId; checked?: boolean; waiting?: boolean; failedFolder?: string })[];
     /** Which launch of the attempt this is, so that what it says can't be taken for another one's. */
     launchVersion?: number;
     /** The number of the last event of the shim that is saved. */
@@ -237,7 +237,7 @@ export interface Tables {
     /** The CLI is being asked for its models by this execution. */
     asking?: ExecutionId;
   };
-  tool_accounts: { id: string; account: string };
+  tool_accounts: { id: string; account: string; host?: string };
   tool_logins: import("@runvo/core").ToolLoginRef & {
     projects: ProjectId[];
     defaults: ProjectId[];

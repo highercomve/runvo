@@ -64,7 +64,7 @@ export function EditorPage({
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [secretChoices, setSecretChoices] = useState<string[]>([]);
   const [agentChoices, setAgentChoices] = useState<{ id: string; name: string }[]>([]);
-  const [toolChoices, setToolChoices] = useState<string[]>([]);
+  const [toolChoices, setToolChoices] = useState<{ tool: c.ToolName; name: string }[]>([]);
   const [connectionChoices, setConnectionChoices] = useState<string[]>([]);
   const allowNextNavigateRef = useRef(false);
   const justDraggedRef = useRef(false);
@@ -75,7 +75,7 @@ export function EditorPage({
         if (!active) return;
         if (agents.ok) setAgentChoices(agents.value.filter((row) => row.state === "ready").map((row) => ({ id: row.agent, name: row.name })));
         if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
-        if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)).map((row) => row.name));
+        if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)));
         if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
       },
     );

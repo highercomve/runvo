@@ -56,6 +56,7 @@ services:
       RUNVO_RUNNER_FOLDER: /var/lib/runvo-runner
       RUNVO_FILES_FOLDER: /var/lib/runvo-files
       RUNVO_TOOL_GH_IMAGE: ${RUNVO_TOOL_GH_IMAGE:-}
+      RUNVO_TOOL_GLAB_IMAGE: ${RUNVO_TOOL_GLAB_IMAGE:-}
       RUNVO_TOOL_LOGINS_FOLDER: /var/lib/runvo-tool-logins
       RUNVO_AGENT_SHARED_FOLDER: /var/lib/runvo-agent-shared
       RUNVO_FILES_VOLUME: ${RUNVO_INSTALLATION}-files

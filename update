@@ -175,7 +175,7 @@ remove_unused_images() {
     # The env file names the helper by its id, not by this tag.
     if [ "$name" = "$(image "$part")" ] || grep -Fxq -e "RUNVO_SETUP_IMAGE=$name" -e "RUNVO_RUNNER_IMAGE=$name" -e "RUNVO_PROXY_IMAGE=$name" -e "RUNVO_SERVER_IMAGE=$name" "$ENV_FILE"; then continue; fi
     docker image rm "$name" >/dev/null 2>&1 || true
-  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^runvo-${id:0:12}-(helper|agent-[a-z]+|tool-gh|setup|runner|proxy|server):" || true)
+  done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "^runvo-${id:0:12}-(helper|agent-[a-z]+|tool-(gh|glab)|setup|runner|proxy|server):" || true)
 }
 finish_server() {
   local status=0
@@ -197,7 +197,7 @@ finish() {
 checkout_tag="$(cd "$ROOT" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=node_modules --exclude=dist -cf - packages apps tests/fakes docker package.json bun.lock | sha256sum | cut -c1-24)"
 build_image() {
   local part="$1" context="$ROOT"
-  if { [ "$part" = helper ] || [ "$part" = tool-gh ]; }; then context="$ROOT/docker"; fi
+  if { [ "$part" = helper ] || [[ "$part" == tool-* ]]; }; then context="$ROOT/docker"; fi
   if docker image inspect "$(image "$part")" >/dev/null 2>&1; then return; fi
   echo "Building the new $part image."
   docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.$part" -t "$(image "$part")" "$context"
@@ -205,7 +205,7 @@ build_image() {
 build_images() {
   tag="$checkout_tag"
   local part
-  for part in helper setup runner proxy server tool-gh; do build_image "$part"; done
+  for part in helper setup runner proxy server tool-gh tool-glab; do build_image "$part"; done
   local cli
   for cli in "${agent_clis[@]}"; do
     [ -f "$ROOT/docker/Dockerfile.agent-$cli" ] || continue
@@ -451,11 +451,13 @@ echo "Starting the new version."
 if ! docker volume inspect "$id-keys" >/dev/null 2>&1; then compose stop server; fi
 keys
 gh_image="$(docker image inspect --format '{{.Id}}' "$(image tool-gh)")"
+glab_image="$(docker image inspect --format '{{.Id}}' "$(image tool-glab)")"
 helper="$(docker image inspect --format '{{.Id}}' "$(image helper)")"
 {
-  sed -E -e '/^RUNVO_(HELPER|SETUP|RUNNER|PROXY|SERVER|TOOL_GH)_IMAGE=/d' -e '/^RUNVO_AGENT_([A-Z]+_(IMAGE|FOLDER)|MOUNTS)=/d' -e '$a\' "$ENV_FILE"
+  sed -E -e '/^RUNVO_(HELPER|SETUP|RUNNER|PROXY|SERVER|TOOL_GH|TOOL_GLAB)_IMAGE=/d' -e '/^RUNVO_AGENT_([A-Z]+_(IMAGE|FOLDER)|MOUNTS)=/d' -e '$a\' "$ENV_FILE"
   printf 'RUNVO_HELPER_IMAGE=%s\n' "$helper"
   printf 'RUNVO_TOOL_GH_IMAGE=%s\n' "$gh_image"
+  printf 'RUNVO_TOOL_GLAB_IMAGE=%s\n' "$glab_image"
   printf 'RUNVO_AGENT_MOUNTS=%s/agent-mounts.yml\n' "$(realpath --relative-to="$ROOT/docker" "$state_mount")"
   for cli in "${agent_clis[@]}"; do
     [ -f "$ROOT/docker/Dockerfile.agent-$cli" ] || continue

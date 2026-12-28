@@ -949,11 +949,11 @@ export function RunPage({
                     <strong>Memories</strong> {pickedStep.memories.map(showHiddenChars).join(", ")}
                   </p>
                 ) : null}
-                {pickedStep?.tool ? (
-                  <div className="text-sm">
-                    <strong>Tool</strong> {pickedStep.tool.name} · {showHiddenChars(pickedStep.tool.login)}
+                {(pickedStep?.tools ?? (pickedStep?.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
+                  <div key={name} className="text-sm">
+                    <strong>Tool</strong> {name} · {showHiddenChars(login)}
                   </div>
-                ) : null}
+                ))}
                 {pickedStep?.skills?.length ? (
                   <p className="text-sm break-words">
                     <strong>Skills</strong> {pickedStep.skills.join(", ")}

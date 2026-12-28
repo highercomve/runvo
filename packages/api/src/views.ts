@@ -50,6 +50,7 @@ export type StepView = {
   begin?: c.Time;
   end?: c.Time;
   tool?: { name: c.ToolName; login: string };
+  tools?: { name: c.ToolName; login: string }[];
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   calls?: number;

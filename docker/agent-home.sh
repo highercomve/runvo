@@ -27,7 +27,7 @@ prepare_agent_homes() {
     fi
     entries+=("$suffix:\${${key}_FOLDER:-/var/lib/runvo-agent-$cli}")
   done
-  image="$(sed -n 's/^RUNVO_TOOL_GH_IMAGE=//p' "$ENV_FILE" | tail -n 1)"
+  image="$(sed -nE 's/^RUNVO_TOOL_(GH|GLAB)_IMAGE=(.+)$/\2/p' "$ENV_FILE" | tail -n 1)"
   if [ -n "$image" ]; then
     suffix="tool-logins"
     volume="$installation-$suffix"

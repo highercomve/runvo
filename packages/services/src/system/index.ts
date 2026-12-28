@@ -265,7 +265,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         stopCheckingStarts(tx, clock);
         const earlier = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
         const signIns = new Set([...(earlier?.signIns ?? []), ...all().agents.stopSignIns(tx), ...all().tools.stopSignIns(tx)]);
-        for (const { tool } of tx.table("executions").find({ logOver: false })) {
+        for (const tool of tx
+          .table("executions")
+          .find({ logOver: false })
+          .flatMap(({ tools }) => tools ?? [])) {
           if (!tool?.check) continue;
           const key = `tool-check/${tool.check}`;
           endToolCheck(tx, tool.check, key);

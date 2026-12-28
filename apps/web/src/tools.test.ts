@@ -4,13 +4,15 @@ import { chromium } from "@playwright/test";
 
 const project = "01900000-0000-7000-8000-000000000001";
 const login = "01900000-0000-7000-8000-000000000101";
+const gitlab = "01900000-0000-7000-8000-000000000102";
 const deviceTerminal = "device-terminal";
 const tokenTerminal = "token-terminal";
 const dist = join(import.meta.dir, "../dist");
 
-test("the phone Tools page saves access and opens both GitHub sign-in methods in the terminal", async () => {
+test("the phone Tools page saves access and opens GitHub and GitLab sign-in in the terminal", async () => {
   const writes: { action: string; input: unknown }[] = [];
   let exists = false;
+  let gitlabHost: string | undefined;
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const server = Bun.serve<{ token: boolean }>({
     port: 0,
@@ -25,11 +27,18 @@ test("the phone Tools page saves access and opens both GitHub sign-in methods in
       if (pathname === "/api/inbox.list") return ok({ items: [] });
       if (pathname === "/api/agent.list") return ok([]);
       if (pathname === "/api/tool.list")
-        return ok(exists ? [{ id: login, tool: "gh", name: "work", account: "octocat", ready: true, enabled: true, checking: false, projects: [project], defaults: [project] }] : []);
+        return ok([
+          ...(exists ? [{ id: login, tool: "gh", name: "work", account: "octocat", ready: true, enabled: true, checking: false, projects: [project], defaults: [project] }] : []),
+          ...(gitlabHost ? [{ id: gitlab, tool: "glab", name: "work", host: gitlabHost, ready: false, enabled: false, checking: false, projects: [], defaults: [] }] : []),
+        ]);
       if (request.method === "POST") {
         const { input } = await request.json();
         writes.push({ action: pathname, input });
         if (pathname === "/api/tool.save") {
+          if (input.tool === "glab") {
+            gitlabHost = input.host;
+            return ok(gitlab);
+          }
           exists = true;
           return ok(login);
         }
@@ -53,7 +62,7 @@ test("the phone Tools page saves access and opens both GitHub sign-in methods in
     await page.goto(new URL("/agents", server.url).href);
     await page.getByRole("button", { name: "Tools", exact: true }).click();
     await page.getByText(/A step can do everything/).waitFor();
-    await page.getByRole("button", { name: "Add login" }).click();
+    await page.getByRole("button", { name: "Add gh login" }).click();
     await page.getByLabel("Login name").fill("work");
     await page.getByLabel("Allow Repo").check();
     await page.getByLabel("Default for Repo").check();
@@ -80,7 +89,28 @@ test("the phone Tools page saves access and opens both GitHub sign-in methods in
       await page.getByRole("button", { name: "Menu", exact: true }).click();
       await page.getByRole("button", { name: "Back to Tools", exact: true }).click();
     }
-    expect(writes[0]).toEqual({ action: "/api/tool.save", input: { name: "work", projects: [project], defaults: [project] } });
+    expect(writes[0]).toEqual({ action: "/api/tool.save", input: { tool: "gh", name: "work", projects: [project], defaults: [project] } });
+    const section = page.getByRole("region", { name: "glab", exact: true });
+    await section.getByRole("button", { name: "Add glab login" }).click();
+    await section.getByLabel("Login name").fill("work");
+    expect(await section.getByLabel("GitLab host").inputValue()).toBe("gitlab.com");
+    await section.getByLabel("GitLab host").fill("gitlab.example.org:8443");
+    await section.getByRole("button", { name: "Save login" }).click();
+    await section.getByRole("region", { name: "work" }).getByRole("link", { name: "gitlab.example.org:8443" }).waitFor();
+    expect(writes.at(-1)).toEqual({ action: "/api/tool.save", input: { tool: "glab", host: "gitlab.example.org:8443", name: "work", projects: [], defaults: [] } });
+    expect(await section.getByRole("button", { name: /Sign in/i }).count()).toBe(0);
+    for (const [action, card, text] of [
+      ["Turn off", page.getByRole("region", { name: "gh", exact: true }), "Turn off GitHub login work?"],
+      ["Delete", section, "Delete GitLab login work on gitlab.example.org:8443?"],
+    ] as const) {
+      await card.getByRole("button", { name: action, exact: true }).click();
+      const dialog = page.getByRole("alertdialog");
+      expect(await dialog.textContent()).toContain(text);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+    }
+    await section.getByRole("button", { name: "Paste a token" }).click();
+    await page.getByRole("heading", { name: "GitLab sign-in" }).waitFor();
+    expect(writes.at(-1)).toEqual({ action: "/api/tool.sign_in", input: { login: gitlab, method: "token" } });
   } finally {
     await browser.close();
     server.stop(true);

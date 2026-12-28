@@ -1,0 +1,17 @@
+FROM alpine:3.23 AS download
+ARG TARGETARCH
+ENV GLAB_VERSION=1.105.0
+RUN apk add --no-cache curl binutils && \
+    case "$TARGETARCH" in \
+      amd64) checksum=d8c92c640d7adf84c9dd01d1621fca45471fb61454f025c2fa3046dfc52d0d2f ;; \
+      arm64) checksum=77e982e659e57b1d5554b74f6f6bd4b47642a6e735df97f4eae6e5a4ab27bde9 ;; \
+      *) exit 1 ;; \
+    esac && \
+    release="glab_${GLAB_VERSION}_linux_${TARGETARCH}" && \
+    curl -fsSL "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/${release}.tar.gz" -o /tmp/glab.tar.gz && \
+    echo "$checksum  /tmp/glab.tar.gz" | sha256sum -c - && \
+    mkdir /tools && tar xzf /tmp/glab.tar.gz -C /tools --strip-components=1 bin/glab && \
+    readelf -l /tools/glab > /tmp/glab.elf && ! grep -q INTERP /tmp/glab.elf
+
+FROM scratch
+COPY --from=download /tools /tools

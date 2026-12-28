@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { id } from "@runvo/core";
 import type { ProxyRule } from "@runvo/protocol";
 import { greeting } from "./hello";
+import { httpsDestination } from "./index";
 
 function record(body: Buffer): Buffer {
   const header = Buffer.from([22, 3, 3, 0, 0]);
@@ -309,3 +310,15 @@ dockerTest(
   },
   60_000,
 );
+
+test("an explicit GitLab port opens only that HTTPS destination, including with a public network", () => {
+  const gitlab = "gitlab.example.org:8443";
+  const listed = { hosts: ["github.com", gitlab], toolHosts: [gitlab] };
+  expect(httpsDestination("GitLab.Example.Org:8443", listed)).toEqual({ host: "gitlab.example.org", port: 8443, listed: true });
+  expect(httpsDestination("github.com:443", listed)).toEqual({ host: "github.com", port: 443, listed: true });
+  for (const authority of ["gitlab.example.org:443", "gitlab.example.org:8444", "gitlab.com:8443", "https://gitlab.example.org:8443", "127.0.0.1:8443"])
+    expect(httpsDestination(authority, listed)).toBeUndefined();
+  expect(httpsDestination(gitlab, [gitlab])).toBeUndefined();
+  expect(httpsDestination(gitlab, "any_public")).toBeUndefined();
+  expect(httpsDestination(gitlab, { hosts: "any_public", toolHosts: [gitlab] })).toMatchObject({ port: 8443, listed: true });
+});

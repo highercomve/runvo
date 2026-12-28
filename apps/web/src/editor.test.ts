@@ -435,8 +435,9 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     await page.getByLabel("Try again").fill("");
     await page.getByLabel("Go on if this fails").check();
     await page.getByText("Tools and secrets").click();
-    await page.getByLabel("Command-line tools").selectOption("default");
-    await page.getByLabel("Command-line tools").selectOption("login:work");
+    await page.getByLabel("Command-line tools · gh").selectOption("default");
+    await page.getByLabel("Command-line tools · gh").selectOption("login:work");
+    await page.getByLabel("Command-line tools · glab").selectOption("default");
     await page.getByLabel("Secrets").fill("API_KEY");
     await page
       .locator(".ed-field")
@@ -461,6 +462,7 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     expect(sentYaml).toContain("API_KEY");
     expect(sentYaml).toContain("use: gh");
     expect(sentYaml).toContain("login: work");
+    expect(sentYaml).toContain("- glab");
     expect(sentYaml).toContain("FOO: bar");
     expect(sentYaml).not.toContain("retry:");
 
@@ -557,7 +559,7 @@ test("an archived definition stays visible and can become a direct step with its
     expect(await page.getByLabel("Add agent step").locator("option").allTextContents()).toEqual(["+ Agent", "Claude"]);
     await page.getByLabel("Add agent step").selectOption("cli/claude");
     expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe("Say what this agent should do.");
-    expect(await page.getByLabel("Agent", { exact: true }).inputValue()).toBe("claude");
+    await page.waitForFunction(() => [...document.querySelectorAll("select")].some((select) => select.getAttribute("aria-label") !== "Add agent step" && select.value === "claude"));
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await page.locator('[data-step-card="review"]').click();
     await choice.selectOption("");

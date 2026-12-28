@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time } from "@runvo/core";
+import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time, type ToolName } from "@runvo/core";
 import { AGENT_HOMES, AGENT_USER, LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
 import { isGone, isLeftover, openDocker, Refused, removeOurs, withContainer } from "./docker";
 import { attachTerminal } from "./terminal";
-import { GH_CHECK, ghEnvironment, ghPath } from "./tool-files";
+import { toolCheck, toolEnvironment, toolPath } from "./tool-files";
 
 export const EXECUTION = "runvo.execution";
 const SKILLS = "runvo.skills";
@@ -31,7 +31,7 @@ export function sameWitness(a: string | undefined, b: string | undefined): boole
 /** Docker itself reports a problem with the log. */
 export class LogProblem extends Error {}
 export interface RunnerContainers extends Omit<Containers, "signal" | "create"> {
-  create(spec: LaunchSpec, network: string, mounts: Mount[], proxy?: string, signIn?: SignIn, tool?: ToolImage): Promise<string>;
+  create(spec: LaunchSpec, network: string, mounts: Mount[], proxy?: string, signIn?: SignIn, tools?: ToolImage[]): Promise<string>;
   attach?(id: string, inputPrompt?: string): Promise<import("./terminal").SignInTerminal>;
   /** False: it wasn't running any more, so the signal reached nothing. */
   signal(id: string, how: "term" | "kill"): Promise<boolean>;
@@ -55,7 +55,7 @@ export interface RunnerContainers extends Omit<Containers, "signal" | "create"> 
 }
 
 export type SignIn = { command: string[]; method?: "device" | "token" };
-export type ToolImage = { image: string; path?: string };
+export type ToolImage = { tool: ToolName; image: string; path?: string };
 export type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
 export const mountsFor = (mounts: Mount[]) =>
   mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { Subpath: mount.subpath, NoCopy: true } }));
@@ -81,15 +81,17 @@ export function proxyEnvironment(proxy?: string): Record<string, string> {
   );
 }
 /** The one template for scripts. Nothing in it can be asked for except what `LaunchSpec` names. */
-export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string, signIn?: SignIn, tool?: ToolImage) {
+export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string, signIn?: SignIn, tools?: ToolImage[]) {
   if (spec.kind === "checkout" || spec.kind === "source_check") return checkoutTemplate(spec, network, mounts, labels, proxy);
   const cli = spec.agent?.agent ?? spec.ask?.agent;
   const home = cli && Object.hasOwn(AGENT_HOMES, cli) ? AGENT_HOMES[cli] : undefined;
   const agent = spec.kind === "agent" && home !== undefined;
-  if (!home && !tool && (spec.kind !== "script" || spec.script === undefined)) throw new Refused(501, "This kind of step isn't supported.");
-  if ((spec.tools.length && !tool) || (!home && spec.login)) throw new Refused(501, "This step can't use these tools or logins.");
+  if (!home && !tools?.length && (spec.kind !== "script" || spec.script === undefined)) throw new Refused(501, "This kind of step isn't supported.");
+  if (spec.tools.length !== (tools?.length ?? 0) || (!home && spec.login)) throw new Refused(501, "This step can't use these tools or logins.");
   const marker = `echo '${markerOf(spec.execution)}'`;
-  const command = signIn?.command ?? spec.ask?.command ?? (spec.toolCheck ? GH_CHECK : undefined);
+  const first = spec.tools[0];
+  const gitlab = spec.tools.some(({ tool }) => tool === "glab");
+  const command = signIn?.command ?? spec.ask?.command ?? (spec.toolCheck && first ? toolCheck(first, spec.toolCheck === "candidate") : undefined);
   const capped = command && ["timeout", "--foreground", "--kill-after=1s", `${Math.max(0.001, spec.limits.seconds - 1)}s`, ...command];
   const entry = capped
     ? locked(signIn ? capped : ["/bin/sh", "-c", `${marker}; ${marker} >&2; exec "$@"`, "runvo", ...capped])
@@ -102,22 +104,28 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
     ...(signIn && { User: `${AGENT_USER}:${AGENT_USER}`, Tty: true, OpenStdin: true, StdinOnce: false }),
     Image: spec.image,
     // The home of the image is read-only. This folder is private to the step.
-    Env: Object.entries({
-      HOME: "/home/agent",
-      ...(!home && spec.env),
-      ...proxyEnvironment(proxy),
-      ...(!home && stepEnvironment),
-      ...home?.env,
-      ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
-      ...(tool && ghEnvironment(tool.path, agent)),
-    }).map(([name, value]) => `${name}=${value}`),
+    // A bare Docker env entry removes the image's deprecated NO_PROMPT override.
+    Env: [
+      ...Object.entries({
+        HOME: "/home/agent",
+        ...(!home && spec.env),
+        ...proxyEnvironment(proxy),
+        ...(!home && stepEnvironment),
+        ...home?.env,
+        ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
+        ...(tools?.length && toolEnvironment(spec.tools, tools[0]?.path, agent)),
+      })
+        .filter(([name]) => !gitlab || name !== "NO_PROMPT")
+        .map(([name, value]) => `${name}=${value}`),
+      ...(gitlab ? ["NO_PROMPT"] : []),
+    ],
     ...(mounts.some((mount) => mount.at === stepWorkingDirectory) && { WorkingDir: stepWorkingDirectory }),
     Labels: { ...labels, [EXECUTION]: spec.execution, ...(spec.skills && { [SKILLS]: spec.skills.hash }), ...(spec.memories && { [MEMORIES]: spec.memories.hash }) },
     HostConfig: {
       ...closed,
       ...(agent && { CapAdd: ["SETUID", "SETGID", "KILL"] }),
       NetworkMode: network,
-      Mounts: [...mountsFor(mounts), ...(tool ? [{ Type: "image", Source: tool.image, Target: ghPath, ReadOnly: true, ImageOptions: { Subpath: "tools" } }] : [])],
+      Mounts: [...mountsFor(mounts), ...(tools ?? []).map(({ tool, image }) => ({ Type: "image", Source: image, Target: toolPath(tool), ReadOnly: true, ImageOptions: { Subpath: "tools" } }))],
       Memory: memory,
       MemorySwap: memory,
       NanoCpus: Math.round(spec.limits.cpu * 1e9),
@@ -150,8 +158,8 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
   return {
     look,
     attach: (id, inputPrompt) => attachTerminal(settings.dockerSocket, docker, id, inputPrompt),
-    async create(spec, network, mounts, proxy, signIn, tool) {
-      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels, proxy, signIn, tool))).Id;
+    async create(spec, network, mounts, proxy, signIn, tools) {
+      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels, proxy, signIn, tools))).Id;
     },
     start: async (id) => void (await docker.ask("POST", `/containers/${id}/start`)),
     async signal(id, how) {

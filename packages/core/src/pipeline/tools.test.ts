@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { id } from "../types";
-import { maskToolTokens, readGitHubAccount, resolveTools, toolTokenStream } from "./tools";
+import { maskToolTokens, readToolAccount, resolveTools, toolTokenStream } from "./tools";
 
 const project = id<"project">().parse("01900000-0000-7000-8000-000000000001");
 const other = id<"project">().parse("01900000-0000-7000-8000-000000000002");
@@ -17,12 +17,12 @@ test("a project can use only its authorized named and default tool logins", () =
 });
 
 test("an authentication failure differs from an unavailable GitHub API", () => {
-  expect(readGitHubAccount("42\tjane_acme\n", "", true)).toEqual({ account: "jane_acme", accountId: "42" });
-  expect(readGitHubAccount("", "gh: Bad credentials (HTTP 401)", false)).toBe("signed_out");
-  for (const status of [407, 408, 429, 502]) expect(readGitHubAccount("", `gh: HTTP ${status}`, false)).toBe("retry");
-  expect(readGitHubAccount("", "To get started with GitHub CLI, please run:  gh auth login", false)).toBe("signed_out");
-  expect(readGitHubAccount("unexpected output", "", true)).toBe("retry");
-  expect(readGitHubAccount("", "remote error: TLS handshake timeout", false)).toBe("retry");
+  expect(readToolAccount("42\tjane_acme\n", "", true)).toEqual({ account: "jane_acme", accountId: "42" });
+  expect(readToolAccount("", "gh: Bad credentials (HTTP 401)", false)).toBe("signed_out");
+  for (const status of [407, 408, 429, 502]) expect(readToolAccount("", `gh: HTTP ${status}`, false)).toBe("retry");
+  expect(readToolAccount("", "To get started with GitHub CLI, please run:  gh auth login", false)).toBe("signed_out");
+  expect(readToolAccount("unexpected output", "", true)).toBe("retry");
+  expect(readToolAccount("", "remote error: TLS handshake timeout", false)).toBe("retry");
 });
 
 test("GitHub token shapes stay hidden across collected chunks", () => {
@@ -47,4 +47,17 @@ test("masking a large output keeps real line breaks", () => {
   stream.add("gho_example", true);
   stream.add("next line");
   expect([stream.take(), stream.take()]).toEqual(["***********", "next line"]);
+});
+
+test("GitLab credential shapes keep punctuation hidden when the prefix and body are split", () => {
+  for (const prefix of ["glpat-", "gloas-", "gldt-", "glrt-", "glrtr-", "glcbt-", "gljsrt-", "glptt-", "glft-", "glimt-", "glagent-", "glwt-", "glsoat-", "glffct-", "glhcat-", "_gitlab_session="]) {
+    const sample = prefix + "x_y-z.123";
+    const expected = "*".repeat(sample.length);
+    expect(maskToolTokens(`before ${sample} after`)).toBe(`before ${expected} after`);
+    const stream = toolTokenStream();
+    for (const piece of sample) stream.add(piece);
+    stream.add(",ok", true);
+    stream.end();
+    expect(Array.from({ length: sample.length + 1 }, () => stream.take()).join("")).toBe(`${expected},ok`);
+  }
 });

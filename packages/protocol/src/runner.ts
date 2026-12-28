@@ -1,6 +1,6 @@
 // What the server asks of the runner.
 import type * as c from "@runvo/core";
-import { id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, SKILL_NAME, skillFile, toolName } from "@runvo/core";
+import { gitLabHost, id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, SKILL_NAME, skillFile, toolName } from "@runvo/core";
 import { z } from "zod";
 import type { ShimEvent, ShimLine } from "./shim";
 import { shimStart } from "./shim";
@@ -31,7 +31,8 @@ export const SKILL_LAUNCH_TYPE = "application/x-ndjson";
 /** `owner` is what the epoch counts for, for a step `<run id>/<step>`. */
 export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
 export type Epoch = z.infer<typeof epoch>;
-const toolMount = z.strictObject({ tool: toolName, id: login, folder: z.string() });
+const toolHost = z.string().refine((host) => gitLabHost(host) === host);
+const toolMount = z.strictObject({ tool: toolName, id: login, folder: z.string(), host: toolHost.optional() });
 export const launchSpec = z
   .strictObject({
     ...epoch.shape,
@@ -55,7 +56,10 @@ export const launchSpec = z
     env: z.record(z.string(), z.string()),
     secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
     login: z.strictObject({ id: login, folder: z.string() }).optional(),
-    tools: z.array(toolMount).max(1),
+    tools: z
+      .array(toolMount)
+      .max(2)
+      .refine((tools) => new Set(tools.map(({ tool }) => tool)).size === tools.length),
     toolCheck: z.enum(["current", "candidate"]).optional(),
     files: z.strictObject({
       from: z.union([file, z.literal("empty"), z.literal("none")]),
@@ -99,7 +103,7 @@ export type ExecutionFacts = {
 /** A CLI with a terminal and its sign-in hosts, in a new empty login folder. It ends by itself after 15 minutes. */
 export const signInSpec = z.union([
   z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()) }),
-  z.strictObject({ login, tool: toolName, method: z.enum(["device", "token"]) }),
+  z.strictObject({ login, tool: toolName, host: toolHost.optional(), method: z.enum(["device", "token"]) }),
 ]);
 export type SignInSpec = z.infer<typeof signInSpec>;
 
@@ -109,7 +113,7 @@ export interface RunnerRequests {
     spec: LaunchSpec,
   ): Promise<
     | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
-    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "other_run" /** False: this is final. */; again: boolean }
+    | { admitted: false; why: "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "tool_unavailable" | "other_run" /** False: this is final. */; again: boolean }
   >;
   /** A fence: confirmed means that it can never start any more. */
   stop(execution: c.ExecutionId, reason: string): Promise<{ confirmed: true }>;
@@ -122,7 +126,7 @@ export interface RunnerRequests {
   list_installations(): Promise<{ id: string; roles: string[] }[]>;
   claim_live(firstOriginal: string, originals: string[]): Promise<c.Result<{ container: string }>>;
   release_live(firstOriginal: string): Promise<null>;
-  usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; locked?: string }>;
+  usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; gitlabTools?: true; locked?: string }>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   /** Files are safely on disk before this answers. */
   publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch): Promise<c.Result<{ hash: string }>>;

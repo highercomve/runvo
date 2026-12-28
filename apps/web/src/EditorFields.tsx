@@ -407,41 +407,74 @@ function ConditionField({ field, id, onSet }: { field: Extract<Field, { kind: "c
   );
 }
 
-export function ToolField({ id, value, names, onSet, invalid }: { id: string; value: unknown[] | undefined; names: string[]; onSet: (value: unknown) => void; invalid: boolean }) {
-  const ref = value?.length === 1 ? c.toolReference.safeParse(value[0]).data : undefined;
-  const named = typeof ref === "object" && ref.use === "gh" ? ref.login : undefined;
-  const current = named ? `login:${named}` : ref === "gh" ? "default" : value?.length ? "invalid" : "";
+export function ToolField({
+  id,
+  value,
+  names,
+  onSet,
+  invalid,
+}: {
+  id: string;
+  value: unknown[] | undefined;
+  names: { tool: c.ToolName; name: string }[];
+  onSet: (value: unknown) => void;
+  invalid: boolean;
+}) {
+  const selectedTool = (entry: unknown) => {
+    const ref = c.toolReference.safeParse(entry).data;
+    return typeof ref === "object" ? ref.use : ref;
+  };
   return (
-    <select
-      id={id}
-      className="input ed-input"
-      aria-invalid={invalid}
-      value={current}
-      onChange={(event) => {
-        const picked = event.target.value;
-        if (picked === "default") onSet(["gh"]);
-        else if (picked.startsWith("login:")) onSet([{ use: "gh", login: picked.slice(6) }]);
-        else onSet(undefined);
-      }}
-    >
-      <option value="">None</option>
-      <option value="default">gh · project default</option>
-      {current === "invalid" ? (
-        <option value="invalid" disabled>
-          Unknown tool selection
-        </option>
+    <div className="flex flex-wrap gap-2">
+      {c.toolName.options.map((tool) => {
+        const ref = c.toolReference.safeParse(value?.find((entry) => selectedTool(entry) === tool)).data;
+        const named = typeof ref === "object" ? ref.login : undefined;
+        const current = named ? `login:${named}` : ref ? "default" : "";
+        const choices = names.filter((entry) => entry.tool === tool).map(({ name }) => name);
+        return (
+          <select
+            key={tool}
+            id={tool === "gh" ? id : undefined}
+            aria-label={`Command-line tools · ${tool}`}
+            className="input ed-input"
+            aria-invalid={invalid}
+            value={current}
+            onChange={(event) => {
+              const picked = event.target.value;
+              const next = (value ?? []).filter((entry) => selectedTool(entry) !== tool);
+              if (picked === "default") next.push(tool);
+              if (picked.startsWith("login:")) next.push({ use: tool, login: picked.slice(6) });
+              onSet(next.length ? next : undefined);
+            }}
+          >
+            <option value="">No {tool}</option>
+            <option value="default">{tool} · project default</option>
+            {named && !choices.includes(named) ? (
+              <option value={current} disabled>
+                {showHiddenChars(named)} (unavailable)
+              </option>
+            ) : null}
+            {choices.map((login) => (
+              <option key={login} value={`login:${login}`}>
+                {tool} · {showHiddenChars(login)}
+              </option>
+            ))}
+          </select>
+        );
+      })}
+      {value?.some((entry) => !c.toolName.safeParse(selectedTool(entry)).success) ? (
+        <button
+          type="button"
+          className="btn ed-btn-sm"
+          onClick={() => {
+            const known = value.filter((entry) => c.toolName.safeParse(selectedTool(entry)).success);
+            onSet(known.length ? known : undefined);
+          }}
+        >
+          Remove unknown tools
+        </button>
       ) : null}
-      {named && !names.includes(named) ? (
-        <option value={current} disabled>
-          {showHiddenChars(named)} (unavailable)
-        </option>
-      ) : null}
-      {names.map((login) => (
-        <option key={login} value={`login:${login}`}>
-          gh · {showHiddenChars(login)}
-        </option>
-      ))}
-    </select>
+    </div>
   );
 }
 
@@ -461,7 +494,7 @@ function FieldRow({
   onMutate: () => void;
   secretChoices: string[];
   connectionChoices: string[];
-  toolChoices?: string[];
+  toolChoices?: { tool: c.ToolName; name: string }[];
   onOpenAgents?: () => void;
 }) {
   const id = `ed-field-${field.name.replace(/\./g, "-")}`;
@@ -607,7 +640,7 @@ export function EditorFields({
   onMutate: () => void;
   secretChoices: string[];
   connectionChoices: string[];
-  toolChoices?: string[];
+  toolChoices?: { tool: c.ToolName; name: string }[];
   onOpenAgents?: () => void;
   children?: React.ReactNode;
 }) {

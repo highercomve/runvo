@@ -274,3 +274,38 @@ test("opening events lets a command get its answer while a long replay is waitin
     server.close();
   }
 });
+
+test("an older runner gets no GitLab launch or sign-in image request", async () => {
+  const socket = place();
+  const asked: string[] = [];
+  const server = runner(socket, (path) => {
+    asked.push(path);
+    if (path === "POST /usage") return Response.json({ protocolVersion: 3, diskFreeMb: 1000, memoryFreeMb: 1000 });
+    return Response.json({ admitted: true });
+  });
+  try {
+    const backend = connectRunner(socket);
+    const spec = launchSpec.parse({
+      kind: "script",
+      owner: "run/step",
+      epoch: 1,
+      execution: id,
+      generation: 1,
+      startKey: "started",
+      image: `alpine@sha256:${"a".repeat(64)}`,
+      script: "true",
+      env: {},
+      secrets: [],
+      tools: [{ tool: "glab", id, folder: "login", host: "gitlab.com" }],
+      files: { from: "none", siblings: {} },
+      hosts: [],
+      limits: { seconds: 10, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 1 },
+    });
+    expect(await backend.prepare_image("glab", "tool")).toMatchObject({ ok: false, problems: [{ text: "Update the Runvo runner to use the GitLab CLI." }] });
+    expect(await backend.launch(spec)).toEqual({ admitted: false, why: "tool_unavailable", again: true });
+    expect(await backend.launch({ ...spec, tools: [{ tool: "gh", id: parseId<"login">().parse(id), folder: "login" }] })).toEqual({ admitted: true });
+    expect(asked).toEqual(["POST /usage", "POST /usage", "POST /launch"]);
+  } finally {
+    server.stop(true);
+  }
+});
