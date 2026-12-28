@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises";
-import { chmodSync, readFileSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync } from "node:fs";
 import { BlockList, connect, createServer, isIP, isIPv4, type Socket } from "node:net";
 import { PROXY_PORT, PROXY_SOCKET, type ProxyRule, proxyRule } from "@runvo/protocol";
 import { greeting, greetingLimit } from "./hello";
@@ -63,6 +63,8 @@ function proxyServers() {
     rules.delete(id);
     for (const client of previous?.clients.keys() ?? []) client.destroy();
   }
+  // A proxy that was killed leaves its socket behind.
+  rmSync(PROXY_SOCKET, { force: true });
   const control = Bun.serve({
     unix: PROXY_SOCKET,
     async fetch(request) {

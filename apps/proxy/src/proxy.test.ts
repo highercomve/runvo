@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { id } from "@runvo/core";
@@ -275,4 +275,37 @@ dockerTest(
     if (errors.length) throw errors[0];
   },
   180_000,
+);
+
+dockerTest(
+  "a killed proxy starts again, although its socket is still there",
+  async () => {
+    const folder = mkdtempSync(join(tmpdir(), "runvo-proxy-again-"));
+    const socket = join(folder, "proxy.sock");
+    // The same Bun as in the image of the proxy: versions differ in this.
+    const image = /FROM (\S+) AS prod$/m.exec(readFileSync(resolve(import.meta.dir, "../../../docker/Dockerfile.proxy"), "utf8"))?.[1] ?? "";
+    const mounts = ["-v", `${resolve(import.meta.dir, "../../..")}:/work:ro`, "-v", `${folder}:/run/runvo-proxy`];
+    const proxy = await docker("run", "-d", "--network=none", "--user=1000:1000", "--label", "runvo-test=R7", ...mounts, image, "bun", "/work/apps/proxy/src/index.ts");
+    try {
+      const answers = async () => {
+        for (let i = 0; i < 50; i++) {
+          const rules = await fetch("http://proxy/rules", { unix: socket }).then(
+            (response) => response.json(),
+            () => undefined,
+          );
+          if (rules) return rules;
+          await Bun.sleep(100);
+        }
+      };
+      expect(await answers()).toEqual([]);
+      await docker("kill", proxy);
+      expect(existsSync(socket)).toBe(true);
+      await docker("start", proxy);
+      expect(await answers()).toEqual([]);
+    } finally {
+      await docker("rm", "-f", proxy);
+      rmSync(folder, { recursive: true, force: true });
+    }
+  },
+  60_000,
 );
