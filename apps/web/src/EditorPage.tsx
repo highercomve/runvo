@@ -135,6 +135,7 @@ export function EditorPage({
   if (!state || !screen || state.loading) {
     return (
       <PageShell
+        wide
         onHome={() => confirmLeave(onHome)}
         offline={offline}
         breadcrumbs={
@@ -231,6 +232,7 @@ export function EditorPage({
 
   return (
     <PageShell
+      wide
       onHome={() => confirmLeave(onHome)}
       offline={offline}
       breadcrumbs={

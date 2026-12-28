@@ -3,6 +3,7 @@ import type * as c from "@runvo/core";
 import { type Device, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
 import { browserTimers, PageShell, ProblemsList, useStartChecking } from "./components";
+import { RunningNow } from "./RunCards";
 import { useScreen, useWatch } from "./useScreen";
 
 export function HomePage({
@@ -28,6 +29,9 @@ export function HomePage({
 }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
+  const running = useWatch(() => client.watch("run.list", { state: "running" }), [client]);
+  const waiting = useWatch(() => client.watch("run.list", { state: "waiting" }), [client]);
+  const active = [...(running.is === "ready" ? running.value.items : []), ...(waiting.is === "ready" ? waiting.value.items : [])];
   const startChecking = useStartChecking(client, onOpenRun);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -129,6 +133,7 @@ export function HomePage({
 
   return (
     <PageShell
+      wide
       onHome={() => {}}
       offline={Boolean(state) && isOffline}
       right={
@@ -386,6 +391,8 @@ export function HomePage({
           </section>
         ) : null}
 
+        <RunningNow client={client} runs={active} onOpenRun={onOpenRun} />
+
         {!state || state.projects.is === "loading" ? (
           <p className="text-sm" style={{ color: "var(--muted)" }}>
             Loading projects...
@@ -400,7 +407,7 @@ export function HomePage({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
             {state.projects.value.map((project) => (
               <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card p-4 text-left flex flex-col gap-3 cursor-pointer hover:opacity-95">
                 <div className="flex items-start justify-between gap-2">

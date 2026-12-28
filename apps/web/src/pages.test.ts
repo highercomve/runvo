@@ -242,7 +242,17 @@ steps:
         if (action === "run.list") {
           return ok({
             items: [
-              { id: run1, pipeline: pipe1, name: "Parallel site", state: "queued", startedBy: "Sam", begin: Date.now() - 60_000, trust: "trusted", waitingFor: { id: run2, name: "Deploy main" } },
+              {
+                id: run1,
+                pipeline: pipe1,
+                name: "Parallel site",
+                state: "queued",
+                startedBy: "Sam",
+                begin: Date.now() - 60_000,
+                trust: "trusted",
+                waitingFor: { id: run2, name: "Deploy main" },
+                progress: [],
+              },
             ],
           });
         }
@@ -1092,6 +1102,9 @@ steps:
     await page.getByRole("button", { name: "Pause", exact: true }).click();
     await page.getByText(/This project is paused.*Release freeze/).waitFor();
     await page.screenshot({ path: `${shots}/project-paused-1200.png` });
+    await page.setViewportSize({ width: 2560, height: 1300 });
+    await page.screenshot({ path: `${shots}/project-paused-2560.png` });
+    await page.setViewportSize({ width: 1200, height: 800 });
 
     // Pipeline page shows project pause banner AND saved inputs: incomplete badge, save as, delete with confirmation
     await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
@@ -1104,6 +1117,9 @@ steps:
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByRole("button", { name: "Use saved inputs website" }).waitFor();
     await page.screenshot({ path: `${shots}/pipeline-saved-inputs-1200.png` });
+    await page.setViewportSize({ width: 2560, height: 1300 });
+    await page.screenshot({ path: `${shots}/pipeline-saved-inputs-2560.png` });
+    await page.setViewportSize({ width: 1200, height: 800 });
 
     await page.getByRole("button", { name: "Delete saved inputs old-api" }).click();
     const deleteDialog = page.getByRole("alertdialog", { name: "Confirm delete saved inputs" });

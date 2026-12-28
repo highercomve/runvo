@@ -109,6 +109,7 @@ export function PipelinePage({
   if (!state || state.loading) {
     return (
       <PageShell
+        wide
         onHome={() => confirmLeave(onHome)}
         offline={offline}
         breadcrumbs={
@@ -136,6 +137,7 @@ export function PipelinePage({
   if (state.loadProblems.length > 0) {
     return (
       <PageShell
+        wide
         onHome={onHome}
         offline={offline}
         right={
@@ -174,6 +176,7 @@ export function PipelinePage({
 
   return (
     <PageShell
+      wide
       onHome={() => confirmLeave(onHome)}
       offline={offline}
       breadcrumbs={
@@ -260,8 +263,8 @@ export function PipelinePage({
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <section className="lg:col-span-7 space-y-2" aria-label="Pipeline drawing">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] 2xl:grid-cols-[minmax(0,1fr)_640px] gap-6">
+          <section className="space-y-2 min-w-0" aria-label="Pipeline drawing">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">Drawing</h2>
               <span className="text-xs" style={{ color: "var(--muted)" }}>
@@ -277,7 +280,7 @@ export function PipelinePage({
             )}
           </section>
 
-          <section className="lg:col-span-5 card p-4 space-y-4 h-fit">
+          <section className="min-w-0 card p-4 space-y-4 h-fit">
             <div>
               <h2 className="text-base font-bold">Start with inputs</h2>
               <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>

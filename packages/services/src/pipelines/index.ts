@@ -4,10 +4,11 @@ import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Make, Pipelines } from "../interfaces";
 import { allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
+import { runLine } from "../runs/view";
 import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
 import { checkTools } from "../tools";
-import { formatStartedBy, removeSchedulesForPipeline } from "../triggers";
+import { removeSchedulesForPipeline } from "../triggers";
 import { examples } from "./examples";
 
 const PAGE = 50;
@@ -32,11 +33,9 @@ function pipelineOf(tx: ReadTx, id: PipelineId): Row<"pipelines"> | undefined {
   return row?.removedAt === undefined ? row : undefined;
 }
 
-function lastRunOf(tx: ReadTx, { id, name }: Row<"pipelines">): RunLine | undefined {
+function lastRunOf(tx: ReadTx, { id }: Row<"pipelines">): RunLine | undefined {
   const run = tx.table("runs").find({ pipeline: id }, { limit: 1 })[0];
-  if (!run) return undefined;
-  const startedBy = formatStartedBy(tx, run.by, run.begin);
-  return { id: run.id, pipeline: id, name, state: run.state, startedBy, begin: run.begin, ...(run.end !== undefined && { end: run.end }), trust: run.trust };
+  return run && runLine(tx, run);
 }
 
 /** `shown`: an older version, with its own name and images. */

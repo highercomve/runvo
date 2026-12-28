@@ -326,7 +326,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
 
   const browser = await chromium.launch();
   try {
-    for (const width of [1200, 390, 360]) {
+    for (const width of [2560, 1200, 390, 360]) {
       const context = await browser.newContext({ viewport: { width, height: 900 } });
       const page = await context.newPage();
 
@@ -345,6 +345,11 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
       if (width === 1200) {
         const searchBox = await page.getByLabel("Search activity").boundingBox();
         expect(searchBox?.width ?? 0).toBeGreaterThan(200);
+      }
+
+      if (width === 2560) {
+        const list = await page.getByLabel("Activity list").boundingBox();
+        expect(list?.width ?? 0).toBeGreaterThan(1900);
       }
 
       await page.getByRole("button", { name: /Summary/ }).click();

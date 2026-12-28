@@ -475,7 +475,13 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
         </div>
       ) : null}
 
-      <section ref={containerRef} onScroll={handleScroll} className="overflow-y-auto max-h-[460px]" style={{ backgroundColor: "var(--surface-alt)" }} aria-label="Activity list">
+      <section
+        ref={containerRef}
+        onScroll={handleScroll}
+        className="overflow-y-auto max-h-[460px] lg:max-h-[max(460px,calc(100vh-20rem))]"
+        style={{ backgroundColor: "var(--surface-alt)" }}
+        aria-label="Activity list"
+      >
         {state?.loading && items.length === 0 ? (
           <div className="p-4 text-sm" style={{ color: "var(--muted)" }}>
             Loading activity...

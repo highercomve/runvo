@@ -77,7 +77,18 @@ test("a project with a run that isn't over stays", async () => {
   const { services, store, project, save } = await start();
   const saved = await save("alpine:3");
   if (!saved.ok) throw new Error("not saved");
-  store.change((tx) => tx.table("runs").add({ id: "run" as never, project, pipeline: saved.value.id, state: "running", by: who.actor, begin: 1, trust: "trusted" } as never));
+  store.change((tx) =>
+    tx.table("runs").add({
+      id: "run" as never,
+      project,
+      pipeline: saved.value.id,
+      state: "running",
+      by: who.actor,
+      begin: 1,
+      trust: "trusted",
+      facts: { compiled: { pipeline: { name: "Build" }, steps: [] }, inputs: {}, attempts: [] },
+    } as never),
+  );
   expect(await services.projects["project.delete"](who, { id: project }, request)).toMatchObject({ ok: false });
   expect(await services.pipelines["pipeline.delete"](who, { id: saved.value.id }, request)).toMatchObject({ ok: false });
   expect(await services.projects["project.list"](who, {}, request)).toMatchObject({ ok: true, value: [{ name: "site", running: 1 }] });

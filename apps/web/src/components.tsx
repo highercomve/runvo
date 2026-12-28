@@ -105,7 +105,7 @@ export function ProjectPauseBanner({ client, projectId }: { client: Client; proj
   );
 }
 
-const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
+export const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
   quiet: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
   busy: { bg: "var(--busy-soft)", color: "var(--busy)", border: "var(--busy)" },
   good: { bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" },
@@ -172,7 +172,22 @@ export function ProjectName({ client, id }: { client: Client; id: c.ProjectId })
   return <>{project ? showHiddenChars(project.name) : "Project"}</>;
 }
 
-export function PageShell({ onHome, right, breadcrumbs, offline = false, children }: { onHome: () => void; right?: ReactNode; breadcrumbs?: ReactNode; offline?: boolean; children: ReactNode }) {
+/** `wide`: for pages with columns or a drawing. A page of text or forms stays narrow, so that its lines can be read. */
+export function PageShell({
+  onHome,
+  right,
+  breadcrumbs,
+  offline = false,
+  wide = false,
+  children,
+}: {
+  onHome: () => void;
+  right?: ReactNode;
+  breadcrumbs?: ReactNode;
+  offline?: boolean;
+  wide?: boolean;
+  children: ReactNode;
+}) {
   const showOffline = useLasting(offline);
   const pause = useContext(PauseContext);
   const pauseText = formatPauseText(pause.paused, pause.stopping);
@@ -193,7 +208,7 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
   return (
     <div className="min-h-screen flex flex-col">
       <header className="sticky top-0 z-10 border-b" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-        <div className="max-w-5xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2 min-w-0">
+        <div className="px-3 sm:px-4 lg:px-6 h-14 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button type="button" onClick={onHome} className="flex items-center gap-2 rounded-md px-1 py-1 cursor-pointer hover:opacity-85 shrink-0 min-h-[44px]" aria-label="Runvo home">
               <BrandLogo height={24} />
@@ -272,7 +287,7 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
         ) : null}
         {pause.standby ? (
           <div role="status" className="border-t px-4 py-2 text-sm font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
-            <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="lg:px-2 flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 break-words">This is a restored copy. Nothing runs until you go live.</span>
               {pause.onOpenGoLive ? (
                 <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" onClick={pause.onOpenGoLive}>
@@ -299,7 +314,7 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
         ))}
         {pauseText ? (
           <div role="status" className="border-t px-4 py-2 text-sm font-medium space-y-1.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
-            <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+            <div className="lg:px-2 flex items-center justify-between gap-2">
               <span className="min-w-0 break-words">{pauseText}</span>
               {pause.onResume ? (
                 <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" onClick={pause.onResume}>
@@ -308,7 +323,7 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
               ) : null}
             </div>
             {pause.pauseError ? (
-              <div role="alert" className="max-w-5xl mx-auto flex items-center justify-between gap-2 text-xs font-semibold" style={{ color: "var(--bad)" }}>
+              <div role="alert" className="lg:px-2 flex items-center justify-between gap-2 text-xs font-semibold" style={{ color: "var(--bad)" }}>
                 <span className="min-w-0 break-words">{showHiddenChars(pause.pauseError)}</span>
                 {pause.onDismissPauseError ? (
                   <button type="button" className="underline shrink-0 cursor-pointer" onClick={pause.onDismissPauseError}>
@@ -320,7 +335,7 @@ export function PageShell({ onHome, right, breadcrumbs, offline = false, childre
           </div>
         ) : null}
       </header>
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 py-6">{children}</main>
+      <main className={`flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>{children}</main>
     </div>
   );
 }

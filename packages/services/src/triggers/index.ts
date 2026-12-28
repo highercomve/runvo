@@ -61,7 +61,7 @@ export function scheduleJobKey(trigger: TriggerId, at: Time): string {
 
 /** Formats `startedBy` for runs, turning schedule actors into `schedule <name or time>`. */
 export function formatStartedBy(tx: ReadTx, by: Row<"runs">["by"], begin: Time): string {
-  if ("user" in by) return tx.table("users").get(by.user)?.name ?? by.user;
+  if ("user" in by) return tx.table("users").get(by.user)?.name ?? "somebody who was removed";
   if (by.service !== "schedule") return by.service;
   const trigger = tx.table("triggers").get(by.id as TriggerId);
   const name = typeof trigger?.settings.name === "string" && trigger.settings.name.trim() ? trigger.settings.name.trim() : undefined;

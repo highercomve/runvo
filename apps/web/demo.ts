@@ -81,7 +81,17 @@ const compiledSteps = [
   },
 ];
 
+const progress = [
+  { name: "prepare", state: "succeeded" },
+  { name: "lint_and_formatting_check", group: "verification_group", state: "succeeded" },
+  { name: "end_to_end_browser_tests", group: "verification_group", state: "running" },
+  { name: "security_dependency_audit", group: "verification_group", state: "succeeded" },
+  { name: "build_production_bundle", group: "verification_group", state: "running" },
+  { name: "publish_release", state: "waiting" },
+];
+
 let runState = {
+  progress,
   id: run1,
   pipeline: pipe1,
   name: "Build the site",
@@ -220,7 +230,7 @@ const server = Bun.serve({
               name: "Build the site",
               on: true,
               version: 3,
-              lastRun: { id: run1, pipeline: pipe1, name: "Build the site", state: "running", startedBy: "Sam", begin: Date.now() - 120_000, trust: "trusted" },
+              lastRun: { id: run1, pipeline: pipe1, name: "Build the site", state: "running", startedBy: "Sam", begin: Date.now() - 120_000, trust: "trusted", progress },
               images: [{ name: "oven/bun:1", state: "ready" }],
               savedInputs: [{ name: "release", values: { branch: "release", retries: 3, deploy: true }, complete: true }],
             },
@@ -244,8 +254,28 @@ const server = Bun.serve({
       if (action === "run.list") {
         return ok({
           items: [
-            { id: run1, pipeline: pipe1, name: "Build the site", state: runState.state, startedBy: "Sam", begin: runState.begin, trust: "trusted", waitingFor: { id: run2, name: "Deploy main" } },
-            { id: run2, pipeline: pipe1, name: "Deploy main", state: "succeeded", startedBy: "schedule", begin: Date.now() - 900_000, end: Date.now() - 780_000, trust: "trusted" },
+            {
+              id: run1,
+              pipeline: pipe1,
+              name: "Build the site",
+              state: runState.state,
+              startedBy: "Sam",
+              begin: runState.begin,
+              trust: "trusted",
+              waitingFor: { id: run2, name: "Deploy main" },
+              progress,
+            },
+            {
+              id: run2,
+              pipeline: pipe1,
+              name: "Deploy main",
+              state: "succeeded",
+              startedBy: "schedule",
+              begin: Date.now() - 900_000,
+              end: Date.now() - 780_000,
+              trust: "trusted",
+              progress: progress.map((step) => ({ ...step, state: "succeeded" })),
+            },
           ],
         });
       }

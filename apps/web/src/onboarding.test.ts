@@ -43,7 +43,7 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
   let onboardingHidden = false;
   const projects: { id: string; name: string; paused: boolean; running: number; asks: number }[] = [];
   const pipelines: { id: string; project: string; name: string; on: boolean; version: number; images: []; savedInputs: [] }[] = [];
-  const runs: { id: string; pipeline: string; name: string; state: string; startedBy: string; begin: number; trust: string }[] = [];
+  const runs: { id: string; pipeline: string; name: string; state: string; startedBy: string; begin: number; trust: string; progress: [] }[] = [];
   const key = "RVK1-TEST-ONLY-KEY";
   let pipelineSaves = 0;
   let runStarts = 0;
@@ -129,7 +129,7 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
         }
         if (action === "start.now") {
           runStarts++;
-          const run = { id: run1, pipeline: pipe1, name: "Hello", state: "running", startedBy: "Sam", begin: Date.now() - 1000, trust: "trusted" };
+          const run = { id: run1, pipeline: pipe1, name: "Hello", state: "running", startedBy: "Sam", begin: Date.now() - 1000, trust: "trusted", progress: [] as [] };
           runs.push(run);
           return ok({ run: run1 });
         }

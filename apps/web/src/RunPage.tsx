@@ -223,7 +223,7 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="px-3 py-2 font-mono text-xs overflow-x-auto max-h-[420px] overflow-y-auto"
+        className="px-3 py-2 font-mono text-xs overflow-x-auto max-h-[420px] lg:max-h-[max(420px,calc(100vh-20rem))] overflow-y-auto"
         style={{ backgroundColor: "var(--surface-alt)" }}
         role="log"
         aria-live={state?.follow ? "polite" : "off"}
@@ -599,7 +599,7 @@ export function RunPage({
 
   if (!state || state.run.is === "loading") {
     return (
-      <PageShell onHome={onHome} offline={offline}>
+      <PageShell wide onHome={onHome} offline={offline}>
         <p className="text-sm" style={{ color: "var(--muted)" }}>
           Loading run...
         </p>
@@ -609,7 +609,7 @@ export function RunPage({
 
   if (state.run.is === "failed") {
     return (
-      <PageShell onHome={onHome} offline={offline}>
+      <PageShell wide onHome={onHome} offline={offline}>
         <ProblemsList problems={state.run.problems} title="Could not load run" />
       </PageShell>
     );
@@ -661,6 +661,7 @@ export function RunPage({
 
   return (
     <PageShell
+      wide
       onHome={onHome}
       offline={offline}
       breadcrumbs={
@@ -790,8 +791,8 @@ export function RunPage({
         ) : null}
         {lastTargetRef.current === "run" ? problemBox : null}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <section className="lg:col-span-5 space-y-2.5 min-w-0" aria-label="Steps">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] xl:grid-cols-[460px_minmax(0,1fr)] gap-6">
+          <section className="space-y-2.5 min-w-0" aria-label="Steps">
             <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
               Steps
             </h2>
@@ -800,7 +801,7 @@ export function RunPage({
 
           <section
             ref={stepPanelRef}
-            className="lg:col-span-7 space-y-3 min-w-0 scroll-mt-16"
+            className="space-y-3 min-w-0 scroll-mt-16"
             // Whoever reads or uses this step must not be taken to another one.
             onPointerDownCapture={stayHere}
             onWheelCapture={stayHere}
