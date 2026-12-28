@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id } from "@runvo/core";
@@ -408,7 +408,9 @@ test("the tool login and saved agent migrations open the older database and pres
   createStore(file, undefined, small);
   const db = new Database(file);
   // Schema after 014.sql, before tool logins and saved agents.
-  db.exec("DROP TRIGGER delete_run_explanations; DROP TABLE saved_agent_versions; DROP TABLE saved_agents; DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = 13;");
+  db.exec(
+    "DROP TABLE app_migrations; DROP TABLE trigger_events; DROP INDEX starts_http_trigger; DROP TRIGGER delete_run_explanations; DROP TABLE saved_agent_versions; DROP TABLE saved_agents; DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = 13;",
+  );
   db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run("tool-migration-test", JSON.stringify({ id: "tool-migration-test", value: "kept" }));
   db.close(true);
   migrateApp(file);
@@ -438,7 +440,7 @@ test("the GitLab migration keeps GitHub login folders and an in-flight account c
   const selection = { tool: "gh", id: login, name: "work", account: "github-bot", accountId: "42", folder: "saved-folder" } as const;
   const loginRow = { ...selection, enabled: true, projects: [project], defaults: [project], revision: 3 };
   // Schema after 016.sql, before GitLab and failure explanations.
-  db.exec("DROP TRIGGER delete_run_explanations; PRAGMA user_version = 15;");
+  db.exec("DROP TABLE app_migrations; DROP TABLE trigger_events; DROP INDEX starts_http_trigger; DROP TRIGGER delete_run_explanations; PRAGMA user_version = 15;");
   db.query("INSERT INTO tool_logins (id, body) VALUES (?, ?)").run(login, JSON.stringify(loginRow));
   db.query("INSERT INTO tool_accounts (id, body) VALUES (?, ?)").run("gh/42", JSON.stringify({ id: "gh/42", account: "github-bot" }));
   db.query("INSERT INTO executions (id, body) VALUES (?, ?)").run(execution, JSON.stringify({ id: execution, tool: { ...selection, check }, notStarted: "Checking" }));
@@ -452,5 +454,37 @@ test("the GitLab migration keeps GitHub login folders and an in-flight account c
     expect(store.read((tx) => tx.table("executions").get(execution))).toMatchObject({ id: execution, tools: [{ ...selection, check }], notStarted: "Checking" });
   } finally {
     store.close();
+  }
+});
+
+test("a migration added before an already applied 020 runs once and preserves saved web calls", () => {
+  const file = fresh();
+  const dir = join(file, "..");
+  const migrations = join(dir, "migrations");
+  cpSync(join(import.meta.dir, "migrations"), migrations, { recursive: true });
+  cpSync(join(import.meta.dir, "store.ts"), join(dir, "store.ts"));
+  cpSync(join(import.meta.dir, "disk.ts"), join(dir, "disk.ts"));
+  symlinkSync(join(import.meta.dir, "../../../node_modules"), join(dir, "node_modules"));
+  const late = join(migrations, "019.sql");
+  rmSync(late, { force: true });
+  appendFileSync(join(migrations, "020.sql"), "\nCREATE TABLE applied_020_once (only_once INTEGER);\n");
+  const old = new Database(file, { create: true });
+  const previous = readdirSync(migrations).sort();
+  for (const migration of previous) old.run(readFileSync(join(migrations, migration), "utf8"));
+  old.run(`PRAGMA user_version = ${previous.length}`);
+  old.query("INSERT INTO trigger_events VALUES (?, ?)").run("original", '{"id":"original"}');
+  old.close(true);
+
+  writeFileSync(late, "CREATE TABLE applied_019_once (only_once INTEGER);");
+  writeFileSync(join(dir, "update.ts"), 'import { migrateApp } from "./store";\nmigrateApp("app.db");\nmigrateApp("app.db");\n');
+  const update = Bun.spawnSync([process.execPath, "update.ts"], { cwd: dir });
+  expect(update.stderr.toString()).toBe("");
+  expect(update.exitCode).toBe(0);
+  const updated = new Database(file, { readonly: true });
+  try {
+    expect(updated.query("SELECT name FROM sqlite_schema WHERE name = 'applied_019_once'").get()).toEqual({ name: "applied_019_once" });
+    expect(updated.query("SELECT id FROM trigger_events").get()).toEqual({ id: "original" });
+  } finally {
+    updated.close(true);
   }
 });

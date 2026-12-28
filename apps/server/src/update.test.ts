@@ -27,7 +27,8 @@ test("maintenance gives browsers a refreshing page and other callers a retryable
     const page = await fetch(new URL("/run/one", maintenance.url), { headers: { accept: "text/html" } });
     expect(page.status).toBe(503);
     expect(await page.text()).toContain('http-equiv="refresh"');
-    for (const path of ["/api/run.press", "/api/system.status", "/api/live", "/hooks/test", "/assets/app.js"]) {
+    expect((await fetch(new URL("/hooks/test", maintenance.url), { method: "POST" })).status).toBe(404);
+    for (const path of ["/api/run.press", "/api/system.status", "/api/live", "/assets/app.js"]) {
       const response = await fetch(new URL(path, maintenance.url), { method: path.endsWith(".press") ? "POST" : "GET" });
       expect(response.status).toBe(503);
       expect(response.headers.get("retry-after")).toBe("3");

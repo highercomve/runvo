@@ -12,11 +12,13 @@ export function serveLocked(why: string, { port, hostname }: Pick<At, "port" | "
     port,
     hostname,
     fetch: (request) =>
-      new URL(request.url).pathname.startsWith("/api/")
-        ? Response.json(locked, { status: statusOf(locked) })
-        : new Response(page, {
-            status: 423,
-            headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" },
-          }),
+      new URL(request.url).pathname.startsWith("/hooks/")
+        ? new Response("Not found.", { status: 404 })
+        : new URL(request.url).pathname.startsWith("/api/")
+          ? Response.json(locked, { status: statusOf(locked) })
+          : new Response(page, {
+              status: 423,
+              headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" },
+            }),
   });
 }

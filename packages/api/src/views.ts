@@ -174,12 +174,24 @@ export type AgentView = {
   workingOn?: { run: c.RunId; name: string; step: c.StepName }[];
   until?: c.Time;
 };
+export type WebCall = {
+  id: string;
+  at: c.Time;
+  state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
+  run?: c.RunId;
+  reason?: string;
+  inputs?: Record<string, c.Value>;
+  canStart?: boolean;
+};
 export type TriggerView = {
   id: c.TriggerId;
   pipeline: c.PipelineId;
   kind: "http" | "github" | "gitlab" | "gmail" | "schedule";
   on: boolean;
   settings: Record<string, unknown>;
+  address?: string;
+  calls?: WebCall[];
+  credential?: string;
   nextAt?: c.Time;
   lastResult?: { at: c.Time; plannedAt?: c.Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: c.RunId };
   problem?: string;

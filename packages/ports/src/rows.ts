@@ -103,7 +103,10 @@ export interface Tables {
     startKey: string;
     origin: Origin;
     scheduleId?: TriggerId;
-    state: "checking" | "held" | "refused" | "skipped" | "started";
+    httpTrigger?: TriggerId;
+    httpPaths?: Record<string, string>;
+    httpPaused?: true;
+    state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
     problem?: string;
     reason?: string;
@@ -116,6 +119,7 @@ export interface Tables {
     checkoutFile?: FileId;
     checkStep?: "source_check" | "checkout";
     checkTry?: number;
+    checkRound?: number;
     checkExecution?: ExecutionId;
     checkAdmitted?: boolean;
     checkPublished?: boolean;
@@ -313,7 +317,9 @@ export interface Tables {
   audit: { id: string; at: Time; by?: Actor; entry: Entry; action: AuditAction; about: string; allowed: boolean /** The name of the key that asked. */; key?: string };
   /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */
   requests: { id: string; action: Action; answer: unknown; at: Time };
-  /** Triggers (schedules in M1b; other kinds come later). */
+  /** Masked payload, kept separately from the start request and its outcome. */
+  trigger_events: { id: string; payload?: string; problem?: string };
+  /** Triggers */
   triggers: {
     id: TriggerId;
     project: ProjectId;
@@ -321,6 +327,7 @@ export interface Tables {
     kind: "http" | "github" | "gitlab" | "gmail" | "schedule";
     on: boolean;
     settings: Record<string, unknown>;
+    httpProof?: { sealed: string; version: number };
     by: Actor;
     nextAt?: Time;
     lastAt?: Time;

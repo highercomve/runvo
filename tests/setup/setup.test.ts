@@ -302,6 +302,15 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       // Verify ./start did NOT write RUNVO_DETECTED_OUTSIDE_ADDRESSES into .runvo.env.
       expect(parseEnv(envFile1).RUNVO_DETECTED_OUTSIDE_ADDRESSES).toBeUndefined();
 
+      const hooks = `http://127.0.0.1:${env1.RUNVO_HOOKS_PORT}`;
+      const hooksOnly = await fetch(`${hooks}/api/system.status`);
+      expect(hooksOnly.status).toBe(404);
+      expect(await hooksOnly.text()).toBe("Not found.");
+      expect(hooksOnly.headers.has("set-cookie")).toBe(false);
+      const path = "/hooks/01900000-0000-7000-8000-000000000001";
+      expect((await fetch(hooks + path, { method: "POST", body: "{}" })).status).toBe(401);
+      expect((await fetch(baseUrl + path, { method: "POST", body: "{}" })).status).toBe(404);
+
       const statusRes = await fetch(`${baseUrl}/api/system.status`);
       expect(statusRes.status).toBe(200);
       const statusBody = (await statusRes.json()) as { ok: boolean; value: { needsSetUp: boolean; locked?: string } };

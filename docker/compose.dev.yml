@@ -14,10 +14,13 @@ services:
       RUNVO_BIND: "0.0.0.0"
       RUNVO_PORT: "8080"
       RUNVO_ADDRESS: http://localhost:${RUNVO_PORT:-8080}
+      RUNVO_HOOKS_PORT: "8082"
+      RUNVO_HOOKS_ADDRESS: ${RUNVO_HOOKS_ADDRESS:-http://localhost:${RUNVO_HOOKS_PORT:-8082}}
       RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
       RUNVO_CHANNELS: "off"
     ports:
       - "127.0.0.1:${RUNVO_PORT:-8080}:8080"
+      - "127.0.0.1:${RUNVO_HOOKS_PORT:-8082}:8082"
     volumes:
       - ..:/app:ro
       - app:/data

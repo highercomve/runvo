@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, useStartChecking } from "./components";
 import { SchedulesSection } from "./SchedulesSection";
 import { useScreen, useWatched } from "./useScreen";
+import { WebCallsSection } from "./WebCallsSection";
 
 export function PipelinePage({
   client,
@@ -466,6 +467,7 @@ export function PipelinePage({
           </section>
         </div>
 
+        {state.pipelineId ? <WebCallsSection key={state.pipelineId} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
         {state.pipelineId ? (
           <SchedulesSection
             client={client}

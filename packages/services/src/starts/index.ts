@@ -1,6 +1,7 @@
 import { ok, reached, refuse } from "@runvo/core";
 import type { Make, Starts } from "../interfaces";
 import { savedInputsOf } from "../pipelines";
+import { discardOrStart } from "../triggers/http";
 import { checkStart } from "./check";
 import { byOwner, startKeyOf, startRun } from "./request";
 
@@ -29,7 +30,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
   async "start.get"(_who, { id }) {
     const row = ports.store.read((tx) => tx.table("start_requests").get(id));
     if (!row) return refuse("not_found", "There is no such start request.");
-    const state = row.state === "held" ? "checking" : row.state === "skipped" ? "refused" : row.state;
+    const state = row.state === "held" || row.state === "pending" ? "checking" : row.state === "skipped" ? "refused" : row.state;
     return ok({
       state,
       ...(row.problem && { problem: row.problem }),
@@ -37,7 +38,19 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
       ...(row.run && { run: row.run }),
     });
   },
-  // Only triggers can be held, and there are none yet.
-  "start.held": async () => ok({ items: [] }),
-  "start.release": async () => refuse("unavailable", "There is nothing to release yet."),
+  async "start.held"(_who, { project, next }) {
+    return ok(
+      ports.store.read((tx) => {
+        const rows = tx
+          .table("start_requests")
+          .find({ state: "held" })
+          .filter((row) => row.httpTrigger && (!next || row.id < next) && (!project || tx.table("pipelines").get(row.pipeline)?.project === project));
+        const items = rows.slice(0, 50).flatMap((row) => (row.httpTrigger ? [{ id: row.id, trigger: row.httpTrigger, at: row.at, about: row.reason ?? "Held." }] : []));
+        return { items, ...(rows.length > 50 && { next: items.at(-1)?.id }) };
+      }),
+    );
+  },
+  async "start.release"(_who, input) {
+    return discardOrStart(ports, all(), input);
+  },
 });

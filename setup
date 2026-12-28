@@ -220,6 +220,7 @@ read_env_file() {
       RUNVO_INSTALLATION) RUNVO_INSTALLATION="$val" ;;
       RUNVO_PROJECT) RUNVO_PROJECT="$val" ;;
       RUNVO_PORT) RUNVO_PORT="$val" ;;
+      RUNVO_HOOKS_PORT) RUNVO_HOOKS_PORT="$val" ;;
       RUNVO_TS_NAME) RUNVO_TS_NAME="$val" ;;
       RUNVO_HOME) RUNVO_HOME="$val" ;;
       RUNVO_HELPER_IMAGE) RUNVO_HELPER_IMAGE="$val" ;;
@@ -289,7 +290,7 @@ port_in_use() {
 find_free_port() {
   local port="$1"
   local used_ports
-  used_ports="$(used_volume_labels runvo.port)"
+  used_ports="$(printf '%s\n%s\n%s\n' "$(used_volume_labels runvo.port)" "$(used_volume_labels runvo.hooks.port)" "${2:-}")"
   while port_in_use "$port" "$used_ports"; do
     port=$((port + 1))
   done
@@ -332,6 +333,7 @@ mkdir -p "$STATE_DIR"
 RUNVO_INSTALLATION=""
 RUNVO_PROJECT=""
 RUNVO_PORT=""
+RUNVO_HOOKS_PORT="8082"
 RUNVO_TS_NAME=""
 RUNVO_HOME=""
 RUNVO_HELPER_IMAGE=""
@@ -356,6 +358,7 @@ else
   SHORT="${RUNVO_INSTALLATION:0:12}"
   RUNVO_PROJECT="runvo-${SHORT}"
   RUNVO_PORT="$(find_free_port 8080)"
+  RUNVO_HOOKS_PORT="$(find_free_port 8082 "$RUNVO_PORT")"
   RUNVO_TS_NAME="$(find_tailscale_name)"
   RUNVO_HOME="$ROOT"
   RUNVO_SETUP_IMAGE="runvo-${SHORT}-setup:local"
@@ -368,6 +371,7 @@ else
     printf 'RUNVO_INSTALLATION=%s\n' "$RUNVO_INSTALLATION"
     printf 'RUNVO_PROJECT=%s\n' "$RUNVO_PROJECT"
     printf 'RUNVO_PORT=%s\n' "$RUNVO_PORT"
+    printf 'RUNVO_HOOKS_PORT=%s\n' "$RUNVO_HOOKS_PORT"
     printf 'RUNVO_TS_NAME=%s\n' "$RUNVO_TS_NAME"
     printf 'RUNVO_HOME=%s\n' "$RUNVO_HOME"
     printf 'RUNVO_HELPER_IMAGE=%s\n' "$RUNVO_HELPER_IMAGE"
@@ -492,7 +496,7 @@ set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
 for vol in app runner files run proxy-run tailscale outside keys agent-shared tool-logins; do
   extra_vol_labels=()
   if [ "$vol" = "app" ]; then
-    extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")
+    extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.hooks.port=${RUNVO_HOOKS_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")
   fi
   if [ -n "$RESTORE_FILE" ]; then extra_vol_labels+=(--label "runvo.restore=${RUNVO_INSTALLATION}"); fi
   docker volume create \

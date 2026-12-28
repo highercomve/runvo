@@ -73,14 +73,36 @@ export function storeProblem(database: string, installation: string): string | u
   return fits ? undefined : "The app's database has no installation id or belongs to another installation.";
 }
 
+function appliedMigrations(db: Database, version: number): string[] {
+  const query = queries(db);
+  const hasTable = (name: string) => !!query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
+  if (hasTable("app_migrations"))
+    return query<{ name: string }>("SELECT name FROM app_migrations")
+      .all()
+      .map(({ name }) => name);
+  // Older databases counted files. 020 may already be present while 019 is still missing.
+  const has020 = hasTable("trigger_events");
+  const legacyCount = version - Number(has020);
+  const legacy = migrations.filter((name) => name < "020.sql").slice(0, legacyCount);
+  if (legacy.length !== legacyCount) throw new Error("This database needs a newer version of Runvo.");
+  return has020 ? [...legacy, "020.sql"] : legacy;
+}
+
 function migrate(db: Database, setup: boolean, installation?: string, beforeCommit?: () => void): void {
   transact(
     db,
     () => {
       const version = versionOf(db);
-      checkVersion(version, true);
+      const pending = pendingMigrations(db, true);
       if (!version && (!setup || queries(db)("SELECT 1 FROM sqlite_schema LIMIT 1").get())) throw new Error("The database has not been set up.");
-      for (const file of migrations.slice(version)) db.run(readFileSync(join(migrationsDir, file), "utf8"));
+      const applied = appliedMigrations(db, version);
+      db.run("CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY) WITHOUT ROWID");
+      const record = queries(db)("INSERT OR IGNORE INTO app_migrations VALUES (?)");
+      for (const file of applied) record.run(file);
+      for (const file of pending) {
+        db.run(readFileSync(join(migrationsDir, file), "utf8"));
+        record.run(file);
+      }
       db.run(`PRAGMA user_version = ${appSchema}`);
       if (!setup) reached("update.app_inside");
       beforeCommit?.();
@@ -90,9 +112,14 @@ function migrate(db: Database, setup: boolean, installation?: string, beforeComm
   );
 }
 
-function checkVersion(version: number, allowOlder: boolean): void {
+function pendingMigrations(db: Database, allowOlder: boolean): string[] {
+  const version = versionOf(db);
   if (version > appSchema) throw new Error("This database needs a newer version of Runvo.");
-  if (version < appSchema && !allowOlder) throw new Error("Run ./update to update the app database.");
+  const applied = new Set(appliedMigrations(db, version));
+  if ([...applied].some((name) => !migrations.includes(name))) throw new Error("This database needs a newer version of Runvo.");
+  const pending = migrations.filter((name) => !applied.has(name));
+  if (pending.length && !allowOlder) throw new Error("Run ./update to update the app database.");
+  return pending;
 }
 
 export function appVersion(file: string): number {
@@ -112,7 +139,7 @@ export function migrateApp(file: string, installation?: string, beforeCommit?: (
   const db = new Database(file, { readwrite: true, create: false });
   try {
     db.run("PRAGMA synchronous = FULL");
-    if (versionOf(db) !== appSchema) {
+    if (pendingMigrations(db, true).length || !queries(db)("SELECT 1 FROM sqlite_schema WHERE name = 'app_migrations'").get()) {
       reached("update.app_before");
       migrate(db, false, undefined, beforeCommit);
       reached("update.app_after");
@@ -169,7 +196,7 @@ function reserve(db: Database, file: string, target: number, startup: boolean, s
 function connect(file: string, setup: boolean, target: number, installation?: string): Database {
   const db = new Database(file, { readwrite: true, create: false, strict: true });
   try {
-    if (!setup) checkVersion(versionOf(db), false);
+    if (!setup) pendingMigrations(db, false);
     db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1");
     // SQLite reads one number; newer versions of Bun refuse a buffer below 8 bytes.
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1, 0]));
@@ -188,10 +215,14 @@ export function createStore(file: string, installation?: string, target = 256 * 
     closeSync(openSync(file, "wx", 0o600));
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-    const version = appVersion(file);
-    if (version > 0) {
-      checkVersion(version, false);
-      return;
+    const existing = new Database(file, { readonly: true });
+    try {
+      if (versionOf(existing) > 0) {
+        pendingMigrations(existing, false);
+        return;
+      }
+    } finally {
+      existing.close(true);
     }
   }
   connect(file, true, target, installation).close(true);

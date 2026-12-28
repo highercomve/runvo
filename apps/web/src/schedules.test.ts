@@ -15,6 +15,10 @@ const trig1 = "01900000-0000-7000-8000-000000000111";
 
 const sampleYaml = `version: 1
 name: Build the site
+inputs:
+  title: { type: string, required: true }
+  count: { type: number, required: true }
+  ready: { type: boolean, required: true }
 steps:
   - id: prepare
     type: script
@@ -29,7 +33,7 @@ const mime = (path: string) => {
   return "application/octet-stream";
 };
 
-test("schedules section works at 1200 px and 390 px", async () => {
+test("Schedules and Web calls work on phone and wide screens", async () => {
   const shotDir = saveShots ? join(tmpdir(), "runvo-schedules-shots") : undefined;
   if (shotDir) mkdirSync(shotDir, { recursive: true });
   let triggers: Record<string, unknown>[] = [
@@ -43,6 +47,22 @@ test("schedules section works at 1200 px and 390 px", async () => {
       lastResult: { at: Date.parse("2026-12-27T09:00:00Z"), outcome: "skipped", reason: "Skipped 09:00: Runvo was paused." },
     },
   ];
+  const hook = "01900000-0000-7000-8000-000000000112";
+  const addr = `http://localhost:8082/hooks/${hook}`;
+  const firstHook = "01900000-0000-7000-8000-000000000113";
+  triggers.push({ id: firstHook, pipeline: pipe1, kind: "http", on: true, settings: { name: "First web call", proof: "bearer" } });
+  triggers.push({
+    id: hook,
+    pipeline: pipe1,
+    kind: "http",
+    on: true,
+    address: addr,
+    settings: { name: "Build by API", proof: "bearer", outside: true, paths: { title: "issue.title", count: "issue.count" } },
+    calls: [
+      { id: "held", at: Date.now(), state: "held", reason: "The text includes content from a stranger.", inputs: { title: "Outside issue" } },
+      { id: "started", at: Date.now(), state: "started", run: trig1 },
+    ],
+  });
   const projectPaused = true;
   let liveController: ReadableStreamDefaultController<Uint8Array> | undefined;
   let eventSeq = 0;
@@ -73,14 +93,18 @@ test("schedules section works at 1200 px and 390 px", async () => {
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
         const rawBody = req.method === "POST" ? ((await req.json().catch(() => ({}))) as { input?: Record<string, unknown> }) : {};
-        const body = rawBody.input ?? {};
+        const body: Record<string, unknown> = rawBody.input ?? JSON.parse(url.searchParams.get("input") ?? "{}");
         const ok = (value: unknown) => Response.json({ ok: true, value });
         if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
         if (action === "person.me") return ok({ id: p1, name: "Owner", entry: "app", csrf: "csrf-1" });
         if (action === "project.list") return ok([{ id: p1, name: "Website", paused: projectPaused, running: 0, asks: 0 }]);
         if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] });
         if (action === "pipeline.check") return ok({ problems: [] });
-        if (action === "trigger.list") return ok({ items: triggers });
+        if (action === "trigger.list") {
+          if (body.kind !== "http") return ok({ items: triggers });
+          if (body.next === firstHook) return ok({ items: triggers.filter((item) => item.id === hook) });
+          return ok({ items: triggers.filter((item) => item.id === firstHook), ...(triggers.some((item) => item.id === hook) && { next: firstHook }) });
+        }
         if (action === "trigger.save") {
           const item = { id: body.id ?? "01900000-0000-7000-8000-000000000222", pipeline: pipe1, kind: "schedule", on: body.on ?? true, settings: body.settings ?? {} };
           triggers = body.id ? triggers.map((t) => (t.id === body.id ? item : t)) : [...triggers, item];
@@ -91,6 +115,11 @@ test("schedules section works at 1200 px and 390 px", async () => {
           triggers = triggers.map((t) => (t.id === body.id ? { ...t, on: body.on } : t));
           pushChanged("triggers");
           return ok(triggers.find((t) => t.id === body.id));
+        }
+        if (action === "start.release") {
+          triggers = triggers.map((t) => (t.id === hook ? { ...t, calls: [{ id: "held", at: Date.now(), state: "refused", reason: "Discarded." }] } : t));
+          pushChanged("triggers");
+          return ok(null);
         }
         if (action === "trigger.delete") {
           triggers = triggers.filter((t) => t.id !== body.id);
@@ -128,6 +157,37 @@ test("schedules section works at 1200 px and 390 px", async () => {
       await page.close();
     }
 
+    for (const width of [360, 1400]) {
+      const tab = await browser.newPage({ viewport: { width, height: 900 } });
+      await tab.goto(`http://127.0.0.1:${server.port}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
+      const hooks = tab.getByRole("region", { name: "Web calls" });
+      await hooks.getByRole("button", { name: "More web calls" }).click();
+      await hooks.getByText(addr, { exact: true }).waitFor();
+      await hooks.getByText("curl example").click();
+      const command = hooks.getByText("RUNVO_WEB_TOKEN", { exact: false });
+      await command.waitFor();
+      expect(await command.textContent()).toContain(`{"issue":{"title":"Example","count":1},"ready":true}`);
+      await hooks.getByText("Outside issue", { exact: false }).waitFor();
+      expect(await hooks.getByRole("link", { name: "View run" }).getAttribute("href")).toBe(`/runs/${trig1}`);
+      expect(await hooks.getByRole("button", { name: "Start held call" }).count()).toBe(0);
+      expect(await hooks.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      if (width === 360) expect((await hooks.getByRole("button", { name: "Discard held call" }).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await hooks.getByRole("button", { name: "Add web call" }).click();
+      expect(await hooks.getByLabel("Brings outside content").isChecked()).toBe(true);
+      await hooks.getByRole("button", { name: "Cancel" }).click();
+      if (width === 1400) {
+        await hooks.getByRole("button", { name: "Discard held call" }).click();
+        await hooks.getByText("Discarded.").waitFor();
+        await hooks.getByLabel("Switch Build by API off").click();
+        await hooks.getByLabel("Switch Build by API on").waitFor();
+        const card = hooks.locator("div.rounded-lg.border").filter({ hasText: "Build by API" }).first();
+        await card.getByRole("button", { name: "Delete" }).click();
+        await hooks.getByRole("alertdialog", { name: "Confirm delete web call" }).getByRole("button", { name: "Delete" }).click();
+        await hooks.getByText(addr, { exact: true }).waitFor({ state: "detached" });
+      }
+      await tab.close();
+    }
+
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
     page.setDefaultTimeout(5000);
     await page.goto(`http://127.0.0.1:${server.port}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
@@ -136,6 +196,9 @@ test("schedules section works at 1200 px and 390 px", async () => {
     await page.getByText("Next 3 times").waitFor();
     await page.getByRole("button", { name: "Advanced" }).click();
     await page.getByLabel("Cron expression").fill("30 2 * * *");
+    await page.locator("#schedule-input-title").fill("Nightly build");
+    await page.locator("#schedule-input-count").fill("1");
+    await page.locator("#schedule-input-ready").check();
     await page.getByRole("button", { name: "Save schedule" }).click();
     await page.getByText("Nightly sync").waitFor();
     if (shotDir) await page.screenshot({ path: join(shotDir, "schedules-after-add.png"), fullPage: true });

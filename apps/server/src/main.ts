@@ -10,6 +10,7 @@ import { RUNNER_SOCKET } from "@runvo/protocol";
 import { makeServices } from "@runvo/services";
 import { serveBackupSocket } from "./backup-socket";
 import { realClock } from "./clock";
+import { serveHooks } from "./hooks";
 import { serveLocked } from "./locked";
 import { browserPush } from "./push";
 import { serveMaintenance, updateStatus } from "./update";
@@ -26,6 +27,8 @@ const data = env("RUNVO_DATA", "/data");
 const keys = env("RUNVO_KEYS", "/keys");
 const hostname = env("RUNVO_BIND", "127.0.0.1");
 const port = Number(env("RUNVO_PORT", "8080"));
+const hooksPort = Number(env("RUNVO_HOOKS_PORT", "8082"));
+const hooksAddress = env("RUNVO_HOOKS_ADDRESS", `http://localhost:${hooksPort}`).replace(/\/$/, "");
 const listeners: At[] = [{ listener: "local", address: env("RUNVO_ADDRESS", `http://localhost:${port}`), port, hostname }];
 const privateAddress = process.env.RUNVO_PRIVATE_ADDRESS;
 if (privateAddress) listeners.push({ listener: "private", address: privateAddress, port: Number(env("RUNVO_PRIVATE_PORT", "8081")), hostname });
@@ -88,7 +91,17 @@ cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
 const vault = openVault(store, keys);
-const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend, clock: realClock, agents: agentCatalog, push: browserPush(), ...(vault.ok && { vault: vault.value }) });
+const services = makeServices({
+  store,
+  files,
+  logs: openLogs(join(data, "logs")),
+  backend,
+  clock: realClock,
+  hooksAddress,
+  agents: agentCatalog,
+  push: browserPush(),
+  ...(vault.ok && { vault: vault.value }),
+});
 if (!vault.ok) services.system.problem("keys", vault.problems[0]?.text);
 const sealHash = store.read((tx) => tx.table("settings").get("seal_hash")?.value);
 if (typeof sealHash === "string") {
@@ -119,7 +132,7 @@ const code = services.people.setUpCode();
 if (code) console.log(`Setup code, valid for 15 minutes: ${code}`);
 
 const web = { services, store, files, pages, clock: realClock, backend };
-const servers = await Promise.all(listeners.map((at) => serve(web, at)));
+const servers = await Promise.all([...listeners.map((at) => serve(web, at)), serveHooks(services.triggers, realClock, { hostname, port: hooksPort })]);
 for (const at of listeners) console.log(`Listening for ${at.address}`);
 
 await services.runs.reconcile();

@@ -67,6 +67,10 @@ export interface Tools extends Handles<"tool"> {
 export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
   due(now: c.Time, trigger?: c.TriggerId): void;
+  hasHttp(id: c.TriggerId): boolean;
+  http(id: c.TriggerId, key: string | undefined, body: Uint8Array, verify: (mode: "bearer" | "hmac", secret: string) => boolean, proof: string[]): string | undefined;
+  dispatchHttp(start: string): void;
+  expireHttp(start: string): void;
 }
 export interface Connections extends Handles<"connection" | "secret"> {
   forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result<{ id: c.SecretId; version: number; as: string }[]>;
