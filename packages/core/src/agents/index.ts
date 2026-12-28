@@ -14,6 +14,10 @@ import {
   type Wait,
 } from "../types";
 
+import { sessionTurn } from "./session";
+
+export { sessionTurn } from "./session";
+
 const minute = 60_000;
 const HUMAN_WAIT_GRACE = 10 * minute;
 const retryMinutes = [1, 5, 15, 30, 60];
@@ -125,7 +129,15 @@ function tell(change: Change, work: "message" | "checkpoint" | "finish", humanCh
   const id = given.newId();
   const items = work === "message" ? due(facts) : [];
   const wire: AgentCommand =
-    work === "message" ? { id, do: "message", text: items.map(said).join("\n\n"), ...(facts.grant && { moreCalls: settings.callLimit ?? CALLS }) } : { id, do: work, turn: facts.turn };
+    work === "message"
+      ? {
+          id,
+          do: "message",
+          text: items.map(said).join("\n\n"),
+          ...(items.some(({ kind }) => kind === "answer") && { ownerAnswer: true as const }),
+          ...(facts.grant && { moreCalls: settings.callLimit ?? CALLS }),
+        }
+      : { id, do: work, turn: facts.turn };
   facts.command = { wire, messages: items.map((item) => item.id), ...(humanCheckpoint && { humanCheckpoint }) };
   if (work === "message") {
     facts.command.until = given.now + 5 * minute;
@@ -249,6 +261,11 @@ function handed(facts: AgentFacts, turn: number, id?: string) {
   if (turn <= facts.turn) return;
   facts.turn = turn;
   facts.active = true;
+  if (facts.sessionCheck)
+    facts.sessionCheck = {
+      ...facts.sessionCheck,
+      turns: [...facts.sessionCheck.turns, { ...(id !== undefined && { message: id }), ended: false }],
+    };
   delete facts.lastActivity;
   delete facts.outputCheck;
   if (facts.command?.wire.id !== id || !facts.command) return;
@@ -290,6 +307,10 @@ function turnEnded(change: Change, event: TurnEnd) {
   const { facts, given } = change;
   if (!facts.active || event.turn !== facts.turn) return;
   facts.active = false;
+  const openCalls = event.calls.open.filter((call) => !["search_knowledge", "read_knowledge", "ask_history"].includes(call));
+  const early = event.how !== "normal" && event.how !== "work_limit";
+  const ownerAnswer = facts.messages.some((item) => item.state === "handed" && item.kind === "answer");
+  if (facts.sessionCheck) facts.sessionCheck = sessionTurn(facts.sessionCheck, event, ownerAnswer);
   if (!facts.ending && facts.waits.some(humanWait)) checkpointDeadline(change, event.at || given.now);
   facts.lastText = event.text ?? facts.lastText;
   if (event.used) {
@@ -297,7 +318,6 @@ function turnEnded(change: Change, event: TurnEnd) {
     facts.used = { calls: calls + event.used.calls, milliseconds: milliseconds + event.used.milliseconds };
   }
   if (event.how === "timeout") return cutOff(change, "timeout", event.calls.open);
-  const openCalls = event.calls.open.filter((call) => !["search_knowledge", "read_knowledge", "ask_history"].includes(call));
   if (openCalls.length) {
     doubt(facts, openCalls, event.text || "The turn ended with a call still open.");
     end(change, { state: "lost", reason: "The agent's last turn is unclear." });
@@ -305,9 +325,8 @@ function turnEnded(change: Change, event: TurnEnd) {
   }
   // Every call has its result, so what was allowed is over too.
   for (const wait of facts.waits.filter((item) => item.for === "permission")) close(change, wait, "cancelled");
-  const early = event.how !== "normal" && event.how !== "work_limit";
   // The agent was given the answer, whatever it did with it. Only the owner may send it again.
-  if (early && !event.calls.total && facts.messages.some((item) => item.state === "handed" && item.kind === "answer")) {
+  if (early && !event.calls.total && ownerAnswer) {
     const why = event.reason ?? "The agent could not go on.";
     doubt(facts, [], why);
     end(change, { state: "lost", reason: `The agent stopped right after it got your answer: ${why}` });
@@ -345,7 +364,11 @@ function spool(change: Change, event: AgentSpoolEvent) {
   if (event.is === "ready") {
     facts.box = "ready";
     delete facts.notLoaded;
-    if (event.session !== undefined) facts.session = event.session;
+    if (event.session !== undefined) {
+      // A legacy session with no verification record must go through the load recovery path.
+      if (facts.session !== event.session) facts.sessionCheck = { turns: [] };
+      facts.session = event.session;
+    }
     if (event.model !== undefined) facts.model = event.model;
   } else if (event.is === "turn_began") {
     handed(facts, event.turn, event.message);
@@ -356,6 +379,7 @@ function spool(change: Change, event: AgentSpoolEvent) {
     cutOff(change, "log_limit", facts.active && facts.lastActivity ? [facts.lastActivity] : []);
   } else if (event.is === "activity" && facts.active) {
     facts.lastActivity = event.activity.title;
+    if (facts.sessionCheck && event.savedCall !== undefined) facts.sessionCheck = { ...facts.sessionCheck, call: event.savedCall };
   } else if (event.is === "asks" && !facts.result && !facts.requests.includes(event.ask)) {
     if (facts.requests.length >= 200 || facts.waits.filter((item) => item.for === "question" || item.for === "permission").length >= 20) {
       end(change, { state: "failed", reason: "The agent asked too many questions or permissions." });
@@ -446,6 +470,7 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
 
 function useRecord({ facts, given }: Change, history: AgentHistory = { items: [], missing: false }) {
   delete facts.session;
+  delete facts.sessionCheck;
   delete facts.notLoaded;
   delete facts.tryAt;
   facts.messages.unshift(message(given, "record", record(facts, history)));
@@ -583,6 +608,7 @@ export const agentRules: AgentRules = {
     return {
       ...empty(),
       session: old.session,
+      sessionCheck: old.sessionCheck,
       model: old.model,
       messages: [...again, ...messages],
       waits,

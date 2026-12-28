@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, truncateSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Said, StartOptions } from "../interfaces";
@@ -14,7 +14,7 @@ async function talk(more: Partial<StartOptions> = {}, existing?: string) {
   const home = existing ?? mkdtempSync(join(tmpdir(), "runvo-codex-"));
   if (!existing) clean.push(() => rmSync(home, { recursive: true, force: true }));
   const heard: Said[] = [];
-  const session = await codex.start({
+  const started = await codex.start({
     agent: "codex",
     folder: home,
     tools: { name: "runvo", command: ["cat"] },
@@ -37,6 +37,8 @@ async function talk(more: Partial<StartOptions> = {}, existing?: string) {
     },
     ...more,
   });
+  if (!started.ok) throw new Error(started.problems[0]?.text);
+  const session = started.value;
   const iterator = session.events[Symbol.asyncIterator]();
   async function until<K extends Said["is"]>(is: K) {
     for (;;) {
@@ -104,7 +106,7 @@ test("keeps the end of an active turn when a second message joins, and detects a
   const file = join(home, "sessions", `rollout-${ready.session}.jsonl`);
   truncateSync(file, readFileSync(file).length - 5);
   expect(await session.saved("next")).toBe(false);
-  await expect(talk({ session: ready.session }, home)).rejects.toThrow("missing or cut off");
+  await expect(talk({ session: ready.session }, home)).rejects.toThrow("saved conversation is missing");
 });
 
 test("reports quota, sign-in, overload and network failures, and an interrupted turn", async () => {
@@ -123,4 +125,68 @@ test("reports quota, sign-in, overload and network failures, and an interrupted 
 test("a process that dies during work gives no end", async () => {
   const { turn } = await talk();
   await expect(turn("die")).rejects.toThrow("Codex ended before turn_ended");
+});
+
+test("checks all handed messages, ended turns and the last tool result before resuming", async () => {
+  const first = await talk({ permissions: "allow" });
+  await first.turn("one");
+  await first.turn("allow");
+  const result = first.heard.findLast((event) => event.is === "activity" && event.savedCall);
+  const call = result?.is === "activity" ? result.savedCall : undefined;
+  expect(call).toBeString();
+  const session = first.ready.session;
+  const file = join(first.home, "sessions", `rollout-${session}.jsonl`);
+  await first.session.close();
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  const last = lines.at(-1) ?? "";
+  const one = { message: "one", ended: true };
+  const two = { message: "allow", ended: true };
+  const resume = (turns = [one, two]) => talk({ session, sessionCheck: { turns, call } }, first.home);
+  await (await resume()).session.close();
+
+  writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+  await (await resume([one, { ...two, ended: false }])).session.close();
+  writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n${last.slice(0, -5)}`);
+  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
+
+  const prompt = lines.findIndex((line) => line.includes('"type":"UserMessage"'));
+  writeFileSync(file, `${lines.filter((_, index) => index !== prompt).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+  writeFileSync(file, `${lines.map((line) => line.replace(',"aggregated_output":""', "")).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+});
+
+// The event and item forms were observed in Codex 0.180.0 with a local provider.
+test.each([
+  ["paginated", "search"],
+  ["legacy", "patch"],
+])("checks %s history for the completed %s", async (history, tool) => {
+  const first = await talk();
+  const session = first.ready.session;
+  const file = join(first.home, "sessions", `rollout-${session}.jsonl`);
+  await first.session.close();
+  if (history === "legacy") writeFileSync(file, '{"type":"session_meta","payload":{"history_mode":"legacy"}}\n');
+
+  const agent = await talk({ session, sessionCheck: { turns: [] } }, first.home);
+  const end = await agent.turn(tool);
+  const result = agent.heard.findLast((event) => event.is === "activity" && event.savedCall);
+  const call = tool === "search" ? "ws_fixture" : "patch_fixture";
+  expect(result).toMatchObject({ savedCall: call });
+  const turns = [{ ended: true, nativeTurn: end.nativeTurn }];
+  await agent.session.close();
+
+  const resume = () => talk({ session, sessionCheck: { turns, call } }, first.home);
+  await (await resume()).session.close();
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  writeFileSync(file, `${lines.filter((line) => !line.includes(call)).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+});
+
+test("a legacy rollout without an end cannot resume without a verification record", async () => {
+  const first = await talk();
+  await first.session.close();
+  const file = join(first.home, "sessions", `rollout-${first.ready.session}.jsonl`);
+  writeFileSync(file, '{"type":"session_meta","payload":{"history_mode":"legacy"}}\n{"type":"event_msg","payload":{"type":"task_started","turn_id":"cut"}}\n');
+  await expect(talk({ session: first.ready.session }, first.home)).rejects.toThrow("saved conversation is missing");
 });

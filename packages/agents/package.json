@@ -10,9 +10,11 @@
     "@runvo/core": "workspace:*",
     "@runvo/ports": "workspace:*",
     "@runvo/protocol": "workspace:*",
+    "stream-json": "1.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@runvo/fakes": "workspace:*"
+    "@runvo/fakes": "workspace:*",
+    "@types/stream-json": "1.7.8"
   }
 }

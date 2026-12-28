@@ -4,7 +4,7 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { AgentDriver, AgentProcess, AgentSession, Said } from "@runvo/agents";
-import { id, reached } from "@runvo/core";
+import { id, reached, sessionTurn } from "@runvo/core";
 import { SHIM_FILES, type ShimAnswer, type ShimCommand, type ShimEvent, shimCommand, shimStart } from "@runvo/protocol";
 import { z } from "zod";
 import { openLines } from "./files";
@@ -18,7 +18,7 @@ export type Surroundings = {
   folder: string;
   workspace: string;
   drivers: Record<string, AgentDriver>;
-  spawn(command: string[], options: { cwd: string; env: Record<string, string> }): ShimProcess;
+  spawn(command: string[], options: { cwd: string; env: Record<string, string>; helper?: true }): ShimProcess;
   /** Every process of the agent's user. */
   processes(): Running[];
   /** The command of `ask_human`, and the name of the socket (without a file) that it finds us at. */
@@ -71,7 +71,19 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
 
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
-  for (const event of spool.old) progress.note(event);
+  let sessionCheck = start.session ? start.sessionCheck : { turns: [] };
+  let ownerAnswer = false;
+  for (const event of spool.old) {
+    if (event.is === "ready" && event.session !== undefined && event.session !== (progress.session ?? start.session)) sessionCheck = { turns: [] };
+    if (sessionCheck) {
+      if (event.is === "turn_began" && event.turn > progress.turn) {
+        ownerAnswer = event.ownerAnswer === true;
+        sessionCheck = { ...sessionCheck, turns: [...sessionCheck.turns, { message: event.message, ended: false }] };
+      } else if (progress.active && event.is === "turn_ended" && event.turn === progress.turn) sessionCheck = sessionTurn(sessionCheck, event, ownerAnswer);
+      else if (progress.active && event.is === "activity" && event.savedCall !== undefined) sessionCheck = { ...sessionCheck, call: event.savedCall };
+    }
+    progress.note(event);
+  }
   // Whoever stopped in the middle of a turn doesn't know what the agent did. Only you may decide how it goes on.
   if (progress.over || progress.active || progress.full) return { code: Promise.resolve(progress.over ? 0 : 1), stop() {} };
 
@@ -195,7 +207,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       if (command.moreCalls) callLimit = progress.calls + command.moreCalls;
       quiet = processKeys();
       reached("shim.message_came");
-      record({ is: "turn_began", turn: progress.turn + 1, message: command.id });
+      record({ is: "turn_began", turn: progress.turn + 1, message: command.id, ...(command.ownerAnswer && { ownerAnswer: true }) });
       reached("shim.turn_noted");
       await session.send(command.text, command.id);
       return { answer: { done: true }, callLimit };
@@ -347,29 +359,45 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     await Promise.all([listenAt(control, onServer), listenAt(`\0${around.askSocket}`, onAgent)]);
     chmodSync(control, 0o660);
     const { agent: name, model, effort, permissions } = start;
-    session = await agent.start({
+    const resume = progress.turn ? progress.session : start.session;
+    if (resume && !sessionCheck) {
+      console.error("The saved conversation has no verification record.");
+      await leave(1);
+      return;
+    }
+    const started = await agent.start({
       agent: name,
       model,
       effort,
       permissions,
       // After a restart the conversation goes on where it was, if it had begun.
-      session: progress.turn ? progress.session : start.session,
+      session: resume,
+      sessionCheck,
       folder: around.workspace,
       tools: { name: "runvo", command: around.askCommand },
       spawn(command, options) {
+        if (cut) throw new Error("The shim has stopped.");
         const started = around.spawn(command, { ...options, env: { ...start.env, ...options.env } });
-        if (cli) return started;
+        if (options.helper || cli) return started;
         cli = started;
         // What it leaves behind could hold its output open.
         return { ...started, exited: started.exited.then((code) => endAll(around.processes).then(() => code)) };
       },
     });
+    if (cut) return;
+    if (!started.ok) {
+      console.error(started.problems[0]?.text ?? "The agent could not start.");
+      await leave(1);
+      return;
+    }
+    session = started.value;
     listening = listen(session.events);
     await listening;
     // The CLI has ended. Unless we wanted that, somebody else must see how it goes on.
     if (!closing && !cut) await leave(1);
   }
   run(driver).catch((error) => {
+    if (cut) return;
     console.error(error);
     void leave(1);
   });

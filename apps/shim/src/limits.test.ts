@@ -110,7 +110,7 @@ test("a CLI that doesn't pause is ended, and the program with it", async () => {
   const shim = at.start();
   await (await line(at.folder)).ask({ do: "message", text: "deaf\nrun touch did\nsleep 20000" });
   expect(await shim.exited).toBe(1);
-  expect(at.last("turn_ended")).toMatchObject({ how: "work_limit", calls: { total: 1, open: [] } });
+  expect(at.last("turn_ended")).toMatchObject({ how: "work_limit", cutOff: true, calls: { total: 1, open: [] } });
   expect(at.agents()).toEqual([]);
 });
 

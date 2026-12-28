@@ -78,7 +78,11 @@ test.each(["saving", "saved", "gone"] as const)("an answer while the checkpoint 
   await s.becomes("succeeded");
   expect(s.latest().id).toBe(attempt);
   expect(s.launches()).toHaveLength(2);
-  expect(s.launches()[1]?.spec).toMatchObject({ agent: { session: "session 1" }, files: { goOnWith: first.spec.execution } });
+  const prompt = shim.commands.find((command) => command.do === "message");
+  expect(s.launches()[1]?.spec).toMatchObject({
+    agent: { session: "session 1", sessionCheck: { turns: [{ message: prompt?.id, ended: true }] } },
+    files: { goOnWith: first.spec.execution },
+  });
   expect(s.heard()).toEqual([["Do one.", answered(question, "left")]]);
 });
 
@@ -405,8 +409,12 @@ test("a container that only waits is let go for an update; the answer starts a n
 
 async function secondConversation(change?: (s: Awaited<ReturnType<typeof story>>) => void) {
   let runner: ReturnType<typeof makeWorld>["runner"] | undefined;
+  const another = "What now?";
   const s = await story([agent("one", "    secrets: [HIDDEN]\n")], {
-    think: (heard) => (heard.length === 1 && heard[0] === "Do one." ? { asks: ["Which way?"], holds: true } : {}),
+    think: (heard) => {
+      if (heard.length !== 1) return {};
+      return heard[0] === "Do one." ? { asks: ["Which way?"], holds: true } : { asks: [another] };
+    },
     vault: fakeVault(),
     prepare: (world) => {
       runner = world.runner;
@@ -414,7 +422,7 @@ async function secondConversation(change?: (s: Awaited<ReturnType<typeof story>>
     change: (backend) => ({
       async launch(spec) {
         const answer = await backend.launch(spec);
-        if (spec.agent?.session) runner?.end(spec.execution, { success: false });
+        if (spec.agent?.session === "session 1") runner?.end(spec.execution, { success: false });
         return answer;
       },
     }),
@@ -422,10 +430,12 @@ async function secondConversation(change?: (s: Awaited<ReturnType<typeof story>>
   await s.becomes("running");
   await s.until(() => s.asks().length === 1);
   const shim = [...s.world.runner.shims.values()][0];
-  const tell = (id: string, activity: Pick<Activity, "kind" | "title" | "result">) => shim?.emit({ is: "activity", activity: { id, status: "done", begin: 0, ...activity } });
+  const tell = (id: string, activity: Pick<Activity, "kind" | "title" | "result">, savedCall?: string) =>
+    shim?.emit({ is: "activity", activity: { id, status: "done", begin: 0, ...activity }, savedCall });
   tell("said", { kind: "message", title: "It uses…", result: "It uses verylonghiddenvalue here." });
   tell("thought", { kind: "thinking", title: "Hmm", result: "a private thought" });
-  tell("read", { kind: "command", title: "cat a.ts", result: { text: "const a = 1" } });
+  tell("read", { kind: "command", title: "cat a.ts", result: { text: "const a = 1" } }, "read");
+  tell("usage", { kind: "usage", title: "Tokens used" }, undefined);
   shim?.emit({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 2, open: [], failed: [] }, used: { calls: 2, milliseconds: 0 } });
   await s.becomes("waiting_input");
   await s.services().agents.rest();
@@ -433,8 +443,23 @@ async function secondConversation(change?: (s: Awaited<ReturnType<typeof story>>
   change?.(s);
   await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next());
   // The second try comes after some minutes.
-  await s.until(() => s.latest().state === "succeeded", 3000);
+  await s.until(() => s.asks().some((ask) => ask.id === askIdOf(another)) && s.latest().agent?.active === false, 3000);
+  const [first, retry, retried, fresh] = s.launches();
   expect(s.launches().map(({ spec }) => spec.agent?.session)).toEqual([undefined, "session 1", "session 1", undefined]);
+  const previous = first && s.world.runner.shims.get(first.spec.execution)?.commands.find((command) => command.do === "message");
+  const replacement = fresh && s.world.runner.shims.get(fresh.spec.execution)?.commands.find((command) => command.do === "message");
+  expect(previous?.id).toBeString();
+  expect(replacement?.id).toBeString();
+  for (const one of [retry, retried]) {
+    expect(one?.spec.agent?.sessionCheck).toEqual({ turns: [{ message: previous?.id, ended: true }], call: "read" });
+  }
+  expect(fresh?.spec.agent?.sessionCheck).toBeUndefined();
+  await s.services().agents.rest();
+  await s.quiet();
+  expect((await s.services().inbox["inbox.answer"](who, { id: askIdOf(another), text: "go" }, s.next())).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(s.launches()[4]?.spec.agent).toMatchObject({ session: "session 2", sessionCheck: { turns: [{ message: replacement?.id, ended: true }] } });
+  expect(s.launches()[4]?.spec.agent?.sessionCheck?.call).toBeUndefined();
   return s.heard()[1]?.[0] ?? "";
 }
 
@@ -504,6 +529,10 @@ test("each Resume of an unclear step goes on from what was done last, also when 
   await s.until(() => s.latest().state === "succeeded", 2000);
   const launches = s.launches().map(({ spec }) => spec);
   expect(launches.map((spec) => spec.files.goOnWith)).toEqual([undefined, launches[0]?.execution, launches[1]?.execution]);
+  const handed = launches.slice(0, 2).map((spec) => s.world.runner.shims.get(spec.execution)?.commands.find((command) => command.do === "message")?.id);
+  expect(handed).toEqual([expect.any(String), expect.any(String)]);
+  expect(launches[1]?.agent?.sessionCheck).toEqual({ turns: [{ message: handed[0], ended: false }] });
+  expect(launches[2]?.agent?.sessionCheck).toEqual({ turns: handed.map((message) => ({ message, ended: false })) });
   expect(s.world.broken()).toEqual([]);
 });
 
@@ -699,3 +728,56 @@ test("many activities are saved together, and pages hear only of what they can s
   await s.until(() => s.asks().length === 1);
   expect(told(full)).toBeGreaterThan(0);
 }, 30_000);
+
+test("the start file requires no message from a turn that ended early without doing work", async () => {
+  const s = await story([agent("one")], { think: (heard) => (heard.length === 1 ? { how: "error" } : {}) });
+  await s.becomes("waiting_input");
+  const first = s.launches()[0];
+  if (!first) throw new Error("No container");
+  s.world.runner.end(first.spec.execution, { success: false });
+  await s.until(() => s.launches().length === 2, 2000);
+  expect(s.launches()[1]?.spec.agent).toMatchObject({ session: "session 1", sessionCheck: { turns: [] } });
+});
+
+test("a killed work-limit turn requires its message and result without requiring an end", async () => {
+  const s = await story([agent("one")], { think: (heard) => (heard.length === 1 ? { holds: true } : {}) });
+  await s.until(() => s.latest().agent?.active === true);
+  const execution = s.launches()[0]?.spec.execution;
+  const shim = execution && s.world.runner.shims.get(execution);
+  if (!execution || !shim) throw new Error("No container");
+  const message = shim.commands.find((command) => command.do === "message")?.id;
+  shim.emit({ is: "activity", activity: { id: "read", kind: "tool_call", status: "done", title: "Read", begin: 0 }, savedCall: "read" });
+  shim.emit({ is: "turn_ended", turn: 1, how: "work_limit", cutOff: true, calls: { total: 1, open: [], failed: [] }, used: { calls: 1, milliseconds: 1 } });
+  await s.until(() => s.asks()[0]?.kind === "work_limit");
+  s.world.runner.end(execution, { success: false });
+  await s.quiet();
+  expect((await s.services().inbox["inbox.allow_more_work"](who, { id: s.asks()[0]?.id ?? askIdOf(""), goOn: true }, s.next())).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(s.launches()[1]?.spec.agent?.sessionCheck).toEqual({ turns: [{ message, ended: false }], call: "read" });
+});
+
+test.each([false, true])("an answer refused before it reaches the CLI is excluded on Resume (send again: %s)", async (sendAgain) => {
+  const s = await story([agent("one")], { think: (heard) => (heard.length === 1 ? { asks: [question] } : heard.length === 2 ? { holds: true } : {}) });
+  await s.becomes("waiting_input");
+  await s.services().agents.rest();
+  await s.quiet();
+  expect((await s.services().inbox["inbox.answer"](who, { id: askIdOf(question), text: "left" }, s.next())).ok).toBe(true);
+  await s.until(() => s.latest().agent?.active === true);
+  const [first, second] = s.launches();
+  const message = first && s.world.runner.shims.get(first.spec.execution)?.commands.find((command) => command.do === "message")?.id;
+  const shim = second && s.world.runner.shims.get(second.spec.execution);
+  if (!shim) throw new Error("No container");
+  shim.emit({ is: "turn_ended", turn: 1, how: "sign_in", promptRefused: true, calls: { total: 0, open: [], failed: [] }, used: { calls: 0, milliseconds: 1 } });
+  await s.becomes("lost");
+  await s.quiet();
+  await s.signIn("me@example.com");
+  expect((await s.press("resume_step", "one", sendAgain)).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(s.launches()[2]?.spec.agent?.sessionCheck).toEqual({ turns: [{ message, ended: true }] });
+  expect(
+    s
+      .heard()
+      .flat()
+      .filter((text) => text.includes("Answer: left")),
+  ).toHaveLength(sendAgain ? 2 : 1);
+});

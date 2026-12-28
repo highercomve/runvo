@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { type Activity, type AskId, id as idType } from "@runvo/core";
+import { type Activity, type AskId, id as idType, ok, type Result, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
-import { linesOf, parse } from "../claude/messages";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
+import { checkFile, unreadableSession } from "../saved";
+import { transcript } from "../transcript";
 import { activityFor, approvalText } from "./activity";
-import { APP_SERVER, connect, events, fields, initialize, type Message, rows, text } from "./messages";
+import { APP_SERVER, connect, events, fields, initialize, type Message, text } from "./messages";
 
 const askId = idType<"ask">();
 const env = AGENT_HOMES.codex?.env ?? {};
@@ -29,8 +30,11 @@ const uuidOf = (id: string): string => {
 
 export const codex: AgentDriver = { agent: "codex", start };
 
-async function start(options: StartOptions): Promise<AgentSession> {
+async function start(options: StartOptions): Promise<Result<AgentSession>> {
   const { folder, tools } = options;
+  const history = options.session && (await rollout(options, options.session, options.sessionCheck));
+  if (options.session && !history) return unreadableSession();
+  const paginated = !history || history.paginated;
   const project = `projects.${JSON.stringify(folder)}.trust_level="untrusted"`;
   const cli = options.spawn([...APP_SERVER, "--log-dir", `${env.CODEX_HOME}/log`, "-c", project], { cwd: folder, env });
   const said = events<Said>();
@@ -44,9 +48,11 @@ async function start(options: StartOptions): Promise<AgentSession> {
   let current: string | undefined;
   let open = true;
   let interrupted = false;
+  let lastMessage: string | undefined;
+  let cutOffMessage: string | undefined;
   const wire = connect(cli, receive);
 
-  const show = (activity: Activity) => said.push({ is: "activity", activity });
+  const show = (activity: Activity, savedCall?: string) => said.push({ is: "activity", activity, ...(savedCall && { savedCall }) });
   const answer = (id: number | string, allow: boolean) => wire.write({ id, result: { decision: allow ? "accept" : "decline" } });
   const ready = () => said.push({ is: "ready", session, ...(model && { model }) });
   const over = wire.over.then(() => {
@@ -55,7 +61,10 @@ async function start(options: StartOptions): Promise<AgentSession> {
     asks.clear();
     if (current && interrupted) {
       const turn = turns.get(current);
-      if (turn) finish(turn, { how: "error", reason: "It was interrupted." });
+      if (turn) {
+        cutOffMessage = lastMessage;
+        finish(turn, { how: "error", reason: "It was interrupted.", cutOff: true });
+      }
     }
     said.close();
   });
@@ -121,11 +130,11 @@ async function start(options: StartOptions): Promise<AgentSession> {
     if (!["message", "thinking", "question", "unknown"].includes(activity.kind)) {
       turn.calls.set(activity.id, { activity, open: !completed, declined: item.status === "declined", changes: item.changes ?? before?.changes });
     }
-    show(activity);
+    show(activity, completed && hasResult(item, paginated) ? activity.id : undefined);
     if (completed) for (const ask of asks.values()) if (ask.turn === turn && ask.item === id) settle(ask, Boolean(ask.decision));
   }
 
-  function finish(turn: Turn, why: Pick<End, "how" | "reason" | "until">) {
+  function finish(turn: Turn, why: Pick<End, "how" | "reason" | "until" | "cutOff">) {
     for (const ask of asks.values()) {
       if (ask.turn !== turn) continue;
       if (!ask.decision?.allow) settle(ask, false);
@@ -139,6 +148,7 @@ async function start(options: StartOptions): Promise<AgentSession> {
     for (const { activity } of open) show({ ...activity, status: "failed", end: Date.now(), result: "It gave no result before the turn ended." });
     said.push({
       is: "turn_ended",
+      ...(!why.cutOff && { nativeTurn: turn.id }),
       ...why,
       ...(turn.text && { text: turn.text }),
       calls: {
@@ -208,46 +218,9 @@ async function start(options: StartOptions): Promise<AgentSession> {
     }
   }
 
-  async function rollout(thread: string, message?: string): Promise<boolean> {
-    if (!sessionId.test(thread)) return false;
-    const script = 'f=$(find "$CODEX_HOME/sessions" -type f -name "*-$0.jsonl" -print -quit) && [ -n "$f" ] && sync "$f" && exec cat "$f"';
-    const reading = options.spawn(["sh", "-c", script, thread], { cwd: folder, env });
-    reading.closeInput();
-    const found = new Set<string>();
-    let last: string | undefined;
-    let ended = false;
-    for await (const line of linesOf(reading.output)) {
-      const entry = fields(parse(line));
-      if (!entry.type) {
-        reading.kill();
-        return false;
-      }
-      if (entry.type !== "event_msg") continue;
-      const payload = fields(entry.payload);
-      const turn = text(payload.turn_id);
-      if (!turn) continue;
-      if (payload.type === "task_started") {
-        last = turn;
-        ended = false;
-      }
-      const item = fields(payload.item);
-      if (message && payload.type === "item_completed" && item.type === "UserMessage" && item.client_id === message) found.add(turn);
-      if (payload.type === "task_complete" || payload.type === "turn_aborted") {
-        if (turn === last) ended = true;
-        if (found.has(turn)) {
-          reading.kill();
-          return true;
-        }
-      }
-    }
-    const code = await reading.exited;
-    return !message && ended && code === 0;
-  }
-
   try {
     await wire.request("initialize", initialize);
     wire.write({ method: "initialized" });
-    if (options.session && !(await rollout(options.session))) throw new Error("Codex’s session is missing or cut off.");
     const [command = "", ...args] = tools.command;
     const config = {
       projects: { [folder]: { trust_level: "untrusted" } },
@@ -256,7 +229,7 @@ async function start(options: StartOptions): Promise<AgentSession> {
     };
     const result = fields(
       await wire.request(options.session ? "thread/resume" : "thread/start", {
-        ...(options.session && { threadId: options.session, excludeTurns: true }),
+        ...(options.session ? { threadId: options.session, excludeTurns: true } : { historyMode: "paginated" }),
         ...(options.model && { model: options.model }),
         cwd: folder,
         approvalPolicy: options.permissions === "allow" ? "never" : "untrusted",
@@ -275,9 +248,10 @@ async function start(options: StartOptions): Promise<AgentSession> {
     throw error;
   }
 
-  return {
+  return ok<AgentSession>({
     events: said.stream,
     async send(text, id) {
+      lastMessage = id;
       ++sending;
       try {
         await wire.request("turn/start", { threadId: session, clientUserMessageId: uuidOf(id), input: [{ type: "text", text, text_elements: [] }] });
@@ -302,15 +276,125 @@ async function start(options: StartOptions): Promise<AgentSession> {
       interrupted = true;
       await wire.request("turn/interrupt", { threadId: session, turnId: current }).catch(() => {});
     },
-    saved(message) {
-      return rollout(session, uuidOf(message));
+    async saved(message) {
+      return !!(await rollout(options, session, { turns: [{ message, ended: message !== cutOffMessage }] }, true));
     },
     async close() {
       if (open) cli.closeInput();
       if (!(await Promise.race([over.then(() => true), Bun.sleep(10_000).then(() => false)]))) cli.kill();
       await over;
     },
-  };
+  });
+}
+
+// Paginated history records completed calls as one entry with both the call and its result.
+function hasResult(item: Record<string, unknown>, paginated: boolean): boolean {
+  switch (item.type) {
+    case "CommandExecution":
+    case "commandExecution":
+      return typeof (item.exit_code ?? item.exitCode) === "number" || typeof (item.aggregated_output ?? item.aggregatedOutput) === "string";
+    case "McpToolCall":
+    case "mcpToolCall":
+      return item.result != null || item.error != null;
+    case "DynamicToolCall":
+    case "dynamicToolCall":
+      return paginated && typeof item.success === "boolean";
+    case "FileChange":
+    case "fileChange":
+      return item.status != null;
+    case "CollabAgentToolCall":
+    case "collabAgentToolCall":
+      return paginated && item.status != null && item.status !== "inProgress" && item.status !== "in_progress";
+    case "ImageGeneration":
+    case "imageGeneration":
+      return item.result != null;
+    case "WebSearch":
+    case "webSearch":
+      return item.action != null || item.results != null;
+    default:
+      return false;
+  }
+}
+
+async function rollout(options: StartOptions, session: string, check?: SessionCheck, checkpoint = false) {
+  if (!sessionId.test(session)) return;
+  const script = 'f=$(find "$CODEX_HOME/sessions" -type f -name "*-$0.jsonl" -print -quit) && [ -n "$f" ] && sync "$f" && exec cat "$f"';
+  return checkFile(options, ["sh", "-c", script, session], options.folder, env, async (reader) => {
+    reader.closeInput();
+    const messages = new Map((check?.turns ?? []).flatMap((turn) => (turn.message === undefined ? [] : [[uuidOf(turn.message), turn] as const])));
+    const ends = new Set((check?.turns ?? []).flatMap(({ nativeTurn, ended }) => (nativeTurn && ended ? [nativeTurn] : [])));
+    const waiting = new Set<string>();
+    let current: string | undefined;
+    let paginated = false;
+    let call = check?.call === undefined;
+    let lastEnded = false;
+    for await (const row of transcript(reader.output, {
+      type: true,
+      payload: {
+        type: true,
+        turn_id: true,
+        client_id: true,
+        call_id: true,
+        history_mode: true,
+        result: true,
+        results: true,
+        output: true,
+        success: true,
+        action: true,
+        status: true,
+        item: { id: true, type: true, client_id: true, exit_code: true, aggregated_output: true, result: true, error: true, success: true, status: true, action: true, results: true },
+      },
+    })) {
+      const entry = fields(row);
+      if (typeof entry.type !== "string") return;
+      const payload = fields(entry.payload);
+      if (entry.type === "session_meta") paginated = payload.history_mode === "paginated";
+      if (
+        !paginated &&
+        check?.call !== undefined &&
+        entry.type === "response_item" &&
+        payload.call_id === check.call &&
+        (payload.type === "function_call_output" || payload.type === "custom_tool_call_output") &&
+        payload.output != null
+      )
+        call = true;
+      if (entry.type !== "event_msg") continue;
+      if (payload.type === "task_started" || payload.type === "turn_started") {
+        current = text(payload.turn_id);
+        lastEnded = false;
+      }
+      const turn = text(payload.turn_id) ?? current;
+      const item = fields(payload.item);
+      const message = text(payload.type === "user_message" ? payload.client_id : payload.type === "item_completed" && item.type === "UserMessage" ? item.client_id : undefined);
+      const required = message === undefined ? undefined : messages.get(message);
+      if (message !== undefined && required) {
+        if (required.ended) {
+          if (turn === undefined || (required.nativeTurn !== undefined && required.nativeTurn !== turn)) return;
+          waiting.add(turn);
+        }
+        messages.delete(message);
+      }
+      if (turn && (payload.type === "task_complete" || payload.type === "turn_complete" || payload.type === "turn_aborted")) {
+        ends.delete(turn);
+        waiting.delete(turn);
+        if (current === turn) {
+          current = undefined;
+          lastEnded = true;
+        }
+      }
+      if (checkpoint && !messages.size && !waiting.size && !ends.size) return { paginated };
+      if (check?.call !== undefined) {
+        if (payload.type === "item_completed" && item.id === check.call && hasResult(item, paginated)) call = true;
+        if (payload.call_id === check.call) {
+          if (payload.type === "mcp_tool_call_end" && payload.result != null) call = true;
+          if (payload.type === "patch_apply_end" && typeof payload.success === "boolean") call = true;
+          if (payload.type === "web_search_end" && (payload.action != null || payload.results != null)) call = true;
+          if (payload.type === "image_generation_end" && typeof payload.status === "string") call = true;
+        }
+      }
+    }
+    if ((await reader.exited) === 0 && !messages.size && !waiting.size && !ends.size && call && (check || lastEnded)) return { paginated };
+  });
 }
 
 function resetAt(snapshots: unknown[]): number | undefined {

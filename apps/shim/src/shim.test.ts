@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, chmodSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanUp, done, lab, line, no, token, until } from "./lab-line";
 
@@ -56,7 +56,7 @@ test("a repeated command gets the same answer and is carried out once, also afte
   shim.kill("SIGKILL");
   await shim.exited;
   const number = at.events().length;
-  at.start();
+  const restarted = at.start();
   await until("it is ready again", () => at.count("ready") === 2);
   const again = await line(at.folder, number);
   expect(await again.ask(prompt, "same")).toEqual(done);
@@ -68,6 +68,14 @@ test("a repeated command gets the same answer and is carried out once, also afte
   expect(at.events().map((one) => one.number)).toEqual(at.events().map((_, i) => i + 1));
   expect(at.last("turn_ended")?.turn).toBe(2);
   expect(readFileSync(at.file("times"), "utf8")).toBe("x\n");
+
+  restarted.kill("SIGKILL");
+  await restarted.exited;
+  const transcript = join(at.folder, "home", "projects", "-w", `${at.last("ready")?.session}.jsonl`);
+  const lines = readFileSync(transcript, "utf8").trimEnd().split("\n");
+  writeFileSync(transcript, `${lines.slice(0, -1).join("\n")}\n`);
+  expect(await at.start().exited).toBe(1);
+  expect(at.count("ready")).toBe(2);
 });
 
 test("killed just before the turn is noted: the agent got nothing, and the repeated message is given once", async () => {
@@ -253,8 +261,66 @@ test("the step's variables reach the agent and nothing before it, and ours win",
 });
 
 test("a conversation that is missing: no turn is claimed, the reason is shown, and the program ends", async () => {
-  const at = lab({ session: crypto.randomUUID() });
+  const at = lab({ session: crypto.randomUUID(), sessionCheck: { turns: [] } });
+  const shim = at.start();
+  expect(await shim.exited).toBe(1);
+  expect(at.events()).toEqual([]);
+  expect(await new Response(shim.stderr).text()).toBe("The saved conversation is missing, incomplete, or unreadable.\n");
+});
+
+test("a cut conversation exits before ready and before giving a queued message to the CLI", async () => {
+  const previous = lab();
+  const old = previous.start();
+  const server = await line(previous.folder);
+  await server.ask({ do: "message", text: "say Hello" }, "prompt");
+  await until("the turn ends", () => previous.count("turn_ended") === 1);
+  await server.ask({ do: "checkpoint", turn: 1 });
+  expect(await old.exited).toBe(0);
+
+  const session = previous.last("ready")?.session;
+  const at = lab({ session, sessionCheck: { turns: [{ message: "prompt", ended: true }] } });
+  const projects = join(at.folder, "home", "projects", "-w");
+  mkdirSync(projects, { recursive: true });
+  const transcript = readFileSync(join(previous.folder, "home", "projects", "-w", `${session}.jsonl`), "utf8");
+  writeFileSync(join(projects, `${session}.jsonl`), transcript.slice(0, -10));
+
+  const shim = at.start({ LAB_HOLD_READER: "1" });
+  (await line(at.folder)).send({ do: "message", text: "say Must not arrive" });
+  writeFileSync(join(at.folder, "read-now"), "");
+
+  expect(await shim.exited).toBe(1);
+  expect(at.events()).toEqual([]);
+  expect(at.given("Must not arrive")).toBe(0);
+  expect(await new Response(shim.stderr).text()).toBe("The saved conversation is missing, incomplete, or unreadable.\n");
+});
+
+test("a session from before verification uses the conversation load failure path", async () => {
+  const old = lab();
+  const shim = old.start();
+  const server = await line(old.folder);
+  await server.ask({ do: "message", text: "say Hello" });
+  await until("the turn ends", () => old.count("turn_ended") === 1);
+  await server.ask({ do: "checkpoint", turn: 1 });
+  expect(await shim.exited).toBe(0);
+
+  const session = old.last("ready")?.session;
+  const at = lab({ session });
+  const projects = join(at.folder, "home", "projects", "-w");
+  mkdirSync(projects, { recursive: true });
+  writeFileSync(join(projects, `${session}.jsonl`), readFileSync(join(old.folder, "home", "projects", "-w", `${session}.jsonl`)));
   expect(await at.start().exited).toBe(1);
-  expect(at.kinds()).toEqual([]);
-  expect(at.last("activity")?.activity).toMatchObject({ kind: "error", title: expect.stringContaining("No conversation found") });
+  expect(at.events()).toEqual([]);
+});
+
+test("a stalled startup file reader is killed at the verification deadline", async () => {
+  const at = lab({ session: crypto.randomUUID(), sessionCheck: { turns: [] } });
+  const start = performance.now();
+  const shim = at.start({ LAB_HOLD_READER: "1" });
+  (await line(at.folder)).send({ do: "message", text: "say Must not arrive" });
+
+  expect(await Promise.race([shim.exited, Bun.sleep(32_000).then(() => "deadline missed")])).toBe(1);
+  expect(performance.now() - start).toBeGreaterThan(28_000);
+  expect(at.events()).toEqual([]);
+  expect(at.given("Must not arrive")).toBe(0);
+  expect(at.agents()).toEqual([]);
 });

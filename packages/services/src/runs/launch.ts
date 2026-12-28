@@ -106,7 +106,7 @@ function programOf(tx: ReadTx, { pipeline, version }: Row<"runs">, step: ScriptS
   const login = loginOf(tx, agent);
   const offered = login ? modelOffered(step, name, login) : ok(null);
   if (!offered.ok) return offered;
-  const session = attempt.agent?.session;
+  const { session, sessionCheck } = attempt.agent ?? {};
   const callLimit = callLimitOf(step);
   return ok({
     kind: "agent" as const,
@@ -115,7 +115,10 @@ function programOf(tx: ReadTx, { pipeline, version }: Row<"runs">, step: ScriptS
       agent,
       ...(model && { model }),
       ...(effort && { effort }),
-      ...(session && { session }),
+      ...(session && {
+        session,
+        ...(sessionCheck && { sessionCheck: { ...sessionCheck, turns: sessionCheck.turns.filter(({ message, ended }) => message !== undefined || ended) } }),
+      }),
       permissions: step.interaction?.permissions ?? ("allow" as const),
       callLimit: attempt.agent ? Math.max(1, agentLeft(attempt.agent, { callLimit }).calls) : callLimit,
     },
