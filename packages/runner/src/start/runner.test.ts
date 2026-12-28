@@ -705,9 +705,11 @@ test.concurrent("after a crash an agent keeps its start fence and the spool deci
   const vanished = t.left("start_sent", undefined, { agent: true });
   const rebooted = t.left("start_sent", "exited", { agent: true, witness: "earlier-boot 1" }, 0);
   const idle = t.left("start_sent", undefined, { agent: true });
+  const saveFailed = t.left("start_sent", "exited", { agent: true }, 0);
   for (const [execution, state] of [
     [rebooted, "finished"],
     [idle, "ready"],
+    [saveFailed, "checkpoint_failed"],
   ] as const) {
     const path = join(run, "steps", execution);
     mkdirSync(path, { recursive: true });
@@ -723,6 +725,7 @@ test.concurrent("after a crash an agent keeps its start fence and the spool deci
   expect(await over(runner, exited)).toMatchObject({ ending: { known: true, success: true }, spool: "complete" });
   expect(await over(runner, rebooted)).toMatchObject({ ending: { known: false }, result: "lost", spool: "complete" });
   expect(await over(runner, idle)).toMatchObject({ ending: { known: false }, spool: "complete" });
+  expect(await over(runner, saveFailed)).toMatchObject({ ending: { known: true, success: false, reason: "checkpoint_failed" }, log: "complete", spool: "complete" });
   expect(await Array.fromAsync(runner.read_spool(exited, 0))).toEqual([finished]);
   expect(t.asked).not.toContain("start");
 });

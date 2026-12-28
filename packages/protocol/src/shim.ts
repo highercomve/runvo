@@ -40,6 +40,7 @@ export type ShimEvent = { number: number; at: c.Time } & (
   /** A permission is over: the CLI took your no or stopped waiting, or what you allowed has ended (as in agent.model.ts). That the CLI took a decision says the answer to `decide`. */
   | { is: "settled"; ask: c.AskId }
   | { is: "checkpointed" }
+  | { is: "checkpoint_failed" }
   | { is: "finished"; output: string }
   /** The spool had no room for what came next. Always the last event: the shim ends everything, and a turn stays open. */
   | { is: "log_limit" }

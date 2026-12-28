@@ -40,6 +40,10 @@ async function tell(story: Story, kills: (life: number) => number): Promise<{ po
   let run: RunId | undefined;
   const acts = [...(story.acts ?? [])];
   const owner = async () => {
+    for (const { spec, facts } of world.runner.executions.values()) {
+      const shim = world.runner.shims.get(spec.execution);
+      if (facts.state === "running" && shim?.commands.some((command) => command.do === "checkpoint")) shim.emit({ is: "checkpointed" });
+    }
     if (program.dead) {
       program = world.live(kills(lives++));
       world.boot(program);
@@ -120,7 +124,7 @@ const stories: Record<string, Story> = {
     think: (heard) => (heard.length === 1 ? { how: "work_limit", calls: ["a", "b", "c"] } : {}),
     acts: [
       {
-        when: ({ agent: facts }) => facts?.waits.some((wait) => wait.for === "work_limit") === true,
+        when: ({ quiet, agent: facts }) => quiet && facts?.waits.some((wait) => wait.for === "work_limit") === true,
         act: async ({ inbox }) => {
           const listed = await inbox["inbox.list"](who, {}, request("list"));
           const ask = listed.ok ? listed.value.items.find((item) => item.kind === "work_limit") : undefined;

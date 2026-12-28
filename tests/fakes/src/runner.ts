@@ -88,7 +88,7 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
       const event: ShimNotice = { ...notice, number: events.length + 1, at: notice.at ?? 0 };
       events.push(event);
       published?.(event);
-      if (notice.is === "finished" || notice.is === "checkpointed") ended = true;
+      if (notice.is === "finished" || notice.is === "checkpointed" || notice.is === "checkpoint_failed") ended = true;
       wake();
     },
     answerWith(answer: Answer) {

@@ -14,7 +14,7 @@ export function newProgress() {
     number: 0,
     turn: 0,
     active: false,
-    /** The container's work is over: finished or checkpointed. */
+    /** The container's work is over. */
     over: false,
     /** The spool is full, so nothing may go on. */
     full: false,
@@ -78,7 +78,7 @@ export function newProgress() {
       }
       if (event.is === "settled") now.permissions.delete(event.ask);
       if (event.is === "log_limit") now.full = true;
-      if (event.is === "finished" || event.is === "checkpointed") now.over = true;
+      if (event.is === "finished" || event.is === "checkpointed" || event.is === "checkpoint_failed") now.over = true;
     },
   };
   return now;

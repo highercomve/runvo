@@ -16,6 +16,8 @@ export function fakeBackend(): Backend & {
   /** The script writes a line. */
   say(execution: ExecutionId, text: string, stream?: "out" | "err"): void;
   end(execution: ExecutionId, how: { success: boolean; output?: string } | "unknown"): void;
+  /** Saves the checkpoint event while leaving the container running until `end`. */
+  holdCheckpointExit(execution: ExecutionId): void;
   /** The next answer to this request is lost: "before" it was done, or "after". */
   lose(request: keyof RunnerRequests, when: "before" | "after"): void;
   /** Everything fails until it is on again. */
@@ -29,6 +31,7 @@ export function fakeBackend(): Backend & {
   const startKeys = new Map<string, string | undefined>();
   const liveClaims = new Map<string, string>();
   const runningOriginals = new Set<string>();
+  const heldCheckpoints = new Set<ExecutionId>();
   const listeners = new Set<(now: boolean) => void>();
   /** Stopped before they were ever launched: they never start. */
   const fencedBefore = new Set<ExecutionId>();
@@ -73,9 +76,9 @@ export function fakeBackend(): Backend & {
           spec.execution,
           fakeShim((event) => {
             const e = find(spec.execution);
-            if (event.is === "finished" || event.is === "checkpointed") {
+            if (event.is === "finished" || event.is === "checkpoint_failed" || (event.is === "checkpointed" && !heldCheckpoints.has(spec.execution))) {
               if (event.is === "finished") e.output = event.output;
-              over(e, { known: true, success: event.is === "finished", endedBeforeSignal: true, ...(event.is === "checkpointed" && { reason: "checkpointed" }) });
+              over(e, { known: true, success: event.is === "finished", endedBeforeSignal: true, ...(event.is !== "finished" && { reason: event.is }) });
             }
             e.facts = { ...e.facts, spool: e.facts.state === "over" ? "complete" : event.number };
           }),
@@ -197,9 +200,11 @@ export function fakeBackend(): Backend & {
       const e = find(id);
       if (e.facts.state !== "running") throw new Error("it isn't running");
       if (how !== "unknown") e.output = how.output ?? "";
+      heldCheckpoints.delete(id);
       shims.get(id)?.loseLine();
       over(e, how === "unknown" ? { known: false } : { known: true, success: how.success, endedBeforeSignal: true });
     },
+    holdCheckpointExit: (id: ExecutionId) => void heldCheckpoints.add(id),
     lose: (request: keyof RunnerRequests, when: "before" | "after") => void losses.push({ request, when }),
     power(on: boolean) {
       up = on;

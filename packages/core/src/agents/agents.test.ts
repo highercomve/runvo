@@ -19,7 +19,7 @@ function agent(options: Partial<AgentSettings> = {}) {
     facts = result.facts;
     return result.jobs;
   }
-  const spool = (event: Spool) => next({ is: "spool", event: { ...event, number: ++sequence, at: now } });
+  const spool = (event: Spool, at = now) => next({ is: "spool", event: { ...event, number: ++sequence, at } });
   const launch = () => {
     sequence = 0;
     next({ is: "launch" });
@@ -135,8 +135,8 @@ test("interactive finish waits for questions, and finish names the last known tu
   const a = agent({ interactive: true });
   a.launch();
   a.begin(1);
-  a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which one?" });
-  expect(a.ended(1, "normal", 0)).toEqual([]);
+  expect(a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which one?" })).toContainEqual({ do: "agent_time", at: 10 * minute });
+  a.ended(1, "normal", 0);
   expect(command(a.next({ is: "answer", ask: ask(1), text: "Red" }))).toMatchObject({ do: "message", text: "You asked: Which one?\nAnswer: Red" });
   a.begin(2);
   const wait = a.ended(2, "normal", 0).find((job) => job.do === "agent_open")?.wait;
@@ -194,15 +194,215 @@ test("checking output can ask for one correction and cannot finish a newer turn"
   expect(a.state).toBe("failed");
 });
 
-test("two answers in one message each name their question", () => {
-  const a = agent();
+test("answers on both sides of a checkpoint name their questions in answer order", () => {
+  const a = agent({ waitMs: 30 * minute });
   a.launch();
   a.begin(1);
   a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which colour?" });
   a.spool({ is: "asks", ask: ask(2), kind: "question", text: "Which animal?" });
   a.ended(1, "normal", 2);
   expect(command(a.next({ is: "answer", ask: ask(2), text: "otter" }))).toBeUndefined();
-  expect(command(a.next({ is: "answer", ask: ask(1), text: "teal" }))).toMatchObject({ text: "You asked: Which animal?\nAnswer: otter\n\nYou asked: Which colour?\nAnswer: teal" });
+  expect(command(a.time(10 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  expect(a.state).toBe("waiting_input");
+  expect(command(a.next({ is: "answer", ask: ask(1), text: "teal" }))).toBeUndefined();
+  expect(command(a.launch())).toMatchObject({ text: "You asked: Which animal?\nAnswer: otter\n\nYou asked: Which colour?\nAnswer: teal" });
+});
+
+function waiting(onTimeout: AgentSettings["onTimeout"] = "fail", deliveredAt = minute) {
+  const a = agent({ waitMs: 30 * minute, onTimeout });
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which way?" });
+  a.advance(deliveredAt);
+  expect(a.spool({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 1, open: [], failed: [] } }, minute)).toContainEqual({ do: "agent_time", at: 11 * minute });
+  return a;
+}
+
+test("a turn end read late gives grace from when the turn ended", () => {
+  const a = waiting("fail", 8 * minute);
+  expect(a.time(10 * minute)).toEqual([]);
+  expect(command(a.time(11 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
+});
+
+test("a turn begun during a checkpoint gets a new grace period after the refusal", () => {
+  const a = waiting();
+  const checkpoint = command(a.time(11 * minute));
+  if (!checkpoint) throw new Error("No checkpoint command");
+  a.spool({ is: "turn_began", turn: 2 });
+  a.spool({ is: "asks", ask: ask(2), kind: "question", text: "Which colour?" });
+  a.advance(12 * minute);
+  a.ended(2, "normal", 0);
+  expect(command(a.next({ is: "command_refused", id: checkpoint.id, why: "newer_turn" }))).toBeUndefined();
+  expect(a.time(22 * minute - 1)).toEqual([]);
+  expect(command(a.time(22 * minute))).toMatchObject({ do: "checkpoint", turn: 2 });
+});
+
+test("an idle container's grace period moves with the newest wait", () => {
+  const a = waiting();
+  a.advance(3 * minute);
+  expect(a.spool({ is: "asks", ask: ask(2), kind: "question", text: "Which colour?" }, 2 * minute)).toContainEqual({ do: "agent_time", at: 12 * minute });
+  expect(a.time(11 * minute)).toEqual([]);
+  expect(command(a.time(12 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
+});
+
+test.each(["before", "saving", "saved", "gone"] as const)("an answer arrives once when the checkpoint is %s", (when) => {
+  const a = waiting();
+  const answer = { is: "answer", ask: ask(1), text: "Left" } as const;
+  const expected = { do: "message", text: "You asked: Which way?\nAnswer: Left" };
+  a.advance(11 * minute - 1);
+  if (when === "before") {
+    expect(command(a.next(answer))).toMatchObject(expected);
+    expect(a.time(11 * minute)).toEqual([]);
+  } else {
+    expect(command(a.time(11 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
+    if (when === "saved" || when === "gone") a.spool({ is: "checkpointed" });
+    if (when === "gone") {
+      a.gone();
+      expect(a.state).toBe("waiting_input");
+    }
+    expect(command(a.next(answer))).toBeUndefined();
+    if (when === "saving") a.spool({ is: "checkpointed" });
+    if (when !== "gone") a.gone();
+    expect(a.state).toBe("pending");
+    expect(a.facts.session).toBe("session-1");
+    expect(command(a.launch())).toMatchObject(expected);
+  }
+  expect(a.next(answer)).toEqual([]);
+  a.begin(when === "before" ? 2 : 1);
+  expect(a.facts.messages.filter((item) => item.kind === "answer").map(({ state }) => state)).toEqual(["handed"]);
+});
+
+test.each(["fail", "continue"] as const)("a question can expire with %s after the container is gone", (onTimeout) => {
+  const a = waiting(onTimeout);
+  a.time(11 * minute);
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  expect(a.time(30 * minute)).toEqual([{ do: "agent_close", ask: ask(1), outcome: "expired" }]);
+  expect(a.next({ is: "answer", ask: ask(1), text: "Late" })).toEqual([]);
+  expect(a.state).toBe(onTimeout === "fail" ? "failed" : "pending");
+  if (onTimeout === "continue") {
+    expect(command(a.launch())).toMatchObject({ text: "You asked: Which way?\nAnswer: No answer in time. Decide yourself." });
+  }
+});
+
+test("a lost container during a checkpoint leaves an open question answerable", () => {
+  const a = waiting();
+  a.time(11 * minute);
+  expect(a.gone()).toEqual([]);
+  expect(a.state).toBe("waiting_input");
+  a.next({ is: "answer", ask: ask(1), text: "Left" });
+  expect(a.state).toBe("pending");
+  expect(a.facts.session).toBe("session-1");
+  expect(command(a.launch())).toMatchObject({ text: "You asked: Which way?\nAnswer: Left" });
+});
+
+test("a permission keeps the container open even with another wait due to be checkpointed", () => {
+  const a = waiting();
+  a.spool({ is: "asks", ask: ask(2), kind: "permission", text: "Remove file?" });
+  expect(a.time(11 * minute)).toEqual([]);
+  expect(a.next({ is: "checkpoint" })).toEqual([]);
+  a.spool({ is: "settled", ask: ask(2) });
+  expect(command(a.time(11 * minute))).toMatchObject({ do: "checkpoint" });
+});
+
+test("a work-limit checkpoint is due immediately", () => {
+  const a = agent({ waitMs: 30 * minute });
+  a.launch();
+  a.begin(1);
+  a.advance(minute);
+  expect(a.ended(1, "work_limit", 3)).toContainEqual({ do: "agent_time", at: minute });
+  expect(command(a.time(minute))).toMatchObject({ do: "checkpoint", turn: 1 });
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  const wait = a.facts.waits[0];
+  if (!wait?.ask) throw new Error("No work-limit request");
+  a.next({ is: "work", ask: wait.ask, goOn: true });
+  expect(command(a.launch())).toMatchObject({ do: "message", text: "Continue.", moreCalls: 3 });
+});
+
+test("Go on before the checkpoint job leaves an open question its full grace period", () => {
+  const a = agent({ waitMs: 30 * minute });
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which way?" });
+  a.advance(minute);
+  a.ended(1, "work_limit", 3);
+  const wait = a.facts.waits.find((item) => item.for === "work_limit");
+  if (!wait?.ask) throw new Error("No work-limit request");
+  a.next({ is: "work", ask: wait.ask, goOn: true });
+  expect(a.time(minute)).toEqual([]);
+  expect(command(a.time(11 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
+});
+
+test("an interactive step can finish in a new container with its last output", () => {
+  const a = agent({ interactive: true, waitMs: 30 * minute });
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "turn_ended", turn: 1, how: "normal", text: "Ready", calls: { total: 0, open: [], failed: [] } });
+  a.spool({ is: "turn_began", turn: 2 });
+  a.ended(2, "normal", 0);
+  const wait = a.facts.waits[0];
+  if (!wait?.ask) throw new Error("No finish request");
+  expect(command(a.time(10 * minute))).toMatchObject({ do: "checkpoint", turn: 2 });
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  a.next({ is: "finish", ask: wait.ask });
+  expect(command(a.launch())).toMatchObject({ do: "finish", turn: 0 });
+  a.spool({ is: "finished", output: "" });
+  a.gone();
+  expect(a.facts.result).toEqual({ output: "Ready" });
+});
+
+test.each([true, false])("Finish keeps the record when the save has failed (Finish first: %s)", (finishFirst) => {
+  const a = agent({ interactive: true, checkOutput: true, waitMs: 30 * minute });
+  a.launch();
+  a.begin(1);
+  a.ended(1, "normal", 0);
+  const wait = a.facts.waits[0];
+  if (!wait?.ask) throw new Error("No finish request");
+  const finish = { is: "finish", ask: wait.ask } as const;
+  a.time(10 * minute);
+  if (finishFirst) a.next(finish);
+  a.spool({ is: "checkpoint_failed" });
+  a.gone();
+  if (!finishFirst) a.next(finish);
+  expect(a.state).toBe("pending");
+  expect(a.facts.session).toBeUndefined();
+  expect(command(a.launch())).toMatchObject({ do: "message", text: expect.stringContaining("Initial prompt") });
+});
+
+test("a checkpointed Finish backs off and eventually fails when no container can start", () => {
+  const a = agent({ interactive: true, waitMs: 30 * minute });
+  a.launch();
+  a.begin(1);
+  a.ended(1, "normal", 0);
+  const wait = a.facts.waits[0];
+  if (!wait?.ask) throw new Error("No finish request");
+  let now = 10 * minute;
+  a.time(now);
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  a.next({ is: "finish", ask: wait.ask });
+  a.next({ is: "launch" });
+  expect(a.gone()).toContainEqual({ do: "agent_time", at: now + minute });
+  now += minute;
+  a.time(now);
+  a.next({ is: "launch" });
+  a.gone();
+  expect(a.facts.session).toBeUndefined();
+  expect(a.facts.messages).toContainEqual(expect.objectContaining({ kind: "record", state: "due", text: expect.stringContaining("Initial prompt") }));
+  for (const delay of [15, 30, 60]) {
+    a.next({ is: "launch" });
+    expect(a.gone()).toContainEqual({ do: "agent_time", at: now + delay * minute });
+    expect(a.state).toBe("waiting_input");
+    now += delay * minute;
+    a.time(now);
+  }
+  a.next({ is: "launch" });
+  a.gone();
+  expect(a.state).toBe("failed");
 });
 
 test("a lost login ends the container, and the step goes on in a new one after the sign-in", () => {

@@ -42,8 +42,8 @@ function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, fact
   const noted = ending?.known === false && !agent?.ending && facts.why !== undefined && RUNNER_ENDS.includes(facts.why) ? facts.why : undefined;
   // Files that may have been cut short are no result, whatever the agent said.
   const unclear = agent?.result && (!ending?.known || facts.result === "lost");
-  // Only a conversation that couldn't be loaded needs them.
-  const wantsCalls = agent?.box === "starting" && agent.session !== undefined;
+  // A failed save or load needs the record.
+  const wantsCalls = agent?.command?.saveFailed || (agent?.box === "starting" && agent.session !== undefined);
   const calls = !wantsCalls
     ? undefined
     : (tx.table("runs").get(row.run)?.facts.attempts ?? [])
