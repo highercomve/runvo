@@ -20,7 +20,7 @@ const KEYS: { label: string; aria: string; seq: string }[] = [
 
 type ConnectionState = "connecting" | "connected" | "reconnecting" | "ended" | "failed";
 
-function readBufferLinks(term: import("@xterm/xterm").Terminal): string[] {
+function readBuffer(term: import("@xterm/xterm").Terminal): BufferLine[] {
   const buf = term.buffer.active;
   const lines: BufferLine[] = [];
   for (let i = 0; i < buf.length; i++) {
@@ -31,7 +31,7 @@ function readBufferLinks(term: import("@xterm/xterm").Terminal): string[] {
     const full = raw.length >= term.cols && trimmedRight.length >= term.cols - 1;
     lines.push({ text: trimmedRight, isWrapped: line.isWrapped, full });
   }
-  return extractLinksFromBufferLines(lines);
+  return lines;
 }
 
 /** xterm writes its colours and sizes into `<style>` elements, which our security rules block. A sheet made by our own code may do it. */
@@ -54,7 +54,8 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
   const [status, setStatus] = useState<ConnectionState>("connecting");
   const [error, setError] = useState<string | undefined>();
   const [links, setLinks] = useState<string[]>([]);
-  const [pasteError, setPasteError] = useState<string | undefined>();
+  const [code, setCode] = useState<string | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
 
   useEffect(() => {
     let disposed = false;
@@ -67,9 +68,11 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
     let fitAddon: import("@xterm/addon-fit").FitAddon | undefined;
     let resizeObserver: ResizeObserver | undefined;
 
-    const refreshLinks = () => {
+    const refresh = () => {
       if (!term) return;
-      const found = readBufferLinks(term);
+      const lines = readBuffer(term);
+      setCode(/\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(lines.map((line) => line.text).join("\n"))?.[0]);
+      const found = extractLinksFromBufferLines(lines);
       if (found.length === 0) return;
       setLinks((prev) => mergeTerminalLinks(prev, found, 2));
     };
@@ -108,7 +111,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
           for await (const chunk of session.shown) {
             if (disposed) break;
             if (term) {
-              term.write(chunk, refreshLinks);
+              term.write(chunk, refresh);
             }
           }
           if (!disposed) {
@@ -164,6 +167,8 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
       forgetStyles = adoptStyles(hostRef.current);
       fitAddon.fit();
 
+      // People press Ctrl-C to copy the code. It must not end the sign-in: the button below does that. The browser still copies the selection.
+      term.attachCustomKeyEventHandler((event) => !(event.ctrlKey && event.key.toLowerCase() === "c"));
       term.onData((data) => {
         // Never store or log anything typed here.
         sendRef.current(encoder.encode(data));
@@ -199,13 +204,22 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
   };
 
   const pasteFromClipboard = async () => {
-    setPasteError(undefined);
+    setNotice(undefined);
     const send = sendRef.current;
     try {
       const text = await navigator.clipboard.readText();
       if (text && sendRef.current === send) send(encoder.encode(text));
     } catch {
-      setPasteError("Could not read clipboard. Paste inside the terminal instead.");
+      setNotice("Could not read clipboard. Paste inside the terminal instead.");
+    }
+  };
+
+  const copyCode = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Code copied.");
+    } catch {
+      setNotice("Could not copy the code. Select it and copy it yourself.");
     }
   };
 
@@ -266,7 +280,9 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
 
         {status === "ended" ? (
           <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-medium">The sign-in terminal ended. Check {tool ? "Tools" : "Agents"} to see whether it worked.</p>
+            <p className="text-sm font-medium">
+              The sign-in terminal ended. Check {tool ? "Tools" : "Agents"} to see whether it worked. If you had not finished on the other page yet, start again: the old code no longer works.
+            </p>
             <button type="button" className="btn btn-primary min-h-[44px] shrink-0" onClick={onBack}>
               Back to {tool ? "Tools" : "Agents"}
             </button>
@@ -277,6 +293,17 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
           <p role="status" className="text-sm font-medium" style={{ color: "var(--asks-ink)" }}>
             {showHiddenChars(error)}
           </p>
+        ) : null}
+
+        {code && status !== "ended" ? (
+          <div className="card p-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm">
+              Your code: <code className="text-lg font-bold">{code}</code>
+            </p>
+            <button type="button" className="btn min-h-[44px]" onClick={() => void copyCode(code)}>
+              Copy code
+            </button>
+          </div>
         ) : null}
 
         {links.length > 0 ? (
@@ -309,9 +336,9 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
           ))}
         </div>
 
-        {pasteError ? (
-          <p role="alert" className="text-xs font-medium" style={{ color: "var(--bad)" }}>
-            {pasteError}
+        {notice ? (
+          <p role="status" className="text-sm font-medium">
+            {notice}
           </p>
         ) : null}
       </div>

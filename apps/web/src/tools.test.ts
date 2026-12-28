@@ -11,6 +11,7 @@ const dist = join(import.meta.dir, "../dist");
 
 test("the phone Tools page saves access and opens GitHub and GitLab sign-in in the terminal", async () => {
   const writes: { action: string; input: unknown }[] = [];
+  let typed = "";
   let exists = false;
   let footerDismissed = false;
   let gitlabHost: string | undefined;
@@ -55,14 +56,18 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
     },
     websocket: {
       open(socket) {
-        socket.send(new TextEncoder().encode(socket.data.token ? "Paste your token\r\n" : "Open https://github.com/login/device\r\nGitHub device sign-in\r\n"));
+        socket.send(
+          new TextEncoder().encode(socket.data.token ? "Paste your token\r\n" : "Open https://github.com/login/device\r\nGitHub device sign-in\r\nFirst copy your one-time code: AB12-CD34\r\n"),
+        );
       },
-      message() {},
+      message(_socket, data) {
+        if (typeof data !== "string") typed += data.toString();
+      },
     },
   });
   const browser = await chromium.launch({ args: ["--no-sandbox"] });
   try {
-    const page = await browser.newPage({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true, permissions: ["clipboard-read", "clipboard-write"] });
     page.setDefaultTimeout(5000);
     await page.goto(new URL("/agents", server.url).href);
     await page.getByRole("button", { name: "Tools", exact: true }).click();
@@ -112,8 +117,19 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
       await page.getByRole("button", { name: "Send Ctrl-D" }).waitFor();
       expect(writes.at(-1)).toEqual({ action: "/api/tool.sign_in", input: { login, method } });
       expect(new URL(page.url()).pathname.endsWith(method === "token" ? tokenTerminal : deviceTerminal)).toBe(true);
-      if (method === "device") await page.getByRole("link", { name: "Open https://github.com/login/device" }).waitFor();
-      else expect(await page.getByRole("link", { name: "Open https://github.com/login/device" }).count()).toBe(0);
+      if (method === "device") {
+        await page.getByRole("link", { name: "Open https://github.com/login/device" }).waitFor();
+        await page.getByText("Your code: AB12-CD34").waitFor();
+        await page.getByRole("button", { name: "Copy code" }).click();
+        await page.getByText("Code copied.").waitFor();
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("AB12-CD34");
+        // Copying with the keyboard must not end the sign-in.
+        await page.locator(".xterm").click();
+        await page.keyboard.press("Control+c");
+        await page.keyboard.type("x");
+        for (let i = 0; !typed && i < 50; i++) await Bun.sleep(20);
+        expect(typed).toBe("x");
+      } else expect(await page.getByRole("link", { name: "Open https://github.com/login/device" }).count()).toBe(0);
       await page.getByRole("button", { name: "Menu", exact: true }).click();
       await page.getByRole("button", { name: "Back to Tools", exact: true }).click();
     }
