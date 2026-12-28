@@ -51,6 +51,7 @@ function fixture() {
     steps: compiled.value.steps.map(({ step }) => ({
       name: step.id,
       executions: [],
+      ...(step.id === "rules" && { currentExecution: id<"execution">().parse(uuid("5")) }),
       continuedAnyway: step.id === "rules",
       state: step.id === "rules" ? "failed" : ["checks-fix-2", "rules-3", "types-3", "checks-result"].includes(step.id) ? "skipped" : "succeeded",
       ...(step.id === "checks-fix-1" && { fix: { fixed: true, why: "Repaired the parser." } }),
@@ -82,6 +83,8 @@ function fixture() {
           return ok([{ id: project, name: "Checks", paused: false, running: 0, asks: 0 }]);
         case "/api/inbox.list":
           return ok({ items: [] });
+        case "/api/run.log":
+          return ok({ lines: Array.from({ length: 100 }, (_, position) => ({ at: 0, stream: "err", text: `Line ${position + 1}.`, position })), next: 100, over: true });
         case "/api/run.get":
           return ok(result);
         default:
@@ -105,7 +108,7 @@ for (const width of [360, 1400]) {
     const server = fixture();
     const browser = await chromium.launch();
     try {
-      const page = await browser.newPage({ viewport: { width, height: 920 } });
+      const page = await browser.newPage({ viewport: { width, height: 1200 } });
       page.setDefaultTimeout(4500);
       const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       await page.goto(new URL(`/projects/${project}/pipelines/${pipeline}/edit`, server.url).href);
@@ -132,6 +135,15 @@ for (const width of [360, 1400]) {
       await expect(steps.getByText("No fix needed", { exact: true })).toHaveCount(1);
       await expect(steps.getByText("Fix 2", { exact: true })).toHaveCount(0);
       await fits();
+      const log = page.getByRole("log");
+      await expect(log.getByText("Line 100.", { exact: true })).toBeVisible();
+      await log.evaluate((box) => {
+        box.scrollTop = 0;
+      });
+      await expect(log.getByText("Line 1.", { exact: true })).toBeVisible();
+      // A tall window shows more lines than the empty box had room for.
+      const last = Math.floor((await log.evaluate((box) => box.clientHeight)) / 20) - 1;
+      await expect(log.getByText(`Line ${last}.`, { exact: true })).toBeVisible();
     } finally {
       server.stop(true);
       await browser.close();

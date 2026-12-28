@@ -138,7 +138,11 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
 
   useEffect(() => {
     const el = containerRef.current;
-    if (el) setViewHeight(el.clientHeight || 420);
+    if (!el) return;
+    // The box grows when the log arrives, and with the window.
+    const size = new ResizeObserver(() => setViewHeight(el.clientHeight));
+    size.observe(el);
+    return () => size.disconnect();
   }, []);
 
   useEffect(() => {

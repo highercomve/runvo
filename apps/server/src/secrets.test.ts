@@ -43,8 +43,9 @@ async function rig(secrets: Record<string, string>) {
   const pipeline = await server.services.pipelines["pipeline.save"](who, { project: project.value.id, yaml }, request("pipeline"));
   if (!pipeline.ok) throw new Error("no pipeline");
   const until = async (done: () => boolean) => {
-    for (let i = 0; i < 1000 && !done(); i++) {
-      await new Promise((next) => setTimeout(next, 1));
+    // By the real clock: on a busy disk one round can take long.
+    for (const end = Date.now() + 30_000; Date.now() < end && !done(); ) {
+      await new Promise((next) => setTimeout(next, 5));
       clock.pass(100);
     }
     expect(done()).toBe(true);
