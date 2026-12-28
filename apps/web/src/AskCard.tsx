@@ -97,11 +97,6 @@ export function AskCard({
             >
               {KIND_LABELS[ask.kind]}
             </span>
-            {ask.step ? (
-              <span className="text-xs font-mono" style={{ color: "var(--muted)" }}>
-                {showHiddenChars(ask.step)}
-              </span>
-            ) : null}
           </div>
           <h3 className="text-base font-semibold break-words">{showHiddenChars(ask.title)}</h3>
         </div>
