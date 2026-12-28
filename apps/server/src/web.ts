@@ -25,6 +25,7 @@ export type At = { listener: Listener; address: string; port: number; hostname: 
 
 const isAction = (name: string): name is Action => Object.hasOwn(inputs, name);
 const answer = (result: Result<unknown>, headers: Record<string, string> = {}) => Response.json(result, { status: statusOf(result), headers });
+const hooksPath = (path: string) => path === "/hooks" || path.startsWith("/hooks/");
 const noSuch = () => answer(refuse("not_found", "There is no such address."));
 
 function parse(text: string | null): unknown {
@@ -229,6 +230,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
 
   async function handle(request: Request, from: string): Promise<Response> {
     const url = new URL(request.url);
+    if (hooksPath(url.pathname)) return noSuch();
     if (!url.pathname.startsWith("/api/")) return request.method === "GET" ? page(pages, url.pathname) : noSuch();
     const { jar, bearer, cookie, sameOrigin, callerOf } = proofOf(request, from);
 
@@ -276,6 +278,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
     const result = await door.handle(who, name, body.input, id);
     if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
+    if (name === "trigger.save") return answer(result, { "cache-control": "no-store" });
     if (name !== "person.sign_out" || !result.ok) return answer(result);
     return answer(result, { "set-cookie": jar.set("", 0) });
   }
@@ -307,10 +310,15 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     let path = "";
     try {
       path = req.url?.split("?")[0] ?? "/";
-      const body = req.method === "POST" ? await bodyOf(req) : "";
-      if (body === tooLarge) response = answer(refuse("invalid", "This request is too large."));
-      else if (body === null) response = answer(refuse("invalid", "This request must be UTF-8 text."));
-      else response = await handle(requestOf(req, req.method === "POST" ? body : null), req.socket.remoteAddress ?? "unknown");
+      if (hooksPath(new URL(path, "http://localhost").pathname)) {
+        response = noSuch();
+        response.headers.set("connection", "close");
+      } else {
+        const body = req.method === "POST" ? await bodyOf(req) : null;
+        if (body === tooLarge) response = answer(refuse("invalid", "This request is too large."));
+        else if (req.method === "POST" && body === null) response = answer(refuse("invalid", "This request must be UTF-8 text."));
+        else response = await handle(requestOf(req, body), req.socket.remoteAddress ?? "unknown");
+      }
     } catch (error) {
       console.error(path, error instanceof Error ? error.message : "unknown error");
       response = answer(refuse("unavailable", "Something went wrong. Try again."));

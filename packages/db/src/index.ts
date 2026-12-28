@@ -24,5 +24,5 @@ export { openVault } from "./vault";
 
 import { createStore as create, openStore as open } from "./store";
 
-export const createStore = (file: string, installation?: string): void => create(file, installation);
-export const openStore = (file: string, installation?: string) => open(file, undefined, installation);
+export const createStore = (file: string, installation?: string, reserveBytes?: number): void => create(file, installation, reserveBytes);
+export const openStore = (file: string, installation?: string, reserveBytes?: number) => open(file, reserveBytes, installation);

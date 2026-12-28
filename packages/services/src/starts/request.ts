@@ -1,5 +1,5 @@
-import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type RequestId, type Result, type RunId, refuse, type Value } from "@runvo/core";
-import type { Clock, Tx } from "@runvo/ports";
+import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type RequestId, type Result, type RunId, refuse, trustRules, type Value } from "@runvo/core";
+import type { Clock, Row, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
@@ -16,6 +16,10 @@ export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "orig
   origin: { starter: "user" in actor ? "owner" : "authenticated", code: { none: true }, text: [] },
   tapped: !key,
 });
+
+export function recordHttpTrust(tx: Tx, clock: Clock, row: Pick<Row<"start_requests">, "by" | "httpTrigger">, allowed: boolean): void {
+  if (row.httpTrigger) tx.table("audit").add({ id: clock.newId(), by: row.by, entry: "service", action: "trigger.trust", about: row.httpTrigger, allowed, at: clock.now() });
+}
 
 /** What a pipeline may say, but the engine can't do yet. */
 function notYet(compiled: Compiled): Result<null> {
@@ -53,6 +57,7 @@ export function startRun(
   const before = tx.table("start_requests").get(startKey);
   if (before?.run) return ok({ run: before.run });
   if (before?.state === "checking") return ok({ checking: before.id });
+  if (before?.state === "held") return ok({ checking: before.id });
   if (before?.state === "refused") return refuse("unavailable", before.problem ?? "This start was refused.");
   if (before?.state === "skipped") return refuse("not_allowed", before.problem ?? "Skipped because another run with the same key is already running or waiting.");
 
@@ -62,13 +67,27 @@ export function startRun(
   if (mustBeVersion !== undefined && mustBeVersion !== pipeline.version) return refuse("changed_meanwhile", "This pipeline was changed meanwhile. Load it again.");
   if (system.standby()) return refuse("paused", STANDBY_REFUSAL);
   if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
-  if (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length) return refuse("unavailable", "Only you can start runs yet.");
-  for (const able of [agents.check(saved.compiled), notYet(saved.compiled), checkTools(tx, saved.compiled, pipeline.project)]) if (!able.ok) return able;
-  for (const { step } of saved.compiled.steps) {
-    if (step.type === "approval" || !step.secrets?.length) continue;
-    const found = connections.forStep(tx, pipeline.project, step.secrets, "trusted");
-    if (!found.ok) return refuse("unavailable", `${step.id}: ${found.problems[0]?.text ?? "A secret is unavailable."}`);
+  const http = before?.state === "pending" && before.httpTrigger ? before : undefined;
+  if (!http && (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length)) return refuse("unavailable", "Only you can start runs yet.");
+  const trust = trustRules.of(origin);
+  const workspaceConfig = saved.compiled.pipeline.workspace;
+  const keep = (row: Row<"start_requests">) => {
+    if (http) tx.table("start_requests").replace(http, { ...http, untapped: undefined, ...row, at: http.at });
+    else tx.table("start_requests").add(row);
+  };
+  if (http && trust.trust !== "trusted") {
+    recordHttpTrust(tx, clock, http, false);
+    keep({ id: startKey, startKey, pipeline: id, version: saved.version, inputs: start.inputs, by, origin, state: "held", reason: trust.because, at: clock.now() });
+    return ok({ checking: startKey });
   }
+  if (http && workspaceConfig && [workspaceConfig.repo, workspaceConfig.ref].some((value) => value.includes(`\${{`))) return refuse("invalid", "Web calls need a fixed workspace repository and ref.");
+  if (trust.trust === "trusted") for (const able of [agents.check(saved.compiled), notYet(saved.compiled), checkTools(tx, saved.compiled, pipeline.project)]) if (!able.ok) return able;
+  if (trust.trust === "trusted")
+    for (const { step } of saved.compiled.steps) {
+      if (step.type === "approval" || !step.secrets?.length) continue;
+      const found = connections.forStep(tx, pipeline.project, step.secrets, "trusted");
+      if (!found.ok) return refuse("unavailable", `${step.id}: ${found.problems[0]?.text ?? "A secret is unavailable."}`);
+    }
   const inputs = pipelineText.inputs(saved.compiled.pipeline, start.inputs);
   if (!inputs.ok) return inputs;
   const workspace = resolveWorkspace(saved.compiled, inputs.value);
@@ -77,14 +96,14 @@ export function startRun(
   const connection = workspace.value && connectionName && connectionName !== "public" ? connections.forCheckout(tx, connectionName, new URL(workspace.value.repo).origin) : undefined;
   if (connection && !connection.ok) return connection;
   const broken = Object.entries(saved.images).find(([, image]) => !image.digest && image.problem);
-  if (broken) return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
+  if (broken && trust.trust === "trusted") return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
   // One that is still being fetched is fine: its step waits for the digest.
   const allowed = policyRules.check(saved.compiled, { project: pipeline.project, trust: "trusted", images: Object.keys(saved.images) });
-  if (!allowed.ok) return allowed;
+  if (!allowed.ok && trust.trust === "trusted") return allowed;
 
   const scheduleId = scheduleOf(by);
   if (workspace.value) {
-    tx.table("start_requests").add({
+    keep({
       id: startKey,
       pipeline: id,
       version: saved.version,
@@ -105,6 +124,7 @@ export function startRun(
     return ok({ checking: startKey });
   }
 
+  if (http) recordHttpTrust(tx, clock, http, true);
   const queueKey = queueKeyOf(id, saved.compiled, inputs.value);
   if (!queueKey.ok) return queueKey;
   if (queueKey.value !== undefined && saved.compiled.pipeline.concurrency?.on_conflict === "skip") {
@@ -117,7 +137,7 @@ export function startRun(
     );
     if (decision.skip) {
       const problem = "Skipped because another run with the same key is already running or waiting.";
-      tx.table("start_requests").add({ id: startKey, pipeline: id, version: saved.version, inputs: inputs.value, by, startKey, origin, state: "skipped", problem, at: clock.now() });
+      keep({ id: startKey, pipeline: id, version: saved.version, inputs: inputs.value, by, startKey, origin, state: "skipped", problem, at: clock.now() });
       return refuse("not_allowed", problem);
     }
   }
@@ -135,8 +155,9 @@ export function startRun(
     state: "checking" as const,
     at: clock.now(),
   };
-  tx.table("start_requests").add(request);
+  keep(request);
   const run = runs.create(tx, { ...start, inputs: inputs.value }, saved.compiled, "trusted");
-  tx.table("start_requests").replace(request, { ...request, state: "started", run });
+  const current = tx.table("start_requests").get(startKey) ?? request;
+  tx.table("start_requests").replace(current, { ...current, state: "started", run });
   return ok({ run });
 }

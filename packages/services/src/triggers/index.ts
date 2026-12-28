@@ -26,10 +26,11 @@ import { projectOf } from "../projects";
 import { isRunQuiet } from "../queue";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
+import { makeHttp, webCalls } from "./http";
 
 const PAGE = 50;
 const MISSED_GRACE_MS = 60_000;
-const NOT_YET_KIND = "This trigger kind comes later. Only schedules are available.";
+const NOT_YET_KIND = "This trigger kind comes later. Web calls and schedules are available.";
 
 function formatClock(ms: Time, timeZone: string): string {
   try {
@@ -301,7 +302,14 @@ export function dueTriggerInTx(tx: Tx, clock: Clock, services: Services, trigger
   return finish({ at: now, plannedAt: chosenAt, outcome: "started", reason, ...(run && { run }) });
 }
 
-export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
+export const makeTriggers: Make<Triggers> = (ports, all) => {
+  const { store, clock } = ports;
+  const http = makeHttp(ports, all);
+  const view = (row: Row<"triggers">, tx?: ReadTx): TriggerView => ({
+    ...triggerView(row),
+    ...(row.kind === "http" && http.address && { address: `${http.address}/hooks/${row.id}` }),
+    ...(tx && row.kind === "http" && { calls: webCalls(tx, row) }),
+  });
   const dueOne = (triggerId: TriggerId, now: Time): boolean => {
     const touched = store.change((tx) => dueTriggerInTx(tx, clock, all(), triggerId, now));
     if (touched) reached("server.schedule_saved");
@@ -309,6 +317,10 @@ export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
   };
 
   return {
+    hasHttp: (id) => store.read((tx) => tx.table("triggers").get(id)?.kind === "http"),
+    http: http.arrive,
+    dispatchHttp: http.dispatch,
+    expireHttp: http.expire,
     arrived: () => refuse("unavailable", NOT_YET_KIND),
     due(now, triggerId) {
       if (all().system.standby()) return;
@@ -326,14 +338,14 @@ export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
       for (const id of ids) dueOne(id, now);
     },
 
-    async "trigger.list"(_who, { project, next }) {
+    async "trigger.list"(_who, { project, next, pipeline, kind }) {
       return ok(
         store.read((tx) => {
           const rows = tx
             .table("triggers")
-            .find({ ...(project && { project }) })
+            .find({ project, pipeline, kind })
             .filter((row) => row.removedAt === undefined && (!next || row.id < next));
-          const items = rows.slice(0, PAGE).map(triggerView);
+          const items = rows.slice(0, PAGE).map((row) => view(row, kind === "http" ? tx : undefined));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -342,6 +354,10 @@ export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
 
     async "trigger.save"(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings }) {
       if (on && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
+      if (kind === "http") {
+        const saved = http.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
+        return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
+      }
       if (kind !== "schedule") return refuse("unavailable", NOT_YET_KIND);
       const parsed = parseScheduleSettings(rawSettings);
       if (!parsed.ok) return parsed;
@@ -395,6 +411,13 @@ export const makeTriggers: Make<Triggers> = ({ store, clock }, all) => {
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
         if (!row || row.removedAt !== undefined) return refuse("not_found", "There is no such schedule.");
+        if (row.kind === "http") {
+          if (on && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this web call.");
+          const updated = { ...row, on };
+          tx.table("triggers").replace(row, updated);
+          changed(tx, now, "triggers", who.actor);
+          return ok(view(updated));
+        }
         if (row.kind !== "schedule") return refuse("unavailable", NOT_YET_KIND);
         if (row.on && row.nextAt !== undefined && row.nextAt <= now) {
           dueTriggerInTx(tx, clock, all(), row.id, now);

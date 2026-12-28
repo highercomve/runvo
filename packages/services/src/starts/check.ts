@@ -16,7 +16,9 @@ import type { Clock, Ports, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { syncPins } from "../retention";
+import { changed } from "../system";
 import { recordScheduleStartResult } from "../triggers";
+import { recordHttpTrust } from "./request";
 
 const CHECK_TIMEOUT_SECONDS = 15 * 60;
 const MAX_CHECK_ATTEMPTS = 3;
@@ -91,11 +93,17 @@ function refuseStart(
   extra?: Partial<Row<"start_requests">>,
   cleanup?: { execution: ExecutionId; disposition: "saved" | "dropped" },
   deleteFile?: { file: FileId; execution?: ExecutionId; owner?: string; epoch?: number },
+  hold = false,
 ): void {
   ports.store.change((tx) => {
     const current = tx.table("start_requests").get(id);
     if (current?.state !== "checking") return;
-    tx.table("start_requests").replace(current, { ...current, ...extra, state: "refused", problem });
+    const held = hold && current.httpTrigger && !current.checkStopping;
+    tx.table("start_requests").replace(current, { ...current, ...extra, ...(held ? { state: "held", reason: problem } : { state: "refused", problem }) });
+    if (current.httpTrigger) {
+      changed(tx, ports.clock.now(), "triggers");
+      if (held && !extra?.httpPaused) recordHttpTrust(tx, ports.clock, current, false);
+    }
     recordScheduleStartResult(tx, ports.clock.now(), current, { outcome: "failed", reason: problem });
     if (cleanup) enqueueCleanup(tx, cleanup.execution, cleanup.disposition);
     if (deleteFile) enqueueDeleteFile(tx, deleteFile.file, deleteFile.execution, deleteFile.owner, deleteFile.epoch);
@@ -133,12 +141,14 @@ export async function deleteCheckFile({ backend }: Pick<Ports, "backend">, job: 
 export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId): void {
   const rows = pipeline ? tx.table("start_requests").find({ pipeline }) : tx.table("start_requests").find();
   for (const row of rows) {
-    if (row.state === "held" && !pipeline) {
-      tx.table("start_requests").replace(row, { ...row, state: "refused", problem: "Stopped." });
+    if ((row.state === "held" && (!pipeline || row.httpTrigger)) || row.state === "pending") {
+      tx.table("start_requests").replace(row, { ...row, state: "refused", problem: pipeline ? "The pipeline was deleted." : "Stopped." });
+      if (row.httpTrigger) changed(tx, clock.now(), "triggers");
       continue;
     }
     if (row.state !== "checking") continue;
     if (!row.checkExecution) {
+      if (row.httpTrigger) changed(tx, clock.now(), "triggers");
       tx.table("start_requests").replace(row, {
         ...row,
         state: "refused",
@@ -148,14 +158,18 @@ export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId):
       if (row.checkoutFile) enqueueDeleteFile(tx, row.checkoutFile);
     } else if (!row.checkStopping) {
       tx.table("start_requests").replace(row, { ...row, checkStopping: true });
-      if (row.checkoutFile) enqueueDeleteFile(tx, row.checkoutFile, row.checkExecution, `${row.id}/checkout`, row.checkTry ?? 1);
+      if (row.checkoutFile) enqueueDeleteFile(tx, row.checkoutFile, row.checkExecution, checkOwner(row, "checkout"), row.checkTry ?? 1);
       scheduleCheck(tx, clock, row.id, 0);
     }
   }
 }
 
+function checkOwner(req: Pick<Row<"start_requests">, "id" | "checkRound">, step: "source_check" | "checkout") {
+  return req.checkRound ? `${req.id}/${step}/${req.checkRound}` : `${req.id}/${step}`;
+}
+
 export function buildSpec(
-  req: Pick<Row<"start_requests">, "id" | "startKey">,
+  req: Pick<Row<"start_requests">, "id" | "startKey" | "checkRound">,
   kind: "source_check" | "checkout",
   execution: ExecutionId,
   epoch: number,
@@ -163,7 +177,7 @@ export function buildSpec(
   env: Record<string, string>,
 ): LaunchSpec {
   return {
-    owner: `${req.id}/${kind}`,
+    owner: checkOwner(req, kind),
     epoch,
     execution,
     startKey: `check:${req.startKey}`,
@@ -202,9 +216,11 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   if (!loaded) return;
   const { req, pipeline, saved, trusted } = loaded;
   const stopping = Boolean(req.checkStopping || !pipeline || pipeline.removedAt !== undefined || !saved);
-  const stopReason = !pipeline || pipeline.removedAt !== undefined ? "The pipeline was deleted." : "Stopped.";
+  const trust = trustRules.of(req.origin);
+  const hold = !stopping && !!req.httpTrigger && trust.trust !== "trusted";
+  const stopReason = hold ? trust.because : !pipeline || pipeline.removedAt !== undefined ? "The pipeline was deleted." : "Stopped.";
 
-  if (stopping || !saved) {
+  if (stopping || hold || !saved) {
     if (req.checkExecution) {
       await backend.stop(req.checkExecution, stopReason);
       const facts = await backend.inspect(req.checkExecution);
@@ -215,17 +231,21 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     }
     const exec = req.checkExecution;
     const file = req.checkoutFile;
-    const owner = req.checkStep === "checkout" ? `${req.id}/checkout` : undefined;
+    const owner = req.checkStep === "checkout" ? checkOwner(req, "checkout") : undefined;
     const epoch = req.checkTry ?? 1;
     return refuseStart(
       ports,
       startId,
       stopReason,
-      { checkStopping: true, checkExecution: undefined, checkAdmitted: false },
+      { checkStopping: stopping, checkExecution: undefined, checkAdmitted: false },
       exec ? { execution: exec, disposition: "dropped" } : undefined,
       file ? { file, execution: exec, owner, epoch } : undefined,
+      hold,
     );
   }
+
+  if (req.httpTrigger && req.untapped && !req.checkExecution && pipeline && services.system.pausedAt(pipeline.project, clock.now()))
+    return refuseStart(ports, startId, "Runvo was paused.", { httpPaused: true }, undefined, undefined, true);
 
   const repoUrl = req.repo;
   const ref = req.ref;
@@ -240,7 +260,7 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       code: { repositoryListed: false, sameRepository: true, onBranch: false },
       text: req.origin.text,
     });
-    return refuseStart(ports, startId, verdict.because);
+    return refuseStart(ports, startId, verdict.because, undefined, undefined, undefined, true);
   }
 
   if (req.checkPublished && req.commit && req.checkoutFile) {
@@ -413,7 +433,15 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       text: req.origin.text,
     });
     if (!checked || verdict.trust !== "trusted") {
-      return refuseStart(ports, startId, verdict.because, { ...(checked && { commit: checked.commit }), checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "saved" });
+      return refuseStart(
+        ports,
+        startId,
+        verdict.because,
+        { ...(checked && { commit: checked.commit }), checkExecution: undefined, checkAdmitted: false },
+        { execution, disposition: "saved" },
+        undefined,
+        true,
+      );
     }
     const oldExec = execution;
     store.change((tx) => {
@@ -423,6 +451,7 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       tx.table("start_requests").replace(current, {
         ...current,
         commit: checked.commit,
+        ...(current.httpTrigger && { origin: { ...current.origin, code: { repositoryListed: true, sameRepository: true, onBranch: true } } }),
         checkStep: "checkout",
         checkTry: 1,
         checkExecution: clock.newId() as ExecutionId,
@@ -493,19 +522,40 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
     const current = tx.table("start_requests").get(startId);
     if (current?.state !== "checking" || current.run) return;
     const refuseIt = (problem: string, outcome: "skipped" | "failed" = "skipped") => {
-      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, `${current.id}/checkout`, current.checkTry ?? 1);
+      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, checkOwner(current, "checkout"), current.checkTry ?? 1);
       tx.table("start_requests").replace(current, { ...current, state: "refused", problem, checkExecution: undefined, checkAdmitted: false });
       recordScheduleStartResult(tx, ports.clock.now(), current, { outcome, reason: problem });
     };
+    if (current.httpTrigger) changed(tx, ports.clock.now(), "triggers");
     if (current.checkStopping) return refuseIt("Stopped.");
     const pipeline = tx.table("pipelines").get(current.pipeline);
     if (!pipeline || pipeline.removedAt !== undefined) return refuseIt("The pipeline was deleted.");
-    if (current.untapped && services.system.pausedAt(pipeline.project, ports.clock.now())) return refuseIt("Runvo was paused.");
+    if (current.httpTrigger && !tx.table("triggers").get(current.httpTrigger)?.on) return refuseIt("The web call was switched off.");
+    const trust = trustRules.of(current.origin);
+    const trustProblem =
+      current.httpTrigger && !isTrustedRepo(tx.table("settings").get(trustedReposKey(pipeline.project))?.value, repoUrl)
+        ? "The repository isn't on the project's trusted list."
+        : current.httpTrigger && trust.trust !== "trusted"
+          ? trust.because
+          : undefined;
+    if (trustProblem) {
+      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile);
+      tx.table("start_requests").replace(current, { ...current, state: "held", reason: trustProblem, checkExecution: undefined, checkAdmitted: false });
+      recordHttpTrust(tx, ports.clock, current, false);
+      return;
+    }
+    if (current.untapped && services.system.pausedAt(pipeline.project, ports.clock.now())) {
+      if (!current.httpTrigger) return refuseIt("Runvo was paused.");
+      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile);
+      tx.table("start_requests").replace(current, { ...current, state: "held", reason: "Runvo was paused.", httpPaused: true, checkExecution: undefined, checkAdmitted: false });
+      return;
+    }
     if (current.scheduleId !== undefined) {
       const schedule = tx.table("triggers").get(current.scheduleId);
       if (!schedule || schedule.removedAt !== undefined) return refuseIt("The schedule was deleted.");
       if (!schedule.on) return refuseIt("The schedule was switched off.");
     }
+    recordHttpTrust(tx, ports.clock, current, true);
     const queueKey = queueKeyOf(current.pipeline, compiled, current.inputs);
     if (!queueKey.ok) return refuseIt(queueKey.problems[0]?.text ?? "Invalid concurrency key.", "failed");
     if (queueKey.value !== undefined && compiled.pipeline.concurrency?.on_conflict === "skip") {

@@ -7,4 +7,4 @@ export * from "./outside";
 export * from "./rows";
 export * from "./store";
 /** Later milestones add sources, code hosts and channels. */
-export type Ports = { store: Store; logs: LogStore; files: Files; backend: Backend; clock: Clock; vault?: Vault; push?: Push; agents?: AgentCatalog };
+export type Ports = { store: Store; logs: LogStore; files: Files; backend: Backend; clock: Clock; vault?: Vault; hooksAddress?: string; push?: Push; agents?: AgentCatalog };

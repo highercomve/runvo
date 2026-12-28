@@ -53,4 +53,5 @@ export { findHiddenChars, showHiddenChars } from "./text";
 export { scheduleAt, type TimerApi } from "./time";
 export * from "./tools";
 export { isRepoListedError, openTrustedRepos, type TrustedReposScreen, type TrustedReposState } from "./trustedRepos";
+export { openWebCalls } from "./webCalls";
 export { words } from "./words";

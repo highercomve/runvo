@@ -14,6 +14,7 @@ export function serveMaintenance({ port, hostname }: Pick<At, "port" | "hostname
     port,
     hostname,
     fetch(request) {
+      if (new URL(request.url).pathname.startsWith("/hooks/")) return new Response("Not found.", { status: 404 });
       const headers = { "retry-after": "3", "cache-control": "no-store", "x-runvo-maintenance": "1" };
       const acceptsPage = request.method === "GET" && request.headers.get("accept")?.includes("text/html");
       if (acceptsPage)

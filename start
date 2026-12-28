@@ -17,6 +17,7 @@ fi
 RUNVO_INSTALLATION=""
 RUNVO_PROJECT=""
 RUNVO_PORT=""
+RUNVO_HOOKS_PORT="8082"
 RUNVO_TS_NAME=""
 RUNVO_HOME=""
 RUNVO_HELPER_IMAGE=""
@@ -43,6 +44,7 @@ read_env_file() {
       RUNVO_INSTALLATION) RUNVO_INSTALLATION="$val" ;;
       RUNVO_PROJECT) RUNVO_PROJECT="$val" ;;
       RUNVO_PORT) RUNVO_PORT="$val" ;;
+      RUNVO_HOOKS_PORT) RUNVO_HOOKS_PORT="$val" ;;
       RUNVO_TS_NAME) RUNVO_TS_NAME="$val" ;;
       RUNVO_HOME) RUNVO_HOME="$val" ;;
       RUNVO_HELPER_IMAGE) RUNVO_HELPER_IMAGE="$val" ;;
@@ -194,6 +196,10 @@ if ! docker volume inspect "${RUNVO_INSTALLATION}-keys" >/dev/null 2>&1; then
   "$ROOT/setup"
 fi
 
+if [ "$RUNVO_PORT" = "$RUNVO_HOOKS_PORT" ] || port_in_use_by_other "$RUNVO_HOOKS_PORT"; then
+  echo "Port ${RUNVO_HOOKS_PORT} is already in use. Change RUNVO_HOOKS_PORT in ${ENV_FILE} to a free port and run ./start again." >&2
+  exit 1
+fi
 if port_in_use_by_other "$RUNVO_PORT"; then
   echo "Port ${RUNVO_PORT} is already in use. Change RUNVO_PORT in ${ENV_FILE} to a free port and run ./start again." >&2
   exit 1

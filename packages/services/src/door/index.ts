@@ -15,6 +15,12 @@ const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign
 /** Kept instead of the answer with a new key, which is shown once and never stored. */
 const KEY_SHOWN = refuse("changed_meanwhile", "This key was already made and is shown only once. Revoke it and make a new one.");
 
+function shownOnce(action: Action, result: Result<unknown>) {
+  return (
+    result.ok && (action === "person.make_key" || action === "system.recovery_make" || (action === "trigger.save" && result.value && typeof result.value === "object" && "credential" in result.value))
+  );
+}
+
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 type Handlers = { [A in Action]: (who: Caller, input: Operations[A]["in"], request: RequestId) => Promise<Result<Operations[A]["out"]>> };
@@ -163,7 +169,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
     if (before && before.action !== action) return Promise.resolve(refuse("invalid", "This request id was already used."));
     // Begun, but never answered: the app stopped in between.
     if (before && before.answer === null) return Promise.resolve(refuse("changed_meanwhile", "Runvo stopped while it was doing this. Look whether it happened before you try again."));
-    if (before) return Promise.resolve(before.answer) as Answer;
+    if (before) return (Promise.resolve(before.answer) as Answer).then((result) => (shownOnce(action, result) ? KEY_SHOWN : result));
     const begun = { id, action, answer: null, at: clock.now() };
     store.change((tx) => tx.table("requests").add(begun));
     const answer = (async () => {
@@ -186,7 +192,12 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action === "agent.delete" ||
         (action === "run.press" && "button" in input && input.button === "explain_failure");
       if (!audited || !result.ok) record(caller, action, input, true);
-      store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
+      store.change((tx) =>
+        tx.table("requests").replace(begun, {
+          ...begun,
+          answer: shownOnce(action, result) ? KEY_SHOWN : result,
+        }),
+      );
       return result;
     })().finally(() => running.delete(id));
     running.set(id, { action, answer });

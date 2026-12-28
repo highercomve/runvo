@@ -79,6 +79,15 @@ test("what isn't built says so", async () => {
   expect((await get("/api/nothing.here")).status).toBe(404);
 });
 
+test("the app listeners have no hooks routes", async () => {
+  for (const at of [server, secure]) {
+    const target = `http://127.0.0.1:${at.port}/hooks/${realClock.newId()}`;
+    expect((await fetch(target)).status).toBe(404);
+    expect((await fetch(target, { method: "POST", body: "{}" })).status).toBe(404);
+    expect((await fetch(new URL("/hooks", target), { method: "POST", body: "x".repeat(6_000_000) })).status).toBe(404);
+  }
+});
+
 test("a broken request gets an answer", async () => {
   const bad = await fetch(url("/api/project.save"), { method: "POST", headers: { origin: address, cookie, [CSRF_HEADER]: csrf }, body: "{" });
   expect(bad.status).toBe(400);

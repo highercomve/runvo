@@ -962,11 +962,16 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         }
       }
 
+      // Restored web calls need a new credential, even after going live.
+      if (tableExists(db, "triggers")) runSql("UPDATE triggers SET body = json_remove(json_set(body, '$.on', json('false')), '$.httpProof') WHERE json_extract(body, '$.kind') = 'http'");
+      if (tableExists(db, "trigger_events")) runSql("DELETE FROM trigger_events");
+      runSql("UPDATE start_requests SET body = json_remove(json_set(body, '$.inputs', json('{}')), '$.httpPaths') WHERE json_extract(body, '$.httpTrigger') IS NOT NULL");
+
       // Refuse open start requests
       const startRows = allSql<{ id: string; body: string }>("SELECT id, body FROM start_requests");
       for (const row of startRows) {
         const req = JSON.parse(row.body) as { state: string };
-        if (req.state === "checking" || req.state === "held") {
+        if (req.state === "checking" || req.state === "held" || req.state === "pending") {
           runSql("UPDATE start_requests SET body = ? WHERE id = ?", JSON.stringify({ ...req, state: "refused", problem: "This installation was restored from a backup." }), row.id);
         }
       }

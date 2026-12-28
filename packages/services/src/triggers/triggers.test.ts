@@ -69,9 +69,9 @@ async function setup(startIso = "2026-01-10T08:00:00Z") {
 }
 
 describe("Triggers service (schedules)", () => {
-  test("refuses non-schedule trigger kinds with plain words", async () => {
+  test("refuses future trigger kinds with plain words", async () => {
     const { services, who, pipeline } = await setup();
-    for (const kind of ["http", "github", "gitlab", "gmail"] as const) {
+    for (const kind of ["github", "gitlab", "gmail"] as const) {
       const res = await services.triggers["trigger.save"](who, { pipeline, kind, on: true, settings: {} }, req(`t-${kind}`));
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.problems[0]?.text.toLowerCase()).toContain("comes later");

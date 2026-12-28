@@ -45,6 +45,8 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "raise_epoch",
   "lock_runner",
   "schedule_due",
+  "http_dispatch",
+  "http_expire",
   "agent_command",
   "agent_time",
   "agent_stop",
@@ -508,6 +510,13 @@ export function makeWork(ports: Ports, all: () => Services) {
           await backend.stop(id, "stopped");
           void follow(id);
         }
+        return task.done();
+      case "http_dispatch":
+        if (all().system.locked() !== undefined) return task.again(RECONCILE);
+        all().triggers.dispatchHttp(job.start);
+        return task.done();
+      case "http_expire":
+        all().triggers.expireHttp(job.start);
         return task.done();
       case "schedule_due":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
