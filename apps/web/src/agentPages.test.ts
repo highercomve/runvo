@@ -187,8 +187,9 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
 
   let termHits = 0;
   let use5k = false;
-  let quotaWait = false;
+  let quotaWait: "retry" | "expire" | "question" | undefined;
   let quotaPress: unknown;
+  let quotaAnswer: unknown;
   const quotaUntil = Date.parse("2030-01-10T09:00:00Z");
   let termMode: "wrapped" | "hard" | "reconnect" = "wrapped";
   const server = Bun.serve({
@@ -230,10 +231,13 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
             steps: run.steps.map(({ inDoubt: _, ...step }) => ({
               ...step,
               state: "waiting_input",
-              quotaUntil,
-              reason: "The usage limit is reached. You've hit your 5-hour limit",
+              ...(quotaWait === "retry" && { quotaUntil }),
+              ...(quotaWait === "expire" && { quotaExpiresAt: quotaUntil }),
+              ...(quotaWait === "question"
+                ? { waitsFor: [{ kind: "work_limit", ask: askW }], reason: "The usage limit was reached 5 times without a finished turn." }
+                : { reason: "The usage limit is reached. You've hit your 5-hour limit" }),
             })),
-            buttons: [{ name: "try_now", step: "work", runsAgain: [] }],
+            buttons: quotaWait === "question" ? [] : [{ name: "try_now", step: "work", runsAgain: [] }],
             basis: "quota-1",
           });
         }
@@ -245,6 +249,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
         if (action === "inbox.list") return ok({ items: asks });
         if (action === "inbox.answer" || action === "inbox.permit" || action === "inbox.allow_more_work" || action === "inbox.finish") {
           const id = (input as { id?: string }).id;
+          if (action === "inbox.allow_more_work" && id === askW) quotaAnswer = input;
           asks = asks.filter((a) => a.id !== id);
           return ok(null);
         }
@@ -389,7 +394,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
       await context.close();
     }
 
-    quotaWait = true;
+    quotaWait = "retry";
     const quotaContext = await browser.newContext({ timezoneId: "Asia/Kolkata", viewport: { width: 390, height: 900 } });
     const quotaPage = await quotaContext.newPage();
     await quotaPage.clock.setFixedTime(new Date("2030-01-09T22:00:00Z"));
@@ -402,8 +407,26 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
     await quotaPage.clock.setFixedTime(new Date("2030-01-09T15:00:00Z"));
     await quotaPage.reload();
     await quotaPage.getByText("Goes on at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
+
+    quotaWait = "expire";
+    await quotaPage.reload();
+    await quotaPage.getByText("The quota wait expires at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
+    await quotaPage.getByRole("button", { name: "Try now", exact: true }).waitFor();
+
+    quotaWait = "question";
+    await quotaPage.reload();
+    const usageReason = quotaPage.getByText("The usage limit was reached 5 times without a finished turn.", { exact: true });
+    expect(await usageReason.evaluate((element) => getComputedStyle(element).color)).toBe(await usageReason.evaluate((element) => getComputedStyle(element.parentElement ?? element).color));
+    asks = asks.map((ask) => (ask.id === askW ? { ...ask, text: "The usage limit was reached 5 times without a finished turn.", choices: ["Try again", "Stop"], title: "work" } : ask));
+    await quotaPage.goto(`${server.url}inbox?ask=${askW}`);
+    const usage = quotaPage.getByRole("region", { name: "Usage limit: work" });
+    await usage.getByText("The usage limit was reached 5 times without a finished turn.").waitFor();
+    await usage.getByRole("button", { name: "Stop", exact: true }).waitFor();
+    await usage.getByRole("button", { name: "Try again", exact: true }).click();
+    await quotaPage.getByText("Retry scheduled.", { exact: true }).waitFor();
+    expect(quotaAnswer).toEqual({ id: askW, goOn: true });
     await quotaContext.close();
-    quotaWait = false;
+    quotaWait = undefined;
 
     // 5. Activity 5000 items: scroll through and confirm rows still touch after resize
     const ctx5k = await browser.newContext({ viewport: { width: 1200, height: 900 } });

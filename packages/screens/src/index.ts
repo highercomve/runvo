@@ -17,7 +17,7 @@ export {
 } from "./drawing";
 export { type EditorInput, openEditor } from "./editor";
 export { openHome } from "./home";
-export { isStaleAskError, openInbox } from "./inbox";
+export { isStaleAskError, openInbox, workLimitButtons } from "./inbox";
 export * from "./interfaces";
 export { logLineTone, openLog } from "./log";
 export {

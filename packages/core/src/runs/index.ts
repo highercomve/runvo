@@ -73,7 +73,7 @@ const resumeTargets = (facts: RunFacts, steps: Attempt[]) => {
 const canResume = (attempt: Attempt) => attempt.resumeUntil !== undefined || (!attempt.mayHaveRun && !attempt.filesReleased);
 const needsSendAgain = (attempt: Attempt) => attempt.agent?.messages.some((item) => item.state === "in_doubt");
 const hasReadyPending = (facts: RunFacts, steps: Attempt[]) => !facts.wantStop && steps.some((entry) => entry.state === "pending" && !entry.held && ready(facts, steps, entry));
-const quotaWaits = (attempt: Attempt) => (attempt.state === "waiting_input" ? (attempt.agent?.waits.filter((wait) => wait.for === "quota") ?? []) : []);
+const quotaWaits = (attempt: Attempt) => (attempt.state === "waiting_input" ? (attempt.agent?.waits.filter((wait) => wait.for === "quota" && !wait.ask) ?? []) : []);
 
 function buttons(facts: RunFacts): Button[] {
   const steps = current(facts);
@@ -326,7 +326,7 @@ function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, given: Gi
   const button = buttons(facts).find((button) => button.name === event.button && button.step === event.step);
   if (!button) return refuse("not_allowed", tryNow ? quotaChanged : "That action is no longer available.");
   if (tryNow && target) {
-    if (!quotaWaits(target).some((wait) => given.now < wait.until)) return refuse("changed_meanwhile", quotaChanged);
+    if (given.now >= (target.agent?.quota?.deadline ?? Infinity) || !quotaWaits(target).some((wait) => given.now < wait.until)) return refuse("changed_meanwhile", quotaChanged);
     updateAgent(facts, target, { is: "try_quota_now" }, given, jobs);
     return ok(null);
   }

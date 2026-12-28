@@ -61,7 +61,7 @@ for await (const line of linesOf(Bun.stdin.stream())) {
     await Bun.write(join(home, "settings.json"), JSON.stringify({ args: process.argv.slice(2), params }));
     reply({ thread: { id: session }, model: "actual" });
   }
-  if (method === "account/rateLimits/read") reply({ rateLimits: { primary: { usedPercent: 100, resetsAt: 1_900_000_000 } } });
+  if (method === "account/rateLimits/read") reply({ rateLimits: { primary: { usedPercent: 100, ...(existsSync(join(home, "no-reset")) ? {} : { resetsAt: 1_900_000_000 }) } } });
   if (method === "turn/start") {
     if (!turnId) {
       turnId = `turn-${process.pid}-${++turnNumber}`;

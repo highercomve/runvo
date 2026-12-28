@@ -62,6 +62,8 @@ export type Wait = {
   text: string;
   choices?: string[];
   until: Time;
+  /** The provider's reset time, if known, on a quota question. */
+  resetAt?: Time;
   /** `until`: the CLI must take it by then. Gone once it has. */
   decision?: { allow: boolean; until?: Time };
 };
@@ -96,6 +98,8 @@ export type AgentFacts = {
   outputCheck?: { turn: number; valid: boolean };
   corrected?: true;
   goingOn: number;
+  /** A saved Try again resets the count and clears the deadline, even if the reset is still ahead. */
+  quota?: { count: number; deadline?: Time };
   /** Starts in a row that ended before the CLI could go on with `session`. */
   notLoaded?: number;
   /** What was in doubt in the attempts that this one goes on from. */

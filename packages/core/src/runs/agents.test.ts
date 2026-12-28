@@ -74,7 +74,7 @@ test("Try now keeps the attempt and lets only one tap end each quota wait", () =
   expect(r.time()).toContainEqual(expect.objectContaining({ do: "launch", attempt: original.id }));
   const command = r.ready();
   expect(command.text).toBe("Continue.");
-  expect(r.attempt()).toMatchObject({ id: original.id, epoch: original.epoch, agent: { session: "saved", goingOn: 1 } });
+  expect(r.attempt()).toMatchObject({ id: original.id, epoch: original.epoch, agent: { session: "saved", goingOn: 0 } });
   expect(() => r.tap("try_now", undefined, basis)).toThrow("The run changed.");
   r.message({ is: "spool", event: { is: "turn_began", number: 2, at: 0, turn: 1, message: command.id } });
   r.message({ is: "spool", event: { is: "turn_ended", number: 3, at: 0, turn: 1, how: "quota", calls: { total: 1, open: [], failed: [] }, until: r.until + 60_000 } });
@@ -132,13 +132,23 @@ test.each(["reset", "stop", "restart"] as const)("a Try now tap after %s changes
   }
 });
 
-test("Try now goes on before the retry delay when the quota container was lost", () => {
+test("Try now goes on after the quota container was lost without spending a provider retry", () => {
   const r = quotaRun();
   const original = r.attempt();
   r.message({ is: "gone", spool: "read" });
-  expect(r.attempt().agent?.tryAt).toBeGreaterThan(r.given.now);
+  expect(r.attempt().agent?.goingOn).toBe(0);
+  expect(r.attempt().agent?.tryAt).toBeUndefined();
   r.tap("try_now");
   expect(r.time()).toContainEqual(expect.objectContaining({ do: "launch", attempt: original.id }));
+  expect(r.ready().text).toBe("Continue.");
+});
+
+test("a quota retry can launch after its wait closed even when the old deadline has passed", () => {
+  const r = quotaRun();
+  r.saved();
+  r.tap("try_now");
+  r.given.now = 7 * 86_400_000;
+  expect(r.time()).toContainEqual(expect.objectContaining({ do: "launch", attempt: r.attempt().id }));
   expect(r.ready().text).toBe("Continue.");
 });
 

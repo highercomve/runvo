@@ -188,6 +188,7 @@ const steps: Record<string, (rest: string) => unknown> = {
   },
 };
 const failures: Record<string, () => object> = {
+  "quota-no-reset": () => failure("You've hit your 5-hour limit", { api_error_status: 429, api_error: "usage_limit_reached" }),
   quota: () => {
     say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 1900000000 } });
     return failure("You've hit your 5-hour limit", { api_error_status: 429, api_error: "usage_limit_reached" });

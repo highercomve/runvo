@@ -616,7 +616,8 @@ export function RunPage({
   const run = state.run.value;
   const pickedName = state.picked;
   const pickedStep = run.steps.find((s) => s.name === pickedName);
-  const quotaReset = pickedStep?.quotaUntil === undefined ? undefined : localTime(pickedStep.quotaUntil, ["en-GB"]);
+  const quotaTime = pickedStep?.quotaExpiresAt ?? pickedStep?.quotaUntil;
+  const quotaReset = quotaTime === undefined ? undefined : localTime(quotaTime, ["en-GB"]);
   const executionId = pickedStep?.executions.at(-1);
   const stepEnded = pickedStep ? FINAL_STATES.has(pickedStep.state) : false;
   const pickedCompiled = pickedStep ? run.compiled.steps.find((s) => s.step.id === pickedStep.name) : undefined;
@@ -887,12 +888,12 @@ export function RunPage({
               <div className="text-sm">
                 <p>{showHiddenChars(pickedStep?.reason ?? "The usage limit is reached.")}</p>
                 <p>
-                  {pickedStep?.waitsFor?.length ? "The quota wait ends at" : "Goes on at"} {quotaReset.time}
+                  {pickedStep?.quotaExpiresAt !== undefined ? "The quota wait expires at" : pickedStep?.waitsFor?.length ? "The quota wait ends at" : "Goes on at"} {quotaReset.time}
                   {quotaReset.sameDay ? "" : ` on ${quotaReset.date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}.
                 </p>
               </div>
             ) : pickedStep?.reason ? (
-              <p className="text-sm" style={{ color: "var(--bad)" }}>
+              <p className="text-sm" style={{ color: pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}

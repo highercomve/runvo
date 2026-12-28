@@ -1,10 +1,11 @@
 import type { Actor, AskId, AskKind, PushDelivery, PushMessage, PushNotice, PushQueue, RunId, RunState, StepName, Time, UserId } from "../types";
 
-const wording: Record<AskKind, { action: string; one: string; many: string }> = {
+const wording: Record<AskKind | "quota", { action: string; one: string; many: string }> = {
   approval: { action: "needs approval", one: "approval", many: "approvals" },
   question: { action: "asks a question", one: "question", many: "questions" },
   permission: { action: "needs permission", one: "permission request", many: "permission requests" },
   work_limit: { action: "reached the work limit", one: "work limit", many: "work limits" },
+  quota: { action: "reached the usage limit", one: "usage limit", many: "usage limits" },
   finish: { action: "is ready to finish", one: "finish request", many: "finish requests" },
   knowledge: { action: "has a knowledge suggestion", one: "knowledge suggestion", many: "knowledge suggestions" },
   start: { action: "needs a start decision", one: "start request", many: "start requests" },
@@ -54,7 +55,7 @@ export const notificationRules = {
       const body = step ? `${name(step)} ${wording[kind].action}` : wording[kind].one;
       return { title, body, path: `/inbox?ask=${first.ask}`, tag };
     }
-    const counts = new Map<AskKind, number>();
+    const counts = new Map<AskKind | "quota", number>();
     for (const { kind } of items) {
       if (kind !== "failed" && kind !== "test") counts.set(kind, (counts.get(kind) ?? 0) + 1);
     }

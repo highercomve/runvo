@@ -203,7 +203,7 @@ function conversation(options: StartOptions): AgentSession {
     if (!from.is_error) return end("normal", { ...(text && { text }) });
     const said = { reason, ...(turn.text && { text: turn.text }) };
     if (from.api_error_status === 401 || from.api_error === "no_credential") return end("sign_in", said);
-    // A 429 without a reset time isn't your quota: the provider is only busy.
+    // A bare 429 is temporary overload. A subscription error may omit the reset.
     if (from.api_error_status === 429 && (turn.until || from.api_error === "usage_limit_reached")) return end("quota", { ...said, ...(turn.until && { until: turn.until }) });
     end("error", said);
   }

@@ -1,7 +1,7 @@
 import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, isStaleAskError, showHiddenChars } from "@runvo/screens";
+import { type Device, isStaleAskError, showHiddenChars, workLimitButtons } from "@runvo/screens";
 import { useState } from "react";
 
 const draftKey = (id: c.AskId) => `runvo.inbox.draft.${id}`;
@@ -85,9 +85,11 @@ export function AskCard({
   const inputId = `ask-input-${ask.id}`;
   const commentId = `ask-comment-${ask.id}`;
   const messageText = whole?.message ?? ask.text;
+  const kindLabel = ask.kind === "work_limit" && ask.choices ? "Usage limit" : KIND_LABELS[ask.kind];
+  const work = workLimitButtons(ask);
 
   return (
-    <section id={`ask-${ask.id}`} tabIndex={-1} className="card p-4 space-y-3" aria-label={`${KIND_LABELS[ask.kind]}: ${ask.title}`}>
+    <section id={`ask-${ask.id}`} tabIndex={-1} className="card p-4 space-y-3" aria-label={`${kindLabel}: ${ask.title}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -95,7 +97,7 @@ export function AskCard({
               className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold border"
               style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }}
             >
-              {KIND_LABELS[ask.kind]}
+              {kindLabel}
             </span>
           </div>
           <h3 className="text-base font-semibold break-words">{showHiddenChars(ask.title)}</h3>
@@ -197,9 +199,9 @@ export function AskCard({
             type="button"
             className="btn btn-primary min-h-[44px]"
             disabled={busy}
-            onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: true }), "Allowed more work.")}
+            onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: true }), work.accepted)}
           >
-            Go on
+            {work.goOn}
           </button>
           <button
             type="button"
@@ -207,7 +209,7 @@ export function AskCard({
             disabled={busy}
             onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: false }), "Stopped.")}
           >
-            Stop
+            {work.stop}
           </button>
         </div>
       ) : ask.kind === "finish" ? (

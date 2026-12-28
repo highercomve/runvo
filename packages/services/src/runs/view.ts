@@ -26,17 +26,21 @@ function decidedBy(by: Actor | undefined, users: Row<"users">[]): string | undef
 /** What only an agent step has. */
 function agentView(step: Compiled["steps"][number]["step"], { agent, state }: Attempt, calls: number, moreWork: number): Partial<StepView> {
   if (step.type !== "agent" || !agent) return {};
-  const waitsFor = agent.waits.flatMap(({ for: kind, ask, until, decision }) => (kind === "quota" || decision ? [] : [{ kind, ...(ask && { ask }), until }]));
-  const quotaDeadlines = state === "waiting_input" ? agent.waits.flatMap((wait) => (wait.for === "quota" ? [wait.until] : [])) : [];
+  const waitsFor = agent.waits.flatMap(({ for: kind, ask, until, decision }) =>
+    decision || (kind === "quota" && !ask) ? [] : [{ kind: kind === "quota" ? ("work_limit" as const) : kind, ...(ask && { ask }), until }],
+  );
+  const quotaDeadlines = state === "waiting_input" ? agent.waits.flatMap((wait) => (wait.for === "quota" && !wait.ask ? [wait.until] : [])) : [];
   const reset = quotaDeadlines.length ? Math.max(...quotaDeadlines) : undefined;
   const quotaUntil = reset === undefined || waitsFor.length ? reset : Math.max(reset, agent.tryAt ?? reset);
+  const deadline = agent.quota?.deadline;
+  const quotaExpiresAt = reset !== undefined && deadline !== undefined && deadline <= reset ? deadline : undefined;
   const answers = agent.messages.filter((message) => message.state === "in_doubt").map(({ text }) => ({ kind: "answer" as const, text }));
   const inDoubt = [...answers, ...agent.inDoubt.map(({ kind, text }) => ({ kind: kind === "turn" ? ("call" as const) : kind, text }))];
   return {
     ...(agent.model && { model: agent.model }),
     calls,
     callLimit: callLimitOf(step) * (1 + moreWork),
-    ...(quotaUntil !== undefined && { quotaUntil }),
+    ...(quotaExpiresAt !== undefined ? { quotaExpiresAt } : quotaUntil !== undefined && { quotaUntil }),
     ...(waitsFor.length && { waitsFor }),
     ...(inDoubt.length && { inDoubt }),
   };
@@ -46,7 +50,7 @@ function agentView(step: Compiled["steps"][number]["step"], { agent, state }: At
 function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): string | undefined {
   if (state !== "waiting_input" || !agent) return undefined;
   const quota = agent.waits.find((wait) => wait.for === "quota");
-  if (quota) return `The usage limit is reached. ${quota.text}`.trim();
+  if (quota) return quota.ask ? quota.text : `The usage limit is reached. ${quota.text}`.trim();
   return agent.tryAt === undefined ? undefined : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
 }
 
@@ -74,7 +78,8 @@ function stepView({ step }: Compiled["steps"][number], { facts }: Run, execution
     executions: own.map((entry) => entry.id),
     ...(used?.memories?.entries.length && { memories: used.memories.entries.map(({ title }) => title) }),
     ...(used?.skills?.entries.length && { skills: used.skills.entries.map(({ name }) => name) }),
-    ...(attempt && agentView(step, attempt, current?.activity?.calls ?? 0, asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && item.state === "answered").length)),
+    ...(attempt &&
+      agentView(step, attempt, current?.activity?.calls ?? 0, asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && !item.choices && item.state === "answered").length)),
     ...(attempt?.when && { when: attempt.when }),
     ...(attempt?.approval && {
       approval: {
