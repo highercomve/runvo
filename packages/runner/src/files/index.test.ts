@@ -566,7 +566,10 @@ dockerTest(
       });
       const prepared = await files.prepare(explainer, []);
       if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
-      const mounts = prepared.value.mounts.flatMap(({ volume, subpath, at, readOnly }) => ["--mount", `type=volume,src=${volume},dst=${at},volume-subpath=${subpath}${readOnly ? ",readonly" : ""}`]);
+      const mounts = prepared.value.mounts.flatMap(({ volume, subpath, at, readOnly }) => [
+        "--mount",
+        `type=volume,src=${volume},dst=${at},volume-nocopy,volume-subpath=${subpath}${readOnly ? ",readonly" : ""}`,
+      ]);
       expect(
         await docker(
           "run",
