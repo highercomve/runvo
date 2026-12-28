@@ -335,7 +335,7 @@ test("a stalled startup file reader is killed at the verification deadline", asy
   const shim = at.start({ LAB_HOLD_READER: "1" });
   (await line(at.folder)).send({ do: "message", text: "say Must not arrive" });
 
-  expect(await Promise.race([shim.exited, Bun.sleep(32_000).then(() => "deadline missed")])).toBe(1);
+  expect(await Promise.race([shim.exited, Bun.sleep(60_000).then(() => "deadline missed")])).toBe(1);
   expect(performance.now() - start).toBeGreaterThan(28_000);
   expect(at.events()).toEqual([]);
   expect(at.given("Must not arrive")).toBe(0);

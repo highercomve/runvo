@@ -152,7 +152,15 @@ test("the template is closed, and refuses what this version can't do", () => {
   const mount = { volume: "files", subpath: "steps/1", at: "/workspace", readOnly: false };
   const body = template(spec, "net", [mount], { a: "b" });
   expect(body).toMatchObject({ User: "1000:1000", WorkingDir: "/workspace", Healthcheck: { Test: ["NONE"] }, Labels: { a: "b", "runvo.execution": spec.execution } });
-  expect(body.HostConfig).toMatchObject({ CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], ReadonlyRootfs: true, NetworkMode: "net", RestartPolicy: { Name: "no" }, Memory: 64 * 1024 * 1024 });
+  expect(body.HostConfig).toMatchObject({
+    CapDrop: ["ALL"],
+    SecurityOpt: ["no-new-privileges"],
+    ReadonlyRootfs: true,
+    NetworkMode: "net",
+    RestartPolicy: { Name: "no" },
+    Memory: 64 * 1024 * 1024,
+    ShmSize: 32 * 1024 * 1024,
+  });
   expect(body.HostConfig.Mounts).toEqual([{ Type: "volume", Source: "files", Target: "/workspace", ReadOnly: false, VolumeOptions: { Subpath: "steps/1", NoCopy: true } }]);
   expect(body.HostConfig).not.toHaveProperty("Privileged");
   expect(body.Env).toContain("HOME=/home/agent");

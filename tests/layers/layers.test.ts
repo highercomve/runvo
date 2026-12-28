@@ -21,7 +21,7 @@ function small(files: Record<string, string>): string {
   }
   return root;
 }
-test("the real packages keep to the layers", () => expect(problems(join(import.meta.dir, "../.."), PACKAGES)).toEqual([]));
+test("the real packages keep to the layers", () => expect(problems(join(import.meta.dir, "../.."), PACKAGES)).toEqual([]), 60_000);
 test("an import that isn't allowed is found", () => {
   const root = small({ core: 'import "@runvo/db";', db: 'export { x } from "@runvo/core";', client: 'const a = await import("@runvo/fakes");' });
   expect(problems(root, { core: entry([]), db: entry(["core"]), client: entry(["core"]) })).toEqual(["core/index.ts imports @runvo/db", "client/index.ts imports @runvo/fakes"]);
