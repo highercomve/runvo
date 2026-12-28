@@ -3,7 +3,7 @@ import { labelsOf } from "./containers";
 import { isGone, openDocker, Refused, withContainer } from "./docker";
 
 const NAME = /^[a-z0-9][\w.\-/:@]*$/;
-type Inspected = { RepoDigests: string[] | null; Config: { User?: string; Volumes?: Record<string, object> | null } | null };
+type Inspected = { RepoDigests: string[] | null; Config: { User?: string; Env?: string[]; Volumes?: Record<string, object> | null } | null };
 
 export function makeImages(settings: RunnerSettings): Images {
   const docker = openDocker(settings.dockerSocket);
@@ -26,9 +26,13 @@ export function makeImages(settings: RunnerSettings): Images {
     );
   }
   return {
+    async supportsImageMounts() {
+      const { DriverStatus } = await docker.ask<{ DriverStatus?: string[][] }>("GET", "/info");
+      return DriverStatus?.some((entry) => entry.includes("io.containerd.snapshotter.v1")) ?? false;
+    },
     async look(digest) {
       const { Config } = await inspect(digest);
-      return { user: Config?.User ?? "", volumes: Object.keys(Config?.Volumes ?? {}) };
+      return { user: Config?.User ?? "", volumes: Object.keys(Config?.Volumes ?? {}), path: Config?.Env?.findLast((entry) => entry.startsWith("PATH="))?.slice(5) };
     },
     async fetch(name) {
       if (!NAME.test(name)) throw new Refused(400, "This isn't the name of an image.");

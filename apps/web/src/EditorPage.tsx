@@ -62,14 +62,16 @@ export function EditorPage({
   const [savedYaml, setSavedYaml] = useState<string | undefined>(undefined);
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [secretChoices, setSecretChoices] = useState<string[]>([]);
+  const [toolChoices, setToolChoices] = useState<string[]>([]);
   const [connectionChoices, setConnectionChoices] = useState<string[]>([]);
   const allowNextNavigateRef = useRef(false);
   const justDraggedRef = useRef(false);
   useEffect(() => {
     let active = true;
-    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {})]).then(([secrets, connections]) => {
+    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {})]).then(([secrets, connections, tools]) => {
       if (!active) return;
       if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
+      if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)).map((row) => row.name));
       if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
     });
     return () => {
@@ -493,6 +495,7 @@ export function EditorPage({
                   stepProblems={stepProblems}
                   onMutate={() => setRemovedNotice(undefined)}
                   secretChoices={secretChoices}
+                  toolChoices={toolChoices}
                   connectionChoices={connectionChoices}
                   {...(onOpenAgents && { onOpenAgents })}
                 />

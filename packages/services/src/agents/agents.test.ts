@@ -761,7 +761,7 @@ test("what an agent step can't do yet is refused when it is saved", async () => 
   const step = (more: string) => pipeline(`  - id: one\n    type: agent\n    prompt: Go.\n${more}`);
   const cases = {
     "    use: reviewer\n": "Saved agents can't run yet. Name the agent in the step instead.",
-    "    agent: claude\n    tools: [github]\n": "Agent steps can't use tools of connections yet.",
+    "    agent: claude\n    tools: [github]\n": 'There is no tool named "github".',
     "    agent: claude\n    interaction: { notify: [telegram] }\n": "Questions of agents can't be sent to channels yet. They are in the Inbox.",
     "    agent: gemini\n": 'There is no agent "gemini". Use one of: claude, codex.',
     "    agent: claude\n    output_schema: { type: object, properties: { a: { pattern: x } } }\n":

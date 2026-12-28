@@ -71,17 +71,17 @@ test("a line that may begin a secret doesn't hold back the other lines for long,
   await world.pass(6, () => false);
   const own = log(one).length;
   world.runner.say(one, "Password: very");
-  world.runner.say(one, "a warning", "err");
+  world.runner.say(one, "a warning.", "err");
   expect(await world.pass(2, () => log(one).length > own)).toBe(false);
   expect(await world.pass(10, () => log(one).length === own + 2)).toBe(true);
-  expect(log(one).slice(own)).toEqual(["Password: ****", "a warning"]);
+  expect(log(one).slice(own)).toEqual(["Password: ****", "a warning."]);
   program.dead = true;
   world.boot(world.live());
   await world.pass(10, () => false);
   world.runner.say(one, value.slice(4));
   world.runner.end(one, { success: true });
   await until(run, "succeeded");
-  expect(log(one).slice(own)).toEqual(["Password: ****", "a warning", "*".repeat(value.length - 4)]);
+  expect(log(one).slice(own)).toEqual(["Password: ****", "a warning.", "*".repeat(value.length - 4)]);
 });
 
 test("a log that breaks off in the middle of a secret doesn't show the half that was read", async () => {
@@ -215,3 +215,17 @@ for (const when of ["before", "after"] as const)
     if (started) expect(log(started)[0]).toBe("*".repeat(value.length));
     else expect(world.broken()).toEqual([]);
   });
+
+test.each([false, true])("a run without tools masks split token logs with secrets=%s", async (withSecrets) => {
+  const value = "distinct-secret";
+  const { world, start, running, until, log } = await begin(value, withSecrets ? {} : { steps: [script("one")] });
+  const run = await start();
+  const execution = await running();
+  const body = "x".repeat(160);
+  world.runner.say(execution, "🛠 before gh");
+  world.runner.say(execution, `p_${body.slice(0, 10)}`);
+  world.runner.say(execution, `${body.slice(10)} after ${value}`);
+  world.runner.end(execution, { success: true });
+  await until(run, "succeeded");
+  expect(log(execution).slice(-3)).toEqual(["🛠 before **", "*".repeat(12), `${"*".repeat(150)} after ${withSecrets ? "*".repeat(value.length) : value}`]);
+});

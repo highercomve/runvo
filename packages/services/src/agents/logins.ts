@@ -1,5 +1,5 @@
-import type { AgentName, ExecutionId, LoginId } from "@runvo/core";
-import type { AgentCatalog, Backend, Clock, Job, Ports, Row, Tx } from "@runvo/ports";
+import { type AgentName, type ExecutionId, type LoginId, refuse } from "@runvo/core";
+import type { AgentCatalog, Backend, Clock, Job, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { apply, loginOf, startWaiting, syncSignIn, unfinishedRuns } from "../runs/change";
 import { changed, signInEnded } from "../system";
@@ -12,6 +12,54 @@ type LaunchSpec = Parameters<Backend["launch"]>[0];
 type Login = Row<"logins">;
 type SignIn = NonNullable<Login["signIn"]>;
 type LoginJob = Extract<Job["job"], { do: "sign_in" | "ask_models" | "clean_login" }>;
+
+export async function openLoginTerminal(
+  { store, backend }: Pick<Ports, "store" | "backend">,
+  login: LoginId,
+  spec: Parameters<Backend["auth_session"]>[0],
+  save: (tx: Tx, signIn: SignIn) => Awaited<ReturnType<Services["agents"]["agent.sign_in"]>>,
+) {
+  const stopped = (tx: ReadTx) => (tx.table("settings").get("stop_all")?.value as { at: number } | undefined)?.at;
+  const stoppedBefore = store.read(stopped);
+  if ("tool" in spec) {
+    const image = await backend.prepare_image(spec.tool, "tool");
+    if (!image.ok) return image;
+    if (store.read(stopped) !== stoppedBefore) return refuse("paused", "Everything was stopped. Open the sign-in again.");
+  }
+  let opened = await backend.auth_session(spec);
+  const facts = opened.ok ? await backend.inspect(opened.value.execution) : null;
+  if (opened.ok && (facts?.state === "over" || facts?.state === "never_started")) {
+    const { execution, folder } = opened.value;
+    store.change((tx) => removeFolder(tx, login, folder, [execution]));
+    await backend.clean_login(login, folder);
+    opened = await backend.auth_session(spec);
+  }
+  if (!opened.ok) return opened;
+  const { execution, folder } = opened.value;
+  return store.change((tx) => {
+    const stoppedAt = stopped(tx);
+    if (stoppedAt !== undefined && stoppedAt !== stoppedBefore) {
+      removeFolder(tx, login, folder, [execution]);
+      return refuse("paused", "Everything was stopped. Open the sign-in again.");
+    }
+    return save(tx, { step: "terminal", execution, folder });
+  });
+}
+
+/** False if the runner answers, but refuses. */
+export async function useLogin(backend: Backend, id: LoginId, folder: string): Promise<boolean> {
+  try {
+    await backend.use_login(id, folder);
+    return true;
+  } catch {
+    // Throws if the runner is away: then the job is tried again.
+    await backend.usage();
+  }
+  return backend.use_login(id, folder).then(
+    () => true,
+    () => false,
+  );
+}
 
 function updateSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
   if (syncSignIn(tx, clock, run)) tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "run", data: null });
@@ -51,8 +99,8 @@ export function dropSignIn(tx: Tx, clock: Clock, login: LoginId, { execution, fo
 }
 
 /** `executions`: the sign-in that made the folder, and questions that may still be asked with it. */
-export function removeFolder(tx: Tx, login: LoginId, folder: string, executions: (ExecutionId | undefined)[]) {
-  tx.jobs.add({ key: `clean_login:${folder}`, job: { do: "clean_login", login, folder, executions: executions.filter((one) => one !== undefined) } });
+export function removeFolder(tx: Tx, login: LoginId, folder: string, executions: (ExecutionId | undefined)[], block = false) {
+  tx.jobs.add({ key: `clean_login:${folder}:${block}`, job: { do: "clean_login", login, folder, block, executions: executions.filter((one) => one !== undefined) } });
 }
 
 export const askModels = (tx: Tx, login: LoginId) => tx.jobs.add({ key: `ask_models:${login}:now`, job: { do: "ask_models", login } });
@@ -95,21 +143,6 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
   }
   const cleanUp = (tx: Tx, execution: ExecutionId) => tx.jobs.add({ key: `cleanup_check:${execution}`, job: { do: "cleanup_check", execution, disposition: "saved" } });
 
-  /** False if the runner answers, but refuses. */
-  async function useLogin(id: LoginId, folder: string): Promise<boolean> {
-    try {
-      await backend.use_login(id, folder);
-      return true;
-    } catch {
-      // Throws if the runner is away: then the job is tried again.
-      await backend.usage();
-    }
-    return backend.use_login(id, folder).then(
-      () => true,
-      () => false,
-    );
-  }
-
   async function signIn({ login: id }: Extract<LoginJob, { do: "sign_in" }>): Promise<number | undefined> {
     const row = rowOf(id);
     const now = row?.signIn;
@@ -146,7 +179,7 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
       });
       return 0;
     }
-    if (!(await useLogin(id, now.folder))) {
+    if (!(await useLogin(backend, id, now.folder))) {
       change((tx) => dropSignIn(tx, clock, id, now, TOO_LATE));
       return undefined;
     }
@@ -180,7 +213,8 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
     return undefined;
   }
 
-  async function clean({ login, folder, executions }: Extract<LoginJob, { do: "clean_login" }>): Promise<number | undefined> {
+  async function clean({ login, folder, executions, block }: Extract<LoginJob, { do: "clean_login" }>): Promise<number | undefined> {
+    if (block) await backend.block({ login, folder, version: 0 });
     for (const execution of executions) {
       await backend.stop(execution, "stopped");
       const facts = await backend.inspect(execution);
@@ -191,7 +225,7 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
       tx
         .table("executions")
         .find({ logOver: false })
-        .some((row) => row.login?.folder === folder),
+        .some((row) => row.login?.folder === folder || (row.slotAt !== undefined && row.tool?.folder === folder)),
     );
     if (used) return 5 * SECOND;
     for (const execution of executions) await backend.cleanup(execution, "dropped", "nothing");

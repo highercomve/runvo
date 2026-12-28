@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Problem, Result } from "./base";
+import { toolReference } from "./tools";
 
 /** The name a step has in its pipeline, such as "checks". */
 export const stepName = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/, "a name of small letters, digits, - and _, starting with a letter");
@@ -20,7 +21,7 @@ const working = {
   retry: z.int().min(0).max(10).optional(),
   env: z.record(z.string(), z.string()).optional(),
   secrets: z.array(z.string()).optional(),
-  tools: z.array(z.string()).optional(),
+  tools: z.array(toolReference).optional(),
   workspace: z.literal("none").optional(),
   continue_on_error: z.boolean().optional(),
   publish: z.boolean().optional(),

@@ -58,11 +58,16 @@ export interface Agents extends Handles<"agent"> {
   /** The execution behind the terminal of an open sign-in. Undefined too while the app is locked or a standby copy. */
   terminal(id: string): c.ExecutionId | undefined;
 }
+export interface Tools extends Handles<"tool"> {
+  perform(kind: "tool_sign_in" | "tool_test", id: c.LoginId): Promise<number | undefined>;
+  terminal(id: string): c.ExecutionId | undefined;
+  stopSignIns(tx: Tx): string[];
+}
 export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
   due(now: c.Time, trigger?: c.TriggerId): void;
 }
-export interface Connections extends Handles<"connection" | "secret" | "tool"> {
+export interface Connections extends Handles<"connection" | "secret"> {
   forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result<{ id: c.SecretId; version: number; as: string }[]>;
   forCheckout(tx: ReadTx, name: string, origin: string, version?: number): c.Result<{ id: c.SecretId; version: number; value: string }>;
 }
@@ -113,6 +118,7 @@ export type Services = {
   runs: Runs;
   inbox: Inbox;
   agents: Agents;
+  tools: Tools;
   skills: Handles<"skill">;
   knowledge: Knowledge;
   people: People;

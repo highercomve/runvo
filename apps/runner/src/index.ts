@@ -18,6 +18,7 @@ import {
   makeRunner,
   makeStepFiles,
   type RunnerSettings,
+  toolFiles,
 } from "@runvo/runner";
 import { runnerExtraLabels } from "./labels";
 import { outsideAddresses } from "./outside";
@@ -45,6 +46,7 @@ const settings: RunnerSettings = {
   labels: { ...runnerExtraLabels(env.RUNVO_LABELS), [LABEL.installation]: installationId, [LABEL.role]: "execution" },
   graceSeconds: 10,
   helperImage: needed("RUNVO_HELPER_IMAGE"),
+  ...(env.RUNVO_TOOL_GH_IMAGE && env.RUNVO_TOOL_LOGINS_FOLDER && { gh: { image: env.RUNVO_TOOL_GH_IMAGE, folder: env.RUNVO_TOOL_LOGINS_FOLDER } }),
   agent: {
     homes: Object.fromEntries(
       Object.keys(AGENT_HOMES).flatMap((cli) => {
@@ -84,8 +86,7 @@ async function start(): Promise<RunnerRequests> {
   // Another runner that is still alive is no reason to stop its work: this one just ends.
   const held = await installation.hold("runner", runnerFolder);
   if (!held.ok) throw new Error(wordsOf(held));
-  for (const cli of Object.keys(settings.agent?.homes ?? {})) {
-    const name = `agent-home-${cli}`;
+  for (const name of [...Object.keys(settings.agent?.homes ?? {}).map((cli) => `agent-home-${cli}`), ...(settings.gh ? ["tool-logins"] : [])]) {
     const response = await fetch(`http://docker/v1.48/volumes/${installationId}-${name}`, { unix: settings.dockerSocket });
     const volume: unknown = response.ok ? await response.json() : undefined;
     if (
@@ -97,7 +98,7 @@ async function start(): Promise<RunnerRequests> {
       Reflect.get(volume.Labels, LABEL.installation) !== installationId ||
       Reflect.get(volume.Labels, "runvo.volume") !== name
     )
-      return locked(`The ${cli} home volume does not belong to this installation.`);
+      return locked(`The ${name} volume does not belong to this installation.`);
   }
   const parts = {
     journal: makeJournal(settings),
@@ -109,7 +110,7 @@ async function start(): Promise<RunnerRequests> {
   };
   const gate = makeGate(parts);
   await gate.atBoot();
-  return makeRunner({ ...parts, gate, helperImage: settings.helperImage, agents: agentFiles(settings) }, settings.graceSeconds);
+  return makeRunner({ ...parts, gate, helperImage: settings.helperImage, agents: agentFiles(settings), tools: toolFiles(settings) }, settings.graceSeconds);
 }
 const wordsOf = ({ problems }: { problems: Problem[] }) => problems.map((problem) => problem.text).join(" ");
 

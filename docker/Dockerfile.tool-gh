@@ -1,0 +1,16 @@
+FROM alpine:3.23 AS download
+ARG TARGETARCH
+ENV GH_VERSION=2.85.0
+RUN apk add --no-cache curl && \
+    case "$TARGETARCH" in \
+      amd64) checksum=5dcc4e282b9c22c0d31c217805976448c966cfc56c20157c78385a8a62c93cf0 ;; \
+      arm64) checksum=c554878f62506c88464ef94474322d899dfb30468bb234f23e2355e8e1613cb2 ;; \
+      *) exit 1 ;; \
+    esac && \
+    release="gh_${GH_VERSION}_linux_${TARGETARCH}" && \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${release}.tar.gz" -o /tmp/gh.tar.gz && \
+    echo "$checksum  /tmp/gh.tar.gz" | sha256sum -c - && \
+    mkdir /tools && tar xzf /tmp/gh.tar.gz -C /tools --strip-components=2 "$release/bin/gh"
+
+FROM scratch
+COPY --from=download /tools /tools

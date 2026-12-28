@@ -18,10 +18,12 @@ export function AgentsPage({
   onHome,
   onOpenTerminal,
   onOpenSkills,
+  onOpenTools,
   onOpenMemories,
 }: {
   client: Client;
   onHome: () => void;
+  onOpenTools?: () => void;
   onOpenSkills: () => void;
   onOpenMemories?: () => void;
   onOpenTerminal: (terminalId: string) => void;
@@ -62,6 +64,11 @@ export function AgentsPage({
               Sign in to each CLI with your own subscription. Models come straight from each CLI.
             </p>
           </div>
+          {onOpenTools ? (
+            <button type="button" className="btn min-h-[44px]" onClick={onOpenTools}>
+              Tools
+            </button>
+          ) : null}
           {onOpenMemories ? (
             <button type="button" className="btn min-h-[44px]" onClick={onOpenMemories}>
               Memories

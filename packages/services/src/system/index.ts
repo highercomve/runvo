@@ -4,6 +4,7 @@ import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
 import { stopCheckingStarts } from "../starts/check";
+import { endToolCheck } from "../tools";
 import { type BackupRuntimeOptions, beginBackupHold, isBackupHoldActive, type StandbyInfo, waitForRetention } from "./backup";
 
 const VERSION = "0.1.0";
@@ -83,7 +84,7 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
 }
 
 /** Tells open pages that a list has changed. */
-export function changed(tx: Tx, at: Time, what: "projects" | "pipelines" | "agents" | "triggers" | "system", by?: Actor) {
+export function changed(tx: Tx, at: Time, what: "projects" | "pipelines" | "agents" | "tools" | "triggers" | "system", by?: Actor) {
   tx.events.add({ at, about: {}, is: "changed", data: { what }, ...(by && { by }) });
 }
 
@@ -262,7 +263,15 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         recordPauseOn(tx, undefined, now);
         all().runs.stopAll(tx);
         stopCheckingStarts(tx, clock);
-        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: all().agents.stopSignIns(tx) };
+        const earlier = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
+        const signIns = new Set([...(earlier?.signIns ?? []), ...all().agents.stopSignIns(tx), ...all().tools.stopSignIns(tx)]);
+        for (const { tool } of tx.table("executions").find({ logOver: false })) {
+          if (!tool?.check) continue;
+          const key = `tool-check/${tool.check}`;
+          endToolCheck(tx, tool.check, key);
+          signIns.add(key);
+        }
+        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns] };
         put(tx, STOP_ALL_KEY, record);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);

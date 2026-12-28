@@ -20,6 +20,7 @@ import { SecretsPage } from "./SecretsPage";
 import { SignInPage } from "./SignInPage";
 import { SkillsPage } from "./SkillsPage";
 import { TerminalSignInPage } from "./TerminalSignInPage";
+import { ToolsPage } from "./ToolsPage";
 import { useWatch, useWatched } from "./useScreen";
 
 function buildRouter(client: Client, device: Device) {
@@ -96,6 +97,7 @@ function buildRouter(client: Client, device: Device) {
           onHome={() => void navigate({ to: "/" })}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
           onOpenAgents={() => void navigate({ to: "/agents" })}
+          onOpenTools={() => void navigate({ to: "/agents/tools" })}
           focus={inboxRoute.useSearch().ask}
           group={inboxRoute.useSearch().group}
         />
@@ -113,10 +115,36 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           onHome={() => void navigate({ to: "/" })}
           onOpenMemories={() => void navigate({ to: "/agents/memories" })}
+          onOpenTools={() => void navigate({ to: "/agents/tools" })}
           onOpenSkills={() => void navigate({ to: "/agents/skills" })}
           onOpenTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })}
         />
       );
+    },
+  });
+
+  const toolsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/tools",
+    component: function ToolsRoute() {
+      const navigate = useNavigate();
+      return (
+        <ToolsPage
+          client={client}
+          onHome={() => void navigate({ to: "/" })}
+          onBack={() => void navigate({ to: "/agents" })}
+          onOpenTerminal={(terminalId) => void navigate({ to: "/agents/tools/sign-in/$terminalId", params: { terminalId } })}
+        />
+      );
+    },
+  });
+  const toolSignInRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/tools/sign-in/$terminalId",
+    component: function ToolSignInRoute() {
+      const navigate = useNavigate();
+      const { terminalId } = toolSignInRoute.useParams();
+      return <TerminalSignInPage client={client} terminalId={terminalId} tool onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents/tools" })} />;
     },
   });
 
@@ -315,6 +343,7 @@ function buildRouter(client: Client, device: Device) {
           onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
           onOpenAgents={() => void navigate({ to: "/agents" })}
+          onOpenTools={() => void navigate({ to: "/agents/tools" })}
         />
       );
     },
@@ -329,6 +358,8 @@ function buildRouter(client: Client, device: Device) {
       goLiveRoute,
       inboxRoute,
       agentsRoute,
+      toolsRoute,
+      toolSignInRoute,
       skillsRoute,
       globalMemoriesRoute,
       projectMemoriesRoute,

@@ -9,6 +9,9 @@ import { sendPush } from "../notifications";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
 import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
+import { signInEnded } from "../system";
+import { endToolCheck } from "../tools";
+import { toolForStep, toolStillAllowed } from "../tools/step";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
@@ -54,6 +57,7 @@ type AgentWork = Extract<RunJob, { do: AgentJob["do"] }>;
 export function makeWork(ports: Ports, all: () => Services) {
   const { store, files, backend, clock } = ports;
   const theirs = jobsOfServices(ports);
+  const prepareTool = toolForStep(ports);
   const life: Life = { over: false, connection: 0, ready: false };
   let compared = false;
   let notConnected: (() => void) | undefined;
@@ -96,6 +100,14 @@ export function makeWork(ports: Ports, all: () => Services) {
       return now?.state === "starting" && !now.stopRequested && now.launchVersion === attempt.launchVersion;
     };
     if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
+    const tool = await prepareTool(run, attempt, execution);
+    if (tool === "wait") return task.again(3000);
+    if (!tool.ok) {
+      const check = execution.tool?.check;
+      if (check) store.change((tx) => endToolCheck(tx, check));
+      return refused(tool.problems[0]?.text ?? "The tool login is unavailable.", false);
+    }
+    const selected = tool.value;
     const slot = store.change((tx) => {
       const current = tx.table("executions").get(execution.id);
       const now = tx
@@ -104,6 +116,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         ?.facts.attempts.find((entry) => entry.id === attempt.id);
       if (!current || now?.state !== "starting" || now.stopRequested || now.launchVersion !== attempt.launchVersion) return "skip" as const;
       if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
+      if (selected && !toolStillAllowed(tx, run, selected)) return "recheck" as const;
       if (!hasSlot(tx, current)) return "wait" as const;
       // Chosen once, together with the slot: from here on the runner may have been asked, and a repeated request must be the same.
       const chosen = all().connections.forStep(tx, run.project, (step?.type !== "approval" && step?.secrets) || [], run.trust);
@@ -129,9 +142,10 @@ export function makeWork(ports: Ports, all: () => Services) {
       });
       return "proceed" as const;
     });
+    if (slot === "recheck") return task.again(SOON);
     if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
     // The job ends here: whatever frees a slot adds it again.
-    if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: waitReason(tx, execution) }));
+    if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: waitReason(tx, execution), ...(selected && { tool: { ...selected, checked: false } }) }));
     if (typeof slot === "object") return refused(slot.problems[0]?.text ?? "A secret of this step can't be used.", false);
     await ports.logs.create(execution.id);
     // The connection may have broken meanwhile. Nothing may come between this and the request.
@@ -149,18 +163,34 @@ export function makeWork(ports: Ports, all: () => Services) {
       const row = tx.table("executions").get(execution.id);
       return { login: row?.login, skills: launchSkills(tx, row?.skills), memories: launchMemories(tx, row?.memories), index: row?.memories?.index, remember: row?.remember };
     });
+    if (selected?.folder) spec.value.tools = [{ tool: selected.tool, id: selected.id, folder: selected.folder }];
     if (saved.login) spec.value.login = saved.login;
     if (saved.skills) spec.value.skills = saved.skills;
     if (saved.memories) spec.value.memories = saved.memories;
     if (spec.value.agent && saved.index) spec.value.agent.memoryIndex = saved.index;
     if (spec.value.agent && saved.remember) spec.value.agent.remember = saved.remember;
+    if (selected && !store.read((tx) => toolStillAllowed(tx, run, selected))) {
+      const facts = await backend.inspect(execution.id);
+      if (facts && facts.state !== "never_started") return admitted(facts);
+      return refused("The GitHub login changed before this step could start.", true);
+    }
+    if (selected && !stillWanted()) return task.done();
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
       if (answer.why === "update") {
         return task.again(SOON, (tx) =>
-          mark(tx, execution.id, { slotAt: undefined, secretRefs: undefined, login: undefined, skills: undefined, memories: undefined, remember: undefined, waitReason: REFUSED.update }),
+          mark(tx, execution.id, {
+            slotAt: undefined,
+            secretRefs: undefined,
+            login: undefined,
+            skills: undefined,
+            memories: undefined,
+            remember: undefined,
+            ...(selected && { tool: { ...selected, checked: false } }),
+            waitReason: REFUSED.update,
+          }),
         );
       }
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
@@ -194,6 +224,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     task.done((tx) => {
       const current = tx.table("executions").get(execution.id);
       const waitingForSlot = current && current.slotAt === undefined && current.facts === undefined;
+      if (current?.tool?.check) endToolCheck(tx, current.tool.check);
       mark(tx, execution.id, { stopReason: "stopped", ...(waitingForSlot && { waitReason: undefined, slotAt: undefined }) });
       apply(tx, clock, run.id, { is: "stop_confirmed", attempt: attempt.id });
     });
@@ -408,6 +439,20 @@ export function makeWork(ports: Ports, all: () => Services) {
       case "agent_open":
       case "agent_close":
         return task.done();
+      case "end_tool_check": {
+        await backend.stop(job.execution, "stopped");
+        const facts = await backend.inspect(job.execution);
+        if (facts?.state === "running" || facts?.state === "possibly_started") return task.again(SOON);
+        await backend.cleanup(job.execution, "dropped", "nothing");
+        return task.done((tx) => {
+          if (job.stopped) signInEnded(tx, clock.now(), job.stopped);
+        });
+      }
+      case "tool_sign_in":
+      case "tool_test": {
+        const wait = await all().tools.perform(job.do, job.login);
+        return wait === undefined ? task.done() : task.again(wait);
+      }
       case "sign_in":
       case "ask_models":
       case "clean_login": {

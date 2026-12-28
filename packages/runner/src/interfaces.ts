@@ -33,7 +33,8 @@ export interface Containers {
   log(id: string, from: number): AsyncIterable<c.LogLine>;
 }
 export interface Images {
-  look(digest: string): Promise<{ user: string; volumes: string[] }>;
+  supportsImageMounts?(): Promise<boolean>;
+  look(digest: string): Promise<{ user: string; volumes: string[]; path?: string }>;
   fetch(name: string): Promise<{ digest: string }>;
   allow(digests: string[]): void;
   allowed(digest: string): boolean;
@@ -90,6 +91,7 @@ export type RunnerSettings = {
   graceSeconds: number;
   helperImage?: string;
   sharedFolder?: string;
+  gh?: { image: string; folder: string };
   agent?: { homes: Record<string, { image: string; homeFolder: string }>; runFolder: string; serverGroup: number };
   outsideAddresses?: string[];
 };

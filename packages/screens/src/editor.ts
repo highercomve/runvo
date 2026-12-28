@@ -141,7 +141,9 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         problems().find((p) => p.at?.step === picked && (p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`))) ??
         (target === pipeline ? problems().find((p) => p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`)) : undefined);
       const value = d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : atPath(target, d.name);
-      const base = { name: d.name, label: d.label, help: d.help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
+      const inherits = d.name === "tools" && Array.isArray(value) && value.length > 0 && atPath(target, "workspace") !== "none";
+      const help = inherits ? "Files inherited from another step can run commands with this login. Choose Works without files to keep those files out." : d.help;
+      const base = { name: d.name, label: d.label, help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
       if (d.kind === "condition") {
         const conditionValue: Record<string, unknown> | undefined = typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
         return { ...base, kind: d.kind, value: conditionValue, choices: choices ?? { is: "ready", value: [], old: false } };

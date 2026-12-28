@@ -12,7 +12,7 @@ import { LogProblem, nameOf, type RunnerContainers } from "./containers";
 import { Refused } from "./docker";
 import { makeGate } from "./gate";
 import { createJournal, type Entry, makeJournal } from "./journal";
-import { makeRunner } from "./runner";
+import { makeRunner, type StartParts } from "./runner";
 
 setDefaultTimeout(60_000);
 const folder = mkdtempSync(join(tmpdir(), "runvo-table-"));
@@ -146,11 +146,11 @@ function setUp() {
   const networks = fakeNetworks();
   const files = fakeStepFiles();
   /** Also what happens after a crash: the journal and Docker are all that is left. */
-  async function boot(agents?: ReturnType<typeof agentFiles>) {
+  async function boot(agents?: ReturnType<typeof agentFiles>, tools?: StartParts["tools"]) {
     const gate = makeGate({ journal });
     await gate.atBoot();
     const disk = fakeDisk(() => docker.freeMb);
-    return makeRunner({ journal, gate, containers, images, networks, files, disk, agents }, 0.3, 0.6);
+    return makeRunner({ journal, gate, containers, images, networks, files, disk, agents, tools }, 0.3, 0.6);
   }
   /** An execution as an earlier runner left it. */
   function left(state: Entry["state"], box?: ContainerFacts["state"], more: Partial<Entry> = {}, exit?: number, extra: Partial<Box> = {}): ExecutionId {
@@ -1042,4 +1042,99 @@ test.concurrent("new sign-ins preserve the selected receipt and skip a stopped c
   if (!before) throw new Error("Missing new sign-in.");
   expect(() => t.journal.write({ ...before, key: row.key })).toThrow();
   expect(t.journal.row(old)?.loginFolder).toBe(loginPath(old));
+});
+
+test("a blocked tool login fences its running and pending uses and refuses the old folder", async () => {
+  const t = setUp();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const signedIn = executionId.parse(Bun.randomUUIDv7());
+  const folder = `${login}/${signedIn}`;
+  t.journal.write({
+    execution: signedIn,
+    key: signedIn,
+    epoch: 0,
+    state: "start_sent",
+    signIn: true,
+    cli: "gh",
+    loginFolder: folder,
+    toolFolder: folder,
+    toolLogin: login,
+    uses: [`login/${login}`],
+    signedInAt: Date.now(),
+    cleaned: true,
+    outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+  });
+  t.journal.note(`login/${login}`, folder);
+  const runner = await t.boot();
+  // Reserve these after boot. An unsent row from before boot is fenced by the normal boot gate.
+  const running = t.left("start_sent", "running", { toolLogin: login, toolFolder: folder, ran: true });
+  const pending = t.left("created", "created", { toolLogin: login, toolFolder: folder });
+  expect(await runner.block({ login, folder, version: 0 })).toEqual({ confirmed: true });
+  expect(t.journal.row(running)?.state).toBe("fenced_started");
+  expect(t.journal.row(pending)?.state).toBe("fenced_never");
+  expect(await runner.launch(specOf({ tools: [{ tool: "gh", id: login, folder }] }))).toMatchObject({ admitted: false, why: "blocked" });
+});
+
+test("replacing an old tool login keeps it alive for an agent step using both logins", async () => {
+  const t = setUp();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const before = executionId.parse(Bun.randomUUIDv7());
+  const after = executionId.parse(Bun.randomUUIDv7());
+  const oldFolder = `${login}/${before}`;
+  const newFolder = `${login}/${after}`;
+  for (const [execution, folder, signedInAt] of [
+    [before, oldFolder, 0],
+    [after, newFolder, Date.now()],
+  ] as const) {
+    t.journal.write({
+      execution,
+      key: execution,
+      epoch: 0,
+      state: "start_sent",
+      signIn: true,
+      cli: "gh",
+      loginFolder: folder,
+      toolFolder: folder,
+      toolLogin: login,
+      uses: [`login/${login}`],
+      signedInAt,
+      cleaned: true,
+      outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+    });
+  }
+  t.journal.note(`login/${login}`, oldFolder);
+  const removed: string[] = [];
+  const runner = await t.boot(undefined, {
+    image: IMAGE,
+    prepare: async () => [],
+    remove: async (folder) => {
+      removed.push(folder);
+    },
+  });
+  const agentLogin: Partial<Entry> = { agent: true, loginFolder: "agent-login", toolLogin: login, toolFolder: oldFolder, uses: [`login/${login}`] };
+  const running = t.left("start_sent", "running", { ...agentLogin, ran: true });
+  const pending = t.left("created", "created", agentLogin);
+  await runner.use_login(login, oldFolder);
+  expect(t.journal.row(pending)?.state).toBe("created");
+  await runner.use_login(login, newFolder);
+  expect(t.journal.row(pending)?.state).toBe("fenced_never");
+  expect(t.journal.row(running)?.state).toBe("start_sent");
+  expect(removed).toEqual([]);
+  await runner.stop(running, "stopped");
+  await until(() => removed.includes(oldFolder));
+});
+
+test("a restart fences a prepared account check and stops an unfinished tool sign-in", async () => {
+  const t = setUp();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const signIn = t.left("start_sent", "running", { signIn: true, signInMethod: "token", toolLogin: login, cli: "gh", ran: true });
+  const check = t.left("created", "created", { cliQuestion: true, toolLogin: login });
+
+  const runner = await t.boot();
+  expect(await over(runner, signIn)).toMatchObject({ state: "over" });
+  expect(await over(runner, check)).toMatchObject({ state: "never_started" });
+  expect(t.asked).not.toContain("start");
+  await runner.cleanup(signIn, "dropped", "nothing");
+  await runner.cleanup(check, "dropped", "nothing");
+  expect(t.boxes.size).toBe(0);
 });

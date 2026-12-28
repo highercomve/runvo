@@ -49,7 +49,17 @@ export async function updateStatus({ store, clock, backend }: Pick<Ports, "store
         .find()
         .find((entry) => entry.madeBy === execution || entry.signIn?.execution === execution);
       if (login) return active ? [{ execution, run: undefined, active, name: `Sign-in to ${login.agent}` }] : [];
-      const row = tx.table("executions").get(execution);
+      const tool = tx
+        .table("tool_logins")
+        .find()
+        .find((entry) => entry.madeBy === execution || entry.signIn?.execution === execution || entry.signIn?.check === execution || entry.test === execution);
+      if (tool) return active ? [{ execution, run: undefined, active, name: `GitHub login ${tool.name}` }] : [];
+      const row =
+        tx.table("executions").get(execution) ??
+        tx
+          .table("executions")
+          .find()
+          .find((entry) => entry.tool?.check === execution);
       const run = row && tx.table("runs").get(row.run);
       const start =
         !run &&

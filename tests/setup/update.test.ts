@@ -50,7 +50,7 @@ case "$1 $2" in
   build*) touch .runvo/setup-built ;;
   'volume inspect')
     if [ "$3" = -f ]; then
-      if [[ "$4" = *runvo.installation* ]]; then echo update-test; else echo service; fi
+      if [[ "$4" = *runvo.volume* ]]; then echo update-test/tool-logins; elif [[ "$4" = *runvo.installation* ]]; then echo update-test; else echo service; fi
     fi ;;
   'run --rm')
     case "\${*: -2}" in
@@ -73,6 +73,7 @@ esac
     });
     expect(run.exitCode, run.stderr.toString()).toBe(0);
     expect(run.stdout.toString()).toContain(action === "cancel" ? "Update cancelled." : "Runvo is up to date.");
+    if (action === "resume") expect(run.stderr.toString()).toContain("Enable Docker's containerd image store");
     expect(existsSync(join(folder, ".runvo/shared-marked"))).toBe(true);
     expect(existsSync(join(folder, ".runvo/update"))).toBe(false);
   } finally {

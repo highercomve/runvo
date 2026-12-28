@@ -24,12 +24,14 @@ export function AskCard({
   ask,
   onOpenRun,
   onOpenAgents,
+  onOpenTools,
   onResolved,
 }: {
   client: Client;
   device: Device;
   ask: api.Ask;
   onOpenRun?: (runId: c.RunId) => void;
+  onOpenTools?: () => void;
   onOpenAgents?: () => void;
   onResolved?: (summary: string) => void;
 }) {
@@ -262,8 +264,8 @@ export function AskCard({
           </div>
         </div>
       ) : ask.kind === "sign_in" && onOpenAgents ? (
-        <button type="button" className="btn btn-primary min-h-[44px]" onClick={onOpenAgents}>
-          Open Agents
+        <button type="button" className="btn btn-primary min-h-[44px]" onClick={ask.tool && onOpenTools ? onOpenTools : onOpenAgents}>
+          {ask.tool && onOpenTools ? "Open Tools" : "Open Agents"}
         </button>
       ) : null}
     </section>

@@ -1,6 +1,6 @@
 // What the server asks of the runner.
 import type * as c from "@runvo/core";
-import { id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, SKILL_NAME, skillFile } from "@runvo/core";
+import { id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, SKILL_NAME, skillFile, toolName } from "@runvo/core";
 import { z } from "zod";
 import type { ShimEvent, ShimLine } from "./shim";
 import { shimStart } from "./shim";
@@ -31,6 +31,7 @@ export const SKILL_LAUNCH_TYPE = "application/x-ndjson";
 /** `owner` is what the epoch counts for, for a step `<run id>/<step>`. */
 export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
 export type Epoch = z.infer<typeof epoch>;
+const toolMount = z.strictObject({ tool: toolName, id: login, folder: z.string() });
 export const launchSpec = z
   .strictObject({
     ...epoch.shape,
@@ -54,7 +55,8 @@ export const launchSpec = z
     env: z.record(z.string(), z.string()),
     secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
     login: z.strictObject({ id: login, folder: z.string() }).optional(),
-    tools: z.array(z.string()),
+    tools: z.array(toolMount).max(1),
+    toolCheck: z.enum(["current", "candidate"]).optional(),
     files: z.strictObject({
       from: z.union([file, z.literal("empty"), z.literal("none")]),
       /** Resume: go on with the files of that execution. */ goOnWith: execution.optional(),
@@ -63,11 +65,14 @@ export const launchSpec = z
     hosts: z.union([z.array(z.string()), z.literal("any_public")]),
     limits: z.strictObject({ seconds: z.number().positive(), cpu: z.number().positive(), memoryMb: z.int().positive(), diskMb: z.int().positive(), logMb: z.int().positive() }),
   })
+  .refine((spec) =>
+    spec.toolCheck ? spec.kind === "account_check" && spec.image === "helper" && spec.tools.length === 1 && !spec.login : !spec.tools.length || spec.kind === "agent" || spec.kind === "script",
+  )
   .refine((spec) => !spec.skills || spec.kind === "agent", { message: "Only agent steps can have shared skills." })
-  .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check", {
+  .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check" || (spec.kind === "account_check" && spec.toolCheck !== undefined), {
     message: 'Image "helper" is only allowed for checkout and source_check.',
   })
-  .refine((spec) => (spec.kind === "agent") === (spec.agent !== undefined) && (spec.kind === "ask_cli" || spec.kind === "account_check") === (spec.ask !== undefined), {
+  .refine((spec) => (spec.kind === "agent") === (spec.agent !== undefined) && (spec.kind === "ask_cli" || (spec.kind === "account_check" && !spec.toolCheck)) === (spec.ask !== undefined), {
     message: "`agent` belongs to an agent step, `ask` to a question to a CLI.",
   })
   .refine((spec) => (spec.agent === undefined && spec.ask === undefined) || (spec.login !== undefined && spec.image !== "helper"), { message: "A CLI needs its login and its image." });
@@ -92,7 +97,10 @@ export type ExecutionFacts = {
 };
 
 /** A CLI with a terminal and its sign-in hosts, in a new empty login folder. It ends by itself after 15 minutes. */
-export const signInSpec = z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()) });
+export const signInSpec = z.union([
+  z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()) }),
+  z.strictObject({ login, tool: toolName, method: z.enum(["device", "token"]) }),
+]);
 export type SignInSpec = z.infer<typeof signInSpec>;
 
 /** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
@@ -106,7 +114,7 @@ export interface RunnerRequests {
   /** A fence: confirmed means that it can never start any more. */
   stop(execution: c.ExecutionId, reason: string): Promise<{ confirmed: true }>;
   raise_epoch(to: Epoch): Promise<{ confirmed: true }>;
-  block(what: { login?: c.LoginId; secret?: c.SecretId; version: number }): Promise<{ confirmed: true }>;
+  block(what: { login?: c.LoginId; secret?: c.SecretId; folder?: string; version: number }): Promise<{ confirmed: true }>;
   lock(reason: string): Promise<{ confirmed: true }>;
   update_mode(on: boolean): Promise<{ quiet: boolean }>;
   inspect(execution: c.ExecutionId): Promise<ExecutionFacts | null>;
@@ -124,7 +132,7 @@ export interface RunnerRequests {
   delete_files(files: c.FileId[]): Promise<null>;
   /** Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
-  prepare_image(name: string): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
+  prepare_image(name: string, kind?: "tool"): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
   set_allowed_images(digests: string[], version: number): Promise<null>;
   /** Keep these sets for unfinished steps, as well as those that containers still use. */
   tidy_skills(keep: string[]): Promise<null>;
@@ -152,7 +160,7 @@ export const runnerInputs = {
   launch: z.tuple([launchSpec]),
   stop: z.tuple([execution, z.string()]),
   raise_epoch: z.tuple([epoch]),
-  block: z.tuple([z.strictObject({ login: login.optional(), secret: secret.optional(), version: z.int() })]),
+  block: z.tuple([z.strictObject({ login: login.optional(), secret: secret.optional(), folder: z.string().optional(), version: z.int() })]),
   lock: z.tuple([z.string()]),
   update_mode: z.tuple([z.boolean()]),
   inspect: z.tuple([execution]),
@@ -167,7 +175,7 @@ export const runnerInputs = {
   copy: z.tuple([file, execution]),
   delete_files: z.tuple([z.array(file)]),
   cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
-  prepare_image: z.tuple([z.string()]),
+  prepare_image: z.tuple([z.string(), z.literal("tool").optional()]),
   set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0)]),
   tidy_skills: z.tuple([z.array(hash)]),
   auth_session: z.tuple([signInSpec]),
@@ -183,6 +191,6 @@ export const runnerInputs = {
 /** HTTP over the runner's unix socket: `POST /<request>` with the parameters as a JSON array.
  *  An answer is JSON. `STREAMS` answer with one JSON value per line until they end. A refused parameter is status 400, anything unexpected 500 with `{ error }`. */
 export const RUNNER_SOCKET = "/run/runvo/runner.sock";
-export const RUNNER_PROTOCOL_VERSION = 2;
+export const RUNNER_PROTOCOL_VERSION = 3;
 export const RUNNER_PROTOCOL_HEADER = "x-runvo-protocol";
 export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_spool"];

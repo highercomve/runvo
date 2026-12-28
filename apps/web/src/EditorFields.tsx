@@ -1,5 +1,5 @@
 import type * as api from "@runvo/api";
-import type * as c from "@runvo/core";
+import * as c from "@runvo/core";
 import type { EditorScreen, Field } from "@runvo/screens";
 import { showHiddenChars } from "@runvo/screens";
 import { useState } from "react";
@@ -405,6 +405,44 @@ function ConditionField({ field, id, onSet }: { field: Extract<Field, { kind: "c
   );
 }
 
+function ToolField({ id, value, names, onSet, invalid }: { id: string; value: unknown[] | undefined; names: string[]; onSet: (value: unknown) => void; invalid: boolean }) {
+  const ref = value?.length === 1 ? c.toolReference.safeParse(value[0]).data : undefined;
+  const named = typeof ref === "object" && ref.use === "gh" ? ref.login : undefined;
+  const current = named ? `login:${named}` : ref === "gh" ? "default" : value?.length ? "invalid" : "";
+  return (
+    <select
+      id={id}
+      className="input ed-input"
+      aria-invalid={invalid}
+      value={current}
+      onChange={(event) => {
+        const picked = event.target.value;
+        if (picked === "default") onSet(["gh"]);
+        else if (picked.startsWith("login:")) onSet([{ use: "gh", login: picked.slice(6) }]);
+        else onSet(undefined);
+      }}
+    >
+      <option value="">None</option>
+      <option value="default">gh · project default</option>
+      {current === "invalid" ? (
+        <option value="invalid" disabled>
+          Unknown tool selection
+        </option>
+      ) : null}
+      {named && !names.includes(named) ? (
+        <option value={current} disabled>
+          {showHiddenChars(named)} (unavailable)
+        </option>
+      ) : null}
+      {names.map((login) => (
+        <option key={login} value={`login:${login}`}>
+          gh · {showHiddenChars(login)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function FieldRow({
   field,
   earlierSteps,
@@ -412,6 +450,7 @@ function FieldRow({
   onMutate,
   secretChoices,
   connectionChoices,
+  toolChoices = [],
   onOpenAgents,
 }: {
   field: Field;
@@ -420,6 +459,7 @@ function FieldRow({
   onMutate: () => void;
   secretChoices: string[];
   connectionChoices: string[];
+  toolChoices?: string[];
   onOpenAgents?: () => void;
 }) {
   const id = `ed-field-${field.name.replace(/\./g, "-")}`;
@@ -456,7 +496,9 @@ function FieldRow({
       <label htmlFor={id} className="ed-label">
         {field.label}
       </label>
-      {field.name === "workspace.connection" ? (
+      {field.name === "tools" && field.kind === "list" ? (
+        <ToolField id={id} value={field.value} onSet={set} names={toolChoices} invalid={!!field.problem} />
+      ) : field.name === "workspace.connection" ? (
         <select id={id} className="input ed-input" value={field.value === undefined || field.value === null ? "" : String(field.value)} onChange={(event) => set(event.target.value)}>
           <option value="">None</option>
           <option value="public">Public</option>
@@ -550,6 +592,7 @@ export function EditorFields({
   onMutate,
   secretChoices,
   connectionChoices,
+  toolChoices = [],
   onOpenAgents,
 }: {
   title: string;
@@ -561,6 +604,7 @@ export function EditorFields({
   onMutate: () => void;
   secretChoices: string[];
   connectionChoices: string[];
+  toolChoices?: string[];
   onOpenAgents?: () => void;
 }) {
   const groups: { name: string; items: Field[] }[] = [];
@@ -612,6 +656,7 @@ export function EditorFields({
                   screen={screen}
                   onMutate={onMutate}
                   secretChoices={secretChoices}
+                  toolChoices={toolChoices}
                   connectionChoices={connectionChoices}
                   {...(onOpenAgents && { onOpenAgents })}
                 />

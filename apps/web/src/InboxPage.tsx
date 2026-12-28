@@ -14,6 +14,7 @@ export function InboxPage({
   onHome,
   onOpenRun,
   onOpenAgents,
+  onOpenTools,
   focus,
   group,
 }: {
@@ -21,6 +22,7 @@ export function InboxPage({
   device: Device;
   onHome: () => void;
   onOpenRun: (id: c.RunId) => void;
+  onOpenTools?: () => void;
   onOpenAgents: () => void;
   focus?: c.AskId;
   group?: c.AskId;
@@ -114,6 +116,7 @@ export function InboxPage({
                 ask={ask}
                 onOpenRun={onOpenRun}
                 onOpenAgents={onOpenAgents}
+                onOpenTools={onOpenTools}
                 onResolved={(summary) => {
                   setResolved(summary);
                   void client.call("inbox.list", { ...(focus && { focus }), ...(group && { group }) });

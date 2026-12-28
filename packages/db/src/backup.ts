@@ -342,6 +342,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       if (tableExists(privateDb, "push_subscriptions")) privateDb.run("UPDATE push_subscriptions SET body = json_set(body, '$.session', '')");
       // An update backs up the old database, which may not have these yet.
       for (const table of ["api_keys", "logins"]) if (tableExists(privateDb, table)) privateDb.run(`DELETE FROM ${table}`);
+      if (tableExists(privateDb, "tool_logins"))
+        privateDb.run("UPDATE tool_logins SET body = json_set(json_remove(body, '$.folder', '$.madeBy', '$.signIn', '$.test', '$.problem'), '$.enabled', json('false'))");
       privateDb.run("DELETE FROM settings WHERE id = 'setup_code'");
       const vacuum = privateDb.prepare("VACUUM INTO ?");
       try {
@@ -928,6 +930,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       db.run("DELETE FROM sessions");
       if (tableExists(db, "api_keys")) db.run("DELETE FROM api_keys");
       if (tableExists(db, "logins")) db.run("DELETE FROM logins");
+      if (tableExists(db, "tool_logins")) db.run("UPDATE tool_logins SET body = json_set(json_remove(body, '$.folder', '$.madeBy', '$.signIn', '$.test', '$.problem'), '$.enabled', json('false'))");
       db.run("DELETE FROM requests");
       db.run("DELETE FROM settings WHERE id = 'setup_code'");
       db.run("DELETE FROM settings WHERE id = 'stop_all'");

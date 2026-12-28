@@ -41,9 +41,11 @@ export type Job = {
     | { do: "tidy_up" }
     | { do: "lock_runner" }
     | { do: "sign_in"; login: LoginId }
+    | { do: "end_tool_check"; execution: ExecutionId; stopped?: string }
+    | { do: "tool_sign_in" | "tool_test"; login: LoginId }
     | { do: "ask_models"; login: LoginId }
     /** Ends what isn't a step, and removes the folder as soon as no step works with it. */
-    | { do: "clean_login"; login: LoginId; folder: string; executions: ExecutionId[] }
+    | { do: "clean_login"; login: LoginId; folder: string; executions: ExecutionId[]; block?: boolean }
     | { do: "block_secret"; secret: import("@runvo/core").SecretId; version: number; executions: ExecutionId[] };
 };
 export type Taken = Job & { id: string; lease: string; tries: number };

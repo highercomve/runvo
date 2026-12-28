@@ -529,6 +529,7 @@ export function RunPage({
   onOpenProject,
   onOpenRun,
   onOpenAgents,
+  onOpenTools,
 }: {
   client: Client;
   device: Device;
@@ -539,6 +540,7 @@ export function RunPage({
   onOpenProject?: (id: c.ProjectId) => void;
   onOpenRun?: (id: c.RunId) => void;
   onOpenAgents?: () => void;
+  onOpenTools?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -747,6 +749,7 @@ export function RunPage({
                 device={device}
                 ask={ask}
                 {...(onOpenAgents && { onOpenAgents })}
+                {...(onOpenTools && { onOpenTools })}
                 onResolved={(summary) => {
                   setDecided(summary);
                   void client.call("inbox.list", {});
@@ -945,6 +948,11 @@ export function RunPage({
                   <p className="text-sm break-words">
                     <strong>Memories</strong> {pickedStep.memories.map(showHiddenChars).join(", ")}
                   </p>
+                ) : null}
+                {pickedStep?.tool ? (
+                  <div className="text-sm">
+                    <strong>Tool</strong> {pickedStep.tool.name} · {showHiddenChars(pickedStep.tool.login)}
+                  </div>
                 ) : null}
                 {pickedStep?.skills?.length ? (
                   <p className="text-sm break-words">

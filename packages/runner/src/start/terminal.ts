@@ -3,16 +3,17 @@ import type { Terminal } from "@runvo/protocol";
 import type { Docker } from "./docker";
 
 const SCREEN = 256 * 1024;
-export type SignInTerminal = { open(): Terminal; close(): void };
+export type SignInTerminal = { open(): Promise<Terminal>; close(): void };
 
 /** Docker hijacks this connection. Keep reading even if the browser disconnects. */
-export async function attachTerminal(path: string, docker: Docker, id: string): Promise<SignInTerminal> {
+export async function attachTerminal(path: string, docker: Docker, id: string, inputPrompt?: string): Promise<SignInTerminal> {
   const socket = connect(path);
   const ready = Promise.withResolvers<void>();
   let headers: Buffer | undefined = Buffer.alloc(0);
   let screen = Buffer.alloc(0);
   let position = 0;
   let ended = false;
+  let accepting = !inputPrompt;
   const listeners = new Set<() => void>();
   const wake = () => {
     for (const tell of listeners) tell();
@@ -45,6 +46,7 @@ export async function attachTerminal(path: string, docker: Docker, id: string): 
     }
     screen = piece.length >= SCREEN ? Buffer.from(piece.subarray(-SCREEN)) : Buffer.concat([screen.subarray(Math.max(0, screen.length + piece.length - SCREEN)), piece]);
     position += piece.length;
+    if (inputPrompt && !accepting && screen.includes(inputPrompt)) accepting = true;
     wake();
   });
   socket.once("connect", () => {
@@ -53,12 +55,13 @@ export async function attachTerminal(path: string, docker: Docker, id: string): 
   await ready.promise;
   return {
     close: () => socket.destroy(),
-    open() {
+    async open() {
+      while (!accepting && !ended) await new Promise<void>((done) => listeners.add(done));
       let closed = false;
       let from = position - screen.length;
       return {
         write(keys) {
-          if (!closed && !ended && socket.writableLength + keys.length <= SCREEN) socket.write(keys);
+          if (!closed && !ended && accepting && socket.writableLength + keys.length <= SCREEN) socket.write(keys);
         },
         resize(columns, rows) {
           if (!closed && !ended && [columns, rows].every((n) => Number.isInteger(n) && n > 0 && n <= 1000)) {

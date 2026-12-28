@@ -13,6 +13,7 @@ const KEYS: { label: string; aria: string; seq: string }[] = [
   { label: "↓", aria: "Send Down arrow", seq: "\x1b[B" },
   { label: "←", aria: "Send Left arrow", seq: "\x1b[D" },
   { label: "→", aria: "Send Right arrow", seq: "\x1b[C" },
+  { label: "Ctrl-D", aria: "Send Ctrl-D", seq: "\x04" },
   { label: "Ctrl-C", aria: "Send Ctrl-C", seq: "\x03" },
 ];
 
@@ -46,7 +47,7 @@ function adoptStyles(host: HTMLElement): () => void {
   };
 }
 
-export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { client: Client; terminalId: string; onHome: () => void; onBack: () => void }) {
+export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }: { client: Client; terminalId: string; onHome: () => void; onBack: () => void; tool?: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sendRef = useRef<(data: Uint8Array) => void>(() => {});
   const [status, setStatus] = useState<ConnectionState>("connecting");
@@ -96,9 +97,9 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
           term?.reset();
         }
         hasConnectedOnce = true;
+        sendRef.current = (keys) => session.type(keys);
         setStatus("connected");
         setError(undefined);
-        sendRef.current = (keys) => session.type(keys);
         if (term) {
           session.resize(term.cols, term.rows);
         }
@@ -120,6 +121,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
             scheduleReconnect();
           }
         } finally {
+          if (!disposed) sendRef.current = () => {};
           if (activeSocket === session) activeSocket = undefined;
         }
       } catch {
@@ -180,6 +182,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
 
     return () => {
       disposed = true;
+      sendRef.current = () => {};
       document.removeEventListener("visibilitychange", onVisibility);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       resizeObserver?.disconnect();
@@ -196,9 +199,10 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
 
   const pasteFromClipboard = async () => {
     setPasteError(undefined);
+    const send = sendRef.current;
     try {
       const text = await navigator.clipboard.readText();
-      if (text) sendRef.current(encoder.encode(text));
+      if (text && sendRef.current === send) send(encoder.encode(text));
     } catch {
       setPasteError("Could not read clipboard. Paste inside the terminal instead.");
     }
@@ -222,7 +226,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
         <>
           <span>/</span>
           <button type="button" onClick={onBack} className="cursor-pointer hover:underline">
-            Agents
+            {tool ? "Tools" : "Agents"}
           </button>
           <span>/</span>
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
@@ -232,14 +236,14 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
       }
       right={
         <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onBack}>
-          Back to Agents
+          Back to {tool ? "Tools" : "Agents"}
         </button>
       }
     >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-xl font-bold tracking-tight">Agent sign-in</h1>
+            <h1 className="text-xl font-bold tracking-tight">{tool ? "GitHub sign-in" : "Agent sign-in"}</h1>
             <p className="text-xs" style={{ color: "var(--muted)" }}>
               Nothing typed or shown here is stored or logged.
             </p>
@@ -261,9 +265,9 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
 
         {status === "ended" ? (
           <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-medium">The sign-in terminal ended. Check Agents to see whether it worked.</p>
+            <p className="text-sm font-medium">The sign-in terminal ended. Check {tool ? "Tools" : "Agents"} to see whether it worked.</p>
             <button type="button" className="btn btn-primary min-h-[44px] shrink-0" onClick={onBack}>
-              Back to Agents
+              Back to {tool ? "Tools" : "Agents"}
             </button>
           </div>
         ) : null}
@@ -294,10 +298,10 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack }: { cli
         </section>
 
         <div className="flex flex-wrap gap-2" role="toolbar" aria-label="Terminal keys">
-          <button type="button" className="btn min-h-[44px] min-w-[44px]" onClick={() => void pasteFromClipboard()}>
+          <button type="button" className="btn min-h-[44px] min-w-[44px]" disabled={status !== "connected"} onClick={() => void pasteFromClipboard()}>
             Paste
           </button>
-          {KEYS.map((item) => (
+          {KEYS.filter((item) => tool || item.label !== "Ctrl-D").map((item) => (
             <button key={item.label} type="button" className="btn min-h-[44px] min-w-[44px]" aria-label={item.aria} onClick={() => sendKey(item.seq)}>
               {item.label}
             </button>
