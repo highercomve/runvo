@@ -96,8 +96,21 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
     tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about, allowed: true });
     changed(tx, clock.now(), "tools", who.actor);
   }
+  function offerFooter(tx: Tx, login: Login) {
+    if (!login.enabled || !login.folder) return;
+    const projects = tx.table("projects");
+    for (const id of login.projects) {
+      const project = projects.get(id);
+      if (project && project.removedAt === undefined && !project.footerHint) {
+        projects.replace(project, { ...project, footerHint: "pending" });
+        changed(tx, clock.now(), "projects");
+      }
+    }
+  }
   function change(tx: Tx, row: Login, fields: Partial<Login>) {
-    tx.table("tool_logins").replace(row, { ...row, ...fields });
+    const next = { ...row, ...fields };
+    tx.table("tool_logins").replace(row, next);
+    if (!row.folder || !row.enabled) offerFooter(tx, next);
     changed(tx, clock.now(), "tools");
   }
   function queue(tx: Tx, login: LoginId, kind: "tool_sign_in" | "tool_test", execution: ExecutionId) {
@@ -281,6 +294,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
         }
         if (previous) rows.replace(previous, row);
         else rows.add(row);
+        offerFooter(tx, row);
         audit(tx, who, "tool.save", row.id);
         return ok(row.id);
       });

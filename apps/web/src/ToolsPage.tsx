@@ -2,6 +2,7 @@ import type { ProjectView, ToolLoginView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import { GH, type ProjectId, TOOLS, type ToolName, toolName } from "@runvo/core";
 import { openTools, showHiddenChars } from "@runvo/screens";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Badge, PageShell, ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
@@ -114,6 +115,19 @@ export function ToolsPage({ client, onHome, onBack, onOpenTerminal }: { client: 
         <p className="text-sm">A step can do everything its login can do. Use a bot account or a narrow token to limit what it can do.</p>
         {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
         {projects?.is === "failed" ? <ProblemsList problems={projects.problems} /> : null}
+        {projects?.is === "ready" &&
+          projects.value
+            .filter(({ footerHint }) => footerHint)
+            .map(({ id, name }) => (
+              <div key={id} className="card p-4 flex flex-wrap gap-3 items-center">
+                <Link className="underline" to="/projects/$projectId" params={{ projectId: id }} hash="footer" onClick={() => void screen?.write("project.footer.dismiss", { project: id })}>
+                  Set up a Runvo footer for {showHiddenChars(name)}
+                </Link>
+                <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => void screen?.write("project.footer.dismiss", { project: id })}>
+                  Dismiss
+                </button>
+              </div>
+            ))}
         {confirm ? (
           <section role="alertdialog" aria-label="Confirm login removal" className="card p-4 space-y-2">
             <p>

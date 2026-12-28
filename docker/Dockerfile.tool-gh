@@ -1,3 +1,8 @@
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS footer
+ARG TARGETARCH
+COPY tool-footer/main.go /src/main.go
+RUN CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /footer /src/main.go
+
 FROM alpine:3.23 AS download
 ARG TARGETARCH
 ENV GH_VERSION=2.85.0
@@ -14,3 +19,5 @@ RUN apk add --no-cache curl && \
 
 FROM scratch
 COPY --from=download /tools /tools
+COPY --from=footer /footer /tools/footer/gh
+LABEL runvo.tool-footer="1"

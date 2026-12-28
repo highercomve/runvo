@@ -12,12 +12,14 @@ async function scenario() {
   const current = new Map<LoginId, string>();
   let networkFaults = 0;
   let brokenImage = false;
+  let oldRunner = false;
   const currentChecks = new Set<ExecutionId>();
   let heldStop: Promise<void> | undefined;
   const world = makeWorld(
     () => "never",
     (runner) => ({
       launch: async (spec) => {
+        if (oldRunner && spec.footer) return { admitted: false, why: "footer_unavailable", again: true };
         if (spec.toolCheck === "current" && brokenImage) {
           return { admitted: true, facts: { execution: spec.execution, state: "never_started", final: true, why: "No such image", log: "complete", result: "none", spool: "complete" } };
         }
@@ -69,6 +71,9 @@ async function scenario() {
     program,
     breakImage: (broken: boolean) => {
       brokenImage = broken;
+    },
+    useOldRunner: () => {
+      oldRunner = true;
     },
     holdStop: (until: Promise<void>) => {
       heldStop = until;
@@ -384,4 +389,79 @@ test("a step with both tools waits for the right GitLab account and checks both 
   ).toBe("*".repeat(sample.length));
   expect(s.world.facts(run).attempts[0]?.output).toBe("*".repeat(sample.length));
   expect(waiting()).toEqual([]);
+});
+
+test("a first ready login offers the footer once and only the owner can approve it", async () => {
+  const s = await scenario();
+  const { projects, door, system } = s.program.services;
+  const view = async () => value(await projects["project.list"](who, {}, request("list"))).find(({ id }) => id === s.project);
+  await s.select(true);
+  expect((await view())?.footer).toBeUndefined();
+  expect((await view())?.footerHint).toBeUndefined();
+  await s.signIn("octocat");
+  expect((await view())?.footerHint).toBe(true);
+  s.world.store.change((tx) => {
+    const project = tx.table("projects").get(s.project);
+    if (!project) throw new Error("Missing project");
+    tx.table("projects").replace(project, { ...project, footerHint: undefined });
+  });
+  expect((await view())?.footerHint).toBe(true);
+  value(await projects["project.footer.dismiss"](who, { project: s.project }, request("dismiss")));
+  await s.signIn("octocat");
+  expect((await view())?.footerHint).toBeUndefined();
+  expect((await view())?.footer).toBeUndefined();
+
+  const policy = { template: "Runvo · {pipeline} · {step} · {run}", comments: true, descriptions: false };
+  const cli = { ...who, entry: "cli", key: { id: "test-key", name: "Test", may: "read_and_run", projects: "all" } } as const;
+  const approve = (caller: typeof who, tag: string, template = policy.template) =>
+    door.handle({ caller, listener: "local", address: "127.0.0.1" }, "project.footer.save", { project: s.project, ...policy, template }, request(tag));
+  expect(await approve(cli, "cli")).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
+  expect(await approve(who, "bad", "Runvo\n{run}")).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
+  expect((await view())?.footer).toBeUndefined();
+  expect(value(await approve(who, "approved"))).toEqual(policy);
+  expect((await view())?.footer).toEqual(policy);
+  expect(value(await system["system.audit"](who, {}, request("audit"))).items).toContainEqual(expect.objectContaining({ action: "project.footer.save", about: s.project, who: "Owner" }));
+});
+
+test("a run uses the project approval at each step start", async () => {
+  const s = await scenario();
+  value(await s.select(true));
+  await s.signIn("octocat");
+  const withTool = (step: string) => script(step, "    tools: [{use: gh, login: work}]\n");
+  const pipelineId = value(await s.save(pipeline(withTool("one"), withTool("two"), withTool("three")))).id;
+  const { run } = value(await s.starts["start.now"](who, { pipeline: pipelineId, inputs: {} }, request("start")));
+  if (!run) throw new Error("Missing run");
+  await s.until(() => s.world.launched("one").length === 1);
+  const first = s.world.launched("one")[0]?.spec;
+  if (!first) throw new Error("Missing first step");
+  expect(first.footer).toBeUndefined();
+  const save = (comments: boolean, descriptions: boolean) =>
+    s.program.services.projects["project.footer.save"](who, { project: s.project, template: "Runvo · {pipeline} · {step} · {run}", comments, descriptions }, request("approve"));
+  value(await save(true, false));
+  s.world.runner.end(first.execution, { success: true });
+  await s.until(() => s.world.launched("two").length === 1);
+  const second = s.world.launched("two")[0]?.spec;
+  if (!second) throw new Error("Missing second step");
+  value(await save(false, true));
+  expect(second.footer).toMatchObject({ line: `Runvo · Build · two · ${run}`, comments: true, descriptions: false });
+  s.world.runner.end(second.execution, { success: true });
+  await s.until(() => s.world.launched("three").length === 1);
+  expect(s.world.launched("three")[0]?.spec.footer).toMatchObject({ line: `Runvo · Build · three · ${run}`, comments: false, descriptions: true });
+});
+
+test("turning off the footer lets a waiting step start on an older runner", async () => {
+  const s = await scenario();
+  value(await s.select(true));
+  await s.signIn("octocat");
+  s.useOldRunner();
+  const save = (comments: boolean) =>
+    s.program.services.projects["project.footer.save"](who, { project: s.project, template: "Runvo {run}", comments, descriptions: false }, request(comments ? "approve" : "disable"));
+  value(await save(true));
+  const pipelineId = value(await s.save()).id;
+  const { run } = value(await s.starts["start.now"](who, { pipeline: pipelineId, inputs: {} }, request("start")));
+  await s.until(() => s.world.rows().some((row) => row.run === run && row.notStarted === "Update the Runvo runner to use project footers."));
+  value(await save(false));
+  s.world.clock.pass(60_000);
+  await s.until(() => s.world.launched("one").length === 1);
+  expect(s.world.launched("one")[0]?.spec.footer).toBeUndefined();
 });

@@ -3,7 +3,7 @@ import type { Client } from "@runvo/client";
 import type { Problem } from "@runvo/core";
 import { box } from "./box";
 
-type Write = "tool.save" | "tool.sign_in" | "tool.accept" | "tool.test" | "tool.switch_off" | "tool.delete";
+type Write = "project.footer.dismiss" | "tool.save" | "tool.sign_in" | "tool.accept" | "tool.test" | "tool.switch_off" | "tool.delete";
 
 export function openTools(client: Client) {
   const logins = client.watch("tool.list", {});

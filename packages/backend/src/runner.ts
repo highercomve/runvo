@@ -137,7 +137,10 @@ export function connectRunner(socket: string): Backend {
     return answer(await ask("prepare_image", JSON.stringify(kind ? [name, kind] : [name])));
   };
   const launch: RunnerRequests["launch"] = async ({ skills, ...spec }) => {
-    if (spec.tools.some(({ tool }) => tool === "glab") && !(await usage()).gitlabTools) return { admitted: false, why: "tool_unavailable", again: true };
+    const gitlab = spec.tools.some(({ tool }) => tool === "glab");
+    const capabilities = spec.footer || gitlab ? await usage() : undefined;
+    if (spec.footer && !capabilities?.toolFooters) return { admitted: false, why: "footer_unavailable", again: true };
+    if (gitlab && !capabilities?.gitlabTools) return { admitted: false, why: "tool_unavailable", again: true };
     if (!skills) return answer(await ask("launch", JSON.stringify([spec])));
     const lines = [[spec, skills.hash], ...skills.items].values();
     const encoder = new TextEncoder();

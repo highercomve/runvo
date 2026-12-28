@@ -10,6 +10,8 @@ const bots: Line = { telegram: "yes", slack: "yes" };
 const table: AccessTable = {
   "project.list": read,
   "project.save": inApp,
+  "project.footer.save": owner,
+  "project.footer.dismiss": owner,
   "project.delete": inApp,
   "project.trusted_repos.get": { ...owner, cli: "yes" },
   "project.trusted_repos.set": inApp,

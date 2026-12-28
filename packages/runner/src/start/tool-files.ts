@@ -132,9 +132,9 @@ export function toolSignIn(tool: Tool, method: "device" | "token") {
   return ["/bin/sh", "-ec", `stty -echo; echo "${TOKEN_PROMPT}"; ${run}`, "runvo", ...command];
 }
 
-export function toolEnvironment(tools: Tool[], imagePath: string | undefined, agent: boolean) {
+export function toolEnvironment(tools: Tool[], imagePath: string | undefined, agent: boolean, footer?: LaunchSpec["footer"]) {
   const path = imagePath || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-  const paths = tools.map(({ tool }) => toolPath(tool));
+  const paths = tools.map(({ tool }) => toolPath(tool) + (footer ? "/footer" : ""));
   const settings = tools.flatMap((tool) => Object.entries(cli[tool.tool].env(hostOf(tool))));
   const helpers = tools.flatMap((tool) => {
     const key = `credential.https://${hostOf(tool)}.helper`;
@@ -146,6 +146,13 @@ export function toolEnvironment(tools: Tool[], imagePath: string | undefined, ag
   return Object.fromEntries([
     ...settings,
     ["PATH", (agent ? [path, ...paths] : [...paths, path]).join(":")],
+    ...(footer
+      ? [
+          ["RUNVO_TOOL_FOOTER", footer.line],
+          ["RUNVO_TOOL_FOOTER_COMMENTS", footer.comments ? "1" : ""],
+          ["RUNVO_TOOL_FOOTER_DESCRIPTIONS", footer.descriptions ? "1" : ""],
+        ]
+      : []),
     ["GIT_CONFIG_COUNT", String(helpers.length)],
     ...helpers.flatMap(([key, value], index) => [
       [`GIT_CONFIG_KEY_${index}`, key],

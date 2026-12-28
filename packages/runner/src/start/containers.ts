@@ -113,7 +113,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
         ...(!home && stepEnvironment),
         ...home?.env,
         ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
-        ...(tools?.length && toolEnvironment(spec.tools, tools[0]?.path, agent)),
+        ...(tools?.length && toolEnvironment(spec.tools, tools[0]?.path, agent, spec.footer)),
       })
         .filter(([name]) => !gitlab || name !== "NO_PROMPT")
         .map(([name, value]) => `${name}=${value}`),
