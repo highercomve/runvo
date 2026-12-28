@@ -4,11 +4,31 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeF
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createStore, openStore } from "../../packages/db/src/store";
+import { RUNNER_PROTOCOL_VERSION } from "../../packages/protocol/src/runner";
 import { createJournal, runnerVersion } from "../../packages/runner/src/start/journal";
 
 const root = resolve(import.meta.dir, "../..");
 const installation = "update-test";
 const migration = "CREATE TABLE update_proof (item TEXT NOT NULL); INSERT INTO update_proof VALUES ('saved');";
+
+test("an update accepts a runner of every version so far, also the newest", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "runvo-update-versions-"));
+  const unix = join(folder, "runner.sock");
+  let protocolVersion = 0;
+  const runner = Bun.serve({ unix, fetch: () => Response.json({ protocolVersion }) });
+  try {
+    const code = /ask_runner\(\) \{[\s\S]*? bun -e '([\s\S]*?)' "\$1"/.exec(await Bun.file(join(root, "update")).text())?.[1] ?? "";
+    const accepted = async (version: number) => {
+      protocolVersion = version;
+      return (await Bun.spawn([process.execPath, "-e", code, "check"], { env: { ...process.env, RUNVO_RUNNER_SOCKET: unix }, stderr: "ignore" }).exited) === 0;
+    };
+    for (let version = 1; version <= RUNNER_PROTOCOL_VERSION; version++) expect([version, await accepted(version)]).toEqual([version, true]);
+    expect(await accepted(RUNNER_PROTOCOL_VERSION + 1)).toBe(false);
+  } finally {
+    runner.stop(true);
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
 
 test.each(["cancel", "resume"])("an interrupted update can %s with an older plan and a new shared volume", (action) => {
   const folder = mkdtempSync(join(tmpdir(), "runvo-update-plan-"));
