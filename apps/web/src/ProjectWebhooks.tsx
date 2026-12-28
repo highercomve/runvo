@@ -116,11 +116,11 @@ export function ProjectWebhooks({ client, project }: { client: Client; project: 
               }}
             >
               <label className="block space-y-1">
-                <span className="text-sm font-semibold">Name</span>
+                <span className="block text-sm font-semibold">Name</span>
                 <input className="input w-full max-w-xl" required maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
               </label>
               <label className="block space-y-1">
-                <span className="text-sm font-semibold">{draft.id ? "Replace web address (optional)" : "Web address"}</span>
+                <span className="block text-sm font-semibold">{draft.id ? "Replace web address (optional)" : "Web address"}</span>
                 <input
                   className="input w-full max-w-xl"
                   type="password"
