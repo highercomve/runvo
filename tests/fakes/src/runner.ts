@@ -56,3 +56,76 @@ export function fakeDisk(freeMb: () => number = () => 1000): Disk {
     watch: () => () => {},
   };
 }
+
+type ShimNotice = import("@runvo/protocol").ShimEvent;
+type WithoutNumber<T> = T extends ShimNotice ? Omit<T, "number" | "at"> & { at?: number } : never;
+
+/** An executions
+
+type ShimNotice = import("@runvo/protocol").ShimEvent;
+type WithoutNumber<T> = T extends ShimNotice ? Omit<T, "number" | "at"> & { at?: number } : never;
+
+/** The spool outlives the connection. Command ids keep their first answer. */
+export function fakeShim(published?: (event: ShimNotice) => void) {
+  type Command = import("@runvo/protocol").ShimCommand;
+  type Answer = import("@runvo/protocol").ShimAnswer;
+  type Line = import("@runvo/protocol").ShimLine;
+  const events: ShimNotice[] = [];
+  const commands: Command[] = [];
+  const answers = new Map<string, Answer>();
+  const lines = new Set<() => void>();
+  const readers = new Set<() => void>();
+  let ended = false;
+  let nextAnswer: Answer = { done: true };
+  const wake = () => {
+    for (const reader of readers) reader();
+    readers.clear();
+  };
+  return {
+    commands,
+    events,
+    emit(notice: WithoutNumber<ShimNotice>) {
+      const event: ShimNotice = { ...notice, number: events.length + 1, at: notice.at ?? 0 };
+      events.push(event);
+      published?.(event);
+      if (notice.is === "finished" || notice.is === "checkpointed") ended = true;
+      wake();
+    },
+    answerWith(answer: Answer) {
+      nextAnswer = answer;
+    },
+    loseLine() {
+      for (const close of lines) close();
+    },
+    connect(): Line {
+      let closed = false;
+      const close = () => {
+        closed = true;
+        lines.delete(close);
+        wake();
+      };
+      lines.add(close);
+      return {
+        async send(command) {
+          if (closed || ended) throw new Error("The agent connection is unavailable.");
+          const old = answers.get(command.id);
+          if (old) return old;
+          commands.push(structuredClone(command));
+          answers.set(command.id, nextAnswer);
+          return nextAnswer;
+        },
+        async *events(after) {
+          while (!closed) {
+            const event = events[after];
+            if (event) {
+              after++;
+              yield event;
+            } else if (ended) return;
+            else await new Promise<void>((resolve) => readers.add(resolve));
+          }
+        },
+        close,
+      };
+    },
+  };
+}

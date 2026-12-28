@@ -3,10 +3,13 @@ import { notBuilt, ok, refuse } from "@runvo/core";
 import type { Backend } from "@runvo/ports";
 import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
 
+import { fakeShim } from "./runner";
+
 type Execution = { spec: LaunchSpec; facts: ExecutionFacts; log: LogLine[]; output: string; fenced: boolean; files: "none" | "copy" | FileId };
 /** A runner without Docker. A launched script runs until the test calls `end`. It keeps the promises of CONTRACTS 1: one start per launch, Stop is a fence. */
 export function fakeBackend(): Backend & {
   executions: Map<ExecutionId, Execution>;
+  shims: Map<ExecutionId, ReturnType<typeof fakeShim>>;
   asked: { request: string; what: unknown[] }[];
   liveClaims: Map<string, string>;
   runningOriginals: Set<string>;
@@ -19,6 +22,7 @@ export function fakeBackend(): Backend & {
   power(on: boolean): void;
 } {
   const executions = new Map<ExecutionId, Execution>();
+  const shims = new Map<ExecutionId, ReturnType<typeof fakeShim>>();
   const asked: { request: string; what: unknown[] }[] = [];
   const epochs = new Map<string, number>();
   const keys = new Map<string, ExecutionId>();
@@ -64,6 +68,18 @@ export function fakeBackend(): Backend & {
       keys.set(key, spec.execution);
       startKeys.set(spec.startKey, spec.run);
       executions.set(spec.execution, { spec, log: [], output: "", fenced: false, files: "copy", facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 } });
+      if (spec.kind === "agent")
+        shims.set(
+          spec.execution,
+          fakeShim((event) => {
+            const e = find(spec.execution);
+            if (event.is === "finished" || event.is === "checkpointed") {
+              if (event.is === "finished") e.output = event.output;
+              over(e, { known: true, success: event.is === "finished", endedBeforeSignal: true, ...(event.is === "checkpointed" && { reason: "checkpointed" }) });
+            }
+            e.facts = { ...e.facts, spool: e.facts.state === "over" ? "complete" : event.number };
+          }),
+        );
       return { admitted: true };
     },
     async stop(id, reason) {
@@ -127,6 +143,15 @@ export function fakeBackend(): Backend & {
     prepare_image: async (name) =>
       name.includes("missing") ? refuse("not_found", `There is no image ${name}.`) : ok({ digest: `${name.split(":")[0]}@sha256:${"a".repeat(64)}`, user: "", volumes: [] }),
     set_allowed_images: async () => null,
+    async connect_shim(id) {
+      const shim = shims.get(id);
+      if (!shim || find(id).facts.state !== "running") throw new Error("The agent connection is unavailable.");
+      return shim.connect();
+    },
+    async *read_spool(id, from) {
+      if (find(id).facts.cleaned) return;
+      yield* shims.get(id)?.events.slice(from) ?? [];
+    },
     async *read_log(id, from) {
       const e = find(id);
       if (e.facts.cleaned) throw new Error("log unavailable after cleanup");
@@ -137,7 +162,7 @@ export function fakeBackend(): Backend & {
   const requests = new Proxy({} as RunnerRequests, {
     get(_, name: keyof RunnerRequests) {
       const work = (answers[name] ?? rest[name]) as (...what: unknown[]) => unknown;
-      if (name === "read_log")
+      if (name === "read_log" || name === "read_spool")
         return (...what: unknown[]) => {
           if (!up) throw new Error("the runner can't be reached");
           return work(...what);
@@ -150,12 +175,13 @@ export function fakeBackend(): Backend & {
         if (loss?.when === "before") throw new Error("the connection broke");
         const answer = await work(...what);
         if (loss) throw new Error("the connection broke");
-        return structuredClone(answer);
+        return name === "connect_shim" ? answer : structuredClone(answer);
       };
     },
   });
   const extra = {
     executions,
+    shims,
     asked,
     liveClaims,
     runningOriginals,
@@ -171,11 +197,13 @@ export function fakeBackend(): Backend & {
       const e = find(id);
       if (e.facts.state !== "running") throw new Error("it isn't running");
       if (how !== "unknown") e.output = how.output ?? "";
+      shims.get(id)?.loseLine();
       over(e, how === "unknown" ? { known: false } : { known: true, success: how.success, endedBeforeSignal: true });
     },
     lose: (request: keyof RunnerRequests, when: "before" | "after") => void losses.push({ request, when }),
     power(on: boolean) {
       up = on;
+      if (!on) for (const shim of shims.values()) shim.loseLine();
       for (const tell of listeners) tell(on);
     },
   };

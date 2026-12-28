@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time } from "@runvo/core";
-import { LABEL, type LaunchSpec } from "@runvo/protocol";
+import { AGENT_HOMES, AGENT_USER, LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
 import { isGone, isLeftover, openDocker, Refused, removeOurs, withContainer } from "./docker";
+import { attachTerminal } from "./terminal";
 
 export const EXECUTION = "runvo.execution";
 export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
@@ -26,7 +27,9 @@ export function sameWitness(a: string | undefined, b: string | undefined): boole
 
 /** Docker itself reports a problem with the log. */
 export class LogProblem extends Error {}
-export interface RunnerContainers extends Omit<Containers, "signal"> {
+export interface RunnerContainers extends Omit<Containers, "signal" | "create"> {
+  create(spec: LaunchSpec, network: string, mounts: Mount[], proxy?: string, signIn?: SignIn): Promise<string>;
+  attach?(id: string): Promise<import("./terminal").SignInTerminal>;
   /** False: it wasn't running any more, so the signal reached nothing. */
   signal(id: string, how: "term" | "kill"): Promise<boolean>;
   /** Only what has our labels, and that of this execution. Anything else under that id or name counts as absent. */
@@ -48,6 +51,7 @@ export interface RunnerContainers extends Omit<Containers, "signal"> {
   proxy(): Promise<string | undefined>;
 }
 
+export type SignIn = { command: string[]; agent: string };
 export type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
 export const mountsFor = (mounts: Mount[]) =>
   mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { Subpath: mount.subpath, NoCopy: true } }));
@@ -73,34 +77,51 @@ export function proxyEnvironment(proxy?: string): Record<string, string> {
   );
 }
 /** The one template for scripts. Nothing in it can be asked for except what `LaunchSpec` names. */
-export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string) {
+export function template(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string, signIn?: SignIn) {
   if (spec.kind === "checkout" || spec.kind === "source_check") return checkoutTemplate(spec, network, mounts, labels, proxy);
-  if (spec.kind !== "script" || spec.script === undefined) throw new Refused(501, "This version can only run script steps.");
-  if (spec.tools.length || spec.login) throw new Refused(501, "This version can't give a script tools or logins.");
+  const cli = spec.agent?.agent ?? spec.ask?.agent;
+  const home = cli && Object.hasOwn(AGENT_HOMES, cli) ? AGENT_HOMES[cli] : undefined;
+  const agent = spec.kind === "agent" && home !== undefined;
+  if (!home && (spec.kind !== "script" || spec.script === undefined)) throw new Refused(501, "This kind of step isn't supported.");
+  if (spec.tools.length || (!home && spec.login)) throw new Refused(501, "This step can't use these tools or logins.");
   const marker = `echo '${markerOf(spec.execution)}'`;
+  const command = signIn?.command ?? spec.ask?.command;
+  const capped = command && ["timeout", "--foreground", "--kill-after=1s", `${Math.max(0.001, spec.limits.seconds - 1)}s`, ...command];
+  const entry = capped
+    ? locked(signIn ? capped : ["/bin/sh", "-c", `${marker}; ${marker} >&2; exec "$@"`, "runvo", ...capped])
+    : locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${spec.script ?? ""}`]);
   const memory = spec.limits.memoryMb * 1024 * 1024;
   return {
-    ...locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${spec.script}`]),
+    ...entry,
+    // The agent image defines the shim entrypoint. The shim drops privileges for the CLI.
+    ...(agent && { User: "0:0", Entrypoint: null }),
+    ...(signIn && { User: `${AGENT_USER}:${AGENT_USER}`, Tty: true, OpenStdin: true, StdinOnce: false }),
     Image: spec.image,
     // The home of the image is read-only. This folder is private to the step.
-    Env: Object.entries({ HOME: "/home/agent", ...spec.env, ...proxyEnvironment(proxy), ...stepEnvironment, ...Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value])) }).map(
-      ([name, value]) => `${name}=${value}`,
-    ),
+    Env: Object.entries({
+      HOME: "/home/agent",
+      ...(!home && spec.env),
+      ...proxyEnvironment(proxy),
+      ...(!home && stepEnvironment),
+      ...home?.env,
+      ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
+    }).map(([name, value]) => `${name}=${value}`),
     ...(mounts.some((mount) => mount.at === stepWorkingDirectory) && { WorkingDir: stepWorkingDirectory }),
     Labels: { ...labels, [EXECUTION]: spec.execution },
     HostConfig: {
       ...closed,
+      ...(agent && { CapAdd: ["SETUID", "SETGID", "KILL"] }),
       NetworkMode: network,
       Mounts: mountsFor(mounts),
       Memory: memory,
       MemorySwap: memory,
       NanoCpus: Math.round(spec.limits.cpu * 1e9),
-      LogConfig: { Type: "json-file", Config: { "max-size": `${spec.limits.logMb}m`, "max-file": "2" } },
+      LogConfig: signIn ? { Type: "none" } : { Type: "json-file", Config: { "max-size": `${spec.limits.logMb}m`, "max-file": "2" } },
     },
   };
 }
 
-type Inspected = { Id: string; State: { Running: boolean; ExitCode: number; StartedAt: string; FinishedAt: string }; Config: { Labels: Record<string, string> } };
+type Inspected = { Id: string; State: { OOMKilled?: boolean; Running: boolean; ExitCode: number; StartedAt: string; FinishedAt: string }; Config: { Labels: Record<string, string> } };
 type Listed = { Id: string; Names: string[]; Labels: Record<string, string> }[];
 const filter = (labels: string[]) => encodeURIComponent(JSON.stringify({ label: labels }));
 
@@ -115,7 +136,7 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
       const started = !State.StartedAt.startsWith("0001");
       if (State.Running) return { id, state: "running", started, ...(started && { startedAt: State.StartedAt }) };
       if (!started) return { id, state: "created", started };
-      return { id, state: "exited", started, exit: State.ExitCode, endedAt: Date.parse(State.FinishedAt) };
+      return { id, state: "exited", started, exit: State.ExitCode, ...(State.OOMKilled && { oom: true }), endedAt: Date.parse(State.FinishedAt) };
     } catch (error) {
       if (isGone(error)) return { id, state: "missing", started: false };
       throw error;
@@ -123,8 +144,9 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
   }
   return {
     look,
-    async create(spec, network, mounts, proxy) {
-      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels, proxy))).Id;
+    attach: (id) => attachTerminal(settings.dockerSocket, docker, id),
+    async create(spec, network, mounts, proxy, signIn) {
+      return (await docker.ask<{ Id: string }>("POST", `/containers/create?name=${nameOf(spec.execution)}`, template(spec, network, mounts, labels, proxy, signIn))).Id;
     },
     start: async (id) => void (await docker.ask("POST", `/containers/${id}/start`)),
     async signal(id, how) {
@@ -170,8 +192,11 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
         let position = 0;
         for await (const { stream, at, text } of records(await docker.open("GET", `/containers/${id}/logs?stdout=1&stderr=1&timestamps=1&follow=1`, undefined, signal))) {
           if (marked.size === 0 && !begins(text === marker ? at : undefined)) throw new Error("Docker no longer has the beginning of the log.");
-          if (!marked.has(stream)) marked.add(stream);
-          else if (position++ >= from) yield { at, stream, text, position: position - 1 };
+          if (!marked.has(stream)) {
+            marked.add(stream);
+            if (text === marker) continue;
+          }
+          if (position++ >= from) yield { at, stream, text, position: position - 1 };
         }
       }),
     async list() {

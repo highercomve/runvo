@@ -125,3 +125,52 @@ test("tells when the runner was lost, and when it is back", async () => {
   stop();
   server.stop(true);
 }, 10_000);
+
+test("uses the agent socket directly and ends the connection on a broken line", async () => {
+  const { mkdir, writeFile, symlink, unlink } = await import("node:fs/promises");
+  const root = join(folder, "steps", id);
+  await mkdir(root, { recursive: true });
+  const path = join(root, "control.sock");
+  const token = join(root, "token");
+  const fixture = "0".repeat(64);
+  await writeFile(token, fixture, { mode: 0o600 });
+  const asked: unknown[] = [];
+  const server = createServer((line) => {
+    let rest = "";
+    line.setEncoding("utf8");
+    line.on("data", (piece: string) => {
+      const lines = (rest + piece).split("\n");
+      rest = lines.pop() ?? "";
+      for (const record of lines) {
+        const message = JSON.parse(record);
+        if (message.token !== undefined) {
+          asked.push({ after: message.after, authenticated: message.token === fixture });
+          line.write('{"event":{"number":');
+          line.write('4,"at":10,"is":"ready"}}\n');
+        } else {
+          asked.push(message);
+          line.write('{"answer":{"id":"first","done":');
+          line.write("true}}\n");
+          setTimeout(() => line.end('{"event":XX}\n'), 30);
+        }
+      }
+    });
+  });
+  await new Promise<void>((done) => server.listen(path, done));
+  try {
+    const backend = connectRunner(place());
+    const agent = await backend.connect_shim(id);
+    const events = agent.events(3)[Symbol.asyncIterator]();
+    expect((await events.next()).value).toEqual({ number: 4, at: 10, is: "ready" });
+    const command = { id: "first", do: "message" as const, text: "Go on." };
+    expect(await agent.send(command)).toEqual({ done: true });
+    await expect(events.next()).rejects.toThrow("agent connection");
+    expect(asked).toEqual([{ after: 3, authenticated: true }, command]);
+    agent.close();
+    await unlink(token);
+    await symlink(path, token);
+    await expect(backend.connect_shim(id)).rejects.toThrow("agent connection");
+  } finally {
+    server.close();
+  }
+});

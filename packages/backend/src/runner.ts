@@ -1,6 +1,8 @@
-import { notBuilt } from "@runvo/core";
+import { dirname } from "node:path";
 import type { Backend } from "@runvo/ports";
-import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS } from "@runvo/protocol";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS, type Terminal } from "@runvo/protocol";
+
+import { connectShim } from "./shim";
 
 const LOOK = 3000;
 
@@ -16,7 +18,7 @@ export function connectRunner(socket: string): Backend {
     for (const tell of [...listeners]) tell(now);
   }
 
-  async function ask(name: string, what: unknown[]): Promise<Response> {
+  async function ask(name: string, what: unknown[], signal?: AbortSignal): Promise<Response> {
     let response: Response;
     try {
       // Some answers take long: an image is fetched, a script is silent for hours. The runner has its own limits.
@@ -26,9 +28,10 @@ export function connectRunner(socket: string): Backend {
         headers: { "content-type": "application/json", [RUNNER_PROTOCOL_HEADER]: String(RUNNER_PROTOCOL_VERSION) },
         body: JSON.stringify(what),
         timeout: false,
+        signal,
       } as RequestInit);
     } catch {
-      seen(false);
+      if (!signal?.aborted) seen(false);
       throw new Error("The runner can't be reached.");
     }
     if (response.ok) return response;
@@ -90,11 +93,38 @@ export function connectRunner(socket: string): Backend {
     };
   }
 
-  const later = notBuilt<Pick<RunnerRequests, "connect_shim" | "open_terminal">>("Runner");
   const calls = Object.keys(runnerInputs).map((key) => {
     const name = key as keyof RunnerRequests;
-    if (name === "connect_shim" || name === "open_terminal") return [name, later[name]];
     return [name, STREAMS.includes(name) ? (...what: unknown[]) => stream(name, what) : (...what: unknown[]) => request(name, what)];
   });
-  return { ...(Object.fromEntries(calls) as RunnerRequests), connected };
+
+  const open_terminal: RunnerRequests["open_terminal"] = async (execution) => {
+    const controller = new AbortController();
+    const response = await ask("open_terminal", [execution], controller.signal);
+    const reader = response.body?.getReader();
+    let actions = Promise.resolve<unknown>(undefined);
+    const input = (action: object) => {
+      actions = actions.then(() => (controller.signal.aborted ? undefined : request("terminal_input", [execution, action]))).catch(() => controller.abort());
+    };
+    const terminal: Terminal = {
+      output: (async function* () {
+        if (!reader) return;
+        try {
+          for (;;) {
+            const chunk = await reader.read();
+            if (chunk.done) return;
+            yield chunk.value;
+          }
+        } finally {
+          controller.abort();
+          await reader.cancel().catch(() => {});
+        }
+      })(),
+      write: (keys) => input({ keys: Buffer.from(keys).toString("base64") }),
+      resize: (columns, rows) => input({ columns, rows }),
+      close: () => controller.abort(),
+    };
+    return terminal;
+  };
+  return { ...(Object.fromEntries(calls) as RunnerRequests), connected, connect_shim: (execution) => connectShim(dirname(socket), execution), open_terminal };
 }

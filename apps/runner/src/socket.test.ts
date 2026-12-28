@@ -76,3 +76,42 @@ test("a stream has a line per value, breaks off on a problem, and ends when the 
   expect(await Promise.race([left, Bun.sleep(3000).then(() => "still reading")])).toBe("left");
   socket.close();
 });
+
+test("sign-in output is streamed and keys and size go to the same execution", async () => {
+  const path = join(folder, "sign-in.sock");
+  const keys = Promise.withResolvers<string>();
+  const size = Promise.withResolvers<number[]>();
+  const closed = Promise.withResolvers<void>();
+  const socket = await serve(
+    path,
+    Object.assign(fakeBackend(), {
+      async open_terminal(which: string) {
+        if (which !== execution) throw new Error("There is no terminal.");
+        return {
+          output: (async function* () {
+            yield Buffer.from("Sign in\r\n");
+            await closed.promise;
+          })(),
+          write: (bytes: Uint8Array) => keys.resolve(Buffer.from(bytes).toString()),
+          resize: (columns: number, rows: number) => size.resolve([columns, rows]),
+          close: () => {},
+        };
+      },
+    }),
+    [me],
+  );
+  const reading = new AbortController();
+  try {
+    const answer = await post(path, "open_terminal", [execution], reading.signal);
+    const piece = await answer.body?.getReader().read();
+    expect(Buffer.from(piece?.value ?? []).toString()).toBe("Sign in\r\n");
+    expect((await post(path, "terminal_input", [execution, { keys: Buffer.from("go\n").toString("base64") }])).status).toBe(200);
+    expect(await keys.promise).toBe("go\n");
+    expect((await post(path, "terminal_input", [execution, { columns: 80, rows: 24 }])).status).toBe(200);
+    expect(await size.promise).toEqual([80, 24]);
+  } finally {
+    closed.resolve();
+    reading.abort();
+    socket.close();
+  }
+});

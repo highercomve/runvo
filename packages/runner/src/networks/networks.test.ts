@@ -58,17 +58,13 @@ dockerTest(
     let foreignNetwork: string | undefined;
     const errors: unknown[] = [];
     try {
-      foreignNetwork = await docker(
-        "network",
-        "create",
-        "--internal",
-        "--subnet",
-        "10.213.128.0/17",
-        "--label=runvo-test=R7",
-        `--label=runvo.installation=${Bun.randomUUIDv7()}`,
-        "--label=runvo.role=execution",
-        `${name}-foreign`,
-      );
+      // Another installation on this computer may have networks in one part of the range.
+      for (const subnet of ["10.213.128.0/17", "10.213.0.0/17", "10.213.192.0/18", "10.213.64.0/18"]) {
+        const theirs = ["--label=runvo-test=R7", `--label=runvo.installation=${Bun.randomUUIDv7()}`, "--label=runvo.role=execution"];
+        foreignNetwork = await docker("network", "create", "--internal", "--subnet", subnet, ...theirs, `${name}-foreign`).catch(() => undefined);
+        if (foreignNetwork) break;
+      }
+      if (!foreignNetwork) throw new Error("No part of the range is free.");
       const serviceNetwork = await docker("network", "create", "--internal", "--label=runvo-test=R7", `--label=runvo.installation=${installation}`, "--label=runvo.role=service", name);
       proxyContainer = await docker(
         "run",

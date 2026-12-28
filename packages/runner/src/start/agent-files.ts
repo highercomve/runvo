@@ -1,0 +1,162 @@
+import { randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { chmod, chown, mkdir, open } from "node:fs/promises";
+import { join } from "node:path";
+import { type ExecutionId, id } from "@runvo/core";
+import { AGENT_HOMES, AGENT_USER, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
+import { stepEnvironment } from "../files";
+import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tree";
+import type { RunnerSettings } from "../interfaces";
+import type { Mount } from "./containers";
+import { Refused } from "./docker";
+
+const executionId = id<"execution">();
+const homeOf = AGENT_HOMES.claude;
+export const loginPath = (execution: ExecutionId) => `steps/login-1/${execution}`;
+export function loginExecution(folder: string) {
+  if (!folder.startsWith("steps/login-1/")) return undefined;
+  return executionId.safeParse(folder.slice("steps/login-1/".length)).data;
+}
+
+async function directory(path: string, mode: number, uid = 0, gid = 0) {
+  try {
+    await mkdir(path, { mode });
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+  }
+  const info = await statIfPresent(path);
+  if (!info?.isDirectory()) throw new Error("An agent folder is unavailable.");
+  if (process.getuid?.() === 0) await chown(path, uid, gid);
+  await chmod(path, mode);
+}
+async function save(path: string, value: string, group: number) {
+  const file = await open(path, "wx", 0o640);
+  try {
+    if (process.getuid?.() === 0) await file.chown(0, group);
+    await file.chmod(0o640);
+    await file.writeFile(value);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
+export function agentFiles(settings: RunnerSettings) {
+  const configured = settings.agent;
+  if (!configured || !homeOf) return undefined;
+  const { homeFolder, runFolder, serverGroup, image } = configured;
+  const steps = join(runFolder, "steps");
+  const runPath = (execution: ExecutionId) => join(steps, executionId.parse(execution));
+  const privatePath = (execution: ExecutionId) => `steps/private/${executionId.parse(execution)}`;
+  const mount = (subpath: string, at: string, readOnly = false): Mount => ({
+    volume: `${settings.installation}-agent-home-claude`,
+    subpath,
+    at,
+    readOnly,
+  });
+  async function safeDirectory(path: string) {
+    const info = await statIfPresent(path);
+    return info?.isDirectory() === true;
+  }
+  async function checkRun(execution: ExecutionId) {
+    const root = runPath(execution);
+    return (await safeDirectory(steps)) && (await safeDirectory(root)) ? root : undefined;
+  }
+  async function* spool(execution: ExecutionId, from: number, cut = () => {}): AsyncGenerator<ShimEvent> {
+    const root = await checkRun(execution);
+    if (!root) return;
+    const file = await open(join(root, SHIM_FILES.spool), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
+      if (errorCode(error) !== "ENOENT") throw error;
+    });
+    if (!file) return;
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.nlink !== 1) throw new Error("The agent record is unavailable.");
+      const decoder = new TextDecoder();
+      const buffer = Buffer.alloc(65_536);
+      let rest = "";
+      let previous = 0;
+      for (let offset = 0; offset < info.size; ) {
+        const { bytesRead } = await file.read(buffer, 0, Math.min(info.size - offset, buffer.length), offset);
+        if (!bytesRead) throw new Error("The agent record was cut short.");
+        offset += bytesRead;
+        const lines = (rest + decoder.decode(buffer.subarray(0, bytesRead), { stream: true })).split("\n");
+        rest = lines.pop() ?? "";
+        if (rest.length > 4 * 1024 * 1024) throw new Error("The agent record has an oversized line.");
+        for (const line of lines) {
+          let event: ShimEvent;
+          try {
+            event = JSON.parse(line);
+          } catch {
+            throw new Error("The agent record has a broken line.");
+          }
+          if (event?.number !== previous + 1 || typeof event.is !== "string") throw new Error("The agent record has a gap.");
+          previous = event.number;
+          if (event.number > from) yield event;
+        }
+      }
+      if (rest) cut();
+    } finally {
+      await file.close();
+    }
+  }
+  return {
+    image,
+    async prepare(spec: LaunchSpec, session: ExecutionId | undefined, signIn: boolean): Promise<Mount[]> {
+      const folder = spec.login?.folder;
+      if (!folder || !loginExecution(folder)) throw new Refused(400, "This login folder is invalid.");
+      const login = join(homeFolder, folder);
+      if (signIn) {
+        await directory(join(homeFolder, "steps"), 0o700);
+        await directory(join(homeFolder, "steps/login-1"), 0o700);
+        await directory(login, 0o700, AGENT_USER, AGENT_USER);
+      } else if (!(await safeDirectory(join(homeFolder, "steps"))) || !(await safeDirectory(join(homeFolder, "steps/login-1"))) || !(await safeDirectory(login))) {
+        throw new Refused(400, "The login folder is missing.");
+      }
+      const mounts = [mount(folder, homeOf.config, !signIn && !spec.agent)];
+      if (!spec.agent || !session) return mounts;
+      const privateFolder = privatePath(session);
+      await directory(join(homeFolder, "steps/private"), 0o700);
+      await directory(join(homeFolder, privateFolder), 0o700);
+      for (const name of homeOf.private) {
+        // Docker must not resolve a symlink supplied by a sign-in CLI at a mount target.
+        const target = await statIfPresent(join(login, name));
+        if (target && !target.isDirectory()) throw new Refused(400, "A private folder in this login is invalid.");
+        await directory(join(homeFolder, privateFolder, name), 0o700, AGENT_USER, AGENT_USER);
+        mounts.push(mount(`${privateFolder}/${name}`, `${homeOf.config}/${name}`));
+      }
+      await directory(steps, 0o2750, 0, serverGroup);
+      const root = runPath(spec.execution);
+      await directory(root, 0o2750, 0, serverGroup);
+      const env = { ...spec.env, ...stepEnvironment, ...Object.fromEntries(spec.secrets.map(({ as, value }) => [as, value])) };
+      await save(join(root, SHIM_FILES.start), JSON.stringify({ ...spec.agent, execution: spec.execution, seconds: spec.limits.seconds, env }), serverGroup);
+      await save(join(root, SHIM_FILES.token), randomBytes(32).toString("hex"), serverGroup);
+      await syncDirectory(root);
+      await syncDirectory(steps);
+      mounts.push({ volume: `${settings.installation}-run`, subpath: `steps/${spec.execution}`, at: SHIM_FOLDER, readOnly: false });
+      return mounts;
+    },
+    async alive(execution: ExecutionId) {
+      const root = await checkRun(execution);
+      const info = root ? await statIfPresent(join(root, SHIM_FILES.alive)) : undefined;
+      return info?.isFile() && info.nlink === 1 ? info.mtimeMs : 0;
+    },
+    spool,
+    async spoolBytes(execution: ExecutionId) {
+      const root = await checkRun(execution);
+      const info = root ? await statIfPresent(join(root, SHIM_FILES.spool)) : undefined;
+      return info?.isFile() && info.nlink === 1 ? info.size : 0;
+    },
+    async removeRun(execution: ExecutionId) {
+      const root = await checkRun(execution);
+      if (root) await removeTree(root);
+    },
+    async removeLogin(folder: string) {
+      if (!loginExecution(folder)) throw new Error("This login folder is invalid.");
+      if ((await safeDirectory(join(homeFolder, "steps"))) && (await safeDirectory(join(homeFolder, "steps/login-1")))) await removeTree(join(homeFolder, folder));
+    },
+    async removeSession(session: ExecutionId) {
+      if ((await safeDirectory(join(homeFolder, "steps"))) && (await safeDirectory(join(homeFolder, "steps/private")))) await removeTree(join(homeFolder, privatePath(session)));
+    },
+  };
+}

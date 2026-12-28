@@ -5,6 +5,7 @@ import { openInstallation } from "@runvo/installation";
 import type { RunnerRequests } from "@runvo/protocol";
 import { LABEL, PROXY_SOCKET, RUNNER_SOCKET } from "@runvo/protocol";
 import {
+  agentFiles,
   connectProxy,
   journalProblem,
   makeContainers,
@@ -43,6 +44,15 @@ const settings: RunnerSettings = {
   labels: { ...runnerExtraLabels(env.RUNVO_LABELS), [LABEL.installation]: installationId, [LABEL.role]: "execution" },
   graceSeconds: 10,
   helperImage: needed("RUNVO_HELPER_IMAGE"),
+  ...(env.RUNVO_AGENT_CLAUDE_IMAGE &&
+    env.RUNVO_AGENT_CLAUDE_FOLDER && {
+      agent: {
+        image: env.RUNVO_AGENT_CLAUDE_IMAGE,
+        homeFolder: env.RUNVO_AGENT_CLAUDE_FOLDER,
+        runFolder: dirname(socket),
+        serverGroup: Number(env.RUNVO_SERVER_USER ?? 2000),
+      },
+    }),
   ...outsideAddresses(env.RUNVO_OUTSIDE_ADDRESSES),
 };
 
@@ -66,6 +76,20 @@ async function start(): Promise<RunnerRequests> {
   // Another runner that is still alive is no reason to stop its work: this one just ends.
   const held = await installation.hold("runner", runnerFolder);
   if (!held.ok) throw new Error(wordsOf(held));
+  if (settings.agent) {
+    const response = await fetch(`http://docker/v1.48/volumes/${installationId}-agent-home-claude`, { unix: settings.dockerSocket });
+    const volume: unknown = response.ok ? await response.json() : undefined;
+    if (
+      typeof volume !== "object" ||
+      volume === null ||
+      !("Labels" in volume) ||
+      typeof volume.Labels !== "object" ||
+      volume.Labels === null ||
+      Reflect.get(volume.Labels, LABEL.installation) !== installationId ||
+      Reflect.get(volume.Labels, "runvo.volume") !== "agent-home-claude"
+    )
+      return locked("The Claude home volume does not belong to this installation.");
+  }
   const parts = {
     journal: makeJournal(settings),
     containers,
@@ -76,7 +100,7 @@ async function start(): Promise<RunnerRequests> {
   };
   const gate = makeGate(parts);
   await gate.atBoot();
-  return makeRunner({ ...parts, gate, helperImage: settings.helperImage }, settings.graceSeconds);
+  return makeRunner({ ...parts, gate, helperImage: settings.helperImage, agents: agentFiles(settings) }, settings.graceSeconds);
 }
 const wordsOf = ({ problems }: { problems: Problem[] }) => problems.map((problem) => problem.text).join(" ");
 

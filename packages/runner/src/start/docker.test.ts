@@ -161,7 +161,7 @@ test("the template is closed, and refuses what this version can't do", () => {
   expect(names()).toEqual(["https_proxy=http://elsewhere"]);
   expect(names("http://10.0.0.2:3128")).toContain("https_proxy=http://10.0.0.2:3128");
   expect(names("http://10.0.0.2:3128")).toContain("HTTPS_PROXY=http://10.0.0.2:3128");
-  expect(() => template(specOf("true", { kind: "agent" }), "net", [], {})).toThrow("only run script steps");
+  expect(() => template(specOf("true", { kind: "main_agent" }), "net", [], {})).toThrow("isn't supported");
   expect(() => template(specOf("true", { tools: ["gh"] }), "net", [], {})).toThrow("tools");
 });
 test.concurrent("a helper container gives its output and leaves nothing", async () => {

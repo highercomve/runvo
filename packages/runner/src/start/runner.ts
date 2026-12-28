@@ -1,15 +1,17 @@
 import { freemem } from "node:os";
 import type { ExecutionId } from "@runvo/core";
-import { notBuilt, reached, refuse } from "@runvo/core";
-import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
+import { id, ok, reached, refuse } from "@runvo/core";
+import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests, type SignInSpec } from "@runvo/protocol";
 import { chooseVictim } from "../disk";
 import type { AttemptUsage, DiskLevel, RunnerParts } from "../interfaces";
-import { nameOf, type RunnerContainers } from "./containers";
+import { type agentFiles, loginExecution, loginPath } from "./agent-files";
+import { nameOf, type RunnerContainers, type SignIn } from "./containers";
 import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
 import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal } from "./journal";
+import type { SignInTerminal } from "./terminal";
 
-export type StartParts = Omit<RunnerParts, "journal" | "containers"> & { journal: RunnerJournal; containers: RunnerContainers; helperImage?: string };
+export type StartParts = Omit<RunnerParts, "journal" | "containers"> & { journal: RunnerJournal; containers: RunnerContainers; helperImage?: string; agents?: ReturnType<typeof agentFiles> };
 type Refusal = Extract<Awaited<ReturnType<RunnerRequests["launch"]>>, { admitted: false }>;
 
 const isSent = (row: Entry): boolean => row.state === "start_sent" || row.state === "fenced_started";
@@ -19,6 +21,7 @@ const wordsOf = (error: unknown, spec: LaunchSpec): string =>
   spec.secrets.filter((secret) => secret.value).reduce((text, secret) => text.replaceAll(secret.value, "***"), error instanceof Error ? error.message : String(error));
 /** For these the shim counts the time, since only turns count. */
 const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent", "explainer", "learner"];
+const LOGIN_CANDIDATE_MS = 86_400_000;
 const SWEEP = 5000;
 const PROXY = 1000;
 const MEASURE_EVERY = 30_000;
@@ -32,12 +35,15 @@ export function factsOf(row: Entry): ExecutionFacts {
   if (!outcome) return { execution, state: row.ran ? "running" : "possibly_started", log: row.logLost ? "lost" : 0, result: "none", spool: 0, logGap };
   if (row.state === "fenced_never") return { execution, state: "never_started", why: outcome.why, ...(row.refused && { final: true as const }), log: "complete", result: "none", spool: "complete" };
   if (row.cleaned) return { execution, state: "over", ending: outcome.ending, why: "cleaned up", log: "lost", result: "lost", spool: "lost", cleaned: true, logGap };
-  return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: "complete", logGap };
+  return { execution, state: "over", ...outcome, log: row.logLost ? "lost" : outcome.log, spool: outcome.spool ?? "complete", logGap };
 }
 
 /** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
-export function makeRunner({ journal, gate, containers, images, networks, files, disk, helperImage }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
-  const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds });
+export function makeRunner({ journal, gate, containers, images, networks, files, disk, helperImage, agents }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
+  const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents });
+  const cleanups = new Map<ExecutionId, Promise<null>>();
+  const deletingSessions = new Set<ExecutionId>();
+  const terminals = new Map<ExecutionId, SignInTerminal>();
   const beginnings = new Map<ExecutionId, Promise<void>>();
   let journalBroken = false;
   let diskLevelNow: DiskLevel;
@@ -81,12 +87,33 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
     if (usesOf(spec).some((what) => journal.noted(`blocked/${what}`))) return no("blocked");
-    if (spec.login && (journal.noted(`login/${spec.login.id}`) ?? spec.login.folder) !== spec.login.folder) return no("login_changed", true);
+    if (spec.login && spec.kind !== "account_check") {
+      const selected = journal.noted(`login/${spec.login.id}`);
+      if (selected !== spec.login.folder && (selected !== undefined || spec.agent || spec.ask)) return no("login_changed", true);
+    }
+    if (spec.agent || spec.ask) {
+      if (!spec.login || !loginBelongs(spec.login.id, spec.login.folder)) return no("login_changed", true);
+      const prior = spec.files.goOnWith && journal.row(spec.files.goOnWith);
+      if (spec.agent && prior?.agent && !prior.session) return no("blocked");
+      const session = prior?.session ?? spec.execution;
+      if (spec.agent && (deletingSessions.has(session) || journal.open().some((row) => row.execution === spec.files.goOnWith || row.session === session))) return no("blocked", true);
+    }
     return undefined;
   }
+  const expiredLogin = (row: Entry) => {
+    const slot = row.uses?.find((use) => use.startsWith("login/"));
+    const signedInAt = row.signedInAt ?? row.sentAt;
+    return row.signIn && row.outcome !== undefined && slot && row.loginFolder !== journal.noted(slot) && signedInAt !== undefined && Date.now() - signedInAt >= LOGIN_CANDIDATE_MS;
+  };
+  const loginBelongs = (login: string, folder: string) => {
+    const execution = loginExecution(folder);
+    const row = execution && journal.row(execution);
+    const ending = row && outcomeOf(row)?.ending;
+    return !!row?.signIn && row.loginFolder === folder && !row.discardLogin && !expiredLogin(row) && row.uses?.includes(`login/${login}`) === true && ending?.known === true && ending.success;
+  };
   const usesOf = (spec: LaunchSpec) => [...spec.secrets.map((secret) => `secret/${secret.id}/${secret.version}`), ...(spec.login ? [`login/${spec.login.id}`] : [])];
 
-  function admit(spec: LaunchSpec): void {
+  function admit(spec: LaunchSpec, signIn?: SignIn): void {
     journal.together(() => {
       if (spec.run) journal.note(`start/${spec.startKey}`, spec.run);
       journal.write({
@@ -96,6 +123,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         epoch: spec.epoch,
         state: "unknown",
         uses: usesOf(spec),
+        ...(signIn ? { signIn: true } : spec.ask ? { cliQuestion: true } : {}),
+        ...(spec.agent && { agent: true, session: (spec.files.goOnWith && journal.row(spec.files.goOnWith)?.session) || spec.execution }),
         ...(spec.login && { loginFolder: spec.login.folder }),
         ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
         logMb: spec.limits.logMb,
@@ -112,20 +141,26 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return images.look(image);
     }
   }
-  async function prepare(spec: LaunchSpec): Promise<string> {
+  async function prepare(spec: LaunchSpec, signIn?: SignIn): Promise<string> {
     await restored;
     const isHelper = spec.image === "helper";
     if (isHelper && spec.kind !== "checkout" && spec.kind !== "source_check") throw new Refused(400, 'Image "helper" is only allowed for checkout and source_check.');
     if (isHelper && !helperImage) throw new Refused(500, "No image for helper containers is set.");
-    const resolvedSpec: LaunchSpec = isHelper && helperImage ? { ...spec, image: helperImage } : spec;
-    if (!isHelper && !images.allowed(resolvedSpec.image)) throw new Refused(403, "The image isn't approved.");
-    const { volumes } = isHelper ? { volumes: [] } : await lookOrFetch(resolvedSpec.image);
+    const cli = spec.agent?.agent ?? spec.ask?.agent;
+    if ((cli || spec.image === "agent") && (!agents || cli !== "claude" || spec.image !== "agent")) throw new Refused(400, "This CLI image isn't available.");
+    const resolvedSpec: LaunchSpec = { ...spec, image: (isHelper ? helperImage : cli ? agents?.image : spec.image) ?? spec.image };
+    if (!cli && !isHelper && !images.allowed(resolvedSpec.image)) throw new Refused(403, "The image isn't approved.");
+    const { volumes } = cli && agents ? await images.look(agents.image) : isHelper ? { volumes: [] } : await lookOrFetch(resolvedSpec.image);
     const network = await networks.make(resolvedSpec.execution, resolvedSpec.hosts);
-    const prepared = await files.prepare(resolvedSpec, volumes);
+    const fileSpec = cli && !spec.agent ? { ...resolvedSpec, files: { from: "none" as const, siblings: {} } } : resolvedSpec;
+    const prepared = await files.prepare(fileSpec, volumes);
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
-    if (journal.row(resolvedSpec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
+    const row = journal.row(spec.execution);
+    if (row?.state !== "unknown") throw new Error("It was stopped meanwhile.");
+    const extra = cli ? await agents?.prepare(spec, row.session, !!signIn) : undefined;
+    if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
-    const id = await containers.create(resolvedSpec, network.name, prepared.value.mounts, network.proxy);
+    const id = await containers.create(resolvedSpec, network.name, [...prepared.value.mounts, ...(extra ?? [])], network.proxy, signIn);
     reached("runner.created");
     return id;
   }
@@ -148,17 +183,21 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         reached("runner.started");
       } catch (error) {
         // Without a reply it may have started: `follow` finds out. After a refusal it looks once more too, before that counts.
-        if (error instanceof Refused && !isGone(error)) journal.write({ ...fenced(sent, wordsOf(error, spec)), refused: true });
+        if (error instanceof Refused && !isGone(error)) journal.write({ ...fenced(sent, sent.signIn ? "The sign-in could not start." : wordsOf(error, spec)), refused: true });
       }
     });
-  async function begin(spec: LaunchSpec): Promise<void> {
+  async function begin(spec: LaunchSpec, signIn?: SignIn): Promise<void> {
     const { execution } = spec;
     try {
-      const id = await prepare(spec);
+      const id = await prepare(spec, signIn);
       const witness = await containers.witness();
       const row = journal.row(execution);
       if (row?.state === "unknown") {
         journal.write({ ...row, state: "created", containerId: id, witness });
+        if (signIn) {
+          if (!containers.attach) throw new Error("The sign-in terminal is unavailable.");
+          terminals.set(execution, await containers.attach(id));
+        }
         await start(spec, id);
       }
     } catch (error) {
@@ -176,8 +215,36 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     await containers.remove(row.containerId ?? nameOf(row.execution), row.execution);
     await networks.remove(row.execution);
     await files.remove({ execution: row.execution, privateOnly: true });
-    journal.write({ ...row, cleaned: true });
+    terminals.get(row.execution)?.close();
+    terminals.delete(row.execution);
+    await agents?.removeRun(row.execution);
+    const current = journal.row(row.execution) ?? row;
+    journal.write({ ...current, cleaned: true, ...(current.signIn && { discardLogin: true }) });
   }
+  // Journaled first. After a restart the same sweep can safely retry each deletion.
+  async function cleanLogins() {
+    if (!agents) return;
+    await gate.through(async () => {
+      for (const row of journal.agentRows?.() ?? []) {
+        if (!row.discardLogin && expiredLogin(row)) journal.write({ ...row, discardLogin: true });
+      }
+    });
+    for (const row of journal.agentRows?.() ?? []) {
+      if (!row.signIn || !row.discardLogin || !row.loginFolder || beginnings.has(row.execution)) continue;
+      if (journal.open().some((other) => other.loginFolder === row.loginFolder) || [...beginnings.keys()].some((execution) => journal.row(execution)?.loginFolder === row.loginFolder)) continue;
+      await agents.removeLogin(row.loginFolder);
+      const now = journal.row(row.execution) ?? row;
+      journal.write({ ...now, loginFolder: undefined });
+    }
+  }
+  function beginInBackground(spec: LaunchSpec, signIn?: SignIn) {
+    const beginning = begin(spec, signIn)
+      .catch(() => {})
+      .finally(() => beginnings.delete(spec.execution));
+    beginnings.set(spec.execution, beginning);
+    return beginning;
+  }
+
   async function sweep(): Promise<void> {
     // When the journal couldn't be written for a moment, a row may be left that nobody takes care of any more.
     await gate.through(async () => {
@@ -185,6 +252,14 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     });
     for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
     for (const row of journal.uncleaned()) if (row.state === "fenced_never" && !beginnings.has(row.execution)) await tidy(row).catch(() => {});
+    await cleanLogins();
+    for (const [execution, terminal] of terminals) {
+      const row = journal.row(execution);
+      if (row?.outcome !== undefined) {
+        terminal.close();
+        terminals.delete(execution);
+      }
+    }
     // Also finds a container that Docker made long after the runner had given up on it.
     for (const { id, execution } of await containers.list()) {
       const row = execution && journal.row(execution);
@@ -328,6 +403,37 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   };
   const isOver = (execution: ExecutionId) => known(execution).outcome !== undefined;
 
+  async function cleanup(execution: ExecutionId, keep: "files" | "nothing") {
+    if (!journal.row(execution)) return null;
+    if (!isOver(execution)) throw new Error("It is still running, so it can't be cleaned up.");
+    reached("runner.cleaning");
+    await beginnings.get(execution);
+    const row = known(execution);
+    await containers.remove(row.containerId ?? nameOf(execution), execution);
+    await networks.remove(execution);
+    await files.remove({ execution, privateOnly: keep === "files" });
+    await agents?.removeRun(execution);
+    const remove = await gate.through(async () => {
+      const current = known(execution);
+      const session = keep === "nothing" ? current.session : undefined;
+      if (session && !deletingSessions.has(session) && !journal.agentRows?.().some((other) => other.execution !== execution && other.session === session)) {
+        deletingSessions.add(session);
+        return session;
+      }
+      if (!session || !deletingSessions.has(session)) journal.write({ ...current, cleaned: true, ...(keep === "nothing" && { session: undefined }) });
+    });
+    if (remove) {
+      try {
+        await agents?.removeSession(remove);
+        const current = known(execution);
+        journal.write({ ...current, cleaned: true, session: undefined });
+      } finally {
+        deletingSessions.delete(remove);
+      }
+    }
+    return null;
+  }
+
   images.allow(JSON.parse(journal.noted("images") ?? "[]"));
   const restored = restore();
   for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
@@ -336,7 +442,6 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   void watchProxy();
   disk.watch((level) => void handleDisk(level).catch(() => {}));
 
-  const later = notBuilt<Pick<RunnerRequests, "auth_session" | "clean_login" | "read_spool" | "connect_shim" | "open_terminal">>("Runner");
   return {
     async launch(spec) {
       const answer = await gate.through(async () => {
@@ -344,12 +449,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         if (before) return { admitted: true as const, facts: factsOf(before) };
         const refused = refusal(spec);
         if (refused) return refused;
-        admit(spec);
-        // Still inside the gate, so that the sweep never takes it for forgotten.
-        const beginning = begin(spec)
-          .catch(() => {})
-          .finally(() => beginnings.delete(spec.execution));
-        beginnings.set(spec.execution, beginning);
+        const seconds = spec.kind === "ask_cli" ? 60 : spec.kind === "account_check" ? 120 : spec.limits.seconds;
+        const bounded = { ...spec, limits: { ...spec.limits, seconds: Math.min(seconds, spec.limits.seconds) } };
+        admit(bounded);
+        beginInBackground(bounded);
         return { admitted: true as const };
       });
       return answer;
@@ -386,13 +489,19 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     },
     async use_login(login, folder) {
       await forbid(
-        () => unsent().filter((row) => row.uses?.includes(`login/${login}`) && row.loginFolder !== folder),
+        () => (agents && !loginBelongs(login, folder) ? [] : unsent().filter((row) => row.uses?.includes(`login/${login}`) && row.loginFolder !== folder)),
         "The login has changed.",
         () => {
+          if (agents && !loginBelongs(login, folder)) return;
+          const previous = journal.noted(`login/${login}`);
+          const oldExecution = previous && previous !== folder ? loginExecution(previous) : undefined;
+          const old = oldExecution && journal.row(oldExecution);
+          if (old) journal.write({ ...old, discardLogin: true });
           journal.note(`login/${login}`, folder);
           journal.note(`blocked/login/${login}`, "");
         },
       );
+      await cleanLogins();
       return null;
     },
     async inspect(execution) {
@@ -428,17 +537,12 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return null;
     },
     read_artifact: (file) => files.artifact(file),
-    async cleanup(execution, _disposition, keep) {
-      if (!journal.row(execution)) return null;
-      if (!isOver(execution)) throw new Error("It is still running, so it can't be cleaned up.");
-      reached("runner.cleaning");
-      await beginnings.get(execution);
-      const row = known(execution);
-      await containers.remove(row.containerId ?? nameOf(execution), execution);
-      await networks.remove(execution);
-      await files.remove({ execution, privateOnly: keep === "files" });
-      journal.write({ ...row, cleaned: true });
-      return null;
+    cleanup(execution, _disposition, keep) {
+      const clean = (cleanups.get(execution) ?? Promise.resolve()).catch(() => {}).then(() => cleanup(execution, keep));
+      cleanups.set(execution, clean);
+      return clean.finally(() => {
+        if (cleanups.get(execution) === clean) cleanups.delete(execution);
+      });
     },
 
     async prepare_image(name) {
@@ -463,18 +567,73 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
 
     read_log(execution, from) {
       const row = known(execution);
-      if (!row.containerId || row.cleaned || row.state === "fenced_never") return nothing();
+      if (row.signIn || !row.containerId || row.cleaned || row.state === "fenced_never") return nothing();
       return containers.log(row.containerId, from, (at) => {
-        const whole = isWhole(journal, execution, at);
+        const whole = row.agent || isWhole(journal, execution, at);
         if (!whole) void forbid(() => [{ ...known(execution), logLost: true }], "log_limit").catch(() => {});
         return whole;
       });
     },
 
-    auth_session: (spec) => later.auth_session(spec),
-    clean_login: (login, folder) => later.clean_login(login, folder),
-    read_spool: (execution, from) => later.read_spool(execution, from),
-    connect_shim: (execution) => later.connect_shim(execution),
-    open_terminal: (execution) => later.open_terminal(execution),
+    async auth_session({ login, agent, command, hosts }: SignInSpec) {
+      if (!agents || agent !== "claude") return refuse("unavailable", "This CLI image isn't available.");
+      const answer = await gate.through(async () => {
+        const current = journal.noted(`login/${login}`);
+        const previous = (journal.agentRows?.() ?? journal.open()).find(
+          (row) => row.signIn && !row.discardLogin && !expiredLogin(row) && row.loginFolder !== current && row.uses?.includes(`login/${login}`),
+        );
+        if (previous?.loginFolder) return ok({ execution: previous.execution, folder: previous.loginFolder });
+        const execution = id<"execution">().parse(Bun.randomUUIDv7());
+        const folder = loginPath(execution);
+        const spec: LaunchSpec = {
+          owner: `sign-in/${login}`,
+          epoch: 0,
+          execution,
+          startKey: execution,
+          generation: 1,
+          kind: "account_check",
+          image: "agent",
+          ask: { agent, command },
+          login: { id: login, folder },
+          env: {},
+          secrets: [],
+          tools: [],
+          files: { from: "none", siblings: {} },
+          hosts,
+          limits: { seconds: 900, cpu: 1, memoryMb: 1024, diskMb: 256, logMb: 1 },
+        };
+        if (journal.noted("lock") || journal.noted("update") || journalBroken || !journal.hasRoom() || diskLevelNow) return refuse("unavailable", "Runvo can't start a sign-in right now.");
+        admit(spec, { agent, command });
+        beginInBackground(spec, { agent, command });
+        return ok({ execution, folder });
+      });
+      return answer;
+    },
+    async clean_login(login, folder) {
+      await gate.through(async () => {
+        const execution = loginExecution(folder);
+        const row = execution && journal.row(execution);
+        if (row?.signIn && row.loginFolder === folder && row.uses?.includes(`login/${login}`) && (journal.noted(`login/${login}`) !== folder || journal.noted(`blocked/login/${login}`))) {
+          journal.write({ ...row, discardLogin: true });
+        }
+      });
+      await cleanLogins();
+      return null;
+    },
+    read_spool(execution, from) {
+      const row = known(execution);
+      return row.agent && !row.cleaned && agents ? agents.spool(execution, from) : nothing();
+    },
+    async connect_shim() {
+      throw new Error("Connect to the agent socket in the run volume.");
+    },
+    async open_terminal(execution) {
+      const row = known(execution);
+      if (!row.signIn) throw new Error("There is no sign-in terminal for this execution.");
+      await beginnings.get(execution);
+      const terminal = terminals.get(execution);
+      if (!terminal) throw new Error("The sign-in terminal is no longer available.");
+      return terminal.open();
+    },
   };
 }

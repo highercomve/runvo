@@ -121,7 +121,7 @@ if [ -n "$RESTORE_FILE" ]; then
         echo "The earlier restore is still working. Wait until it has finished." >&2
         exit 1
       fi
-      for vol in app runner files run proxy-run tailscale outside keys; do
+      for vol in app runner files run proxy-run tailscale outside keys agent-home-claude; do
         name="${STATE_ID}-${vol}"
         owner="$(docker volume inspect --format '{{index .Labels "runvo.installation"}}' "$name" 2>/dev/null || true)"
         restore_owner="$(docker volume inspect --format '{{index .Labels "runvo.restore"}}' "$name" 2>/dev/null || true)"
@@ -402,6 +402,11 @@ docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.helper" -t "$HELPER_
 HELPER_ID="$(docker image inspect --format '{{.Id}}' "$HELPER_TAG")"
 set_env_var RUNVO_HELPER_IMAGE "$HELPER_ID"
 
+if [ -f "$ROOT/docker/Dockerfile.agent-claude" ]; then
+  docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t runvo-agent-claude:local "$ROOT"
+  set_env_var RUNVO_AGENT_CLAUDE_IMAGE "$(docker image inspect --format '{{.Id}}' runvo-agent-claude:local)"
+fi
+
 # Build per-installation service and setup images and record their tags.
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$RUNVO_SETUP_IMAGE" "$ROOT"
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.runner" -t "$RUNVO_RUNNER_IMAGE" "$ROOT"
@@ -414,12 +419,16 @@ set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
 
 # Create the installation's labeled external volumes (idempotent).
 # Port and Tailscale name are stored as labels on the app volume so stopped installations are seen.
-for vol in app runner files run proxy-run tailscale outside keys; do
+for vol in app runner files run proxy-run tailscale outside keys agent-home-claude; do
   extra_vol_labels=()
   if [ "$vol" = "app" ]; then
     extra_vol_labels+=(--label "runvo.port=${RUNVO_PORT}" --label "runvo.tailscale.name=${RUNVO_TS_NAME}")
   fi
   if [ -n "$RESTORE_FILE" ]; then extra_vol_labels+=(--label "runvo.restore=${RUNVO_INSTALLATION}"); fi
+  if [ "$vol" = agent-home-claude ] && docker volume inspect "${RUNVO_INSTALLATION}-${vol}" >/dev/null 2>&1; then
+    owner="$(docker volume inspect --format '{{index .Labels "runvo.installation"}}/{{index .Labels "runvo.volume"}}' "${RUNVO_INSTALLATION}-${vol}")"
+    [ "$owner" = "${RUNVO_INSTALLATION}/${vol}" ] || { echo "The Claude home volume belongs to another installation." >&2; exit 1; }
+  fi
   docker volume create \
     "${VOL_ARGS[@]}" \
     "${extra_vol_labels[@]}" \

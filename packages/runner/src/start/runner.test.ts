@@ -1,12 +1,13 @@
 // The rules of CONTRACTS 1 against a Docker that does exactly what a test says.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExecutionId, id } from "@runvo/core";
 import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
-import { type LaunchSpec, launchSpec } from "@runvo/protocol";
+import { type LaunchSpec, launchSpec, SHIM_FILES, type ShimEvent } from "@runvo/protocol";
 import type { ContainerFacts, Images } from "../interfaces";
+import { agentFiles, loginPath } from "./agent-files";
 import { LogProblem, nameOf, type RunnerContainers } from "./containers";
 import { Refused } from "./docker";
 import { makeGate } from "./gate";
@@ -145,11 +146,11 @@ function setUp() {
   const networks = fakeNetworks();
   const files = fakeStepFiles();
   /** Also what happens after a crash: the journal and Docker are all that is left. */
-  async function boot() {
+  async function boot(agents?: ReturnType<typeof agentFiles>) {
     const gate = makeGate({ journal });
     await gate.atBoot();
     const disk = fakeDisk(() => docker.freeMb);
-    return makeRunner({ journal, gate, containers, images, networks, files, disk }, 0.3, 0.6);
+    return makeRunner({ journal, gate, containers, images, networks, files, disk, agents }, 0.3, 0.6);
   }
   /** An execution as an earlier runner left it. */
   function left(state: Entry["state"], box?: ContainerFacts["state"], more: Partial<Entry> = {}, exit?: number, extra: Partial<Box> = {}): ExecutionId {
@@ -671,4 +672,243 @@ test("item 3 witness: runner or proxy restart keeps result when another service 
     const facts = await over(await t.boot(), execution);
     expect(facts?.ending?.known).toBe(known);
   }
+});
+
+function agentFolders() {
+  const root = mkdtempSync(join(folder, "agent-"));
+  const run = join(root, "run");
+  const home = join(root, "home");
+  mkdirSync(run);
+  mkdirSync(home);
+  const agents = agentFiles({
+    installation: "installation-1",
+    dockerSocket: "",
+    database: "",
+    filesFolder: "",
+    filesVolume: "",
+    proxySocket: "",
+    proxyContainer: "",
+    labels: {},
+    graceSeconds: 0,
+    agent: { image: "test-image", runFolder: run, homeFolder: home, serverGroup: process.getgid?.() ?? 2000 },
+  });
+  return { run, home, agents };
+}
+
+test.concurrent("after a crash an agent keeps its start fence and the spool decides its ending", async () => {
+  const t = setUp();
+  const { agents, run } = agentFolders();
+  const notStarted = t.left("created", "created", { agent: true });
+  const exited = t.left("start_sent", "exited", { agent: true }, 0);
+  const vanished = t.left("start_sent", undefined, { agent: true });
+  const spool = join(run, "steps", exited);
+  mkdirSync(spool, { recursive: true });
+  const finished: ShimEvent = { number: 1, at: 1, is: "finished", output: "done" };
+  writeFileSync(join(spool, SHIM_FILES.spool), `${JSON.stringify(finished)}\n{"number":`);
+  const runner = await t.boot(agents);
+  expect(await over(runner, notStarted)).toMatchObject({ state: "never_started" });
+  expect(await over(runner, vanished)).toMatchObject({ ending: { known: false }, spool: "lost" });
+  expect(await over(runner, exited)).toMatchObject({ ending: { known: true, success: true }, spool: "lost" });
+  expect(await Array.fromAsync(runner.read_spool(exited, 0))).toEqual([finished]);
+  expect(t.asked).not.toContain("start");
+});
+
+test.concurrent("a restart ends an unfinished sign-in and won't let an old login take over again", async () => {
+  const t = setUp();
+  const { agents, home } = agentFolders();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const uses = [`login/${login}`];
+  const pending = t.left("start_sent", "running", { signIn: true, uses });
+  const pendingRow = t.journal.row(pending);
+  if (!pendingRow) throw new Error("Missing sign-in journal row.");
+  t.journal.write({ ...pendingRow, loginFolder: loginPath(pending) });
+  mkdirSync(join(home, loginPath(pending)), { recursive: true });
+  const old = t.left("start_sent", "exited", { signIn: true, uses, outcome: JSON.stringify({ ending: { known: true, success: true } }) }, 0);
+  const next = t.left("start_sent", "exited", { signIn: true, uses, outcome: JSON.stringify({ ending: { known: true, success: true } }) }, 0);
+  for (const execution of [old, next]) {
+    const row = t.journal.row(execution);
+    if (!row) throw new Error("Missing completed sign-in journal row.");
+    t.journal.write({ ...row, loginFolder: loginPath(execution) });
+    mkdirSync(join(home, loginPath(execution)), { recursive: true });
+  }
+  t.journal.note(`login/${login}`, loginPath(old));
+  const previous = await t.boot(agents);
+  expect(await over(previous, pending)).toMatchObject({ ending: { known: true, success: false } });
+  await previous.use_login(login, loginPath(next));
+  const runner = await t.boot(agents);
+  await runner.use_login(login, loginPath(old));
+  expect(
+    await runner.launch(
+      specOf({
+        image: "agent",
+        kind: "agent",
+        script: undefined,
+        agent: { agent: "claude", permissions: "ask", callLimit: 1 },
+        login: { id: login, folder: loginPath(old) },
+      }),
+    ),
+  ).toEqual({ admitted: false, again: true, why: "login_changed" });
+  expect(t.asked).not.toContain("start");
+  await expect(Bun.file(join(home, loginPath(pending))).stat()).rejects.toThrow();
+  await expect(Bun.file(join(home, loginPath(old))).stat()).rejects.toThrow();
+});
+
+test.concurrent("SIGKILL across the agent start, sign-in create and login change keeps the journal fences", async () => {
+  for (const operation of ["agent", "sign-in", "use-login"]) {
+    const root = mkdtempSync(join(folder, "crash-"));
+    const database = join(root, "runner.db");
+    const installation = "installation-1";
+    createJournal(database, installation, 1);
+    const worker = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `
+        import { id, onPoint } from "@runvo/core";
+        import { fakeDisk, fakeNetworks, fakeStepFiles } from "./tests/fakes/src/index.ts";
+        import { agentFiles, makeGate, makeJournal, makeRunner } from "./packages/runner/src/index.ts";
+        import { mkdirSync } from "node:fs";
+        import { join } from "node:path";
+
+        const [root, operation] = process.argv.slice(1);
+        const journal = makeJournal({ database: join(root, "runner.db"), installation: "installation-1" }, 1);
+        const runFolder = join(root, "run");
+        const homeFolder = join(root, "home");
+        mkdirSync(runFolder);
+        mkdirSync(homeFolder);
+        const agents = agentFiles({
+          installation: "installation-1",
+          agent: { runFolder, homeFolder, image: "test-image", serverGroup: process.getgid() },
+        });
+        const login = id().parse(Bun.randomUUIDv7());
+        const candidates = [0, 1].map(() => {
+          const execution = id().parse(Bun.randomUUIDv7());
+          const folder = "steps/login-1/" + execution;
+          mkdirSync(join(homeFolder, folder), { recursive: true });
+          journal.write({ execution, key: execution, epoch: 0, state: "start_sent", signIn: true,
+            loginFolder: folder, uses: ["login/" + login], cleaned: true,
+            outcome: JSON.stringify({ ending: { known: true, success: true }, log: "complete", result: "none" }) });
+          return folder;
+        });
+        const loginKey = "login/" + login;
+        journal.note(loginKey, candidates[0]);
+        const kill = () => process.kill(process.pid, "SIGKILL");
+        onPoint((point) => {
+          if (operation === "agent" && point === "runner.before_start") kill();
+          if (operation === "sign-in" && point === "runner.created") kill();
+        });
+        const note = journal.note;
+        if (operation === "use-login") journal.note = (key, value) => {
+          note(key, value);
+          if (key === loginKey) kill();
+        };
+        const gate = makeGate({ journal });
+        await gate.atBoot();
+        const runner = makeRunner({
+          journal, gate, agents, networks: fakeNetworks(), files: fakeStepFiles(), disk: fakeDisk(),
+          containers: { list: async () => [], witness: async () => "boot 1", proxy: async () => undefined,
+            create: async (spec) => "runvo-" + spec.execution },
+          images: { allow: () => {}, look: async () => ({ volumes: [] }) },
+        });
+
+        if (operation === "use-login") await runner.use_login(login, candidates[1]);
+        if (operation === "sign-in") await runner.auth_session({ login: id().parse(Bun.randomUUIDv7()), agent: "claude", command: ["true"], hosts: [] });
+        if (operation === "agent") await runner.launch({
+          execution: id().parse(Bun.randomUUIDv7()), owner: "build", startKey: "build", epoch: 0, generation: 1,
+          kind: "agent", image: "agent", login: { id: login, folder: candidates[0] },
+          agent: { agent: "claude", permissions: "ask", callLimit: 1 }, env: {}, secrets: [], tools: [],
+          files: { from: "none", siblings: {} }, hosts: [],
+          limits: { seconds: 1, cpu: 1, memoryMb: 64, diskMb: 8, logMb: 1 },
+        });
+        await Bun.sleep(5000);
+      `,
+        root,
+        operation,
+      ],
+      { stdin: "ignore", stdout: "ignore", stderr: "pipe", signal: AbortSignal.timeout(10_000) },
+    );
+    const [code, stderr] = await Promise.all([worker.exited, new Response(worker.stderr).text()]);
+    if (code !== 137) throw new Error(`Expected SIGKILL around ${operation}, received ${code}. ${stderr}`);
+    const journal = makeJournal({ database, installation }, 1);
+    const gate = makeGate({ journal });
+    const pending = journal.open()[0];
+    await gate.atBoot();
+    if (operation === "agent") expect(pending).toMatchObject({ agent: true, state: "start_sent" });
+    else if (operation === "sign-in") {
+      if (!pending) throw new Error("The pending sign-in wasn't journaled.");
+      expect(journal.row(pending.execution)).toMatchObject({ state: "fenced_never", discardLogin: true });
+    } else {
+      const original = journal.agentRows?.()[0];
+      const key = original?.uses?.[0];
+      if (!key) throw new Error("The old login wasn't journaled.");
+      expect(journal.noted(key)).toBe(original.loginFolder);
+      expect(original.discardLogin).toBeUndefined();
+    }
+  }
+});
+
+test.concurrent("an agent with no heartbeat is stopped without treating an exit code as its ending", async () => {
+  const t = setUp();
+  const { agents } = agentFolders();
+  const execution = t.left("start_sent", "running", { agent: true, sentAt: Date.now() - 301_000 });
+  const runner = await t.boot(agents);
+  expect(await over(runner, execution)).toMatchObject({ ending: { known: false }, spool: "lost", why: "The agent stopped reporting that it was alive." });
+  expect(t.asked).toContain("term");
+});
+
+test.concurrent("account check can verify only this login's fresh candidate before use_login", async () => {
+  const t = setUp();
+  const { agents, home } = agentFolders();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  function completed(endedAt: number, owner = login) {
+    const outcome = JSON.stringify({ ending: { known: true, success: true } });
+    const execution = t.left("start_sent", "exited", { signIn: true, sentAt: endedAt, uses: [`login/${owner}`], outcome }, 0);
+    const row = t.journal.row(execution);
+    if (!row) throw new Error("The sign-in isn't recorded.");
+    const folder = loginPath(execution);
+    t.journal.write({ ...row, loginFolder: folder });
+    mkdirSync(join(home, folder), { recursive: true });
+    return folder;
+  }
+  const selected = completed(Date.now() - 2 * 86_400_000);
+  const candidate = completed(Date.now());
+  const expired = completed(Date.now() - 2 * 86_400_000);
+  const rejected = completed(Date.now());
+  const foreign = completed(Date.now(), id<"login">().parse(Bun.randomUUIDv7()));
+  t.journal.note(`login/${login}`, selected);
+  const runner = await t.boot(agents);
+  const query = (folder: string, kind = "account_check") =>
+    specOf({
+      kind,
+      image: "agent",
+      script: undefined,
+      ask: { agent: "claude", command: ["true"] },
+      login: { id: login, folder },
+    });
+  expect(await runner.launch(query(candidate, "ask_cli"))).toMatchObject({ admitted: false, why: "login_changed" });
+  expect(await runner.launch(query(expired))).toMatchObject({ admitted: false, why: "login_changed" });
+  expect(await runner.launch(query(foreign))).toMatchObject({ admitted: false, why: "login_changed" });
+  expect(await runner.launch(query(candidate))).toEqual({ admitted: true });
+  expect(t.journal.noted(`login/${login}`)).toBe(selected);
+  await runner.clean_login(login, rejected);
+  await expect(Bun.file(join(home, rejected)).stat()).rejects.toThrow();
+  await expect(Bun.file(join(home, expired)).stat()).rejects.toThrow();
+  expect((await Bun.file(join(home, selected)).stat()).isDirectory()).toBe(true);
+});
+
+test.concurrent("a sign-in that already exited successfully at restart keeps its candidate", async () => {
+  const t = setUp();
+  const { agents, home } = agentFolders();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const execution = t.left("start_sent", "exited", { signIn: true, uses: [`login/${login}`], sentAt: Date.now() - 100 }, 0, { endedAt: Date.now() - 10 });
+  const row = t.journal.row(execution);
+  if (!row) throw new Error("The sign-in isn't recorded.");
+  const candidate = loginPath(execution);
+  t.journal.write({ ...row, loginFolder: candidate });
+  mkdirSync(join(home, candidate), { recursive: true });
+  const runner = await t.boot(agents);
+  expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: true } });
+  expect((await Bun.file(join(home, candidate)).stat()).isDirectory()).toBe(true);
+  await runner.use_login(login, candidate);
+  expect(t.journal.noted(`login/${login}`)).toBe(candidate);
 });

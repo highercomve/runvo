@@ -22,7 +22,7 @@ export interface Gate {
   through<T>(work: () => Promise<T>): Promise<T>;
   atBoot(): Promise<void>;
 }
-export type ContainerFacts = { id: string; state: "created" | "running" | "exited" | "missing"; started: boolean; exit?: number; endedAt?: c.Time };
+export type ContainerFacts = { id: string; state: "created" | "running" | "exited" | "missing"; started: boolean; exit?: number; endedAt?: c.Time; oom?: boolean };
 /** Docker's Engine API, only what we use. The template is built here, never taken from a request. */
 export interface Containers {
   create(spec: LaunchSpec, network: string, mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[], proxy?: string): Promise<string>;
@@ -89,6 +89,7 @@ export type RunnerSettings = {
   labels: Record<string, string>;
   graceSeconds: number;
   helperImage?: string;
+  agent?: { image: string; homeFolder: string; runFolder: string; serverGroup: number };
   outsideAddresses?: string[];
 };
 /** Folders are made in the runner itself with calls that follow no link, copies and collecting in helper containers (CONTRACTS 1). */

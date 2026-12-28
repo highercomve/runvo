@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { createServer as createWeb, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS } from "@runvo/protocol";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS, type Terminal } from "@runvo/protocol";
 import { callerOf } from "./caller";
 
 const LARGEST = 4 * 1024 * 1024;
@@ -25,6 +25,26 @@ async function bodyOf(request: IncomingMessage): Promise<unknown> {
 async function answer(request: IncomingMessage, response: ServerResponse, runner: RunnerRequests): Promise<void> {
   const reply = (status: number, value: unknown) => void response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value ?? null));
   const name = (request.url ?? "").slice(1);
+  if (request.method === "POST" && name === "terminal_input") {
+    try {
+      const body = await bodyOf(request);
+      if (!Array.isArray(body)) return reply(400, { error: "Wrong terminal input." });
+      const execution = runnerInputs.open_terminal.safeParse(body.slice(0, 1));
+      const action: unknown = body[1];
+      if (!execution.success || typeof action !== "object" || action === null) return reply(400, { error: "Wrong terminal input." });
+      const terminal = await runner.open_terminal(...execution.data);
+      try {
+        if ("keys" in action && typeof action.keys === "string" && action.keys.length <= 350_000) terminal.write(Buffer.from(action.keys, "base64"));
+        else if ("columns" in action && "rows" in action && typeof action.columns === "number" && typeof action.rows === "number") terminal.resize(action.columns, action.rows);
+        else return reply(400, { error: "Wrong terminal input." });
+      } finally {
+        terminal.close();
+      }
+      return reply(200, null);
+    } catch {
+      return reply(410, { error: "The sign-in terminal is no longer available." });
+    }
+  }
   if (request.method !== "POST" || !isRequest(name)) return reply(404, { error: "There is no such request." });
   const callerVersion = request.headers[RUNNER_PROTOCOL_HEADER];
   if (typeof callerVersion === "string" && callerVersion !== String(RUNNER_PROTOCOL_VERSION) && name === "launch") {
@@ -33,6 +53,11 @@ async function answer(request: IncomingMessage, response: ServerResponse, runner
   const input = runnerInputs[name].safeParse(await bodyOf(request));
   if (!input.success) return reply(400, { error: `Wrong parameters: ${input.error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join(", ")}` });
   try {
+    if (name === "open_terminal") {
+      const terminalInput = runnerInputs.open_terminal.parse(input.data);
+      await terminalOutput(await runner.open_terminal(...terminalInput), response);
+      return;
+    }
     // The parameters were just checked with the schema of exactly this request.
     const work: unknown = Reflect.get(runner, name);
     if (typeof work !== "function") throw new Error("This request can't be answered.");
@@ -45,6 +70,24 @@ async function answer(request: IncomingMessage, response: ServerResponse, runner
     else reply(500, { error: error instanceof Error ? error.message : "Something went wrong." });
   }
 }
+async function terminalOutput(terminal: Terminal, response: ServerResponse): Promise<void> {
+  const left = Promise.withResolvers<void>();
+  response.once("close", () => {
+    terminal.close();
+    left.resolve();
+  });
+  response.writeHead(200, { "content-type": "application/octet-stream" }).flushHeaders();
+  try {
+    for await (const chunk of terminal.output) {
+      if (response.destroyed) break;
+      if (!response.write(chunk)) await Promise.race([new Promise((ready) => response.once("drain", ready)), left.promise]);
+    }
+    if (!response.destroyed) response.end();
+  } finally {
+    terminal.close();
+  }
+}
+
 const isStream = (value: unknown): value is AsyncIterable<unknown> => typeof value === "object" && value !== null && Symbol.asyncIterator in value;
 /** One JSON value per line. */
 async function stream(values: unknown, response: ServerResponse): Promise<void> {

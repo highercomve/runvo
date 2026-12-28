@@ -5,13 +5,20 @@ import { type Ending, type ExecutionId, reached, type Time } from "@runvo/core";
 import type { Journal, JournalRow, RunnerSettings } from "../interfaces";
 
 /** How an execution ended, as it is kept in `outcome`. */
-export type Outcome = { ending?: Ending; why?: string; log: "complete" | "lost"; result: "complete" | "lost" | "none"; filesUnsafe?: true };
+export type Outcome = { ending?: Ending; why?: string; log: "complete" | "lost"; result: "complete" | "lost" | "none"; spool?: "complete" | "lost"; filesUnsafe?: true };
 /** A row with what the runner must still know after a crash. Never a secret's value. */
 export type Entry = JournalRow & {
   owner?: string;
   /** `secret/<id>/<version>` and `login/<id>`, for `block`. */
   uses?: string[];
   loginFolder?: string;
+  agent?: true;
+  signIn?: true;
+  signedInAt?: Time;
+  signInRestartedAt?: Time;
+  cliQuestion?: true;
+  discardLogin?: true;
+  session?: ExecutionId;
   /** After this the runner ends it. Not set where the shim counts. */
   seconds?: number;
   logMb?: number;
@@ -39,6 +46,7 @@ export interface RunnerJournal extends Journal {
   withKey(key: string): Entry | undefined;
   /** Every row whose containers and network aren't cleaned up yet. */
   uncleaned(): Entry[];
+  agentRows?(): Entry[];
   /** Small facts that count for good: epochs, start keys, the lock, blocks. */
   noted(name: string): string | undefined;
   note(name: string, value: string): void;
@@ -183,6 +191,7 @@ export function makeJournal(settings: Pick<RunnerSettings, "database" | "install
     withKey: (key) => one("key", key),
     open: () => all("outcome is null"),
     uncleaned: () => all("cleaned = 0"),
+    agentRows: () => all("json_extract(more, '$.signIn') = 1 OR json_extract(more, '$.session') IS NOT NULL"),
     write({ execution, key, epoch, state, containerId, outcome, cleaned, ...more }) {
       db.query("insert or replace into executions (execution, key, epoch, state, container, outcome, cleaned, more) values (?, ?, ?, ?, ?, ?, ?, ?)").run(
         execution,

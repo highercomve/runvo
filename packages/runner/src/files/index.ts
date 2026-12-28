@@ -3,6 +3,7 @@ import { chown, lstat, mkdir, open, readFile, rename, unlink, writeFile } from "
 import { join, posix, relative } from "node:path";
 import type { ExecutionId, FileId, Result } from "@runvo/core";
 import { id, ok, reached, refuse } from "@runvo/core";
+import { SHIM_FOLDER } from "@runvo/protocol";
 import type { RunnerSettings, StartHelper, StepFiles } from "../interfaces";
 import { artifactCount, helperCommand, helperDone } from "./helper";
 import { errorCode, removeTree, repairAccess, statIfPresent, syncDirectory, syncTree } from "./tree";
@@ -193,7 +194,8 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           const workspace = spec.files.from !== "none";
           const saved = copy(spec.execution);
           const results = join(attempt(spec.execution), "results");
-          const mounts = [mount(results, resultsMount)];
+          const cliOnly = spec.ask !== undefined;
+          const mounts = cliOnly ? [] : [mount(results, resultsMount)];
           if (workspace) {
             mounts.push(mount(join(saved, "workspace"), stepWorkingDirectory));
             for (const [step, file] of Object.entries(spec.files.siblings)) {
@@ -204,7 +206,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             }
           }
           const paths = ["/tmp", "/home/agent"];
-          const supplied = [resultsMount, stepWorkingDirectory, "/siblings", ...paths];
+          const supplied = [resultsMount, stepWorkingDirectory, "/siblings", ...(spec.agent ? [SHIM_FOLDER] : []), ...paths];
           for (const volume of volumes) {
             if (!volume.startsWith("/") || volume === "/" || posix.normalize(volume) !== volume || volume.endsWith("/") || volume.includes("\0") || supplied.some((path) => overlaps(path, volume))) {
               return refuse("invalid", `Image volume ${JSON.stringify(volume)} conflicts with a runner mount.`);

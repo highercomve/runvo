@@ -1,0 +1,141 @@
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
+import { connect, type Socket } from "node:net";
+import { join } from "node:path";
+import { type ExecutionId, id } from "@runvo/core";
+import { SHIM_FILES, type ShimAnswer, type ShimEvent, type ShimHello, type ShimLine } from "@runvo/protocol";
+
+const executionId = id<"execution">();
+const unavailable = () => new Error("The agent connection is unavailable.");
+function answerOf(message: unknown) {
+  if (typeof message !== "object" || message === null || !("answer" in message)) return;
+  const answer = message.answer;
+  if (typeof answer !== "object" || answer === null || !("id" in answer) || typeof answer.id !== "string" || !("done" in answer)) throw unavailable();
+  if (answer.done === true) return { id: answer.id, value: { done: true } satisfies ShimAnswer };
+  if (answer.done === false && "why" in answer && (answer.why === "too_late" || answer.why === "turn_active" || answer.why === "newer_turn")) {
+    const value: ShimAnswer = { done: false, why: answer.why };
+    return { id: answer.id, value };
+  }
+  throw unavailable();
+}
+function isEvent(value: unknown): value is ShimEvent {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "number" in value &&
+    typeof value.number === "number" &&
+    Number.isSafeInteger(value.number) &&
+    "at" in value &&
+    typeof value.at === "number" &&
+    "is" in value &&
+    typeof value.is === "string"
+  );
+}
+
+export async function connectShim(runFolder: string, execution: ExecutionId): Promise<ShimLine> {
+  let socket: Socket;
+  let token: string;
+  try {
+    const steps = join(runFolder, "steps");
+    const folder = join(steps, executionId.parse(execution));
+    if (!(await lstat(steps)).isDirectory() || !(await lstat(folder)).isDirectory()) throw unavailable();
+    const path = join(folder, SHIM_FILES.socket);
+    if (!(await lstat(path)).isSocket()) throw unavailable();
+    const file = await open(join(folder, SHIM_FILES.token), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size !== 64 || info.nlink !== 1) throw unavailable();
+      token = await file.readFile("utf8");
+      if (!/^[\da-f]{64}$/.test(token)) throw unavailable();
+    } finally {
+      await file.close();
+    }
+    socket = await new Promise<Socket>((resolve, reject) => {
+      const line = connect(path);
+      line.once("error", reject);
+      line.once("connect", () => resolve(line));
+    });
+  } catch {
+    throw unavailable();
+  }
+
+  const answers = new Map<string, ReturnType<typeof Promise.withResolvers<ShimAnswer>>>();
+  const events: ShimEvent[] = [];
+  let ready = Promise.withResolvers<void>();
+  let started = false;
+  let reading = false;
+  let ended = false;
+  let broken = false;
+  let last = 0;
+  let rest = "";
+  const hello = (after: number) => {
+    if (started) return;
+    started = true;
+    last = after;
+    const greeting: ShimHello = { token, after };
+    socket.write(`${JSON.stringify(greeting)}\n`);
+  };
+  const finish = (failed: boolean) => {
+    ended = true;
+    broken ||= failed;
+    for (const answer of answers.values()) answer.reject(unavailable());
+    answers.clear();
+    ready.resolve();
+  };
+  socket.once("error", () => finish(true));
+  socket.once("close", () => finish(rest.length !== 0));
+  socket.setEncoding("utf8").on("data", (piece: string) => {
+    const lines = (rest + piece).split("\n");
+    rest = lines.pop() ?? "";
+    try {
+      if (rest.length > 4 * 1024 * 1024) throw unavailable();
+      for (const line of lines) {
+        const message: unknown = JSON.parse(line);
+        const answer = answerOf(message);
+        if (answer) {
+          answers.get(answer.id)?.resolve(answer.value);
+          answers.delete(answer.id);
+          continue;
+        }
+        if (typeof message !== "object" || message === null || !("event" in message) || !isEvent(message.event) || message.event.number !== last + 1) throw unavailable();
+        last = message.event.number;
+        if (events.length >= 4096) throw unavailable();
+        events.push(message.event);
+      }
+      ready.resolve();
+    } catch {
+      finish(true);
+      socket.destroy();
+    }
+  });
+  return {
+    async send(command) {
+      if (ended) throw unavailable();
+      const pending = answers.get(command.id);
+      if (pending) return pending.promise;
+      const answer = Promise.withResolvers<ShimAnswer>();
+      answers.set(command.id, answer);
+      hello(0);
+      socket.write(`${JSON.stringify(command)}\n`);
+      return answer.promise;
+    },
+    async *events(after) {
+      if (reading) throw new Error("The agent events are already being read.");
+      reading = true;
+      hello(after);
+      while (true) {
+        for (const event of events.splice(0)) if (event.number > after) yield event;
+        if (ended) {
+          if (broken) throw unavailable();
+          return;
+        }
+        ready = Promise.withResolvers<void>();
+        await ready.promise;
+      }
+    },
+    close() {
+      finish(false);
+      socket.destroy();
+    },
+  };
+}
