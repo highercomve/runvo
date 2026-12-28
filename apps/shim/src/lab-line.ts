@@ -1,5 +1,5 @@
 // For tests: one execution's folders with the shim in it (lab.ts), and the server's end of the line.
-import { afterEach } from "bun:test";
+import { afterEach, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,12 +9,15 @@ import type { ShimAnswer, ShimCommand, ShimEvent, ShimSays, ShimStart } from "@r
 export const token = "a".repeat(64);
 const clean: (() => void)[] = [];
 /** Called once in each file of tests. */
-export const cleanUp = (): void =>
+export function cleanUp(): void {
+  // Each event waits for the disk, and somebody else may keep that busy.
+  setDefaultTimeout(60_000);
   afterEach(() => {
     for (const one of clean.splice(0).reverse()) one();
   });
+}
 export const until = async (what: string, isSo: () => boolean) => {
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 800; i++) {
     if (isSo()) return;
     await Bun.sleep(25);
   }
@@ -37,8 +40,8 @@ export function lab(more: Partial<ShimStart> = {}) {
           .slice(0, -1)
           .map((line) => JSON.parse(line))
       : [];
-  const start = () => {
-    const shim = Bun.spawn([process.execPath, join(import.meta.dir, "lab.ts")], { env: { ...process.env, LAB: folder }, stdout: "inherit", stderr: "pipe" });
+  const start = (env: Record<string, string> = {}) => {
+    const shim = Bun.spawn([process.execPath, join(import.meta.dir, "lab.ts")], { env: { ...process.env, LAB: folder, ...env }, stdout: "inherit", stderr: "pipe" });
     clean.push(() => {
       shim.kill("SIGKILL");
       for (const pid of agents()) process.kill(pid, "SIGKILL");

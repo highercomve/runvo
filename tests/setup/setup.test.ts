@@ -25,6 +25,7 @@ describe("setup and start guards", () => {
     try {
       cpSync(join(REPO, "start"), join(base, "start"));
       cpSync(join(REPO, "setup"), join(base, "setup"));
+      cpSync(join(REPO, "docker/agent-home.sh"), join(base, "docker/agent-home.sh"));
       chmodSync(join(base, "start"), 0o755);
       chmodSync(join(base, "setup"), 0o755);
       expect(Bun.spawnSync([join(base, "setup")], { env: { ...process.env, RUNVO_SKIP_DOCKER: "1" } }).exitCode).toBe(0);
@@ -34,7 +35,7 @@ describe("setup and start guards", () => {
       mkdirSync(bin);
       writeFileSync(
         join(bin, "docker"),
-        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNVO_TEST_CALLS"\ncase "$*" in *"logs --no-color tailscale"*) echo "Tailscale ready: https://runvo.example.ts.net";; esac\n',
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$RUNVO_TEST_CALLS"\ncase "$*" in *"logs --no-color tailscale"*) echo "Tailscale ready: https://runvo.example.ts.net";; "volume inspect -f"*) name="${5%-agent-home-claude}"; echo "$name/agent-home-claude";; esac\n',
       );
       writeFileSync(join(bin, "curl"), "#!/bin/sh\necho '{\"needsSetUp\":true}'\n");
       chmodSync(join(bin, "docker"), 0o755);
@@ -160,7 +161,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
     writeFileSync(
       join(standinDir, "Dockerfile"),
       [
-        "FROM oven/bun:1.3.5-slim",
+        "FROM oven/bun:1.5.0-slim",
         // Returns 1.2.3.4 on first netcheck, then 5.6.7.8 on subsequent calls (no outside request, nothing printed).
         'RUN printf \'#!/bin/sh\\nif [ "$1" = "--socket=/tmp/ts.sock" ]; then shift; fi\\nif [ "$1" = "netcheck" ]; then c=/tmp/nc.count; n=$(cat "$c" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$c"; if [ "$n" -eq 1 ]; then echo "{\\"GlobalV4\\":\\"1.2.3.4:1234\\"}"; else echo "{\\"GlobalV4\\":\\"5.6.7.8:1234\\"}"; fi; exit 0; fi\\nif [ "$1" = "status" ]; then echo "{\\"BackendState\\":\\"NeedsLogin\\",\\"Self\\":{\\"DNSName\\":\\"\\"}}"; exit 0; fi\\nexit 0\\n\' > /usr/local/bin/tailscale && chmod +x /usr/local/bin/tailscale',
         "RUN printf '#!/bin/sh\\nexec sleep 300\\n' > /usr/local/bin/tailscaled && chmod +x /usr/local/bin/tailscaled",

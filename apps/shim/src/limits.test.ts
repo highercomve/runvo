@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import type { ShimAnswer } from "@runvo/protocol";
@@ -63,7 +63,7 @@ test("at most 20 questions are open and 200 are asked in all; outside of a turn 
       .slice(before)
       .filter((one) => one.is !== "activity" && one.is !== "turn_ended"),
   ).toEqual([]);
-}, 20_000);
+});
 
 test("work limit: running calls end, the agent is paused, also without a server, and goes on after Go on", async () => {
   const at = lab({ callLimit: 3 });
@@ -84,13 +84,13 @@ test("work limit: an agent that starts more and more is cut off, and its command
   const at = lab({ callLimit: 2 });
   at.start();
   const server = await line(at.folder);
-  await server.ask({ do: "message", text: `${Array.from({ length: 8 }, (_, i) => `start sleep 1; touch did-${i}\nsleep 20`).join("\n")}\nwait\nsay All` });
+  await server.ask({ do: "message", text: `${Array.from({ length: 40 }, (_, i) => `start sleep 3; touch did-${i}\nsleep 50`).join("\n")}\nwait\nsay All` });
   await until("it is cut off", () => at.count("turn_ended") === 1);
   const end = at.last("turn_ended");
   expect(end?.how).toBe("work_limit");
-  expect(end?.calls.total).toBeLessThan(8);
+  expect(end?.calls.total).toBeLessThan(40);
   expect(end?.calls.open.length).toBeGreaterThan(0);
-  await Bun.sleep(1200);
+  await Bun.sleep(3200);
   expect(readdirSync(join(at.folder, "workspace"))).toEqual([]);
 });
 
@@ -114,6 +114,48 @@ test("a CLI that doesn't pause is ended, and the program with it", async () => {
   expect(at.agents()).toEqual([]);
 });
 
+test("once a limit has fired, that is how the turn ended, also when it had just finished", async () => {
+  const at = lab({ callLimit: 1 });
+  at.start();
+  await (await line(at.folder)).ask({ do: "message", text: "quick\nrun touch did\nsleep 20000" });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  expect(at.last("turn_ended")).toMatchObject({ how: "work_limit", calls: { total: 1, open: [] } });
+  const late = lab({ seconds: 1 });
+  const shim = late.start();
+  await (await line(late.folder)).ask({ do: "message", text: "quick\nsleep 20000" });
+  expect(await shim.exited).toBe(124);
+  expect(late.last("turn_ended")).toMatchObject({ how: "timeout" });
+});
+
+test("a spool that is full ends the program: `log_limit` is its last event, and it never goes on", async () => {
+  const at = lab();
+  const limit = 20_000;
+  const shim = at.start({ LAB_SPOOL: `${limit}` });
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: `${"run head -c 300 /dev/zero | tr '\\0' x\n".repeat(40)}say Done` });
+  expect(await shim.exited).toBe(1);
+  expect(at.count("log_limit")).toBe(1);
+  expect(at.events().at(-1)?.is).toBe("log_limit");
+  expect(at.count("turn_ended")).toBe(0);
+  expect(statSync(at.spool).size).toBeLessThanOrEqual(limit);
+  expect(at.agents()).toEqual([]);
+  await until("the server heard it", () => server.heard.at(-1)?.is === "log_limit");
+  expect(await at.start().exited).toBe(1);
+});
+
+test("a message that no longer fits into the spool isn't given to the agent", async () => {
+  const at = lab();
+  const shim = at.start({ LAB_SPOOL: "1300" });
+  const server = await line(at.folder);
+  await until("it is ready", () => at.count("ready") === 1);
+  server.send({ do: "message", text: "say Hello" }, "x".repeat(2000));
+  expect(await shim.exited).toBe(1);
+  expect(at.kinds()).toEqual(["log_limit"]);
+  expect(at.given("Hello")).toBe(0);
+  expect(await at.start().exited).toBe(1);
+  expect(at.kinds()).toEqual(["log_limit"]);
+});
+
 test("the time of a step ends it, also without a server; time with only an open permission doesn't count", async () => {
   const at = lab({ seconds: 2, permissions: "ask" });
   const shim = at.start();
@@ -131,7 +173,7 @@ test("the time of a step ends it, also without a server; time with only an open 
   expect(await shim.exited).toBe(124);
   expect(at.last("turn_ended")).toMatchObject({ how: "timeout", calls: { open: ["sleep 30"] } });
   expect(at.agents()).toEqual([]);
-}, 15_000);
+});
 
 test("an answer to a permission counts once and only for that request", async () => {
   const at = lab({ permissions: "ask" });
@@ -169,4 +211,4 @@ test("messages sent just before, at and after the end of a turn are answered exa
   expect(at.events().flatMap((one) => (one.is === "turn_ended" ? [one.text] : []))).toEqual(Array.from({ length: 8 }, (_, i) => [`A${i}`, `B${i}`]).flat());
   expect(at.kinds()).toEqual(Array.from({ length: 16 }, () => ["turn_began", "turn_ended"] as const).flat());
   expect(at.given("say B")).toBe(8);
-}, 20_000);
+});

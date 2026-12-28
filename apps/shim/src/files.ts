@@ -21,11 +21,14 @@ export function openLines<T>(path: string, isGood: (value: unknown, before: numb
   closeSync(folder);
   return {
     old,
-    add(value: T) {
+    /** False: the file would become larger than `most`, so nothing was written. */
+    add(value: T, most = Number.POSITIVE_INFINITY): boolean {
       const line = Buffer.from(`${JSON.stringify(value)}\n`);
+      if (size + line.length > most) return false;
       for (let done = 0; done < line.length; ) done += writeSync(file, line, done);
       fsyncSync(file);
       size += line.length;
+      return true;
     },
     /** Whole lines from this place on, about a megabyte at once, and where the next ones begin. */
     read(from: number): { lines: string[]; next: number } {

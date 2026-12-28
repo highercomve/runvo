@@ -17,7 +17,18 @@ const LOG_PROBLEM = "Docker reported a problem with the log, so lines may be mis
 const LOG_EMPTY = "The log has no opening line, so lines may be missing.";
 const DISK_FULL = "The disk was full while this ran, so lines may be missing.";
 /** What is known from earlier looks. After a crash it is found out again. */
-type Seen = { createdSince?: number; killAt?: number; signalled?: boolean; wrote?: Promise<boolean>; tooMuch?: boolean; beginningAt?: number; logTries: number };
+type Seen = {
+  createdSince?: number;
+  killAt?: number;
+  signalled?: boolean;
+  wrote?: Promise<boolean>;
+  tooMuch?: boolean;
+  beginningAt?: number;
+  heartbeat?: number;
+  heartbeatAt?: number;
+  startRemoved?: boolean;
+  logTries: number;
+};
 
 export type FollowParts = {
   journal: RunnerJournal;
@@ -107,24 +118,23 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     }
   }
 
-  async function agentEnded(row: Entry, why: string): Promise<void> {
-    let complete = true;
+  async function agentEnded(row: Entry, why: string, witness: string | undefined): Promise<void> {
+    let complete = agents !== undefined;
     let terminal: "finished" | "checkpointed" | undefined;
     try {
       if (agents)
-        for await (const event of agents.spool(row.execution, 0, () => {
-          complete = false;
-        })) {
+        for await (const event of agents.spool(row.execution, 0)) {
           if (event.is === "finished" || event.is === "checkpointed") terminal = event.is;
           else if (terminal) throw new Error("The agent record continued after its ending.");
         }
     } catch {
       complete = false;
     }
+    const proven = sameWitness(row.witness, witness);
     const runnerReason = row.signalled || OWN_REASONS.includes(row.reason ?? "") ? row.reason : undefined;
     await finish(
       row,
-      terminal
+      terminal && complete && proven
         ? {
             ending: {
               known: true,
@@ -134,14 +144,14 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
             },
             log: "complete",
             result: terminal === "finished" ? "complete" : "none",
-            spool: complete ? "complete" : "lost",
+            spool: "complete",
           }
-        : { ending: { known: false }, why, log: "lost", result: "lost", spool: "lost" },
+        : { ending: { known: false }, why: proven ? why : RESTARTED, log: "lost", result: "lost", spool: complete ? "complete" : "lost" },
     );
   }
 
   async function ended(row: Entry, { id, exit, endedAt, oom }: ContainerFacts, witness: string | undefined, seen: Seen): Promise<void> {
-    if (row.agent) return agentEnded(row, oom ? "It ran out of memory." : (row.reason ?? (exit === 137 ? "It was killed." : `Its container ended with exit code ${exit}.`)));
+    if (row.agent) return agentEnded(row, oom ? "It ran out of memory." : (row.reason ?? (exit === 137 ? "It was killed." : `Its container ended with exit code ${exit}.`)), witness);
     if (row.signIn) {
       const timedOut = exit === 124 || (endedAt !== undefined && endedAt > (row.sentAt ?? 0) + 900_000);
       const finishedBeforeRestart = row.signInRestartedAt === undefined || (endedAt !== undefined && endedAt <= row.signInRestartedAt);
@@ -192,7 +202,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     if (facts.state !== "created") seen.createdSince = undefined;
     switch (facts.state) {
       case "missing":
-        if (row.agent) await agentEnded(row, "Its container has disappeared.");
+        if (row.agent) await agentEnded(row, "Its container has disappeared.", witness);
         else await finish(row, without(row, "Its container has disappeared."));
         return true;
       case "exited":
@@ -202,7 +212,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
         seen.createdSince ??= performance.now();
         if (row.state === "fenced_started") {
           await containers.remove(id, execution);
-          if (row.agent && !row.refused) await agentEnded(row, "Docker never said whether it started.");
+          if (row.agent && !row.refused) await agentEnded(row, "Docker never said whether it started.", witness);
           else await finish(row, without(row, "Docker never said whether it started."));
           return true;
         }
@@ -218,10 +228,26 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
           }
         }
         if (!row.signIn) void measure(row, id, seen).catch(() => {});
+        if (row.agent && agents) {
+          const now = performance.now();
+          seen.heartbeatAt ??= now;
+          const heartbeat = await agents.alive(execution).catch(() => undefined);
+          if (heartbeat !== undefined && heartbeat !== seen.heartbeat) {
+            seen.heartbeat = heartbeat;
+            seen.heartbeatAt = now;
+          }
+          if (seen.heartbeat !== undefined && !seen.startRemoved) {
+            seen.startRemoved = await agents.removeStart(execution).then(
+              () => true,
+              () => false,
+            );
+          }
+        }
         if (row.state === "fenced_started") await end(execution, id, seen);
         else if (row.seconds !== undefined && Date.now() - (row.sentAt ?? 0) > row.seconds * 1000) journal.write(fenced({ ...row, ran: true }, "timeout"));
         else if (row.agent && agents) {
-          const dead = Date.now() - Math.max(row.sentAt ?? 0, await agents.alive(execution)) > 300_000;
+          const now = performance.now();
+          const dead = now - (seen.heartbeatAt ?? now) > 300_000;
           const full = seen.tooMuch || (await agents.spoolBytes(execution)) > Math.min(row.logMb ?? 200, 200) * 1024 * 1024;
           const latest = journal.row(execution);
           if ((dead || full) && latest?.state === "start_sent") journal.write(fenced(latest, full ? "log_limit" : NO_HEARTBEAT));

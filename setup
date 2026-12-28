@@ -403,8 +403,9 @@ HELPER_ID="$(docker image inspect --format '{{.Id}}' "$HELPER_TAG")"
 set_env_var RUNVO_HELPER_IMAGE "$HELPER_ID"
 
 if [ -f "$ROOT/docker/Dockerfile.agent-claude" ]; then
-  docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t runvo-agent-claude:local "$ROOT"
-  set_env_var RUNVO_AGENT_CLAUDE_IMAGE "$(docker image inspect --format '{{.Id}}' runvo-agent-claude:local)"
+  AGENT_TAG="runvo-${SHORT}-agent-claude:local"
+  docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t "$AGENT_TAG" -t runvo-agent-claude:local "$ROOT"
+  set_env_var RUNVO_AGENT_CLAUDE_IMAGE "$(docker image inspect --format '{{.Id}}' "$AGENT_TAG")"
 fi
 
 # Build per-installation service and setup images and record their tags.

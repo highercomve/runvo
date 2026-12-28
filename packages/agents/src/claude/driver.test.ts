@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession, Said, StartOptions } from "../interfaces";
 import { claude } from "./driver";
+import { linesOf } from "./messages";
 
 const fake = join(import.meta.dir, "fake-claude.ts");
 const clean: (() => void)[] = [];
@@ -115,6 +116,41 @@ test("a permission waits for its own decision; an allowed command is settled onl
   expect(await turn("say More")).toMatchObject({ how: "normal" });
 });
 
+test("a permission shows every field, and one too large to show whole is refused without asking", async () => {
+  const { session, until, turn, heard, shown } = await talk({ permissions: "ask" });
+  const input = { command: "ls", description: "Lists files", run_in_background: true };
+  await session.send(`use ${JSON.stringify({ name: "Bash", input })}\nuse ${JSON.stringify({ name: "Write", input: { file_path: "/a", content: "x".repeat(32_000) } })}`, "first");
+  const one = await until("asks");
+  expect(one.text).toStartWith("ls\n");
+  for (const part of ["Lists files", '"run_in_background": true']) expect(one.text).toContain(part);
+  await session.decide(one.ask, true);
+  const two = await until("asks");
+  expect(two.text).toContain("x".repeat(32_000));
+  await session.decide(two.ask, true);
+  await until("turn_ended");
+  // Two bytes for each letter: only the bytes are too many.
+  const end = await turn(`use ${JSON.stringify({ name: "Write", input: { file_path: "/a", content: "ä".repeat(16_400) } })}\nsay Done`);
+  expect(end).toMatchObject({ how: "normal", text: "Done", calls: { total: 1, open: [], failed: [] } });
+  expect(heard.filter((said) => said.is === "asks")).toHaveLength(2);
+  expect(shown().findLast((one) => one.kind === "permission")).toMatchObject({ status: "failed", result: expect.stringContaining("too large to show") });
+  // The CLI was told why.
+  expect(shown().findLast((one) => one.kind === "file_edit")).toMatchObject({ status: "failed", result: expect.stringContaining("too large to show") });
+});
+
+test("what you allowed isn't settled when the CLI takes its request back; what nobody answered is", async () => {
+  const { session, until, heard } = await talk({ permissions: "ask" });
+  await session.send("start sleep 0.5\nsleep 200\ncancel\nwait\nstart echo never\nsleep 100\ncancel\nsay Done", "first");
+  const one = await until("asks");
+  expect(await session.decide(one.ask, true)).toEqual({ taken: true });
+  await until("settled");
+  const before = heard.findLast((said) => said.is === "activity");
+  // Its command had ended by then.
+  expect(before).toMatchObject({ activity: { kind: "command", status: "done" } });
+  const two = await until("asks");
+  expect((await until("settled")).ask).toBe(two.ask);
+  expect(heard.at(-2)).toMatchObject({ activity: { result: "Closed without an answer." } });
+});
+
 test("an interrupted turn names the call without a result, closes its permission, and the next turn works", async () => {
   const { session, until, turn } = await talk({ permissions: "ask" });
   await session.send("start sleep 20\nstart sleep 21\nwait", "first");
@@ -155,14 +191,40 @@ test("a turn that nobody asked for is told, and a message that comes during it g
   await until("began_by_itself");
   await session.send("say Yours", "mine");
   expect(await until("turn_ended")).toMatchObject({ text: "Yours" });
+  // The same when the message is acknowledged before the other turn's end.
+  await turn("later 1 sleep 200;seen;say By myself\nsay First");
+  await until("began_by_itself");
+  await session.send("say Mine", "other");
+  expect(await until("turn_ended")).toMatchObject({ text: "Mine" });
 });
 
-test("when the CLI ends in a turn, the turn ends with an error; a conversation that is missing says why", async () => {
-  const { turn, session } = await talk();
-  expect(await turn("die")).toMatchObject({ how: "error", reason: "Claude Code ended in the middle of its work (code 7)." });
+test("when the CLI ends in a turn, nothing claims an end; a conversation that is missing says why", async () => {
+  const { turn, session, shown } = await talk();
+  await expect(turn("die")).rejects.toThrow("It ended without");
+  expect(shown().at(-1)).toMatchObject({ kind: "error", status: "failed", title: "Claude Code ended in the middle of its work (code 7)." });
   expect(await session.decide((await import("@runvo/core")).id<"ask">().parse(Bun.randomUUIDv7()), true)).toEqual({ taken: false });
   await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow("No conversation found");
 });
+
+test("the end of the CLI is noticed although something holds its output open", async () => {
+  const { turn } = await talk();
+  const from = Date.now();
+  await expect(turn("hold sleep 6\ndie")).rejects.toThrow("It ended without");
+  expect(Date.now() - from).toBeLessThan(4000);
+});
+
+test("a line that never seems to end is cut, and the next ones are read", async () => {
+  const { turn, shown } = await talk();
+  expect(await turn("long 20\nsay Still here")).toMatchObject({ how: "normal", text: "Still here" });
+  expect(shown().find((one) => one.kind === "unknown")?.title).toBe("Claude Code said something that can't be read");
+  let longest = 0;
+  for await (const line of linesOf(pieces(["a\nb", "c\n", ...Array.from({ length: 20 }, () => "x".repeat(1024 * 1024)), "y\nend"]))) longest = Math.max(longest, line.length);
+  expect(longest).toBeLessThan(17 * 1024 * 1024);
+  expect(await Array.fromAsync(linesOf(pieces(["a\nb", "c\n\nd", "e"])))).toEqual(["a", "bc", "", "de"]);
+});
+async function* pieces(all: string[]) {
+  for (const one of all) yield Buffer.from(one);
+}
 
 test("a conversation goes on after a new start, and `saved` finds a message only with the end of its turn", async () => {
   const first = await talk();

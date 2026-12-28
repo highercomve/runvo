@@ -60,7 +60,8 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
   }
 
   const answers = new Map<string, ReturnType<typeof Promise.withResolvers<ShimAnswer>>>();
-  const events: ShimEvent[] = [];
+  const events: { event: ShimEvent; bytes: number }[] = [];
+  let queuedBytes = 0;
   let ready = Promise.withResolvers<void>();
   let started = false;
   let reading = false;
@@ -99,8 +100,10 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
         }
         if (typeof message !== "object" || message === null || !("event" in message) || !isEvent(message.event) || message.event.number !== last + 1) throw unavailable();
         last = message.event.number;
-        if (events.length >= 4096) throw unavailable();
-        events.push(message.event);
+        const bytes = Buffer.byteLength(line) + 1;
+        if (queuedBytes + bytes > 64 * 1024 * 1024) throw unavailable();
+        queuedBytes += bytes;
+        events.push({ event: message.event, bytes });
       }
       ready.resolve();
     } catch {
@@ -108,30 +111,36 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
       socket.destroy();
     }
   });
+  async function* replay(after: number) {
+    while (true) {
+      for (const { event, bytes } of events.splice(0)) {
+        queuedBytes -= bytes;
+        if (event.number > after) yield event;
+      }
+      if (ended) {
+        if (broken) throw unavailable();
+        return;
+      }
+      ready = Promise.withResolvers<void>();
+      await ready.promise;
+    }
+  }
   return {
     async send(command) {
       if (ended) throw unavailable();
+      if (!reading) throw new Error("Read agent events before sending a command.");
       const pending = answers.get(command.id);
       if (pending) return pending.promise;
       const answer = Promise.withResolvers<ShimAnswer>();
       answers.set(command.id, answer);
-      hello(0);
       socket.write(`${JSON.stringify(command)}\n`);
       return answer.promise;
     },
-    async *events(after) {
+    events(after) {
       if (reading) throw new Error("The agent events are already being read.");
       reading = true;
       hello(after);
-      while (true) {
-        for (const event of events.splice(0)) if (event.number > after) yield event;
-        if (ended) {
-          if (broken) throw unavailable();
-          return;
-        }
-        ready = Promise.withResolvers<void>();
-        await ready.promise;
-      }
+      return replay(after);
     },
     close() {
       finish(false);

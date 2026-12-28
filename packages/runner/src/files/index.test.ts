@@ -153,7 +153,7 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
         ...(fullDestination ? ["--mount", "type=tmpfs,dst=/destination,tmpfs-size=65536,tmpfs-mode=0777"] : []),
         "--entrypoint",
         command[0] ?? "bun",
-        fullDestination ? "oven/bun:1.3.5-slim" : "harnessnitor-m0",
+        fullDestination ? "oven/bun:1.5.0-slim" : "harnessnitor-m0",
         ...command.slice(1),
       ],
       { stdout: "pipe", stderr: "pipe" },

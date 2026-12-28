@@ -1,5 +1,5 @@
 # Helper container image used by the runner for copies, collecting and cleaning (Bun + coreutils).
-FROM oven/bun:1.3.5-slim
+FROM oven/bun:1.5.0-slim
 
 # Debian slim includes coreutils; add git and CA certificates for checkout/source_check.
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*

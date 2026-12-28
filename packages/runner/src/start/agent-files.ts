@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, chown, mkdir, open } from "node:fs/promises";
+import { chmod, chown, mkdir, open, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { type ExecutionId, id } from "@runvo/core";
 import { AGENT_HOMES, AGENT_USER, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
@@ -62,13 +62,10 @@ export function agentFiles(settings: RunnerSettings) {
     const root = runPath(execution);
     return (await safeDirectory(steps)) && (await safeDirectory(root)) ? root : undefined;
   }
-  async function* spool(execution: ExecutionId, from: number, cut = () => {}): AsyncGenerator<ShimEvent> {
+  async function* spool(execution: ExecutionId, from: number): AsyncGenerator<ShimEvent> {
     const root = await checkRun(execution);
-    if (!root) return;
-    const file = await open(join(root, SHIM_FILES.spool), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
-      if (errorCode(error) !== "ENOENT") throw error;
-    });
-    if (!file) return;
+    if (!root) throw new Error("The agent record is unavailable.");
+    const file = await open(join(root, SHIM_FILES.spool), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = await file.stat();
       if (!info.isFile() || info.nlink !== 1) throw new Error("The agent record is unavailable.");
@@ -95,7 +92,6 @@ export function agentFiles(settings: RunnerSettings) {
           if (event.number > from) yield event;
         }
       }
-      if (rest) cut();
     } finally {
       await file.close();
     }
@@ -139,7 +135,15 @@ export function agentFiles(settings: RunnerSettings) {
     async alive(execution: ExecutionId) {
       const root = await checkRun(execution);
       const info = root ? await statIfPresent(join(root, SHIM_FILES.alive)) : undefined;
-      return info?.isFile() && info.nlink === 1 ? info.mtimeMs : 0;
+      return info?.isFile() && info.nlink === 1 ? info.mtimeMs : undefined;
+    },
+    async removeStart(execution: ExecutionId) {
+      const root = await checkRun(execution);
+      if (!root) return;
+      await unlink(join(root, SHIM_FILES.start)).catch((error: unknown) => {
+        if (errorCode(error) !== "ENOENT") throw error;
+      });
+      await syncDirectory(root);
     },
     spool,
     async spoolBytes(execution: ExecutionId) {

@@ -8,7 +8,7 @@ import { closeOpenLabs, docker, until, value } from "./lab";
 import { WebLab } from "./web-lab";
 
 const repo = resolve(import.meta.dir, "../..");
-const image = "oven/bun:1.3.5-slim";
+const image = "oven/bun:1.5.0-slim";
 
 afterAll(closeOpenLabs, 45_000);
 

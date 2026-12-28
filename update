@@ -63,6 +63,10 @@ done <<< "$homes"
 labels=(--label "runvo.installation=$id" --label runvo.role=update)
 test_id="$(env_value RUNVO_TEST_ID)"
 if [ -n "$test_id" ]; then labels+=(--label "runvo.test=$test_id"); fi
+. "$ROOT/docker/agent-home.sh"
+agent_labels=()
+if [ -n "$test_id" ]; then agent_labels+=(--label "runvo.test=$test_id"); fi
+ensure_agent_home "$id" "${agent_labels[@]}"
 save_phase() {
   save "$STATE" "$1"
   if [ -n "$test_id" ] && [ "${RUNVO_TEST_UPDATE_PAUSE:-}" = "$1" ]; then
@@ -423,12 +427,6 @@ trap 'echo "Run ./update to finish."; exit 130' INT
 echo "Starting the new version."
 if ! docker volume inspect "$id-keys" >/dev/null 2>&1; then compose stop server; fi
 keys
-agent_volume="$id-agent-home-claude"
-if ! docker volume inspect "$agent_volume" >/dev/null 2>&1; then
-  docker volume create "${labels[@]}" --label runvo.role=service --label runvo.volume=agent-home-claude "$agent_volume" >/dev/null
-fi
-[ "$(docker volume inspect -f '{{index .Labels "runvo.installation"}}/{{index .Labels "runvo.volume"}}' "$agent_volume")" = "$id/agent-home-claude" ] ||
-  die "The Claude home volume does not belong to this installation."
 helper="$(docker image inspect --format '{{.Id}}' "$(image helper)")"
 {
   sed -e '/^RUNVO_\(HELPER\|AGENT_CLAUDE\|SETUP\|RUNNER\|PROXY\|SERVER\)_IMAGE=/d' -e '$a\' "$ENV_FILE"

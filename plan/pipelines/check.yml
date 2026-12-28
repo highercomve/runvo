@@ -10,35 +10,34 @@ workspace:
 steps:
   - id: install
     type: script
-    image: "oven/bun:1.3.5"
+    image: "oven/bun:1.5.0"
     run: bun install --frozen-lockfile
   - id: checks
     parallel:
       - id: types
         type: script
-        image: "oven/bun:1.3.5"
+        image: "oven/bun:1.5.0"
         resources: { memory: 2g }
         run: bun run check
       - id: rules
         type: script
-        image: "oven/bun:1.3.5"
+        image: "oven/bun:1.5.0"
         resources: { memory: 2g }
         run: bun test packages/core packages/db packages/screens
       - id: services
         type: script
-        image: "oven/bun:1.3.5"
+        image: "oven/bun:1.5.0"
         resources: { memory: 2g }
         run: bun test packages/services
       - id: programs
         type: script
-        image: "oven/bun:1.3.5"
+        image: "oven/bun:1.5.0"
         resources: { memory: 2g }
         run: bun test apps/setup apps/cli apps/server
       - id: pages
         type: script
         image: "mcr.microsoft.com/playwright:v1.66.1-noble"
         resources: { memory: 3g }
-        # Bun 1.3.5 sometimes closes its connection to the browser in the middle of a test.
         run: |
           npm install --loglevel error --prefix /tmp/bun bun@1.5.0
           export PATH="/tmp/bun/node_modules/.bin:$PATH"

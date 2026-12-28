@@ -1,5 +1,5 @@
 # Production runner image (prod deps only). Runs as root because it holds the Docker socket and prepares step folders.
-FROM oven/bun:1.3.5-slim AS prod-deps
+FROM oven/bun:1.5.0-slim AS prod-deps
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY packages ./packages
@@ -7,7 +7,7 @@ COPY apps ./apps
 COPY tests/fakes ./tests/fakes
 RUN bun install --frozen-lockfile --ignore-scripts --production
 
-FROM oven/bun:1.3.5-slim AS prod
+FROM oven/bun:1.5.0-slim AS prod
 ENV NODE_ENV=production
 WORKDIR /app
 

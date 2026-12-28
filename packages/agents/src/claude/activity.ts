@@ -48,8 +48,10 @@ export function describeCall(tool: string, input: unknown): { kind: ActivityKind
   if ((kind === "command" || tool === "question") && main) return { kind, title: title(main) };
   return { kind, title: title(main ? `${tool}: ${main}` : tool) };
 }
-/** The whole request, since you decide about exactly what you see. */
-export function permissionText(tool: string, input: unknown): string {
-  const command: unknown = tool === "Bash" && typeof input === "object" && input !== null ? Reflect.get(input, "command") : undefined;
-  return cut(typeof command === "string" ? command : `${tool}\n${JSON.stringify(input, null, 2)}`);
+/** The whole request, since you decide about exactly what you see. Nothing if it is too large to be shown whole. */
+export function permissionText(tool: string, input: unknown): string | undefined {
+  const { command, ...others }: Record<string, unknown> = tool === "Bash" && typeof input === "object" && input !== null ? { ...input } : {};
+  const more = Object.keys(others).length ? `\n\n${JSON.stringify(others, null, 2)}` : "";
+  const text = typeof command === "string" ? command + more : `${tool}\n${JSON.stringify(input, null, 2)}`;
+  return Buffer.byteLength(text) <= LARGEST ? text : undefined;
 }

@@ -62,14 +62,31 @@ export function jsonIn<T>(output: string, type: z.ZodType<T>): T | undefined {
     if (found.success) return found.data;
   }
 }
+/** A line can hold a whole file that the agent read. What comes after that many bytes is left out, so that no line fills the memory. */
+const LONGEST = 16 * 1024 * 1024;
 /** Whole lines out of pieces of bytes. */
 export async function* linesOf(pieces: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
-  const decoder = new TextDecoder();
-  let rest = "";
+  let line: Uint8Array[] = [];
+  let size = 0;
+  const add = (part: Uint8Array) => {
+    const fits = part.subarray(0, LONGEST - size);
+    size += fits.length;
+    if (fits.length) line.push(fits);
+  };
+  const take = () => {
+    const text = Buffer.concat(line).toString("utf8");
+    line = [];
+    size = 0;
+    return text;
+  };
   for await (const piece of pieces) {
-    const lines = (rest + decoder.decode(piece, { stream: true })).split("\n");
-    rest = lines.pop() ?? "";
-    yield* lines;
+    let from = 0;
+    for (let end = piece.indexOf(10); end >= 0; end = piece.indexOf(10, from)) {
+      add(piece.subarray(from, end));
+      yield take();
+      from = end + 1;
+    }
+    add(piece.subarray(from));
   }
-  if (rest) yield rest;
+  if (size) yield take();
 }

@@ -16,6 +16,8 @@ export function newProgress() {
     active: false,
     /** The container's work is over: finished or checkpointed. */
     over: false,
+    /** The spool is full, so nothing may go on. */
+    full: false,
     session: undefined as string | undefined,
     message: undefined as string | undefined,
     handed: new Set<string>(),
@@ -75,6 +77,7 @@ export function newProgress() {
         now.questions.all++;
       }
       if (event.is === "settled") now.permissions.delete(event.ask);
+      if (event.is === "log_limit") now.full = true;
       if (event.is === "finished" || event.is === "checkpointed") now.over = true;
     },
   };

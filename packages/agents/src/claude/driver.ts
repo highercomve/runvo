@@ -13,6 +13,9 @@ const QUIET = ["command_lifecycle", "stream_event", "keep_alive", "tool_progress
 const QUIET_SYSTEM = ["init", "ui_invalidate", "thinking_tokens", "status", "session_state_changed", "task_started", "task_progress", "task_updated", "task_notification"];
 /** How long the CLI may take to end once nothing goes on in it. */
 const LAST_WORDS = 10_000;
+/** How long its output is still read once it has ended: something else may hold it open. */
+const LAST_READING = 2_000;
+const TOO_LARGE = "This request is too large to show to the owner, who must see all of it (at most 32 KB). It was refused. Do it in smaller parts.";
 
 const env = AGENT_HOMES.claude?.env ?? {};
 const askId = idType<"ask">();
@@ -54,7 +57,7 @@ function conversation(options: StartOptions): AgentSession {
   let working = false;
   let open = true;
   let lastWords = "";
-  /** Messages that the CLI hasn't begun with. */
+  /** Messages whose turn hasn't ended. That the CLI repeats one says only that it has it, maybe while it works on something else. */
   const waiting = new Set<string>();
   const asks = new Map<AskId, Ask>();
   let turn = newTurn();
@@ -146,11 +149,16 @@ function conversation(options: StartOptions): AgentSession {
       id: ask,
       kind: "permission",
       status: "running",
-      title: title(text),
+      title: title(text ?? describeCall(request.tool_name, request.input).title),
       begin: Date.now(),
       input: short(request.input),
       ...(request.tool_use_id && { parent: request.tool_use_id }),
     };
+    if (text === undefined) {
+      if (request.tool_use_id) turn.refused.add(request.tool_use_id);
+      show({ ...activity, status: "failed", end: Date.now(), result: TOO_LARGE });
+      return answer(id, { behavior: "deny", message: TOO_LARGE });
+    }
     asks.set(ask, { request: id, tool: request.tool_use_id, input: request.input, activity });
     show(activity);
     said.push({ is: "asks", ask, kind: "permission", text });
@@ -169,7 +177,7 @@ function conversation(options: StartOptions): AgentSession {
     if (from.is_error) lastWords = reason;
     // It can't load the conversation. No turn has begun, and it ends now.
     if (!ready) return;
-    // It had begun by itself just before our message came, and our message is still in its line.
+    // The end of something that it had begun by itself just before our message came. The result of a message always names it.
     if (waiting.size && !from.user_message_uuids?.some((uuid) => waiting.has(uuid))) return;
     begin();
     const { usage } = from;
@@ -193,13 +201,14 @@ function conversation(options: StartOptions): AgentSession {
         for (const part of parts) onPart(part, from);
         return;
       case "user":
-        if (from.isReplay && from.uuid) return void waiting.delete(from.uuid);
+        if (from.isReplay) return;
         for (const part of parts) if (part.type === "tool_result") onResult(part);
         return;
       case "control_request":
         return onPermission(from);
       case "control_cancel_request":
-        for (const [id, ask] of asks) if (ask.request === from.request_id) settle(id);
+        // What you allowed may run already: only its result or the end of the turn says more.
+        for (const [id, ask] of asks) if (ask.request === from.request_id && !ask.answered?.allow) settle(id);
         return;
       case "control_response": {
         if (from.response?.request_id !== "initialize") return onTaken(from.response?.request_id ?? "");
@@ -222,17 +231,22 @@ function conversation(options: StartOptions): AgentSession {
     if (!QUIET.includes(from.type)) once("unknown", `Claude Code: ${from.type}${from.subtype ? ` ${from.subtype}` : ""}`, { result: short(from) });
   }
 
-  async function listen() {
+  async function read() {
     for await (const line of linesOf(cli.output)) {
       if (!line.trim()) continue;
       const whole = message.safeParse(parse(line));
       if (whole.success) on(whole.data);
       else once("unknown", "Claude Code said something that can't be read", { result: short(line) });
     }
+  }
+  async function listen() {
+    const reading = Promise.all([read(), listenToErrors()]);
     const code = await cli.exited;
-    await errors;
+    await Promise.race([reading, Bun.sleep(LAST_READING)]);
     open = false;
-    if (working) end("error", { reason: `Claude Code ended in the middle of its work (code ${code}).${lastWords && ` ${lastWords}`}` });
+    const reason = `Claude Code ended in the middle of its work (code ${code}).${lastWords && ` ${lastWords}`}`;
+    if (working && turn.interrupted) end("error", { reason });
+    else if (working) once("error", reason, { status: "failed" });
     else if (code) once("error", `Claude Code ended (code ${code}). ${lastWords}`, { status: "failed" });
     said.close();
   }
@@ -242,7 +256,6 @@ function conversation(options: StartOptions): AgentSession {
       if (line.trim()) lastWords = title(line);
     }
   }
-  const errors = listenToErrors();
   const over = listen();
   // Answered before the first message, so we know that it runs and which model it takes.
   write({ type: "control_request", request_id: "initialize", request: { subtype: "initialize" } });
@@ -267,6 +280,7 @@ function conversation(options: StartOptions): AgentSession {
       return promise;
     },
     async interrupt() {
+      turn.interrupted = true;
       if (open) write({ type: "control_request", request_id: `interrupt-${randomUUID()}`, request: { subtype: "interrupt" } });
     },
     async saved(id) {
@@ -284,7 +298,7 @@ function conversation(options: StartOptions): AgentSession {
   };
 }
 /** `ours` are calls of our own tools: they are neither counted nor in doubt. */
-type Turn = { calls: Map<string, Call>; ours: Map<string, Call>; refused: Set<string>; text?: string; until?: number };
+type Turn = { calls: Map<string, Call>; ours: Map<string, Call>; refused: Set<string>; interrupted?: true; text?: string; until?: number };
 const newTurn = (): Turn => ({ calls: new Map(), ours: new Map(), refused: new Set() });
 
 /** Whether the conversation has this message, and after it the end of a turn. A file that was cut short loads without an error (M0), so it is always read. */

@@ -39,6 +39,8 @@ export type ShimEvent = { number: number; at: c.Time } & (
   | { is: "settled"; ask: c.AskId }
   | { is: "checkpointed" }
   | { is: "finished"; output: string }
+  /** The spool had no room for what came next. Always the last event: the shim ends everything, and a turn stays open. */
+  | { is: "log_limit" }
 );
 export interface ShimLine {
   send(command: ShimCommand): Promise<ShimAnswer>;

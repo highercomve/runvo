@@ -104,7 +104,8 @@ export function connectRunner(socket: string): Backend {
     const reader = response.body?.getReader();
     let actions = Promise.resolve<unknown>(undefined);
     const input = (action: object) => {
-      actions = actions.then(() => (controller.signal.aborted ? undefined : request("terminal_input", [execution, action]))).catch(() => controller.abort());
+      if (controller.signal.aborted) return;
+      actions = actions.then(() => request("terminal_input", [execution, action])).catch(() => controller.abort());
     };
     const terminal: Terminal = {
       output: (async function* () {

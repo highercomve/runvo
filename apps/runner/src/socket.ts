@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { createServer as createWeb, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
@@ -136,14 +136,15 @@ export async function serve(path: string, runner: RunnerRequests, callers: numbe
       one.on("close", () => other.destroy());
     }
   });
-  rmSync(path, { force: true });
-  const before = process.umask(0o117);
-  await listen(door, path);
-  process.umask(before);
-  chmodSync(path, 0o660);
+  // It gets its rights before anybody can reach it. A umask would also count for every file that is made meanwhile.
+  const hidden = join(folder, "door.sock");
+  await listen(door, hidden);
+  chmodSync(hidden, 0o660);
+  renameSync(hidden, path);
   return {
     close() {
       door.close();
+      rmSync(path, { force: true });
       web.close();
       web.closeAllConnections();
       rmSync(folder, { recursive: true, force: true });

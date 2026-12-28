@@ -118,11 +118,12 @@ test("a finish that comes as the agent begins by itself, or names an older turn,
   const at = lab();
   const shim = at.start();
   const server = await line(at.folder);
-  await server.ask({ do: "message", text: "later 150 sleep 400;say Something more\nsay First" });
+  await server.ask({ do: "message", text: "later 150 until go;say Something more\nsay First" });
   await until("it begins by itself", () => at.count("turn_began") === 2);
   expect(at.last("turn_began")).toEqual(expect.not.objectContaining({ message: expect.anything() }));
   expect(await server.ask({ do: "finish", turn: 1 })).toEqual(no("turn_active"));
   expect(await server.ask({ do: "checkpoint", turn: 1 })).toEqual(no("turn_active"));
+  writeFileSync(at.file("go"), "");
   await until("that turn ends", () => at.count("turn_ended") === 2);
   expect(await server.ask({ do: "finish", turn: 1 })).toEqual(no("newer_turn"));
   expect(await server.ask({ do: "checkpoint", turn: 1 })).toEqual(no("newer_turn"));
@@ -155,6 +156,20 @@ test("what a turn leaves running is ended with it; the tool server stays", async
   expect(statSync(at.file("ticks")).size).toBe(size);
   await server.ask({ do: "message", text: 'ask {"question":"Still there?"}' });
   await until("the question comes", () => at.count("asks") === 2);
+});
+
+test("when the CLI is gone in the middle of a turn, the turn stays open, also while something holds its output", async () => {
+  for (const script of ["die", "hold sleep 30\ndie"]) {
+    const at = lab();
+    const shim = at.start();
+    await (await line(at.folder)).ask({ do: "message", text: script });
+    const from = Date.now();
+    expect(await shim.exited).toBe(1);
+    expect(Date.now() - from).toBeLessThan(2000);
+    expect(at.kinds()).toEqual(["turn_began"]);
+    expect(at.agents()).toEqual([]);
+    expect(await at.start().exited).toBe(1);
+  }
 });
 
 test("SIGTERM ends the CLI in the middle of a turn, and nothing claims that it ended well", async () => {

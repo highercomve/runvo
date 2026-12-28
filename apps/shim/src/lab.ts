@@ -35,6 +35,7 @@ const shim = startShim({
   askCommand: [process.execPath, join(import.meta.dir, "ask.ts"), `runvo-lab-${folder}`],
   askSocket: `runvo-lab-${folder}`,
   mayCall: () => true,
+  ...(process.env.LAB_SPOOL && { spoolLimit: Number(process.env.LAB_SPOOL) }),
   waits: { overLimit: 700, callsOver: 3, pause: 1500, alive: 100 },
 });
 process.on("SIGTERM", shim.stop);

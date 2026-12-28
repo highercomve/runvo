@@ -27,6 +27,7 @@ export type Surroundings = {
   /** False: this caller gets no answer at the control socket. */
   mayCall(caller: Socket): boolean;
   waits?: Partial<typeof WAITS>;
+  spoolLimit?: number;
 };
 const WAITS = {
   /** After the work limit: how long running calls may go on once the agent has started another one, and how many more it may start. */
@@ -36,6 +37,10 @@ const WAITS = {
   pause: 30_000,
   alive: 30_000,
 };
+/** As for every log of a step. */
+const SPOOL_LIMIT = 200 * 1024 * 1024;
+/** Kept free in the spool for its last event. */
+const LAST_EVENT = 200;
 const OPEN_QUESTIONS = 20;
 const ALL_QUESTIONS = 200;
 /** As the program `timeout` says it. */
@@ -65,7 +70,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   const progress = newProgress();
   for (const event of spool.old) progress.note(event);
   // Whoever stopped in the middle of a turn doesn't know what the agent did. Only you may decide how it goes on.
-  if (progress.over || progress.active) return { code: Promise.resolve(progress.over ? 0 : 1), stop() {} };
+  if (progress.over || progress.active || progress.full) return { code: Promise.resolve(progress.over ? 0 : 1), stop() {} };
 
   const saved = openLines(join(folder, "decisions.ndjson"), isDecision);
   const decisions = new Map<string, Promise<ShimAnswer | undefined>>();
@@ -88,10 +93,16 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   let cut = false;
 
   function record(event: Without<ShimEvent>) {
-    const whole = { number: progress.number + 1, at: Date.now(), ...event };
-    spool.add(whole);
+    if (cut) return;
+    const about = { number: progress.number + 1, at: Date.now() };
+    let whole: ShimEvent = { ...about, ...event };
+    if (!spool.add(whole, (around.spoolLimit ?? SPOOL_LIMIT) - LAST_EVENT)) {
+      whole = { ...about, is: "log_limit" };
+      spool.add(whole);
+    }
     progress.note(whole);
     for (const follow of followers) follow();
+    if (whole.is === "log_limit") void leave(1);
   }
 
   // Turns
@@ -123,7 +134,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     overLimit = undefined;
     await endLeftovers();
     if (cut) return;
-    const how = paused && said.how === "error" ? paused : said.how;
+    const how = paused ?? said.how;
     paused = undefined;
     record({ ...said, turn: progress.turn, how });
     if (how === "timeout") await leave(TIMED_OUT);
@@ -315,8 +326,10 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       tools: { name: "runvo", command: around.askCommand },
       spawn(command, options) {
         const started = around.spawn(command, { ...options, env: { ...start.env, ...options.env } });
-        cli ??= started;
-        return started;
+        if (cli) return started;
+        cli = started;
+        // What it leaves behind could hold its output open.
+        return { ...started, exited: started.exited.then((code) => endAll(around.processes).then(() => code)) };
       },
     });
     listening = listen(session.events);

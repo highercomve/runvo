@@ -21,7 +21,7 @@ const keep = (value: object) => appendFileSync(file, `${JSON.stringify(value)}\n
 appendFileSync(join(folder, "..", "starts"), `${JSON.stringify(args)}\n`);
 
 let number = 0;
-let stop = Promise.withResolvers<"stop">();
+let stop = Promise.withResolvers<"stop" | "done">();
 let running: { id: string; ends: Promise<unknown>; kill(): void }[] = [];
 const answers = new Map<string, (answer: unknown) => void>();
 const id = (kind: string) => `${kind}_${process.pid}_${++number}`;
@@ -32,6 +32,7 @@ const request = (value: object) => {
   const request_id = crypto.randomUUID();
   const { promise, resolve } = Promise.withResolvers<unknown>();
   answers.set(request_id, resolve);
+  asked = request_id;
   say({ type: "control_request", request_id, request: value });
   return promise;
 };
@@ -69,6 +70,12 @@ function bash(command: string, call = id("toolu")) {
   });
   return one.ends;
 }
+async function use({ name, input }: { name: string; input: object }) {
+  const call = id("toolu");
+  assistant({ type: "tool_use", id: call, name, input });
+  const answer = await request({ subtype: "can_use_tool", tool_name: name, tool_use_id: call, input });
+  result(call, String(field(answer, "message") ?? "used"), field(answer, "behavior") !== "allow");
+}
 const failure = (text: string, more: object): object => {
   assistant({ type: "text", text }, { is_api_error_message: true });
   return { is_error: true, terminal_reason: "api_error", result: text, ...more };
@@ -82,6 +89,15 @@ const steps: Record<string, (rest: string) => unknown> = {
   /** Runs a command and waits for it; `start` doesn't wait. */
   run: (command) => bash(command),
   start: (command) => void bash(command),
+  /** Any tool, as `{"name", "input"}`. It does nothing. */
+  use: (json) => use(JSON.parse(json)),
+  /** Takes back what it asked last. */
+  cancel: () => say({ type: "control_cancel_request", request_id: asked }),
+  /** Acknowledges the message that waits in its line, though this turn isn't about it. */
+  seen: () => {
+    const next = unseen.shift();
+    if (next) replay(next);
+  },
   /** Until all that was started has ended. */
   wait: () => Promise.all(running.map((one) => one.ends)),
   sleep: (ms) => Bun.sleep(Number(ms)),
@@ -101,6 +117,8 @@ const steps: Record<string, (rest: string) => unknown> = {
   },
   /** Something runs on after the turn, as with `&`. */
   leave: (command) => void Bun.spawn(["setsid", "sh", "-c", command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref(),
+  /** Something outlives it and holds its output open. */
+  hold: (command) => void Bun.spawn(["setsid", "sh", "-c", command], { stdin: "ignore", stdout: "inherit", stderr: "inherit" }).unref(),
   /** After this turn it begins one that nobody asked for. */
   later: (rest) => {
     const [, ms, script] = /^(\d+) (.*)$/.exec(rest) ?? [];
@@ -114,10 +132,16 @@ const steps: Record<string, (rest: string) => unknown> = {
     atEnd = script.replaceAll(";", "\n");
   },
   raw: (line) => void process.stdout.write(`${line}\n`),
+  /** One line with this many megabytes. */
+  long: (mb) => void process.stdout.write(`${"x".repeat(Number(mb) * 1024 * 1024)}\n`),
   die: () => process.exit(7),
   /** It doesn't listen when it is interrupted. */
   deaf: () => {
     deaf = true;
+  },
+  /** When it is interrupted, it has just finished. */
+  quick: () => {
+    quick = true;
   },
 };
 const failures: Record<string, () => object> = {
@@ -133,6 +157,11 @@ const failures: Record<string, () => object> = {
   },
 };
 let deaf = false;
+let quick = false;
+let asked = "";
+/** Messages that it hasn't acknowledged. */
+const unseen: { uuid: string; content: string }[] = [];
+const replay = ({ uuid, content }: { uuid: string; content: string }) => say({ type: "user", uuid, isReplay: true, message: { role: "user", content } });
 let atEnd: string | undefined;
 process.on("SIGTERM", () => {
   say({ type: "result", is_error: true, terminal_reason: "aborted_tools", errors: ["terminated"] });
@@ -144,7 +173,8 @@ let after: (() => void) | undefined;
 
 async function turn(script: string, uuid?: string) {
   say({ type: "system", subtype: "init", model: "claude-fake", tools: [] });
-  if (uuid) say({ type: "user", uuid, isReplay: true, message: { role: "user", content: script } });
+  const mine = unseen.findIndex((one) => one.uuid === uuid);
+  for (const one of mine < 0 ? [] : unseen.splice(mine, 1)) replay(one);
   stop = Promise.withResolvers();
   last = "";
   let how: object = { is_error: false, api_error_status: null, terminal_reason: "completed" };
@@ -183,13 +213,14 @@ for await (const text of linesOf(Bun.stdin.stream())) {
     const uuid = String(field(value, "uuid"));
     const content = field(value, "message", "content", "0", "text");
     keep({ type: "user", uuid, message: { role: "user", content } });
+    unseen.push({ uuid, content: String(content) });
     line = line.then(() => turn(String(content), uuid));
   } else if (kind === "control_response") {
     const from = String(field(value, "response", "request_id"));
     say({ type: "control_response", response: field(value, "response") });
     answers.get(from)?.(field(value, "response", "response"));
   } else if (field(value, "request", "subtype") === "interrupt") {
-    if (!deaf) stop.resolve("stop");
+    if (!deaf) stop.resolve(quick ? "done" : "stop");
   } else if (field(value, "request", "subtype") === "initialize")
     say({
       type: "control_response",

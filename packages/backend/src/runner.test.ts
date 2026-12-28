@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExecutionId, FileId } from "@runvo/core";
+import { type ExecutionId, type FileId, id as parseId } from "@runvo/core";
 import { connectRunner } from ".";
 
 let folder = "";
@@ -160,6 +160,7 @@ test("uses the agent socket directly and ends the connection on a broken line", 
   try {
     const backend = connectRunner(place());
     const agent = await backend.connect_shim(id);
+    await expect(agent.send({ id: "early", do: "message", text: "Wait." })).rejects.toThrow();
     const events = agent.events(3)[Symbol.asyncIterator]();
     expect((await events.next()).value).toEqual({ number: 4, at: 10, is: "ready" });
     const command = { id: "first", do: "message" as const, text: "Go on." };
@@ -170,6 +171,62 @@ test("uses the agent socket directly and ends the connection on a broken line", 
     await unlink(token);
     await symlink(path, token);
     await expect(backend.connect_shim(id)).rejects.toThrow("agent connection");
+  } finally {
+    server.close();
+  }
+});
+
+test("closing terminal output still sends queued keys", async () => {
+  const socket = place();
+  const got = Promise.withResolvers<unknown>();
+  const server = runner(socket, (path, what) => {
+    if (path === "POST /terminal_input") {
+      got.resolve(what);
+      return Response.json(null);
+    }
+    return new Response(
+      new ReadableStream({
+        start(to) {
+          to.enqueue(Buffer.from("Ready."));
+        },
+      }),
+    );
+  });
+  try {
+    const terminal = await connectRunner(socket).open_terminal(id);
+    terminal.write(Buffer.from("fixture\n"));
+    terminal.close();
+    expect(await Promise.race([got.promise, Bun.sleep(250)])).toEqual([id, { keys: "Zml4dHVyZQo=" }]);
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("opening events lets a command get its answer while a long replay is waiting", async () => {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const execution = parseId<"execution">().parse(Bun.randomUUIDv7());
+  const root = join(folder, "steps", execution);
+  await mkdir(root, { recursive: true });
+  const path = join(root, "control.sock");
+  await writeFile(join(root, "token"), "0".repeat(64), { mode: 0o600 });
+  const server = createServer((line) => {
+    let sent = false;
+    line.on("error", () => {});
+    line.on("data", () => {
+      if (sent) return;
+      sent = true;
+      const records = Array.from({ length: 4500 }, (_, offset) => JSON.stringify({ event: { number: offset + 1, at: 1, is: "ready" } }));
+      records.push(JSON.stringify({ answer: { id: "command", done: true } }));
+      line.end(`${records.join("\n")}\n`);
+    });
+  });
+  await new Promise<void>((done) => server.listen(path, done));
+  try {
+    const agent = await connectRunner(place()).connect_shim(execution);
+    const events = agent.events(0);
+    expect(await agent.send({ id: "command", do: "message", text: "Go on." })).toEqual({ done: true });
+    expect((await all(events)).length).toBe(4500);
+    agent.close();
   } finally {
     server.close();
   }

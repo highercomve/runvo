@@ -131,6 +131,8 @@ export class Lab {
     }
     openLabs.add(this);
     for (const name of ["app", "runner", "files", "run", "keys", "proxy"]) mkdirSync(join(this.root, name));
+    // The runner takes this for its emergency space. Otherwise every lab writes 2 GB.
+    for (const part of ["data", "inodes"]) mkdirSync(join(this.root, "files", ".ballast", part), { recursive: true });
   }
   private async create(...args: string[]) {
     if (interrupting || this.closing) throw new Error("C1 is closing.");

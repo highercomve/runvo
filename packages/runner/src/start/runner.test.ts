@@ -701,6 +701,16 @@ test.concurrent("after a crash an agent keeps its start fence and the spool deci
   const notStarted = t.left("created", "created", { agent: true });
   const exited = t.left("start_sent", "exited", { agent: true }, 0);
   const vanished = t.left("start_sent", undefined, { agent: true });
+  const rebooted = t.left("start_sent", "exited", { agent: true, witness: "earlier-boot 1" }, 0);
+  const idle = t.left("start_sent", undefined, { agent: true });
+  for (const [execution, state] of [
+    [rebooted, "finished"],
+    [idle, "ready"],
+  ] as const) {
+    const path = join(run, "steps", execution);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, SHIM_FILES.spool), `${JSON.stringify({ number: 1, at: 1, is: state, ...(state === "finished" && { output: "done" }) })}\n`);
+  }
   const spool = join(run, "steps", exited);
   mkdirSync(spool, { recursive: true });
   const finished: ShimEvent = { number: 1, at: 1, is: "finished", output: "done" };
@@ -708,7 +718,9 @@ test.concurrent("after a crash an agent keeps its start fence and the spool deci
   const runner = await t.boot(agents);
   expect(await over(runner, notStarted)).toMatchObject({ state: "never_started" });
   expect(await over(runner, vanished)).toMatchObject({ ending: { known: false }, spool: "lost" });
-  expect(await over(runner, exited)).toMatchObject({ ending: { known: true, success: true }, spool: "lost" });
+  expect(await over(runner, exited)).toMatchObject({ ending: { known: true, success: true }, spool: "complete" });
+  expect(await over(runner, rebooted)).toMatchObject({ ending: { known: false }, result: "lost", spool: "complete" });
+  expect(await over(runner, idle)).toMatchObject({ ending: { known: false }, spool: "complete" });
   expect(await Array.fromAsync(runner.read_spool(exited, 0))).toEqual([finished]);
   expect(t.asked).not.toContain("start");
 });
@@ -736,7 +748,7 @@ test.concurrent("a restart ends an unfinished sign-in and won't let an old login
   expect(await over(previous, pending)).toMatchObject({ ending: { known: true, success: false } });
   await previous.use_login(login, loginPath(next));
   const runner = await t.boot(agents);
-  await runner.use_login(login, loginPath(old));
+  await expect(runner.use_login(login, loginPath(old))).rejects.toThrow("login");
   expect(
     await runner.launch(
       specOf({
@@ -847,13 +859,26 @@ test.concurrent("SIGKILL across the agent start, sign-in create and login change
   }
 });
 
-test.concurrent("an agent with no heartbeat is stopped without treating an exit code as its ending", async () => {
+test.concurrent("a stale wall clock and a runner restart allow time for a new heartbeat", async () => {
   const t = setUp();
-  const { agents } = agentFolders();
+  const { agents, run } = agentFolders();
   const execution = t.left("start_sent", "running", { agent: true, sentAt: Date.now() - 301_000 });
+  const folder = join(run, "steps", execution);
+  mkdirSync(folder, { recursive: true });
+  const start = join(folder, SHIM_FILES.start);
+  const alive = join(folder, SHIM_FILES.alive);
+  writeFileSync(start, "{}");
+  writeFileSync(alive, "");
+  const { utimesSync } = await import("node:fs");
+  const past = new Date(Date.now() - 301_000);
+  utimesSync(alive, past, past);
   const runner = await t.boot(agents);
-  expect(await over(runner, execution)).toMatchObject({ ending: { known: false }, spool: "lost", why: "The agent stopped reporting that it was alive." });
-  expect(t.asked).toContain("term");
+  await until(async () => (await runner.inspect(execution))?.state === "running");
+  await Bun.sleep(320);
+  expect(await runner.inspect(execution)).toMatchObject({ state: "running" });
+  expect(t.asked).not.toContain("term");
+  await expect(Bun.file(start).stat()).rejects.toThrow();
+  await runner.stop(execution, "stopped");
 });
 
 test.concurrent("account check can verify only this login's fresh candidate before use_login", async () => {
@@ -888,12 +913,17 @@ test.concurrent("account check can verify only this login's fresh candidate befo
   expect(await runner.launch(query(candidate, "ask_cli"))).toMatchObject({ admitted: false, why: "login_changed" });
   expect(await runner.launch(query(expired))).toMatchObject({ admitted: false, why: "login_changed" });
   expect(await runner.launch(query(foreign))).toMatchObject({ admitted: false, why: "login_changed" });
+  await runner.block({ login, version: 1 });
+  expect(await runner.launch(query(selected))).toMatchObject({ admitted: false, why: "blocked" });
   expect(await runner.launch(query(candidate))).toEqual({ admitted: true });
   expect(t.journal.noted(`login/${login}`)).toBe(selected);
   await runner.clean_login(login, rejected);
   await expect(Bun.file(join(home, rejected)).stat()).rejects.toThrow();
   await expect(Bun.file(join(home, expired)).stat()).rejects.toThrow();
   expect((await Bun.file(join(home, selected)).stat()).isDirectory()).toBe(true);
+  await runner.use_login(login, candidate);
+  await runner.block({ login, version: 1 });
+  expect(await runner.launch({ ...query(candidate), generation: 2 })).toEqual({ admitted: true });
 });
 
 test.concurrent("a sign-in that already exited successfully at restart keeps its candidate", async () => {
@@ -911,4 +941,29 @@ test.concurrent("a sign-in that already exited successfully at restart keeps its
   expect((await Bun.file(join(home, candidate)).stat()).isDirectory()).toBe(true);
   await runner.use_login(login, candidate);
   expect(t.journal.noted(`login/${login}`)).toBe(candidate);
+});
+
+test.concurrent("new sign-ins preserve the selected receipt and skip a stopped candidate", async () => {
+  const t = setUp();
+  const { agents } = agentFolders();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const owner = `sign-in/${login}`;
+  const old = t.left("start_sent", "exited", { owner, key: `${owner}/0//1`, signIn: true, uses: [`login/${login}`], outcome: JSON.stringify({ ending: { known: true, success: true } }) }, 0);
+  const row = t.journal.row(old);
+  if (!row) throw new Error("Missing selected login.");
+  t.journal.write({ ...row, loginFolder: loginPath(old) });
+  t.journal.note(`login/${login}`, loginPath(old));
+  const runner = await t.boot(agents);
+  const spec = { login, agent: "claude", command: ["true"], hosts: [] };
+  const first = await runner.auth_session(spec);
+  if (!first.ok) throw new Error("Sign-in unavailable.");
+  expect(t.journal.row(old)?.loginFolder).toBe(loginPath(old));
+  await runner.stop(first.value.execution, "stopped");
+  const next = await runner.auth_session(spec);
+  if (!next.ok) throw new Error("Sign-in unavailable.");
+  expect(next.value.execution).not.toBe(first.value.execution);
+  const before = t.journal.row(next.value.execution);
+  if (!before) throw new Error("Missing new sign-in.");
+  expect(() => t.journal.write({ ...before, key: row.key })).toThrow();
+  expect(t.journal.row(old)?.loginFolder).toBe(loginPath(old));
 });

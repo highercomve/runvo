@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,4 +114,14 @@ test("sign-in output is streamed and keys and size go to the same execution", as
     reading.abort();
     socket.close();
   }
+});
+
+test("opening the socket never changes the rights of files that are made meanwhile", async () => {
+  const path = join(folder, "rights.sock");
+  const umask = spyOn(process, "umask");
+  const socket = await serve(path, fakeBackend(), [me]);
+  expect(umask).not.toHaveBeenCalled();
+  expect(statSync(path).mode & 0o777).toBe(0o660);
+  socket.close();
+  umask.mockRestore();
 });

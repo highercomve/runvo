@@ -25,12 +25,13 @@ export interface AgentDriver {
   start(options: StartOptions): Promise<AgentSession>;
 }
 export interface AgentSession {
+  /** Ends with the CLI. If that happens in the middle of a turn, no end of it is told: nobody knows what it still did. */
   events: AsyncIterable<Said>;
   /** `message` is the id of our message, so that `saved` can find it again. */
   send(text: string, message: string): Promise<void>;
   /** `taken: false`: nobody waits for that decision any more. */
   decide(ask: c.AskId, allow: boolean): Promise<{ taken: boolean }>;
-  /** Pauses the turn. Its end is then reported as usual. */
+  /** Pauses the turn. Its end is then reported as usual, also when the CLI had to be ended for it. */
   interrupt(): Promise<void>;
   /** This message and the end of its turn are on disk in the conversation, so it can be loaded again. False if the CLI can't say so. */
   saved(message: string): Promise<boolean>;

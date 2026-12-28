@@ -193,16 +193,9 @@ export function makeJournal(settings: Pick<RunnerSettings, "database" | "install
     uncleaned: () => all("cleaned = 0"),
     agentRows: () => all("json_extract(more, '$.signIn') = 1 OR json_extract(more, '$.session') IS NOT NULL"),
     write({ execution, key, epoch, state, containerId, outcome, cleaned, ...more }) {
-      db.query("insert or replace into executions (execution, key, epoch, state, container, outcome, cleaned, more) values (?, ?, ?, ?, ?, ?, ?, ?)").run(
-        execution,
-        key,
-        epoch,
-        state,
-        containerId ?? null,
-        outcome ?? null,
-        cleaned ? 1 : 0,
-        JSON.stringify(more),
-      );
+      db.query(
+        "insert into executions (execution, key, epoch, state, container, outcome, cleaned, more) values (?, ?, ?, ?, ?, ?, ?, ?) on conflict(execution) do update set key = excluded.key, epoch = excluded.epoch, state = excluded.state, container = excluded.container, outcome = excluded.outcome, cleaned = excluded.cleaned, more = excluded.more",
+      ).run(execution, key, epoch, state, containerId ?? null, outcome ?? null, cleaned ? 1 : 0, JSON.stringify(more));
     },
     noted,
     note: (name, value) => void db.query("insert or replace into notes (name, value) values (?, ?)").run(name, value),

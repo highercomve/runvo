@@ -86,7 +86,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journal.noted("update") && spec.kind !== "account_check") return no("update", true);
     if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
-    if (usesOf(spec).some((what) => journal.noted(`blocked/${what}`))) return no("blocked");
+    if (spec.login && folderBlocked(spec.login.id, spec.login.folder)) return no("blocked");
+    if (spec.secrets.some(({ id, version }) => journal.noted(`blocked/secret/${id}/${version}`))) return no("blocked");
     if (spec.login && spec.kind !== "account_check") {
       const selected = journal.noted(`login/${spec.login.id}`);
       if (selected !== spec.login.folder && (selected !== undefined || spec.agent || spec.ask)) return no("login_changed", true);
@@ -111,6 +112,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const ending = row && outcomeOf(row)?.ending;
     return !!row?.signIn && row.loginFolder === folder && !row.discardLogin && !expiredLogin(row) && row.uses?.includes(`login/${login}`) === true && ending?.known === true && ending.success;
   };
+  const blockedFolder = (login: string, folder: string) => `blocked/login/${login}/${folder}`;
+  const folderBlocked = (login: string, folder: string) => journal.noted(blockedFolder(login, folder)) || (journal.noted(`login/${login}`) === folder && journal.noted(`blocked/login/${login}`));
   const usesOf = (spec: LaunchSpec) => [...spec.secrets.map((secret) => `secret/${secret.id}/${secret.version}`), ...(spec.login ? [`login/${spec.login.id}`] : [])];
 
   function admit(spec: LaunchSpec, signIn?: SignIn): void {
@@ -118,7 +121,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       if (spec.run) journal.note(`start/${spec.startKey}`, spec.run);
       journal.write({
         execution: spec.execution,
-        key: keyOf(spec),
+        key: signIn ? `sign-in/${spec.execution}` : keyOf(spec),
         owner: spec.owner,
         epoch: spec.epoch,
         state: "unknown",
@@ -469,12 +472,19 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         () => journal.note(`epoch/${owner}`, String(Math.max(epoch, journal.epoch(owner)))),
       ),
     block({ login, secret, version }) {
-      const blocked = [...(login ? [`login/${login}`] : []), ...(secret ? [`secret/${secret}/${version}`] : [])];
+      const key = `login-block/${login}/${version}`;
+      const secretUse = secret && `secret/${secret}/${version}`;
+      let folder: string | undefined;
       return forbid(
-        () => unsent().filter((row) => row.uses?.some((use) => blocked.includes(use))),
+        () => {
+          folder = login ? (journal.noted(key) ?? journal.noted(`login/${login}`) ?? "") : undefined;
+          return unsent().filter((row) => (secretUse && row.uses?.includes(secretUse)) || (login && folder && row.loginFolder === folder && row.uses?.includes(`login/${login}`)));
+        },
         "It uses a login or secret that is no longer allowed.",
         () => {
-          for (const what of blocked) journal.note(`blocked/${what}`, "yes");
+          if (login) journal.note(key, folder ?? "");
+          if (login && folder) journal.note(blockedFolder(login, folder), "yes");
+          if (secretUse) journal.note(`blocked/${secretUse}`, "yes");
         },
       );
     },
@@ -488,19 +498,24 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return { quiet: journal.open().length === 0 && beginnings.size === 0 };
     },
     async use_login(login, folder) {
+      let allowed = false;
       await forbid(
-        () => (agents && !loginBelongs(login, folder) ? [] : unsent().filter((row) => row.uses?.includes(`login/${login}`) && row.loginFolder !== folder)),
+        () => {
+          allowed = !agents || (loginBelongs(login, folder) && !folderBlocked(login, folder));
+          return allowed ? unsent().filter((row) => row.uses?.includes(`login/${login}`) && row.loginFolder !== folder) : [];
+        },
         "The login has changed.",
         () => {
-          if (agents && !loginBelongs(login, folder)) return;
+          if (!allowed) return;
           const previous = journal.noted(`login/${login}`);
           const oldExecution = previous && previous !== folder ? loginExecution(previous) : undefined;
           const old = oldExecution && journal.row(oldExecution);
           if (old) journal.write({ ...old, discardLogin: true });
           journal.note(`login/${login}`, folder);
-          journal.note(`blocked/login/${login}`, "");
+          if (previous !== folder) journal.note(`blocked/login/${login}`, "");
         },
       );
+      if (!allowed) throw new Error("This login folder is no longer available.");
       await cleanLogins();
       return null;
     },
@@ -580,7 +595,13 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const answer = await gate.through(async () => {
         const current = journal.noted(`login/${login}`);
         const previous = (journal.agentRows?.() ?? journal.open()).find(
-          (row) => row.signIn && !row.discardLogin && !expiredLogin(row) && row.loginFolder !== current && row.uses?.includes(`login/${login}`),
+          (row) =>
+            row.signIn &&
+            row.loginFolder !== undefined &&
+            row.loginFolder !== current &&
+            !row.discardLogin &&
+            row.uses?.includes(`login/${login}`) &&
+            (row.outcome === undefined ? row.state !== "fenced_started" : loginBelongs(login, row.loginFolder)),
         );
         if (previous?.loginFolder) return ok({ execution: previous.execution, folder: previous.loginFolder });
         const execution = id<"execution">().parse(Bun.randomUUIDv7());
@@ -613,7 +634,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       await gate.through(async () => {
         const execution = loginExecution(folder);
         const row = execution && journal.row(execution);
-        if (row?.signIn && row.loginFolder === folder && row.uses?.includes(`login/${login}`) && (journal.noted(`login/${login}`) !== folder || journal.noted(`blocked/login/${login}`))) {
+        if (row?.signIn && row.loginFolder === folder && row.uses?.includes(`login/${login}`) && (journal.noted(`login/${login}`) !== folder || folderBlocked(login, folder))) {
           journal.write({ ...row, discardLogin: true });
         }
       });
