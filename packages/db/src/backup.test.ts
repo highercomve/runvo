@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionId, FileId, RunId } from "@runvo/core";
@@ -523,3 +523,34 @@ describe("backup format, verification and restore", () => {
     }
   });
 });
+
+const migrationsDir = join(import.meta.dir, "migrations");
+const migrations = readdirSync(migrationsDir).sort();
+for (const count of migrations.keys()) {
+  if (count === 0) continue;
+  // An update makes its backup with the new program, before it changes the old database.
+  test(`the database of version ${count} can be backed up by this version, and restored`, async () => {
+    const base = mkdtempSync(join(tmpdir(), "runvo-old-"));
+    try {
+      const file = join(base, "app.db");
+      const db = new Database(file, { create: true });
+      for (const name of migrations.slice(0, count)) db.run(readFileSync(join(migrationsDir, name), "utf8"));
+      db.run(`PRAGMA user_version = ${count}`);
+      db.run("INSERT INTO projects (id, body) VALUES ('p1', '{}')");
+      db.run("INSERT INTO sessions (id, body) VALUES ('s1', '{}')");
+      const to = join(base, "old.backup");
+      await createBackup({ to, snapshot: async (at) => void db.run(`VACUUM INTO '${at}'`), filesDir: base, logsDir: base, installation: "one" });
+      db.close(true);
+      const extractTo = join(base, "restored");
+      const checked = verifyBackup(to, { allowUnsealed: true, extractTo });
+      if (!checked.ok) throw new Error(checked.problems[0]?.text);
+      const database = join(extractTo, "app", "app.db");
+      expect(prepareRestoredStore({ database, installation: "two", keysDir: join(base, "keys"), manifest: checked.value.manifest, now: 1 }).ok).toBe(true);
+      const restored = new Database(database, { readonly: true });
+      expect(restored.query("SELECT (SELECT COUNT(*) FROM projects) AS projects, (SELECT COUNT(*) FROM sessions) AS sessions").get()).toEqual({ projects: 1, sessions: 0 });
+      restored.close(false);
+    } finally {
+      rmSync(base, { recursive: true });
+    }
+  });
+}

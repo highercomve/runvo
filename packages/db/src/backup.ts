@@ -338,8 +338,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     const privateDb = new Database(tmpDb, { readwrite: true, strict: true });
     try {
       privateDb.run("DELETE FROM sessions");
-      privateDb.run("DELETE FROM api_keys");
-      privateDb.run("DELETE FROM logins");
+      // An update backs up the old database, which may not have these yet.
+      for (const table of ["api_keys", "logins"]) if (tableExists(privateDb, table)) privateDb.run(`DELETE FROM ${table}`);
       privateDb.run("DELETE FROM settings WHERE id = 'setup_code'");
       const vacuum = privateDb.prepare("VACUUM INTO ?");
       try {
