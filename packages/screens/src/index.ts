@@ -19,7 +19,7 @@ export { type EditorInput, openEditor } from "./editor";
 export { openHome } from "./home";
 export { isStaleAskError, openInbox } from "./inbox";
 export * from "./interfaces";
-export { openLog } from "./log";
+export { logLineTone, openLog } from "./log";
 export {
   type BufferLine,
   type DiffLine,

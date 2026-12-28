@@ -1,9 +1,16 @@
+import type { StepView } from "@runvo/api";
 import type * as c from "@runvo/core";
 import { box } from "./box";
 import type { LogScreen, OpenScreen } from "./interfaces";
 
 const PAGE = 500;
 const MAX_LINES = 20_000;
+
+export function logLineTone(stream: c.LogLine["stream"], step: Pick<StepView, "state" | "begin">, isMatch: boolean): "normal" | "error" | "match" {
+  if (isMatch) return "match";
+  // A new attempt without an execution can still show the previous attempt's log.
+  return stream === "err" && step.state === "failed" && step.begin !== undefined ? "error" : "normal";
+}
 
 function findMatches(lines: c.LogLine[], query: string): number[] {
   const needle = query.trim().toLowerCase();

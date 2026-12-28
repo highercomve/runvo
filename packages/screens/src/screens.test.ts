@@ -13,6 +13,7 @@ import {
   formatBytes,
   formatDuration,
   isRepoListedError,
+  logLineTone,
   MAX_TEXT_PREVIEW_BYTES,
   openHome,
   openLog,
@@ -246,6 +247,20 @@ test("openRun sends stop_run directly when runsAgain is empty and puts refusal i
   expect(screen.now().problems).toEqual([]);
   expect(client.asked.filter((a) => a.action === "run.press")).toHaveLength(2);
   screen.close();
+});
+
+test("log lines show errors only for failed attempts and search matches keep their highlight", () => {
+  const execution = { begin: 0 };
+  expect(logLineTone("err", { ...execution, state: "running" }, false)).toBe("normal");
+  expect(logLineTone("err", { ...execution, state: "succeeded" }, false)).toBe("normal");
+  expect(logLineTone("err", { ...execution, state: "stopped" }, false)).toBe("normal");
+  expect(logLineTone("err", { ...execution, state: "lost" }, false)).toBe("normal");
+  expect(logLineTone("err", { ...execution, state: "failed" }, false)).toBe("error");
+  expect(logLineTone("err", { state: "failed" }, false)).toBe("normal");
+  expect(logLineTone("err", { state: "waiting" }, false)).toBe("normal");
+  expect(logLineTone("out", { ...execution, state: "failed" }, false)).toBe("normal");
+  expect(logLineTone("err", { ...execution, state: "failed" }, true)).toBe("match");
+  expect(logLineTone("out", { ...execution, state: "succeeded" }, true)).toBe("match");
 });
 
 test("openLog opens with -500, loads earlier, refills gaps after failure, clears missing, and supports search navigation", async () => {
