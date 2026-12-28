@@ -7,3 +7,5 @@ export * from "./pipeline";
 export * from "./points";
 export * from "./runs";
 export * from "./shell";
+
+export * from "./skills";

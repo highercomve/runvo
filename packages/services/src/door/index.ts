@@ -29,6 +29,7 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
     run: services.runs,
     inbox: services.inbox,
     agent: services.agents,
+    skill: services.skills,
     person: services.people,
     system: services.system,
     trigger: services.triggers,
@@ -121,7 +122,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
     const subject = { ...(owner && { owner }), ...(project && { project }), ...(typeof button === "string" && { fields: [button] }) };
     const verdict = accessRules.can(who.caller, action, subject);
-    if (verdict === "yes" && (!action.startsWith("notification.") || (who.session && !who.caller.key))) return ok(parsed.data);
+    const needsSession = action.startsWith("notification.") || action.startsWith("skill.");
+    if (verdict === "yes" && (!needsSession || (who.session && !who.caller.key))) return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
     if (key && accessRules.can({ ...who.caller, key: { ...key, projects: "all" } }, action, subject) === "yes") return beyondKey();
@@ -169,7 +171,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
         store.change((tx) => tx.table("requests").remove(id));
         throw error;
       }
-      record(caller, action, input, true);
+      // Skill writes save their audit record in the same transaction.
+      if (!action.startsWith("skill.") || !result.ok) record(caller, action, input, true);
       store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
       return result;
     })().finally(() => running.delete(id));

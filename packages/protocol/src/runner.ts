@@ -1,6 +1,6 @@
 // What the server asks of the runner.
 import type * as c from "@runvo/core";
-import { id } from "@runvo/core";
+import { id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, SKILL_NAME, skillFile } from "@runvo/core";
 import { z } from "zod";
 import type { ShimEvent, ShimLine } from "./shim";
 import { shimStart } from "./shim";
@@ -9,6 +9,17 @@ const execution = id<"execution">();
 const file = id<"file">();
 const login = id<"login">();
 const secret = id<"secret">();
+const hash = z.string().regex(/^[0-9a-f]{64}$/);
+export const sharedSkill = z.strictObject({
+  name: z.string().regex(SKILL_NAME),
+  files: z
+    .array(skillFile.extend({ path: z.string().max(MAX_SKILL_PATH_BYTES), text: z.string().max(MAX_SKILL_FILE_BYTES) }))
+    .min(1)
+    .max(MAX_SKILL_FILES),
+});
+const sharedSkills = z.strictObject({ hash, items: z.array(sharedSkill).min(1).max(MAX_SKILLS) });
+export type SharedSkills = z.infer<typeof sharedSkills>;
+export const SKILL_LAUNCH_TYPE = "application/x-ndjson";
 /** `owner` is what the epoch counts for, for a step `<run id>/<step>`. */
 export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
 export type Epoch = z.infer<typeof epoch>;
@@ -30,6 +41,7 @@ export const launchSpec = z
     agent: shimStart.omit({ execution: true, seconds: true, env: true }).optional(),
     /** For `ask_cli` and `account_check`: one short command of the CLI, without the shim. Its answer is the log. */
     ask: z.strictObject({ agent: z.string().min(1), command: z.array(z.string()).min(1) }).optional(),
+    skills: sharedSkills.optional(),
     env: z.record(z.string(), z.string()),
     secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
     login: z.strictObject({ id: login, folder: z.string() }).optional(),
@@ -42,6 +54,7 @@ export const launchSpec = z
     hosts: z.union([z.array(z.string()), z.literal("any_public")]),
     limits: z.strictObject({ seconds: z.number().positive(), cpu: z.number().positive(), memoryMb: z.int().positive(), diskMb: z.int().positive(), logMb: z.int().positive() }),
   })
+  .refine((spec) => !spec.skills || spec.kind === "agent", { message: "Only agent steps can have shared skills." })
   .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check", {
     message: 'Image "helper" is only allowed for checkout and source_check.',
   })
@@ -104,6 +117,8 @@ export interface RunnerRequests {
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
   prepare_image(name: string): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
   set_allowed_images(digests: string[], version: number): Promise<null>;
+  /** Keep these sets for unfinished steps, as well as those that containers still use. */
+  tidy_skills(keep: string[]): Promise<null>;
   /** The execution ends like any other: `inspect` tells, `stop` and `cleanup` work. The terminal goes on when nobody looks. */
   auth_session(spec: SignInSpec): Promise<c.Result<{ execution: c.ExecutionId; folder: string }>>;
   clean_login(login: c.LoginId, folder: string): Promise<null>;
@@ -145,6 +160,7 @@ export const runnerInputs = {
   cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
   prepare_image: z.tuple([z.string()]),
   set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0)]),
+  tidy_skills: z.tuple([z.array(hash)]),
   auth_session: z.tuple([signInSpec]),
   clean_login: z.tuple([login, z.string()]),
   use_login: z.tuple([login, z.string()]),

@@ -16,6 +16,7 @@ COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx
 RUN npm install --global --no-audit --no-fund @openai/codex@0.180.0 && npm cache clean --force && test "$(codex --version)" = "codex-cli 0.180.0"
 RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
+RUN install -d /home/agent/.agents/skills
 COPY docker/agent-codex/requirements.toml /etc/codex/requirements.toml
 COPY --from=build /out /opt/runvo
 WORKDIR /workspace

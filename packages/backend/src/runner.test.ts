@@ -4,6 +4,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExecutionId, type FileId, id as parseId } from "@runvo/core";
+import { launchSpec, SKILL_LAUNCH_TYPE } from "@runvo/protocol";
 import { connectRunner } from ".";
 
 let folder = "";
@@ -56,6 +57,48 @@ test("sends the parameters in order and gives back the answer", async () => {
     ["POST /inspect", [id]],
   ]);
   server.stop(true);
+});
+
+test("launch sends shared skills as individual frames on the runner socket", async () => {
+  const socket = place();
+  const spec = launchSpec.parse({
+    kind: "agent",
+    owner: "run/step",
+    epoch: 0,
+    execution: id,
+    generation: 1,
+    startKey: "started",
+    image: "agent",
+    agent: { agent: "claude", permissions: "allow", callLimit: 10 },
+    login: { id, folder: "login" },
+    env: {},
+    secrets: [],
+    tools: [],
+    files: { from: "none", siblings: {} },
+    hosts: [],
+    limits: { seconds: 30, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 10 },
+  });
+  const hash = "a".repeat(64);
+  const items = [{ name: "review", files: [{ path: "SKILL.md", text: "Review the patch." }] }];
+  const seen: unknown[] = [];
+  const server = Bun.serve({
+    unix: socket,
+    async fetch(request) {
+      seen.push([request.headers.get("content-type"), await request.text()]);
+      return Response.json({ admitted: true });
+    },
+  });
+  try {
+    const backend = connectRunner(socket);
+    expect(await backend.launch(spec)).toEqual({ admitted: true });
+    expect(await backend.launch({ ...spec, skills: { hash, items } })).toEqual({ admitted: true });
+    expect(seen).toEqual([
+      ["application/json", JSON.stringify([spec])],
+      [SKILL_LAUNCH_TYPE, [[spec, hash], ...items].map((line) => `${JSON.stringify(line)}\n`).join("")],
+    ]);
+  } finally {
+    server.stop(true);
+  }
 });
 
 test("reads a stream line by line, however it is cut, and as soon as a line is there", async () => {

@@ -25,6 +25,8 @@ export const READS: readonly Action[] = [
   "inbox.get",
   "agent.list",
   "agent.choices",
+  "skill.list",
+  "skill.get",
   "trigger.list",
   "connection.list",
   "secret.list",

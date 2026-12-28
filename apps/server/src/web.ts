@@ -123,7 +123,9 @@ async function send(response: Response, out: ServerResponse, clock: Clock): Prom
   out.end();
 }
 
-async function bodyOf(request: IncomingMessage): Promise<string | undefined> {
+const tooLarge = Symbol();
+
+async function bodyOf(request: IncomingMessage): Promise<string | typeof tooLarge | null> {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of request) {
@@ -131,7 +133,12 @@ async function bodyOf(request: IncomingMessage): Promise<string | undefined> {
     // The rest is still read, but not kept: leaving early would break the connection before the answer.
     if (size <= BODY_LIMIT) parts.push(part);
   }
-  return size > BODY_LIMIT ? undefined : Buffer.concat(parts).toString();
+  if (size > BODY_LIMIT) return tooLarge;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(parts));
+  } catch {
+    return null;
+  }
 }
 
 function requestOf(req: IncomingMessage, body: string | null): Request {
@@ -299,8 +306,10 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     let path = "";
     try {
       path = req.url?.split("?")[0] ?? "/";
-      const body = req.method === "POST" ? await bodyOf(req) : null;
-      response = body === undefined ? answer(refuse("invalid", "This request is too large.")) : await handle(requestOf(req, body), req.socket.remoteAddress ?? "unknown");
+      const body = req.method === "POST" ? await bodyOf(req) : "";
+      if (body === tooLarge) response = answer(refuse("invalid", "This request is too large."));
+      else if (body === null) response = answer(refuse("invalid", "This request must be UTF-8 text."));
+      else response = await handle(requestOf(req, req.method === "POST" ? body : null), req.socket.remoteAddress ?? "unknown");
     } catch (error) {
       console.error(path, error instanceof Error ? error.message : "unknown error");
       response = answer(refuse("unavailable", "Something went wrong. Try again."));

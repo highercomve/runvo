@@ -192,17 +192,19 @@ finish() {
   sync "$STATE_DIR"
 }
 
+# Hash the build inputs, including new migrations in a working copy.
+checkout_tag="$(cd "$ROOT" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=node_modules --exclude=dist -cf - packages apps tests/fakes docker package.json bun.lock | sha256sum | cut -c1-24)"
+build_image() {
+  local part="$1" context="$ROOT"
+  if [ "$part" = helper ]; then context="$ROOT/docker"; fi
+  if docker image inspect "$(image "$part")" >/dev/null 2>&1; then return; fi
+  echo "Building the new $part image."
+  docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.$part" -t "$(image "$part")" "$context"
+}
 build_images() {
-  # Hash the build inputs, including new migrations in a working copy.
-  tag="$(cd "$ROOT" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=node_modules --exclude=dist -cf - packages apps tests/fakes docker package.json bun.lock | sha256sum | cut -c1-24)"
-  local part context
-  for part in helper setup runner proxy server; do
-    context="$ROOT"
-    if [ "$part" = helper ]; then context="$ROOT/docker"; fi
-    if docker image inspect "$(image "$part")" >/dev/null 2>&1; then continue; fi
-    echo "Building the new $part image."
-    docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.$part" -t "$(image "$part")" "$context"
-  done
+  tag="$checkout_tag"
+  local part
+  for part in helper setup runner proxy server; do build_image "$part"; done
   local cli
   for cli in "${agent_clis[@]}"; do
     [ -f "$ROOT/docker/Dockerfile.agent-$cli" ] || continue
@@ -253,6 +255,15 @@ if ! docker image inspect "$(image setup)" >/dev/null 2>&1 && { [ "$cancel" -eq 
   # Only to work on the databases. The plan stays, so that the next update still sees a newer folder.
   build_images
 fi
+
+# Compose needs this external volume even when starting the old runner during an update.
+docker volume create "${agent_labels[@]}" --label "runvo.installation=$id" --label runvo.role=service --label runvo.volume=agent-shared "$id-agent-shared" >/dev/null
+(
+  # The setup image in the saved plan may predate shared skills.
+  tag="$checkout_tag"
+  build_image setup
+  db agent-shared mark
+)
 
 # After this point the old version cannot come back.
 too_late() {

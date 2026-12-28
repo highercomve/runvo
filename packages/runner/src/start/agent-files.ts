@@ -9,6 +9,7 @@ import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tr
 import type { RunnerSettings } from "../interfaces";
 import type { Mount } from "./containers";
 import { Refused } from "./docker";
+import { skillFiles } from "./skill-files";
 
 const executionId = id<"execution">();
 export const loginPath = (execution: ExecutionId) => `steps/login-1/${execution}`;
@@ -44,6 +45,7 @@ export function agentFiles(settings: RunnerSettings) {
   const configured = settings.agent;
   if (!configured || !Object.keys(configured.homes).length) return undefined;
   const { homes, runFolder, serverGroup } = configured;
+  const shared = settings.sharedFolder ? skillFiles(settings.sharedFolder) : undefined;
   const home = (cli: string) => (Object.hasOwn(AGENT_HOMES, cli) && Object.hasOwn(homes, cli) ? homes[cli] : undefined);
   const steps = join(runFolder, "steps");
   const runPath = (execution: ExecutionId) => join(steps, executionId.parse(execution));
@@ -92,6 +94,7 @@ export function agentFiles(settings: RunnerSettings) {
   }
   return {
     image: (cli: string) => home(cli)?.image,
+    shared,
     async prepare(cli: string, spec: LaunchSpec, session: ExecutionId | undefined, signIn: boolean): Promise<Mount[]> {
       const configured = home(cli);
       const layout = AGENT_HOMES[cli];
@@ -125,14 +128,22 @@ export function agentFiles(settings: RunnerSettings) {
           if (!target.isDirectory()) throw new Refused(400, "A mount folder in this login is invalid.");
         }
       }
+      const useSkills = !signIn && spec.kind === "agent" && spec.skills;
+      const nested = layout.skills.startsWith(`${layout.config}/`) ? layout.skills.slice(layout.config.length + 1) : undefined;
+      if (useSkills && !shared) throw new Refused(400, "The shared skills volume is unavailable.");
+      if (useSkills && nested) await checkTarget(nested);
+      const set = useSkills && shared ? await shared.prepare(useSkills) : undefined;
+      const sharedMount = (subpath: string, at: string): Mount => ({ volume: `${settings.installation}-agent-shared`, subpath, at, readOnly: true });
       if (layout.empty?.length) {
         const empty = "steps/empty";
         await directory(join(homeFolder, empty), 0o755);
         for (const name of layout.empty) {
           await checkTarget(name);
-          mounts.push(mount(empty, `${layout.config}/${name}`, true));
+          const target = `${layout.config}/${name}`;
+          mounts.push(set && nested?.startsWith(`${name}/`) ? sharedMount(`${set}/config`, target) : mount(empty, target, true));
         }
       }
+      if (set) mounts.push(sharedMount(`${set}/skills`, layout.skills));
       if (!spec.agent || !session) return mounts;
       const privateFolder = privatePath(session);
       await directory(join(homeFolder, "steps/private"), 0o700);

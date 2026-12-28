@@ -45,6 +45,11 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "agent.accept": { login: id, candidate: id, accept: true },
   "agent.sign_out": { login: id },
   "agent.save": { project: id, name: "n", fields: {} },
+  "skill.list": {},
+  "skill.get": { id },
+  "skill.save": { files: [] },
+  "skill.switch": { id, on: false },
+  "skill.delete": { id },
   "trigger.list": {},
   "trigger.save": { pipeline: id, kind: "http", on: true, settings: {} },
   "trigger.delete": { id },
@@ -222,4 +227,40 @@ test("a write that failed with nothing kept may come again", async () => {
   services.projects["project.save"] = works;
   expect(code(await door.handle(visitor(owner), "project.save", { name: "p" }, request(1)))).toBe("ok");
   expect(saved()).toBe(1);
+});
+
+test("only the owner in an app session can write skills and the changes are audited", async () => {
+  const { door, visitor, owner, audit } = await start();
+  const app = visitor(owner);
+  const files = [{ path: "SKILL.md", text: "---\nname: review\ndescription: Review a patch\n---\n" }];
+  const save = { files };
+  const { session: _, ...withoutSession } = app;
+  const caller = { actor: { user: owner } };
+  const cli = { ...app, caller: { ...caller, entry: "cli", key: { id, name: "CLI", may: "read_and_run", projects: "all" } } } satisfies Visitor;
+  for (const attempted of [
+    withoutSession,
+    cli,
+    { ...app, caller: { ...caller, entry: "telegram" as const } },
+    { ...app, caller: { actor: { service: "main_agent" as const, id: "chat", setUpBy: owner }, entry: "main_agent" as const } },
+  ]) {
+    expect(code(await door.handle(attempted, "skill.save", save, request(1)))).toBe("not_allowed");
+  }
+  const added = await door.handle(app, "skill.save", save, request(1));
+  if (!added.ok) throw new Error("The skill was not added");
+  const target = { id: added.value.id };
+  expect(code(await door.handle(cli, "skill.switch", { ...target, on: false }, request(2)))).toBe("not_allowed");
+  expect(code(await door.handle(cli, "skill.delete", target, request(2)))).toBe("not_allowed");
+  expect(code(await door.handle(app, "skill.switch", { ...target, on: false }, request(2)))).toBe("ok");
+  expect(await door.handle(app, "skill.get", target)).toMatchObject({ ok: true, value: { name: "review", description: "Review a patch", on: false, files } });
+  expect(code(await door.handle(app, "skill.delete", target, request(3)))).toBe("ok");
+  expect(await door.handle(app, "skill.list", {})).toEqual({ ok: true, value: [] });
+  expect(
+    audit()
+      .filter(({ action, allowed }) => allowed && action.startsWith("skill."))
+      .map(({ action, about }) => [action, about]),
+  ).toEqual([
+    ["skill.save", target.id],
+    ["skill.switch", target.id],
+    ["skill.delete", target.id],
+  ]);
 });

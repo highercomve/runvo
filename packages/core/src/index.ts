@@ -6,5 +6,6 @@ export * from "./pipeline";
 export * from "./queue";
 export * from "./runs";
 export * from "./schedules";
+export * from "./skills";
 export * from "./trust";
 export * from "./types";

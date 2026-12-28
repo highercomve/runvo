@@ -2,6 +2,8 @@
 export type AgentHome = {
   /** The CLI's config folder. The folder of the login is mounted here. */
   config: string;
+  /** The CLI’s search path for the shared skills. */
+  skills: string;
   /** Folders below `config` that must not be shared: each gets the attempt's own folder. */
   private: string[];
   env: Record<string, string>;
@@ -15,6 +17,7 @@ export const AGENT_USER = 1000;
 export const AGENT_HOMES: Record<string, AgentHome> = {
   claude: {
     config: "/home/agent/.claude",
+    skills: "/etc/claude-code/.claude/skills",
     private: ["projects", "todos", "tasks", "plans", "sessions", "session-env", "shell-snapshots", "file-history", "statsig", "plugins", "backups", "cache", "debug", "ide", "telemetry"],
     env: {
       CLAUDE_CONFIG_DIR: "/home/agent/.claude",
@@ -26,6 +29,7 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
   },
   codex: {
     config: "/home/agent/.codex",
+    skills: "/home/agent/.agents/skills",
     private: ["sessions", "archived_sessions", "shell_snapshots", "plugins", "skills", "cache", "log", "tmp", "sqlite", "memories", "goals", "generated_skills"],
     env: { CODEX_HOME: "/home/agent/.codex", CODEX_SQLITE_HOME: "/home/agent/.codex/sqlite" },
     empty: ["rules"],
@@ -34,6 +38,7 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
   // A sign-in leaves only `antigravity-cli/antigravity-oauth-token-unified` and its `-session` there (seen by their times in the login of M0). All the rest comes from conversations.
   agy: {
     config: "/home/agent/.gemini",
+    skills: "/home/agent/.gemini/config/skills",
     private: [
       ...["conversations", "brain", "annotations", "implicit", "media_cas", "mcp", "cache", "log", "crashes", "bin", "builtin"],
       // A file with the titles of all conversations. With a folder in its place agy works without it (tested).

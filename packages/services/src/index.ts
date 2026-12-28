@@ -24,6 +24,7 @@ import { makePeople } from "./people";
 import { makePipelines } from "./pipelines";
 import { makeProjects } from "./projects";
 import { makeRuns } from "./runs";
+import { makeSkills } from "./skills";
 import { makeStarts } from "./starts";
 import { makeSystem } from "./system";
 import { makeTriggers } from "./triggers";
@@ -39,6 +40,7 @@ export function makeServices(ports: Ports): Services {
     runs: makeRuns(ports, all),
     inbox: makeInbox(ports, all),
     agents: makeAgents(ports, all),
+    skills: makeSkills(ports, all),
     people: makePeople(ports, all),
     system: makeSystem(ports, all),
     triggers: makeTriggers(ports, all),

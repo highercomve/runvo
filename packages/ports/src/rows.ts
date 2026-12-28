@@ -21,6 +21,8 @@ import type {
   RunFacts,
   RunId,
   RunState,
+  SkillContent,
+  SkillInfo,
   StepName,
   Time,
   TriggerId,
@@ -31,7 +33,12 @@ import type {
 import type { ExecutionFacts } from "@runvo/protocol";
 import type { ModelChoice } from "./outside";
 
+export type SkillSnapshot = { hash: string; entries: { name: string; revision: string }[] };
+
 export interface Tables {
+  /** Skills. Revisions are immutable, including when a skill is edited or deleted. */
+  skills: SkillInfo;
+  skill_revisions: SkillContent & { id: string; retired?: true };
   /** Projects */
   projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time };
   /** Pipelines */
@@ -121,6 +128,8 @@ export interface Tables {
     generation: number;
     /** Set for an agent step: the CLI whose login it needs. */
     agent?: AgentName;
+    /** The shared skills chosen for this execution. An empty set is saved too. */
+    skills?: SkillSnapshot;
     /** The login it was started with. */
     login?: { id: LoginId; folder: string };
     /** Which launch of the attempt this is, so that what it says can't be taken for another one's. */

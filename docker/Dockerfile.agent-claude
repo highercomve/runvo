@@ -19,6 +19,7 @@ RUN ln -s bun /usr/local/bin/bunx
 RUN npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.358 && npm cache clean --force && claude --version | grep -qF 2.1.358
 RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
 # Only our settings count (CONTRACTS 5).
+RUN install -d /etc/claude-code/.claude/skills
 COPY docker/agent-claude/managed-settings.json /etc/claude-code/managed-settings.json
 COPY --from=build /out /opt/runvo
 WORKDIR /workspace

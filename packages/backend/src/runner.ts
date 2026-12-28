@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import type { Backend } from "@runvo/ports";
-import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, STREAMS, type Terminal } from "@runvo/protocol";
+import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, SKILL_LAUNCH_TYPE, STREAMS, type Terminal } from "@runvo/protocol";
 
 import { connectShim } from "./shim";
 
@@ -18,15 +18,15 @@ export function connectRunner(socket: string): Backend {
     for (const tell of [...listeners]) tell(now);
   }
 
-  async function ask(name: string, what: unknown[], signal?: AbortSignal): Promise<Response> {
+  async function ask(name: string, body: string | ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<Response> {
     let response: Response;
     try {
       // Some answers take long: an image is fetched, a script is silent for hours. The runner has its own limits.
       response = await fetch(`http://runner/${name}`, {
         unix: socket,
         method: "POST",
-        headers: { "content-type": "application/json", [RUNNER_PROTOCOL_HEADER]: String(RUNNER_PROTOCOL_VERSION) },
-        body: JSON.stringify(what),
+        headers: { "content-type": typeof body === "string" ? "application/json" : SKILL_LAUNCH_TYPE, [RUNNER_PROTOCOL_HEADER]: String(RUNNER_PROTOCOL_VERSION) },
+        body,
         timeout: false,
         signal,
       } as RequestInit);
@@ -40,7 +40,10 @@ export function connectRunner(socket: string): Backend {
   }
 
   async function request(name: string, what: unknown[]): Promise<unknown> {
-    const response = await ask(name, what);
+    return answer(await ask(name, JSON.stringify(what)));
+  }
+
+  async function answer(response: Response) {
     try {
       return await response.json();
     } catch {
@@ -50,7 +53,7 @@ export function connectRunner(socket: string): Backend {
   }
 
   async function* stream(name: string, what: unknown[]): AsyncGenerator<unknown> {
-    const { body } = await ask(name, what);
+    const { body } = await ask(name, JSON.stringify(what));
     if (!body) return;
     const text = new TextDecoder();
     let rest = "";
@@ -100,7 +103,7 @@ export function connectRunner(socket: string): Backend {
 
   const open_terminal: RunnerRequests["open_terminal"] = async (execution) => {
     const controller = new AbortController();
-    const response = await ask("open_terminal", [execution], controller.signal);
+    const response = await ask("open_terminal", JSON.stringify([execution]), controller.signal);
     const reader = response.body?.getReader();
     let actions = Promise.resolve<unknown>(undefined);
     const input = (action: object) => {
@@ -127,5 +130,18 @@ export function connectRunner(socket: string): Backend {
     };
     return terminal;
   };
-  return { ...(Object.fromEntries(calls) as RunnerRequests), connected, connect_shim: (execution) => connectShim(dirname(socket), execution), open_terminal };
+  const launch: RunnerRequests["launch"] = async ({ skills, ...spec }) => {
+    if (!skills) return answer(await ask("launch", JSON.stringify([spec])));
+    const lines = [[spec, skills.hash], ...skills.items].values();
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const line = lines.next();
+        if (line.done) controller.close();
+        else controller.enqueue(encoder.encode(`${JSON.stringify(line.value)}\n`));
+      },
+    });
+    return answer(await ask("launch", body));
+  };
+  return { ...(Object.fromEntries(calls) as RunnerRequests), connected, connect_shim: (execution) => connectShim(dirname(socket), execution), launch, open_terminal };
 }
