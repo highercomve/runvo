@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, rmSync, unli
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { onPoint, type Point } from "@runvo/core";
+import { createStore } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { APP_DB, RUNNER_DB, readSetupState, runSetup } from "./index";
 
@@ -22,6 +23,9 @@ function workspace() {
   return { root, stateDir, volumes };
 }
 
+/** The real one keeps 512 MB free for a full disk. */
+const smallStore = (file: string, installation?: string): void => createStore(file, installation, 1024 * 1024);
+
 function fakeJournal(file: string): void {
   try {
     closeSync(openSync(file, "wx", 0o600));
@@ -40,7 +44,7 @@ describe("runSetup", () => {
     const ws = workspace();
     const sharedFolder = join(ws.root, "vol-agent-shared");
     Bun.spawnSync(["mkdir", sharedFolder]);
-    const options = { id: "inst-1", stateDir: ws.stateDir, volumes: ws.volumes, sharedFolder, createJournal: fakeJournal };
+    const options = { id: "inst-1", stateDir: ws.stateDir, volumes: ws.volumes, sharedFolder, createStore: smallStore, createJournal: fakeJournal };
     const res = await runSetup(options);
     expect(res).toEqual({ ok: true, value: { id: "inst-1", alreadyReady: false } });
     expect(readSetupState(ws.stateDir)).toEqual({ ok: true, value: { id: "inst-1", ready: true } });
@@ -62,7 +66,7 @@ describe("runSetup", () => {
 
   test("updates a ready installation by marking its new empty shared skills volume", async () => {
     const ws = workspace();
-    const options = { id: "inst-shared-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal };
+    const options = { id: "inst-shared-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal };
     expect((await runSetup(options)).ok).toBe(true);
     const sharedFolder = join(ws.root, "vol-agent-shared");
     Bun.spawnSync(["mkdir", sharedFolder]);
@@ -72,21 +76,21 @@ describe("runSetup", () => {
 
   test("updates a ready installation by marking a new empty keys volume", async () => {
     const ws = workspace();
-    expect((await runSetup({ id: "inst-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    expect((await runSetup({ id: "inst-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal })).ok).toBe(true);
     for (const name of readdirSync(ws.volumes.keys)) unlinkSync(join(ws.volumes.keys, name));
-    const updated = await runSetup({ id: "inst-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    const updated = await runSetup({ id: "inst-upgrade", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal });
     expect(updated).toEqual({ ok: true, value: { id: "inst-upgrade", alreadyReady: true } });
     expect((await openInstallation("inst-upgrade").check("keys", ws.volumes.keys)).ok).toBe(true);
   }, 60_000);
 
   test("an update asks to stop a running server before marking keys", async () => {
     const ws = workspace();
-    expect((await runSetup({ id: "inst-busy", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    expect((await runSetup({ id: "inst-busy", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal })).ok).toBe(true);
     for (const name of readdirSync(ws.volumes.keys)) unlinkSync(join(ws.volumes.keys, name));
     const { openStore } = await import("@runvo/db");
-    const running = openStore(join(ws.volumes.app, APP_DB), "inst-busy");
+    const running = openStore(join(ws.volumes.app, APP_DB), "inst-busy", 1024 * 1024);
     try {
-      const update = await runSetup({ id: "inst-busy", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+      const update = await runSetup({ id: "inst-busy", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal });
       expect(update).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("./start stop") }] });
     } finally {
       running.close();
@@ -95,13 +99,13 @@ describe("runSetup", () => {
 
   test("a lost keys volume explains recovery", async () => {
     const ws = workspace();
-    expect((await runSetup({ id: "inst-lost-keys", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    expect((await runSetup({ id: "inst-lost-keys", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal })).ok).toBe(true);
     const { openStore } = await import("@runvo/db");
-    const db = openStore(join(ws.volumes.app, APP_DB), "inst-lost-keys");
+    const db = openStore(join(ws.volumes.app, APP_DB), "inst-lost-keys", 1024 * 1024);
     db.change((tx) => tx.table("settings").add({ id: "keys", value: { version: 1 } }));
     db.close();
     for (const name of readdirSync(ws.volumes.keys)) unlinkSync(join(ws.volumes.keys, name));
-    const update = await runSetup({ id: "inst-lost-keys", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    const update = await runSetup({ id: "inst-lost-keys", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal });
     expect(update).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("Restore a backup into a new folder") }] });
   }, 60_000);
 
@@ -114,13 +118,13 @@ describe("runSetup", () => {
         if (point === stopAt) throw boom;
       });
 
-      await expect(runSetup({ id: "inst-crash", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).rejects.toThrow(boom.message);
+      await expect(runSetup({ id: "inst-crash", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal })).rejects.toThrow(boom.message);
       // Not ready yet!
       expect(readSetupState(ws.stateDir)).toEqual({ ok: true, value: { id: "inst-crash", ready: false } });
 
       // Clear crash hook and resume setup.
       onPoint(() => {});
-      const resumed = await runSetup({ id: "inst-crash", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+      const resumed = await runSetup({ id: "inst-crash", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal });
       expect(resumed).toEqual({ ok: true, value: { id: "inst-crash", alreadyReady: false } });
       expect(readSetupState(ws.stateDir)).toEqual({ ok: true, value: { id: "inst-crash", ready: true } });
       expect(existsSync(join(ws.volumes.app, APP_DB))).toBe(true);
@@ -131,7 +135,6 @@ describe("runSetup", () => {
 
   test("finishes a half-made database when killed inside createStore", async () => {
     const ws = workspace();
-    const { createStore } = await import("@runvo/db");
     const appDb = join(ws.volumes.app, APP_DB);
 
     // Simulate a crash inside createStore that leaves an empty/partial app.db file behind.
@@ -147,22 +150,22 @@ describe("runSetup", () => {
     let called = false;
     const realFinish = (file: string): void => {
       called = true;
-      createStore(file);
+      smallStore(file);
     };
     const res = await runSetup({ id: "inst-half", stateDir: ws.stateDir, volumes: ws.volumes, createStore: realFinish, createJournal: fakeJournal });
     expect(res).toEqual({ ok: true, value: { id: "inst-half", alreadyReady: false } });
     expect(called).toBe(true);
     const { openStore } = await import("@runvo/db");
-    const store = openStore(appDb);
+    const store = openStore(appDb, undefined, 1024 * 1024);
     store.close();
   }, 60_000);
 
   test("locks the installation if a database or marker goes missing after ready (row 84)", async () => {
     const ws = workspace();
-    expect((await runSetup({ id: "inst-ready", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    expect((await runSetup({ id: "inst-ready", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal })).ok).toBe(true);
 
     unlinkSync(join(ws.volumes.runner, RUNNER_DB));
-    const missingDb = await runSetup({ id: "inst-ready", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    const missingDb = await runSetup({ id: "inst-ready", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal });
     expect(missingDb.ok).toBe(false);
     expect(existsSync(join(ws.volumes.runner, RUNNER_DB))).toBe(false);
   }, 60_000);
@@ -170,7 +173,7 @@ describe("runSetup", () => {
   test("refuses a volume belonging to another installation and writes nothing (row 85)", async () => {
     const ws1 = workspace();
     const ws2 = workspace();
-    expect((await runSetup({ id: "inst-first", stateDir: ws1.stateDir, volumes: ws1.volumes, createJournal: fakeJournal })).ok).toBe(true);
+    expect((await runSetup({ id: "inst-first", stateDir: ws1.stateDir, volumes: ws1.volumes, createStore: smallStore, createJournal: fakeJournal })).ok).toBe(true);
 
     const beforeApp = readdirSync(ws1.volumes.app);
     // Point the second installation at the first installation's app volume.
@@ -178,6 +181,7 @@ describe("runSetup", () => {
       id: "inst-second",
       stateDir: ws2.stateDir,
       volumes: { ...ws2.volumes, app: ws1.volumes.app },
+      createStore: smallStore,
       createJournal: fakeJournal,
     });
     expect(res.ok).toBe(false);
@@ -188,15 +192,15 @@ describe("runSetup", () => {
 
   test("refuses a different id in the same stateDir", async () => {
     const ws = workspace();
-    expect((await runSetup({ id: "inst-a", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal })).ok).toBe(true);
-    const res = await runSetup({ id: "inst-b", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    expect((await runSetup({ id: "inst-a", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal })).ok).toBe(true);
+    const res = await runSetup({ id: "inst-b", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal });
     expect(res.ok).toBe(false);
   }, 60_000);
 
   test("refuses non-empty volume without marker", async () => {
     const ws = workspace();
     writeFileSync(join(ws.volumes.files, "stray"), "x");
-    const res = await runSetup({ id: "inst-c", stateDir: ws.stateDir, volumes: ws.volumes, createJournal: fakeJournal });
+    const res = await runSetup({ id: "inst-c", stateDir: ws.stateDir, volumes: ws.volumes, createStore: smallStore, createJournal: fakeJournal });
     expect(res.ok).toBe(false);
   });
 });

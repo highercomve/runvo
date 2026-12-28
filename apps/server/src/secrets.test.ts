@@ -23,8 +23,8 @@ async function rig(secrets: Record<string, string>) {
   const folder = mkdtempSync(join(tmpdir(), "runvo-secrets-"));
   made.push(folder);
   for (const name of ["keys", "logs", "files"]) mkdirSync(join(folder, name));
-  createStore(join(folder, "app.db"));
-  const store = openStore(join(folder, "app.db"));
+  createStore(join(folder, "app.db"), undefined, 1024 * 1024);
+  const store = openStore(join(folder, "app.db"), undefined, 1024 * 1024);
   const logs = openLogs(join(folder, "logs"));
   const backend = fakeBackend();
   const clock = fakeClock();

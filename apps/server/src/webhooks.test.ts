@@ -52,8 +52,8 @@ async function fixture({ usePrivate = true, disk = false, resolveHost }: { usePr
     server.closeAllConnections();
     server.close();
   });
-  if (disk) createStore(file);
-  let store = disk ? openStore(file) : fakeStore();
+  if (disk) createStore(file, undefined, 1024 * 1024);
+  let store = disk ? openStore(file, undefined, 1024 * 1024) : fakeStore();
   const ports = { clock, webhooks, files: fakeFiles(), logs: fakeLogs(), backend: fakeBackend() };
   const open = () => makeServices({ ...ports, store, vault: value(openVault(store, root)) });
   let services = open();
@@ -154,7 +154,7 @@ async function fixture({ usePrivate = true, disk = false, resolveHost }: { usePr
       try {
         await between(file);
       } finally {
-        store = openStore(file);
+        store = openStore(file, undefined, 1024 * 1024);
         services = open();
       }
     },
@@ -605,7 +605,7 @@ test("a process killed at the run commit leaves one webhook for the next process
       import { makeServices } from "@runvo/services";
       import { realClock } from "./clock";
       const [file, run] = process.argv.slice(1);
-      const store = openStore(file);
+      const store = openStore(file, undefined, 1024 * 1024);
       const services = makeServices({ store, clock: realClock, files: fakeFiles(), logs: fakeLogs(), backend: fakeBackend() });
       onPoint((point) => { if (point === "server.event_saved") process.kill(process.pid, "SIGKILL"); });
       store.change((tx) => {

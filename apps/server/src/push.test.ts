@@ -130,8 +130,8 @@ async function fixture() {
   const clock = fakeClock();
   const remote = pushServer(clock);
   const ports = { clock, push: remote.push, files: fakeFiles(), logs: fakeLogs(), backend: fakeBackend() };
-  createStore(file);
-  let store = openStore(file);
+  createStore(file, undefined, 1024 * 1024);
+  let store = openStore(file, undefined, 1024 * 1024);
   let services = makeServices({ ...ports, store, vault: takeValue(openVault(store, root)) });
   let worker: ReturnType<typeof services.runs.work> | undefined;
   cleanups.push(async () => {
@@ -206,7 +206,7 @@ async function fixture() {
       try {
         await between?.();
       } finally {
-        store = openStore(file);
+        store = openStore(file, undefined, 1024 * 1024);
         const vault = takeValue(openVault(store, root));
         if (keys === "unreadable")
           vault.open = () => {
@@ -466,7 +466,7 @@ test("a process killed immediately after the Inbox commit leaves the push job fo
       import { makeServices } from "@runvo/services";
       import { realClock } from "./clock";
       const [file, user] = process.argv.slice(1);
-      const store = openStore(file);
+      const store = openStore(file, undefined, 1024 * 1024);
       const services = makeServices({ store, clock: realClock, files: fakeFiles(), logs: fakeLogs(), backend: fakeBackend() });
       onPoint((point) => { if (point === "server.event_saved") process.kill(process.pid, "SIGKILL"); });
       store.change((tx) => services.inbox.ask(tx, { kind: "question", text: "Only in the Inbox", mayAnswer: [user] }));
