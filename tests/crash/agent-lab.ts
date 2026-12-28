@@ -265,4 +265,9 @@ steps:
     const before = existsSync(this.clock) ? Number(readFileSync(this.clock, "utf8")) : 0;
     writeFileSync(this.clock, String(before + minutes * 60_000));
   }
+  /** A server that has the same time as the containers again. */
+  async realTime() {
+    writeFileSync(this.clock, "0");
+    await this.server();
+  }
 }

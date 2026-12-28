@@ -236,3 +236,30 @@ row("row 59 · the power also takes the conversation: Resume tells the agent wha
   for (const known of ["Do 59-record.", "- echo result-59", "mid-turn-59"]) expect(heard[2]).toContain(known);
   expect(await lab.decisions("59-record")).toEqual(["allow"]);
 });
+
+// Last, since a container that starts after it looks a day old to this server.
+row("an answer a day later: the container was given back, and a new one goes on in the same conversation", async () => {
+  await lab.realTime();
+  const run = await lab.start("day", [ASK, "say complete"]);
+  const waiting = await lab.state(run, "waiting_input");
+  const [execution] = waiting.executions;
+  const question = await inbox(run, "question");
+  const container = await lab.container(execution);
+  lab.skip(9);
+  await settle();
+  expect(await docker("inspect", "--format", "{{.State.Running}}", container)).toBe("true");
+  lab.skip(2);
+  await lab.isOver(execution);
+  lab.skip(24 * 60);
+  await lab.server();
+  expect((await lab.state(run, "waiting_input")).executions).toEqual(waiting.executions);
+  expect((await requestsOf(run)).map(({ id }) => id)).toEqual([question.id]);
+
+  await lab.call("inbox.answer", { id: question.id, text: "tomorrow" });
+  const done = await lab.state(run, "succeeded");
+  expect(done.attempt).toBe(waiting.attempt);
+  expect(done.executions).toHaveLength(2);
+  const heard = await lab.messages("day");
+  expect(heard).toEqual(["Do day.", answered("tomorrow")]);
+  expect(await lab.conversations(execution ?? "")).toEqual([heard]);
+});
