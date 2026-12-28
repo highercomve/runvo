@@ -1,4 +1,4 @@
-// A small program in the image: asks agy which models this login may use, with their levels. It tells that only at the start of a conversation.
+// Questions to agy share a temporary home. Models are reported at the start of an ACP conversation.
 import { cp, mkdir, mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,12 @@ const folder = ".gemini/antigravity-cli";
 await mkdir(join(home, folder), { recursive: true });
 for (const file of ["antigravity-oauth-token-unified", "antigravity-oauth-token-unified-session"]) await cp(join(homedir(), folder, file), join(home, folder, file));
 // "/" belongs to root, so nobody can have left settings there that agy would load.
-const cli = Bun.spawn(["agy", "acp"], { cwd: "/", env: { ...process.env, HOME: home }, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+const options = { cwd: "/", env: { ...process.env, HOME: home }, stderr: "ignore" } as const;
+if (process.argv[2] === "usage") {
+  const cli = Bun.spawn(["agy", "-p", "/usage"], { ...options, stdin: "ignore", stdout: "inherit" });
+  process.exit(await cli.exited);
+}
+const cli = Bun.spawn(["agy", "acp"], { ...options, stdin: "pipe", stdout: "pipe" });
 const ask = (id: number, method: string, params: object) => cli.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
 ask(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });
 ask(2, "session/new", { cwd: "/", mcpServers: [] });

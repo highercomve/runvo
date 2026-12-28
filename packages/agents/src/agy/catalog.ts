@@ -2,6 +2,7 @@ import { ok, type Result, refuse } from "@runvo/core";
 import type { AccountFacts, DriverFacts, ModelChoice } from "@runvo/ports";
 import { jsonIn } from "../claude/messages";
 import { opened } from "./messages";
+import { usage } from "./usage";
 
 /** Seen in M0: the first for the work, the second for signing in and renewing the login. */
 const hosts = ["daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com"];
@@ -14,6 +15,7 @@ const facts: DriverFacts = {
 
 export const agyEntry = {
   facts,
+  usage,
   models: {
     /** `models.ts` in the image, since `agy models` doesn't tell levels apart from models. */
     command: ["bun", "/opt/runvo/agy-models.js"],

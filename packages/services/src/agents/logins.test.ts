@@ -210,8 +210,12 @@ test("the models are those of the CLI; the last list stays when it can't be aske
   expect(await choices()).toMatchObject({ ok: true, value: { models: list } });
   s.world.logins.models.set("claude", "nonsense");
   expect(await choices(true)).toMatchObject({ ok: true, value: { models: list } });
+  const opened = await s.services().agents["agent.sign_in"](who, { agent: "claude" }, s.next());
+  if (!opened.ok) throw new Error("no terminal");
   s.world.logins.models.set("claude", '[{"id":"new","name":"New"}]');
   expect(await choices(true)).toMatchObject({ ok: true, value: { models: [{ id: "new" }] } });
+  expect(s.services().agents.terminal(opened.value.terminal)).toBeDefined();
+  s.world.logins.signIn(opened.value.terminal as ExecutionId);
   await s.press("restart_step", "one");
   await s.quiet();
 });

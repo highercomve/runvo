@@ -48,6 +48,7 @@ export type Job = {
     | { do: "end_tool_check"; execution: ExecutionId; stopped?: string }
     | { do: "tool_sign_in" | "tool_test"; login: LoginId }
     | { do: "ask_models"; login: LoginId }
+    | { do: "ask_usage" | "stop_usage"; login: LoginId; execution: ExecutionId }
     /** Ends what isn't a step, and removes the folder as soon as no step works with it. */
     | { do: "clean_login"; login: LoginId; folder: string; executions: ExecutionId[]; block?: boolean }
     | { do: "block_secret"; secret: import("@runvo/core").SecretId; version: number; executions: ExecutionId[] };

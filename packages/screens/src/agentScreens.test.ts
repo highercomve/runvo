@@ -344,6 +344,12 @@ describe("openAgents", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.now().models[login]?.is).toBe("ready");
 
+    await screen.askUsage(login);
+    expect(fake.calls.filter(({ action }) => action === "agent.refresh_usage").map(({ input }) => input)).toEqual([
+      { login, refresh: "stale" },
+      { login, refresh: "now" },
+    ]);
+
     await screen.loadModels(login, true);
     expect(fake.calls.some((c) => c.action === "agent.choices" && (c.input as { askAgain?: boolean }).askAgain === true)).toBe(true);
 

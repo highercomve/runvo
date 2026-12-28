@@ -1,7 +1,7 @@
 import type * as api from "@runvo/api";
-import type { Client } from "@runvo/client";
+import type { Client, Loaded } from "@runvo/client";
 import { openAgents, showHiddenChars } from "@runvo/screens";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
 
@@ -12,6 +12,87 @@ const STATE_INFO: Record<api.AgentView["state"], { label: string; bg: string; co
   checking: { label: "Checking", bg: "var(--busy-soft)", color: "var(--busy)", border: "var(--busy)" },
   other_account: { label: "Other account", bg: "var(--asks-soft)", color: "var(--asks-ink)", border: "var(--asks)" },
 };
+
+function ago(milliseconds: number) {
+  const minutes = Math.floor(Math.max(0, milliseconds) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
+  return `${Math.floor(minutes / 1440)} d ago`;
+}
+
+function resetsIn(milliseconds: number) {
+  if (milliseconds <= 0) return "Reset passed";
+  if (milliseconds < 3_600_000) return `Resets in ${Math.ceil(milliseconds / 60_000)} min`;
+  return `Resets in ${Math.ceil(milliseconds / 3_600_000)} h`;
+}
+
+const usagePercent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+function SubscriptionUsage({ usage, askAgain }: { usage?: Loaded<api.AgentUsage>; askAgain: () => void }) {
+  const [now, setNow] = useState(Date.now);
+  const answer = usage?.is === "ready" ? usage.value : undefined;
+  useEffect(() => {
+    if (!answer?.windows.length) return;
+    const next = Math.min(now + 30_000, ...answer.windows.flatMap(({ resetsAt }) => (resetsAt !== undefined && resetsAt > now ? [resetsAt] : [])));
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()));
+    return () => clearTimeout(timer);
+  }, [answer, now]);
+  return (
+    <section className="space-y-2 pt-2 border-t" style={{ borderColor: "var(--line)" }} aria-label="Subscription usage">
+      <h3 className="text-sm font-semibold">Subscription usage</h3>
+      {answer?.windows.length ? (
+        <ul className="list-none p-0 space-y-3">
+          {answer.windows.map(({ name, used, counts, resetsAt }) => {
+            const current = resetsAt !== undefined && resetsAt <= now ? undefined : used;
+            const warning = current !== undefined && current >= 90;
+            return (
+              <li key={`${name}/${counts}/${resetsAt}`} className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+                  <span className="font-semibold break-words min-w-0">{showHiddenChars(name)}</span>
+                  <span>{current === undefined ? "Usage unknown" : `${usagePercent.format(current)}% used`}</span>
+                </div>
+                {current !== undefined ? (
+                  <meter className={warning ? "usage-meter usage-meter-warning" : "usage-meter"} min={0} max={100} value={current} aria-label={showHiddenChars(name)} />
+                ) : (
+                  <div aria-hidden="true" className="usage-meter" />
+                )}
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs break-words" style={{ color: "var(--muted)" }}>
+                  {resetsAt !== undefined ? (
+                    <time dateTime={new Date(resetsAt).toISOString()} title={new Date(resetsAt).toLocaleString(undefined, { timeZoneName: "short" })}>
+                      {resetsIn(resetsAt - now)}
+                    </time>
+                  ) : null}
+                  {counts !== "all" ? <span className="min-w-0">{counts.map(showHiddenChars).join(", ")}</span> : null}
+                  {warning ? (
+                    <span className="font-semibold" style={{ color: "var(--asks-ink)" }}>
+                      Nearly used up
+                    </span>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : usage?.is === "failed" ? (
+        <ProblemsList problems={usage.problems} title="Could not load usage" />
+      ) : (
+        <p className="text-xs" style={{ color: "var(--muted)" }}>
+          {!usage || usage.is === "loading" || answer?.checking ? "Checking usage…" : answer?.failed ? "This CLI didn't say what is left." : "Usage is unavailable."}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs" style={{ color: "var(--muted)" }}>
+          {answer?.at !== undefined ? <p>Asked {ago(now - answer.at)}</p> : null}
+          {answer?.failed && answer.at !== undefined ? <p>The latest check failed.</p> : null}
+        </div>
+        <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[34px]" disabled={answer?.checking} onClick={askAgain}>
+          Ask again
+        </button>
+      </div>
+    </section>
+  );
+}
 
 export function AgentsPage({
   client,
@@ -234,6 +315,7 @@ export function AgentsPage({
                       )}
                     </div>
                   ) : null}
+                  {agent.state === "ready" || agent.state === "quota" ? <SubscriptionUsage usage={state.usage[agent.login]} askAgain={() => void screen?.askUsage(agent.login)} /> : null}
                 </section>
               );
             })}

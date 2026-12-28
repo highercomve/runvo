@@ -53,8 +53,8 @@ export interface Agents extends Handles<"agent"> {
   /** Ends containers in which an agent only waits for a person. Its step goes on in a new one after the answer. */
   rest(): Promise<void>;
   /** Works on a job of a login. Answers after how many milliseconds it wants to be called again. */
-  perform(job: Extract<Job["job"], { do: "sign_in" | "ask_models" | "clean_login" }>): Promise<number | undefined>;
-  /** For "Stop everything": ends every open sign-in and answers with their folders. `signInsEnded` tells the system when one is quiet. */
+  perform(job: Extract<Job["job"], { do: "sign_in" | "ask_models" | "ask_usage" | "stop_usage" | "clean_login" }>): Promise<number | undefined>;
+  /** Ends open sign-ins and usage checks, and returns what "Stop everything" must wait for. */
   stopSignIns(tx: Tx): string[];
   /** The execution behind the terminal of an open sign-in. Undefined too while the app is locked or a standby copy. */
   terminal(id: string): c.ExecutionId | undefined;

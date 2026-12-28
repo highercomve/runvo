@@ -13,6 +13,9 @@ export type AgentHistory = { items: { call?: string; text?: string }[]; missing:
 /** Evidence the current CLI conversation must contain. Message ids name commands, which may include several answers. */
 export type SessionCheck = { turns: { message?: string; ended: boolean; nativeTurn?: string }[]; call?: string };
 
+/** Model names or families as reported by the CLI, or every model of that CLI. */
+export type UsageWindow = { name: string; used: number; resetsAt?: Time; counts: "all" | string[] };
+
 export type AgentUse = { calls: number; milliseconds: number };
 /** The shim spool, read in order within one launch. */
 export type AgentSpoolEvent = { number: number; at: Time } & (

@@ -44,6 +44,7 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "expire_approval",
   "stop",
   "stop_explanation",
+  "stop_usage",
   "raise_epoch",
   "lock_runner",
   "schedule_due",
@@ -554,6 +555,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       }
       case "sign_in":
       case "ask_models":
+      case "ask_usage":
+      case "stop_usage":
       case "clean_login": {
         const wait = await all().agents.perform(job);
         return wait === undefined ? task.done() : task.again(wait);

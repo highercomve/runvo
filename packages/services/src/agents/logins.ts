@@ -11,7 +11,7 @@ const TOO_LATE = "This sign-in can't be used any more. Sign in again.";
 type LaunchSpec = Parameters<Backend["launch"]>[0];
 type Login = Row<"logins">;
 type SignIn = NonNullable<Login["signIn"]>;
-type LoginJob = Extract<Job["job"], { do: "sign_in" | "ask_models" | "clean_login" }>;
+type LoginJob = Extract<Job["job"], { do: "sign_in" | "ask_models" | "ask_usage" | "stop_usage" | "clean_login" }>;
 
 export async function openLoginTerminal(
   { store, backend }: Pick<Ports, "store" | "backend">,
@@ -105,6 +105,26 @@ export function removeFolder(tx: Tx, login: LoginId, folder: string, executions:
 
 export const askModels = (tx: Tx, login: LoginId) => tx.jobs.add({ key: `ask_models:${login}:now`, job: { do: "ask_models", login } });
 
+/** Only page opens look at the age of a successful answer. Automatic requests also respect the last failure. */
+export function askUsage(tx: Tx, clock: Clock, id: LoginId, when: "stale" | "now" | "limit", folder?: string) {
+  if (when !== "now" && tx.table("settings").get("stop_all")) return;
+  const row = tx.table("logins").get(id);
+  if (!row?.folder || row.expired || row.signIn || row.usageAsk || (folder !== undefined && folder !== row.folder)) return;
+  const fresh = (at?: number) => at !== undefined && clock.now() - at < 10 * MINUTE;
+  if ((when !== "now" && fresh(row.usageFailedAt)) || (when === "stale" && fresh(row.usage?.at))) return;
+  const execution = clock.newId() as ExecutionId;
+  changeLogin(tx, clock, id, { usageAsk: { execution } });
+  tx.jobs.add({ key: `ask_usage:${execution}`, job: { do: "ask_usage", login: id, execution } });
+}
+
+export function stopUsage(tx: Tx, clock: Clock, id: LoginId, question: NonNullable<Login["usageAsk"]>) {
+  const { execution } = question;
+  changeLogin(tx, clock, id, { usageAsk: question.started ? { ...question, stopping: true } : undefined });
+  if (!question.started) return [];
+  tx.jobs.add({ key: `stop_usage:${execution}`, job: { do: "stop_usage", login: id, execution } });
+  return [`usage/${execution}`];
+}
+
 /** A short question to a CLI, in a container of its own. Asking again for the same execution is the same question. */
 function question(kind: "ask_cli" | "account_check", execution: ExecutionId, agent: AgentName, login: { id: LoginId; folder: string }, command: string[], agents: AgentCatalog): LaunchSpec {
   return {
@@ -126,21 +146,30 @@ function question(kind: "ask_cli" | "account_check", execution: ExecutionId, age
   };
 }
 
-/** The work behind a sign-in and the list of models. Each answers after how many milliseconds it wants to be called again; nothing means that it is done. */
-export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () => Services) {
+/** The work behind sign-ins, model lists and usage. Each answers after how many milliseconds it wants to be called again; nothing means that it is done. */
+export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () => Services, opening: (id: LoginId) => boolean) {
   const rowOf = (id: LoginId) => store.read((tx) => tx.table("logins").get(id));
 
   /** What the CLI printed, a refusal, or "wait". */
-  async function ask(spec: LaunchSpec): Promise<{ output: string } | { problem: string } | "wait"> {
+  async function ask(spec: LaunchSpec, retryDiskFull = true): Promise<{ output: string; succeeded: boolean } | { problem: string } | "wait"> {
     const launched = await backend.launch(spec);
-    if (!launched.admitted) return launched.again && launched.why !== "login_changed" ? "wait" : { problem: TOO_LATE };
+    if (!launched.admitted) {
+      const retry = launched.again && launched.why !== "login_changed" && (retryDiskFull || launched.why !== "disk_full");
+      return retry ? "wait" : { problem: TOO_LATE };
+    }
     const facts = launched.facts ?? (await backend.inspect(spec.execution));
     if (!facts || facts.state === "possibly_started" || facts.state === "running") return "wait";
     if (facts.state === "never_started" || facts.cleaned) return { problem: facts.why ?? "The agent couldn't be asked." };
     const lines: string[] = [];
     for await (const line of backend.read_log(spec.execution, 0)) if (line.stream === "out") lines.push(line.text);
-    return { output: lines.join("\n") };
+    return { output: lines.join("\n"), succeeded: facts.ending?.known === true && facts.ending.success && !facts.logGap };
   }
+  async function stop(execution: ExecutionId) {
+    await backend.stop(execution, "stopped");
+    const state = (await backend.inspect(execution))?.state;
+    return state !== "running" && state !== "possibly_started";
+  }
+  const expired = async (execution: ExecutionId): Promise<{ problem: string } | "wait"> => ((await stop(execution)) ? { problem: TOO_LATE } : "wait");
   const cleanUp = (tx: Tx, execution: ExecutionId) => tx.jobs.add({ key: `cleanup_check:${execution}`, job: { do: "cleanup_check", execution, disposition: "saved" } });
 
   async function signIn({ login: id }: Extract<LoginJob, { do: "sign_in" }>): Promise<number | undefined> {
@@ -163,6 +192,7 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
       });
       return 0;
     }
+    if (row.asking) return SECOND;
     if (now.step === "asking" && now.check) {
       const { command, read } = agents.account(row.agent);
       const { check } = now;
@@ -183,29 +213,41 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
       change((tx) => dropSignIn(tx, clock, id, now, TOO_LATE));
       return undefined;
     }
-    change((tx, { asking, folder, madeBy }) => {
+    change((tx, { asking, folder, madeBy, account: previous }) => {
       const { account } = now;
       if (folder !== undefined && folder !== now.folder) removeFolder(tx, id, folder, [madeBy, asking]);
-      changeLogin(tx, clock, id, { folder: now.folder, madeBy: now.execution, account, signIn: undefined, expired: undefined, problem: undefined, asking: undefined });
+      changeLogin(tx, clock, id, {
+        folder: now.folder,
+        madeBy: now.execution,
+        account,
+        signIn: undefined,
+        expired: undefined,
+        problem: undefined,
+        asking: undefined,
+        ...((account === undefined || previous !== account) && { usage: undefined, usageFailedAt: undefined }),
+      });
       signedIn(tx, clock, row.agent);
       askModels(tx, id);
+      askUsage(tx, clock, id, "now");
     });
     return undefined;
   }
 
   async function models({ login: id }: Extract<LoginJob, { do: "ask_models" }>): Promise<number | undefined> {
     const row = rowOf(id);
-    if (!row?.folder || row.expired || !agents) return undefined;
+    if (!row?.folder || !agents || (row.expired && !row.asking)) return undefined;
+    if (!row.asking && (row.usageAsk || opening(id) || row.signIn?.step === "asking" || row.signIn?.step === "use")) return SECOND;
     const { folder } = row;
     const execution = row.asking ?? (clock.newId() as ExecutionId);
     if (!row.asking) store.change((tx) => changeLogin(tx, clock, id, { asking: execution }));
     const { command, read } = agents.models(row.agent);
-    const answer = await ask(question("ask_cli", execution, row.agent, { id, folder }, command, agents));
+    const answer = row.expired ? await expired(execution) : await ask(question("ask_cli", execution, row.agent, { id, folder }, command, agents));
     if (answer === "wait") return SECOND;
     const found = "output" in answer ? read(answer.output) : undefined;
     store.change((tx) => {
       cleanUp(tx, execution);
-      if (tx.table("logins").get(id)?.asking !== execution) return;
+      const current = tx.table("logins").get(id);
+      if (!current?.folder || current.asking !== execution) return;
       // What is stored stays when the CLI can't be asked.
       changeLogin(tx, clock, id, { asking: undefined, ...(found?.ok && { models: found.value, modelsAt: clock.now() }) });
       tx.jobs.add({ key: `ask_models:${id}`, notBefore: clock.now() + DAY, job: { do: "ask_models", login: id } });
@@ -213,14 +255,49 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
     return undefined;
   }
 
+  async function usage({ login: id, execution }: Extract<LoginJob, { do: "ask_usage" | "stop_usage" }>): Promise<number | undefined> {
+    const row = rowOf(id);
+    if (row?.usageAsk?.execution !== execution || row.usageAsk.stopping || !row.folder || !agents) return;
+    if (row.asking || opening(id)) return SECOND;
+    if (!row.usageAsk.started) {
+      if (row.signIn || row.expired) {
+        store.change((tx) => changeLogin(tx, clock, id, { usageAsk: undefined }));
+        return;
+      }
+      store.change((tx) => changeLogin(tx, clock, id, { usageAsk: { execution, started: true } }));
+    }
+    const { command, read } = agents.usage(row.agent);
+    const answer = await (row.expired ? expired(execution) : ask(question("ask_cli", execution, row.agent, { id, folder: row.folder }, command, agents), false)).catch(() => null);
+    if (answer === "wait") return SECOND;
+    const at = clock.now();
+    const found = answer && "output" in answer && answer.succeeded ? read(answer.output, at) : undefined;
+    store.change((tx) => {
+      const current = tx.table("logins").get(id);
+      if (current?.usageAsk?.execution !== execution || current.usageAsk.stopping || !current.folder) return;
+      if (!answer) {
+        changeLogin(tx, clock, id, { usageFailedAt: at });
+        stopUsage(tx, clock, id, current.usageAsk);
+        return;
+      }
+      cleanUp(tx, execution);
+      changeLogin(tx, clock, id, {
+        usageAsk: undefined,
+        ...(found?.ok ? { usage: { windows: found.value, at }, usageFailedAt: undefined } : { usageFailedAt: at }),
+      });
+    });
+  }
+
   async function clean({ login, folder, executions, block }: Extract<LoginJob, { do: "clean_login" }>): Promise<number | undefined> {
     if (block) await backend.block({ login, folder, version: 0 });
-    for (const execution of executions) {
-      await backend.stop(execution, "stopped");
-      const facts = await backend.inspect(execution);
-      if (facts?.state === "running" || facts?.state === "possibly_started") return SECOND;
-    }
-    store.change((tx) => signInEnded(tx, clock.now(), folder));
+    for (const execution of executions) if (!(await stop(execution))) return SECOND;
+    store.change((tx) => {
+      signInEnded(tx, clock.now(), folder);
+      const row = tx.table("logins").get(login);
+      if (!row || row.folder) return;
+      const models = row.asking && executions.includes(row.asking);
+      const usage = row.usageAsk && executions.includes(row.usageAsk.execution);
+      if (models || usage) changeLogin(tx, clock, login, { ...(models && { asking: undefined }), ...(usage && { usageAsk: undefined }) });
+    });
     const used = store.read((tx) =>
       tx
         .table("executions")
@@ -235,9 +312,18 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
 
   return async (job: LoginJob): Promise<number | undefined> => {
     if (job.do === "clean_login") return clean(job);
+    if (job.do === "stop_usage") {
+      if (!(await stop(job.execution))) return SECOND;
+      store.change((tx) => {
+        if (tx.table("logins").get(job.login)?.usageAsk?.execution === job.execution) changeLogin(tx, clock, job.login, { usageAsk: undefined });
+        cleanUp(tx, job.execution);
+        signInEnded(tx, clock.now(), `usage/${job.execution}`);
+      });
+      return;
+    }
     // Nothing starts then, so there is nobody to ask.
     if (all().system.locked() !== undefined || all().system.standby()) return MINUTE;
-    return job.do === "sign_in" ? signIn(job) : models(job);
+    return job.do === "sign_in" ? signIn(job) : job.do === "ask_models" ? models(job) : usage(job);
   };
 }
 

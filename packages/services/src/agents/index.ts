@@ -6,7 +6,7 @@ import { agentLimit, apply, mark, readyLogin, workingWith } from "../runs/change
 import { stopExplanation } from "../runs/explainer";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { makeLines } from "./line";
-import { askModels, changeLogin, dropSignIn, ensureLogin, makeLoginJobs, openLoginTerminal, removeFolder } from "./logins";
+import { askModels, askUsage, changeLogin, dropSignIn, ensureLogin, makeLoginJobs, openLoginTerminal, removeFolder, stopUsage } from "./logins";
 import { makeSavedAgents } from "./saved";
 import { agentStepsOf } from "./steps";
 
@@ -62,7 +62,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
     let began = false;
     for (const until = clock.now() + ANSWER; clock.now() < until; ) {
       const now = store.read((tx) => tx.table("logins").get(id));
-      if (!now || now.modelsAt !== modelsAt || (began && !now.asking)) return;
+      if (!now || now.modelsAt !== modelsAt || (!now.asking && (began || now.signIn?.step === "asking" || now.signIn?.step === "use"))) return;
       began ||= now.asking !== undefined;
       await new Promise<void>((done) => void clock.after(LOOK, done));
     }
@@ -75,7 +75,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       // One that waited for "is this the right account?" is given up by signing in again.
       const before = tx.table("logins").get(login.id)?.signIn;
       if (before) dropSignIn(tx, clock, login.id, before);
-      changeLogin(tx, clock, login.id, { signIn });
+      changeLogin(tx, clock, login.id, { signIn, usageAsk: undefined });
       tx.jobs.add({ key: `sign_in:${login.id}`, job: { do: "sign_in", login: login.id } });
       return ok({ terminal: signIn.execution });
     });
@@ -100,7 +100,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       });
       for (const { id } of waiting) await backend.stop(id, "stopped");
     },
-    perform: makeLoginJobs(ports, all),
+    perform: makeLoginJobs(ports, all, (id) => opening.has(id)),
     terminal(id) {
       if (all().system.locked() !== undefined || all().system.standby()) return undefined;
       const logins = store.read((tx) => tx.table("logins").find());
@@ -110,10 +110,13 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       tx
         .table("logins")
         .find()
-        .flatMap(({ id, signIn }) => {
-          if (signIn?.step !== "terminal" && signIn?.step !== "asking") return [];
-          dropSignIn(tx, clock, id, signIn, "The sign-in was stopped. Open it again.");
-          return [signIn.folder];
+        .flatMap(({ id, signIn, usageAsk }) => {
+          const stopping = usageAsk ? stopUsage(tx, clock, id, usageAsk) : [];
+          if (signIn?.step === "terminal" || signIn?.step === "asking") {
+            dropSignIn(tx, clock, id, signIn, "The sign-in was stopped. Open it again.");
+            stopping.push(signIn.folder);
+          }
+          return stopping;
         }),
 
     async "agent.list"() {
@@ -127,11 +130,29 @@ export const makeAgents: Make<Agents> = (ports, all) => {
         }),
       );
     },
+    async "agent.refresh_usage"(_who, { login: id, refresh }) {
+      return store.change((tx) => {
+        if (!tx.table("logins").get(id)) return missing();
+        if (agents && !opening.has(id) && all().system.locked() === undefined && !all().system.standby()) askUsage(tx, clock, id, refresh);
+        return ok(null);
+      });
+    },
+    async "agent.usage"(_who, { login: id }) {
+      const row = store.read((tx) => tx.table("logins").get(id));
+      if (!row) return missing();
+      const now = clock.now();
+      return ok({
+        windows: row.usage?.windows.map(({ used, ...window }) => ({ ...window, ...(window.resetsAt === undefined || window.resetsAt > now ? { used } : {}) })) ?? [],
+        at: row.usage?.at,
+        checking: row.folder !== undefined && row.usageAsk !== undefined && !row.usageAsk.stopping,
+        failed: row.usageFailedAt !== undefined,
+      });
+    },
     async "agent.choices"(_who, { login: id, askAgain }) {
       const login = store.read((tx) => tx.table("logins").get(id));
       if (!login) return missing();
       const ready = login.folder !== undefined && !login.expired;
-      if (ready && (askAgain || !login.models)) {
+      if (ready && login.signIn?.step !== "asking" && login.signIn?.step !== "use" && (askAgain || !login.models)) {
         store.change((tx) => askModels(tx, id));
         await newModels(login);
       }
@@ -147,6 +168,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       const { signIn } = login;
       if (signIn?.step === "terminal") return ok({ terminal: signIn.execution });
       if (signIn && signIn.step !== "accept") return refuse("changed_meanwhile", "Runvo is checking the sign-in. Wait a moment.");
+      if (login.usageAsk?.started || login.asking) return refuse("changed_meanwhile", "Runvo is asking the CLI. Wait a moment.");
       const answer = opening.get(login.id) ?? open(login).finally(() => opening.delete(login.id));
       opening.set(login.id, answer);
       return answer;
@@ -168,11 +190,19 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       return store.change((tx) => {
         const login = tx.table("logins").get(id);
         if (!login) return missing();
-        const { folder, signIn, asking, madeBy } = login;
+        const { folder, signIn, asking, madeBy, usageAsk } = login;
         if (signIn) dropSignIn(tx, clock, id, signIn);
-        changeLogin(tx, clock, id, { folder: undefined, madeBy: undefined, expired: undefined, problem: undefined, asking: undefined });
+        changeLogin(tx, clock, id, {
+          folder: undefined,
+          madeBy: undefined,
+          expired: undefined,
+          problem: undefined,
+          usage: undefined,
+          usageFailedAt: undefined,
+          usageAsk: usageAsk?.started ? usageAsk : undefined,
+        });
         stopSteps(tx, login);
-        if (folder !== undefined) removeFolder(tx, id, folder, [madeBy, asking]);
+        if (folder !== undefined) removeFolder(tx, id, folder, [madeBy, asking, usageAsk?.started ? usageAsk.execution : undefined]);
         return ok(null);
       });
     },

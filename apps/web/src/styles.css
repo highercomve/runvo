@@ -908,3 +908,34 @@ body {
   font-size: 1.5rem;
   line-height: 1;
 }
+
+.usage-meter {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--quiet-soft);
+  --usage-fill: var(--good);
+}
+
+.usage-meter-warning {
+  --usage-fill: var(--asks);
+}
+
+.usage-meter::-webkit-meter-bar {
+  height: 100%;
+  border: 0;
+  background: var(--quiet-soft);
+}
+
+.usage-meter::-webkit-meter-optimum-value {
+  border-radius: 999px;
+  background: var(--usage-fill);
+}
+
+.usage-meter::-moz-meter-bar {
+  border-radius: 999px;
+  background: var(--usage-fill);
+}

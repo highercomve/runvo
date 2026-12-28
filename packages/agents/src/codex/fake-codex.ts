@@ -18,7 +18,7 @@ const request = z.object({
       clientUserMessageId: z.string().optional(),
       input: z.array(z.object({ text: z.string() })).optional(),
     })
-    .optional(),
+    .nullish(),
   result: z.object({ decision: z.string().optional() }).optional(),
 });
 let turnId = "";
@@ -61,7 +61,12 @@ for await (const line of linesOf(Bun.stdin.stream())) {
     await Bun.write(join(home, "settings.json"), JSON.stringify({ args: process.argv.slice(2), params }));
     reply({ thread: { id: session }, model: "actual" });
   }
-  if (method === "account/rateLimits/read") reply({ rateLimits: { primary: { usedPercent: 100, ...(existsSync(join(home, "no-reset")) ? {} : { resetsAt: 1_900_000_000 }) } } });
+  if (method === "account/rateLimits/read") {
+    reply({
+      ...(params === null && { accountId: "example-account" }),
+      rateLimits: { primary: { usedPercent: 100, ...(params === null && { windowDurationMins: 300 }), ...(existsSync(join(home, "no-reset")) ? {} : { resetsAt: 1_900_000_000 }) } },
+    });
+  }
   if (method === "turn/start") {
     if (!turnId) {
       turnId = `turn-${process.pid}-${++turnNumber}`;

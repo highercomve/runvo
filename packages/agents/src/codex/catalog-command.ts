@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_HOMES } from "@runvo/protocol";
 import { APP_SERVER, connect, fields, initialize, rows, text } from "./messages";
+import { rateLimits } from "./usage";
 
 const env = AGENT_HOMES.codex?.env ?? {};
 const cwd = process.env.HOME ?? "/home/agent";
@@ -35,6 +36,10 @@ try {
   if (process.argv[2] === "account") {
     const { account } = fields(await wire.request("account/read", { refreshToken: false }, 20_000));
     console.log(JSON.stringify({ account }));
+  } else if (process.argv[2] === "usage") {
+    const result = rateLimits.safeParse(await wire.request("account/rateLimits/read", null, 20_000));
+    if (result.success) console.log(JSON.stringify(result.data));
+    else process.exitCode = 1;
   } else {
     const data: unknown[] = [];
     let cursor: string | undefined;

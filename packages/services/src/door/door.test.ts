@@ -44,6 +44,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "inbox.finish": { id },
   "agent.list": {},
   "agent.choices": { login: id },
+  "agent.usage": { login: id },
+  "agent.refresh_usage": { login: id, refresh: "now" },
   "agent.sign_in": { agent: "claude" },
   "agent.accept": { login: id, candidate: id, accept: true },
   "agent.sign_out": { login: id },
@@ -301,4 +303,19 @@ test("memory writes require the signed-in owner, including decisions made with a
       .filter(({ about, allowed }) => allowed && about === result.value.id)
       .map(({ action }) => action),
   ).toEqual(["knowledge.save", "knowledge.decide"]);
+});
+
+test("subscription usage is available in the app and refused for keys and services", async () => {
+  const { door, visitor, owner, store } = await start();
+  store.change((tx) => tx.table("logins").add({ id, agent: "claude", folder: "login", usage: { windows: [{ name: "Week", used: 45, counts: "all" }], at: 1 } }));
+  const app = visitor(owner);
+  expect(await door.handle(app, "agent.usage", { login: id })).toMatchObject({ value: { windows: [{ name: "Week", used: 45 }] } });
+  for (const caller of [
+    { actor: { user: owner }, entry: "cli", key: { id, name: "CLI", may: "read_and_run", projects: "all" } },
+    { actor: { service: "main_agent", id: "chat", setUpBy: owner }, entry: "main_agent" },
+    { actor: { service: "app", id: "step", setUpBy: owner }, entry: "service" },
+  ] satisfies Caller[]) {
+    expect(code(await door.handle({ ...app, caller }, "agent.usage", { login: id }))).toBe("not_allowed");
+    expect(code(await door.handle({ ...app, caller }, "agent.refresh_usage", { login: id, refresh: "now" }))).toBe("not_allowed");
+  }
 });

@@ -43,6 +43,8 @@ const table: AccessTable = {
   "inbox.finish": { ...owner, ...bots },
   "agent.list": read,
   "agent.choices": read,
+  "agent.usage": owner,
+  "agent.refresh_usage": owner,
   "agent.sign_in": inApp,
   "agent.accept": inApp,
   "agent.sign_out": inApp,

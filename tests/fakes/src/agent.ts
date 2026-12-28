@@ -16,6 +16,7 @@ export const fakeAgents: AgentCatalog = {
     sharedLogin: true,
   }),
   models: (agent) => ({ command: [agent, "models"], read: (text) => (text.startsWith("[") ? ok(JSON.parse(text)) : refuse("unavailable", "It didn't say which models it has.")) }),
+  usage: (agent) => ({ command: [agent, "usage"], read: (text) => (text.startsWith("[") ? ok(JSON.parse(text)) : refuse("unavailable", "This CLI didn't say what is left.")) }),
   account: (agent) => ({ command: [agent, "status"], read: (text) => (text.startsWith("{") ? ok(JSON.parse(text)) : refuse("unavailable", "It didn't say who is signed in.")) }),
 };
 
@@ -112,6 +113,7 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
   const wakes = new Set<() => void>();
   const current = new Map<LoginId, string>();
   const accounts = new Map<string, string>();
+  const usage = new Map<string, string>([["claude", '[{"name":"Week","used":45,"counts":"all"}]']]);
   const models = new Map<string, string>([["claude", '[{"id":"best","name":"Best","efforts":["high"]}]']]);
   const facts = (execution: ExecutionId): ExecutionFacts => ({ execution, state: "running", log: 0, result: "none", spool: 0 });
   const over = (execution: ExecutionId, success: boolean) => {
@@ -188,7 +190,8 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
       const answer = await runner.launch(spec);
       if (!known && answer.admitted && spec.ask && folder !== undefined) {
         const account = accounts.get(folder);
-        runner.say(spec.execution, spec.kind === "ask_cli" ? (models.get(spec.ask.agent) ?? "no") : JSON.stringify({ signedIn: account !== undefined, ...(account && { account }) }));
+        const answers = spec.ask.command[1] === "usage" ? usage : models;
+        runner.say(spec.execution, spec.kind === "ask_cli" ? (answers.get(spec.ask.agent) ?? "no") : JSON.stringify({ signedIn: account !== undefined, ...(account && { account }) }));
         runner.end(spec.execution, { success: true });
       }
       return answer;
@@ -200,10 +203,11 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
     current,
     /** What each CLI prints when it is asked for its models. */
     models,
+    usage,
     /** A person signs in as somebody, or leaves the terminal. */
     signIn(execution: ExecutionId, account?: string) {
       const found = terminals.get(execution);
-      if (found && account) accounts.set(found.folder, account);
+      if (found && account !== undefined) accounts.set(found.folder, account);
       over(execution, account !== undefined);
     },
   };

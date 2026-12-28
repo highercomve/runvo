@@ -37,6 +37,8 @@ export type Action =
   | "inbox.allow_more_work"
   | "inbox.finish"
   | "agent.list"
+  | "agent.usage"
+  | "agent.refresh_usage"
   | "agent.choices"
   | "agent.sign_in"
   | "agent.accept"

@@ -52,7 +52,7 @@ export function connect(cli: AgentProcess, receive: (message: Message) => void) 
     closed = true;
     for (const resolve of waiting.values()) resolve();
   });
-  function request(method: string, params: object = {}, ms = 60_000): Promise<unknown> {
+  function request(method: string, params: object | null = {}, ms = 60_000): Promise<unknown> {
     if (closed) return Promise.reject(new Error("Codex has closed."));
     const id = ++next;
     return new Promise((resolve, reject) => {

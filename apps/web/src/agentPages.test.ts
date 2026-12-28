@@ -79,7 +79,7 @@ async function assertActivityRowsTouch(page: import("@playwright/test").Page, la
   expect(gaps, `${label} gaps`).toEqual([]);
 }
 
-test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 1200, 390, and 360 px", async () => {
+test("agent activity, inbox, unclear resume, agents, and terminal sign-in on wide and narrow screens", async () => {
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
@@ -189,6 +189,9 @@ Final answer line.`;
     basis: "r1",
   });
 
+  const usageRefreshes: string[] = [];
+  const usageAt = Date.now() - 5 * 60_000;
+  const usageReset = Date.now() + 179 * 60_000;
   let termHits = 0;
   let use5k = false;
   let quotaWait: "retry" | "expire" | "question" | undefined;
@@ -266,6 +269,23 @@ Final answer line.`;
           return ok(makeRunView(attempt1));
         }
         if (action === "agent.list") return ok(agents);
+        if (action === "agent.refresh_usage") {
+          const { refresh } = input as { refresh: string };
+          usageRefreshes.push(refresh);
+          return ok(null);
+        }
+        if (action === "agent.usage") {
+          return ok({
+            at: usageAt,
+            checking: false,
+            failed: true,
+            windows: [
+              { name: "Session", used: 13.900000000000006, counts: "all", resetsAt: usageReset },
+              { name: "Week", used: 90, counts: ["Fable"] },
+              { name: "Previous window", counts: "all", resetsAt: usageAt },
+            ],
+          });
+        }
         if (action === "agent.choices") {
           return ok({
             models: [{ id: "model-alpha", name: "Model Alpha", description: "Fast model", efforts: ["low", "high"] }],
@@ -331,7 +351,7 @@ Final answer line.`;
 
   const browser = await chromium.launch();
   try {
-    for (const width of [2560, 1200, 390, 360]) {
+    for (const width of [2560, 1400, 1200, 390, 360]) {
       const context = await browser.newContext({ viewport: { width, height: 900 } });
       const page = await context.newPage();
 
@@ -379,6 +399,28 @@ Final answer line.`;
       await page.getByText("Claude Code").waitFor();
       await page.getByText("Model Alpha").waitFor();
       await page.getByText("Other account").waitFor();
+      const usage = page.getByRole("region", { name: "Subscription usage" });
+      await usage.getByText("13.9% used", { exact: true }).waitFor();
+      await usage.getByText("90% used", { exact: true }).waitFor();
+      await usage.getByText("Nearly used up").waitFor();
+      await usage.getByText("Fable").waitFor();
+      await usage.getByText("Usage unknown").waitFor();
+      await usage.getByText("The latest check failed.").waitFor();
+      await usage.getByText("Asked 5 min ago").waitFor();
+      const reset = usage.getByText("Resets in 3 h");
+      expect(await reset.getAttribute("datetime")).toBe(new Date(usageReset).toISOString());
+      expect(await reset.getAttribute("title")).toBeTruthy();
+      if (width === 360 || width === 1400) {
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme });
+          await assertNoOverlapOrOverflow(page, `agents-${width}-${colorScheme}`);
+          expect(await usage.getByRole("meter", { name: "Week" }).getAttribute("value")).toBe("90");
+        }
+      }
+      const askAgain = page.waitForRequest((request) => request.url().includes("/api/agent.refresh_usage") && request.method() === "POST" && request.postData()?.includes("now") === true);
+      await usage.getByRole("button", { name: "Ask again" }).click();
+      await askAgain;
+      expect(usageRefreshes).toContain("stale");
       await assertNoOverlapOrOverflow(page, `agents-${width}`);
       if (width !== 360) await page.screenshot({ path: join(shots, `a5-agents-${width}.png`), fullPage: true });
 
