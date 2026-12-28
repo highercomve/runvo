@@ -339,8 +339,10 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!answer) return task.again(SOON);
     const { command } = job;
     task.done((tx) => {
-      if (command.do === "decide") apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "decision_taken", ask: command.ask } });
-      else if (!answer.done) tell(tx, { is: "command_refused", id: command.id, why: answer.why });
+      // A decision that came too late wasn't taken: its time limit goes on until the shim says that the request is over.
+      if (command.do === "decide") {
+        if (answer.done) apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "decision_taken", ask: command.ask } });
+      } else if (!answer.done) tell(tx, { is: "command_refused", id: command.id, why: answer.why });
     });
   }
 

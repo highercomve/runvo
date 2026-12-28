@@ -5,6 +5,7 @@ export type ActivityKind = "message" | "thinking" | "tool_call" | "mcp_call" | "
 /** One format for what any agent does. Drivers write it, the activity view draws it. */
 export type Activity = { id: string; parent?: string; kind: ActivityKind; status: "running" | "done" | "failed"; title: string; begin: Time; end?: Time; input?: unknown; result?: unknown };
 
+export type AgentUse = { calls: number; milliseconds: number };
 /** The shim spool, read in order within one launch. */
 export type AgentSpoolEvent = { number: number; at: Time } & (
   | { is: "ready"; session?: string; model?: string }
@@ -17,6 +18,8 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
       reason?: string;
       text?: string;
       calls: { total: number; open: string[]; failed: string[] };
+      /** What this container has used of the limits, all its turns together. */
+      used?: AgentUse;
     }
   | { is: "activity"; activity: Activity }
   | { is: "asks"; ask: AskId; kind: "question" | "permission"; text: string; choices?: string[] }
@@ -79,9 +82,14 @@ export type AgentFacts = {
   notLoaded?: number;
   /** What was in doubt in the attempts that this one goes on from. */
   doubtBefore?: string[];
+  /** What the attempt has used of its limits, and how much of that before this container. */
+  used?: AgentUse;
+  usedBefore?: AgentUse;
+  /** So many calls the attempt may make in all, once the owner has allowed more. */
+  allowedCalls?: number;
   tryAt?: Time;
 };
-export type AgentSettings = { interactive: boolean; waitMs: number; onTimeout: "fail" | "continue"; callLimit?: number; checkOutput?: boolean };
+export type AgentSettings = { interactive: boolean; waitMs: number; onTimeout: "fail" | "continue"; callLimit?: number; workMs?: number; checkOutput?: boolean };
 
 export type AgentEvent =
   | { is: "launch" }

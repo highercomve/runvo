@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AgentEvent, type AgentJob, type AgentSettings, type AgentSpoolEvent, id } from "../types";
-import { agentRules, agentText } from "./index";
+import { agentLeft, agentRules, agentText } from "./index";
 
 const minute = 60_000;
 const uuid = (number: number) => `01890f3d-4f4a-7000-8000-${String(number).padStart(12, "0")}`;
@@ -341,4 +341,44 @@ test("a container that never started uses up no try", () => {
   }
   expect(a.state).not.toBe("failed");
   expect(a.facts.goingOn).toBe(0);
+});
+
+test("a stopped step whose agent had just got an answer isn't complete when that turn ended at once", () => {
+  const a = agent();
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which way?" });
+  a.ended(1, "normal", 1);
+  a.next({ is: "answer", ask: ask(1), text: "left" });
+  a.begin(2);
+  a.next({ is: "end", ending: { state: "stopped", reason: "Stopped." } });
+  a.ended(2, "error", 0);
+  a.gone();
+  expect(a.state).toBe("stopped");
+  expect(a.facts.messages.find((item) => item.kind === "answer")?.state).toBe("in_doubt");
+});
+
+test("what is left counts every container of the attempt, and starts anew with each Go on", () => {
+  const settings = { callLimit: 3, workMs: 100 };
+  const a = agent(settings);
+  /** One container with one turn: it does so much, asks, and is ended while it waits. */
+  const container = (number: number, calls: number) => {
+    const sent = command(a.launch());
+    a.begin(1);
+    a.spool({ is: "asks", ask: ask(number), kind: "question", text: "Which way?" });
+    a.spool({ is: "turn_ended", turn: 1, how: "normal", calls: { total: calls, open: [], failed: [] }, used: { calls, milliseconds: 20 } });
+    a.gone();
+    a.next({ is: "answer", ask: ask(number), text: "left" });
+    return sent;
+  };
+  container(1, 1);
+  container(2, 1);
+  expect(agentLeft(a.facts, settings)).toEqual({ calls: 1, milliseconds: 60 });
+  container(3, 1);
+  const limit = a.facts.waits[0];
+  if (limit?.for !== "work_limit" || !limit.ask) throw new Error("it didn't ask");
+  expect(a.state).toBe("waiting_input");
+  a.next({ is: "work", ask: limit.ask, goOn: true });
+  expect(container(4, 2)).toMatchObject({ moreCalls: 3 });
+  expect(agentLeft(a.facts, settings)).toEqual({ calls: 1, milliseconds: 20 });
 });

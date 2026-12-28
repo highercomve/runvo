@@ -42,7 +42,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "agent.list": {},
   "agent.choices": { login: id },
   "agent.sign_in": { agent: "claude" },
-  "agent.accept": { login: id, accept: true },
+  "agent.accept": { login: id, candidate: id, accept: true },
   "agent.sign_out": { login: id },
   "agent.save": { project: id, name: "n", fields: {} },
   "trigger.list": {},

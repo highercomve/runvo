@@ -62,7 +62,7 @@ export const inputs = {
   "agent.list": none,
   "agent.choices": z.strictObject({ login, askAgain: z.boolean().optional() }),
   "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
-  "agent.accept": z.strictObject({ login, accept: z.boolean() }),
+  "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.save": z.strictObject({ project, name, fields: agentStep.partial() }),
   "trigger.list": z.strictObject(perProject),

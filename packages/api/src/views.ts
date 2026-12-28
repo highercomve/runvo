@@ -88,6 +88,8 @@ export type AgentView = {
   /** `other_account`: the last sign-in was for `newAccount`; the owner says whether to use it. */
   state: "ready" | "signed_out" | "quota" | "checking" | "other_account";
   newAccount?: string;
+  /** The sign-in that `newAccount` came from. `agent.accept` sends it back, so that the answer is for what the page showed. */
+  candidate?: c.ExecutionId;
   problem?: string;
   slots: number;
   /** Steps that work with it now. */

@@ -147,7 +147,7 @@ if [ -n "$RESTORE_FILE" ]; then
   cleanup_restore_images() {
     docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true
     if [ "$RESTORE_DONE" -eq 0 ] && [ "$RESTORE_IMAGES_BUILT" -eq 1 ]; then
-      docker image rm "$HELPER_TAG" "$RUNVO_SETUP_IMAGE" "$RUNVO_RUNNER_IMAGE" "$RUNVO_PROXY_IMAGE" "$RUNVO_SERVER_IMAGE" >/dev/null 2>&1 || true
+      docker image rm "$HELPER_TAG" "runvo-${SHORT}-agent-claude:local" "$RUNVO_SETUP_IMAGE" "$RUNVO_RUNNER_IMAGE" "$RUNVO_PROXY_IMAGE" "$RUNVO_SERVER_IMAGE" >/dev/null 2>&1 || true
     fi
   }
   trap cleanup_restore_images EXIT
@@ -404,7 +404,7 @@ set_env_var RUNVO_HELPER_IMAGE "$HELPER_ID"
 
 if [ -f "$ROOT/docker/Dockerfile.agent-claude" ]; then
   AGENT_TAG="runvo-${SHORT}-agent-claude:local"
-  docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t "$AGENT_TAG" -t runvo-agent-claude:local "$ROOT"
+  docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t "$AGENT_TAG" "$ROOT"
   set_env_var RUNVO_AGENT_CLAUDE_IMAGE "$(docker image inspect --format '{{.Id}}' "$AGENT_TAG")"
 fi
 

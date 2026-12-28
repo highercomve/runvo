@@ -10,7 +10,7 @@ export type ExecutionFacts = NonNullable<Row<"executions">["facts"]>;
 const AFTER_LOG: RunJob["do"][] = ["collect", "cleanup", "release_files"];
 
 /** Saves new facts together with everything that follows from them. */
-export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jobs: RunJob[], event?: RunEvent) {
+export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jobs: RunJob[], event?: RunEvent, quiet = false) {
   const now = clock.now();
   const { end = now, ...rest } = was;
   const waiting = was.queueState === "waiting";
@@ -25,8 +25,8 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   syncApprovals(tx, clock, next);
   syncUnclear(tx, clock, next);
   syncPins(tx, next);
-  tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
-  if (tx.table("settings").get("stop_all")) {
+  if (!quiet) tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
+  if (!quiet && tx.table("settings").get("stop_all")) {
     tx.events.add({ at: now, about: {}, is: "changed", data: { what: "system" } });
   }
   addJobs(
@@ -210,15 +210,15 @@ export function logEnded(tx: Tx, clock: Clock, { run, attempt: id }: Row<"execut
   } else addJobs(tx, clock, facts, [{ do: "cleanup", attempt: attempt.id }]);
 }
 
-/** The only way in which a run changes: the rules decide, this saves. */
-export function apply(tx: Tx, clock: Clock, run: RunId, event: RunEvent): Result<null> {
+/** The only way in which a run changes: the rules decide, this saves. `quiet`: nothing that a page shows is different. */
+export function apply(tx: Tx, clock: Clock, run: RunId, event: RunEvent, quiet = false): Result<null> {
   const row = tx.table("runs").get(run);
   if (!row) return refuse("not_found", "There is no such run.");
   // Only time starts steps, so a run that waits in line stands still. Whoever gets the key is looked at again.
   if (event.is === "time" && row.queueState === "waiting") return ok(null);
   const next = runRules.next(row.facts, event, given(clock));
   if (!next.ok) return next;
-  if (next.value.facts !== row.facts) save(tx, clock, row, next.value.facts, next.value.jobs, event);
+  if (next.value.facts !== row.facts) save(tx, clock, row, next.value.facts, next.value.jobs, event, quiet);
   else if (row.queueKey) advanceQueue(tx, clock, row.queueKey);
   return ok(null);
 }

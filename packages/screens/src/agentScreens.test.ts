@@ -328,11 +328,13 @@ describe("openAgents", () => {
       value: [{ login, agent: "claude", name: "Claude", account: "a@b.test", state: "ready", slots: 4, working: 1 }],
       old: false,
     });
+    const accepted: unknown[] = [];
     const fake = makeFakeClient({
       watches: { "agent.list": watch as ReturnType<typeof makeWatch<unknown>> },
-      call: async (action) => {
+      call: async (action, input) => {
         if (action === "agent.choices") return ok({ models: [{ id: "m1", name: "Model One", efforts: ["low", "high"] }], at: 1000 });
         if (action === "agent.sign_in") return ok({ terminal: "t1" });
+        if (action === "agent.accept") accepted.push(input);
         return ok(null);
       },
     });
@@ -350,7 +352,9 @@ describe("openAgents", () => {
 
     const signInRes = await screen.signIn("claude", login);
     expect(signInRes.ok && signInRes.value.terminal).toBe("t1");
-    await screen.accept(login, true);
+    const candidate = "01900000-0000-7000-8000-000000000501" as c.ExecutionId;
+    await screen.accept(login, candidate, true);
+    expect(accepted).toEqual([{ login, candidate, accept: true }]);
     await screen.signOut(login);
     expect(screen.now().models[login]).toBeUndefined();
     screen.close();

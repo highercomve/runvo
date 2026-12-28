@@ -28,6 +28,8 @@ export type Turn = {
   says?: string;
   /** Titles of finished calls. */
   calls?: string[];
+  /** Milliseconds of work in each turn. */
+  worked?: number;
   /** The container dies in the middle of it. */
   dies?: true;
   /** It works until the test ends it. */
@@ -40,7 +42,7 @@ export const askIdOf = (text: string): AskId => id<"ask">().parse(uuid(text));
 /** A CLI behind the shim of every agent execution. Its conversations outlive the containers, as the session files do. `heard`: what this conversation got so far, the newest last. */
 export function fakeAgent(runner: Runner, think: (heard: string[], step: string) => Turn) {
   const conversations = new Map<string, string[]>();
-  const works = new Map<ExecutionId, { session: string; done: number; turn: number; says: string; waits?: { ask: AskId; turn: Turn } }>();
+  const works = new Map<ExecutionId, { session: string; done: number; turn: number; says: string; calls: number; waits?: { ask: AskId; turn: Turn } }>();
   const calls = { total: 0, open: [], failed: [] };
   let made = 0;
 
@@ -50,16 +52,24 @@ export function fakeAgent(runner: Runner, think: (heard: string[], step: string)
     const step = found.spec.owner.split("/")[1] ?? "";
     let work = works.get(execution);
     if (!work) {
-      work = { session: found.spec.agent.session ?? `session ${++made}`, done: 0, turn: 0, says: "" };
+      work = { session: found.spec.agent.session ?? `session ${++made}`, done: 0, turn: 0, says: "", calls: 0 };
       works.set(execution, work);
       if (!conversations.has(work.session)) conversations.set(work.session, []);
       shim.emit({ is: "ready", session: work.session, model: found.spec.agent.model ?? "best" });
     }
     const heard = conversations.get(work.session) ?? [];
-    const endTurn = ({ how = "normal", says = `turn ${heard.length}`, calls: titles = [] }: Turn) => {
+    const endTurn = ({ how = "normal", says = `turn ${heard.length}`, calls: titles = [], worked = 0 }: Turn) => {
       for (const title of titles) shim.emit({ is: "activity", activity: { id: `${title}-${++made}`, kind: "command", status: "done", title, begin: 0 } });
       if (work) work.says = says;
-      shim.emit({ is: "turn_ended", turn: work?.turn ?? 0, how, text: says, calls: { ...calls, total: titles.length } });
+      if (work) work.calls += titles.length;
+      shim.emit({
+        is: "turn_ended",
+        turn: work?.turn ?? 0,
+        how,
+        text: says,
+        calls: { ...calls, total: titles.length },
+        used: { calls: work?.calls ?? 0, milliseconds: worked * (work?.turn ?? 0) },
+      });
       if (how === "timeout") runner.end(execution, { success: false });
     };
     for (; work.done < shim.commands.length; work.done++) {

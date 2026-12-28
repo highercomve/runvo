@@ -35,6 +35,8 @@ const WAITS = {
   callsOver: 25,
   /** How long the CLI may take to pause. */
   pause: 30_000,
+  /** How long the CLI may take until it is ready for the first message. */
+  ready: 180_000,
   alive: 30_000,
 };
 /** As for every log of a step. */
@@ -136,7 +138,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     if (cut) return;
     const how = paused ?? said.how;
     paused = undefined;
-    record({ ...said, turn: progress.turn, how });
+    progress.pass(Date.now());
+    record({ ...said, turn: progress.turn, how, used: { calls: progress.calls, milliseconds: progress.worked } });
     if (how === "timeout") await leave(TIMED_OUT);
   }
   async function listen(events: AsyncIterable<Said>) {
@@ -150,6 +153,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         if (said.is === "activity") watchLimit();
         if (said.is === "ready") {
           quiet = processKeys();
+          clearTimeout(starting);
           ready.resolve();
         }
       }
@@ -292,12 +296,18 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     }, 1000),
   ];
 
+  const starting = setTimeout(() => {
+    record({ is: "activity", activity: { id: "not ready", kind: "error", status: "failed", title: "The agent didn't get ready in time.", begin: Date.now() } });
+    void leave(1);
+  }, waits.ready);
+
   let left: Promise<void> | undefined;
   /** Ends everything of the agent, tells the last events, and lets the program end. */
   function leave(code: number): Promise<void> {
     left ??= (async () => {
       cut = true;
       for (const timer of timers) clearInterval(timer);
+      clearTimeout(starting);
       await endAll(around.processes);
       for (const server of servers) server.close();
       const last = [...sockets].map((socket) => new Promise<void>((resolve) => socket.once("close", () => resolve()).end()));

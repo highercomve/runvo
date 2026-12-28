@@ -198,10 +198,9 @@ test.skipIf(!enabled)(
       // A cancel that came too late is dropped, and a repaired version replaces the planned one.
       writeFileSync(folder(".runvo/update-cancel"), "requested\n");
       writeFileSync(folder("packages/db/src/migrations/100.sql"), "CREATE TABLE repaired_app (one TEXT);");
-      writeFileSync(folder(".runvo.env"), readFileSync(folder(".runvo.env"), "utf8").trimEnd());
-      const lastLine = readFileSync(folder(".runvo.env"), "utf8").split("\n").at(-1) ?? "";
+      writeFileSync(folder(".runvo.env"), `${readFileSync(folder(".runvo.env"), "utf8").trimEnd()}\nRUNVO_LAST_LINE=kept`);
       expect(await run(["./update", "--without-recovery-key"])).toContain("Runvo is up to date.");
-      expect(readFileSync(folder(".runvo.env"), "utf8").split("\n")).toContain(lastLine);
+      expect(readFileSync(folder(".runvo.env"), "utf8").split("\n")).toContain("RUNVO_LAST_LINE=kept");
       expect(await docker("exec", await docker(...compose, "ps", "-q", "server"), "ls", "packages/db/src/migrations")).toContain("100.sql");
       expect(existsSync(state)).toBe(false);
       expect(readdirSync(folder("backups")).some((name) => name.endsWith(".rvb"))).toBe(true);
@@ -209,7 +208,7 @@ test.skipIf(!enabled)(
       const tags = (await docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", "--filter", `label=${label}`)).split("\n").filter((name) => name.startsWith(`runvo-${id.slice(0, 12)}-`));
       const version = envValue("RUNVO_SERVER_IMAGE").split(":")[1];
       // Docker keeps the old name of the helper image while a container of the installation uses it.
-      expect(tags.filter((name) => !name.includes("-helper:")).sort()).toEqual(["proxy", "runner", "server", "setup"].map((part) => `runvo-${id.slice(0, 12)}-${part}:${version}`));
+      expect(tags.filter((name) => !name.includes("-helper:")).sort()).toEqual(["agent-claude", "proxy", "runner", "server", "setup"].map((part) => `runvo-${id.slice(0, 12)}-${part}:${version}`));
       const backups = readdirSync(folder("backups"));
       expect(await run(["./update"])).not.toContain("Making a backup");
       expect(readdirSync(folder("backups"))).toEqual(backups);

@@ -1,8 +1,24 @@
-import { type AgentCommand, type AgentEvent, type AgentFacts, type AgentJob, type AgentMessage, type AgentRules, type AgentSettings, type AgentSpoolEvent, type Given, id, type Wait } from "../types";
+import {
+  type AgentCommand,
+  type AgentEvent,
+  type AgentFacts,
+  type AgentJob,
+  type AgentMessage,
+  type AgentRules,
+  type AgentSettings,
+  type AgentSpoolEvent,
+  type AgentUse,
+  type Given,
+  id,
+  type Wait,
+} from "../types";
 
 const minute = 60_000;
 const retryMinutes = [1, 5, 15, 30, 60];
 const askId = id<"ask">();
+const CALLS = 500;
+/** Of a step that names none. */
+export const STEP_TIMEOUT = "2h";
 /** Characters of the record that a new conversation gets instead of the old one. */
 const RECORD = 200_000;
 /** An unloadable conversation is tried so often. */
@@ -95,7 +111,7 @@ function tell(change: Change, work: "message" | "checkpoint" | "finish") {
   const id = given.newId();
   const items = work === "message" ? due(facts) : [];
   const wire: AgentCommand =
-    work === "message" ? { id, do: "message", text: items.map(said).join("\n\n"), ...(facts.grant && { moreCalls: settings.callLimit ?? 500 }) } : { id, do: work, turn: facts.turn };
+    work === "message" ? { id, do: "message", text: items.map(said).join("\n\n"), ...(facts.grant && { moreCalls: settings.callLimit ?? CALLS }) } : { id, do: work, turn: facts.turn };
   facts.command = { wire, messages: items.map((item) => item.id) };
   if (work === "message") {
     facts.command.until = given.now + 5 * minute;
@@ -134,8 +150,23 @@ function warning(change: Change) {
   delete facts.closed;
 }
 
+/** What a new container may still use. */
+export function agentLeft({ used, allowedCalls }: AgentFacts, { callLimit = CALLS, workMs = Number.POSITIVE_INFINITY }: Pick<AgentSettings, "callLimit" | "workMs">): AgentUse {
+  return { calls: (allowedCalls ?? callLimit) - (used?.calls ?? 0), milliseconds: workMs - (used?.milliseconds ?? 0) };
+}
+
+/** Before a new container: a limit that the old one used up counts as if it had happened there. */
+function checkLeft(change: Change) {
+  const { facts, given, settings } = change;
+  if (facts.result || facts.waits.length || facts.tryAt !== undefined || !due(facts).length) return;
+  const left = agentLeft(facts, settings);
+  if (left.milliseconds <= 0) end(change, { state: "failed", reason: "timeout" });
+  else if (left.calls <= 0 && !facts.grant) open(change, { for: "work_limit", ask: askId.parse(given.newId()), text: agentText("work_limit") });
+}
+
 function calculate(change: Change) {
   const { facts, given, settings } = change;
+  if (facts.box === "off" && !facts.ending) checkLeft(change);
   if (facts.ending) {
     if (facts.box === "off" && facts.ending.state !== "lost") {
       for (const wait of facts.waits) {
@@ -176,11 +207,15 @@ function handed(facts: AgentFacts, turn: number, id?: string) {
   if (facts.command?.wire.id !== id || !facts.command) return;
   const ids = facts.command.messages;
   facts.messages = facts.messages.map((item) => (ids.includes(item.id) ? { ...item, state: "handed" } : item));
-  if (facts.command.wire.do === "message" && facts.command.wire.moreCalls) delete facts.grant;
+  if (facts.command.wire.do === "message" && facts.command.wire.moreCalls) {
+    delete facts.grant;
+    facts.allowedCalls = (facts.used?.calls ?? 0) + facts.command.wire.moreCalls;
+  }
   delete facts.command;
 }
 
 function doubt(facts: AgentFacts, calls: string[], reason: string) {
+  noSuccess(facts);
   facts.inDoubt.push(...calls.map((text) => ({ kind: "call" as const, text })), { kind: "turn", text: reason });
   facts.messages = facts.messages.map((item) => {
     if (item.state !== "handed") return item;
@@ -190,13 +225,17 @@ function doubt(facts: AgentFacts, calls: string[], reason: string) {
   });
 }
 
-/** A turn that reached a limit has no success any more, also when the owner had stopped the step before. */
+/** After this a step that the owner had stopped can't count as complete any more. */
+function noSuccess(facts: AgentFacts) {
+  if (facts.ending?.state === "stopped") facts.ending = { ...facts.ending, force: true };
+}
+
 function cutOff(change: Change, reason: string, calls: string[]) {
   const { facts } = change;
   facts.active = false;
   facts.inDoubt.push(...calls.map((text) => ({ kind: "call" as const, text })));
   facts.messages = facts.messages.map((item) => (item.state === "handed" ? { ...item, state: "applied" } : item));
-  if (facts.ending?.state === "stopped") facts.ending = { ...facts.ending, force: true };
+  noSuccess(facts);
   end(change, { state: "failed", reason });
 }
 
@@ -205,6 +244,10 @@ function turnEnded(change: Change, event: TurnEnd) {
   if (!facts.active || event.turn !== facts.turn) return;
   facts.active = false;
   facts.lastText = event.text;
+  if (event.used) {
+    const { calls = 0, milliseconds = 0 } = facts.usedBefore ?? {};
+    facts.used = { calls: calls + event.used.calls, milliseconds: milliseconds + event.used.milliseconds };
+  }
   if (event.how === "timeout") return cutOff(change, "timeout", event.calls.open);
   const openCalls = event.calls.open.filter((call) => !["search_knowledge", "read_knowledge", "ask_history"].includes(call));
   if (openCalls.length) {
@@ -215,6 +258,13 @@ function turnEnded(change: Change, event: TurnEnd) {
   // Every call has its result, so what was allowed is over too.
   for (const wait of facts.waits.filter((item) => item.for === "permission")) close(change, wait, "cancelled");
   const early = event.how !== "normal" && event.how !== "work_limit";
+  // The agent was given the answer, whatever it did with it. Only the owner may send it again.
+  if (early && !event.calls.total && facts.messages.some((item) => item.state === "handed" && item.kind === "answer")) {
+    const why = event.reason ?? "The agent could not go on.";
+    doubt(facts, [], why);
+    end(change, { state: "lost", reason: `The agent stopped right after it got your answer: ${why}` });
+    return;
+  }
   facts.messages = facts.messages.map((item) => (item.state === "handed" ? { ...item, state: early && !event.calls.total ? "due" : "applied" } : item));
   if (event.how === "normal") {
     facts.goingOn = 0;
@@ -425,6 +475,7 @@ export const agentRules: AgentRules = {
       facts.box = "starting";
       facts.spool = 0;
       facts.turn = 0;
+      if (facts.used) facts.usedBefore = facts.used;
     } else if (event.is === "spool") spool(change, event.event);
     else if (event.is === "gone") gone(change, event);
     else if (event.is === "end") end(change, event.ending);

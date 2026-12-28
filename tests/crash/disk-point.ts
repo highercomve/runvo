@@ -17,10 +17,9 @@ plugin({
   setup(build) {
     build.onLoad({ filter: /runner\/src\/start\/follow\.ts$/ }, ({ path }) => {
       const source = readFileSync(path, "utf8");
-      const before = 'if (row.reason === "disk") {';
+      const before = 'if (row.reason === "disk" || row.signIn || row.cliQuestion) {';
       if (source.split(before).length !== 2) throw new Error("The disk stop point moved.");
-      const after =
-        process.env.RUNVO_C1_MUTATION === "c2-disk-recover" ? 'if (row.reason === "disk") { reached("runner.before_signal"); return;' : 'if (row.reason === "disk") { reached("runner.before_signal");';
+      const after = `${before} reached("runner.before_signal");${process.env.RUNVO_C1_MUTATION === "c2-disk-recover" ? " return;" : ""}`;
       return { loader: "ts", contents: source.replace(before, after) };
     });
     if (process.env.RUNVO_C1_MUTATION === "c2-private-cleanup") {

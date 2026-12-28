@@ -91,7 +91,17 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
   ];
   let agents = [
     { login: login1, agent: "claude", name: "Claude Code", account: "sam@example.com", state: "ready", slots: 4, working: 1 },
-    { login: login2, agent: "codex", name: "Codex", account: "old@example.com", state: "other_account", newAccount: "new@example.com", slots: 2, working: 0 },
+    {
+      login: login2,
+      agent: "codex",
+      name: "Codex",
+      account: "old@example.com",
+      state: "other_account",
+      newAccount: "new@example.com",
+      candidate: "01900000-0000-7000-8000-000000000777",
+      slots: 2,
+      working: 0,
+    },
   ];
 
   const activities = [
@@ -225,7 +235,8 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
           });
         }
         if (action === "agent.accept") {
-          const { login, accept } = input as { login: string; accept: boolean };
+          const { login, candidate, accept } = input as { login: string; candidate: string; accept: boolean };
+          if (candidate !== "01900000-0000-7000-8000-000000000777") return refuse("changed_meanwhile", "This sign-in was replaced by a newer one.");
           agents = agents.map((a) => (a.login === login ? { ...a, state: "ready", account: accept ? (a.newAccount ?? a.account) : a.account } : a));
           return ok(null);
         }

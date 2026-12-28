@@ -1,10 +1,25 @@
-import { type AgentStep, type Attempt, type Compiled, envFits, type Known, ok, parseDuration, pipelineText, type Result, type RunFacts, refuse, type ScriptStep } from "@runvo/core";
+import {
+  type AgentStep,
+  type Attempt,
+  agentLeft,
+  type Compiled,
+  envFits,
+  type Known,
+  ok,
+  parseDuration,
+  pipelineText,
+  type Result,
+  type RunFacts,
+  refuse,
+  type ScriptStep,
+  STEP_TIMEOUT,
+} from "@runvo/core";
 import type { AgentCatalog, Backend, ReadTx, Row } from "@runvo/ports";
 import { callLimitOf, modelOffered } from "../agents/steps";
 import { executionOf, lastThatRan, loginOf } from "./change";
 
 type LaunchSpec = Parameters<Backend["launch"]>[0];
-const LIMITS = { timeout: "2h", cpu: 2, memory: "4g", diskMb: 20_480, logMb: 200 };
+const LIMITS = { timeout: STEP_TIMEOUT, cpu: 2, memory: "4g", diskMb: 20_480, logMb: 200 };
 
 /** "512m" or "2g". */
 export function memoryMb(text: string): number | undefined {
@@ -92,10 +107,18 @@ function programOf(tx: ReadTx, { pipeline, version }: Row<"runs">, step: ScriptS
   const offered = login ? modelOffered(step, name, login) : ok(null);
   if (!offered.ok) return offered;
   const session = attempt.agent?.session;
+  const callLimit = callLimitOf(step);
   return ok({
     kind: "agent" as const,
     image: "agent" as const,
-    agent: { agent, ...(model && { model }), ...(effort && { effort }), ...(session && { session }), permissions: step.interaction?.permissions ?? ("allow" as const), callLimit: callLimitOf(step) },
+    agent: {
+      agent,
+      ...(model && { model }),
+      ...(effort && { effort }),
+      ...(session && { session }),
+      permissions: step.interaction?.permissions ?? ("allow" as const),
+      callLimit: attempt.agent ? Math.max(1, agentLeft(attempt.agent, { callLimit }).calls) : callLimit,
+    },
     hosts: step.network ? [...new Set([...hosts.run, ...step.network])] : ("any_public" as const),
   });
 }
@@ -125,6 +148,8 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   const memory = memoryMb(step.resources?.memory ?? LIMITS.memory);
   const milliseconds = parseDuration(step.timeout ?? LIMITS.timeout);
   if (!memory || !milliseconds) return refuse("invalid", "The limits of this step can't be read.");
+  // An agent that goes on in a new container has only what is left. Only what waits to be finished may have nothing left.
+  const left = attempt.agent ? Math.max(1000, agentLeft(attempt.agent, { workMs: milliseconds }).milliseconds) : milliseconds;
   return ok({
     owner: `${facts.id}/${step.id}`,
     epoch: attempt.epoch,
@@ -139,6 +164,6 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
     tools: [],
     files: { ...filesForStep(facts, step, checkoutFile), ...(resumeFile ? { from: resumeFile } : goOnWith ? { goOnWith } : {}) },
     ...(execution.login && { login: execution.login }),
-    limits: { seconds: milliseconds / 1000, cpu: step.resources?.cpu ?? LIMITS.cpu, memoryMb: memory, diskMb: LIMITS.diskMb, logMb: LIMITS.logMb },
+    limits: { seconds: left / 1000, cpu: step.resources?.cpu ?? LIMITS.cpu, memoryMb: memory, diskMb: LIMITS.diskMb, logMb: LIMITS.logMb },
   });
 }

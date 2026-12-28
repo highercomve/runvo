@@ -2,7 +2,7 @@ import type { AgentName, ExecutionId, LoginId } from "@runvo/core";
 import type { AgentCatalog, Backend, Clock, Job, Ports, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { apply, loginOf, startWaiting, unfinishedRuns } from "../runs/change";
-import { changed } from "../system";
+import { changed, signInEnded } from "../system";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -173,6 +173,7 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
       const facts = await backend.inspect(execution);
       if (facts?.state === "running" || facts?.state === "possibly_started") return SECOND;
     }
+    store.change((tx) => signInEnded(tx, clock.now(), folder));
     const used = store.read((tx) =>
       tx
         .table("executions")

@@ -197,9 +197,9 @@ build_images() {
   done
   if [ -f "$ROOT/docker/Dockerfile.agent-claude" ]; then
     if ! docker image inspect "$(image agent-claude)" >/dev/null 2>&1; then
+      echo "Building the new image for Claude."
       docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.agent-claude" -t "$(image agent-claude)" "$ROOT"
     fi
-    docker image tag "$(image agent-claude)" runvo-agent-claude:local
   fi
   readarray -t wanted < <(docker run --rm --network none "${labels[@]}" "$(image setup)" sh -c "$versions")
   target_app="${wanted[0]:?Could not check the new app version.}"

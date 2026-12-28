@@ -31,7 +31,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       name: nameOf(login.agent),
       ...(login.account && { account: login.account }),
       state: step === "accept" ? "other_account" : step === "asking" || step === "use" ? "checking" : readyLogin(tx, login.agent) ? "ready" : "signed_out",
-      ...(step === "accept" && { newAccount: login.signIn?.account ?? "an unknown account" }),
+      ...(login.signIn?.step === "accept" && { newAccount: login.signIn.account ?? "an unknown account", candidate: login.signIn.execution }),
       ...(login.problem && { problem: login.problem }),
       slots: agentLimit(tx),
       working: working.length,
@@ -64,6 +64,8 @@ export const makeAgents: Make<Agents> = (ports, all) => {
   async function open(login: Row<"logins">): ReturnType<Agents["agent.sign_in"]> {
     if (!agents) return missing();
     const { loginCommand, hosts } = agents.facts(login.agent);
+    const stopped = (tx: ReadTx) => (tx.table("settings").get("stop_all")?.value as { at: number } | undefined)?.at;
+    const stoppedBefore = store.read(stopped);
     const ask = () => backend.auth_session({ login: login.id, agent: login.agent, command: loginCommand, hosts: hosts.signIn });
     let opened = await ask();
     // The runner gives back one that nobody used. If that is over, nobody can type in it.
@@ -74,14 +76,19 @@ export const makeAgents: Make<Agents> = (ports, all) => {
     }
     if (!opened.ok) return opened;
     const { execution, folder } = opened.value;
-    store.change((tx) => {
+    return store.change((tx) => {
+      const stoppedAt = stopped(tx);
+      if (stoppedAt !== undefined && stoppedAt !== stoppedBefore) {
+        removeFolder(tx, login.id, folder, [execution]);
+        return refuse("paused", "Everything was stopped. Open the sign-in again.");
+      }
       // One that waited for "is this the right account?" is given up by signing in again.
       const before = tx.table("logins").get(login.id)?.signIn;
       if (before) dropSignIn(tx, clock, login.id, before);
       changeLogin(tx, clock, login.id, { signIn: { step: "terminal", execution, folder } });
       tx.jobs.add({ key: `sign_in:${login.id}`, job: { do: "sign_in", login: login.id } });
+      return ok({ terminal: execution });
     });
-    return ok({ terminal: execution });
   }
 
   return {
@@ -103,14 +110,20 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       for (const { id } of waiting) await backend.stop(id, "stopped");
     },
     perform: makeLoginJobs(ports, all),
-    terminal: (id) =>
-      store.read((tx) =>
-        tx
-          .table("logins")
-          .find()
-          .map(({ signIn }) => (signIn?.step === "terminal" && signIn.execution === id ? signIn.execution : undefined))
-          .find((found) => found !== undefined),
-      ),
+    terminal(id) {
+      if (all().system.locked() !== undefined || all().system.standby()) return undefined;
+      const logins = store.read((tx) => tx.table("logins").find());
+      return logins.find(({ signIn }) => signIn?.step === "terminal" && signIn.execution === id)?.signIn?.execution;
+    },
+    stopSignIns: (tx) =>
+      tx
+        .table("logins")
+        .find()
+        .flatMap(({ id, signIn }) => {
+          if (signIn?.step !== "terminal" && signIn?.step !== "asking") return [];
+          dropSignIn(tx, clock, id, signIn, "The sign-in was stopped. Open it again.");
+          return [signIn.folder];
+        }),
 
     async "agent.list"() {
       const names = agents?.list() ?? [];
@@ -147,10 +160,11 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       opening.set(login.id, answer);
       return answer;
     },
-    async "agent.accept"(_who, { login: id, accept }) {
+    async "agent.accept"(_who, { login: id, candidate, accept }) {
       return store.change((tx) => {
         const login = tx.table("logins").get(id);
         if (!login) return missing();
+        if (login.signIn && login.signIn.execution !== candidate) return refuse("changed_meanwhile", "This sign-in was replaced by a newer one. Look at the account again.");
         if (login.signIn?.step !== "accept") return refuse("changed_meanwhile", "Nothing waits for this decision any more.");
         if (accept) {
           changeLogin(tx, clock, id, { signIn: { ...login.signIn, step: "use" } });

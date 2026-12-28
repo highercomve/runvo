@@ -158,7 +158,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   }
 
   /** Only whoever may sign in to an agent, from our own pages, and only while that sign-in is open. */
-  async function terminalOf(request: Request, from: string): Promise<{ terminal: Terminal; signedIn: () => boolean } | { refused: Response }> {
+  async function terminalOf(request: Request, from: string): Promise<{ terminal: Terminal; signedIn: () => boolean; isOpen: () => boolean } | { refused: Response }> {
     const { sameOrigin, callerOf } = proofOf(request, from);
     if (!sameOrigin) return { refused: wrongOrigin() };
     const caller = callerOf(false);
@@ -166,10 +166,11 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const owner = store.read((tx) => ownerOf(tx)?.id);
     if (accessRules.can(caller.value, "agent.sign_in", { ...(owner && { owner }) }) !== "yes") return { refused: answer(refuse("not_allowed", "You aren't allowed to do this.")) };
     const gone = answer(refuse("not_found", "This sign-in is over. Open it again."));
-    const execution = services.agents.terminal(new URL(request.url).pathname.slice(TERMINALS.length));
+    const id = new URL(request.url).pathname.slice(TERMINALS.length);
+    const execution = services.agents.terminal(id);
     if (!execution) return { refused: gone };
     try {
-      return { terminal: await backend.open_terminal(execution), signedIn: () => callerOf(false).ok };
+      return { terminal: await backend.open_terminal(execution), signedIn: () => callerOf(false).ok, isOpen: () => services.agents.terminal(id) !== undefined };
     } catch {
       return { refused: gone };
     }
@@ -182,12 +183,15 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       const { status } = found.refused;
       return void socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nconnection: close\r\ncontent-type: application/json\r\n\r\n${await found.refused.text()}`);
     }
-    const { terminal, signedIn } = found;
+    const { terminal, signedIn, isOpen } = found;
     sockets.handleUpgrade(req, socket, head, (page) => {
       let stopBeat = () => {};
       const check = () => {
-        if (!signedIn()) page.terminate();
+        if (!signedIn() || !isOpen()) page.terminate();
       };
+      const forget = store.saved(() => {
+        if (!isOpen()) page.terminate();
+      });
       const beat = () => {
         stopBeat = clock.after(BEAT, () => {
           check();
@@ -198,11 +202,14 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       open.add(page);
       page.on("close", () => {
         stopBeat();
+        forget();
         lines.delete(check);
         open.delete(page);
       });
       beat();
       relay(page, terminal);
+      // It may have ended while the terminal was being opened.
+      check();
     });
   }
 

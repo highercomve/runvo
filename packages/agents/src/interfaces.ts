@@ -7,7 +7,7 @@ export type Said =
   | { is: "ready"; session?: string; model?: string }
   /** Something began that no message asked for. */
   | { is: "began_by_itself" }
-  | Omit<Extract<ShimEvent, { is: "turn_ended" }>, "number" | "at" | "turn">
+  | Omit<Extract<ShimEvent, { is: "turn_ended" }>, "number" | "at" | "turn" | "used">
   | { is: "activity"; activity: c.Activity }
   | { is: "asks"; ask: c.AskId; kind: "permission"; text: string }
   | { is: "settled"; ask: c.AskId };
@@ -24,6 +24,7 @@ export interface AgentDriver {
   agent: c.AgentName;
   start(options: StartOptions): Promise<AgentSession>;
 }
+/** A driver must give text in whole blocks, since masking looks at one activity at a time. */
 export interface AgentSession {
   /** Ends with the CLI. If that happens in the middle of a turn, no end of it is told: nobody knows what it still did. */
   events: AsyncIterable<Said>;

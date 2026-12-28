@@ -23,7 +23,10 @@ const shim = startShim({
   workspace: join(folder, "workspace"),
   drivers,
   spawn: (command, { cwd, env }) =>
-    spawnWith(changeUser)(command[0] === "claude" ? [process.execPath, fake, ...command.slice(1)] : command, { cwd, env: { ...env, CLAUDE_CONFIG_DIR: join(folder, "home"), LAB_AGENT: folder } }),
+    spawnWith(changeUser)(process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [process.execPath, fake, ...command.slice(1)] : command, {
+      cwd,
+      env: { ...env, CLAUDE_CONFIG_DIR: join(folder, "home"), LAB_AGENT: folder },
+    }),
   processes: () =>
     processesOf(process.getuid?.() ?? -1).filter(({ pid }) => {
       try {
@@ -36,7 +39,7 @@ const shim = startShim({
   askSocket: `runvo-lab-${folder}`,
   mayCall: () => true,
   ...(process.env.LAB_SPOOL && { spoolLimit: Number(process.env.LAB_SPOOL) }),
-  waits: { overLimit: 700, callsOver: 3, pause: 1500, alive: 100 },
+  waits: { overLimit: 700, callsOver: 3, pause: 1500, alive: 100, ...(process.env.LAB_SILENT && { ready: 500 }) },
 });
 process.on("SIGTERM", shim.stop);
 process.exit(await shim.code);

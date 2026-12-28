@@ -298,6 +298,18 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
   const terminal = [...logins.terminals.values()][0];
   expect(terminal?.typed).toBe("[80x24]abc");
 
+  // An app that is locked shows no terminal, neither a new one nor the open one.
+  const watched = connect({ cookie: session.cookie, origin: address });
+  await watched.shows("paste the code");
+  const { system } = services;
+  services.system = { ...system, locked: () => "a database is missing" };
+  store.change((tx) => tx.events.add({ at: 0, about: {}, is: "changed", data: { what: "system" } }));
+  expect(await within(watched.over)).toBe("closed");
+  expect(await refused(path, { cookie: session.cookie, origin: address })).toBe(404);
+  services.system = { ...system, standby: () => ({ originals: [] }) };
+  expect(await refused(path, { cookie: session.cookie, origin: address })).toBe(404);
+  services.system = system;
+
   // Leaving the page doesn't end the sign-in; signing out leaves the page.
   page.socket.close();
   await page.over;

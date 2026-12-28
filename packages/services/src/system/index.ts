@@ -12,7 +12,7 @@ const MAX_PAUSE_HISTORY = 200;
 const STOP_ALL_KEY = "stop_all";
 type Pause = { since?: Time; until?: Time; note?: string };
 type PauseEntry = Pause & { endedAt?: Time };
-type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[] };
+type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[] };
 const pauseId = (project?: ProjectId): string => (project ? `pause:${project}` : "pause");
 const pauseHistoryId = (project?: ProjectId): string => (project ? `pause_history:${project}` : "pause_history");
 
@@ -78,6 +78,7 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
       if (req.at <= record.at && req.state === "checking") left++;
     }
   }
+  left += record.signIns?.length ?? 0;
   return { left, done: left === 0, unclear };
 }
 
@@ -89,6 +90,14 @@ export function changed(tx: Tx, at: Time, what: "projects" | "pipelines" | "agen
 function put(tx: Tx, id: string, value: unknown) {
   tx.table("settings").remove(id);
   tx.table("settings").add({ id, value });
+}
+
+/** Nothing of that sign-in runs any more, so "Stop everything" doesn't wait for it. */
+export function signInEnded(tx: Tx, now: Time, folder: string) {
+  const record = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
+  if (!record?.signIns?.includes(folder)) return;
+  put(tx, STOP_ALL_KEY, { ...record, signIns: record.signIns.filter((entry) => entry !== folder) });
+  changed(tx, now, "system");
 }
 
 const nameOf = (tx: ReadTx, by?: Actor): string => {
@@ -253,7 +262,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         recordPauseOn(tx, undefined, now);
         all().runs.stopAll(tx);
         stopCheckingStarts(tx, clock);
-        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx) };
+        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: all().agents.stopSignIns(tx) };
         put(tx, STOP_ALL_KEY, record);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);

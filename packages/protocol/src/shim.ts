@@ -31,6 +31,8 @@ export type ShimEvent = { number: number; at: c.Time } & (
       text?: string;
       /** Titles of calls without a result, and of those that ended in an error or a timeout. */
       calls: { total: number; open: string[]; failed: string[] };
+      /** What this container has used of `callLimit` and `seconds`, all its turns together. */
+      used: c.AgentUse;
     }
   /** The same id again replaces what was said before. */
   | { is: "activity"; activity: c.Activity }

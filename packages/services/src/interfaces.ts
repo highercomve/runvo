@@ -53,7 +53,9 @@ export interface Agents extends Handles<"agent"> {
   rest(): Promise<void>;
   /** Works on a job of a login. Answers after how many milliseconds it wants to be called again. */
   perform(job: Extract<Job["job"], { do: "sign_in" | "ask_models" | "clean_login" }>): Promise<number | undefined>;
-  /** The execution behind the terminal of an open sign-in. */
+  /** For "Stop everything": ends every open sign-in and answers with their folders. `signInsEnded` tells the system when one is quiet. */
+  stopSignIns(tx: Tx): string[];
+  /** The execution behind the terminal of an open sign-in. Undefined too while the app is locked or a standby copy. */
   terminal(id: string): c.ExecutionId | undefined;
 }
 export interface Triggers extends Handles<"trigger"> {

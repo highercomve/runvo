@@ -321,3 +321,119 @@ test("what an agent step can't do yet is refused when it is saved", async () => 
   }
   expect(await savePipeline(program, step("    agent: claude\n    knowledge: off\n")).catch(() => "refused")).not.toBe("refused");
 });
+
+test("an answer that the agent got is never sent again by itself, however early its turn ended", async () => {
+  for (const how of ["error", "quota", "sign_in"] as const) {
+    const s = await story([agent("one")], { think: (heard) => (heard.length === 1 ? { asks: ["Which way?"] } : heard.length === 2 ? { how } : {}) });
+    await s.becomes("waiting_input");
+    await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next());
+    await s.becomes("lost");
+    await s.quiet();
+    expect((await s.view()).steps[0]?.inDoubt).toContainEqual({ kind: "answer", text: "left" });
+    if (how === "sign_in") await s.signIn("me@example.com");
+    expect((await s.press("resume_step", "one", true)).ok).toBe(true);
+    await s.becomes("succeeded");
+    expect(s.heard()[0]?.filter((text) => text.includes("Answer: left"))).toHaveLength(2);
+  }
+});
+
+test("a decision that came too late still has its time limit", async () => {
+  const s = await story([agent("one", "    interaction: { permissions: ask }\n")], { think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const shim = [...s.world.runner.shims.values()][0];
+  const ask = askIdOf("rm");
+  shim?.emit({ is: "asks", ask, kind: "permission", text: "rm" });
+  await s.until(() => s.asks().length === 1);
+  shim?.answerWith({ done: false, why: "too_late" });
+  expect((await s.services().inbox["inbox.permit"](who, { id: ask, allow: true, basis: s.asks()[0]?.basis ?? "" }, s.next())).ok).toBe(true);
+  await s.until(() => shim?.commands.some((command) => command.do === "decide") === true);
+  await s.until(() => s.latest().state === "lost", 700);
+  expect(s.latest().reason).toBe("The agent did not take the permission decision.");
+});
+
+test("an idle agent that the runner ended for its log or the disk has failed, and its question is closed", async () => {
+  for (const why of ["log_limit", "disk"]) {
+    const s = await story([agent("one")], { think: asks("Which way?") });
+    await s.becomes("waiting_input");
+    const found = [...s.world.runner.executions.values()][0];
+    if (!found) throw new Error("no container");
+    s.world.runner.end(found.spec.execution, "unknown");
+    found.facts = { ...found.facts, why };
+    await s.becomes("failed");
+    expect(s.latest().reason).toBe(why);
+    expect(s.asks()).toEqual([]);
+    expect(await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next())).toMatchObject({ ok: false });
+  }
+});
+
+test("a new container of the attempt has only what is left; Restart begins fresh", async () => {
+  const limits = (s: Awaited<ReturnType<typeof story>>) => s.launches().map(({ spec }) => [spec.agent?.callLimit, spec.limits.seconds]);
+  const s = await story([agent("one", "    max_tool_calls: 5\n    timeout: 10m\n")], {
+    think: (heard) => (heard.length === 1 ? { asks: ["Which way?"], calls: ["a", "b", "c"], worked: 240_000 } : {}),
+  });
+  await s.becomes("waiting_input");
+  await s.services().agents.rest();
+  await s.quiet();
+  await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next());
+  await s.becomes("succeeded");
+  await s.quiet();
+  expect((await s.press("restart_step", "one")).ok).toBe(true);
+  await s.becomes("waiting_input");
+  expect(limits(s)).toEqual([
+    [5, 600],
+    [2, 360],
+    [5, 600],
+  ]);
+});
+
+test("nothing left for a new container: it asks for more calls, or has timed out, before it starts", async () => {
+  const answerIn = async (more: Parameters<typeof story>[1]) => {
+    const s = await story([agent("one", "    max_tool_calls: 2\n    timeout: 10m\n")], more);
+    await s.becomes("waiting_input");
+    await s.services().agents.rest();
+    await s.quiet();
+    await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next());
+    return s;
+  };
+  const s = await answerIn({ think: (heard) => (heard.length === 1 ? { asks: ["Which way?"], calls: ["a", "b"] } : {}) });
+  await s.until(() => s.asks()[0]?.kind === "work_limit");
+  await s.quiet();
+  expect(s.launches()).toHaveLength(1);
+  await s.services().inbox["inbox.allow_more_work"](who, { id: s.asks()[0]?.id ?? askIdOf(""), goOn: true }, s.next());
+  await s.becomes("succeeded");
+  const message = [...s.world.runner.shims.values()][1]?.commands[0];
+  expect(message).toMatchObject({ do: "message", moreCalls: 2 });
+  expect(message?.do === "message" && message.text).toContain("Answer: left");
+
+  const late = await answerIn({ think: asksAfterWork });
+  await late.becomes("failed");
+  expect(late.latest().reason).toBe("timeout");
+  expect(late.launches()).toHaveLength(1);
+});
+const asksAfterWork = (heard: string[]) => (heard.length === 1 ? { asks: ["Which way?"], worked: 600_000 } : {});
+
+test("many activities are saved together, and pages hear only of what they can see", async () => {
+  const s = await story([agent("one")], { think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const shim = [...s.world.runner.shims.values()][0];
+  let saves = 0;
+  s.world.store.saved(() => saves++);
+  const from = s.world.store.read((tx) => tx.events.last());
+  const told = (after: number) => s.world.store.read((tx) => tx.events.after(after, 100_000)).filter((event) => event.is === "run").length;
+  const tell = (count: number, key: string, kind: "command" | "message") => {
+    for (let i = 0; i < count; i++) shim?.emit({ is: "activity", activity: { id: `${key}${i}`, kind, status: "done", title: `${i}`, begin: 0 } });
+  };
+  tell(12_000, "a", "command");
+  const spool = () => s.latest().agent?.spool ?? 0;
+  await s.until(() => spool() >= 12_002);
+  expect(saves).toBeLessThan(200);
+  expect(told(from)).toBeGreaterThan(0);
+  // From here on nothing new can be seen.
+  const full = s.world.store.read((tx) => tx.events.last());
+  tell(3000, "b", "command");
+  await s.until(() => spool() >= 15_002);
+  expect(told(full)).toBe(0);
+  shim?.emit({ is: "asks", ask: askIdOf("Now?"), kind: "question", text: "Now?" });
+  await s.until(() => s.asks().length === 1);
+  expect(told(full)).toBeGreaterThan(0);
+}, 30_000);

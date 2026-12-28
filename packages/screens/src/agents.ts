@@ -16,7 +16,8 @@ export interface AgentsScreen
   }> {
   loadModels(login: c.LoginId, askAgain?: boolean): Promise<void>;
   signIn(agent: c.AgentName, login?: c.LoginId): Promise<c.Result<{ terminal: string }>>;
-  accept(login: c.LoginId, accept: boolean): Promise<c.Result<null>>;
+  /** `candidate`: the sign-in that the page showed. */
+  accept(login: c.LoginId, candidate: c.ExecutionId, accept: boolean): Promise<c.Result<null>>;
   signOut(login: c.LoginId): Promise<c.Result<null>>;
 }
 
@@ -77,12 +78,12 @@ export function openAgents(client: Client): AgentsScreen {
         update();
       }
     },
-    async accept(login, yes) {
+    async accept(login, candidate, yes) {
       problems = [];
       busyLogin = login;
       update();
       try {
-        const result = await client.call("agent.accept", { login, accept: yes });
+        const result = await client.call("agent.accept", { login, candidate, accept: yes });
         if (!result.ok) {
           problems = result.problems;
           return result;

@@ -94,6 +94,7 @@ export function AgentsPage({ client, onHome, onOpenTerminal }: { client: Client;
           <div className="space-y-4">
             {agents.value.map((agent) => {
               const info = STATE_INFO[agent.state];
+              const { candidate } = agent;
               const busy = state.busyLogin === agent.login;
               const modelState = state.models[agent.login];
               return (
@@ -134,14 +135,14 @@ export function AgentsPage({ client, onHome, onOpenTerminal }: { client: Client;
                     </div>
                   </div>
 
-                  {agent.state === "other_account" ? (
+                  {agent.state === "other_account" && candidate ? (
                     <div className="rounded-lg border p-3.5 space-y-2.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
                       <p className="text-sm font-semibold">Signed in as a different account{agent.newAccount ? `: ${showHiddenChars(agent.newAccount)}` : ""}. Use this account?</p>
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => void screen?.accept(agent.login, true)}>
+                        <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy} onClick={() => void screen?.accept(agent.login, candidate, true)}>
                           Use this account
                         </button>
-                        <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => void screen?.accept(agent.login, false)}>
+                        <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => void screen?.accept(agent.login, candidate, false)}>
                           Keep old account
                         </button>
                       </div>

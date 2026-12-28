@@ -43,11 +43,15 @@ test("two pages get the same terminal, and a sign-in without anybody changes not
 test("another account is used only if the owner says so", async () => {
   const s = await story([agent("one")]);
   await s.becomes("succeeded");
+  let last = LOGIN as string as ExecutionId;
   const decide = async (accept: boolean) => {
     await s.signIn("other@example.com");
     await s.quiet();
     expect(await s.login()).toMatchObject({ state: "other_account", account: "me@example.com", newAccount: "other@example.com" });
-    expect((await s.services().agents["agent.accept"](who, { login: LOGIN, accept }, s.next())).ok).toBe(true);
+    const { candidate } = await s.login();
+    if (!candidate) throw new Error("nothing to accept");
+    expect((await s.services().agents["agent.accept"](who, { login: LOGIN, candidate, accept }, s.next())).ok).toBe(true);
+    last = candidate;
     await s.quiet();
   };
   await decide(false);
@@ -56,7 +60,55 @@ test("another account is used only if the owner says so", async () => {
   await decide(true);
   expect(await s.login()).toMatchObject({ state: "ready", account: "other@example.com" });
   expect(s.world.logins.current.get(LOGIN)).toBe("folder-2");
-  expect((await s.services().agents["agent.accept"](who, { login: LOGIN, accept: true }, s.next())).ok).toBe(false);
+  expect((await s.services().agents["agent.accept"](who, { login: LOGIN, candidate: last, accept: true }, s.next())).ok).toBe(false);
+});
+
+test("a tap is only for the account that its page showed", async () => {
+  const s = await story([agent("one")]);
+  await s.becomes("succeeded");
+  await s.signIn("x@example.com");
+  await s.quiet();
+  const { candidate } = await s.login();
+  if (!candidate) throw new Error("nothing to accept");
+  await s.signIn("y@example.com");
+  await s.quiet();
+  for (const accept of [true, false])
+    expect(await s.services().agents["agent.accept"](who, { login: LOGIN, candidate, accept }, s.next())).toMatchObject({
+      problems: [{ code: "changed_meanwhile", text: "This sign-in was replaced by a newer one. Look at the account again." }],
+    });
+  await s.quiet();
+  expect(await s.login()).toMatchObject({ state: "other_account", account: "me@example.com", newAccount: "y@example.com" });
+});
+
+test("Stop everything ends open sign-ins too, and says stopped only when they are", async () => {
+  const s = await story([agent("one")]);
+  await s.becomes("succeeded");
+  await s.quiet();
+  const { agents, system } = s.services();
+  const opened = await agents["agent.sign_in"](who, { agent: "claude" }, s.next());
+  if (!opened.ok) throw new Error("no terminal");
+  const status = async () => {
+    const answer = await system["system.status"](who, {}, s.next());
+    return answer.ok ? answer.value.stopping : undefined;
+  };
+  await system["system.stop_everything"](who, {}, s.next());
+  expect(agents.terminal(opened.value.terminal)).toBeUndefined();
+  expect(await status()).toMatchObject({ left: 1, done: false });
+  await s.quiet();
+  expect([...s.world.logins.terminals.values()][0]?.facts.state).toBe("over");
+  expect(await status()).toMatchObject({ left: 0, done: true });
+  expect(await s.login()).toMatchObject({ state: "ready", account: "me@example.com" });
+});
+
+test("a sign-in that was being opened while everything was stopped doesn't stay open", async () => {
+  const s = await story([agent("one")]);
+  await s.becomes("succeeded");
+  const { agents, system } = s.services();
+  const opening = agents["agent.sign_in"](who, { agent: "claude" }, s.next());
+  await system["system.stop_everything"](who, {}, s.next());
+  expect(await opening).toMatchObject({ ok: false, problems: [{ code: "paused" }] });
+  await s.quiet();
+  expect([...s.world.logins.terminals.values()].map(({ facts }) => facts.state)).toEqual(["over"]);
 });
 
 test("a sign-in that the runner doesn't take any more is asked for again", async () => {

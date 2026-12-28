@@ -155,7 +155,7 @@ Several at once: it wakes when none is left, with one message.
 | End | What happens |
 |---|---|
 | Normal | Its messages are `applied` |
-| Reported early (error, quota, sign-in), no tool call | Nothing was done: its messages are due again |
+| Reported early (error, quota, sign-in), no tool call | Nothing was done, and our own messages are due again. An answer of the owner counts as given: only they may send it again |
 | Reported early, every tool call has its result | `applied`; goes on with "Continue.", which lists calls that ended in an error or timeout: "These may or may not have taken effect. Check their real state before you repeat them." (*tested*) |
 | Reported early, a call without a result; or cut off without a report | `lost`; the owner decides. A missing result of the reading knowledge tools is never in doubt |
 

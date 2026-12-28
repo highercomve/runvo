@@ -31,11 +31,15 @@ const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | u
     .get(run)
     ?.facts.attempts.find((entry) => entry.id === attempt);
 
+/** The runner noted these before it ended an agent, also if nobody knows how the agent itself ended. */
+const RUNNER_ENDS = ["log_limit", "disk"];
+
 /** What the end of its container means for an agent step. What the agent itself said is in the spool, and counts first. */
 function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, facts: ExecutionFacts, read: boolean): Extract<AgentEvent, { is: "gone" }> {
   const { ending } = facts;
   const ours = row.stopReason !== undefined || agent?.ending !== undefined || agent?.interrupting;
   const byRunner = ending?.known && !ending.success && !ending.endedBeforeSignal && !ours;
+  const noted = ending?.known === false && !agent?.ending && facts.why !== undefined && RUNNER_ENDS.includes(facts.why) ? facts.why : undefined;
   // Files that may have been cut short are no result, whatever the agent said.
   const unclear = agent?.result && (!ending?.known || facts.result === "lost");
   // Only a conversation that couldn't be loaded needs them.
@@ -52,6 +56,7 @@ function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, fact
     spool: read ? "read" : "unreadable",
     ...(unclear && { ending: { state: "lost", reason: "The step's result is unclear." } }),
     ...(byRunner && { ending: { state: "failed", reason: ending.reason ?? "The runner stopped this step." } }),
+    ...(noted && { ending: { state: "failed", reason: noted } }),
     ...(facts.filesUnsafe && { filesUnsafe: true }),
     ...(calls && { calls }),
   };

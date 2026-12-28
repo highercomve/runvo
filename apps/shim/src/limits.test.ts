@@ -212,3 +212,29 @@ test("messages sent just before, at and after the end of a turn are answered exa
   expect(at.kinds()).toEqual(Array.from({ length: 16 }, () => ["turn_began", "turn_ended"] as const).flat());
   expect(at.given("say B")).toBe(8);
 });
+
+test("a CLI that never gets ready is ended, with an error that says so", async () => {
+  const at = lab();
+  const shim = at.start({ LAB_SILENT: "1" });
+  expect(await shim.exited).toBe(1);
+  expect(at.events()).toMatchObject([{ is: "activity", activity: { kind: "error", status: "failed", title: "The agent didn't get ready in time." } }]);
+  expect(at.agents()).toEqual([]);
+});
+
+test("each turn's end says what was used so far, also after a restart of the program", async () => {
+  const at = lab();
+  const first = at.start();
+  await (await line(at.folder)).ask({ do: "message", text: "run sleep 0.3\nsay One" });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  const used = at.last("turn_ended")?.used;
+  expect(used?.calls).toBe(1);
+  expect(used?.milliseconds).toBeGreaterThan(250);
+  first.kill("SIGKILL");
+  await first.exited;
+  at.start();
+  await until("it is ready again", () => at.count("ready") === 2);
+  await (await line(at.folder, at.events().length)).ask({ do: "message", text: "run true\nsay Two" });
+  await until("the second turn ends", () => at.count("turn_ended") === 2);
+  expect(at.last("turn_ended")?.used.calls).toBe(2);
+  expect(at.last("turn_ended")?.used.milliseconds).toBeGreaterThan(used?.milliseconds ?? 0);
+});

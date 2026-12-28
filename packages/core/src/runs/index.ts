@@ -1,4 +1,4 @@
-import { agentRules, agentText } from "../agents";
+import { agentRules, agentText, STEP_TIMEOUT } from "../agents";
 import { parseDuration, pipelineText } from "../pipeline";
 import {
   type AgentEvent,
@@ -613,6 +613,7 @@ function agentSettings(step: AgentStep): AgentSettings {
     waitMs: parseDuration(step.interaction?.timeout ?? "7d") ?? 7 * 86_400_000,
     onTimeout: step.interaction?.on_timeout ?? "fail",
     callLimit: step.max_tool_calls,
+    workMs: parseDuration(step.timeout ?? STEP_TIMEOUT) ?? undefined,
     checkOutput: step.output_schema !== undefined,
   };
 }

@@ -5,6 +5,10 @@ import { apply, mark } from "../runs/change";
 import { signedIn } from "./logins";
 
 const TRY_AGAIN = 1000;
+/** Activities decide nothing, so this many, or as many characters, or what came in this time is saved together. */
+const BATCH = 200;
+const BATCH_SIZE = 1_000_000;
+const BATCH_TIME = 250;
 const MAX_ITEMS = 10_000;
 const MAX_BYTES = 50_000_000;
 const CALLS: Activity["kind"][] = ["tool_call", "mcp_call", "command", "file_edit", "search", "subagent"];
@@ -83,10 +87,10 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
   let over = false;
   const rowOf = (id: ExecutionId) => store.read((tx) => tx.table("executions").get(id));
 
-  /** Saves an event with all that it changes. Whoever comes second changes nothing. */
-  function save(id: ExecutionId, event: ShimEvent, mask: Mask) {
+  /** Saves events that follow each other, with all that they change. Only the last one may be more than an activity. Whoever comes second changes nothing. */
+  function save(id: ExecutionId, events: ShimEvent[], mask: Mask) {
     if (over) throw new Error("the program ends");
-    const hidden = hide(mask, event);
+    const hidden = events.map((event) => hide(mask, event));
     store.change((tx) => {
       const row = tx.table("executions").get(id);
       const attempt =
@@ -95,11 +99,20 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
           .table("runs")
           .get(row.run)
           ?.facts.attempts.find((entry) => entry.id === row.attempt);
-      if (!row || !attempt || row.launchVersion === undefined || event.number !== (row.spool ?? 0) + 1) return;
-      const activity = hidden.is === "activity" ? keep(tx, clock.now(), row, attempt.id, hidden.activity) : row.activity;
-      mark(tx, id, { spool: event.number, ...(activity && { activity }) });
-      apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion: row.launchVersion, event: { is: "spool", event: hidden } });
-      if (hidden.is === "turn_ended" && hidden.how === "sign_in" && row.login) signedOut(tx, row.login);
+      if (!row || !attempt || row.launchVersion === undefined) return;
+      const { launchVersion, spool = 0 } = row;
+      const fresh = hidden.filter((event) => event.number > spool);
+      const last = fresh.at(-1);
+      if (!last) return;
+      if (fresh[0]?.number !== spool + 1) throw new Error("an event of the agent is missing");
+      let { activity } = row;
+      for (const event of fresh) if (event.is === "activity") activity = keep(tx, clock.now(), { ...row, activity }, attempt.id, event.activity);
+      mark(tx, id, { spool: last.number, ...(activity && { activity }) });
+      const tell = (event: ShimEvent, quiet: boolean) => apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion, event: { is: "spool", event } }, quiet);
+      const doing = fresh.findLast((event) => event.is === "activity");
+      if (doing) tell(doing, doing !== last || activity?.calls === row.activity?.calls);
+      if (doing !== last) tell(last, false);
+      if (last.is === "turn_ended" && last.how === "sign_in" && row.login) signedOut(tx, row.login);
     });
   }
 
@@ -114,18 +127,49 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
     tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "agents" } });
   }
 
-  /** Saves what comes after the last saved event. A gap means that this source can't be right. */
+  /** Saves what comes after the last saved event: what decides something at once, activities together. A gap means that this source can't be right. */
   async function take(id: ExecutionId, events: AsyncIterable<ShimEvent>) {
     const row = rowOf(id);
     if (!row) return;
     const mask = store.read((tx) => maskFor(tx, vault, row.run));
-    let saved = row.spool ?? 0;
-    for await (const event of events) {
-      if (over) return;
-      if (event.number <= saved) continue;
-      if (event.number !== saved + 1) throw new Error("an event of the agent is missing");
-      save(id, event, mask);
-      saved = event.number;
+    let last = row.spool ?? 0;
+    let waiting: ShimEvent[] = [];
+    let size = 0;
+    const flush = () => {
+      if (waiting.length) save(id, waiting, mask);
+      waiting = [];
+      size = 0;
+    };
+    const source = events[Symbol.asyncIterator]();
+    const ask = () => {
+      const next = source.next();
+      // If we leave before it answers, nobody else hears of its error.
+      next.catch(() => {});
+      return next;
+    };
+    let pause: Promise<undefined> | undefined;
+    try {
+      for (let next = ask(); ; ) {
+        const got = await (pause ? Promise.race([next, pause]) : next);
+        if (over) return;
+        if (got === undefined) {
+          pause = undefined;
+          flush();
+          continue;
+        }
+        if (got.done) return flush();
+        const event = got.value;
+        next = ask();
+        if (event.number <= last) continue;
+        if (event.number !== last + 1) throw new Error("an event of the agent is missing");
+        last = event.number;
+        waiting.push(event);
+        if (event.is === "activity") size += JSON.stringify(event).length;
+        if (event.is !== "activity" || waiting.length >= BATCH || size >= BATCH_SIZE) flush();
+        else pause ??= new Promise((done) => void clock.after(BATCH_TIME, () => done(undefined)));
+      }
+    } finally {
+      void source.return?.()?.catch(() => {});
     }
   }
 
