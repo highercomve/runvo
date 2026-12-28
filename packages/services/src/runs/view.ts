@@ -1,10 +1,11 @@
 import type { RunLine, RunView, StepLine, StepView } from "@runvo/api";
-import { type Actor, type Attempt, type Compiled, id, resolveTools, runRules } from "@runvo/core";
+import { type Actor, type Attempt, type Compiled, fixAnswer, id, resolveTools, runRules } from "@runvo/core";
 import type { AgentCatalog, ReadTx, Row } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
 import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
 import { formatStartedBy } from "../triggers";
+import { approvalResults } from "./change";
 import { explanationView, knownFailure } from "./explainer";
 
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
@@ -66,8 +67,24 @@ export function runLine(tx: ReadTx, run: Run, knownHolders?: Map<string, { id: R
     trust,
     ...(waitingFor && { waitingFor }),
     ...(title && { title }),
-    progress: facts.compiled.steps.map((step) => stepLine(step, facts.attempts, executions, asks)),
+    progress: progressOf(facts, executions, asks),
   };
+}
+
+function progressOf({ compiled, attempts }: Run["facts"], executions: Row<"executions">[], asks: Row<"asks">[]) {
+  const latest = new Map<string, string>();
+  const states = new Map(attempts.map(({ step, state }) => [step, state]));
+  for (const { step, recheck } of compiled.steps) {
+    const state = states.get(step.id);
+    if (recheck && state && state !== "skipped" && state !== "pending") latest.set(recheck.original, step.id);
+  }
+  return compiled.steps.flatMap((entry) => {
+    const { step, recheck, repair, fixResult } = entry;
+    const state = states.get(step.id);
+    const newer = latest.get(recheck?.original ?? step.id);
+    if ((newer && newer !== step.id) || (recheck && !newer) || (repair && state === "skipped") || (fixResult && state === "skipped")) return [];
+    return [{ ...stepLine(entry, attempts, executions, asks), ...(fixResult && { fixResult: true as const }) }];
+  });
 }
 
 function decidedBy(by: Actor | undefined, users: Row<"users">[]): string | undefined {
@@ -106,7 +123,24 @@ function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): str
   return agent.tryAt === undefined ? undefined : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
 }
 
-function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, executions: Row<"executions">[], asks: Row<"asks">[], users: Row<"users">[], agents?: AgentCatalog): StepView {
+function skipReason(entry: Compiled["steps"][number], { compiled, attempts }: Run["facts"]) {
+  const round = entry.repair ?? entry.recheck;
+  if (round) {
+    const declined = compiled.steps.some(
+      ({ step, repair }) => repair?.of === round.of && repair.round <= round.round && fixAnswer(attempts.findLast((attempt) => attempt.step === step.id)?.output)?.fixed === false,
+    );
+    if (declined) return "The agent made no fix.";
+  }
+  if (entry.repair) return "No fix needed";
+  if (entry.fixResult) return "No required check failed.";
+  if (!round) return undefined;
+  const fixer = compiled.steps.find(({ repair }) => repair?.of === round.of && repair.round === round.round)?.step;
+  const attempt = fixer && attempts.findLast(({ step }) => step === fixer.id);
+  if (attempt?.state === "skipped") return "No fix needed";
+}
+
+function stepView(tx: ReadTx, entry: Compiled["steps"][number], run: Run, executions: Row<"executions">[], asks: Row<"asks">[], users: Row<"users">[], agents?: AgentCatalog): StepView {
+  const { step } = entry;
   const { facts, project } = run;
   const attempt = facts.attempts.findLast((entry) => entry.step === step.id);
   const ask = asks.find((item) => item.attempt === attempt?.id);
@@ -116,6 +150,7 @@ function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, exe
   const configured = !current?.tools && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id) : undefined;
   const tools = (current?.tools ?? (configured?.ok ? configured.value : [])).map(({ tool, name }) => ({ name: tool, login: name }));
   const state = stateOf(attempt);
+  const fix = entry.repair ? fixAnswer(attempt?.output) : undefined;
   const signIn = state === "starting" && asks.find((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
   const plain = attempt && knownFailure(attempt, current);
   const explain = attempt ? explanationView(tx, run, attempt, executions, agents, plain) : undefined;
@@ -123,6 +158,7 @@ function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, exe
     (signIn && signIn.tool ? signIn.text : undefined) ??
     (signIn && step.type === "agent" && step.agent ? `Sign in to ${agents?.facts(step.agent).name ?? step.agent}. Then this step starts.` : undefined) ??
     attempt?.reason ??
+    (state === "skipped" ? skipReason(entry, facts) : undefined) ??
     (attempt && pauseOf(attempt, current?.notStarted)) ??
     (state === "starting" || state === "waiting" ? (current?.waitReason ?? (current ?? own.at(-1))?.notStarted) : undefined);
   return {
@@ -130,6 +166,7 @@ function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, exe
     ...(attempt && { attempt: attempt.id }),
     ...(explain && { explain }),
     ...(plain && { failureHelp: plain }),
+    ...(fix && { fix: { ...fix, why: fix.why.slice(0, SHOWN) } }),
     state,
     ...(tools.length && { tool: tools[0], tools }),
     ...(reason && { reason }),
@@ -146,7 +183,7 @@ function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, exe
       approval: {
         id: id<"ask">().parse(attempt.id),
         message: attempt.approval.message.slice(0, SHOWN),
-        shown: attempt.approval.shown.map(({ name, value }) => ({ name, value: value.slice(0, SHOWN) })),
+        shown: approvalResults(attempt.approval.shown).map(({ name, value }) => ({ name, value: value.slice(0, SHOWN) })),
         ...([attempt.approval.message, ...attempt.approval.shown.map((item) => item.value)].some((text) => text.length > SHOWN) && { shortened: true }),
         facts: ask?.parts?.facts ?? [],
         ...(attempt.approval.until !== undefined && { until: attempt.approval.until }),

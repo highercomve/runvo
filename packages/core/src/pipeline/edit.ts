@@ -132,7 +132,7 @@ function removeFromLocation(pipeline: Pipeline, id: StepName): Result<Step> {
     return ok(step);
   }
 
-  if (group.parallel.length === 1) {
+  if (group.parallel.length === 1 && !group.fix) {
     const last = group.parallel[0];
     if (!last) {
       pipeline.steps.splice(rowIndex, 1);
@@ -228,6 +228,7 @@ function renameRefsInStep(step: Step, from: StepName, to: StepName): void {
     return;
   }
   if (step.type === "script") {
+    if (step.fix?.prompt) step.fix.prompt = replaceStepRefInTemplate(step.fix.prompt, from, to);
     if (step.env) {
       for (const [k, v] of Object.entries(step.env)) {
         step.env[k] = replaceStepRefInTemplate(v, from, to);
@@ -252,6 +253,7 @@ function renameRefsInPipeline(pipeline: Pipeline, from: StepName, to: StepName):
   }
   for (const item of pipeline.steps) {
     if (isGroup(item)) {
+      if (item.fix?.prompt) item.fix.prompt = replaceStepRefInTemplate(item.fix.prompt, from, to);
       if (item.when) {
         item.when = renameConditionKeys(item.when, from, to) as Group["when"];
       }
@@ -776,7 +778,7 @@ export const pipelineEdit: PipelineEdit = {
       }
     }
 
-    // Group-level settings (when, fail_fast) for groups present in both pipelines.
+    // Group-level settings for groups present in both pipelines.
     const fromGroups = new Map(from.steps.filter(isGroup).map((g) => [g.id, g]));
     for (const item of to.steps) {
       if (!isGroup(item)) continue;
@@ -785,6 +787,10 @@ export const pipelineEdit: PipelineEdit = {
       const oldWhen = normalizeConditionRefs(oldGroup.when, renamedIds);
       if (!deepEqual(oldWhen, item.when)) {
         diffs.push({ step: item.id, field: "when", before: oldGroup.when, after: item.when });
+      }
+      const oldFix = oldGroup.fix?.prompt ? { ...oldGroup.fix, prompt: normalizeTemplateRefs(oldGroup.fix.prompt, renamedIds) } : oldGroup.fix;
+      if (!deepEqual(oldFix, item.fix)) {
+        diffs.push({ step: item.id, field: "fix", before: oldGroup.fix, after: item.fix });
       }
       if (!deepEqual(oldGroup.fail_fast, item.fail_fast)) {
         diffs.push({ step: item.id, field: "fail_fast", before: oldGroup.fail_fast, after: item.fail_fast });

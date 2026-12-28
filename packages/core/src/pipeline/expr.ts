@@ -1,12 +1,12 @@
 import { type Condition, type Known, ok, type Problem, type Result, refuse, type Value } from "../types";
 
-export type Ref = { kind: "input"; name: string } | { kind: "status"; step: string } | { kind: "output"; step: string; path: string[] };
+export type Ref = { kind: "input"; name: string } | { kind: "status"; step: string; rounds?: string[] } | { kind: "output"; step: string; path: string[]; rounds?: string[] };
 
 const IDENT = /^[a-zA-Z_][a-zA-Z0-9_-]*$/;
 const STEP_ID = /^[a-z][a-z0-9_-]{0,39}$/;
 
 /** Parses a lookup reference such as `inputs.repo`, `steps.build.status`, or `steps.review.output.verdict`. */
-export function parseRef(raw: string): Result<Ref> {
+export function parseRef(raw: string, compiled = false): Result<Ref> {
   const expr = raw.trim();
   if (!expr) return refuse("invalid", "Empty expression");
 
@@ -22,21 +22,21 @@ export function parseRef(raw: string): Result<Ref> {
   }
 
   if (root === "steps") {
-    const step = parts[1];
+    const [step, ...rounds] = (parts[1] ?? "").split("|");
     const prop = parts[2];
-    if (!step || !STEP_ID.test(step) || !prop) {
+    if (!step || !STEP_ID.test(step) || (rounds.length > 0 && (!compiled || rounds.some((id) => !STEP_ID.test(id)))) || !prop) {
       return refuse("invalid", `Invalid step reference "${expr}"`);
     }
     if (prop === "status") {
       if (parts.length !== 3) return refuse("invalid", `Invalid step status reference "${expr}"`);
-      return ok({ kind: "status", step });
+      return ok({ kind: "status", step, ...(rounds.length && { rounds }) });
     }
     if (prop === "output") {
       const path = parts.slice(3);
       if (path.some((segment) => !segment || !IDENT.test(segment))) {
         return refuse("invalid", `Invalid step output reference "${expr}"`);
       }
-      return ok({ kind: "output", step, path });
+      return ok({ kind: "output", step, path, ...(rounds.length && { rounds }) });
     }
     return refuse("invalid", `Unknown step property "${prop}" in "${expr}". Use "output" or "status"`);
   }
@@ -120,10 +120,23 @@ function formatValue(val: unknown): string {
   return JSON.stringify(val);
 }
 
+function stepValue(ref: Exclude<Ref, { kind: "input" }>, known: Known) {
+  for (const round of ref.rounds?.toReversed() ?? []) {
+    const value = Object.hasOwn(known.steps, round) ? known.steps[round] : undefined;
+    if (value && value.status !== "skipped") return value;
+  }
+  return Object.hasOwn(known.steps, ref.step) ? known.steps[ref.step] : undefined;
+}
+
+function failedCheck(history: string, known: Known) {
+  const [step = "", ...rounds] = history.split("|");
+  return stepValue({ kind: "status", step, rounds }, known)?.status === "failed";
+}
+
 function refValue(ref: Ref, known: Known): Result<string> {
   // Optional inputs not given resolve to empty text.
   if (ref.kind === "input") return ok(Object.hasOwn(known.inputs, ref.name) ? String(known.inputs[ref.name]) : "");
-  const st = Object.hasOwn(known.steps, ref.step) ? known.steps[ref.step] : undefined;
+  const st = stepValue(ref, known);
   if (!st) return refuse("invalid", `Unknown step "${ref.step}"`);
   if (ref.kind === "status") return ok(st.status);
   // Every output of a step whose status isn't `succeeded` is empty text.
@@ -145,7 +158,7 @@ export function fillTemplate(text: string, known: Known, empty = ""): Result<str
       out += token.value;
       continue;
     }
-    const parsed = parseRef(token.raw);
+    const parsed = parseRef(token.raw, true);
     const value = parsed.ok ? refValue(parsed.value, known) : parsed;
     if (value.ok) out += value.value || empty;
     else problems.push(...value.problems);
@@ -167,7 +180,11 @@ export function matchesCondition(when: Condition, known: Known): Result<boolean>
   let matched = true;
 
   for (const [rawRef, matcher] of Object.entries(when)) {
-    const parsed = parseRef(rawRef);
+    if (rawRef === "@failed" && Array.isArray(matcher)) {
+      if (!matcher.some((name) => typeof name === "string" && failedCheck(name, known))) matched = false;
+      continue;
+    }
+    const parsed = parseRef(rawRef, true);
     if (!parsed.ok) {
       problems.push({ code: "invalid", text: parsed.problems[0]?.text ?? `Invalid condition "${rawRef}"`, at: { field: `when.${rawRef}` } });
       continue;
@@ -181,7 +198,7 @@ export function matchesCondition(when: Condition, known: Known): Result<boolean>
       continue;
     }
 
-    const st = Object.hasOwn(known.steps, ref.step) ? known.steps[ref.step] : undefined;
+    const st = stepValue(ref, known);
     if (!st) {
       problems.push({ code: "invalid", text: `Step "${ref.step}" hasn't finished yet`, at: { field: `when.${rawRef}` } });
       continue;

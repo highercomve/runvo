@@ -56,7 +56,7 @@ function ChoiceField({
   const current = field.value ?? "";
   const selectedOpt = options.find((o) => o.id === current);
   const missing = current !== "" && !selectedOpt;
-  const isAgentNotReady = field.name === "agent" && selectedOpt?.description !== undefined;
+  const isAgentNotReady = (field.name === "agent" || field.name === "fix.agent") && selectedOpt?.description !== undefined;
   return (
     <div className="space-y-1.5">
       <div className="flex gap-1.5 items-center">
@@ -87,7 +87,7 @@ function ChoiceField({
             </button>
           ) : null}
         </div>
-      ) : field.name === "agent" && options.length === 0 && onOpenAgents ? (
+      ) : (field.name === "agent" || field.name === "fix.agent") && options.length === 0 && onOpenAgents ? (
         <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: "var(--muted)" }}>
           <span>No agents signed in yet.</span>
           <button type="button" className="underline font-semibold cursor-pointer" onClick={onOpenAgents}>
@@ -505,7 +505,7 @@ function FieldRow({
   const showInsert = earlierSteps.length > 0 && RESULT_FIELDS.has(field.name);
 
   // Per PLAN 5.4: a model without effort levels shows no effort setting.
-  if (field.name === "effort" && field.kind === "choice" && field.choices.is === "ready" && field.choices.value.length === 0) {
+  if ((field.name === "effort" || field.name === "fix.effort") && field.kind === "choice" && field.choices.is === "ready" && field.choices.value.length === 0) {
     return null;
   }
 
@@ -569,6 +569,8 @@ function FieldRow({
         <input
           id={id}
           type="number"
+          min={field.name === "fix.rounds" ? 1 : undefined}
+          max={field.name === "fix.rounds" ? 3 : undefined}
           className="input ed-input"
           value={field.value === undefined || field.value === null ? "" : String(field.value)}
           aria-invalid={Boolean(field.problem)}

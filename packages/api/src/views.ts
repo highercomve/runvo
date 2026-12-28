@@ -43,6 +43,7 @@ export type StepLine = {
   attempt?: c.AttemptId;
   state: StepView["state"];
   continuedAnyway?: true;
+  fixResult?: true;
   reason?: string;
   doing?: { title: string; kind?: c.ActivityKind; at?: c.Time };
   begin?: c.Time;
@@ -50,6 +51,7 @@ export type StepLine = {
   ask?: { id: c.AskId; text: string; since: c.Time };
 };
 export type StepView = {
+  fix?: { fixed: boolean; why: string };
   failureHelp?: string;
   explain?: { available: boolean; reason?: string; latest?: c.FailureExplanation };
   skills?: string[];

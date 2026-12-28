@@ -8,31 +8,42 @@ const ACTIVE_STATES = new Set<api.StepView["state"]>(["starting", "running", "wa
 const PASSED_STATES = new Set<api.StepView["state"]>(["succeeded", "skipped"]);
 const BLOCKING_STATES = new Set<api.StepView["state"]>(["failed", "lost", "stopped"]);
 
+export const checkRoundTitle = (round: number) => ["Checks, second time", "Checks, third time", "Checks, fourth time"][round - 1] ?? "Checks again";
+
 /** Builds the shared read-only drawing from a compiled pipeline and optional live step views. */
 export function buildDrawing(compiled: c.Compiled, steps?: api.StepView[]): Drawing {
-  const stepStates = new Map<c.StepName, api.StepView["state"]>();
-  if (steps) {
-    for (const s of steps) stepStates.set(s.name, s.state);
-  }
-
+  const stepMap = new Map(steps?.map((step) => [step.name, step]));
   const rows: Drawing["rows"] = [];
+  const notices = new Set<string>();
+  const ranRounds = new Set(compiled.steps.flatMap(({ step, recheck }) => (recheck && stepMap.get(step.id)?.state !== "skipped" ? [`${recheck.of}/${recheck.round}`] : [])));
   for (const entry of compiled.steps) {
-    const state = stepStates.get(entry.step.id);
+    const view = stepMap.get(entry.step.id);
+    const state = view?.state;
+    const repairOf = entry.repair?.of ?? entry.recheck?.of ?? entry.fixResult;
+    if (state === "skipped" && repairOf && !(entry.recheck && ranRounds.has(`${entry.recheck.of}/${entry.recheck.round}`))) {
+      if (entry.repair && !notices.has(repairOf)) {
+        notices.add(repairOf);
+        rows.push({ repairOf, steps: [], note: view?.reason ?? "No fix needed" });
+      }
+      continue;
+    }
+    const title = entry.recheck ? checkRoundTitle(entry.recheck.round) : undefined;
     const item = {
       name: entry.step.id,
       type: entry.step.type,
-      title: entry.step.id,
+      title: entry.repair ? ["Fix", entry.repair.round].join(" ") : entry.fixResult ? "Check result" : (entry.recheck?.original ?? entry.step.id),
       problems: [],
       ...(state !== undefined && { state }),
     };
     const last = rows.at(-1);
-    if (entry.group && last && last.group === entry.group) {
-      last.steps.push(item);
-    } else if (entry.group) {
-      rows.push({ group: entry.group, steps: [item] });
-    } else {
-      rows.push({ steps: [item] });
-    }
+    if (entry.group && last?.group === entry.group) last.steps.push(item);
+    else
+      rows.push({
+        ...(entry.group && { group: entry.group }),
+        ...(repairOf && { repairOf }),
+        ...(title && { title }),
+        steps: [item],
+      });
   }
   return { rows };
 }

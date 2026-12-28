@@ -2,8 +2,8 @@ import {
   type AgentStep,
   type Attempt,
   agentLeft,
-  type Compiled,
   envFits,
+  fixAnswer,
   type Known,
   ok,
   parseDuration,
@@ -27,7 +27,7 @@ export function memoryMb(text: string): number | undefined {
   return Number(count) * (unit?.toLowerCase() === "g" ? 1024 : 1) || undefined;
 }
 
-function known(facts: RunFacts): Known {
+export function known(facts: RunFacts): Known {
   const steps: Known["steps"] = {};
   for (const { step, state, output = "", toleratedBy } of facts.attempts) {
     if (state === "succeeded" || state === "failed" || state === "lost" || state === "skipped") steps[step] = { status: state, output, tolerated: toleratedBy !== undefined };
@@ -48,48 +48,76 @@ function environment(step: ScriptStep | AgentStep, facts: RunFacts): Result<Reco
   return fits.ok ? ok(env) : fits;
 }
 
-/** Failed, and allowed to by `continue_on_error`; not by somebody's "Continue anyway". */
-/** The group or script whose files and results the item at `index` gets: approvals in between have none. */
-const workBefore = (items: Compiled["pipeline"]["steps"], index: number) =>
-  items.slice(0, index).findLast((item) => ("parallel" in item ? item.parallel : [item]).some((step) => step.type !== "approval"));
-
 const mayHaveFailed = (attempt: Attempt | undefined) =>
   attempt?.state === "failed" && attempt.toleratedBy !== undefined && "service" in attempt.toleratedBy && attempt.toleratedBy.id === "continue_on_error";
 
-/** Computes `files.from` and `files.siblings` for a step, respecting parallel groups (CONTRACTS §4). */
-export function filesForStep(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?: LaunchSpec["files"]["from"]): Pick<LaunchSpec["files"], "from" | "siblings"> {
-  if (step.workspace === "none") return { from: "none", siblings: {} };
-  const items = facts.compiled.pipeline.steps;
-  const itemIndex = items.findIndex((item) => ("parallel" in item ? item.parallel.some((member) => member.id === step.id) : item.id === step.id));
-  const latest = (name: string) => facts.attempts.findLast((attempt) => attempt.step === name);
-  const baseOf = (index: number): LaunchSpec["files"]["from"] => {
-    for (let i = index - 1; i >= 0; i--) {
-      const item = items[i];
-      if (!item) continue;
+function stepFiles(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?: LaunchSpec["files"]["from"]) {
+  const siblings: LaunchSpec["files"]["siblings"] = {};
+  const failed: string[] = [];
+  const { compiled, attempts } = facts;
+  const items = compiled.pipeline.steps;
+  const entries = new Map(compiled.steps.map((entry) => [entry.step.id, entry]));
+  const latest = new Map(attempts.map((attempt) => [attempt.step, attempt]));
+  const itemOf = (name: string) => items.findIndex((item) => ("parallel" in item ? item.parallel.some(({ id }) => id === name) : item.id === name));
+  const index = itemOf(step.id);
+  const { repair, recheck } = entries.get(step.id) ?? {};
+  const firstCheck = recheck?.original ?? repair?.checks[0];
+  const checkEntry = firstCheck && entries.get(firstCheck);
+  const original = checkEntry && (checkEntry.recheck?.original ?? checkEntry.step.id);
+  const checkIndex = original ? itemOf(original) : -1;
+  const before = items.slice(0, index < 0 ? 0 : index);
+  const originalWork = (item: (typeof items)[number]) => {
+    if ("parallel" in item) return item.parallel.some(({ id, type }) => type !== "approval" && !entries.get(id)?.recheck);
+    const entry = entries.get(item.id);
+    return item.type !== "approval" && !entry?.repair && !entry?.recheck && !entry?.fixResult;
+  };
+  const previous = before.slice(0, checkIndex < 0 ? before.length : checkIndex + (repair ? 1 : 0)).findLast(originalWork);
+  const rounds = (name: string) =>
+    before.flatMap((item) => ("parallel" in item ? item.parallel : [item]).flatMap(({ id }) => (id === name || entries.get(id)?.recheck?.original === name ? [latest.get(id)] : [])));
+  const fromAttempt = (attempt: Attempt | undefined) => (attempt?.state === "succeeded" && !attempt.filesReleased ? attempt.files : undefined);
+
+  if (previous && "parallel" in previous) {
+    const until = recheck ? checkIndex : index;
+    for (const { id } of previous.parallel) {
+      const attempt = rounds(id).findLast((attempt) => attempt && itemOf(attempt.step) < until && attempt.state !== "skipped" && attempt.state !== "pending");
+      if (mayHaveFailed(attempt)) failed.push(id);
+      const file = fromAttempt(attempt) ?? (mayHaveFailed(attempt) && !attempt?.filesReleased ? attempt?.files : undefined);
+      if (file && step.workspace !== "none") siblings[id] = file;
+    }
+  }
+
+  let from: LaunchSpec["files"]["from"] = step.workspace === "none" ? "none" : (checkoutFile ?? "empty");
+  if (step.workspace !== "none") {
+    for (const item of before.toReversed()) {
       if ("parallel" in item) {
+        // Whole-group repairs rerun the publisher. A member repair builds on any sibling's publication.
+        if (repair && repair.of !== original && itemOf(item.parallel[0]?.id ?? "") >= checkIndex) continue;
         const publisher = item.parallel.find((member) => "publish" in member && member.publish);
-        if (publisher) {
-          const attempt = latest(publisher.id);
-          if (attempt?.state === "succeeded" && attempt.files) return attempt.files;
+        const file = publisher && fromAttempt(latest.get(publisher.id));
+        if (file) {
+          from = file;
+          break;
         }
         continue;
       }
-      const attempt = latest(item.id);
-      if (attempt?.state === "succeeded" && attempt.files) return attempt.files;
-    }
-    return checkoutFile ?? "empty";
-  };
-  const from = itemIndex < 0 ? (checkoutFile ?? "empty") : baseOf(itemIndex);
-  const siblings: LaunchSpec["files"]["siblings"] = {};
-  const previous = workBefore(items, itemIndex);
-  if (previous && "parallel" in previous) {
-    for (const member of previous.parallel) {
-      const attempt = latest(member.id);
-      if (!attempt?.files) continue;
-      if (attempt.state === "succeeded" || (mayHaveFailed(attempt) && !attempt.filesReleased)) siblings[member.id] = attempt.files;
+      const entry = entries.get(item.id);
+      const attempt = latest.get(item.id);
+      if (entry?.fixResult || (entry?.repair && fixAnswer(attempt?.output)?.fixed !== true)) continue;
+      // A standalone recheck of a parallel member does not publish by itself.
+      if (entry?.recheck && entries.get(entry.recheck.original)?.group && !("publish" in item && item.publish)) continue;
+      if (repair && (item.id === original || entry?.recheck?.original === original)) continue;
+      const file = fromAttempt(attempt);
+      if (file) {
+        from = file;
+        break;
+      }
     }
   }
-  return { from, siblings };
+  return { files: { from, siblings }, failed };
+}
+
+export function filesForStep(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?: LaunchSpec["files"]["from"]) {
+  return stepFiles(facts, step, checkoutFile).files;
 }
 
 /** What differs between a script and an agent. */
@@ -136,13 +164,8 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   const env = environment(step, facts);
   if (!env.ok) return env;
   delete env.value.RUNVO_FAILED_SIBLINGS;
-  const items = facts.compiled.pipeline.steps;
-  const group = workBefore(
-    items,
-    items.findIndex((item) => ("parallel" in item ? item.parallel.some((member) => member.id === step.id) : item.id === step.id)),
-  );
-  const failed = group && "parallel" in group ? group.parallel.filter(({ id }) => mayHaveFailed(facts.attempts.findLast((entry) => entry.step === id))) : [];
-  if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.map(({ id }) => id).join(",");
+  const { files, failed } = stepFiles(facts, step, checkoutFile);
+  if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.join(",");
   const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
   // An agent that waited goes on with its own files and conversation.
   const own = step.type === "agent" ? lastThatRan(tx, attempt.id) : undefined;
@@ -165,7 +188,7 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
     env: env.value,
     secrets: [],
     tools: [],
-    files: { ...filesForStep(facts, step, checkoutFile), ...(resumeFile ? { from: resumeFile } : goOnWith ? { goOnWith } : {}) },
+    files: { ...files, ...(resumeFile ? { from: resumeFile } : goOnWith ? { goOnWith } : {}) },
     ...(execution.login && { login: execution.login }),
     limits: { seconds: left / 1000, cpu: step.resources?.cpu ?? LIMITS.cpu, memoryMb: memory, diskMb: LIMITS.diskMb, logMb: LIMITS.logMb },
   });

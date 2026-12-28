@@ -36,9 +36,11 @@ export function describeDoing({ title, kind, at }: NonNullable<api.StepLine["doi
 const brokenOf = ({ state, progress }: api.RunLine) =>
   state === "failed" || state === "interrupted" ? progress.find((step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway) : undefined;
 
+const allowedFailures = (progress: api.StepLine[]) => progress.filter((step) => step.continuedAnyway && !step.fixResult);
+
 function noteOf(run: api.RunLine): string | undefined {
   const { state, progress } = run;
-  const allowed = progress.filter((step) => step.continuedAnyway).map(({ name }) => name);
+  const allowed = allowedFailures(progress).map(({ name }) => name);
   if (state === "succeeded") return allowed.length ? `${allowed.join(", ")} failed, and the run went on` : undefined;
   const stopped = progress.find((step) => step.state === "stopped");
   if (state === "stopped") return stopped && `Stopped at ${stopped.name}`;
@@ -55,7 +57,7 @@ export function runProgress(run: api.RunLine): RunProgress {
     else columns.push({ name: step.group ?? step.name, steps: [step] });
   }
   const next = columns.find(({ steps }) => steps.every(({ state }) => state === "waiting"));
-  const broken = run.state === "succeeded" ? run.progress.filter(({ continuedAnyway }) => continuedAnyway) : [brokenOf(run)].filter((step) => step !== undefined);
+  const broken = run.state === "succeeded" ? allowedFailures(run.progress) : [brokenOf(run)].filter((step) => step !== undefined);
   const note = isRunOver(run) ? noteOf(run) : undefined;
   return {
     columns,

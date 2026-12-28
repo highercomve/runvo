@@ -4,6 +4,7 @@ export {
   artifactPreviewKind,
   artifactUrl,
   buildDrawing,
+  checkRoundTitle,
   describeRunsAgain,
   describeSkip,
   drawPipelineYaml,

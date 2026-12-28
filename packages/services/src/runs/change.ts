@@ -130,6 +130,8 @@ export function syncSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
   return closed.length > 0 || opened.length > 0;
 }
 
+export const approvalResults = (shown: NonNullable<Attempt["approval"]>["shown"]) => shown.map(({ name, value }) => ({ name: name.replace(/^(steps\.[\w-]+)(?:\|[\w-]+)+(?=\.)/, "$1"), value }));
+
 function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
   const current = currentOf(run);
   for (const attempt of current) {
@@ -147,7 +149,7 @@ function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
         .map((file) => file.name);
       const parts = {
         message: approval.message,
-        results: approval.shown,
+        results: approvalResults(approval.shown),
         facts: [
           { name: "Started by", value: starter },
           ...(run.commit ? [{ name: "Commit", value: run.commit }] : []),

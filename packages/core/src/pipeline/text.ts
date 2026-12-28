@@ -23,6 +23,8 @@ import { deepEqual } from "./edit";
 import { explain } from "./explain";
 import { extractRefs, fillTemplate, matchesCondition, parseRef, type Ref } from "./expr";
 
+import { expandFixes } from "./fix";
+
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const APPROVAL_FIELDS = new Set(["answer", "comment", "by", "at"]);
 const MAX_ALIAS_COUNT = 100;
@@ -251,6 +253,7 @@ function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], in
   }
 
   if (s.type === "script") {
+    if (s.fix?.prompt) checkTemplate(ctx, s.fix.prompt, [...basePath, "fix", "prompt"]);
     if (s.run.includes("${{")) {
       ctx.problems.push({
         code: "invalid",
@@ -365,6 +368,7 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
       const members = new Set<StepName>(item.parallel.map((s) => s.id));
       const groupCtx: CheckContext = { locate, declaredInputs, earlierSteps, allSteps, groupMembers: members, allGroupIds, problems };
       if (item.when) checkCondition(groupCtx, item.when, ["steps", i, "when"]);
+      if (item.fix?.prompt) checkTemplate(groupCtx, item.fix.prompt, ["steps", i, "fix", "prompt"]);
 
       let publishCount = 0;
       item.parallel.forEach((sub, j) => {
@@ -393,7 +397,7 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
   });
 
   if (problems.length > 0) return { ok: false, problems };
-  return ok({ pipeline: data, steps: compiledSteps });
+  return expandFixes({ pipeline: data, steps: compiledSteps });
 }
 
 function collectCommentsFromDoc(doc: Document): string[] {

@@ -585,6 +585,12 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
   return (
     <div className="space-y-0">
       {drawing.rows.map((row, rowIndex) => {
+        if (row.note)
+          return (
+            <p key={row.repairOf} className="ml-3 py-1.5 text-xs" style={{ color: "var(--muted)" }}>
+              {row.note}
+            </p>
+          );
         const isGroup = Boolean(row.group) || row.steps.length > 1;
         const summary =
           isGroup && run
@@ -598,7 +604,7 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
         const groupCols = row.steps.length >= 3 ? "grid-cols-2 md:grid-cols-2 xl:grid-cols-2" : "grid-cols-2";
 
         return (
-          <div key={row.group ?? row.steps[0]?.name ?? `row-${rowIndex}`}>
+          <div key={row.group ?? row.steps[0]?.name ?? `row-${rowIndex}`} className={row.repairOf ? "ml-3 border-l pl-2" : undefined} style={row.repairOf ? { borderColor: "var(--line)" } : undefined}>
             {rowIndex > 0 ? (
               <div className="flex justify-center py-1" aria-hidden="true">
                 <div className="w-px h-3" style={{ backgroundColor: "var(--line)" }} />
@@ -610,7 +616,7 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
                 <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <span className="text-xs font-bold tracking-wide break-words" style={{ color: "var(--muted)" }}>
-                      {showHiddenChars(row.group ?? "parallel")}
+                      {row.title ?? showHiddenChars(row.group ?? "parallel")}
                     </span>
                     <span className="text-[11px] px-1.5 py-0.5 rounded border" style={{ borderColor: "var(--line)", color: "var(--muted)", backgroundColor: "var(--surface)" }}>
                       parallel · {row.steps.length}
@@ -654,22 +660,37 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
                 </div>
               </div>
             ) : (
-              row.steps.map((step) => {
-                const stepView = stepMap.get(step.name);
-                return (
-                  <StepCard
-                    key={step.name}
-                    step={step}
-                    selected={step.name === picked}
-                    interactive={interactive}
-                    continuedAnyway={Boolean(stepView?.continuedAnyway)}
-                    canContinueAnyway={continueSet.has(step.name)}
-                    compact={false}
-                    onPick={onPick}
-                  />
-                );
-              })
+              <>
+                {row.title ? (
+                  <p className="text-xs font-bold pb-1" style={{ color: "var(--muted)" }}>
+                    {row.title}
+                  </p>
+                ) : null}
+                {row.steps.map((step) => {
+                  const stepView = stepMap.get(step.name);
+                  return (
+                    <StepCard
+                      key={step.name}
+                      step={step}
+                      selected={step.name === picked}
+                      interactive={interactive}
+                      continuedAnyway={Boolean(stepView?.continuedAnyway)}
+                      canContinueAnyway={continueSet.has(step.name)}
+                      compact={false}
+                      onPick={onPick}
+                    />
+                  );
+                })}
+              </>
             )}
+            {row.steps.map(({ name }) => {
+              const why = stepMap.get(name)?.fix?.why;
+              return why ? (
+                <p key={name} className="px-2 pt-1 text-xs break-words" style={{ color: "var(--muted)" }}>
+                  {showHiddenChars(why)}
+                </p>
+              ) : null;
+            })}
           </div>
         );
       })}
