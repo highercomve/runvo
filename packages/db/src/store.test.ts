@@ -403,13 +403,13 @@ test("a database with shared skills migrates to memories and keeps them in snaps
   }
 });
 
-test("the tool login migration opens the older database and preserves existing settings", () => {
+test("the tool login and saved agent migrations open the older database and preserve existing settings", () => {
   const file = fresh();
   createStore(file, undefined, small);
   const db = new Database(file);
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
   if (!version) throw new Error("No schema version");
-  db.exec(`DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = ${version - 2};`);
+  db.exec(`DROP TABLE saved_agent_versions; DROP TABLE saved_agents; DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = ${version - 3};`);
   db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run("tool-migration-test", JSON.stringify({ id: "tool-migration-test", value: "kept" }));
   db.close(true);
   migrateApp(file);
@@ -418,6 +418,10 @@ test("the tool login migration opens the older database and preserves existing s
     const login = id<"login">().parse(Bun.randomUUIDv7());
     store.change((tx) => tx.table("tool_logins").add({ id: login, tool: "gh", name: "work", projects: [], defaults: [], enabled: false, revision: 0 }));
     expect(store.read((tx) => tx.table("tool_logins").get(login)?.name)).toBe("work");
+    const saved = { id: "reviewer@1", name: "reviewer", version: 1, purpose: "Review changes", definition: { cli: "claude" } };
+    store.change((tx) => tx.table("saved_agent_versions").add(saved));
+    expect(() => store.change((tx) => tx.table("saved_agent_versions").replace(saved, { ...saved, purpose: "Changed" }))).toThrow("versions never change");
+    expect(store.read((tx) => tx.table("saved_agent_versions").get(saved.id))).toEqual(saved);
     expect(store.read((tx) => tx.table("settings").get("tool-migration-test")?.value)).toBe("kept");
   } finally {
     store.close();

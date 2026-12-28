@@ -22,8 +22,8 @@ function topicOf(action: Action, input: object): Topic {
 
 /** Which answers an event makes old, by the start of the action's name. */
 const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
-  projects: ["project.", "knowledge.search"],
-  pipelines: ["pipeline."],
+  projects: ["project.", "knowledge.search", "agent.saved"],
+  pipelines: ["pipeline.", "agent.saved"],
   agents: ["agent."],
   tools: ["tool."],
   skills: ["skill."],

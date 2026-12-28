@@ -113,6 +113,12 @@ export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
   otherAccount?: { account: string; candidate: c.ExecutionId };
 };
 
+export type SavedAgentView = {
+  name: string;
+  archived: boolean;
+  versions: c.SavedAgentVersion[];
+  pipelines: { id: c.PipelineId; project: c.ProjectId; name: string; version: number; uses: number[] }[];
+};
 export type AgentView = {
   login: c.LoginId;
   agent: c.AgentName;
@@ -225,7 +231,11 @@ export interface Outputs {
   "agent.sign_in": { terminal: string };
   "agent.accept": null;
   "agent.sign_out": null;
+  "agent.saved": SavedAgentView[];
   "agent.save": { name: string; version: number };
+  "agent.archive": null;
+  "agent.delete": null;
+  "agent.update_pipelines": { id: c.PipelineId; result: c.Result<PipelineView> }[];
   "skill.list": c.SkillInfo[];
   "skill.get": c.Skill;
   "skill.save": { id: string };

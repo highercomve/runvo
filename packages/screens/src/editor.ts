@@ -1,7 +1,7 @@
 import type * as api from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { ok, pipelineEdit, pipelineText, refuse } from "@runvo/core";
+import { ok, pipelineEdit, pipelineText, refuse, savedAgentFields, withSavedAgent } from "@runvo/core";
 import { box } from "./box";
 import { agentFields, approvalFields, common, fixedChoices, groupFields, pipelineFields, scriptFields } from "./editorFields";
 import type { Device, Drawing, EditorScreen, Field } from "./interfaces";
@@ -109,9 +109,29 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
   let agentsPending = false;
   let loadedLogin: c.LoginId | undefined;
   let choicesSeq = 0;
+  const catalog = client.watch("agent.saved", {});
 
+  const savedVersions = () => {
+    const found = catalog.now();
+    if (found.is !== "ready") return found;
+    return {
+      ...found,
+      value: found.value.flatMap((agent) =>
+        agent.versions.map((version) => ({
+          id: `${agent.name}@${version.version}`,
+          name: `${agent.name} (version ${version.version})${agent.archived ? " · archived" : ""}`,
+          archived: agent.archived,
+          version,
+          newest: agent.versions[0]?.version,
+        })),
+      ),
+    };
+  };
+  const savedSelection = (ref: unknown, found = savedVersions()) => {
+    return found.is === "ready" ? found.value.find(({ id }) => id === ref) : undefined;
+  };
   const problems = () => [...localProblems, ...actionProblems];
-  const fields = (): Field[] => {
+  const fields = (versions: ReturnType<typeof savedVersions>): Field[] => {
     if (!pipeline) return [];
     const target = selected(pipeline, picked);
     const group = "parallel" in target;
@@ -124,68 +144,85 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
             ? [...common, ...(target.type === "agent" ? agentFields : target.type === "script" ? scriptFields : approvalFields)]
             : pipelineFields;
     const currentPipeline = pipeline;
-    return descriptions.map((d) => {
-      let choices: Loaded<api.Choice[]> | undefined;
-      const fixed = fixedChoices(d.name);
-      if (fixed) choices = { is: "ready", value: fixed, old: false };
-      if (d.kind === "condition") choices = { is: "ready", value: conditionChoices(currentPipeline, picked), old: false };
-      if (d.name === "agent") choices = agentChoices;
-      if (d.name === "model") choices = modelChoices;
-      if (d.name === "effort") {
-        const model = atPath(target, "model");
-        const models = modelChoices.is === "ready" ? modelChoices.value : [];
-        const match = models.find((choice) => choice.id === model);
-        choices = modelChoices.is === "ready" ? { is: "ready", value: (match?.efforts ?? []).map((effort) => ({ id: effort, name: effort })), old: false } : modelChoices;
-      }
-      const problem =
-        problems().find((p) => p.at?.step === picked && (p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`))) ??
-        (target === pipeline ? problems().find((p) => p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`)) : undefined);
-      const value = d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : atPath(target, d.name);
-      const inherits = d.name === "tools" && Array.isArray(value) && value.length > 0 && atPath(target, "workspace") !== "none";
-      const help = inherits ? "Files inherited from another step can run commands with this login. Choose Works without files to keep those files out." : d.help;
-      const base = { name: d.name, label: d.label, help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
-      if (d.kind === "condition") {
-        const conditionValue: Record<string, unknown> | undefined = typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
-        return { ...base, kind: d.kind, value: conditionValue, choices: choices ?? { is: "ready", value: [], old: false } };
-      }
-      if (d.kind === "choice")
-        return { ...base, kind: d.kind, value: typeof value === "string" ? value : d.name === "knowledge" ? "read" : undefined, choices: choices ?? { is: "ready", value: [], old: false } };
-      if (d.kind === "inputs")
-        return {
-          ...base,
-          kind: d.kind,
-          value: typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined,
-          choices: choices ?? { is: "ready", value: [], old: false },
-        };
-      if (d.kind === "pairs") return { ...base, kind: d.kind, value: typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined };
-      if (d.kind === "list") return { ...base, kind: d.kind, value: Array.isArray(value) ? [...value] : undefined };
-      if (d.kind === "switch") return { ...base, kind: d.kind, value: typeof value === "boolean" ? value : undefined };
-      return { ...base, kind: d.kind, value };
-    });
+    const saved = "type" in target && target.type === "agent" && target.use !== undefined;
+    const hidden: readonly string[] = saved ? savedAgentFields : [];
+    return descriptions
+      .filter((d) => !hidden.includes(d.name))
+      .map((d) => {
+        let choices: Loaded<api.Choice[]> | undefined;
+        const fixed = fixedChoices(d.name);
+        if (fixed) choices = { is: "ready", value: fixed, old: false };
+        if (d.kind === "condition") choices = { is: "ready", value: conditionChoices(currentPipeline, picked), old: false };
+        if (d.name === "use") {
+          const current = atPath(target, "use");
+          choices = versions.is === "ready" ? { ...versions, value: versions.value.filter(({ archived, id }) => !archived || id === current) } : versions;
+        }
+        if (d.name === "agent") choices = agentChoices;
+        if (d.name === "model") choices = modelChoices;
+        if (d.name === "effort") {
+          const model = atPath(target, "model");
+          const models = modelChoices.is === "ready" ? modelChoices.value : [];
+          const match = models.find((choice) => choice.id === model);
+          choices = modelChoices.is === "ready" ? { is: "ready", value: (match?.efforts ?? []).map((effort) => ({ id: effort, name: effort })), old: false } : modelChoices;
+        }
+        const problem =
+          problems().find((p) => p.at?.step === picked && (p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`))) ??
+          (target === pipeline ? problems().find((p) => p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`)) : undefined);
+        const value = d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : atPath(target, d.name);
+        const inherits = d.name === "tools" && Array.isArray(value) && value.length > 0 && atPath(target, "workspace") !== "none";
+        const help = inherits ? "Files inherited from another step can run commands with this login. Choose Works without files to keep those files out." : d.help;
+        const base = { name: d.name, label: d.label, help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
+        if (d.kind === "condition") {
+          const conditionValue: Record<string, unknown> | undefined = typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
+          return { ...base, kind: d.kind, value: conditionValue, choices: choices ?? { is: "ready", value: [], old: false } };
+        }
+        if (d.kind === "choice")
+          return { ...base, kind: d.kind, value: typeof value === "string" ? value : d.name === "knowledge" ? "read" : undefined, choices: choices ?? { is: "ready", value: [], old: false } };
+        if (d.kind === "inputs")
+          return {
+            ...base,
+            kind: d.kind,
+            value: typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined,
+            choices: choices ?? { is: "ready", value: [], old: false },
+          };
+        if (d.kind === "pairs") return { ...base, kind: d.kind, value: typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined };
+        if (d.kind === "list") return { ...base, kind: d.kind, value: Array.isArray(value) ? [...value] : undefined };
+        if (d.kind === "switch") return { ...base, kind: d.kind, value: typeof value === "boolean" ? value : undefined };
+        return { ...base, kind: d.kind, value };
+      });
   };
   // A refused move, removal or save changes nothing, so it can be tried again; a refused field value must be corrected first.
   const blocked = () => localProblems.length > 0 || actionProblems.some((p) => p.at?.field !== undefined);
-  const readState = () => ({
-    drawing,
-    ...(picked && { picked }),
-    fields: fields(),
-    yaml,
-    ...(yamlBroken && { yamlBroken }),
-    canUndo: history.length > 0,
-    canRedo: future.length > 0,
-    canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && !blocked() && yaml !== savedYaml,
-    saving,
-    changedMeanwhile,
-    problems: problems(),
-    lostComments,
-    commentsAtRisk,
-    ...(draft && { draft: draft.yaml }),
-    loading,
-  });
+  const readState = () => {
+    const found = savedVersions();
+    const target = pipeline && selected(pipeline, picked);
+    const saved = target && "use" in target ? savedSelection(target.use, found) : undefined;
+    return {
+      drawing,
+      savedAgentChoices: found.is === "ready" ? found.value.filter(({ archived }) => !archived) : [],
+      ...(saved && { savedAgentVersion: saved.version }),
+      ...(!saved?.archived && saved?.newest !== undefined && saved.newest > saved.version.version && { savedAgentNotice: `Version ${saved.newest} is available.` }),
+      ...(picked && { picked }),
+      fields: fields(found),
+      yaml,
+      ...(yamlBroken && { yamlBroken }),
+      canUndo: history.length > 0,
+      canRedo: future.length > 0,
+      canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && !blocked() && yaml !== savedYaml,
+      saving,
+      changedMeanwhile,
+      problems: problems(),
+      lostComments,
+      commentsAtRisk,
+      ...(draft && { draft: draft.yaml }),
+      loading,
+    };
+  };
   const state = box(readState());
   const update = () => {
     if (!closed) state.set(readState());
   };
+  const stopCatalog = catalog.changed(update);
   const rememberDraft = () => {
     const untouchedNew = !id && !input.copy && !input.yaml && yaml === initialYaml;
     device.remember.set(draftKey(input, id), yaml === savedYaml || untouchedNew ? "" : JSON.stringify({ yaml, ...(version !== undefined && { basedOn: version }) }));
@@ -264,7 +301,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
 
   const loadChoices = (again: boolean) => {
     const target = pipeline ? selected(pipeline, picked) : undefined;
-    if (!target || !("type" in target) || target.type !== "agent") return;
+    if (!target || !("type" in target) || target.type !== "agent" || target.use !== undefined) return;
     if (agentsPending && !again) return;
     const seq = ++choicesSeq;
     const loadModel = () => {
@@ -444,10 +481,19 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           commitPipeline({ ...pipeline, steps }, `group:${picked}:${field}`);
           return;
         }
-        const result =
-          field === "id"
-            ? pipelineEdit.apply(pipeline, { do: "rename", step: picked, to: String(value ?? "") })
-            : pipelineEdit.apply(pipeline, { do: "change", step: picked, fields: { [field]: value } });
+        const fields: Record<string, unknown> = { [field]: value };
+        if (field === "use" && "type" in target && target.type === "agent") {
+          if (value !== undefined) {
+            for (const name of savedAgentFields) fields[name] = undefined;
+          } else if (target.use) {
+            const saved = savedSelection(target.use);
+            if (saved) {
+              const { id: _id, type: _type, ...direct } = withSavedAgent(target, saved.version.definition);
+              Object.assign(fields, direct);
+            }
+          }
+        }
+        const result = field === "id" ? pipelineEdit.apply(pipeline, { do: "rename", step: picked, to: String(value ?? "") }) : pipelineEdit.apply(pipeline, { do: "change", step: picked, fields });
         if (!result.ok) {
           if (field !== "id" && field !== "type") {
             const incomplete = {
@@ -458,7 +504,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
             };
             const step = selected(incomplete, picked);
             if (step !== incomplete && !("parallel" in step)) {
-              setPath(step, field, value);
+              for (const [name, next] of Object.entries(fields)) setPath(step, name, next);
               commitPipeline(incomplete, `field:${picked}:${field}`);
               return;
             }
@@ -473,7 +519,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           picked = previousPicked;
           update();
         }
-        if (field === "agent") loadChoices(false);
+        if (field === "agent" || field === "use") loadChoices(false);
       } else {
         const settings: Record<string, unknown> = {};
         settings[field] = value;
@@ -618,6 +664,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     save: performSave,
     close() {
       closed = true;
+      stopCatalog();
+      catalog.close();
     },
   };
 }

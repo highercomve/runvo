@@ -77,8 +77,20 @@ export interface Tables {
   projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time };
   /** Pipelines */
   pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
+  saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };
+  saved_agent_versions: import("@runvo/core").SavedAgentVersion & { id: string; name: string };
   /** Pipelines. Never changed, except `images`, where a name gets its approved digest. `id` is `<pipeline>/<version>`. */
-  pipeline_versions: { id: string; pipeline: PipelineId; version: number; yaml: string; compiled: Compiled; images: Record<string, { digest?: string; problem?: string }>; by: Actor; at: Time };
+  pipeline_versions: {
+    id: string;
+    pipeline: PipelineId;
+    version: number;
+    yaml: string;
+    compiled: Compiled;
+    savedAgents?: Record<string, { name: string; version: import("@runvo/core").SavedAgentVersion }>;
+    images: Record<string, { digest?: string; problem?: string }>;
+    by: Actor;
+    at: Time;
+  };
   /** Starts */
   start_requests: {
     id: string;

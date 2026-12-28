@@ -36,7 +36,7 @@ const interaction = [
 export const agentFields = [
   describe("prompt", "Task", "code", "What it does", "Use results of earlier steps with the insert button."),
   describe("agent", "Agent", "choice", "What it does"),
-  describe("use", "Saved agent", "text", "What it does"),
+  describe("use", "Saved agent", "choice", "What it does"),
   describe("model", "Model", "choice", "What it does"),
   describe("effort", "Effort", "choice", "What it does"),
   describe("output_schema", "Answer as fields", "code", "What it does"),

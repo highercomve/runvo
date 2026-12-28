@@ -100,6 +100,29 @@ test("edits, results, step problems, group settings, comments, and undo share on
   screen.close();
 });
 
+test("choosing a saved agent keeps the step's knowledge setting", async () => {
+  const api = fakeClient({
+    "agent.saved": () =>
+      ok([
+        {
+          name: "reviewer",
+          archived: false,
+          pipelines: [],
+          versions: [{ version: 1, purpose: "Review changes", definition: { cli: "codex", instructions: "Review the changes." } }],
+        },
+      ]),
+  });
+  const screen = openEditor(api, device(), { project, yaml });
+  await flush();
+  screen.pick("review");
+  screen.set("knowledge", "suggest");
+  screen.set("use", "reviewer@1");
+  expect(screen.now().yaml).toContain("use: reviewer@1");
+  expect(screen.now().yaml).toContain("knowledge: suggest");
+  expect(screen.now().fields.find((field) => field.name === "knowledge")?.value).toBe("suggest");
+  screen.close();
+});
+
 test("places and moves come from the pipeline layout, with problems on moved steps", () => {
   const screen = openEditor(client(), device(), { project, yaml });
   expect(screen.places("new")).toContainEqual({ beside: "build" });

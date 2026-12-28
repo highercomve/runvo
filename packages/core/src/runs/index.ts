@@ -559,7 +559,7 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
     return;
   }
   if (step.type === "agent" && !attempt.agent) {
-    const prompt = pipelineText.fill(step.prompt, knownValues(facts));
+    const prompt = pipelineText.fill(step.prompt ?? "", knownValues(facts));
     if (!prompt.ok || !prompt.value.trim()) {
       finish(facts, attempt, "failed", prompt.ok ? "The agent prompt is empty." : (prompt.problems[0]?.text ?? "Could not fill in the agent prompt."), given, jobs);
       return;

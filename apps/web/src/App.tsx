@@ -16,12 +16,30 @@ import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
 import { RecoveryPage } from "./RecoveryPage";
 import { RunPage } from "./RunPage";
+import { SavedAgentPage, SavedAgentsPage } from "./SavedAgentsPage";
 import { SecretsPage } from "./SecretsPage";
 import { SignInPage } from "./SignInPage";
 import { SkillsPage } from "./SkillsPage";
 import { TerminalSignInPage } from "./TerminalSignInPage";
 import { ToolsPage } from "./ToolsPage";
 import { useWatch, useWatched } from "./useScreen";
+
+function SavedAgentRoute({ client, name }: { client: Client; name?: string }) {
+  const navigate = useNavigate();
+  return (
+    <SavedAgentPage
+      key={name ?? ""}
+      client={client}
+      {...(name && { name })}
+      onHome={() => void navigate({ to: "/" })}
+      onBack={() => void navigate({ to: "/agents/saved" })}
+      onSaved={(saved) => {
+        if (!name) void navigate({ to: "/agents/saved/view/$name", params: { name: saved } });
+      }}
+      onPipeline={(projectId, pipelineId) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+    />
+  );
+}
 
 function buildRouter(client: Client, device: Device) {
   const savedNotes = new Map<c.PipelineId, string>();
@@ -117,10 +135,38 @@ function buildRouter(client: Client, device: Device) {
           onOpenMemories={() => void navigate({ to: "/agents/memories" })}
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
           onOpenSkills={() => void navigate({ to: "/agents/skills" })}
+          onOpenSavedAgents={() => void navigate({ to: "/agents/saved" })}
           onOpenTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })}
         />
       );
     },
+  });
+
+  const savedAgentsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/saved",
+    component: function SavedAgentsRoute() {
+      const navigate = useNavigate();
+      return (
+        <SavedAgentsPage
+          client={client}
+          onHome={() => void navigate({ to: "/" })}
+          onBack={() => void navigate({ to: "/agents" })}
+          onNew={() => void navigate({ to: "/agents/saved/new" })}
+          onOpen={(name) => void navigate({ to: "/agents/saved/view/$name", params: { name } })}
+        />
+      );
+    },
+  });
+  const newSavedAgentRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/saved/new",
+    component: () => <SavedAgentRoute client={client} />,
+  });
+  const savedAgentRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/saved/view/$name",
+    component: () => <SavedAgentRoute client={client} name={savedAgentRoute.useParams().name} />,
   });
 
   const toolsRoute = createRoute({
@@ -360,6 +406,9 @@ function buildRouter(client: Client, device: Device) {
       goLiveRoute,
       inboxRoute,
       agentsRoute,
+      savedAgentsRoute,
+      savedAgentRoute,
+      newSavedAgentRoute,
       toolsRoute,
       toolSignInRoute,
       skillsRoute,

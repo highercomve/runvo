@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { agentStep, buttonName, id, memoryState, memoryText, runState, skillFile, stepName, toolName, values } from "@runvo/core";
+import { buttonName, id, memoryState, memoryText, runState, savedAgentDefinition, skillFile, stepName, toolName, values } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -28,7 +28,7 @@ export const inputs = {
   "project.trusted_repos.set": z.strictObject({ project, repos: z.array(z.string().min(1).max(500)).max(200) }),
   "pipeline.list": z.strictObject(perProject),
   "pipeline.get": z.strictObject({ id: pipeline, version: z.int().positive().optional() }),
-  "pipeline.check": z.strictObject({ project, yaml: z.string().max(1_000_000) }),
+  "pipeline.check": z.strictObject({ project, id: pipeline.optional(), yaml: z.string().max(1_000_000) }),
   "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
   "pipeline.delete": z.strictObject({ id: pipeline }),
   "pipeline.examples": none,
@@ -63,7 +63,15 @@ export const inputs = {
   "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
-  "agent.save": z.strictObject({ project, name, fields: agentStep.partial() }),
+  "agent.saved": none,
+  "agent.save": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), purpose: name.regex(/^[^\r\n]+$/), definition: savedAgentDefinition }),
+  "agent.archive": z.strictObject({ name: stepName }),
+  "agent.delete": z.strictObject({ name: stepName }),
+  "agent.update_pipelines": z.strictObject({
+    name: stepName,
+    version: z.int().positive(),
+    pipelines: z.array(z.strictObject({ id: pipeline, basedOn: z.int().positive() })).min(1),
+  }),
   "skill.list": none,
   "skill.get": z.strictObject({ id: z.uuid() }),
   "skill.save": z.strictObject({

@@ -1,6 +1,7 @@
 import type { PipelineView, RunLine } from "@runvo/api";
-import { type Actor, type Compiled, ok, type PipelineId, type ProjectId, pipelineText, type Result, refuse, type Value } from "@runvo/core";
+import { type Actor, type Compiled, ok, type Pipeline, type PipelineId, type ProjectId, pipelineText, refuse, type Value } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import { checkAgentModel, mapSteps, resolveSavedAgents } from "../agents/saved";
 import type { Make, Pipelines } from "../interfaces";
 import { allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
@@ -21,11 +22,6 @@ export function savedInputsOf(tx: ReadTx, pipeline: PipelineId): SavedInputEntry
   const raw = tx.table("settings").get(savedInputsKey(pipeline))?.value;
   if (!Array.isArray(raw)) return [];
   return raw.filter((entry): entry is SavedInputEntry => Boolean(entry && typeof entry === "object" && typeof entry.name === "string" && entry.values && typeof entry.values === "object"));
-}
-
-function compile(yaml: string): Result<Compiled> {
-  const read = pipelineText.read(yaml);
-  return read.ok ? pipelineText.compile(read.value) : read;
 }
 
 function pipelineOf(tx: ReadTx, id: PipelineId): Row<"pipelines"> | undefined {
@@ -103,23 +99,44 @@ export async function prepareImage({ store, backend, clock }: Pick<Ports, "store
   await sendAllowedImages({ store, backend });
 }
 
-export const makePipelines: Make<Pipelines> = ({ store, clock }, all) => {
+export const makePipelines: Make<Pipelines> = ({ store, clock, agents }, all) => {
   /** Also refuses what an agent step can't do yet, so that nobody finds out only at the start. */
-  function check(yaml: string): Result<Compiled> {
-    const checked = compile(yaml);
-    const able = checked.ok ? all().agents.check(checked.value) : checked;
-    return able.ok ? checked : able;
+  function check(tx: ReadTx, project: ProjectId, pipeline: Pipeline, before?: Row<"pipelines">) {
+    const previous = before && tx.table("pipeline_versions").get(versionId(before.id, before.version));
+    const expanded = resolveSavedAgents(tx, pipeline, previous?.savedAgents);
+    if (!expanded.ok) return expanded;
+    const { compiled, copies } = expanded.value;
+    const able = all().agents.check(compiled);
+    if (!able.ok) return able;
+    for (const { step } of compiled.steps) {
+      const copy = Object.hasOwn(copies, step.id) ? copies[step.id] : undefined;
+      if (step.type !== "agent" || !copy) continue;
+      const model = checkAgentModel(tx, agents, step, `${copy.name}@${copy.version.version}`);
+      if (!model.ok) return model;
+    }
+    const tools = checkTools(tx, compiled, project);
+    return tools.ok ? expanded : tools;
   }
   const missing = () => refuse("not_found", "There is no such pipeline.");
   const noProject = () => refuse("not_found", "There is no such project.");
 
-  function save(tx: Tx, by: Actor, project: ProjectId, yaml: string, compiled: Compiled, before?: Row<"pipelines">) {
+  function save(tx: Tx, by: Actor, project: ProjectId, yaml: string, compiled: Compiled, copies: Row<"pipeline_versions">["savedAgents"], before?: Row<"pipelines">) {
     const id = before?.id ?? (clock.newId() as PipelineId);
     const version = (before?.version ?? 0) + 1;
     const row = { id, project, name: compiled.pipeline.name, on: before?.on ?? true, version };
     const old = before && tx.table("pipeline_versions").get(versionId(id, before.version));
     const images = imagesOf(tx, versionId(id, version), compiled, old?.images ?? {});
-    tx.table("pipeline_versions").add({ id: versionId(id, version), pipeline: id, version, yaml, compiled, images, by, at: clock.now() });
+    tx.table("pipeline_versions").add({
+      id: versionId(id, version),
+      pipeline: id,
+      version,
+      yaml,
+      compiled,
+      ...(copies && Object.keys(copies).length && { savedAgents: copies }),
+      images,
+      by,
+      at: clock.now(),
+    });
     if (before) tx.table("pipelines").replace(before, row);
     else tx.table("pipelines").add(row);
     changed(tx, clock.now(), "pipelines", by);
@@ -127,6 +144,37 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }, all) => {
   }
 
   return {
+    updateAgent(who, id, basedOn, name, version) {
+      return store.change((tx) => {
+        const head = tx.table("saved_agents").get(name);
+        if (!head || head.deleted || head.archived || head.version !== version) return refuse("changed_meanwhile", "This saved agent changed meanwhile. Open it again.");
+        const before = pipelineOf(tx, id);
+        if (!before || !projectOf(tx, before.project)) return missing();
+        if (before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");
+        const old = tx.table("pipeline_versions").get(versionId(id, basedOn));
+        if (!old) return missing();
+        const read = pipelineText.read(old.yaml);
+        if (!read.ok) return read;
+        let updated = false;
+        const next = mapSteps(read.value, (step) => {
+          const copy = old.savedAgents?.[step.id];
+          if (step.type !== "agent" || copy?.name !== name || copy.version.version >= version) return step;
+          updated = true;
+          return { ...step, use: `${name}@${version}` };
+        });
+        if (!updated) return refuse("invalid", "This pipeline has no steps using an older version of this saved agent.");
+        const { yaml, lostComments } = pipelineText.write(next, old.yaml);
+        if (lostComments.length) return refuse("invalid", "Updating this pipeline would remove YAML comments. Edit it directly.");
+        const parsed = pipelineText.read(yaml);
+        if (!parsed.ok) return parsed;
+        const checked = check(tx, before.project, parsed.value, before);
+        if (!checked.ok) return checked;
+        const result = save(tx, who.actor, before.project, yaml, checked.value.compiled, checked.value.copies, before);
+        tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "pipeline.save", about: id, allowed: true });
+        return result;
+      });
+    },
+
     compiled(id, version) {
       return store.read((tx) => {
         const row = pipelineOf(tx, id);
@@ -157,23 +205,27 @@ export const makePipelines: Make<Pipelines> = ({ store, clock }, all) => {
         return row && found ? ok({ ...view(tx, row, found), yaml: found.yaml }) : missing();
       });
     },
-    async "pipeline.check"(_who, { project, yaml }) {
-      if (!store.read((tx) => projectOf(tx, project))) return noProject();
-      const compiled = check(yaml);
-      const checked = compiled.ok ? store.read((tx) => checkTools(tx, compiled.value, project)) : compiled;
-      return ok({ problems: checked.ok ? [] : checked.problems });
+    async "pipeline.check"(_who, { project, id, yaml }) {
+      const parsed = pipelineText.read(yaml);
+      return store.read((tx) => {
+        if (!projectOf(tx, project)) return noProject();
+        const before = id && pipelineOf(tx, id);
+        if (id && (!before || before.project !== project)) return missing();
+        const checked = parsed.ok ? check(tx, project, parsed.value, before) : parsed;
+        return ok({ problems: checked.ok ? [] : checked.problems });
+      });
     },
     async "pipeline.save"(who, { project, id, basedOn, yaml }) {
-      const checked = check(yaml);
-      if (!checked.ok) return checked;
+      const parsed = pipelineText.read(yaml);
+      if (!parsed.ok) return parsed;
       return store.change((tx) => {
         if (!projectOf(tx, project)) return noProject();
-        const tools = checkTools(tx, checked.value, project);
-        if (!tools.ok) return tools;
         const before = id && pipelineOf(tx, id);
         if (id && (!before || before.project !== project)) return missing();
         if (before && before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");
-        return save(tx, who.actor, project, yaml, checked.value, before);
+        const checked = check(tx, project, parsed.value, before);
+        if (!checked.ok) return checked;
+        return save(tx, who.actor, project, yaml, checked.value.compiled, checked.value.copies, before);
       });
     },
     async "pipeline.delete"(who, { id }) {

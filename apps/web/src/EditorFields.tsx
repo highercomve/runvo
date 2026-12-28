@@ -61,7 +61,9 @@ function ChoiceField({
     <div className="space-y-1.5">
       <div className="flex gap-1.5 items-center">
         <select id={id} className="input ed-input flex-1" value={current} aria-invalid={Boolean(field.problem)} onChange={(e) => onSet(e.target.value || undefined)}>
-          <option value="">Default</option>
+          <option value="" disabled={field.name === "use" && current !== "" && missing}>
+            {field.name === "use" ? "Set up this step directly" : "Default"}
+          </option>
           {missing ? <option value={current}>{showHiddenChars(current)} (not in list)</option> : null}
           {options.map((opt) => (
             <option key={opt.id} value={opt.id}>
@@ -405,7 +407,19 @@ function ConditionField({ field, id, onSet }: { field: Extract<Field, { kind: "c
   );
 }
 
-function ToolField({ id, value, names, onSet, invalid }: { id: string; value: unknown[] | undefined; names: { tool: c.ToolName; name: string }[]; onSet: (value: unknown) => void; invalid: boolean }) {
+export function ToolField({
+  id,
+  value,
+  names,
+  onSet,
+  invalid,
+}: {
+  id: string;
+  value: unknown[] | undefined;
+  names: { tool: c.ToolName; name: string }[];
+  onSet: (value: unknown) => void;
+  invalid: boolean;
+}) {
   const selectedTool = (entry: unknown) => {
     const ref = c.toolReference.safeParse(entry).data;
     return typeof ref === "object" ? ref.use : ref;
@@ -604,6 +618,7 @@ function FieldRow({
 }
 
 export function EditorFields({
+  children,
   title,
   subtitle,
   fields,
@@ -627,6 +642,7 @@ export function EditorFields({
   connectionChoices: string[];
   toolChoices?: { tool: c.ToolName; name: string }[];
   onOpenAgents?: () => void;
+  children?: React.ReactNode;
 }) {
   const groups: { name: string; items: Field[] }[] = [];
   for (const field of fields) {
@@ -656,6 +672,7 @@ export function EditorFields({
         </div>
       ) : null}
 
+      {children}
       {groups.map((group, idx) => {
         const setCount = group.items.filter(hasValue).length;
         return (

@@ -1,6 +1,7 @@
-import { Document, isMap, isPair, isScalar, isSeq, LineCounter, type Node, parseDocument, Scalar } from "yaml";
+import { Document, isAlias, isMap, isPair, isScalar, isSeq, LineCounter, type Node, parseDocument, Scalar } from "yaml";
 import type { z } from "zod";
 import {
+  type AgentStep,
   type Compiled,
   type Condition,
   type Group,
@@ -11,11 +12,14 @@ import {
   pipeline as pipelineSchema,
   type Result,
   refuse,
+  type SavedAgentDefinition,
   type Step,
   type StepName,
+  savedAgentFields,
   type Value,
 } from "../types";
 import { envFits, MAX_RUN_BYTES, parseDuration, utf8Length } from "./duration";
+import { deepEqual } from "./edit";
 import { explain } from "./explain";
 import { extractRefs, fillTemplate, matchesCondition, parseRef, type Ref } from "./expr";
 
@@ -266,10 +270,15 @@ function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], in
   if (s.type === "agent") {
     if (!s.agent && !s.use) {
       ctx.problems.push({ code: "invalid", text: "Agent step must specify either agent or use", at: ctx.locate(basePath) });
-    } else if (s.agent && s.use) {
-      ctx.problems.push({ code: "invalid", text: "Agent step can't specify both agent and use", at: ctx.locate(basePath) });
     }
-    checkTemplate(ctx, s.prompt, [...basePath, "prompt"]);
+    if (s.use !== undefined) {
+      for (const field of savedAgentFields) {
+        if (s[field] !== undefined) ctx.problems.push({ code: "invalid", text: `Agent step can't specify both ${field} and use`, at: ctx.locate([...basePath, "use"]) });
+      }
+    } else if (!s.prompt) {
+      ctx.problems.push({ code: "invalid", text: '"prompt" is missing', at: ctx.locate([...basePath, "prompt"]) });
+    }
+    if (s.prompt) checkTemplate(ctx, s.prompt, [...basePath, "prompt"]);
     checkTimeout(ctx, s.timeout, [...basePath, "timeout"]);
     checkTimeout(ctx, s.interaction?.timeout, [...basePath, "interaction", "timeout"]);
     checkEnv(ctx, s.env, basePath);
@@ -410,7 +419,7 @@ function collectCommentsFromDoc(doc: Document): string[] {
       add(node.commentBefore);
       add(node.comment);
       for (const item of node.items) visit(item);
-    } else if (isScalar(node)) {
+    } else if (isScalar(node) || isAlias(node)) {
       add(node.commentBefore);
       add(node.comment);
     }
@@ -431,22 +440,14 @@ function plainValue(v: unknown): unknown {
   return v;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
-  }
-  const objA = a as Record<string, unknown>;
-  const objB = b as Record<string, unknown>;
-  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
-  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every((k) => Object.hasOwn(objB, k) && deepEqual(objA[k], objB[k]));
-}
-
 function updateNodeInPlace(doc: Document, existing: unknown, next: unknown): Node {
+  if (isAlias(existing)) {
+    const node = doc.createNode(next);
+    node.commentBefore = existing.commentBefore;
+    node.comment = existing.comment;
+    node.spaceBefore = existing.spaceBefore;
+    return node;
+  }
   if (next === null || typeof next !== "object") {
     if (isScalar(existing)) {
       if (!Object.is(existing.value, next)) existing.value = next;
@@ -517,6 +518,12 @@ function updateNodeInPlace(doc: Document, existing: unknown, next: unknown): Nod
   }
 
   return doc.createNode(nextObj);
+}
+
+export function withSavedAgent(step: AgentStep, { cli, instructions, ...fields }: SavedAgentDefinition): AgentStep {
+  const { use: _use, ...local } = step;
+  const prompt = [instructions, step.prompt].filter((part) => part?.trim()).join("\n\n");
+  return { ...fields, ...local, agent: cli, prompt: prompt || undefined };
 }
 
 export const pipelineText: PipelineText = {
