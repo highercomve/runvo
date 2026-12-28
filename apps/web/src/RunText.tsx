@@ -26,33 +26,33 @@ export function RunText({ name, text, device }: { name: string; text: string; de
   };
   return (
     <div className="min-w-0 space-y-1">
-      <p className="text-sm font-medium break-all">{showHiddenChars(name)}</p>
+      <div className="flex items-center gap-2 text-xs">
+        <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{showHiddenChars(name)}</p>
+        <button type="button" className="btn min-h-11" aria-label={`Copy ${showHiddenChars(name)}`} onClick={() => void copy()}>
+          Copy
+        </button>
+        {notice && <span role="status">{notice}</span>}
+      </div>
       <pre
         id={id}
         ref={pre}
-        className={`rounded px-2 whitespace-pre-wrap break-all text-xs leading-5 ${open ? "" : "max-h-[120px] overflow-hidden"}`}
+        className={`rounded px-2 py-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-xs leading-5 ${open ? "" : "max-h-[120px] overflow-hidden"}`}
         style={{ backgroundColor: "var(--surface-alt)" }}
       >
         <span className="block">{text ? showHiddenChars(text) : "(empty)"}</span>
       </pre>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button type="button" className="btn min-h-11" aria-label={`Copy ${showHiddenChars(name)}`} onClick={() => void copy()}>
-          Copy
+      {long && (
+        <button
+          type="button"
+          className="btn min-h-11 text-xs"
+          aria-label={`${open ? "Show less" : "Show all"} ${showHiddenChars(name)}`}
+          aria-controls={id}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show less" : "Show all"}
         </button>
-        {long && (
-          <button
-            type="button"
-            className="btn min-h-11"
-            aria-label={`${open ? "Show less" : "Show all"} ${showHiddenChars(name)}`}
-            aria-controls={id}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            {open ? "Show less" : "Show all"}
-          </button>
-        )}
-        {notice && <span role="status">{notice}</span>}
-      </div>
+      )}
     </div>
   );
 }
