@@ -4,8 +4,9 @@ import { type Device, findHiddenChars, openEditor, showHiddenChars } from "@runv
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageShell, ProblemsList, ProjectName } from "./components";
-import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep } from "./EditorCanvas";
+import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep, uniqueStepId } from "./EditorCanvas";
 import { EditorFields } from "./EditorFields";
+import { AgentDefinition } from "./SavedAgentsPage";
 import { useScreen, useWatched } from "./useScreen";
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -62,18 +63,22 @@ export function EditorPage({
   const [savedYaml, setSavedYaml] = useState<string | undefined>(undefined);
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [secretChoices, setSecretChoices] = useState<string[]>([]);
+  const [agentChoices, setAgentChoices] = useState<{ id: string; name: string }[]>([]);
   const [toolChoices, setToolChoices] = useState<string[]>([]);
   const [connectionChoices, setConnectionChoices] = useState<string[]>([]);
   const allowNextNavigateRef = useRef(false);
   const justDraggedRef = useRef(false);
   useEffect(() => {
     let active = true;
-    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {})]).then(([secrets, connections, tools]) => {
-      if (!active) return;
-      if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
-      if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)).map((row) => row.name));
-      if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
-    });
+    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {}), client.call("agent.list", {})]).then(
+      ([secrets, connections, tools, agents]) => {
+        if (!active) return;
+        if (agents.ok) setAgentChoices(agents.value.filter((row) => row.state === "ready").map((row) => ({ id: row.agent, name: row.name })));
+        if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
+        if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)).map((row) => row.name));
+        if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
+      },
+    );
     return () => {
       active = false;
     };
@@ -165,6 +170,7 @@ export function EditorPage({
   const pickedRow = state.picked ? state.drawing.rows.find((r) => r.group === state.picked || r.steps.some((s) => s.name === state.picked)) : undefined;
   const pickedStep = state.picked ? pickedRow?.steps.find((s) => s.name === state.picked) : undefined;
   const isGroupPicked = Boolean(state.picked && pickedRow?.group === state.picked);
+  const savedVersion = state.savedAgentVersion;
   const earlierSteps = findEarlierSteps(state.drawing, state.picked);
   const panelTitle = isGroupPicked ? "At the same time" : pickedStep ? pickedStep.title : "Pipeline";
   const panelSubtitle = isGroupPicked ? "Group" : pickedStep ? pickedStep.type : undefined;
@@ -350,9 +356,43 @@ export function EditorPage({
               >
                 + Script
               </button>
-              <button type="button" className="ed-pal ed-agent" disabled title="Comes later" aria-label="Agent — Comes later">
-                Agent <small className="ed-later">Comes later</small>
-              </button>
+              <select
+                className="ed-pal ed-agent max-w-full"
+                aria-label="Add agent step"
+                value=""
+                disabled={Boolean(state.yamlBroken) || agentChoices.length + state.savedAgentChoices.length === 0}
+                title={agentChoices.length + state.savedAgentChoices.length === 0 ? "Sign in to an agent first" : undefined}
+                onChange={(event) => {
+                  const [kind, picked = ""] = event.target.value.split("/");
+                  const step = {
+                    id: uniqueStepId(state.drawing, "agent"),
+                    type: "agent" as const,
+                    ...(kind === "use" ? { use: picked } : { agent: picked, prompt: "Say what this agent should do." }),
+                  };
+                  setRemovedNotice(undefined);
+                  screen.edit({ do: "add", step, at: "last" });
+                  if (screen.now().drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))) {
+                    screen.pick(step.id);
+                    setLiveMessage(`Added ${step.id} last.`);
+                  } else setLiveMessage(screen.now().problems[0]?.text ?? "Could not add step.");
+                }}
+              >
+                <option value="">+ Agent</option>
+                {agentChoices.map(({ id, name }) => (
+                  <option key={id} value={`cli/${id}`}>
+                    {showHiddenChars(name)}
+                  </option>
+                ))}
+                {state.savedAgentChoices.length > 0 ? (
+                  <optgroup label="Saved agents">
+                    {state.savedAgentChoices.map(({ id, name }) => (
+                      <option key={id} value={`use/${id}`}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+              </select>
               <button
                 type="button"
                 data-ed-palette="approval"
@@ -498,7 +538,15 @@ export function EditorPage({
                   toolChoices={toolChoices}
                   connectionChoices={connectionChoices}
                   {...(onOpenAgents && { onOpenAgents })}
-                />
+                >
+                  {savedVersion ? (
+                    <details className="ed-details p-2" open>
+                      <summary className="cursor-pointer font-semibold">Saved definition · Version {savedVersion.version}</summary>
+                      {state.savedAgentNotice ? <p className="ed-help">{state.savedAgentNotice}</p> : null}
+                      <AgentDefinition version={savedVersion} />
+                    </details>
+                  ) : null}
+                </EditorFields>
               )}
             </aside>
           </div>

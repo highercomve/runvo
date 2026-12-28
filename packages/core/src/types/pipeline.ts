@@ -43,13 +43,26 @@ export const agentStep = z.strictObject({
   use: z.string().optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
-  prompt: z.string().min(1),
+  prompt: z.string().min(1).optional(),
   output_schema: z.record(z.string(), z.unknown()).optional(),
   max_tool_calls: z.int().positive().optional(),
   interactive: z.boolean().optional(),
   interaction: interaction.optional(),
   knowledge: z.enum(["off", "read", "suggest"]).optional(),
 });
+export const savedAgentDefinition = z.strictObject({
+  cli: z.string().min(1),
+  model: agentStep.shape.model,
+  effort: agentStep.shape.effort,
+  instructions: z.string().max(1_000_000).optional(),
+  tools: agentStep.shape.tools,
+  output_schema: agentStep.shape.output_schema,
+  timeout: agentStep.shape.timeout,
+  max_tool_calls: agentStep.shape.max_tool_calls,
+});
+export type SavedAgentDefinition = z.infer<typeof savedAgentDefinition>;
+export type SavedAgentVersion = { version: number; purpose: string; definition: SavedAgentDefinition };
+export const savedAgentFields = ["agent", "model", "effort", "tools", "output_schema", "interactive"] as const;
 export const approvalStep = z.strictObject({
   ...common,
   type: z.literal("approval"),

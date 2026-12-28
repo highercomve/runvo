@@ -1,4 +1,4 @@
 export { envFits, parseDuration } from "./duration";
-export { pipelineEdit } from "./edit";
+export { deepEqual, pipelineEdit } from "./edit";
 export { policyRules } from "./policy";
-export { pipelineText } from "./text";
+export { pipelineText, withSavedAgent } from "./text";

@@ -17,6 +17,7 @@ export interface Door {
 
 export interface Projects extends Handles<"project"> {}
 export interface Pipelines extends Handles<"pipeline"> {
+  updateAgent(who: c.Caller, id: c.PipelineId, basedOn: number, name: string, version: number): c.Result<Operations["pipeline.save"]["out"]>;
   compiled(id: c.PipelineId, version?: number): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }
 export type StartRequest = { pipeline: c.PipelineId; inputs: Record<string, c.Value>; by: c.Actor; startKey: string; origin: c.Origin; tapped: boolean };

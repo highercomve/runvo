@@ -32,7 +32,7 @@ function clone<T>(value: T): T {
   return value;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
@@ -219,7 +219,7 @@ function renameRefsInStep(step: Step, from: StepName, to: StepName): void {
     step.when = renameConditionKeys(step.when, from, to) as Step["when"];
   }
   if (step.type === "agent") {
-    step.prompt = replaceStepRefInTemplate(step.prompt, from, to);
+    if (step.prompt) step.prompt = replaceStepRefInTemplate(step.prompt, from, to);
     if (step.env) {
       for (const [k, v] of Object.entries(step.env)) {
         step.env[k] = replaceStepRefInTemplate(v, from, to);
