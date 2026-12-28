@@ -113,7 +113,7 @@ function stepFiles(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?:
       }
     }
   }
-  return { files: { from, siblings }, failed };
+  return { files: { from, siblings, ...(step.workspace === "read_only" && { readOnly: true }) }, failed };
 }
 
 export function filesForStep(facts: RunFacts, step: ScriptStep | AgentStep, checkoutFile?: LaunchSpec["files"]["from"]) {
@@ -169,7 +169,7 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
   // An agent that waited goes on with its own files and conversation.
   const own = step.type === "agent" ? lastThatRan(tx, attempt.id) : undefined;
-  const resumeFile = own || source?.filesReleased ? undefined : source?.files;
+  const resumeFile = files.readOnly || own || source?.filesReleased ? undefined : source?.files;
   const goOnWith = resumeFile ? undefined : (own ?? (step.type === "agent" ? lastThatRan(tx, attempt.resumeFrom) : executionOf(tx, attempt.resumeFrom)))?.id;
   const memory = memoryMb(step.resources?.memory ?? LIMITS.memory);
   const milliseconds = parseDuration(step.timeout ?? LIMITS.timeout);

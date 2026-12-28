@@ -63,6 +63,17 @@ test("a lost answer changes nothing", async () => {
   }
 });
 
+test("a read-only step reads the current generation and passes it to its follower", async () => {
+  const { world, run, until } = await start(pipeline(script("build"), script("inspect", "    workspace: read_only\n"), script("next")));
+  await until("succeeded");
+  const [build, inspect] = world.facts(run).attempts;
+  expect(build?.files).toBeDefined();
+  expect(world.launched("inspect")[0]?.spec.files).toMatchObject({ from: build?.files, readOnly: true });
+  expect(inspect?.files).toBeUndefined();
+  expect(world.launched("next")[0]?.spec.files.from).toBe(build?.files);
+  expect(world.runner.asked.filter(({ request }) => request === "publish")).toHaveLength(2);
+});
+
 test("while the runner is away nothing changes, and then it goes on", async () => {
   const { world, run, until, press } = await start(pipeline(script("one"), script("two")), (step) => (step === "one" ? { success: true } : "never"));
   await world.pass(400, () => world.facts(run).attempts[1]?.state === "running");

@@ -37,6 +37,23 @@ test("the explainer limit combines its scratch files, CLI home and shim spool", 
   }
 });
 
+test("the disk guard charges an overlay's writable files against its step limit", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "runvo-overlay-disk-"));
+  try {
+    const execution = Bun.randomUUIDv7() as ExecutionId;
+    const overlay = join(root, "attempts", execution, "overlay");
+    await fs.mkdir(join(overlay, "upper"), { recursive: true });
+    await fs.writeFile(join(overlay, "lower"), `generation ${Bun.randomUUIDv7()} 8192`);
+    await fs.writeFile(join(overlay, "upper", "changed"), Buffer.alloc(4096, 1));
+    const disk = makeDisk({ ...settings, filesFolder: root });
+    expect((await disk.pickVictim([execution])).overLimit).toEqual([]);
+    await fs.writeFile(join(overlay, "upper", "changed"), Buffer.alloc(8192, 1));
+    expect((await disk.pickVictim([execution])).overLimit).toEqual([execution]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("free space and inode percentage come from the configured filesystem", async () => {
   const folder = await fs.mkdtemp(join(tmpdir(), "runvo-r6-disk-"));
   try {

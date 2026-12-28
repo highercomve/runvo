@@ -75,6 +75,7 @@ export const launchSpec = z
     toolCheck: z.enum(["current", "candidate"]).optional(),
     files: z.strictObject({
       from: z.union([file, z.literal("empty"), z.literal("none")]),
+      readOnly: z.boolean().optional(),
       /** Resume: go on with the files of that execution. */ goOnWith: execution.optional(),
       siblings: z.record(z.string(), file),
     }),

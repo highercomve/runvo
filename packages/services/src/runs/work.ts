@@ -74,7 +74,7 @@ const REFUSED = {
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
-type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval" | AgentJob["do"]>;
+type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval" | "publish" | AgentJob["do"]>;
 type AgentWork = Extract<RunJob, { do: AgentJob["do"] }>;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
@@ -390,13 +390,14 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (row) tx.table("generations").replace(row, { ...row, ...fields });
   }
 
-  async function publish({ run, attempt, execution }: Step, task: Task) {
+  async function publish({ run, attempt, execution }: Step, task: Task, tries: number) {
     if (attempt.publication !== "publishing") return task.done();
     if (!execution) return task.done((tx) => void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files are missing." }));
     if (!execution.logOver) return task.again(SOON);
     const file = attempt.publicationFile;
     const epoch = { owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch };
     const moved = file ? await backend.publish(execution.id, file, epoch) : undefined;
+    if (moved?.ok === false && moved.problems.some(({ code }) => code === "unavailable") && tries < 3) return task.again(5_000);
     reached("server.published");
     if (attempt.state === "failed") {
       task.done((tx) => {
@@ -453,7 +454,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     const { rows, newest } = store.read((tx) => ({ rows: tx.table("executions").find({ attempt: attempt.id, logOver: true }), newest: lastThatRan(tx, attempt.id)?.id }));
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     const done: { id: ExecutionId; keep: boolean }[] = [];
-    for (const row of rows) {
+    for (const row of rows.sort((a, b) => b.generation - a.generation)) {
       const keep = row.id === newest && (wanted || goesOn);
       if (row.filesGone || (row.cleaned && keep)) continue;
       if (row.facts || row.stopReason) await backend.cleanup(row.id, disposition, keep ? "files" : "nothing");
@@ -513,13 +514,12 @@ export function makeWork(ports: Ports, all: () => Services) {
     stop,
     raise_epoch: raiseEpoch,
     collect,
-    publish,
     take_back: takeBack,
     cleanup: cleanUp,
     release_files: cleanUp,
   };
 
-  async function perform({ run, job }: Taken, task: Task): Promise<void> {
+  async function perform({ run, job, tries }: Taken, task: Task): Promise<void> {
     switch (job.do) {
       case "explain_failure":
         return explain(job.execution, task, () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby());
@@ -537,6 +537,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         return task.done((tx) => run && void apply(tx, clock, run, { is: "time" }));
       case "expire_resume":
         return task.done((tx) => run && void apply(tx, clock, run, { is: "resume_expired", attempt: job.attempt }));
+      case "publish": {
+        const step = run && find(run, job.attempt);
+        return step ? publish(step, task, tries) : task.done();
+      }
       case "expire_approval":
         return task.done((tx) => run && void apply(tx, clock, run, { is: "approval_expired", attempt: job.attempt }));
       case "agent_check_output":
