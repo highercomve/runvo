@@ -19,13 +19,13 @@ export function ProjectFooter({ client, project }: { client: Client; project: Pr
   const valid = validFooter(draft.template);
   const dirty = draft.template !== saved.template || draft.comments !== saved.comments || draft.descriptions !== saved.descriptions;
   return (
-    <section id="footer" ref={section} className="card p-4 space-y-3">
+    <section id="footer" ref={section} className="space-y-2">
       <h2 className="text-lg font-bold">Runvo footer</h2>
       <p className="text-sm">
-        The footer labels text written by a step. A step can bypass it with commands such as <code>gh api</code>.
+        A last line on what steps write to GitHub and GitLab, so that people see where it came from. Commands such as <code>gh api</code> get around it.
       </p>
       <form
-        className="space-y-3"
+        className="card p-4 space-y-3"
         onSubmit={async (event) => {
           event.preventDefault();
           if (!valid || busy) return;
@@ -41,7 +41,7 @@ export function ProjectFooter({ client, project }: { client: Client; project: Pr
       >
         <label className="block space-y-1">
           <span className="font-semibold">Footer text</span>
-          <input className="input block w-full" value={draft.template} onChange={(event) => setDraft({ ...draft, template: event.target.value })} aria-describedby="footer-help" />
+          <input className="input block w-full max-w-xl" value={draft.template} onChange={(event) => setDraft({ ...draft, template: event.target.value })} aria-describedby="footer-help" />
         </label>
         <p id="footer-help" className="text-sm">
           Use {"{pipeline}"}, {"{step}"} and {"{run}"} for the values from each step. {footerProblem}
