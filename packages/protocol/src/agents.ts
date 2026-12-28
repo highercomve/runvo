@@ -39,7 +39,8 @@ export const AGENT_HOMES: Record<string, AgentHome> = {
       // A file with the titles of all conversations. With a folder in its place agy works without it (tested).
       "conversation_summaries.db",
     ].map((name) => `antigravity-cli/${name}`),
-    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    // GODEBUG: agy, a Go program, fills the field for a hidden address with noise. Our proxy refuses that field, since it can't tell whether another host is hidden there.
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true", GODEBUG: "tlsechgrease=0" },
     // Where agy looks for settings, hooks, tool servers, skills and rules. Some are names of files: a folder there counts as no file (tested).
     empty: ["config", "skills", "AGENTS.md", "GEMINI.md", ...["settings.json", "hooks.json", "skills", "plugins"].map((name) => `antigravity-cli/${name}`)],
   },

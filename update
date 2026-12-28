@@ -100,6 +100,11 @@ db() {
   docker run --rm --name "$name" --network none "${labels[@]}" "${user[@]}" -e "RUNVO_INSTALLATION=$id" \
     --mount "type=volume,source=$id-$volume,target=/volume" "$@" "$(image setup)" bun apps/setup/src/update.ts "$volume" "$action"
 }
+# The container of a sign-in stays as long as its login. Only a sign-in has a terminal.
+ended_sign_ins() {
+  docker ps -aq --filter "label=runvo.installation=$id" --filter label=runvo.role=execution --filter status=exited \
+    | xargs -r docker inspect -f '{{if .Config.Tty}}{{index .Config.Labels "runvo.execution"}}{{end}}'
+}
 ask_runner() {
   [ -n "$(service runner)" ] || die "The runner is not running. Run ./update again."
   docker exec -u 2000:2000 "$(service runner)" bun -e '
@@ -126,7 +131,8 @@ ask_runner() {
       case "drain":
       case "stop": {
         const [action, alone] = process.argv[1].split("-");
-        const rows = await ask("list", []);
+        const ended = process.argv.slice(2);
+        const rows = (await ask("list", [])).filter((row) => row.state !== "over" || !ended.includes(row.execution));
         if ((alone || !rows.length) && (await ask("update_mode", [true])).quiet) { console.log("quiet"); break; }
         if (action === "stop") for (const row of rows) {
           if (row.state === "running" || row.state === "possibly_started") await ask("stop", [row.execution, "stopped"]);
@@ -134,7 +140,7 @@ ask_runner() {
         console.log(rows.map((row) => row.execution).join(", ") || "runner cleanup");
       }
     }
-  ' "$1"
+  ' "$1" $(ended_sign_ins)
 }
 ask_server() {
   docker exec "$(service server)" bun -e '
