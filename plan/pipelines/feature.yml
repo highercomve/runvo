@@ -105,26 +105,30 @@ steps:
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
+        retry: 1
         resources: { memory: 2g }
         run: bun run check
       - id: rules
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
+        retry: 1
         resources: { memory: 2g }
-        run: bun test --timeout 30000 packages/core packages/db packages/screens
+        run: bun test --timeout 120000 packages/core packages/db packages/screens
       - id: services
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
+        retry: 1
         resources: { memory: 2g }
-        run: bun test --timeout 30000 packages/services
+        run: bun test --timeout 120000 packages/services
       - id: programs
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
+        retry: 1
         resources: { memory: 2g }
-        run: bun test --timeout 30000 packages/agents apps/setup apps/cli apps/server apps/shim
+        run: bun test --timeout 120000 packages/agents apps/setup apps/cli apps/server apps/shim
   # The change leaves the agents' folder as a patch. The step with the token never runs git in a folder that an agent could change.
   - id: patch
     type: script

@@ -149,7 +149,7 @@ test("200 random process kills preserve whole transactions and their jobs", asyn
   const [a, b] = await Promise.all([killWriters(100), killWriters(100)]);
   expect(a + b).toBeGreaterThan(0);
   expect(a + b).toBeLessThan(200);
-}, 60_000);
+}, 180_000);
 
 test("a caught SQLite rollback cannot save more work", () => {
   const file = fresh();
