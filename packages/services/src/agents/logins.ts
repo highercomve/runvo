@@ -1,7 +1,7 @@
 import type { AgentName, ExecutionId, LoginId } from "@runvo/core";
 import type { AgentCatalog, Backend, Clock, Job, Ports, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
-import { apply, loginOf, startWaiting, unfinishedRuns } from "../runs/change";
+import { apply, loginOf, startWaiting, syncSignIn, unfinishedRuns } from "../runs/change";
 import { changed, signInEnded } from "../system";
 
 const SECOND = 1000;
@@ -13,21 +13,34 @@ type Login = Row<"logins">;
 type SignIn = NonNullable<Login["signIn"]>;
 type LoginJob = Extract<Job["job"], { do: "sign_in" | "ask_models" | "clean_login" }>;
 
+function updateSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
+  if (syncSignIn(tx, clock, run)) tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "run", data: null });
+}
+
 /** Lets every step go on that waited for this sign-in. */
 export function signedIn(tx: Tx, clock: Clock, agent: AgentName) {
-  for (const run of unfinishedRuns(tx))
+  for (const run of unfinishedRuns(tx)) {
     for (const attempt of run.facts.attempts) {
       const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
       if (step?.type !== "agent" || step.agent !== agent || !attempt.agent?.waits.some((wait) => wait.for === "sign_in")) continue;
       apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "signed_in" } });
     }
+    const current = tx.table("runs").get(run.id);
+    if (current) updateSignIn(tx, clock, current);
+  }
   startWaiting(tx);
 }
 
 export function changeLogin(tx: Tx, clock: Clock, id: LoginId, fields: Partial<Login>) {
   const row = tx.table("logins").get(id);
   if (!row) return;
-  tx.table("logins").replace(row, { ...row, ...fields });
+  const next = { ...row, ...fields };
+  tx.table("logins").replace(row, next);
+  if (row.folder !== undefined && !row.expired && (next.folder === undefined || next.expired)) {
+    for (const run of unfinishedRuns(tx)) {
+      if (run.facts.compiled.steps.some(({ step }) => step.type === "agent" && step.agent === row.agent)) updateSignIn(tx, clock, run);
+    }
+  }
   changed(tx, clock.now(), "agents");
 }
 

@@ -91,11 +91,11 @@ export const makeClient: MakeClient = (address, platform) => {
       state.set("signed_in");
       return ok(null);
     },
-    async signOut() {
+    async signOut(options = {}) {
       await ready;
       // A key is only forgotten here. A cookie counts as gone once the server says so.
       if (!proof.key) {
-        const result = await calls.call("person.sign_out", {});
+        const result = await calls.call("person.sign_out", options);
         if (!result.ok && result.problems[0]?.code !== "signed_out") return result;
       }
       proof.key = undefined;

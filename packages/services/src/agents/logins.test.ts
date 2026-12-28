@@ -11,12 +11,14 @@ test("a step waits for somebody to sign in, and then starts with that login", as
   await s.quiet();
   expect(s.latest().state).toBe("starting");
   expect(s.launches()).toEqual([]);
+  expect(s.asks()).toMatchObject([{ kind: "sign_in", run: s.run }]);
   expect((await s.view()).steps[0]?.reason).toBe("Sign in to Claude Code. Then this step starts.");
   expect(await s.login()).toMatchObject({ state: "signed_out", working: 0 });
   await s.signIn("me@example.com");
   await s.becomes("succeeded");
   expect(await s.login()).toMatchObject({ state: "ready", account: "me@example.com" });
   expect(s.launches()[0]?.spec.login).toMatchObject({ folder: "folder-1" });
+  expect(s.asks()).toEqual([]);
   await s.quiet();
   // The runner keeps a login no longer than the terminal it was made in.
   expect(removed(s)).toEqual([]);
@@ -131,6 +133,7 @@ test("a login that ends in the middle: the step waits, and goes on with the new 
   await s.becomes("waiting_input");
   await s.quiet();
   expect((await s.view()).steps[0]?.waitsFor).toMatchObject([{ kind: "sign_in" }]);
+  expect(s.asks()).toMatchObject([{ kind: "sign_in", run: s.run }]);
   expect(await s.login()).toMatchObject({ state: "signed_out", problem: "Claude Code doesn't accept this sign-in any more. Sign in again." });
   await s.signIn("me@example.com");
   await s.becomes("succeeded");
@@ -138,6 +141,31 @@ test("a login that ends in the middle: the step waits, and goes on with the new 
   expect(second?.spec.login?.folder).toBe("folder-1");
   expect(second?.spec.files.goOnWith).toBe(first?.spec.execution);
   expect(s.heard()).toEqual([["Do one.", "Continue."]]);
+  expect(s.asks()).toEqual([]);
+});
+
+test.each(["expires", "is removed"] as const)("a step waiting for a slot gets an Inbox item when its login %s", async (change) => {
+  const s = await story([agent("one")], {
+    prepare: (world) => world.store.change((tx) => tx.table("settings").add({ id: "app", value: { maxAgents: 1 } })),
+    think: (heard) => (heard.length === 1 ? { asks: ["Which way?"] } : { how: "sign_in" }),
+  });
+  await s.until(() => s.asks().some(({ kind }) => kind === "question"));
+  const pipeline = s.world.store.read((tx) => tx.table("runs").get(s.run)?.pipeline);
+  if (!pipeline) throw new Error("No pipeline.");
+  const started = await s.services().starts["start.now"](who, { pipeline, inputs: {} }, s.next());
+  const second = started.ok && started.value.run;
+  if (!second) throw new Error("No second run.");
+  const view = () => s.services().runs["run.get"](who, { id: second }, s.next());
+  await s.until(() => s.world.rows().some((row) => row.run === second && row.waitReason));
+  expect(await view()).toMatchObject({ value: { steps: [{ reason: "Waiting for other steps with Claude Code (1 run at a time)." }] } });
+  if (change === "expires") {
+    expect((await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next())).ok).toBe(true);
+    await s.until(() => s.world.store.read((tx) => tx.table("logins").get(LOGIN)?.expired === true));
+  } else {
+    expect((await s.services().agents["agent.sign_out"](who, { login: LOGIN }, s.next())).ok).toBe(true);
+  }
+  expect(s.asks()).toContainEqual(expect.objectContaining({ kind: "sign_in", run: second }));
+  expect(await view()).toMatchObject({ value: { steps: [{ reason: "Sign in to Claude Code. Then this step starts." }] } });
 });
 
 test("signing out stops what works with the login, and removes its folder", async () => {

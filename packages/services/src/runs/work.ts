@@ -4,6 +4,7 @@ import { outputFits } from "../agents/schema";
 import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
+import { sendPush } from "../notifications";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
@@ -15,6 +16,7 @@ const LEASE_SECONDS = 10;
 /** Places for jobs that ask the runner for something that may take long. All others are worked on at once, so nothing holds up a Stop. */
 const PLACES = 50;
 const AT_ONCE: Taken["job"]["do"][] = [
+  "push",
   "look_again",
   "expire_resume",
   "expire_approval",
@@ -359,6 +361,8 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   async function perform({ run, job }: Taken, task: Task): Promise<void> {
     switch (job.do) {
+      case "push":
+        return sendPush(ports, job.batch, task);
       case "look_again":
         return task.done((tx) => run && void apply(tx, clock, run, { is: "time" }));
       case "expire_resume":

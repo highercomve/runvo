@@ -339,6 +339,7 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     const privateDb = new Database(tmpDb, { readwrite: true, strict: true });
     try {
       privateDb.run("DELETE FROM sessions");
+      if (tableExists(privateDb, "push_subscriptions")) privateDb.run("UPDATE push_subscriptions SET body = json_set(body, '$.session', '')");
       // An update backs up the old database, which may not have these yet.
       for (const table of ["api_keys", "logins"]) if (tableExists(privateDb, table)) privateDb.run(`DELETE FROM ${table}`);
       privateDb.run("DELETE FROM settings WHERE id = 'setup_code'");
@@ -857,7 +858,13 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       db.run(`PRAGMA application_id = ${mark}`);
 
       // Keys & recovery settings
+      if (tableExists(db, "push_batches")) db.run("DELETE FROM push_batches");
+      if (tableExists(db, "push_subscriptions")) {
+        if (recoveryMissing) db.run("DELETE FROM push_subscriptions");
+        else db.run("UPDATE push_subscriptions SET body = json_set(body, '$.session', '')");
+      }
       if (recoveryMissing) {
+        db.run("DELETE FROM settings WHERE id = 'push_vapid'");
         // The new key is noted when it is opened for the first time.
         runSql("DELETE FROM settings WHERE id IN ('keys', 'keys_check', 'recovery', 'recovery_pending', 'seal_hash')");
       } else {

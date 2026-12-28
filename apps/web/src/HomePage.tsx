@@ -93,7 +93,7 @@ export function HomePage({
 
   const signOut = async () => {
     setProblems([]);
-    const result = await client.session.signOut();
+    const result = await client.session.signOut(device.push ? { device: device.push.id() } : {});
     if (!result.ok) setProblems(result.problems);
   };
 

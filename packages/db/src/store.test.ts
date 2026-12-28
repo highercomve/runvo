@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { storeContract } from "@runvo/fakes/store.contract";
-import { createStore, openStore } from "./store";
+import { createStore, migrateApp, openStore } from "./store";
 
 const small = 1024 * 1024;
 
@@ -304,4 +304,29 @@ test("item 2b: app.db stores the installation id and rejects a foreign one witho
   expect(storeProblem(file, "install-a")).toBeUndefined();
   expect(storeProblem(file, "install-b")).toContain("installation");
   expect(storeProblem(`${file}-missing`, "install-a")).toContain("missing");
+});
+
+test("the previous app database migrates with its saved data and opens with browser push tables", () => {
+  const file = fresh();
+  const old = new Database(file);
+  try {
+    const dir = join(import.meta.dir, "migrations");
+    const previous = readdirSync(dir)
+      .filter((name) => /^\d{3}\.sql$/.test(name) && name < "012.sql")
+      .sort();
+    for (const migration of previous) old.run(readFileSync(join(dir, migration), "utf8"));
+    old.run(`PRAGMA user_version = ${previous.length}`);
+    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", ["owner_set_up", '{"id":"owner_set_up","value":true}']);
+  } finally {
+    old.close(true);
+  }
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    expect(store.read((tx) => tx.table("settings").get("owner_set_up")?.value)).toBe(true);
+    expect(store.read((tx) => tx.table("push_subscriptions").find())).toEqual([]);
+    expect(store.read((tx) => tx.table("push_batches").find())).toEqual([]);
+  } finally {
+    store.close();
+  }
 });

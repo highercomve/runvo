@@ -27,13 +27,13 @@ import {
   summarizeGroup,
   words,
 } from "./index";
+import { openNotifications } from "./notifications";
 
 const fakeDevice = (): Device => {
   const memory = new Map<string, string>();
   return {
     openLink: () => {},
     saveFile: async () => {},
-    askForPush: async () => undefined,
     copy: async () => {},
     remember: {
       get: (name) => memory.get(name),
@@ -43,6 +43,41 @@ const fakeDevice = (): Device => {
 };
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+test("a test push on a forgotten device refreshes its status", async () => {
+  let enabled = true;
+  let unsubscribed = false;
+  const client = fakeClient({
+    "notification.prepare": () => ok({ publicKey: "public" }),
+    "notification.enable": () => refuse("not_allowed", "Turn off notifications on another device first."),
+    "notification.status": () => ok({ enabled, standby: false }),
+    "notification.test": () => {
+      enabled = false;
+      return refuse("not_found", "Turn on notifications on this device first.");
+    },
+  });
+  const device = fakeDevice();
+  device.push = {
+    id: () => sampleId(1),
+    blocked: () => undefined,
+    subscribed: async () => true,
+    askPermission: async () => true,
+    subscribe: async () => ({ endpoint: "https://fcm.googleapis.com/send", p256dh: "public", auth: "fixture" }),
+    unsubscribe: async () => {
+      unsubscribed = true;
+    },
+  };
+  const screen = openNotifications(client, device);
+  await flush();
+  expect(screen.now()).toMatchObject({ enabled: true });
+  await screen.testPush();
+  expect(screen.now()).toMatchObject({ enabled: false, saved: false, problem: "Turn on notifications on this device first." });
+  expect(client.asked.map(({ action }) => action)).toEqual(["notification.status", "notification.test", "notification.status"]);
+  await screen.enable();
+  expect(unsubscribed).toBe(true);
+  expect(screen.now()).toMatchObject({ enabled: false, problem: "Turn off notifications on another device first." });
+  screen.close();
+});
 
 const sampleYaml = `version: 1
 name: Build the site

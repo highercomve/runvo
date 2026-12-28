@@ -1,0 +1,208 @@
+import { ok, type PushItem, type PushNotice, refuse, notificationRules as rules, type UserId } from "@runvo/core";
+import type { Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import type { Handles } from "../interfaces";
+
+const KEY = "push_vapid";
+const DEVICES = 8;
+const standby = (tx: ReadTx) => tx.table("settings").get("standby") !== undefined;
+const restored = () => refuse("paused", "Go live before turning on notifications or sending a test.");
+const unavailable = () => refuse("unavailable", "Notifications are unavailable.");
+type Batch = Row<"push_batches">;
+type Address = Pick<Batch, "user" | "step" | "pipeline">;
+type Key = { publicKey: string; sealed: string };
+export type PushTask = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
+
+function savedKey(tx: ReadTx): Key | undefined {
+  const value = tx.table("settings").get(KEY)?.value;
+  if (value && typeof value === "object" && "publicKey" in value && typeof value.publicKey === "string" && "sealed" in value && typeof value.sealed === "string") {
+    return { publicKey: value.publicKey, sealed: value.sealed };
+  }
+}
+const onDevice = (tx: ReadTx, user: UserId, device: string) => tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
+
+const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : item.test);
+
+function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushItem) {
+  const batches = tx.table("push_batches");
+  const batch = batches.get(id);
+  if (batch) {
+    if (!batch.pending.some((pending) => itemId(pending) === itemId(item))) {
+      batches.replace(batch, { ...batch, pending: [...batch.pending, item] });
+    }
+  } else {
+    batches.add({ id, ...address, pending: [item], nextAt: clock.now() });
+    tx.jobs.add({ key: `push:${id}`, job: { do: "push", batch: id } });
+  }
+}
+
+export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Row<"runs">) {
+  if (standby(tx)) return;
+  const step = ask.step ?? run?.facts.attempts.find((attempt) => attempt.id === ask.attempt)?.step;
+  const pipeline = run?.facts.compiled.pipeline.name;
+  for (const user of ask.mayAnswer) {
+    if (!tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) continue;
+    enqueue(tx, clock, rules.askGroup(user, ask.id, run?.id, step), { user, step, pipeline }, { ask: ask.id });
+  }
+}
+
+export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
+  const user = rules.failed(before.state, run.state, run.by);
+  if (!user || standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
+  enqueue(tx, clock, rules.failureGroup(user, run.id), { user, pipeline: run.facts.compiled.pipeline.name }, { failed: run.id });
+}
+
+export function notificationHandlers({ store, clock, push, vault }: Ports, session: string): Handles<"notification"> {
+  const user = (tx: ReadTx) => {
+    const row = tx.table("sessions").get(session);
+    return row && row.until > clock.now() ? row.user : undefined;
+  };
+  const signedOut = () => refuse("signed_out", "Please sign in.");
+  return {
+    async "notification.status"(_who, { device }) {
+      return store.read((tx) => {
+        const id = user(tx);
+        return id ? ok({ enabled: Boolean(onDevice(tx, id, device)), standby: standby(tx) }) : signedOut();
+      });
+    },
+    async "notification.prepare"() {
+      if (!push || !vault) return unavailable();
+      const checked = store.read((tx) => {
+        if (!user(tx)) return signedOut();
+        if (standby(tx)) return restored();
+        return ok(savedKey(tx));
+      });
+      if (!checked.ok) return checked;
+      if (checked.value) return ok({ publicKey: checked.value.publicKey });
+      let key: Key;
+      try {
+        const pair = push.makeKey();
+        key = { publicKey: pair.publicKey, sealed: vault.seal(pair.privateKey, KEY, 1) };
+      } catch {
+        return unavailable();
+      }
+      return store.change((tx) => {
+        if (!user(tx)) return signedOut();
+        if (standby(tx)) return restored();
+        const stored = savedKey(tx);
+        if (stored) return ok({ publicKey: stored.publicKey });
+        tx.table("settings").add({ id: KEY, value: key });
+        return ok({ publicKey: key.publicKey });
+      });
+    },
+    async "notification.enable"(_who, { device, ...subscription }) {
+      if (!push || !vault) return unavailable();
+      if (!push.valid(subscription)) return refuse("invalid", "This browser's push subscription isn't valid.");
+      return store.change((tx) => {
+        const id = user(tx);
+        if (!id) return signedOut();
+        if (standby(tx)) return restored();
+        if (!savedKey(tx)) return unavailable();
+        const table = tx.table("push_subscriptions");
+        const devices = table.find({ user: id });
+        const replace = devices.filter((row) => row.device === device || row.endpoint === subscription.endpoint);
+        if (!replace.length && devices.length >= DEVICES) return refuse("not_allowed", "Turn off notifications on another device first. You can use up to eight devices.");
+        for (const row of replace) table.remove(row.id);
+        table.add({ ...subscription, device, user: id, session, id: clock.newId() });
+        return ok(null);
+      });
+    },
+    async "notification.disable"(_who, { device }) {
+      return store.change((tx) => {
+        const id = user(tx);
+        if (!id) return signedOut();
+        const found = onDevice(tx, id, device);
+        if (found) tx.table("push_subscriptions").remove(found.id);
+        return ok(null);
+      });
+    },
+    async "notification.test"(_who, { device }) {
+      return store.change((tx) => {
+        const id = user(tx);
+        if (!id) return signedOut();
+        if (standby(tx)) return restored();
+        const found = onDevice(tx, id, device);
+        if (!found) return refuse("not_found", "Turn on notifications on this device first.");
+        enqueue(tx, clock, `${id}/test/${device}`, { user: id }, { test: found.id });
+        return ok(null);
+      });
+    },
+  };
+}
+
+function message(tx: ReadTx, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
+  const items = active.items.flatMap<PushNotice>((item) => {
+    if ("test" in item) return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
+    if ("failed" in item) return tx.table("runs").get(item.failed)?.state === "failed" ? [{ kind: "failed", run: item.failed }] : [];
+    const row = tx.table("asks").get(item.ask);
+    return row && rules.waits(row.state, row.until, now) && row.mayAnswer.includes(batch.user) ? [{ kind: row.kind, ask: row.id }] : [];
+  });
+  return rules.message(items, active.tag, batch.pipeline, batch.step);
+}
+
+export async function sendPush({ store, clock, push, vault }: Ports, id: string, task: PushTask) {
+  const now = clock.now();
+  const prepared = store.change((tx) => {
+    const table = tx.table("push_batches");
+    const batch = table.get(id);
+    if (standby(tx)) return { wait: rules.minute };
+    if (!batch || !tx.table("users").get(batch.user)) return undefined;
+    const cooldown = rules.cooldown(batch, now);
+    if (cooldown) return { wait: cooldown };
+    if (!batch.active && !batch.pending.length) return undefined;
+    const key = savedKey(tx);
+    if (!key || !push || !vault) return { wait: rules.minute };
+    const targets = batch.pending.flatMap((item) => ("test" in item ? [item.test] : []));
+    const active = batch.active ?? {
+      tag: clock.newId(),
+      items: batch.pending,
+      devices: tx
+        .table("push_subscriptions")
+        .find({ user: batch.user })
+        .filter((row) => !targets.length || targets.includes(row.id))
+        .map((row) => row.id),
+      failures: 0,
+    };
+    const content = message(tx, batch, active, now);
+    const devices = active.devices.flatMap((device) => {
+      const row = tx.table("push_subscriptions").get(device);
+      return row?.user === batch.user ? [row] : [];
+    });
+    const queue = rules.sending(batch, active, Boolean(content && devices.length), now);
+    table.replace(batch, { ...batch, ...queue });
+    return { active, content, devices, key, nextAt: queue.nextAt };
+  });
+
+  if (!prepared) return task.done((tx) => tx.table("push_batches").remove(id));
+  if (prepared.wait !== undefined) return task.again(prepared.wait);
+  const { active, content, devices, key, nextAt } = prepared;
+  const deliver = async () => {
+    if (!content || !devices.length || !push || !vault) return [];
+    let privateKey: string;
+    try {
+      privateKey = vault.open(key.sealed, KEY, 1);
+    } catch {
+      return undefined;
+    }
+    return Promise.all(
+      devices.map(async (device) => {
+        try {
+          return { device, result: await push.send(device, content, { publicKey: key.publicKey, privateKey }, now) };
+        } catch {
+          return { device, result: "retry" };
+        }
+      }),
+    );
+  };
+  const results = await deliver();
+  if (!results) return task.again(rules.minute);
+  const retry = results.filter(({ result }) => result === "retry").map(({ device }) => device.id);
+  const after = rules.sent(active, retry, nextAt, clock.now());
+  task.again(after.delay, (tx) => {
+    for (const { device, result } of results) if (result === "gone") tx.table("push_subscriptions").remove(device.id);
+    const table = tx.table("push_batches");
+    const batch = table.get(id);
+    if (!batch || batch.active?.tag !== active.tag) return;
+    const { active: _, ...rest } = batch;
+    table.replace(batch, { ...rest, ...(after.active && { active: after.active }) });
+  });
+}

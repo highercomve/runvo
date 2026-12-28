@@ -5,6 +5,7 @@ import type {
   Actor,
   AgentName,
   AskId,
+  AskKind,
   AttemptId,
   AuditAction,
   Compiled,
@@ -15,6 +16,8 @@ import type {
   Origin,
   PipelineId,
   ProjectId,
+  PushQueue,
+  PushSubscription,
   RunFacts,
   RunId,
   RunState,
@@ -94,7 +97,7 @@ export interface Tables {
     attempt?: AttemptId;
     step?: StepName;
     project?: ProjectId;
-    kind: "approval" | "question" | "permission" | "work_limit" | "finish" | "knowledge" | "start" | "sign_in" | "unclear";
+    kind: AskKind;
     title: string;
     text: string;
     parts?: { message: string; results: { name: string; value: string }[]; facts: { name: string; value: string }[] };
@@ -179,6 +182,15 @@ export interface Tables {
   users: { id: UserId; name: string; secret: string; createdAt: Time };
   /** People. `id` is the hash of the cookie, never the cookie. */
   sessions: { id: string; user: UserId; listener: Listener; csrf: string; createdAt: Time; lastUsed: Time; until: Time };
+  /** Notifications. Each registration has its own id, even when replacing one on the same device. */
+  push_subscriptions: PushSubscription & { id: string; user: UserId; device: string; session: string };
+  /** Notifications. One outstanding job per group, including its cooldown. */
+  push_batches: PushQueue & {
+    id: string;
+    user: UserId;
+    step?: StepName;
+    pipeline?: string;
+  };
   /** People. `hash` is SHA-256 of the CLI key, never the key itself. */
   api_keys: { id: string; user: UserId; name: string; hash: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; createdAt: Time; lastUsed?: Time };
   /** System. One row for each setting, also `locked` and the setup code. */

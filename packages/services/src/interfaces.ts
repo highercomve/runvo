@@ -35,7 +35,7 @@ export interface Runs extends Handles<"run"> {
 }
 /** Everything that waits for a person, whatever asked. */
 export interface Inbox extends Handles<"inbox"> {
-  ask(tx: Tx, ask: { run?: c.RunId; attempt?: c.AttemptId; kind: string; text: string; choices?: string[]; mayAnswer: c.UserId[]; until?: c.Time }): c.AskId;
+  ask(tx: Tx, ask: { run?: c.RunId; attempt?: c.AttemptId; kind: c.AskKind; text: string; choices?: string[]; mayAnswer: c.UserId[]; until?: c.Time }): c.AskId;
   close(tx: Tx, ask: c.AskId, why: "answered" | "expired" | "cancelled"): void;
 }
 /** Agent logins, model lists, and the live line to each shim. The slots are counted with those of the scripts (runs/change.ts). */
@@ -83,7 +83,7 @@ export interface People extends Handles<"person"> {
   callerByKey(key: string, listener: Listener, address: string): c.Result<c.Caller>;
   /** The answer of `person.sign_in` and `person.set_up` is only "ok"; the web layer sets this cookie. */
   open(proof: Operations["person.sign_in"]["in"] | Operations["person.set_up"]["in"], listener: Listener, address: string): Promise<c.Result<{ cookie: string; until: c.Time }>>;
-  close(cookie: string): void;
+  close(cookie: string, device?: string): void;
   /** For whoever has the computer: sets the owner's password and ends all browser sessions. Never reachable through the `Door`. */
   resetPassword(password: string): Promise<c.Result<null>>;
   /** Makes the setup code if nobody has signed up yet, to print it in the server's log. */

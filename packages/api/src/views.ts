@@ -72,7 +72,7 @@ export type Ask = {
   id: c.AskId;
   run?: c.RunId;
   step?: c.StepName;
-  kind: "question" | "permission" | "approval" | "work_limit" | "finish" | "knowledge" | "start" | "sign_in" | "unclear";
+  kind: c.AskKind;
   title: string;
   text: string;
   choices?: string[];
@@ -217,6 +217,11 @@ export interface Outputs {
   "chat.send": Message;
   "chat.stop_turn": null;
   "chat.decide_proposal": null;
+  "notification.status": { enabled: boolean; standby: boolean };
+  "notification.prepare": { publicKey: string };
+  "notification.enable": null;
+  "notification.disable": null;
+  "notification.test": null;
   "person.me": { id: c.UserId; name: string; entry: c.Entry /** Sent back in the header `x-runvo-csrf` with every write. */; csrf: string };
   "person.sign_in": null;
   "person.sign_out": null;

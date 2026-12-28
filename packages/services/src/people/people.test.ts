@@ -112,14 +112,16 @@ test("a reset password replaces the old one, ends all sessions and keeps everyth
   for (let i = 0; i < 10; i++) await people.open({ password: "forgotten" }, "private", "2.2.2.2");
   store.change((tx) => {
     tx.table("projects").add({ id: "p1" as ProjectId, name: "Kept", createdBy: { user }, createdAt: 1 });
+    tx.table("push_subscriptions").add({ id: "push", user, device: "phone", session: "session", endpoint: "https://push.apple.com/endpoint", p256dh: "public", auth: "fixture" });
     tx.table("secrets").add({ id: "s1" as SecretId, name: "TOKEN", version: 1, sealed: "sealed", old: [], on: true, createdAt: 1, createdBy: { user } });
   });
-  const others = () => Object.entries(store.everything().tables).filter(([name]) => !["users", "sessions", "audit"].includes(name));
+  const others = () => Object.entries(store.everything().tables).filter(([name]) => !["users", "sessions", "audit", "push_subscriptions"].includes(name));
   const kept = others();
 
   expect(await people.resetPassword("another password")).toEqual({ ok: true, value: null });
 
   expect(others()).toEqual(kept);
+  expect(store.read((tx) => tx.table("push_subscriptions").find({ user }))).toEqual([]);
   expect(people.callerOf({ cookie: opened.value.cookie, write: false }, "local").ok).toBe(false);
   expect(people.callerOf({ cookie: second.value.cookie, write: false }, "private").ok).toBe(false);
   expect(people.callerByKey(key.value.key, "local", "1.1.1.1").ok).toBe(true);

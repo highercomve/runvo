@@ -2,7 +2,7 @@ import type { Activity, AttemptId, ExecutionId } from "@runvo/core";
 import type { Mask, Ports, Row, ShimAnswer, ShimCommand, ShimEvent, ShimLine, Tx } from "@runvo/ports";
 import { maskFor } from "../connections";
 import { apply, mark } from "../runs/change";
-import { signedIn } from "./logins";
+import { changeLogin, signedIn } from "./logins";
 
 const TRY_AGAIN = 1000;
 /** Activities decide nothing, so this many, or as many characters, or what came in this time is saved together. */
@@ -126,8 +126,7 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
     if (login.folder !== undefined && login.folder !== folder && !login.expired) return signedIn(tx, clock, login.agent);
     if (login.folder !== folder) return;
     const name = agents?.facts(login.agent).name ?? login.agent;
-    tx.table("logins").replace(login, { ...login, expired: true, problem: `${name} doesn't accept this sign-in any more. Sign in again.` });
-    tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "agents" } });
+    changeLogin(tx, clock, id, { expired: true, problem: `${name} doesn't accept this sign-in any more. Sign in again.` });
   }
 
   /** Saves what comes after the last saved event: what decides something at once, activities together. A gap means that this source can't be right. */

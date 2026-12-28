@@ -47,7 +47,7 @@ export interface Session {
   state: Watched<"unknown" | "signed_out" | "signed_in" | "update_needed">;
   signIn(proof: Operations["person.sign_in"]["in"] | { key: string }): Promise<c.Result<null>>;
   /** Still signed in if the server can't be reached. */
-  signOut(): Promise<c.Result<null>>;
+  signOut(options?: { everywhere?: boolean; device?: string }): Promise<c.Result<null>>;
 }
 export type Client = Calls & Views & { live: LiveLine; transfers: Transfers; session: Session };
 export type MakeClient = (server: string, platform: Platform) => Client;

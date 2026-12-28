@@ -2,6 +2,7 @@ export * from "./access";
 export * from "./agents";
 export * from "./base";
 export * from "./later";
+export * from "./notifications";
 export * from "./pipeline";
 export * from "./points";
 export * from "./runs";

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type AgentName, type AskId, type Attempt, type AttemptId, type ExecutionId, id, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
+import { askNotification, failureNotification } from "../notifications";
 import { unfinished } from "../projects";
 import { advanceQueue } from "../queue";
 import { syncPins } from "../retention";
@@ -18,12 +19,14 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   const finished = !waiting && !unfinished(facts.state);
   const next = { ...rest, facts, state, ...(finished && { end }) };
   tx.table("runs").replace(was, next);
+  failureNotification(tx, clock, was, next);
   for (const job of jobs) {
     if (job.do === "agent_open") openAsk(tx, clock, next, job);
     if (job.do === "agent_close") closeAsk(tx, clock, job.ask, job.outcome);
   }
   syncApprovals(tx, clock, next);
   syncUnclear(tx, clock, next);
+  syncSignIn(tx, clock, next);
   syncPins(tx, next);
   if (!quiet) tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
   if (!quiet && tx.table("settings").get("stop_all")) {
@@ -66,6 +69,7 @@ function putAsk(tx: Tx, clock: Clock, run: Row<"runs">, attempt: Attempt, { choi
   const before = tx.table("asks").get(ask.id);
   if (before) tx.table("asks").replace(before, row);
   else tx.table("asks").add(row);
+  if (before?.state !== "open") askNotification(tx, clock, row, run);
   tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "asks", data: null });
 }
 
@@ -83,21 +87,43 @@ function closeAsk(tx: Tx, clock: Clock, ask: AskId, state: "answered" | "expired
   tx.events.add({ at: clock.now(), about: { ...(row.run && { run: row.run }), ...(row.project && { project: row.project }) }, is: "asks", data: null });
 }
 
-/** An agent step whose end nobody knows waits for a decision too: its buttons in the run are the answers. */
+/** An unclear step waits for a decision through its buttons in the run. */
 function syncUnclear(tx: Tx, clock: Clock, run: Row<"runs">) {
   for (const attempt of currentOf(run)) {
-    if (!attempt.agent) continue;
     const undecided = attempt.state === "lost" && !attempt.toleratedBy && !run.facts.restartsExpired;
     const unclear = tx.table("asks").get(id<"ask">().parse(attempt.id));
     if (undecided && !unclear)
       putAsk(tx, clock, run, attempt, {
         id: id<"ask">().parse(attempt.id),
         kind: "unclear",
-        text: "Nobody knows how far the agent got. Look at the step, then choose Resume, Restart or Continue anyway.",
+        text: attempt.agent
+          ? "Nobody knows how far the agent got. Look at the step, then choose Resume, Restart or Continue anyway."
+          : "Nobody knows how far the step got. Open the run to see what you can do next.",
       });
     if (undecided || attempt.state !== "lost") continue;
     for (const ask of tx.table("asks").find({ attempt: attempt.id, state: "open" })) closeAsk(tx, clock, ask.id, "cancelled");
   }
+}
+
+export function syncSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
+  const waiting = currentOf(run).flatMap<{ attempt: Attempt; until?: number }>((attempt) => {
+    if (!attempt.agent || attempt.stopRequested) return [];
+    const wait = attempt.state === "waiting_input" && attempt.agent.waits.find((item) => item.for === "sign_in");
+    if (wait) return [{ attempt, until: wait.until }];
+    if (attempt.state !== "starting") return [];
+    const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+    return step?.type === "agent" && step.agent && !readyLogin(tx, step.agent) ? [{ attempt, until: undefined }] : [];
+  });
+  const open = tx.table("asks").find({ run: run.id, state: "open", kind: "sign_in" });
+  const closed = open.filter((ask) => !waiting.some(({ attempt }) => attempt.id === ask.attempt));
+  const opened = waiting.filter(({ attempt }) => !open.some((ask) => ask.attempt === attempt.id));
+  for (const ask of closed) {
+    closeAsk(tx, clock, ask.id, ask.until !== undefined && ask.until <= clock.now() ? "expired" : "cancelled");
+  }
+  for (const { attempt, until } of opened) {
+    putAsk(tx, clock, run, attempt, { id: id<"ask">().parse(clock.newId()), kind: "sign_in", text: "Sign in to let this step go on.", until });
+  }
+  return closed.length > 0 || opened.length > 0;
 }
 
 function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
@@ -125,7 +151,7 @@ function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
           ...(next.length ? [{ name: "Next", value: next.join(", ") }] : []),
         ],
       };
-      tx.table("asks").add({
+      const row: Row<"asks"> = {
         id: askId,
         run: run.id,
         attempt: attempt.id,
@@ -139,9 +165,11 @@ function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
         ...(approval.until !== undefined && { until: approval.until }),
         basis: hash([askId, parts]),
         state: "open",
-      });
+      };
+      tx.table("asks").add(row);
+      askNotification(tx, clock, row, run);
       tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "asks", data: null });
-    } else if (before?.state === "open" && attempt.state !== "waiting_input") {
+    } else if (before?.kind === "approval" && before.state === "open" && attempt.state !== "waiting_input") {
       const approval = attempt.approval;
       tx.table("asks").replace(before, {
         ...before,

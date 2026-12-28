@@ -1,7 +1,8 @@
 import { inputs, type Operations, READS } from "@runvo/api";
 import { type Action, accessRules, type Caller, type ExecutionId, ok, type PipelineId, type ProjectId, type RequestId, type Result, type RunId, refuse } from "@runvo/core";
-import type { ReadTx } from "@runvo/ports";
+import type { Ports, ReadTx } from "@runvo/ports";
 import type { Door, Make, Services, Visitor } from "../interfaces";
+import { notificationHandlers } from "../notifications";
 import { ownerOf, sessionId } from "../people";
 
 const DAY = 24 * 60 * 60_000;
@@ -9,7 +10,7 @@ const DAY = 24 * 60 * 60_000;
 const OPEN: readonly Action[] = ["person.set_up", "person.sign_in", "system.status"];
 
 /** What still works while the app is locked (CONTRACTS 11.2): looking, signing in and out, and a backup. */
-const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign_in", "person.sign_out", "system.backup"];
+const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign_in", "person.sign_out", "notification.disable", "system.backup"];
 
 /** Kept instead of the answer with a new key, which is shown once and never stored. */
 const KEY_SHOWN = refuse("changed_meanwhile", "This key was already made and is shown only once. Revoke it and make a new one.");
@@ -39,15 +40,16 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
 }
 
 /** What needs the session of the visitor, which a module never sees. */
-function ofSession({ people }: Services, session: string | undefined, csrf: string): Partial<Handlers> {
+function ofSession({ people }: Services, ports: Ports, session: string | undefined, csrf: string): Partial<Handlers> {
   return {
+    ...(session && notificationHandlers(ports, sessionId(session))),
     async "person.me"(who, input, request) {
       const me = await people["person.me"](who, input, request);
       return me.ok ? ok({ ...me.value, csrf }) : me;
     },
     async "person.sign_out"(who, input, request) {
       const out = await people["person.sign_out"](who, input, request);
-      if (out.ok && session) people.close(session);
+      if (out.ok && session) people.close(session, input.device);
       return out;
     },
   };
@@ -94,7 +96,8 @@ function projectOf(tx: ReadTx, action: Action, input: object): ProjectId | undef
 /** What a key for chosen projects may not see looks the same as what doesn't exist. */
 export const beyondKey = () => refuse("not_found", "There is no such thing, or this key can't see it.");
 
-export const makeDoor: Make<Door> = ({ store, clock }, all) => {
+export const makeDoor: Make<Door> = (ports, all) => {
+  const { store, clock } = ports;
   /** Writes that are still running, so that a repeat waits for the first answer. */
   const running = new Map<string, { action: Action; answer: Promise<unknown> }>();
 
@@ -118,7 +121,7 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
     const subject = { ...(owner && { owner }), ...(project && { project }), ...(typeof button === "string" && { fields: [button] }) };
     const verdict = accessRules.can(who.caller, action, subject);
-    if (verdict === "yes") return ok(parsed.data);
+    if (verdict === "yes" && (!action.startsWith("notification.") || (who.session && !who.caller.key))) return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
     if (key && accessRules.can({ ...who.caller, key: { ...key, projects: "all" } }, action, subject) === "yes") return beyondKey();
@@ -129,7 +132,7 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
     const services = all();
     const cookie = who.session;
     const csrf = cookie ? store.read((tx) => tx.table("sessions").get(sessionId(cookie))?.csrf) : undefined;
-    const own = ofSession(services, cookie, csrf ?? "");
+    const own = ofSession(services, ports, cookie, csrf ?? "");
     const module = own[action] ? own : moduleOf(services, action);
     const caller: Caller = who.caller ?? { actor: { service: "app", id: "visitor" }, entry: who.listener === "public_app" ? "public_app" : "app" };
     return (await module?.[action]?.(caller, input, request)) ?? refuse("unavailable", "This isn't available yet.");
@@ -142,7 +145,8 @@ export const makeDoor: Make<Door> = ({ store, clock }, all) => {
     if (!who.caller) return call(who, action, input, request);
     const { caller } = who;
     // Keys act for their owner, but never get the answer of another caller.
-    const id = `${caller.key ? `key/${caller.key.id}` : "user" in caller.actor ? caller.actor.user : `${caller.actor.service}/${caller.actor.id}`}:${request}`;
+    const session = action.startsWith("notification.") && who.session ? sessionId(who.session) : undefined;
+    const id = `${session ? `session/${session}` : caller.key ? `key/${caller.key.id}` : "user" in caller.actor ? caller.actor.user : `${caller.actor.service}/${caller.actor.id}`}:${request}`;
     const before =
       running.get(id) ??
       store.change((tx) => {
