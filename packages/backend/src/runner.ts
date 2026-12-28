@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { GITLAB_RUNNER_UPDATE, refuse } from "@runvo/core";
 import type { Backend } from "@runvo/ports";
 import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, SKILL_LAUNCH_TYPE, STREAMS, type Terminal } from "@runvo/protocol";
 
@@ -130,7 +131,13 @@ export function connectRunner(socket: string): Backend {
     };
     return terminal;
   };
+  const usage: RunnerRequests["usage"] = async () => answer(await ask("usage", "[]"));
+  const prepare_image: RunnerRequests["prepare_image"] = async (name, kind) => {
+    if (kind === "tool" && name === "glab" && !(await usage()).gitlabTools) return refuse("unavailable", GITLAB_RUNNER_UPDATE);
+    return answer(await ask("prepare_image", JSON.stringify(kind ? [name, kind] : [name])));
+  };
   const launch: RunnerRequests["launch"] = async ({ skills, ...spec }) => {
+    if (spec.tools.some(({ tool }) => tool === "glab") && !(await usage()).gitlabTools) return { admitted: false, why: "tool_unavailable", again: true };
     if (!skills) return answer(await ask("launch", JSON.stringify([spec])));
     const lines = [[spec, skills.hash], ...skills.items].values();
     const encoder = new TextEncoder();
@@ -143,5 +150,5 @@ export function connectRunner(socket: string): Backend {
     });
     return answer(await ask("launch", body));
   };
-  return { ...(Object.fromEntries(calls) as RunnerRequests), connected, connect_shim: (execution) => connectShim(dirname(socket), execution), launch, open_terminal };
+  return { ...(Object.fromEntries(calls) as RunnerRequests), connected, connect_shim: (execution) => connectShim(dirname(socket), execution), launch, open_terminal, prepare_image };
 }

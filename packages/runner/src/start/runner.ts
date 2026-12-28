@@ -1,6 +1,6 @@
 import { freemem } from "node:os";
 import type { ExecutionId } from "@runvo/core";
-import { GH, id, maskToolTokens, ok, reached, refuse, toolHosts } from "@runvo/core";
+import { GITLAB_TOKEN_ONLY, id, maskToolTokens, ok, reached, refuse, TOOLS, toolHosts, toolImageUnavailable, toolName } from "@runvo/core";
 import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests, type SignInSpec } from "@runvo/protocol";
 import { chooseVictim } from "../disk";
 import type { AttemptUsage, DiskLevel, RunnerParts } from "../interfaces";
@@ -10,7 +10,7 @@ import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
 import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal } from "./journal";
 import type { SignInTerminal } from "./terminal";
-import { GH_TOKEN_PROMPT, ghEnvironment, ghSignIn, type toolFiles, toolLoginExecution } from "./tool-files";
+import { TOKEN_PROMPT, toolEnvironment, type toolFiles, toolLoginExecution, toolSignIn } from "./tool-files";
 
 export type StartParts = Omit<RunnerParts, "journal" | "containers"> & {
   journal: RunnerJournal;
@@ -24,7 +24,8 @@ type Refusal = Extract<Awaited<ReturnType<RunnerRequests["launch"]>>, { admitted
 const isSent = (row: Entry): boolean => row.state === "start_sent" || row.state === "fenced_started";
 const cliOf = (spec: LaunchSpec) => spec.agent?.agent ?? spec.ask?.agent;
 const signInExecution = (folder: string) => loginExecution(folder) ?? toolLoginExecution(folder);
-const usesFolder = (row: Entry | undefined, folder: string | undefined) => folder !== undefined && (row?.loginFolder === folder || row?.toolFolder === folder);
+const usesFolder = (row: Entry | undefined, folder: string | undefined) =>
+  folder !== undefined && (row?.loginFolder === folder || row?.toolFolder === folder || row?.toolFolders?.some((entry) => entry.folder === folder));
 const rowCli = (row: Entry) => row.cli ?? "claude";
 const keyOf = (spec: LaunchSpec): string => `${spec.owner}/${spec.epoch}/${spec.attempt ?? ""}/${spec.generation}`;
 /** Docker may repeat what it was given, so secrets are taken out. */
@@ -97,10 +98,11 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journal.noted("update") && (spec.kind !== "account_check" || spec.toolCheck)) return no("update", true);
     if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
-    for (const { id, folder } of spec.tools) {
+    for (const { tool, id, folder, host } of spec.tools) {
       if (folderBlocked(id, folder)) return no("blocked");
       const current = journal.noted(`login/${id}`) === folder;
-      if (!loginBelongs(id, folder, "gh") || current === (spec.toolCheck === "candidate")) return no("login_changed", true);
+      if (!tools?.(tool)) continue;
+      if (!loginBelongs(id, folder, tool, host) || current === (spec.toolCheck === "candidate")) return no("login_changed", true);
     }
     const cli = cliOf(spec);
     if (spec.login && folderBlocked(spec.login.id, spec.login.folder)) return no("blocked");
@@ -125,13 +127,13 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const signedInAt = row.signedInAt ?? row.sentAt;
     return row.signIn && row.outcome !== undefined && slot && row.loginFolder !== journal.noted(slot) && signedInAt !== undefined && Date.now() - signedInAt >= LOGIN_CANDIDATE_MS;
   };
-  const loginBelongs = (login: string, folder: string, cli?: string) => {
+  const loginBelongs = (login: string, folder: string, cli?: string, toolHost?: string) => {
     const execution = signInExecution(folder);
     const row = execution && journal.row(execution);
     const ending = row && outcomeOf(row)?.ending;
     return (
       !!row?.signIn &&
-      (cli === undefined || rowCli(row) === cli) &&
+      (cli === undefined || (rowCli(row) === cli && row.toolHost === toolHost)) &&
       row.loginFolder === folder &&
       !row.discardLogin &&
       !expiredLogin(row) &&
@@ -145,7 +147,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   const usesOf = (spec: LaunchSpec) => [...spec.secrets.map((secret) => `secret/${secret.id}/${secret.version}`), ...(spec.login ? [`login/${spec.login.id}`] : [])];
 
   function admit(spec: LaunchSpec, signIn?: SignIn): void {
-    const tool = spec.tools[0];
+    const tool = signIn ? spec.tools[0] : undefined;
     const cli = cliOf(spec) ?? tool?.tool;
     const previous = spec.agent && spec.files.goOnWith && journal.row(spec.files.goOnWith);
     const session = previous && rowCli(previous) === cli ? previous.session : undefined;
@@ -157,8 +159,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         owner: spec.owner,
         epoch: spec.epoch,
         state: "unknown",
-        uses: [...usesOf(spec), ...(tool ? [`login/${tool.id}`] : [])],
-        ...(tool && { toolFolder: tool.folder, toolLogin: tool.id }),
+        uses: [...usesOf(spec), ...spec.tools.map(({ id }) => `login/${id}`)],
+        ...(spec.tools.length && { toolFolders: spec.tools.map(({ id, folder }) => ({ id, folder })) }),
+        ...(tool && { toolLogin: tool.id, toolHost: tool.host }),
         ...(cli && { cli }),
         ...(spec.skills && { skills: spec.skills.hash }),
         ...(spec.memories && { memories: spec.memories.hash }),
@@ -191,26 +194,40 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const resolvedSpec: LaunchSpec = { ...spec, image: (isHelper ? helperImage : agentImage) ?? spec.image };
     if (!cli && !isHelper && !images.allowed(resolvedSpec.image)) throw new Refused(403, "The image isn't approved.");
     const { volumes, path } = agentImage ? await images.look(agentImage) : isHelper ? { volumes: [], path: undefined } : await lookOrFetch(resolvedSpec.image);
-    const tool = spec.tools[0];
-    if (tool && !tools) throw new Refused(400, "The GitHub CLI image is unavailable.");
-    const hosts = spec.hosts === "any_public" ? spec.hosts : [...new Set([...spec.hosts, ...toolHosts(spec.tools)])];
-    const network = await networks.make(resolvedSpec.execution, signIn ? spec.hosts : spec.toolCheck ? toolHosts(spec.tools) : hosts);
+    const toolFilesForStep = await Promise.all(
+      spec.tools.map(async (tool) => {
+        const configured = tools?.(tool.tool);
+        if (!configured || !/^sha256:[0-9a-f]{64}$/.test(configured.image)) throw new Refused(400, toolImageUnavailable(tool.tool));
+        try {
+          await images.look(configured.image);
+        } catch (error) {
+          if (!isGone(error)) throw error;
+          throw new Refused(400, toolImageUnavailable(tool.tool));
+        }
+        return { tool, configured };
+      }),
+    );
+    const toolHostsForStep = toolHosts(spec.tools, !!signIn);
+    const baseHosts = spec.tools.length && (signIn || spec.toolCheck) ? [] : spec.hosts;
+    const hosts = baseHosts === "any_public" ? baseHosts : [...new Set([...baseHosts, ...toolHostsForStep])];
+    const destinations = toolHostsForStep.some((host) => host.includes(":")) ? { hosts, toolHosts: toolHostsForStep } : hosts;
+    const network = await networks.make(resolvedSpec.execution, destinations);
     const fileSpec = cli && !spec.agent ? { ...resolvedSpec, files: { from: "none" as const, siblings: {} } } : resolvedSpec;
     const prepared = await files.prepare(fileSpec, volumes);
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
     const row = journal.row(spec.execution);
     if (row?.state !== "unknown") throw new Error("It was stopped meanwhile.");
-    const mountedTool = tool && tools ? await tools.prepare(tool.folder, !!signIn, !signIn && spec.toolCheck === "candidate") : undefined;
-    const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn, mountedTool ? ghEnvironment(path, true) : undefined) : undefined;
+    const mountedTools = await Promise.all(toolFilesForStep.map(({ tool, configured }) => configured.prepare(tool, !!signIn, !signIn && spec.toolCheck === "candidate")));
+    const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn, spec.tools.length ? toolEnvironment(spec.tools, path, true) : undefined) : undefined;
     if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
     const id = await containers.create(
       resolvedSpec,
       network.name,
-      [...prepared.value.mounts, ...(extra ?? []), ...(mountedTool ?? [])],
+      [...prepared.value.mounts, ...(extra ?? []), ...mountedTools.flat()],
       network.proxy,
       signIn,
-      mountedTool && tools ? { image: tools.image, path } : undefined,
+      toolFilesForStep.map(({ tool, configured }) => ({ tool: tool.tool, image: configured.image, path })),
     );
     reached("runner.created");
     return id;
@@ -247,7 +264,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         journal.write({ ...row, state: "created", containerId: id, witness });
         if (signIn) {
           if (!containers.attach) throw new Error("The sign-in terminal is unavailable.");
-          terminals.set(execution, await containers.attach(id, signIn.method === "token" ? GH_TOKEN_PROMPT : undefined));
+          terminals.set(execution, await containers.attach(id, signIn.method === "token" ? TOKEN_PROMPT : undefined));
         }
         await start(spec, id);
       }
@@ -284,7 +301,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       if (!row.signIn || !row.discardLogin || !row.loginFolder || beginnings.has(row.execution)) continue;
       if (journal.open().some((other) => usesFolder(other, row.loginFolder)) || [...beginnings.keys()].some((execution) => usesFolder(journal.row(execution), row.loginFolder))) continue;
       const cli = rowCli(row);
-      if (cli === "gh" && tools) await tools.remove(row.loginFolder);
+      const tool = toolName.safeParse(cli).data;
+      const configured = tool && tools?.(tool);
+      if (configured) await configured.remove(row.loginFolder);
       else if (agents?.image(cli)) await agents.removeLogin(cli, row.loginFolder);
       else continue;
       const now = journal.row(row.execution) ?? row;
@@ -532,7 +551,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return forbid(
         () => {
           folder = login ? (namedFolder ?? journal.noted(key) ?? journal.noted(`login/${login}`) ?? "") : undefined;
-          if (login && namedFolder) return journal.open().filter((row) => row.toolLogin === login && row.toolFolder === namedFolder);
+          if (login && namedFolder)
+            return journal.open().filter((row) => row.toolFolders?.some(({ id, folder }) => id === login && folder === namedFolder) || (row.toolLogin === login && row.toolFolder === namedFolder));
           return unsent().filter((row) => (secretUse && row.uses?.includes(secretUse)) || (login && folder && row.loginFolder === folder && row.uses?.includes(`login/${login}`)));
         },
         "It uses a login or secret that is no longer allowed.",
@@ -601,6 +621,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         ...(diskLevelNow && { disk: diskLevelNow }),
         memoryFreeMb: Math.floor(freemem() / 1024 / 1024),
         protocolVersion: RUNNER_PROTOCOL_VERSION,
+        gitlabTools: true,
         ...(locked !== undefined && { locked }),
       };
     },
@@ -629,15 +650,17 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     async prepare_image(name, kind) {
       try {
         if (kind === "tool") {
-          const digest = name === "gh" ? tools?.image : undefined;
-          if (!digest || !/^sha256:[0-9a-f]{64}$/.test(digest)) return refuse("unavailable", "The GitHub CLI image is unavailable. Run ./update to install it.");
-          if (images.supportsImageMounts && !(await images.supportsImageMounts())) return refuse("unavailable", "Enable Docker’s containerd image store to use the GitHub CLI.");
+          const tool = toolName.safeParse(name).data;
+          if (!tool) return refuse("unavailable", "This tool is unavailable.");
+          const digest = tools?.(tool)?.image;
+          if (!digest || !/^sha256:[0-9a-f]{64}$/.test(digest)) return refuse("unavailable", `${toolImageUnavailable(tool)} Run ./update to install it.`);
+          if (images.supportsImageMounts && !(await images.supportsImageMounts())) return refuse("unavailable", `Enable Docker’s containerd image store to use the ${TOOLS[tool].provider} CLI.`);
           return ok({ digest, ...(await images.look(digest)) });
         }
         const { digest } = await images.fetch(name);
         return { ok: true, value: { digest, ...(await images.look(digest)) } };
       } catch (error) {
-        if (kind === "tool" && isGone(error)) return refuse("unavailable", "The GitHub CLI image is missing. Run ./update to install it.");
+        if (kind === "tool" && isGone(error)) return refuse("unavailable", `The ${name === "glab" ? TOOLS.glab.provider : TOOLS.gh.provider} CLI image is missing. Run ./update to install it.`);
         if (error instanceof Refused) return refuse("invalid", error.message);
         throw error;
       }
@@ -668,15 +691,19 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const tool = "tool" in input ? input.tool : undefined;
       const agent = "agent" in input ? input.agent : undefined;
       const method = "tool" in input ? input.method : undefined;
-      const command = "agent" in input ? input.command : ghSignIn(input.method);
-      if (tool ? !tools || !helperImage : !agent || !agents?.image(agent)) return refuse("unavailable", "This CLI image isn't available.");
-      const hosts = "hosts" in input ? input.hosts : GH.signInHosts;
+      const host = "host" in input ? input.host : undefined;
+      if (tool === "glab" && method === "device") return refuse("invalid", GITLAB_TOKEN_ONLY);
+      if (tool && (!tools?.(tool) || !helperImage)) return refuse("unavailable", toolImageUnavailable(tool));
+      if (!tool && (!agent || !agents?.image(agent))) return refuse("unavailable", "This CLI image isn't available.");
+      const command = "agent" in input ? input.command : toolSignIn(input, input.method);
+      const hosts = "hosts" in input ? input.hosts : toolHosts([input], true);
       const answer = await gate.through(async () => {
         const current = journal.noted(`login/${login}`);
         const previous = (journal.agentRows?.() ?? journal.open()).find(
           (row) =>
             row.signIn &&
             rowCli(row) === (tool ?? agent) &&
+            row.toolHost === host &&
             row.loginFolder !== undefined &&
             row.loginFolder !== current &&
             !row.discardLogin &&
@@ -684,8 +711,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
             (row.outcome === undefined ? row.state !== "fenced_started" : loginBelongs(login, row.loginFolder)),
         );
         if (previous?.loginFolder) {
-          if (method && previous.signInMethod !== method && previous.outcome === undefined)
-            return refuse("changed_meanwhile", "A different GitHub sign-in terminal is already open. Finish it or press Ctrl-C to close it before switching methods.");
+          if (tool && method && previous.signInMethod !== method && previous.outcome === undefined)
+            return refuse("changed_meanwhile", `A different ${TOOLS[tool].provider} sign-in terminal is already open. Finish it or press Ctrl-C to close it before switching methods.`);
           return ok({ execution: previous.execution, folder: previous.loginFolder });
         }
         const execution = id<"execution">().parse(Bun.randomUUIDv7());
@@ -702,7 +729,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
           ...(tool && { toolCheck: "candidate" as const }),
           env: {},
           secrets: [],
-          tools: tool ? [{ tool, id: login, folder }] : [],
+          tools: tool ? [{ tool, id: login, folder, ...(host && { host }) }] : [],
           files: { from: "none", siblings: {} },
           hosts,
           limits: { seconds: 900, cpu: 1, memoryMb: 1024, diskMb: 256, logMb: 1 },

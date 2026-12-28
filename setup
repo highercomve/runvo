@@ -165,6 +165,7 @@ if [ -n "$RESTORE_FILE" ]; then
     if [ "$RESTORE_DONE" -eq 0 ] && [ "$RESTORE_IMAGES_BUILT" -eq 1 ]; then
       local cli
       docker image rm "runvo-${SHORT}-tool-gh:local" >/dev/null 2>&1 || true
+      docker image rm "runvo-${SHORT}-tool-glab:local" >/dev/null 2>&1 || true
       for cli in "${agent_clis[@]}"; do docker image rm "runvo-${SHORT}-agent-$cli:local" >/dev/null 2>&1 || true; done
       docker image rm "$HELPER_TAG" "$RUNVO_SETUP_IMAGE" "$RUNVO_RUNNER_IMAGE" "$RUNVO_PROXY_IMAGE" "$RUNVO_SERVER_IMAGE" >/dev/null 2>&1 || true
     fi
@@ -470,9 +471,11 @@ for cli in "${agent_clis[@]}"; do
 done
 
 check_tool_image_store
-GH_TAG="runvo-${SHORT}-tool-gh:local"
-docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.tool-gh" -t "$GH_TAG" "$ROOT/docker"
-set_env_var RUNVO_TOOL_GH_IMAGE "$(docker image inspect --format '{{.Id}}' "$GH_TAG")"
+for tool in gh glab; do
+  tool_tag="runvo-${SHORT}-tool-${tool}:local"
+  docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.tool-${tool}" -t "$tool_tag" "$ROOT/docker"
+  set_env_var "RUNVO_TOOL_${tool^^}_IMAGE" "$(docker image inspect --format '{{.Id}}' "$tool_tag")"
+done
 
 # Build per-installation service and setup images and record their tags.
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$RUNVO_SETUP_IMAGE" "$ROOT"

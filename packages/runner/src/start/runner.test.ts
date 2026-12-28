@@ -146,11 +146,11 @@ function setUp() {
   const networks = fakeNetworks();
   const files = fakeStepFiles();
   /** Also what happens after a crash: the journal and Docker are all that is left. */
-  async function boot(agents?: ReturnType<typeof agentFiles>, tools?: StartParts["tools"]) {
+  async function boot(agents?: ReturnType<typeof agentFiles>, tools?: StartParts["tools"], helperImage?: string) {
     const gate = makeGate({ journal });
     await gate.atBoot();
     const disk = fakeDisk(() => docker.freeMb);
-    return makeRunner({ journal, gate, containers, images, networks, files, disk, agents, tools }, 0.3, 0.6);
+    return makeRunner({ journal, gate, containers, images, networks, files, disk, agents, tools, helperImage }, 0.3, 0.6);
   }
   /** An execution as an earlier runner left it. */
   function left(state: Entry["state"], box?: ContainerFacts["state"], more: Partial<Entry> = {}, exit?: number, extra: Partial<Box> = {}): ExecutionId {
@@ -1104,13 +1104,13 @@ test("replacing an old tool login keeps it alive for an agent step using both lo
   }
   t.journal.note(`login/${login}`, oldFolder);
   const removed: string[] = [];
-  const runner = await t.boot(undefined, {
+  const runner = await t.boot(undefined, () => ({
     image: IMAGE,
     prepare: async () => [],
     remove: async (folder) => {
       removed.push(folder);
     },
-  });
+  }));
   const agentLogin: Partial<Entry> = { agent: true, loginFolder: "agent-login", toolLogin: login, toolFolder: oldFolder, uses: [`login/${login}`] };
   const running = t.left("start_sent", "running", { ...agentLogin, ran: true });
   const pending = t.left("created", "created", agentLogin);
@@ -1137,4 +1137,69 @@ test("a restart fences a prepared account check and stops an unfinished tool sig
   await runner.cleanup(signIn, "dropped", "nothing");
   await runner.cleanup(check, "dropped", "nothing");
   expect(t.boxes.size).toBe(0);
+});
+
+test("a runner with no GitLab image gives a plain refusal before opening the login or starting a check", async () => {
+  const t = setUp();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const runner = await t.boot(undefined, undefined, IMAGE);
+  expect(await runner.auth_session({ login, tool: "glab", method: "device" })).toMatchObject({ ok: false, problems: [{ text: "Paste a token to sign in to GitLab." }] });
+  expect(await runner.prepare_image("glab", "tool")).toMatchObject({ ok: false, problems: [{ text: "The GitLab CLI image is unavailable. Run ./update to install it." }] });
+  const spec = specOf({ kind: "account_check", image: "helper", toolCheck: "current", tools: [{ tool: "glab", id: login, folder: "previous", host: "gitlab.com" }] });
+  expect(await runner.launch(spec)).toMatchObject({ admitted: true });
+  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", final: true, why: "The GitLab CLI image is unavailable." });
+  expect(t.asked).not.toContain("start");
+});
+
+test("a mixed step gets only its tools' hosts and blocking the second login stops it", async () => {
+  const t = setUp();
+  const gh = id<"login">().parse(Bun.randomUUIDv7());
+  const glab = id<"login">().parse(Bun.randomUUIDv7());
+  const host = "gitlab.example.org:8443";
+  const selected: LaunchSpec["tools"] = [];
+  for (const [tool, login, toolHost] of [
+    ["gh", gh, undefined],
+    ["glab", glab, host],
+  ] as const) {
+    const execution = executionId.parse(Bun.randomUUIDv7());
+    const folder = `${login}/${execution}`;
+    t.journal.write({
+      execution,
+      key: execution,
+      epoch: 0,
+      state: "start_sent",
+      signIn: true,
+      cli: tool,
+      loginFolder: folder,
+      toolLogin: login,
+      toolHost,
+      uses: [`login/${login}`],
+      cleaned: true,
+      outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+    });
+    t.journal.note(`login/${login}`, folder);
+    selected.push({ tool, id: login, folder, host: toolHost });
+  }
+  const destinations: Parameters<typeof t.networks.make>[1][] = [];
+  const make = t.networks.make;
+  t.networks.make = (execution, hosts) => {
+    destinations.push(hosts);
+    return make(execution, hosts);
+  };
+  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], remove: async () => {} }));
+  const spec = specOf({ tools: selected, hosts: ["example.org"] });
+  expect(await runner.launch(spec)).toMatchObject({ admitted: true });
+  await until(() => t.asked.includes("start"));
+  expect(destinations).toEqual([
+    {
+      hosts: expect.arrayContaining(["example.org", "github.com", "api.github.com", host]),
+      toolHosts: expect.arrayContaining(["github.com", "api.github.com", host]),
+    },
+  ]);
+  expect(JSON.stringify(destinations)).not.toContain("gitlab.com");
+  const second = selected[1];
+  if (!second) throw new Error("No second tool");
+  expect(await runner.block({ login: second.id, folder: second.folder, version: 0 })).toEqual({ confirmed: true });
+  expect(t.journal.row(spec.execution)?.state).toBe("fenced_started");
+  await runner.stop(spec.execution, "stopped");
 });

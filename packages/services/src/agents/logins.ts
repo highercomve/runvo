@@ -225,7 +225,7 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
       tx
         .table("executions")
         .find({ logOver: false })
-        .some((row) => row.login?.folder === folder || (row.slotAt !== undefined && row.tool?.folder === folder)),
+        .some((row) => row.login?.folder === folder || (row.slotAt !== undefined && row.tools?.some((tool) => tool.folder === folder))),
     );
     if (used) return 5 * SECOND;
     for (const execution of executions) await backend.cleanup(execution, "dropped", "nothing");

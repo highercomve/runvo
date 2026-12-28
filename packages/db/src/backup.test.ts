@@ -573,3 +573,37 @@ for (const count of migrations.keys()) {
     }
   });
 }
+
+test("a portable backup remembers the GitLab host and account and requires sign-in after restore", async () => {
+  const base = makeTemp();
+  const src = setupSource(base);
+  try {
+    const login = id<"login">().parse(Bun.randomUUIDv7());
+    const project = id<"project">().parse(Bun.randomUUIDv7());
+    const host = "gitlab.example.org:8443";
+    const account = { id: `glab/${host}/42`, host, account: "team.bot" };
+    const row = { id: login, tool: "glab" as const, host, account: account.account, accountId: "42", name: "work", revision: 0, projects: [project], defaults: [project] };
+    src.store.change((tx) => {
+      tx.table("tool_logins").add({ ...row, folder: "login-folder", enabled: true });
+      tx.table("tool_accounts").add(account);
+    });
+    const file = join(base, "gitlab.rvb");
+    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    const extracted = join(base, "extracted");
+    const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
+    if (!verified.ok) throw new Error("Could not read the backup");
+    const database = join(extracted, "app", "app.db");
+    const installation = "restored";
+    expect(prepareRestoredStore({ database, installation, keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 1000 }).ok).toBe(true);
+    const store = openStore(database, 0, installation);
+    try {
+      expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual({ ...row, enabled: false });
+      expect(store.read((tx) => tx.table("tool_accounts").get(account.id))).toEqual(account);
+    } finally {
+      store.close();
+    }
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

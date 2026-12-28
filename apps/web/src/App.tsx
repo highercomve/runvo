@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { id } from "@runvo/core";
+import { id, toolName } from "@runvo/core";
 import { type Device, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
@@ -133,7 +133,7 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/agents" })}
-          onOpenTerminal={(terminalId) => void navigate({ to: "/agents/tools/sign-in/$terminalId", params: { terminalId } })}
+          onOpenTerminal={(terminalId, tool) => void navigate({ to: "/agents/tools/sign-in/$terminalId", params: { terminalId }, search: { tool } })}
         />
       );
     },
@@ -141,10 +141,12 @@ function buildRouter(client: Client, device: Device) {
   const toolSignInRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/agents/tools/sign-in/$terminalId",
+    validateSearch: (search) => ({ tool: toolName.safeParse(search.tool).data ?? "gh" }),
     component: function ToolSignInRoute() {
       const navigate = useNavigate();
       const { terminalId } = toolSignInRoute.useParams();
-      return <TerminalSignInPage client={client} terminalId={terminalId} tool onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents/tools" })} />;
+      const { tool } = toolSignInRoute.useSearch();
+      return <TerminalSignInPage client={client} terminalId={terminalId} tool={tool} onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents/tools" })} />;
     },
   });
 

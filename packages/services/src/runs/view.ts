@@ -119,8 +119,8 @@ function stepView(
   const own = executions.filter((entry) => entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
   const used = own.findLast((entry) => entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started");
-  const configured = !current?.tool && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id) : undefined;
-  const tool = current?.tool ?? (configured?.ok ? configured.value[0] : undefined);
+  const configured = !current?.tools && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id) : undefined;
+  const tools = (current?.tools ?? (configured?.ok ? configured.value : [])).map(({ tool, name }) => ({ name: tool, login: name }));
   const state = stateOf(attempt);
   const signIn = state === "starting" && asks.find((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
   const reason =
@@ -133,7 +133,7 @@ function stepView(
     name: step.id,
     ...(attempt && { attempt: attempt.id }),
     state,
-    ...(tool && { tool: { name: tool.tool, login: tool.name } }),
+    ...(tools.length && { tool: tools[0], tools }),
     ...(reason && { reason }),
     ...(current && { begin: (own.find((entry) => entry.attempt === attempt?.id) ?? current).begin }),
     ...(current?.end !== undefined && { end: current.end }),

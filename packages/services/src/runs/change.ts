@@ -108,8 +108,9 @@ function syncUnclear(tx: Tx, clock: Clock, run: Row<"runs">) {
 export function syncSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
   const waiting = currentOf(run).flatMap<{ attempt: Attempt; until?: number; text?: string; tool?: Row<"asks">["tool"] }>((attempt) => {
     if (attempt.stopRequested) return [];
-    const execution = attempt.state === "starting" && executionOf(tx, attempt.id);
-    if (execution && execution.tool?.waiting) return [{ attempt, text: execution.notStarted, tool: execution.tool.tool }];
+    const execution = attempt.state === "starting" ? executionOf(tx, attempt.id) : undefined;
+    const tool = execution?.tools?.find(({ waiting }) => waiting);
+    if (tool) return [{ attempt, text: execution?.notStarted, tool: tool.tool }];
     if (!attempt.agent) return [];
     const wait = attempt.state === "waiting_input" && attempt.agent.waits.find((item) => item.for === "sign_in");
     if (wait) return [{ attempt, until: wait.until }];
@@ -286,10 +287,10 @@ export const workingWith = (tx: ReadTx, agent: AgentName) =>
     .filter((row) => placeOf(row) === "running");
 
 /** Checkouts and source checks are no executions, so they never take a slot. */
-function placeOf({ logOver, slotAt, facts, waitReason, tool }: Row<"executions">): "running" | "waiting" | undefined {
+function placeOf({ logOver, slotAt, facts, waitReason, tools }: Row<"executions">): "running" | "waiting" | undefined {
   if (logOver || facts?.state === "over" || facts?.state === "never_started") return undefined;
   if (facts || slotAt !== undefined) return "running";
-  return waitReason === undefined || tool?.waiting ? undefined : "waiting";
+  return waitReason === undefined || tools?.some(({ waiting }) => waiting) ? undefined : "waiting";
 }
 
 /** The free slots, and who waits for one, the oldest first. Scripts have theirs, and so has the login of each CLI. */

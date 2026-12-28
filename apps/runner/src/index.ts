@@ -47,6 +47,7 @@ const settings: RunnerSettings = {
   graceSeconds: 10,
   helperImage: needed("RUNVO_HELPER_IMAGE"),
   ...(env.RUNVO_TOOL_GH_IMAGE && env.RUNVO_TOOL_LOGINS_FOLDER && { gh: { image: env.RUNVO_TOOL_GH_IMAGE, folder: env.RUNVO_TOOL_LOGINS_FOLDER } }),
+  ...(env.RUNVO_TOOL_GLAB_IMAGE && env.RUNVO_TOOL_LOGINS_FOLDER && { glab: { image: env.RUNVO_TOOL_GLAB_IMAGE, folder: env.RUNVO_TOOL_LOGINS_FOLDER } }),
   agent: {
     homes: Object.fromEntries(
       Object.keys(AGENT_HOMES).flatMap((cli) => {
@@ -86,7 +87,7 @@ async function start(): Promise<RunnerRequests> {
   // Another runner that is still alive is no reason to stop its work: this one just ends.
   const held = await installation.hold("runner", runnerFolder);
   if (!held.ok) throw new Error(wordsOf(held));
-  for (const name of [...Object.keys(settings.agent?.homes ?? {}).map((cli) => `agent-home-${cli}`), ...(settings.gh ? ["tool-logins"] : [])]) {
+  for (const name of [...Object.keys(settings.agent?.homes ?? {}).map((cli) => `agent-home-${cli}`), ...(settings.gh || settings.glab ? ["tool-logins"] : [])]) {
     const response = await fetch(`http://docker/v1.48/volumes/${installationId}-${name}`, { unix: settings.dockerSocket });
     const volume: unknown = response.ok ? await response.json() : undefined;
     if (

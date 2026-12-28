@@ -1,7 +1,8 @@
 import { lookup } from "node:dns/promises";
 import { chmodSync, readFileSync, rmSync } from "node:fs";
 import { BlockList, connect, createServer, isIP, isIPv4, type Socket } from "node:net";
-import { PROXY_PORT, PROXY_SOCKET, type ProxyRule, proxyRule } from "@runvo/protocol";
+import { gitLabHost, httpsHostname } from "@runvo/core";
+import { PROXY_PORT, PROXY_SOCKET, type ProxyHosts, type ProxyRule, proxyRule } from "@runvo/protocol";
 import { greeting, greetingLimit } from "./hello";
 
 const blocked = new BlockList();
@@ -23,7 +24,17 @@ for (const [address, prefix] of [
 ] as const)
   blocked.addSubnet(address, prefix);
 
-const hostname = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+export function httpsDestination(authority: string, rules: ProxyHosts) {
+  const [host, port, extra] = authority.toLowerCase().split(":");
+  if (!host || !port || extra !== undefined || !httpsHostname.test(host)) return;
+  const scoped = typeof rules === "object" && !Array.isArray(rules);
+  const hosts = scoped ? rules.hosts : rules;
+  if (port === "443" && (hosts === "any_public" || hosts.some((entry) => entry.toLowerCase() === host))) {
+    return { host, port: 443, listed: hosts !== "any_public" };
+  }
+  const destination = `${host}:${port}`;
+  if (scoped && gitLabHost(destination) === destination && rules.toolHosts.includes(destination)) return { host, port: Number(port), listed: true };
+}
 const timeoutMs = 10_000;
 const maxConnections = 50 * 256;
 
@@ -133,7 +144,7 @@ function proxyServers() {
       const lineEnd = headers.indexOf("\r\n");
       const authority = /^CONNECT ([^\s]+) HTTP\/1\.[01]$/.exec(headers.toString("latin1", 0, lineEnd))?.[1];
       if (end < 0 || end > 8192 || !authority) {
-        const body = "Only HTTPS on port 443 is allowed through this proxy.\n";
+        const body = "Only HTTPS is allowed through this proxy.\n";
         client.end(`HTTP/1.1 405 Method Not Allowed\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`, () =>
           client.destroy(),
         );
@@ -145,14 +156,14 @@ function proxyServers() {
   });
   async function connectProxy(client: Socket, authority: string, head: Buffer) {
     client.pause();
-    const host = authority.endsWith(":443") ? authority.slice(0, -4) : "";
-    const name = hostname.test(host) ? host : "";
     const match = caller(client);
+    const destination = match && httpsDestination(authority, match.rule.hosts);
+    const name = destination?.host ?? "";
     function deny() {
       console.info(JSON.stringify({ host: name, bytes: 0, decision: "refused" }));
       client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () => client.destroy());
     }
-    if (!match || open.get(client) !== match.rule.network || !name || lookingUp >= capacity || (match.rule.hosts !== "any_public" && !match.rule.hosts.some((entry) => entry.toLowerCase() === name))) {
+    if (!match || open.get(client) !== match.rule.network || !destination || lookingUp >= capacity) {
       return deny();
     }
     const network = match.rule.network;
@@ -179,7 +190,7 @@ function proxyServers() {
       if (client.destroyed || !isIPv4(address) || blocked.check(address) || match.never.check(address) || rules.get(match.rule.network) !== match) return deny();
       match.clients.set(client, address);
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      tunnel(client, head, name, address, match.rule.hosts !== "any_public", () => rules.get(match.rule.network) === match && !match.never.check(address));
+      tunnel(client, head, name, address, destination.port, destination.listed, () => rules.get(match.rule.network) === match && !match.never.check(address));
     } catch {
       deny();
     } finally {
@@ -189,7 +200,7 @@ function proxyServers() {
   return { server, control };
 }
 
-function tunnel(client: Socket, head: Buffer, host: string, address: string, listed: boolean, current: () => boolean): void {
+function tunnel(client: Socket, head: Buffer, host: string, address: string, port: number, listed: boolean, current: () => boolean): void {
   const input = Buffer.allocUnsafe(greetingLimit);
   const readGreeting = greeting(listed);
   let length = 0;
@@ -212,7 +223,7 @@ function tunnel(client: Socket, head: Buffer, host: string, address: string, lis
     if (name !== host || !current()) return refuse();
     client.pause();
     let connected = false;
-    const upstream = connect({ host: address, port: 443, family: 4 }, () => {
+    const upstream = connect({ host: address, port, family: 4 }, () => {
       clearTimeout(connectTimeout);
       if (!current()) {
         upstream.destroy();

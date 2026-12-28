@@ -151,11 +151,12 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
           .filter(Boolean);
         if (volumes.length) Bun.spawnSync(["docker", "volume", "rm", ...volumes]);
       }
-      for (const key of ["RUNVO_SERVER_IMAGE", "RUNVO_RUNNER_IMAGE", "RUNVO_PROXY_IMAGE", "RUNVO_SETUP_IMAGE"]) {
+      for (const key of ["RUNVO_SERVER_IMAGE", "RUNVO_RUNNER_IMAGE", "RUNVO_PROXY_IMAGE", "RUNVO_SETUP_IMAGE", "RUNVO_TOOL_GH_IMAGE", "RUNVO_TOOL_GLAB_IMAGE"]) {
         if (env[key]) createdImages.push(env[key]);
       }
       if (env.RUNVO_INSTALLATION) {
         createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-helper:local`);
+        for (const tool of ["gh", "glab"]) createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-tool-${tool}:local`);
         for (const key of Object.keys(env).filter((key) => /^RUNVO_AGENT_[A-Z]+_IMAGE$/.test(key) && env[key])) {
           const cli = key.slice("RUNVO_AGENT_".length, -"_IMAGE".length).toLowerCase();
           createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-agent-${cli}:local`);
@@ -199,6 +200,8 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
 
       const envFile1 = join(install1, ".runvo.env");
       const env1 = parseEnv(envFile1);
+      expect(env1.RUNVO_TOOL_GH_IMAGE).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(env1.RUNVO_TOOL_GLAB_IMAGE).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(env1.RUNVO_HELPER_IMAGE).toMatch(/^sha256:/);
       expect(env1.RUNVO_PRIVATE_PORT).toBeUndefined();
       writeFileSync(envFile1, `${readFileSync(envFile1, "utf8")}RUNVO_TAILSCALE_IMAGE=${standinTag}\n`);

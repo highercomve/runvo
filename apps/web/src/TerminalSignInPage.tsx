@@ -1,4 +1,5 @@
 import type { Client } from "@runvo/client";
+import { TOOLS, type ToolName } from "@runvo/core";
 import { type BufferLine, extractLinksFromBufferLines, mergeTerminalLinks, showHiddenChars } from "@runvo/screens";
 import { useEffect, useRef, useState } from "react";
 import { PageShell } from "./components";
@@ -47,7 +48,7 @@ function adoptStyles(host: HTMLElement): () => void {
   };
 }
 
-export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }: { client: Client; terminalId: string; onHome: () => void; onBack: () => void; tool?: boolean }) {
+export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }: { client: Client; terminalId: string; onHome: () => void; onBack: () => void; tool?: ToolName }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sendRef = useRef<(data: Uint8Array) => void>(() => {});
   const [status, setStatus] = useState<ConnectionState>("connecting");
@@ -243,7 +244,7 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-xl font-bold tracking-tight">{tool ? "GitHub sign-in" : "Agent sign-in"}</h1>
+            <h1 className="text-xl font-bold tracking-tight">{tool ? `${TOOLS[tool].provider} sign-in` : "Agent sign-in"}</h1>
             <p className="text-xs" style={{ color: "var(--muted)" }}>
               Nothing typed or shown here is stored or logged.
             </p>

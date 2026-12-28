@@ -41,7 +41,7 @@ export function makeLockedRunner(containers: Pick<RunnerContainers, "list" | "lo
     list_installations: () => containers.installations(),
     claim_live: no,
     release_live: (firstOriginal) => containers.releaseLive(firstOriginal),
-    usage: async () => ({ diskFreeMb: 0, memoryFreeMb: 0, protocolVersion: RUNNER_PROTOCOL_VERSION, locked: why }),
+    usage: async () => ({ diskFreeMb: 0, memoryFreeMb: 0, protocolVersion: RUNNER_PROTOCOL_VERSION, gitlabTools: true, locked: why }),
     collect: no,
     publish: no,
     take_back: no,

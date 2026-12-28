@@ -41,7 +41,7 @@ export interface Images {
 }
 export interface Networks {
   /** Journaled first. Ready only when the proxy has confirmed the rules. */
-  make(execution: c.ExecutionId, hosts: string[] | "any_public"): Promise<{ name: string /** Its address in this network, for a step that may reach anything. */; proxy?: string }>;
+  make(execution: c.ExecutionId, hosts: import("@runvo/protocol").ProxyHosts): Promise<{ name: string /** Its address in this network, for a step that may reach anything. */; proxy?: string }>;
   remove(execution: c.ExecutionId): Promise<void>;
   /** At boot and after the proxy was away: rules again, leftovers gone. */
   restore(alive: c.ExecutionId[]): Promise<void>;
@@ -92,6 +92,7 @@ export type RunnerSettings = {
   helperImage?: string;
   sharedFolder?: string;
   gh?: { image: string; folder: string };
+  glab?: { image: string; folder: string };
   agent?: { homes: Record<string, { image: string; homeFolder: string }>; runFolder: string; serverGroup: number };
   outsideAddresses?: string[];
 };

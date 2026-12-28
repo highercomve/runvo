@@ -409,7 +409,7 @@ test("the tool login migration opens the older database and preserves existing s
   const db = new Database(file);
   const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
   if (!version) throw new Error("No schema version");
-  db.exec(`DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = ${version - 1};`);
+  db.exec(`DROP TABLE tool_logins; DROP TABLE tool_accounts; PRAGMA user_version = ${version - 2};`);
   db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run("tool-migration-test", JSON.stringify({ id: "tool-migration-test", value: "kept" }));
   db.close(true);
   migrateApp(file);
@@ -419,6 +419,35 @@ test("the tool login migration opens the older database and preserves existing s
     store.change((tx) => tx.table("tool_logins").add({ id: login, tool: "gh", name: "work", projects: [], defaults: [], enabled: false, revision: 0 }));
     expect(store.read((tx) => tx.table("tool_logins").get(login)?.name)).toBe("work");
     expect(store.read((tx) => tx.table("settings").get("tool-migration-test")?.value)).toBe("kept");
+  } finally {
+    store.close();
+  }
+});
+
+test("the GitLab migration keeps GitHub login folders and an in-flight account check", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  const db = new Database(file);
+  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+  if (!version) throw new Error("No schema version");
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const execution = id<"execution">().parse(Bun.randomUUIDv7());
+  const check = id<"execution">().parse(Bun.randomUUIDv7());
+  const project = id<"project">().parse(Bun.randomUUIDv7());
+  const selection = { tool: "gh", id: login, name: "work", account: "github-bot", accountId: "42", folder: "saved-folder" } as const;
+  const loginRow = { ...selection, enabled: true, projects: [project], defaults: [project], revision: 3 };
+  db.exec(`PRAGMA user_version = ${version - 1};`);
+  db.query("INSERT INTO tool_logins (id, body) VALUES (?, ?)").run(login, JSON.stringify(loginRow));
+  db.query("INSERT INTO tool_accounts (id, body) VALUES (?, ?)").run("gh/42", JSON.stringify({ id: "gh/42", account: "github-bot" }));
+  db.query("INSERT INTO executions (id, body) VALUES (?, ?)").run(execution, JSON.stringify({ id: execution, tool: { ...selection, check }, notStarted: "Checking" }));
+  db.close(true);
+
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual(loginRow);
+    expect(store.read((tx) => tx.table("tool_accounts").get("gh/42"))?.account).toBe("github-bot");
+    expect(store.read((tx) => tx.table("executions").get(execution))).toMatchObject({ id: execution, tools: [{ ...selection, check }], notStarted: "Checking" });
   } finally {
     store.close();
   }

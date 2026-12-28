@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type ExecutionId, id, type Result } from "@runvo/core";
+import { type ExecutionId, id, type LoginId, type Result } from "@runvo/core";
 import { addOwner, agent, makeWorld, pipeline, request, script, who } from "../runs/world.test";
 
 function value<T>(result: Result<T>) {
@@ -9,7 +9,7 @@ function value<T>(result: Result<T>) {
 
 async function scenario() {
   const answers = new Map<string, string>();
-  let current = "octocat";
+  const current = new Map<LoginId, string>();
   let networkFaults = 0;
   let brokenImage = false;
   const currentChecks = new Set<ExecutionId>();
@@ -42,24 +42,25 @@ async function scenario() {
   function answerChecks() {
     for (const { spec, facts } of world.runner.executions.values()) {
       if (!spec.toolCheck || facts.state !== "running") continue;
-      const folder = spec.tools[0]?.folder ?? "";
-      const account = spec.toolCheck === "candidate" ? answers.get(folder) : current;
-      const error = spec.toolCheck === "current" && networkFaults > 0 ? "network unreachable" : account === "expired" ? "HTTP 401" : undefined;
+      const tool = spec.tools[0];
+      if (!tool) throw new Error("No tool for the account check");
+      const account = spec.toolCheck === "candidate" ? answers.get(tool.folder) : (current.get(tool.id) ?? "octocat");
+      const error = spec.toolCheck === "current" && networkFaults > 0 ? "network unreachable" : account === "expired" ? "HTTP 401" : account === "forbidden" ? "HTTP 403" : undefined;
       if (error === "network unreachable") networkFaults--;
-      world.runner.say(spec.execution, error ?? (account ? `${account === "octocat" ? 123 : 456}\t${account}` : ""), error ? "err" : "out");
+      world.runner.say(spec.execution, error ?? (account ? `${["octocat", "team.bot", "public-bot"].includes(account) ? 123 : 456}\t${account}` : ""), error ? "err" : "out");
       world.runner.end(spec.execution, { success: !error });
     }
   }
-  const row = () => world.store.read((tx) => tx.table("tool_logins").get(login));
-  async function signIn(account: string, method: "device" | "token" = "device") {
-    const { terminal } = value(await tools["tool.sign_in"](who, { login, method }, request("terminal")));
+  const row = (which = login) => world.store.read((tx) => tx.table("tool_logins").get(which));
+  async function signIn(account: string, method: "device" | "token" = "device", which = login) {
+    const { terminal } = value(await tools["tool.sign_in"](who, { login: which, method }, request("terminal")));
     const execution = id<"execution">().parse(terminal);
     const folder = world.logins.terminals.get(execution)?.folder;
     if (!folder) throw new Error("No login folder");
     answers.set(folder, account);
     world.logins.signIn(execution, account);
-    await until(() => row()?.signIn?.step === "accept" || (!!row()?.folder && row()?.signIn === undefined));
-    if (row()?.signIn === undefined) current = account;
+    await until(() => row(which)?.signIn?.step === "accept" || row(which)?.signIn === undefined);
+    if (row(which)?.folder && row(which)?.signIn === undefined) current.set(which, account);
     return execution;
   }
   world.boot(program);
@@ -73,6 +74,7 @@ async function scenario() {
       heldStop = until;
     },
     tools,
+    project,
     starts,
     runs,
     login,
@@ -81,8 +83,8 @@ async function scenario() {
     select,
     save,
     until,
-    current: (name: string) => {
-      current = name;
+    current: (name: string, which = login) => {
+      current.set(which, name);
     },
     fault: () => {
       networkFaults++;
@@ -282,4 +284,104 @@ test("a server restart during sign-in and then during an account check uses each
   await s.until(() => s.world.launched("one").length === 1);
   expect(checks()).toHaveLength(1);
   expect(s.world.launched("one")).toHaveLength(1);
+});
+
+test("GitLab sign-in is token only, and the account number belongs to its immutable host", async () => {
+  const s = await scenario();
+  value(await s.select(true));
+  const access = { projects: [s.project], defaults: [s.project] };
+  const save = (host?: string) => s.tools["tool.save"](who, { tool: "glab", host, name: "work", ...access }, request(host ?? "public GitLab"));
+  expect(await s.tools["tool.save"](who, { tool: "gh", host: "gitlab.com", name: "work", ...access }, request("GitHub host"))).toMatchObject({
+    ok: false,
+    problems: [{ text: "GitHub logins do not accept a host.", at: { field: "host" } }],
+  });
+  for (const host of [
+    "https://gitlab.example.org",
+    "gitlab.example.org/path",
+    "user@gitlab.example.org",
+    "127.0.0.1",
+    "gitlab.internal",
+    "gitlab",
+    "gitlab.example.org:0",
+    "gitlab.example.org\n",
+    "gitlab.example.org:8443 ",
+  ]) {
+    expect(await save(host)).toMatchObject({ ok: false, problems: [{ at: { field: "host" } }] });
+  }
+  const login = value(await save("GitLab.Example.org:8443"));
+  const publicLogin = value(await s.tools["tool.save"](who, { tool: "glab", name: "public", ...access }, request("public")));
+  expect(s.row(login)?.host).toBe("gitlab.example.org:8443");
+  expect(s.row(publicLogin)?.host).toBe("gitlab.com");
+  expect(s.row(login)?.defaults).toEqual([]);
+  expect(s.row(s.login)?.defaults).toEqual([s.project]);
+  expect(await s.tools["tool.save"](who, { login, host: "gitlab.com", name: "work", ...access }, request("host change"))).toMatchObject({ ok: false, problems: [{ at: { field: "host" } }] });
+  expect(await s.tools["tool.sign_in"](who, { login, method: "device" }, request("device"))).toMatchObject({ ok: false, problems: [{ text: "Paste a token to sign in to GitLab." }] });
+  expect(s.world.logins.terminals.size).toBe(0);
+  await s.signIn("team.bot", "token", login);
+  await s.signIn("public-bot", "token", publicLogin);
+  const checks = [...s.world.runner.executions.values()].filter(({ spec }) => spec.toolCheck === "candidate").map(({ spec }) => spec);
+  expect(checks.map(({ hosts, tools }) => [hosts, tools[0]?.host])).toEqual([
+    [["gitlab.example.org:8443"], "gitlab.example.org:8443"],
+    [["gitlab.com"], "gitlab.com"],
+  ]);
+  expect(s.world.store.read((tx) => tx.table("tool_accounts").find())).toEqual(
+    expect.arrayContaining([
+      { id: "glab/gitlab.com/123", host: "gitlab.com", account: "public-bot" },
+      { id: "glab/gitlab.example.org:8443/123", host: "gitlab.example.org:8443", account: "team.bot" },
+    ]),
+  );
+  expect((await s.save(pipeline(script("one", "    tools: [glab]\n")))).ok).toBe(true);
+});
+
+test("a step with both tools waits for the right GitLab account and checks both before starting", async () => {
+  const s = await scenario();
+  value(await s.select(true));
+  const login = value(await s.tools["tool.save"](who, { tool: "glab", name: "work", projects: [s.project], defaults: [] }, request("GitLab")));
+  const pipelineId = value(await s.save(pipeline(script("one", "    tools: [gh, {use: glab, login: work}]\n")))).id;
+  await s.signIn("octocat");
+  const { run } = value(await s.starts["start.now"](who, { pipeline: pipelineId, inputs: {} }, request("start")));
+  if (!run) throw new Error("No run");
+  const waiting = () => s.world.store.read((tx) => tx.table("asks").find({ run, kind: "sign_in", state: "open" }));
+  await s.until(() => waiting()[0]?.tool === "glab");
+  expect(waiting()[0]?.text).toBe('Sign in to glab login "work". Then this step starts.');
+  expect(s.world.launched("one")).toEqual([]);
+  await s.signIn("forbidden", "token", login);
+  expect(s.row(login)).toMatchObject({ problem: "GitLab did not confirm this sign-in. Open it again." });
+  await s.signIn("team.bot", "token", login);
+  s.current("forbidden", login);
+  const refused = () => s.world.rows().find((row) => row.run === run && row.tools?.some((tool) => tool.tool === "glab" && tool.failedFolder && tool.failedFolder === s.row(login)?.folder));
+  await s.until(() => refused() !== undefined);
+  expect(refused()?.notStarted).toBe('Sign in to glab login "work" as team.bot. Then this step starts.');
+  await s.signIn("team.bot", "token", login);
+  s.current("different-account", login);
+  await s.until(() => refused() !== undefined);
+  expect(s.world.rows().find((row) => row.run === run)?.slotAt).toBeUndefined();
+  expect(s.world.launched("one")).toEqual([]);
+  s.current("different-account");
+  await s.signIn("team.bot", "token", login);
+  await s.until(() => waiting()[0]?.tool === "gh");
+  expect(s.world.launched("one")).toEqual([]);
+  await s.signIn("octocat");
+  await s.until(() => s.world.launched("one").length === 1);
+  const step = s.world.launched("one")[0]?.spec;
+  expect(step?.tools).toMatchObject([
+    { tool: "gh", id: s.login, folder: s.row()?.folder },
+    { tool: "glab", id: login, folder: s.row(login)?.folder, host: "gitlab.com" },
+  ]);
+  if (!step) throw new Error("No launch");
+  const sample = "glpat-" + "example_123-part.456";
+  s.world.runner.say(step.execution, sample.slice(0, 4));
+  s.world.runner.say(step.execution, sample.slice(4, 17));
+  s.world.runner.say(step.execution, sample.slice(17));
+  s.world.runner.end(step.execution, { success: true, output: sample });
+  await s.until(() => s.world.facts(run).state === "succeeded");
+  expect(
+    s.world.logs
+      .lines(step.execution)
+      .slice(-3)
+      .map(({ text }) => text)
+      .join(""),
+  ).toBe("*".repeat(sample.length));
+  expect(s.world.facts(run).attempts[0]?.output).toBe("*".repeat(sample.length));
+  expect(waiting()).toEqual([]);
 });

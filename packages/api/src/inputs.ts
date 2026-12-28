@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { agentStep, buttonName, id, memoryState, memoryText, runState, skillFile, stepName, values } from "@runvo/core";
+import { agentStep, buttonName, id, memoryState, memoryText, runState, skillFile, stepName, toolName, values } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -87,7 +87,14 @@ export const inputs = {
   "secret.switch": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId>, on: z.boolean() }),
   "secret.delete": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId> }),
   "tool.list": none,
-  "tool.save": z.strictObject({ login: login.optional(), name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/), projects: z.array(project), defaults: z.array(project) }),
+  "tool.save": z.strictObject({
+    login: login.optional(),
+    tool: toolName.optional(),
+    host: z.string().max(259).optional(),
+    name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/),
+    projects: z.array(project),
+    defaults: z.array(project),
+  }),
   "tool.sign_in": z.strictObject({ login, method: z.enum(["device", "token"]) }),
   "tool.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "tool.test": z.strictObject({ login }),
