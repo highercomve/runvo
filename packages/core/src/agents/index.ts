@@ -1,0 +1,428 @@
+import { type AgentCommand, type AgentEvent, type AgentFacts, type AgentJob, type AgentMessage, type AgentRules, type AgentSettings, type AgentSpoolEvent, type Given, id, type Wait } from "../types";
+
+const minute = 60_000;
+const retryMinutes = [1, 5, 15, 30, 60];
+const askId = id<"ask">();
+type Change = { facts: AgentFacts; jobs: AgentJob[]; given: Given; settings: AgentSettings };
+type TurnEnd = Extract<AgentSpoolEvent, { is: "turn_ended" }>;
+
+export function agentText(kind: "continue" | "warning" | "closed" | "expired" | "question_sent" | "permission_pending" | "work_limit" | "finish" | "correct_output", calls: string[] = []): string {
+  switch (kind) {
+    case "continue":
+      return calls.length ? `Continue. These may or may not have taken effect. Check their real state before you repeat them.\n${calls.join("\n")}` : "Continue.";
+    case "warning":
+      return "Continue. What you allowed may have run: check first.";
+    case "closed":
+      return "What you had asked was closed without an answer. Ask again if you still need it.";
+    case "expired":
+      return "No answer in time. Decide yourself.";
+    case "question_sent":
+      return "Your question was sent. Finish what you can, then end your turn. The answer will come as the next message.";
+    case "permission_pending":
+      return "Not decided yet. End your turn";
+    case "work_limit":
+      return "The agent reached its work limit.";
+    case "finish":
+      return "Finish the step or write to the agent.";
+    case "correct_output":
+      return "Return JSON that matches the output schema.";
+  }
+}
+
+const empty = (): AgentFacts => ({
+  box: "off",
+  spool: 0,
+  turn: 0,
+  active: false,
+  messages: [],
+  waits: [],
+  requests: [],
+  inDoubt: [],
+  goingOn: 0,
+});
+const due = (facts: AgentFacts) => facts.messages.filter((message) => message.state === "due");
+const message = (given: Given, kind: AgentMessage["kind"], text: string): AgentMessage => ({ id: given.newId(), kind, text, state: "due" });
+
+function add({ facts, given }: Change, kind: AgentMessage["kind"], text: string, about?: string) {
+  facts.messages.push({ ...message(given, kind, text), ...(about && { about }) });
+}
+
+function open(change: Change, wait: Omit<Wait, "until"> & { ask: NonNullable<Wait["ask"]> }) {
+  const { facts, jobs, given, settings } = change;
+  const item = { ...wait, until: given.now + settings.waitMs };
+  facts.waits.push(item);
+  if (!facts.ending) jobs.push({ do: "agent_open", wait: item }, { do: "agent_time", at: item.until });
+}
+
+function close({ facts, jobs }: Change, wait: Wait, outcome: Extract<AgentJob, { do: "agent_close" }>["outcome"]) {
+  facts.waits = facts.waits.filter((item) => item !== wait);
+  if (wait.ask && !wait.decision) jobs.push({ do: "agent_close", ask: wait.ask, outcome });
+}
+
+function end({ facts, jobs }: Change, ending: NonNullable<AgentFacts["ending"]>) {
+  if (facts.ending && ending.state !== "replaced") return;
+  facts.ending = ending;
+  if (facts.box !== "off") jobs.push({ do: "agent_stop" });
+}
+
+function retry(change: Change, reason: string) {
+  const { facts, given, jobs } = change;
+  if (facts.tryAt !== undefined || facts.ending) return;
+  const delay = retryMinutes[facts.goingOn];
+  if (delay === undefined) {
+    end(change, { state: "failed", reason, retry: true });
+    return;
+  }
+  facts.goingOn++;
+  facts.tryAt = given.now + delay * minute;
+  jobs.push({ do: "agent_time", at: facts.tryAt });
+}
+
+/** Several answers may go in one message, so each names its question. */
+const said = ({ text, about }: AgentMessage) => (about ? `You asked: ${about}\nAnswer: ${text}` : text);
+
+function tell(change: Change, work: "message" | "checkpoint" | "finish") {
+  const { facts, jobs, given, settings } = change;
+  const id = given.newId();
+  const items = work === "message" ? due(facts) : [];
+  const wire: AgentCommand =
+    work === "message" ? { id, do: "message", text: items.map(said).join("\n\n"), ...(facts.grant && { moreCalls: settings.callLimit ?? 500 }) } : { id, do: work, turn: facts.turn };
+  facts.command = { wire, messages: items.map((item) => item.id) };
+  if (work === "message") {
+    facts.command.until = given.now + 5 * minute;
+    jobs.push({ do: "agent_time", at: facts.command.until });
+  }
+  jobs.push({ do: "agent_command", command: wire });
+}
+
+function warning(change: Change) {
+  const { facts } = change;
+  if (facts.warn) add(change, "warning", agentText("warning"));
+  if (facts.closed) add(change, "closed", agentText("closed"));
+  delete facts.warn;
+  delete facts.closed;
+}
+
+function calculate(change: Change) {
+  const { facts, given, settings } = change;
+  if (facts.ending) {
+    if (facts.box === "off" && facts.ending.state !== "lost") {
+      for (const wait of facts.waits) {
+        if (wait.for === "question") facts.closed = true;
+        close(change, wait, "cancelled");
+      }
+    }
+    return;
+  }
+  if (
+    facts.result ||
+    facts.box !== "ready" ||
+    facts.active ||
+    facts.command ||
+    facts.waits.length ||
+    facts.tryAt !== undefined ||
+    facts.checkpointed ||
+    facts.awaitTurn !== undefined ||
+    facts.interrupting
+  )
+    return;
+  warning(change);
+  if (due(facts).length) tell(change, "message");
+  else if (settings.interactive && !facts.finishAllowed) open(change, { for: "finish", ask: askId.parse(given.newId()), text: agentText("finish") });
+  else if (!settings.checkOutput || facts.outputCheck?.valid) tell(change, "finish");
+  else if (facts.outputCheck === undefined) {
+    facts.outputCheck = { turn: facts.turn, valid: false };
+    change.jobs.push({ do: "agent_check_output", turn: facts.turn, text: facts.lastText ?? "" });
+  }
+}
+
+function handed(facts: AgentFacts, turn: number, id?: string) {
+  if (turn <= facts.turn) return;
+  facts.turn = turn;
+  facts.active = true;
+  delete facts.lastActivity;
+  delete facts.outputCheck;
+  if (facts.command?.wire.id !== id || !facts.command) return;
+  const ids = facts.command.messages;
+  facts.messages = facts.messages.map((item) => (ids.includes(item.id) ? { ...item, state: "handed" } : item));
+  if (facts.command.wire.do === "message" && facts.command.wire.moreCalls) delete facts.grant;
+  delete facts.command;
+}
+
+function doubt(facts: AgentFacts, calls: string[], reason: string) {
+  facts.inDoubt.push(...calls.map((text) => ({ kind: "call" as const, text })), { kind: "turn", text: reason });
+  facts.messages = facts.messages.map((item) => {
+    if (item.state !== "handed") return item;
+    if (item.kind === "warning") facts.warn = true;
+    if (item.kind === "closed") facts.closed = true;
+    return { ...item, state: item.kind === "answer" ? "in_doubt" : "withdrawn" };
+  });
+}
+
+function turnEnded(change: Change, event: TurnEnd) {
+  const { facts, given } = change;
+  if (!facts.active || event.turn !== facts.turn) return;
+  facts.active = false;
+  facts.lastText = event.text;
+  const openCalls = event.calls.open.filter((call) => !["search_knowledge", "read_knowledge", "ask_history"].includes(call));
+  if (openCalls.length) {
+    doubt(facts, openCalls, event.text || "The turn ended with a call still open.");
+    end(change, { state: "lost", reason: "The agent's last turn is unclear." });
+    return;
+  }
+  const early = event.how !== "normal" && event.how !== "work_limit";
+  facts.messages = facts.messages.map((item) => (item.state === "handed" ? { ...item, state: early && !event.calls.total ? "due" : "applied" } : item));
+  if (event.how === "normal") {
+    facts.goingOn = 0;
+    return;
+  }
+  if (event.how === "work_limit") {
+    open(change, { for: "work_limit", ask: askId.parse(given.newId()), text: agentText("work_limit") });
+    return;
+  }
+  if (facts.ending) return;
+  if (event.calls.total || !due(facts).length) add(change, event.calls.failed.length ? "call_warning" : "continue", agentText("continue", event.calls.failed));
+  if (event.how === "sign_in") {
+    const until = given.now + change.settings.waitMs;
+    facts.waits.push({ for: "sign_in", until, text: event.reason ?? "" });
+    // Its container has the folder of the old login.
+    facts.interrupting = true;
+    change.jobs.push({ do: "agent_time", at: until }, { do: "agent_stop" });
+  } else if (event.how === "quota" && event.until !== undefined && facts.goingOn < retryMinutes.length) {
+    facts.goingOn++;
+    const until = Math.max(event.until, given.now + 5 * minute);
+    facts.waits.push({ for: "quota", until, text: event.reason ?? "" });
+    change.jobs.push({ do: "agent_time", at: until });
+  } else retry(change, event.reason ?? "The agent could not go on.");
+}
+
+function spool(change: Change, event: AgentSpoolEvent) {
+  const { facts } = change;
+  if (facts.box === "off" || event.number <= facts.spool) return;
+  facts.spool = event.number;
+  if (event.is === "ready") {
+    facts.box = "ready";
+    if (event.session !== undefined) facts.session = event.session;
+    if (event.model !== undefined) facts.model = event.model;
+  } else if (event.is === "turn_began") {
+    handed(facts, event.turn, event.message);
+    if (facts.awaitTurn !== undefined && facts.turn > facts.awaitTurn) delete facts.awaitTurn;
+  } else if (event.is === "turn_ended") {
+    turnEnded(change, event);
+  } else if (event.is === "activity" && facts.active) {
+    facts.lastActivity = event.activity.title;
+  } else if (event.is === "asks" && !facts.result && !facts.requests.includes(event.ask)) {
+    if (facts.requests.length >= 200 || facts.waits.filter((item) => item.for === "question" || item.for === "permission").length >= 20) {
+      end(change, { state: "failed", reason: "The agent asked too many questions or permissions." });
+      return;
+    }
+    facts.requests.push(event.ask);
+    open(change, { for: event.kind, ask: event.ask, text: event.text, ...(event.choices && { choices: event.choices }) });
+  } else if (event.is === "settled") {
+    const wait = facts.waits.find((item) => item.for === "permission" && item.ask === event.ask);
+    if (wait) close(change, wait, "cancelled");
+  } else if (
+    event.is === "finished" &&
+    !facts.active &&
+    (!facts.ending || (facts.ending.state === "stopped" && !facts.ending.force)) &&
+    !facts.waits.length &&
+    !due(facts).length &&
+    facts.command?.wire.do === "finish" &&
+    facts.command.wire.turn === facts.turn
+  ) {
+    facts.result = { output: event.output };
+  } else if (event.is === "checkpointed" && !facts.active && facts.command?.wire.do === "checkpoint" && facts.command.wire.turn === facts.turn) {
+    facts.checkpointed = true;
+    delete facts.command;
+  }
+}
+
+function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
+  const { facts } = change;
+  if (facts.box === "off") return;
+  const checkpointed = facts.checkpointed;
+  const command = facts.command;
+  if (event.spool === "unreadable" && command?.wire.do === "message") handed(facts, facts.turn + 1, command.wire.id);
+  if (event.spool === "unreadable" && !facts.result) facts.active = true;
+  if (event.filesUnsafe || event.ending) {
+    facts.ending = event.filesUnsafe ? { state: "lost", reason: "The agent's files are unsafe." } : event.ending;
+    delete facts.result;
+  } else if (facts.result) delete facts.ending;
+  const completeBeforeStop =
+    !event.ending &&
+    !event.filesUnsafe &&
+    facts.ending?.state === "stopped" &&
+    !facts.ending.force &&
+    !facts.active &&
+    !facts.waits.length &&
+    !due(facts).length &&
+    !facts.tryAt &&
+    (!change.settings.checkOutput || facts.outputCheck?.valid) &&
+    (!change.settings.interactive || facts.finishAllowed);
+  facts.box = "off";
+  delete facts.command;
+  delete facts.checkpointed;
+  delete facts.awaitTurn;
+  delete facts.interrupting;
+  delete facts.outputCheck;
+  for (const wait of facts.waits.filter((item) => item.for === "permission")) {
+    if (wait.decision?.allow) {
+      facts.warn = true;
+      facts.inDoubt.push({ kind: "permission", text: wait.text });
+    } else facts.closed = true;
+    close(change, wait, "cancelled");
+  }
+  if (facts.active) {
+    doubt(facts, [], facts.lastActivity || "The agent was cut off during a turn.");
+    end(change, { state: "lost", reason: "The agent's last turn is unclear." });
+  } else if (completeBeforeStop) {
+    delete facts.ending;
+    facts.result ??= { output: facts.lastText ?? "" };
+  } else if (!checkpointed && due(facts).length && !facts.ending && !facts.waits.some((wait) => wait.for === "sign_in")) retry(change, "The agent did not take the message.");
+  facts.active = false;
+}
+
+function decide(change: Change, wait: Wait, id: NonNullable<Wait["ask"]>, allow: boolean, outcome: "answered" | "expired") {
+  const { facts, jobs, given } = change;
+  if (facts.box !== "ready" || wait.decision) return;
+  const until = given.now + 2 * minute;
+  const command: AgentCommand = { id: given.newId(), do: "decide", ask: id, allow };
+  facts.waits = facts.waits.map((item) => (item === wait ? { ...item, decision: { allow, until } } : item));
+  jobs.push({ do: "agent_close", ask: id, outcome }, { do: "agent_command", command }, { do: "agent_time", at: until });
+}
+
+function expire(change: Change) {
+  const { facts, given, settings, jobs } = change;
+  if (facts.ending || facts.result) return;
+  if (facts.tryAt !== undefined && facts.tryAt <= given.now) delete facts.tryAt;
+  for (const wait of facts.waits) {
+    if ((wait.decision?.until ?? wait.until) > given.now) continue;
+    if (wait.decision) {
+      end(change, { state: "lost", reason: "The agent did not take the permission decision." });
+    } else if (wait.for === "quota") {
+      close(change, wait, "expired");
+    } else if (settings.onTimeout === "continue" && wait.for === "question") {
+      close(change, wait, "expired");
+      add(change, "expired", agentText("expired"), wait.text);
+    } else if (settings.onTimeout === "continue" && wait.for === "permission" && wait.ask) {
+      decide(change, wait, wait.ask, false, "expired");
+    } else {
+      if (wait.for === "question") facts.closed = true;
+      close(change, wait, "expired");
+      end(change, { state: "failed", reason: "Expired." });
+    }
+    if (facts.ending) return;
+  }
+  if (facts.command?.until !== undefined && facts.command.until <= given.now) {
+    if (facts.active) end(change, { state: "lost", reason: "The agent did not take the message." });
+    else {
+      delete facts.command.until;
+      facts.interrupting = true;
+      jobs.push({ do: "agent_stop" });
+    }
+  }
+}
+
+function owner(change: Change, event: Extract<AgentEvent, { ask: unknown }>) {
+  expire(change);
+  const { facts } = change;
+  if (facts.result || (facts.ending && !(facts.ending.state === "lost" && facts.box === "off" && event.is === "answer"))) return;
+  const wait = facts.waits.find((item) => item.ask === event.ask && item.until > change.given.now);
+  if (!wait) return;
+  if (event.is === "permission" && wait.for === "permission") decide(change, wait, event.ask, event.allow, "answered");
+  if (event.is === "answer" && (wait.for === "question" || wait.for === "finish")) {
+    close(change, wait, "answered");
+    add(change, "answer", event.text, wait.for === "question" ? wait.text : undefined);
+  }
+  if (event.is === "finish" && wait.for === "finish") {
+    close(change, wait, "answered");
+    facts.finishAllowed = true;
+  }
+  if (event.is === "work" && wait.for === "work_limit") {
+    close(change, wait, "answered");
+    if (event.goOn) {
+      facts.grant = true;
+      add(change, "continue", agentText("continue"));
+    } else end(change, { state: "stopped", reason: "Stopped at the work limit.", force: true });
+  }
+}
+
+export const agentRules: AgentRules = {
+  begin(prompt, given) {
+    return { ...empty(), messages: [message(given, "prompt", prompt)] };
+  },
+  next(old, event, settings, given) {
+    const facts: AgentFacts = {
+      ...old,
+      messages: [...old.messages],
+      waits: [...old.waits],
+      requests: [...old.requests],
+      inDoubt: [...old.inDoubt],
+      ...(old.command && { command: { ...old.command } }),
+    };
+    const jobs: AgentJob[] = [];
+    const change = { facts, jobs, settings, given };
+    if (event.is === "launch" && facts.box === "off" && !facts.ending && !facts.result && !facts.waits.length && facts.tryAt === undefined) {
+      facts.box = "starting";
+      facts.spool = 0;
+      facts.turn = 0;
+    } else if (event.is === "spool") spool(change, event.event);
+    else if (event.is === "gone") gone(change, event);
+    else if (event.is === "end") end(change, event.ending);
+    else if (event.is === "time") expire(change);
+    else if (event.is === "signed_in") facts.waits = facts.waits.filter((wait) => wait.for !== "sign_in");
+    else if (event.is === "output_checked" && !facts.ending && !facts.active && facts.outputCheck?.turn === event.turn && !facts.outputCheck.valid) {
+      if (event.valid) facts.outputCheck = { turn: event.turn, valid: true };
+      else if (facts.corrected) end(change, { state: "failed", reason: "The agent's output does not match the schema." });
+      else {
+        facts.corrected = true;
+        delete facts.outputCheck;
+        add(change, "continue", agentText("correct_output"));
+      }
+    } else if ("ask" in event) owner(change, event);
+    else if (event.is === "command_refused" && facts.command?.wire.id === event.id) {
+      if (event.why === "too_late" || (!facts.active && "turn" in facts.command.wire && facts.command.wire.turn === facts.turn)) facts.awaitTurn = facts.turn;
+      delete facts.command;
+    } else if (
+      event.is === "checkpoint" &&
+      facts.box === "ready" &&
+      !facts.active &&
+      !facts.command &&
+      !facts.ending &&
+      !facts.result &&
+      facts.waits.length &&
+      facts.waits.every((wait) => wait.for !== "permission") &&
+      !facts.checkpointed &&
+      !facts.interrupting &&
+      facts.awaitTurn === undefined
+    ) {
+      tell(change, "checkpoint");
+    }
+    calculate(change);
+    return { facts, jobs };
+  },
+  resume(old, sendAgain, given) {
+    const again = sendAgain ? old.messages.filter((item) => item.state === "in_doubt").map((item): AgentMessage => ({ ...item, state: "due" })) : [];
+    const messages = old.messages
+      .filter((item) => !sendAgain || item.state !== "in_doubt")
+      .map((item): AgentMessage => {
+        if (item.state === "in_doubt") return { ...item, state: "withdrawn" };
+        if (item.state === "due" && ["continue", "warning", "closed"].includes(item.kind)) return { ...item, state: "withdrawn" };
+        return item;
+      });
+    const warn = old.warn || due(old).some((item) => item.kind === "warning");
+    const closed = old.closed || due(old).some((item) => item.kind === "closed");
+    messages.push(message(given, warn ? "warning" : "continue", agentText(warn ? "warning" : "continue")));
+    if (closed) messages.push(message(given, "closed", agentText("closed")));
+    const waits = old.waits.filter((wait) => wait.for === "question");
+    return { ...empty(), session: old.session, model: old.model, messages: [...again, ...messages], waits, requests: waits.flatMap((wait) => (wait.ask ? [wait.ask] : [])), lastText: old.lastText };
+  },
+  state(facts) {
+    if (facts.box === "off" && facts.result) return "collecting";
+    if (facts.ending) return facts.box === "off" ? facts.ending.state : "running";
+    if (facts.box === "starting") return "starting";
+    if (facts.active) return facts.waits.some((item) => item.for === "permission" && !item.decision) ? "waiting_input" : "running";
+    if (facts.waits.length || facts.tryAt !== undefined) return "waiting_input";
+    return facts.box === "off" ? "pending" : "running";
+  },
+};

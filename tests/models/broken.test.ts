@@ -17,6 +17,7 @@ test("each broken copy is caught by a replay, regression, or run law", async () 
           const file = join(dir, `broken-${start + offset}.ts`);
           const source = original
             .replace(broken.before, broken.after)
+            .replace('"../agents"', JSON.stringify(join(sourceDir, "agents/index.ts")))
             .replace('"../pipeline"', JSON.stringify(join(sourceDir, "pipeline/index.ts")))
             .replace('"../types"', JSON.stringify(join(sourceDir, "types/index.ts")));
           await writeFile(file, source);

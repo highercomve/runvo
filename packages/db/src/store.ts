@@ -171,7 +171,8 @@ function connect(file: string, setup: boolean, target: number, installation?: st
   try {
     if (!setup) checkVersion(versionOf(db), false);
     db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1");
-    db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1]));
+    // SQLite reads one number; newer versions of Bun refuse a buffer below 8 bytes.
+    db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1, 0]));
     if (setup) migrate(db, true, installation);
     else db.run("BEGIN EXCLUSIVE; COMMIT");
     reserve(db, file, target, true, setup);

@@ -135,6 +135,7 @@ test("each P1 broken copy is caught by group or queue replay", async () => {
           const file = join(dir, `broken-p1-${start + offset}.ts`);
           const source = original
             .replace(broken.before, broken.after)
+            .replace('"../agents"', JSON.stringify(join(sourceDir, "agents/index.ts")))
             .replace('"../pipeline"', JSON.stringify(join(sourceDir, "pipeline/index.ts")))
             .replace('"../types"', JSON.stringify(join(sourceDir, "types/index.ts")));
           await writeFile(file, source);

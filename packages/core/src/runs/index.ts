@@ -1,5 +1,22 @@
+import { agentRules } from "../agents";
 import { parseDuration, pipelineText } from "../pipeline";
-import { type Attempt, type Button, type Given, id, type Known, ok, type RunEvent, type RunFacts, type RunJob, type RunRules, refuse, type ScriptStep } from "../types";
+import {
+  type AgentEvent,
+  type AgentSettings,
+  type AgentStep,
+  type Attempt,
+  type Button,
+  type Given,
+  id,
+  type Known,
+  ok,
+  type RunEvent,
+  type RunFacts,
+  type RunJob,
+  type RunRules,
+  refuse,
+  type ScriptStep,
+} from "../types";
 
 const attemptId = id<"attempt">();
 const fileId = id<"file">();
@@ -54,13 +71,14 @@ const resumeTargets = (facts: RunFacts, steps: Attempt[]) => {
   return blockedSteps.filter((entry) => deps(facts, entry.step).every((dep) => !blockedIds.has(dep)));
 };
 const canResume = (attempt: Attempt) => attempt.resumeUntil !== undefined || (!attempt.mayHaveRun && !attempt.filesReleased);
+const needsSendAgain = (attempt: Attempt) => attempt.agent?.messages.some((item) => item.state === "in_doubt");
 const hasReadyPending = (facts: RunFacts, steps: Attempt[]) => !facts.wantStop && steps.some((entry) => entry.state === "pending" && !entry.held && ready(facts, steps, entry));
 
 function buttons(facts: RunFacts): Button[] {
   const steps = current(facts);
   const result: Button[] = [];
-  const add = (name: Button["name"], attempt: Attempt | undefined, runsAgain: string[] = [], warning?: string) => {
-    result.push({ name, ...(attempt && { step: attempt.step }), runsAgain, ...(warning && { warning }) });
+  const add = (name: Button["name"], attempt: Attempt | undefined, runsAgain: string[] = [], warning?: string, choose?: boolean) => {
+    result.push({ name, ...(attempt && { step: attempt.step }), runsAgain, ...(warning && { warning }), ...(choose && { needsSendAgain: true }) });
   };
   const restartList = facts.restart ? restartRoots(facts.restart) : [];
   const restartingList = restartingRoots(facts);
@@ -89,7 +107,8 @@ function buttons(facts: RunFacts): Button[] {
             blockers.map((entry) => entry.step),
           )
         : [],
-      blockers.some((entry) => entry.mayHaveRun) ? "Runs again from the beginning on its saved files." : undefined,
+      blockers.some((entry) => entry.mayHaveRun && !entry.agent) ? "Runs again from the beginning on its saved files." : undefined,
+      blockers.some(needsSendAgain),
     );
   }
   for (const attempt of steps) {
@@ -113,7 +132,8 @@ function buttons(facts: RunFacts): Button[] {
         "resume_step",
         attempt,
         reruns ? runningAgain(facts, steps, attempt.step) : [],
-        reruns && (attempt.mayHaveRun || attempt.resumeUntil !== undefined) ? "Runs again from the beginning on its saved files." : undefined,
+        reruns && !attempt.agent && (attempt.mayHaveRun || attempt.resumeUntil !== undefined) ? "Runs again from the beginning on its saved files." : undefined,
+        needsSendAgain(attempt),
       );
     }
   }
@@ -122,7 +142,13 @@ function buttons(facts: RunFacts): Button[] {
 
 function state(facts: RunFacts): RunFacts["state"] {
   const steps = current(facts);
-  if (facts.restart || facts.restarting || facts.attempts.some((attempt) => !attempt.quiet) || steps.some((attempt) => active(attempt) && attempt.state !== "waiting_input")) return "running";
+  if (
+    facts.restart ||
+    facts.restarting ||
+    facts.attempts.some((attempt) => !attempt.quiet && (!attempt.agent || attempt.state !== "waiting_input")) ||
+    steps.some((attempt) => active(attempt) && attempt.state !== "waiting_input")
+  )
+    return "running";
   // A step that starts next: the run must not count as over in between, or it would give its concurrency key away.
   if (hasReadyPending(facts, steps)) return "running";
   if (steps.some((attempt) => attempt.state === "waiting_input")) return "waiting";
@@ -186,16 +212,18 @@ function keep(attempt: Attempt, now: number, jobs: RunJob[]) {
   jobs.push({ do: "expire_resume", attempt: attempt.id, at: attempt.resumeUntil });
 }
 
-function stopSiblings(facts: RunFacts, attempt: Attempt, groupId: string, now: number, jobs: RunJob[]) {
+function stopSiblings(facts: RunFacts, attempt: Attempt, groupId: string, given: Given, jobs: RunJob[]) {
   const group = groupOf(facts, groupId);
   if (!group?.fail_fast) return;
   const members = new Set(membersOf(facts, groupId));
   for (const sibling of current(facts)) {
     if (sibling.id === attempt.id || !members.has(sibling.step)) continue;
-    if (sibling.state === "pending") {
+    if (sibling.agent && (active(sibling) || sibling.state === "pending")) {
+      stopAgent(facts, sibling, given, jobs);
+    } else if (sibling.state === "pending") {
       sibling.state = "stopped";
       delete sibling.nextTryAt;
-      if (sibling.resumeFrom) keep(sibling, now, jobs);
+      if (sibling.resumeFrom) keep(sibling, given.now, jobs);
     } else if (sibling.state === "waiting_input") {
       sibling.state = "stopped";
       sibling.reason = "Stopped.";
@@ -216,31 +244,33 @@ function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | 
   const entry = entryOf(facts, attempt.step);
   const step = entry?.step;
   const replaySafe = step?.type === "script" && step.replay_safe;
-  const limit = tryLimit(step?.type === "script" ? step : undefined);
+  const limit = step?.type === "agent" && attempt.agent?.ending?.retry ? (step.retry ?? 0) : tryLimit(step?.type === "script" ? step : undefined);
   if (!facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome === "failed" || (outcome === "lost" && replaySafe)) && attempt.tries < limit) {
     release(attempt, jobs);
     const next = fresh(attempt.step, given, attempt.epoch, attempt.tries + 1);
-    next.resumeFrom = attempt.resumeFrom;
+    if (step?.type === "agent") releaseSource(facts, attempt, jobs);
+    else next.resumeFrom = attempt.resumeFrom;
     next.when = attempt.when;
     delete attempt.resumeFrom;
     facts.attempts.push(next);
   } else {
-    if (outcome === "failed" && step?.type === "script" && step.continue_on_error && !willBeReplaced(facts, attempt)) {
+    if (outcome === "failed" && step && step.type !== "approval" && step.continue_on_error && !willBeReplaced(facts, attempt)) {
       attempt.toleratedBy = { service: "app", id: "continue_on_error" };
     }
     if (attempt.mayHaveRun && (outcome !== "lost" || filesUnsafe)) releaseSource(facts, attempt, jobs);
     if (filesUnsafe) release(attempt, jobs);
     else if (attempt.mayHaveRun || attempt.resumeFrom) keep(attempt, given.now, jobs);
-    const mayFail = outcome === "failed" && step?.type === "script" && Boolean(step.continue_on_error);
+    const mayFail = outcome === "failed" && step !== undefined && step.type !== "approval" && Boolean(step.continue_on_error);
     if (entry?.group && !good(attempt) && !mayFail && (outcome === "failed" || outcome === "lost")) {
-      stopSiblings(facts, attempt, entry.group, given.now, jobs);
+      stopSiblings(facts, attempt, entry.group, given, jobs);
     }
   }
   if (attempt.mayHaveRun) jobs.push({ do: "cleanup", attempt: attempt.id });
   releaseDeferred(facts, jobs);
 }
 
-function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefined, now: number, jobs: RunJob[]) {
+function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefined, given: Given, jobs: RunJob[]) {
+  const { now } = given;
   if (!facts.restart && (target ? target.held : facts.wantStop)) return;
   const canceled = facts.restart;
   const canceledRoots = canceled ? restartRoots(canceled) : [];
@@ -262,7 +292,9 @@ function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefi
   }
   if (target && (active(target) || target.state === "pending")) target.held = true;
   for (const attempt of target ? [target] : steps) {
-    if (attempt.state === "pending" && ready(facts, steps, attempt) && !facts.restarting) {
+    if (attempt.agent && (active(attempt) || (attempt.state === "pending" && ready(facts, steps, attempt) && !facts.restarting)) && attempt.state !== "collecting") {
+      stopAgent(facts, attempt, given, jobs);
+    } else if (attempt.state === "pending" && ready(facts, steps, attempt) && !facts.restarting) {
       attempt.state = "stopped";
       delete attempt.nextTryAt;
       if (attempt.resumeFrom) keep(attempt, now, jobs);
@@ -276,16 +308,18 @@ function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefi
   }
 }
 
-function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, now: number, jobs: RunJob[]) {
+function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, given: Given, jobs: RunJob[]) {
   const stop = event.button === "stop_run" || event.button === "stop_step";
   if (!stop && event.basis !== facts.basis) return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
   const steps = current(facts);
   const target = steps.find((attempt) => attempt.step === event.step);
   if (stop && ((event.button === "stop_run" && event.step === undefined) || (event.button === "stop_step" && target))) {
-    requestStop(facts, steps, target, now, jobs);
+    requestStop(facts, steps, target, given, jobs);
     return ok(null);
   }
-  if (!buttons(facts).some((button) => button.name === event.button && button.step === event.step)) return refuse("not_allowed", "That action is no longer available.");
+  const button = buttons(facts).find((button) => button.name === event.button && button.step === event.step);
+  if (!button) return refuse("not_allowed", "That action is no longer available.");
+  if (button.needsSendAgain && event.sendAgain === undefined) return refuse("not_allowed", "Choose whether to send the answer again.");
   if (event.button === "continue_anyway" && target) target.toleratedBy = event.by;
   if (event.button === "restart_step" && target) {
     const toReset = affected(facts, steps, target.step);
@@ -304,6 +338,7 @@ function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, now: numb
           step: first.step,
           ...(targets.length > 1 && { steps: targets.map((entry) => entry.step) }),
           resume: true,
+          ...(event.sendAgain !== undefined && { sendAgain: event.sendAgain }),
         };
       }
     } else if (target) {
@@ -335,12 +370,24 @@ function beginRestart(facts: RunFacts, given: Given, jobs: RunJob[]) {
   for (const old of newAffected) {
     const attempt = fresh(old.step, given, old.epoch + 1);
     attempt.epochConfirmed = false;
-    if (request.resume && rootSet.has(old.step)) {
+    const resumes = request.resume && rootSet.has(old.step);
+    if (resumes) {
+      if (old.agent) {
+        attempt.agent = agentRules.resume(old.agent, request.sendAgain === true, given);
+        for (const wait of attempt.agent.waits) {
+          if (wait.ask)
+            jobs.push({ do: "agent_open", attempt: attempt.id, launchVersion: 0, wait: { ...wait, ask: wait.ask } }, { do: "agent_time", attempt: attempt.id, launchVersion: 0, at: wait.until });
+        }
+        attempt.state = agentRules.state(attempt.agent);
+      }
       attempt.resumeFrom = old.resumeFrom ?? (old.resumeUntil !== undefined && (old.mayHaveRun || old.keptFiles) ? old.id : undefined);
       if (attempt.resumeFrom) {
         delete old.resumeFrom;
         delete old.resumeUntil;
       }
+    }
+    if (old.agent && !resumes && (active(old) || old.state === "pending" || old.state === "lost")) {
+      updateAgent(facts, old, { is: "end", ending: { state: "replaced", reason: "Replaced." } }, given, jobs);
     }
     if (active(old) && old.quiet) jobs.push({ do: "cleanup", attempt: old.id });
     if (active(old) || old.state === "pending") old.state = "replaced";
@@ -452,8 +499,8 @@ function decideGroupWhen(facts: RunFacts, attempt: Attempt, groupId: string, job
 function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
   const entry = entryOf(facts, attempt.step);
   const step = entry?.step;
-  if (!step || step.type === "agent") {
-    finish(facts, attempt, "failed", "Agent steps can't run yet.", given, jobs);
+  if (!step) {
+    finish(facts, attempt, "failed", "The step is missing.", given, jobs);
     return;
   }
   if (entry?.group && !attempt.when && !decideGroupWhen(facts, attempt, entry.group, jobs)) return;
@@ -465,7 +512,7 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
       attempt.state = "failed";
       attempt.reason = match.problems[0]?.text ?? "Could not check the step condition.";
       releaseSource(facts, attempt, jobs);
-      if (entry?.group) stopSiblings(facts, attempt, entry.group, given.now, jobs);
+      if (entry?.group) stopSiblings(facts, attempt, entry.group, given, jobs);
       return;
     }
     if (!match.value) {
@@ -500,11 +547,20 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
     jobs.push({ do: "expire_approval", attempt: attempt.id, at: until });
     return;
   }
+  if (step.type === "agent" && !attempt.agent) {
+    const prompt = pipelineText.fill(step.prompt, knownValues(facts));
+    if (!prompt.ok || !prompt.value.trim()) {
+      finish(facts, attempt, "failed", prompt.ok ? "The agent prompt is empty." : (prompt.problems[0]?.text ?? "Could not fill in the agent prompt."), given, jobs);
+      return;
+    }
+    attempt.agent = agentRules.begin(prompt.value, given);
+  }
   attempt.state = "starting";
   attempt.mayHaveRun = true;
   attempt.quiet = false;
   attempt.launchVersion = (attempt.launchVersion ?? 0) + 1;
   delete attempt.nextTryAt;
+  if (attempt.agent) updateAgent(facts, attempt, { is: "launch" }, given, jobs);
   jobs.push({ do: "launch", attempt: attempt.id, launchVersion: attempt.launchVersion });
 }
 
@@ -549,9 +605,58 @@ function releaseCopy(facts: RunFacts, event: Extract<RunEvent, { is: "release_co
   release(attempt, jobs);
 }
 
+function agentSettings(step: AgentStep): AgentSettings {
+  return {
+    interactive: step.interactive === true,
+    waitMs: parseDuration(step.interaction?.timeout ?? "7d") ?? 7 * 86_400_000,
+    onTimeout: step.interaction?.on_timeout ?? "fail",
+    callLimit: step.max_tool_calls,
+    checkOutput: step.output_schema !== undefined,
+  };
+}
+
+function stopAgent(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
+  updateAgent(facts, attempt, { is: "end", ending: { state: "stopped", reason: "Stopped." } }, given, jobs);
+}
+
+function updateAgent(facts: RunFacts, attempt: Attempt, event: AgentEvent, given: Given, jobs: RunJob[]) {
+  const step = entryOf(facts, attempt.step)?.step;
+  if (!attempt.agent || step?.type !== "agent" || attempt.state === "collecting" || good(attempt)) return;
+  const before = attempt.state;
+  const changed = agentRules.next(attempt.agent, event, agentSettings(step), given);
+  attempt.agent = changed.facts;
+  for (const job of changed.jobs) jobs.push({ ...job, attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0 });
+  attempt.quiet = changed.facts.box === "off";
+  attempt.state = agentRules.state(changed.facts);
+  if (attempt.state === "collecting" && changed.facts.result) {
+    attempt.output = changed.facts.result.output;
+    jobs.push({ do: "collect", attempt: attempt.id });
+  }
+  if ((attempt.state === "lost" || attempt.state === "failed" || attempt.state === "stopped") && before !== attempt.state) {
+    finish(facts, attempt, attempt.state, changed.facts.ending?.reason ?? "The agent could not go on.", given, jobs, event.is === "gone" && event.filesUnsafe === true);
+  }
+  if (attempt.state === "replaced" && event.is === "gone") jobs.push({ do: "cleanup", attempt: attempt.id });
+}
+
 function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" | "expire_restart" | "release_copy" }>, given: Given, jobs: RunJob[]) {
   const attempt = facts.attempts.find((entry) => entry.id === event.attempt);
   if (!attempt) return;
+  if (event.is === "agent") {
+    if ("launchVersion" in event && event.launchVersion !== attempt.launchVersion) return;
+    if (!("launchVersion" in event) && !current(facts).some((item) => item.id === attempt.id)) return;
+    updateAgent(facts, attempt, event.event, given, jobs);
+    return;
+  }
+  if (attempt.agent && attempt.state !== "collecting") {
+    // The same agent attempt can have more than one execution. Only the launch refusal already carries a version.
+    if (event.is === "refused") {
+      if (event.launchVersion !== attempt.launchVersion) return;
+      if (attempt.launchVersion === 1 && attempt.agent.box === "starting") attempt.mayHaveRun = false;
+      updateAgent(facts, attempt, { is: "gone", spool: "read", ...(!event.again && { ending: { state: "failed", reason: event.reason } }) }, given, jobs);
+      return;
+    }
+    if (event.is === "ended" || event.is === "never_started" || event.is === "quiet" || event.is === "started") return;
+  }
   if (event.is === "approval_decided" || event.is === "approval_expired") {
     if (attempt.state !== "waiting_input" || !attempt.approval) return;
     if (event.is === "approval_expired" && (attempt.approval.until === undefined || given.now < attempt.approval.until)) return;
@@ -632,7 +737,8 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
       const limit = tryLimit(step?.type === "script" ? step : undefined);
       if (
         entry?.group &&
-        step?.type === "script" &&
+        step &&
+        step.type !== "approval" &&
         step.continue_on_error &&
         step.workspace !== "none" &&
         !event.filesUnsafe &&
@@ -653,7 +759,7 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
   if (event.is === "publishing" && !attempt.publication) {
     attempt.publication = "publishing";
     const step = entryOf(facts, attempt.step)?.step;
-    if (step?.type === "script" && step.workspace !== "none") attempt.publicationFile = fileId.parse(given.newId());
+    if (step && step.type !== "approval" && step.workspace !== "none") attempt.publicationFile = fileId.parse(given.newId());
     job("publish");
   }
   if (event.is === "publish_failed" && attempt.publication === "publishing") {
@@ -701,7 +807,7 @@ export const runRules: RunRules = {
     const next: RunFacts = { ...facts, attempts: facts.attempts.map((attempt) => ({ ...attempt })) };
     const jobs: RunJob[] = [];
     if (event.is === "tap") {
-      const result = tap(next, event, given.now, jobs);
+      const result = tap(next, event, given, jobs);
       if (!result.ok) return result;
     } else if (event.is === "time") tick(next, given, jobs);
     else if (event.is === "expire_restart") expireRestart(next, given.now, jobs);

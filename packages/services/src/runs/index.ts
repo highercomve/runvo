@@ -109,7 +109,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         return row ? ok(runView(tx, row)) : missing();
       });
     },
-    async "run.press"(who, { id, button, step, basis }, request) {
+    async "run.press"(who, { id, button, step, basis, sendAgain }, request) {
       const pressed = store.change((tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
@@ -124,7 +124,14 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           if (started.value.checking) checking = started.value.checking;
           else shown = started.value.run;
         } else {
-          const event = { is: "tap" as const, button, by: who.actor, basis: basis === String(row.facts.basis) ? row.facts.basis : -1, ...(step && { step }) };
+          const event = {
+            is: "tap" as const,
+            button,
+            by: who.actor,
+            basis: basis === String(row.facts.basis) ? row.facts.basis : -1,
+            ...(step && { step }),
+            ...(sendAgain !== undefined && { sendAgain }),
+          };
           // Every button that lets steps begin needs the key. Who already stands in line keeps the place.
           const begins = button === "resume_run" || button === "resume_step" || button === "restart_step" || button === "continue_anyway";
           const takesKey = begins && row.queueState !== "holder" && row.queueState !== "waiting";

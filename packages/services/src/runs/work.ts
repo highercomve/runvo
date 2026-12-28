@@ -1,4 +1,4 @@
-import { type Attempt, type AttemptId, type ExecutionId, type FileId, type RunJob, reached } from "@runvo/core";
+import { type AgentJob, type Attempt, type AttemptId, type ExecutionId, type FileId, type RunJob, reached } from "@runvo/core";
 import { type Ports, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
 import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
@@ -30,7 +30,7 @@ const REFUSED = {
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
-type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval">;
+type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval" | AgentJob["do"]>;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
 export function makeWork(ports: Ports, all: () => Services) {
@@ -279,6 +279,13 @@ export function makeWork(ports: Ports, all: () => Services) {
         return task.done((tx) => run && void apply(tx, clock, run, { is: "resume_expired", attempt: job.attempt }));
       case "expire_approval":
         return task.done((tx) => run && void apply(tx, clock, run, { is: "approval_expired", attempt: job.attempt }));
+      case "agent_check_output":
+      case "agent_command":
+      case "agent_open":
+      case "agent_close":
+      case "agent_time":
+      case "agent_stop":
+        throw new Error("The agent worker is unavailable.");
       // Jobs of other modules. Each may be repeated, and throws if it must be tried again.
       case "prepare_image":
       case "lock_runner":

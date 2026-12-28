@@ -1,5 +1,6 @@
 // R2 may extend the events, facts and jobs in this file while it builds `RunRules`; nobody else changes it.
 import { z } from "zod";
+import type { AgentEvent, AgentFacts, AgentJob } from "./agents";
 import type { AttemptId, FileId, Given, Result, RunId, Time, UserId } from "./base";
 import type { Compiled, StepName, Value } from "./pipeline";
 
@@ -25,6 +26,7 @@ export type Attempt = {
   when?: { run: boolean; saw: Record<string, unknown> };
   quiet: boolean;
   output?: string;
+  agent?: AgentFacts;
   approval?: { message: string; shown: { name: string; value: string }[]; until?: Time; answer?: "approved" | "rejected"; comment?: string; by?: Actor; at?: Time };
   files?: FileId;
   epochConfirmed?: boolean;
@@ -49,7 +51,7 @@ export type RunFacts = {
   wantStop: boolean /** Newest attempt of a step last. */;
   attempts: Attempt[] /** Goes up whenever a button could mean something else. */;
   basis: number;
-  restart?: { step: StepName; steps?: StepName[]; resume: boolean; held?: StepName[] };
+  restart?: { step: StepName; steps?: StepName[]; resume: boolean; sendAgain?: boolean; held?: StepName[] };
   restarting?: StepName;
   restartingSteps?: StepName[];
   groupWhen?: Record<string, Record<number, { run: boolean; saw: Record<string, unknown>; reason?: string }>>;
@@ -58,9 +60,17 @@ export type RunFacts = {
 };
 export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway"]);
 export type ButtonName = z.infer<typeof buttonName>;
-export type Button = { name: ButtonName; step?: StepName /** Steps that started or may have, and would run again. The page shows them. */; runsAgain: StepName[]; warning?: string };
+export type Button = {
+  name: ButtonName;
+  step?: StepName /** Steps that started or may have, and would run again. The page shows them. */;
+  runsAgain: StepName[];
+  warning?: string;
+  needsSendAgain?: true;
+};
 export type RunEvent =
-  | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number }
+  | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number; sendAgain?: boolean }
+  | { is: "agent"; attempt: AttemptId; launchVersion: number; event: Extract<AgentEvent, { is: "spool" | "gone" | "command_refused" | "output_checked" }> }
+  | { is: "agent"; attempt: AttemptId; event: Exclude<AgentEvent, { is: "launch" | "spool" | "gone" | "command_refused" | "output_checked" }> }
   | { is: "admitted" | "started" | "quiet" | "stop_confirmed" | "epoch_confirmed"; attempt: AttemptId }
   /** Echo `launchVersion` from the launch job so a late refusal cannot settle a later dispatch. */
   | { is: "refused"; attempt: AttemptId; reason: string; again: boolean; launchVersion?: number }
@@ -80,6 +90,7 @@ export type RunEvent =
   | { is: "time" };
 /** What must be done after the transaction. Saved together with the change, so a crash can't lose one. */
 export type RunJob =
+  | (AgentJob & { attempt: AttemptId; launchVersion: number })
   | { do: "launch"; attempt: AttemptId; launchVersion?: number }
   | { do: "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup" | "release_files"; attempt: AttemptId }
   | { do: "expire_resume"; attempt: AttemptId; at: Time }
