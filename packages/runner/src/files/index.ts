@@ -6,6 +6,7 @@ import { id, ok, reached, refuse } from "@runvo/core";
 import { SHIM_FOLDER } from "@runvo/protocol";
 import type { RunnerSettings, StartHelper, StepFiles } from "../interfaces";
 import { artifactCount, helperCommand, helperDone } from "./helper";
+import { shareUnchanged } from "./share";
 import { errorCode, removeTree, repairAccess, statIfPresent, syncDirectory, syncTree } from "./tree";
 
 const workspaceLimit = 20_000_000_000;
@@ -120,7 +121,13 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     return refuse("invalid", path.startsWith('"') && path.endsWith('"') && path.length < 5_000 ? `Cannot use ${path}.` : `The file helper could not ${mode} the files.`);
   };
 
-  const makeCopy = async (execution: ExecutionId, source?: string, limit = workspaceLimit): Promise<Result<null>> => {
+  /** The published files that a copy began with, also over several attempts. */
+  const inputOf = async (folder: string): Promise<FileId | undefined> => {
+    const note = join(folder, "input");
+    return (await statIfPresent(note)) ? fileId.parse(await readFile(note, "utf8")) : undefined;
+  };
+
+  const makeCopy = async (execution: ExecutionId, from?: { folder: string; input: FileId | undefined }, limit = workspaceLimit): Promise<Result<null>> => {
     const base = attempt(execution);
     const target = copy(execution);
     if (await statIfPresent(target)) return ok(null);
@@ -131,13 +138,15 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     await directory(staging);
     const workspace = join(staging, "workspace");
     await directory(workspace, true);
-    if (source) {
+    if (from) {
+      const source = join(from.folder, "workspace");
       if (!(await statIfPresent(source))?.isDirectory()) return refuse("not_found", "The step's input files are missing.");
       const copied = await helper("copy", limit, source, workspace);
       if (!copied.ok) {
         await removeTree(staging);
         return copied;
       }
+      if (from.input) await writeFile(join(staging, "input"), from.input, { flag: "wx" });
     }
     await writeFile(join(staging, "owner"), execution, { flag: "wx" });
     await syncTree(staging);
@@ -215,8 +224,9 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             supplied.push(volume);
           }
           const { from, goOnWith } = spec.files;
-          const input = workspace && goOnWith ? join(copy(goOnWith), "workspace") : from === "empty" || from === "none" ? undefined : join(generation(from), "workspace");
-          if (workspace && goOnWith && input) await repairAccess(input, true);
+          if (workspace && goOnWith) await repairAccess(join(copy(goOnWith), "workspace"), true);
+          const input =
+            workspace && goOnWith ? { folder: copy(goOnWith), input: await inputOf(copy(goOnWith)) } : from === "empty" || from === "none" ? undefined : { folder: generation(from), input: from };
           const prepared = await makeCopy(spec.execution, input, Math.min(spec.limits.diskMb * 1_000_000, workspaceLimit));
           if (!prepared.ok) return prepared;
           await directory(results, true);
@@ -312,6 +322,8 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             if (!hash.ok) return hash;
             if (!/^[0-9a-f]{64}$/.test(hash.value)) return refuse("unavailable", "The file helper returned an invalid hash. Try again.");
             await writeFile(receipt, hash.value);
+            const input = await inputOf(path);
+            if (input) await shareUnchanged(join(path, "workspace"), join(generation(input), "workspace"), join(path, "sharing"));
             return hash;
           });
           return moved.ok ? ok({ hash: moved.value }) : moved;
@@ -341,7 +353,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     copy: (from, to) =>
       separate(to, async () => {
         try {
-          return await makeCopy(to, join(generation(from), "workspace"));
+          return await makeCopy(to, { folder: generation(from), input: from });
         } catch (error) {
           return failed(error, "The step's input files could not be copied.");
         }

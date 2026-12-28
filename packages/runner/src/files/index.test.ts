@@ -51,6 +51,13 @@ function launch(execution = executionId()) {
   });
 }
 
+async function prepareNext(files: ReturnType<typeof makeStepFiles>, from: ReturnType<typeof fileId>) {
+  const spec = launch();
+  spec.files.from = from;
+  expect((await files.prepare(spec, [])).ok).toBe(true);
+  return spec;
+}
+
 test("a failed hash leaves the copy in place and interrupted moves can be retried in both directions", async () => {
   const spec = launch();
   const { execution } = spec;
@@ -265,6 +272,21 @@ dockerTest.each(["hard link", "byte-valued name"])(
       }
       const nextGeneration = fileId();
       expect(await files.publish(next.execution, nextGeneration)).toEqual(published);
+      if (kind === "hard link") return;
+      // Unchanged files take their room once, however many steps go by, and also after a Resume.
+      const resumed = launch();
+      resumed.files.goOnWith = (await prepareNext(files, nextGeneration)).execution;
+      expect((await files.prepare(resumed, [])).ok).toBe(true);
+      await writeFile(join(root, "attempts", resumed.execution, "copy", "workspace", "data"), "changed");
+      const last = fileId();
+      expect((await files.publish(resumed.execution, last)).ok).toBe(true);
+      const at = (file: string) => join(root, "generations", file, "workspace");
+      const inode = async (path: string | Buffer) => (await stat(path)).ino;
+      expect(await inode(rawPath(at(last)))).toBe(await inode(rawPath(at(nextGeneration))));
+      await files.remove({ files: [nextGeneration] });
+      expect(await readFile(rawPath(at(last)), "utf8")).toBe("raw name");
+      expect(await readFile(join(at(generation), "data"), "utf8")).toBe("keep");
+      expect(await readFile(join(at(last), "data"), "utf8")).toBe("changed");
     });
   },
   60_000,
