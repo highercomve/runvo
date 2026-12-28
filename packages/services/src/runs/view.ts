@@ -151,7 +151,9 @@ function stepView(
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
     ...(current && { currentExecution: current.id }),
-    ...(used?.memories?.entries.length && { memories: used.memories.entries.map(({ title }) => title) }),
+    ...((used?.memories?.entries.length || used?.fittingKnowledge?.length) && {
+      memories: [...new Set([...(used?.memories?.entries ?? []), ...(used?.fittingKnowledge ?? [])].map(({ title }) => title))],
+    }),
     ...(used?.skills?.entries.length && { skills: used.skills.entries.map(({ name }) => name) }),
     ...(attempt &&
       agentView(

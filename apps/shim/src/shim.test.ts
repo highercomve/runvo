@@ -342,7 +342,7 @@ test("a stalled startup file reader is killed at the verification deadline", asy
   expect(at.agents()).toEqual([]);
 });
 
-test("remember is offered only in suggest mode, spools while the server is away, and does not block finish", async () => {
+test("legacy remember spools while the server is away and does not block finish", async () => {
   const startTool = (at: ReturnType<typeof lab>, suggest: boolean, socket = `runvo-lab-${at.folder}`) => {
     const child = Bun.spawn([process.execPath, join(import.meta.dir, "ask.ts"), socket, ...(suggest ? ["--remember"] : [])], { stdin: "pipe", stdout: "pipe" });
     const lines = child.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
@@ -414,5 +414,46 @@ test("remember is offered only in suggest mode, spools while the server is away,
     expect(back.heard.filter(({ is }) => is === "remember")).toEqual(at.events().filter(({ is }) => is === "remember"));
   } finally {
     await tool.close();
+  }
+});
+
+test("read mode offers reading and feedback, and times out when knowledge is unavailable", async () => {
+  const at = lab({ knowledge: "read" });
+  at.start();
+  const server = await line(at.folder);
+  expect(await server.ask({ do: "message", text: "until carry-on" })).toEqual(done);
+  await until("the turn starts", () => at.count("turn_began") === 1);
+  const helper = Bun.spawn([process.execPath, join(import.meta.dir, "ask.ts"), `runvo-lab-${at.folder}`, "--knowledge=read"], { stdin: "pipe", stdout: "pipe" });
+  const lines = helper.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
+  let pending = "";
+  function send(id: number, method: string, params?: object) {
+    helper.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    helper.stdin.flush();
+  }
+  async function reply() {
+    while (!pending.includes("\n")) {
+      const { done, value } = await lines.next();
+      if (done) throw new Error("The helper closed before replying.");
+      pending += value;
+    }
+    const end = pending.indexOf("\n");
+    const response = JSON.parse(pending.slice(0, end));
+    pending = pending.slice(end + 1);
+    return response;
+  }
+  try {
+    send(1, "tools/list");
+    const listed = await reply();
+    expect(listed.result.tools.map(({ name }: { name: string }) => name)).toEqual(["ask_human", "search_knowledge", "read_knowledge", "ask_history", "knowledge_feedback"]);
+    const start = performance.now();
+    send(2, "tools/call", { name: "search_knowledge", arguments: { words: "build" } });
+    send(3, "tools/call", { name: "ask_history", arguments: {} });
+    const received = [await reply(), await reply()];
+    expect(received.map(({ id }) => id).sort()).toEqual([2, 3]);
+    for (const { result } of received) expect(result).toEqual({ content: [{ type: "text", text: "Not available now, go on without it" }], isError: true });
+    expect(performance.now() - start).toBeLessThan(15_000);
+  } finally {
+    helper.stdin.end();
+    await helper.exited;
   }
 });

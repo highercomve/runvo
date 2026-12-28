@@ -649,3 +649,72 @@ test("a portable backup keeps project footer approval and the GitLab host and ac
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("backup and restore keep knowledge sources, uses, links and the search index", async () => {
+  const base = makeTemp();
+  const src = setupSource(base);
+  const project = id<"project">().parse(Bun.randomUUIDv7());
+  const first = id<"knowledge">().parse(Bun.randomUUIDv7());
+  const second = id<"knowledge">().parse(Bun.randomUUIDv7());
+  const run = id<"run">().parse(Bun.randomUUIDv7());
+  const attempt = id<"attempt">().parse(Bun.randomUUIDv7());
+  const actor = { service: "app", id: "test" } as const;
+  try {
+    src.store.change((tx) => {
+      tx.table("projects").add({ id: project, name: "Cache", createdAt: 1, createdBy: actor });
+      for (const item of [first, second]) {
+        tx.table("knowledge_items").add({ id: item, project_id: project, kind: "finding", state: "in_use", topic: "packing", version: 1, created_at: 1 });
+        tx.table("knowledge_versions").add({
+          id: `${item}/1`,
+          item_id: item,
+          version: 1,
+          title: "Compress records",
+          body: "Use the tar archive.",
+          applies_when: "When making a snapshot.",
+          actor,
+          created_at: 1,
+        });
+      }
+      tx.table("knowledge_sources").add({ id: "source", item_id: first, kind: "link", ref: "https://example.com/archives", version: 1, seen_at: 1 });
+      tx.table("knowledge_links").add({ id: "link", from_id: first, to_id: second, relation: "supports" });
+      tx.table("knowledge_uses").add({
+        id: "use",
+        item_id: first,
+        version: 1,
+        run_id: run,
+        attempt_id: attempt,
+        step_id: "build",
+        at: 2,
+        how: "given",
+        verdict: "helped",
+        sentence: "The archive was smaller.",
+      });
+    });
+    const file = join(base, "knowledge.rvb");
+    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    const extracted = join(base, "extracted");
+    const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
+    if (!verified.ok) throw new Error("Could not read the backup");
+    const database = join(extracted, "app", "app.db");
+    expect(prepareRestoredStore({ database, installation: "restored", keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 1000 }).ok).toBe(true);
+    const store = openStore(database, 0, "restored");
+    try {
+      store.read((tx) => {
+        expect(
+          tx
+            .searchKnowledge?.({ project, words: "packing compress", limit: 10 })
+            .map(({ id }) => id)
+            .sort(),
+        ).toEqual([first, second].sort());
+        expect(tx.table("knowledge_sources").get("source")?.item_id).toBe(first);
+        expect(tx.table("knowledge_links").get("link")?.to_id).toBe(second);
+        expect(tx.table("knowledge_uses").get("use")?.verdict).toBe("helped");
+      });
+    } finally {
+      store.close();
+    }
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

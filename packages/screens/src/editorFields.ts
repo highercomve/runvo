@@ -40,7 +40,7 @@ export const agentFields = [
   describe("model", "Model", "choice", "What it does"),
   describe("effort", "Effort", "choice", "What it does"),
   describe("output_schema", "Answer as fields", "code", "What it does"),
-  describe("knowledge", "Knowledge", "choice", "Knowledge and tools", "Suggest means you review what the agent wants to remember."),
+  describe("knowledge", "Knowledge", "choice", "Knowledge and tools", "Read is the default. Suggest lets the agent send entries and changes for your review."),
   describe("max_tool_calls", "Tool calls at most", "number", "Limits and files"),
   describe("interactive", "Stays open", "switch", "When it needs you"),
   ...working,

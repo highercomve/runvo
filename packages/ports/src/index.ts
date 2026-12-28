@@ -2,7 +2,7 @@
 import type { AgentCatalog, Backend, Push, Vault } from "./outside";
 import type { Clock, Files, LogStore, Store } from "./store";
 
-export { explainerHosts, RUNNER_PROTOCOL_VERSION, type ShimAnswer, type ShimCommand, type ShimEvent, type ShimLine, type Terminal } from "@runvo/protocol";
+export { explainerHosts, type KnowledgeReply, type KnowledgeRequest, RUNNER_PROTOCOL_VERSION, type ShimAnswer, type ShimCommand, type ShimEvent, type ShimLine, type Terminal } from "@runvo/protocol";
 export * from "./outside";
 export * from "./rows";
 export * from "./store";

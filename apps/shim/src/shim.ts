@@ -4,8 +4,20 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { AgentDriver, AgentProcess, AgentSession, Said } from "@runvo/agents";
-import { id, memoryText, REQUEST_LIMIT, reached, sessionTurn } from "@runvo/core";
-import { AGENT_HOMES, explainerCredential, SHIM_FILES, type ShimAnswer, type ShimCommand, type ShimEvent, shimCommand, shimStart } from "@runvo/protocol";
+import { id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
+import {
+  AGENT_HOMES,
+  explainerCredential,
+  KNOWLEDGE_UNAVAILABLE,
+  knowledgeReply,
+  knowledgeRequest,
+  SHIM_FILES,
+  type ShimAnswer,
+  type ShimCommand,
+  type ShimEvent,
+  shimCommand,
+  shimStart,
+} from "@runvo/protocol";
 import { z } from "zod";
 import { maskCredentials } from "./credentials";
 import { openLines } from "./files";
@@ -47,7 +59,7 @@ const SPOOL_LIMIT = 200 * 1024 * 1024;
 /** Kept free in the spool for its last event. */
 const LAST_EVENT = 200;
 const HANDED = "Handed over. It is used only if the owner approves it";
-const suggestion = z.strictObject({ remember: memoryText, delivery: z.string().min(1).max(200) });
+const suggestion = z.strictObject({ remember: memoryText, delivery: z.string().regex(/^[a-f0-9]{64}$/) });
 /** As the program `timeout` says it. */
 const TIMED_OUT = 124;
 
@@ -76,7 +88,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
   const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
-  const askCommand = start.remember ? [...around.askCommand, "--remember"] : around.askCommand;
+  const mode = start.knowledge;
+  const askCommand = mode && mode !== "off" ? [...around.askCommand, `--knowledge=${mode}`] : start.remember && mode === undefined ? [...around.askCommand, "--remember"] : around.askCommand;
   let sessionCheck = start.session ? start.sessionCheck : { turns: [] };
   let ownerAnswer = false;
   for (const event of spool.old) {
@@ -267,6 +280,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   // Sockets
   const servers: Server[] = [];
   const sockets = new Set<Socket>();
+  const controls = new Set<Socket>();
+  const replies = new Map<string, (value: unknown) => void>();
   function listenAt(path: string, onSocket: (socket: Socket) => void) {
     const server = createServer((socket) => {
       sockets.add(socket);
@@ -307,7 +322,15 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         const first = hello.safeParse(value);
         const given = Buffer.from(first.data?.token ?? "");
         known = first.success && given.length === token.length && timingSafeEqual(given, token);
-        return known && first.data ? follow(socket, first.data.after) : void socket.destroy();
+        if (!known || !first.data) return void socket.destroy();
+        controls.add(socket);
+        socket.on("close", () => controls.delete(socket));
+        return follow(socket, first.data.after);
+      }
+      if (typeof value === "object" && value !== null && "knowledgeReply" in value) {
+        const reply = knowledgeReply.safeParse(value.knowledgeReply);
+        if (reply.success) replies.get(reply.data.id)?.(reply.data);
+        return;
       }
       const command = shimCommand.safeParse(value);
       if (!command.success) return void socket.destroy();
@@ -329,7 +352,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   function handOver(value: unknown): { sent: boolean; text: string } {
     if (typeof value !== "object" || value === null || !("remember" in value)) return ask(value);
     const parsed = suggestion.safeParse(value);
-    if (!start.remember || !parsed.success) return { sent: false, text: "This memory could not be handed over. Check the fields and their lengths." };
+    if (!start.remember || mode !== undefined || !parsed.success) return { sent: false, text: "This memory could not be handed over. Check the fields and their lengths." };
     const { remember: text, delivery } = parsed.data;
     if (delivered.has(delivery)) return { sent: true, text: HANDED };
     if (cut || !progress.active || !record({ is: "remember", call: id<"knowledge">().parse(Bun.randomUUIDv7()), delivery, text }))
@@ -340,7 +363,30 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   /** Anything of the agent can talk here, so it can only ask or suggest. */
   function onAgent(socket: Socket) {
     if (sockets.size > 100) return void socket.destroy();
-    readLines(socket, 64 * 1024, (value) => socket.end(`${JSON.stringify(handOver(value))}\n`));
+    let asked = false;
+    readLines(socket, 64 * 1024, (value) => {
+      if (asked) return socket.destroy();
+      asked = true;
+      if (typeof value !== "object" || value === null || !("knowledge" in value)) return socket.end(`${JSON.stringify(handOver(value))}\n`);
+      const request = knowledgeRequest.safeParse(value.knowledge);
+      if (!request.success || cut || !progress.active || !mode || mode === "off" || (mode !== "suggest" && suggestsKnowledge(request.data.tool))) {
+        return socket.end(`${JSON.stringify({ sent: false, text: "This knowledge tool is unavailable for this step." })}\n`);
+      }
+      const id = request.data.id;
+      if (replies.has(id)) return socket.end(`${JSON.stringify({ sent: false, text: KNOWLEDGE_UNAVAILABLE })}\n`);
+      const timer = setTimeout(() => replies.get(id)?.({ sent: false, text: KNOWLEDGE_UNAVAILABLE }), 10_000);
+      const send = (reply: unknown) => {
+        replies.delete(id);
+        clearTimeout(timer);
+        socket.end(`${JSON.stringify(reply)}\n`);
+      };
+      replies.set(id, send);
+      socket.once("close", () => {
+        if (replies.get(id) === send) replies.delete(id);
+        clearTimeout(timer);
+      });
+      for (const control of controls) control.write(`${JSON.stringify({ knowledge: request.data })}\n`);
+    });
   }
 
   const alive = () => {
@@ -405,6 +451,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       folder: start.explainer ? "/tmp" : around.workspace,
       ...(start.explainer ? { explainer: true, explainerWorkspace: around.workspace } : { tools: { name: "runvo", command: askCommand } }),
       ...(start.memoryIndex && { memoryIndex: start.memoryIndex }),
+      ...(start.knowledgeNotes && { knowledgeNotes: start.knowledgeNotes }),
       spawn(command, options) {
         if (cut) throw new Error("The shim has stopped.");
         const started = around.spawn(command, { ...options, env: { ...start.env, ...options.env } });

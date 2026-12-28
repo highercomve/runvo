@@ -40,7 +40,7 @@ test("saved agents pin the CLI, model, schema, tools and limits, with a step pro
   expect(await f.saveAgent({ cli: "claude", tools: ["unknown"] })).toMatchObject({ ok: false });
   expect(await f.saveAgent({ cli: "claude", output_schema: { unknown: true } })).toMatchObject({ ok: false });
   const schema = { type: "object", properties: { passed: { type: "boolean" } }, required: ["passed"] };
-  value(await f.saveAgent({ cli: "claude", model: "best", effort: "high", instructions: "Review this.", output_schema: schema, timeout: "5m", max_tool_calls: 20 }));
+  value(await f.saveAgent({ cli: "claude", model: "best", effort: "high", instructions: "Review this.", output_schema: schema, timeout: "5m", max_tool_calls: 20, knowledge: "suggest" }));
   const source = yaml("reviewer@1", "    prompt: Focus on tests.\n    timeout: 1m\n    max_tool_calls: 19\n    env: { REGION: west }\n    interaction: { permissions: ask }\n    knowledge: off\n");
   const saved = value(await f.savePipeline(source));
   expect(value(await f.services.pipelines["pipeline.get"](who, { id: saved.id }, f.next())).yaml).toBe(source);
@@ -58,6 +58,8 @@ test("saved agents pin the CLI, model, schema, tools and limits, with a step pro
     interaction: { permissions: "ask" },
     knowledge: "off",
   });
+  const inheriting = value(await f.savePipeline(yaml("reviewer@1")));
+  expect(value(f.services.pipelines.compiled(inheriting.id)).compiled.steps[0]?.step).toMatchObject({ knowledge: "suggest" });
   const conditional = (field: string) => yaml() + `  - id: next\n    type: approval\n    message: Go on?\n    when: { steps.review.output.${field}: true }\n`;
   expect(await f.savePipeline(conditional("passed"))).toMatchObject({ ok: true });
   expect(await f.savePipeline(conditional("unknown"))).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("output_schema") }] });

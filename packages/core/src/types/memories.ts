@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { KnowledgeId, ProjectId, RunId, Time } from "./base";
+import { type KnowledgeKind, knowledgeState, type Source } from "./later";
 import type { StepName } from "./pipeline";
 
 const breaks = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
@@ -19,12 +20,15 @@ export const memoryText = z.strictObject({
     .refine((text) => !!text.trim()),
 });
 export type MemoryText = z.infer<typeof memoryText>;
-export const memoryState = z.enum(["suggested", "in_use", "rejected", "retired"]);
+export const memoryState = knowledgeState;
 export type MemoryState = z.infer<typeof memoryState>;
 export type Memory = MemoryText & {
   id: KnowledgeId;
   project: ProjectId | null;
-  kind: "lesson";
+  kind: KnowledgeKind;
+  topic?: string;
+  sources?: Source[];
+  proposal?: { action: string; before: MemoryText; targetProject?: ProjectId | null; otherTitle?: string; reason: string };
   state: MemoryState;
   version: number;
   origin?: { run: RunId; step: StepName };

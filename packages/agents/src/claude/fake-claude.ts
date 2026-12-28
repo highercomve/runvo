@@ -59,10 +59,10 @@ const request = (value: object) => {
 const server = field(parse(option("--mcp-config") ?? ""), "mcpServers", "runvo");
 let tools: ReturnType<typeof startTools> | undefined;
 const startTools = () => Bun.spawn([String(field(server, "command")), ...(field(server, "args") as string[])], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-const rpc = (method: string, params: object) => {
+const rpc = (method: string, params: object, requestId = ++number) => {
   const { promise, resolve } = Promise.withResolvers<unknown>();
-  answers.set(String(++number), resolve);
-  tools?.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: number, method, params })}\n`);
+  answers.set(String(requestId), resolve);
+  tools?.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params })}\n`);
   tools?.stdin.flush();
   return promise;
 };
@@ -153,15 +153,21 @@ const steps: Record<string, (rest: string) => unknown> = {
   until: async (name) => {
     while (!existsSync(name)) await Bun.sleep(5);
   },
-  ask: async (json) => {
+  ask: (json) => steps.mcp?.(JSON.stringify({ name: "ask_human", arguments: parse(json) })),
+  mcp: async (json) => {
     if (!tools) {
       tools = startTools();
       void hear(tools);
       await rpc("initialize", { protocolVersion: "2025-06-18" });
     }
     const call = id("toolu");
-    assistant({ type: "tool_use", id: call, name: "mcp__runvo__ask_human", input: parse(json) });
-    result(call, field(await rpc("tools/call", { name: "ask_human", arguments: parse(json) }), "content"));
+    const parsed = parse(json);
+    const name = field(parsed, "name");
+    const args = field(parsed, "arguments");
+    const requestId = field(parsed, "requestId");
+    assistant({ type: "tool_use", id: call, name: `mcp__runvo__${String(name)}`, input: args });
+    const response = await rpc("tools/call", { name, arguments: args }, typeof requestId === "number" ? requestId : undefined);
+    result(call, field(response, "content"), field(response, "isError") === true);
   },
   /** Something runs on after the turn, as with `&`. */
   leave: (command) => void Bun.spawn(["setsid", "sh", "-c", command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref(),

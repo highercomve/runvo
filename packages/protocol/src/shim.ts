@@ -1,6 +1,6 @@
 // The line between the server and a working agent.
 import type * as c from "@runvo/core";
-import { id } from "@runvo/core";
+import { id, knowledgeMode, knowledgeTool } from "@runvo/core";
 import { z } from "zod";
 
 /** Commands have ids; the shim keeps its decision for each on disk and repeats it. `turn` is the last turn the server knew of when it decided. */
@@ -49,7 +49,14 @@ export type ShimEvent = { number: number; at: c.Time } & (
   /** The spool had no room for what came next. Always the last event: the shim ends everything, and a turn stays open. */
   | { is: "log_limit" }
 );
+export const knowledgeRequest = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), tool: knowledgeTool, args: z.unknown() });
+export type KnowledgeRequest = z.infer<typeof knowledgeRequest>;
+export const knowledgeReply = z.strictObject({ id: z.string().min(1).max(200), sent: z.boolean(), text: z.string().max(8192) });
+export type KnowledgeReply = z.infer<typeof knowledgeReply>;
+export const KNOWLEDGE_UNAVAILABLE = "Not available now, go on without it";
+
 export interface ShimLine {
+  knowledge?(handle: (request: KnowledgeRequest) => Omit<KnowledgeReply, "id">): void;
   send(command: ShimCommand): Promise<ShimAnswer>;
   /** What came after that number, then what comes. Ends when the shim or the line is gone. */
   events(after: number): AsyncIterable<ShimEvent>;
@@ -74,6 +81,8 @@ export const shimStart = z.strictObject({
   permissions: z.enum(["allow", "ask"]),
   explainer: z.literal(true).optional(),
   remember: z.literal(true).optional(),
+  knowledge: knowledgeMode.optional(),
+  knowledgeNotes: z.string().max(8192).optional(),
   memoryIndex: z
     .string()
     .max(16 * 1024)
@@ -99,4 +108,4 @@ export const SHIM_FILES = {
 } as const;
 /** The socket speaks JSON, one value per line. The first line must be `{ token, after }`; then the shim sends every event after that number and answers each command. */
 export type ShimHello = { token: string; after: number };
-export type ShimSays = { event: ShimEvent } | { answer: { id: string } & ShimAnswer };
+export type ShimSays = { event: ShimEvent } | { answer: { id: string } & ShimAnswer } | { knowledge: KnowledgeRequest };

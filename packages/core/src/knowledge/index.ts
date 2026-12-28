@@ -1,5 +1,6 @@
 import { utf8Length } from "../pipeline/duration";
 import type { ProjectId, Trust } from "../types";
+import type { KnowledgeState } from "../types/later";
 import type { Memory, MemoryState, MemoryText } from "../types/memories";
 
 export const MEMORY_LIMIT = 200;
@@ -16,9 +17,14 @@ export function isMemoryRead(tool: string, path: unknown): boolean {
 }
 export const maySuggest = (mode: string | undefined, trust: Trust) => mode === "suggest" && trust === "trusted";
 export const requestsFull = (open: number, all: number) => open >= REQUEST_LIMIT.open || all >= REQUEST_LIMIT.all;
-export function memoryMove(state: MemoryState, action: "approve" | "reject" | "retire" | "edit" | "move" | "restore"): MemoryState | undefined {
+export const knowledgeSuggestion = (rejectedSource: boolean): KnowledgeState | undefined => (rejectedSource ? undefined : "suggested");
+export const knowledgeVisible = (state: KnowledgeState) => state === "in_use";
+export const KNOWLEDGE_REVIEW_AGE = 90 * 24 * 60 * 60 * 1000;
+export const knowledgeAged = (state: KnowledgeState, used: boolean, confirmed: number, now: number) => knowledgeVisible(state) && used && now - confirmed >= KNOWLEDGE_REVIEW_AGE;
+export function memoryMove(state: MemoryState, action: "approve" | "reject" | "retire" | "edit" | "move" | "restore" | "still_true" | "expire"): MemoryState | undefined {
+  if (state === "still_true") return action === "still_true" || action === "edit" ? "in_use" : action === "retire" ? "retired" : undefined;
   if (state === "suggested") return action === "approve" ? "in_use" : action === "reject" ? "rejected" : undefined;
-  if (state === "in_use") return action === "retire" ? "retired" : ["edit", "move", "restore"].includes(action) ? "in_use" : undefined;
+  if (state === "in_use") return action === "expire" ? "still_true" : action === "retire" ? "retired" : ["edit", "move", "restore"].includes(action) ? "in_use" : undefined;
 }
 
 export const mayMoveMemory = (from: ProjectId | null, to: ProjectId | null) => from === null || to === null || from === to;
@@ -27,9 +33,9 @@ export const sameSuggestion = (a: Pick<MemoryText, "title" | "body">, b: Pick<Me
 
 const token =
   /(?:\b(?:gh[pousr]_[\w]{20,}|github_pat_[\w]{20,}|glpat-[\w-]{15,}|xox[baprs]-[\w-]{10,}|sk-(?:(?:proj|ant|svcacct)-[\w-]{24,}|[A-Za-z0-9]{24,})|(?:sk|rk)_(?:live|test)_[\w-]{16,}|AIza[\w-]{35}|npm_[A-Za-z0-9]{36}|(?:AKIA|ASIA)[A-Z0-9]{16})\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b[Bb]earer[ \t]+(?=[\w.\-+/=]*[0-9])[\w.\-+/=]{16,})/;
+export const containsKnowledgeSecret = (text: string, known: (value: string) => boolean) => known(text) || token.test(text);
 export function containsMemorySecret(text: MemoryText, known: (value: string) => boolean): boolean {
-  const parts = [text.title, text.appliesWhen, text.body];
-  return parts.some((part) => known(part) || token.test(part));
+  return [text.title, text.appliesWhen, text.body].some((part) => containsKnowledgeSecret(part, known));
 }
 
 export const memorySubfolder = (project: ProjectId | null) => (project ? `projects/${project}` : "global");

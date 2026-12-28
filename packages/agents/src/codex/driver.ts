@@ -242,7 +242,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
         ...(options.session ? { threadId: options.session, excludeTurns: true } : !options.explainer ? { historyMode: "paginated" } : {}),
         ...(options.model && { model: options.model }),
         cwd: folder,
-        ...(options.memoryIndex && { developerInstructions: options.memoryIndex }),
+        ...((options.memoryIndex || options.knowledgeNotes) && { developerInstructions: [options.memoryIndex, options.knowledgeNotes].filter(Boolean).join("\n\n") }),
         approvalPolicy: options.permissions === "allow" ? "never" : "untrusted",
         approvalsReviewer: "user",
         sandbox: options.explainer ? "read-only" : "danger-full-access",

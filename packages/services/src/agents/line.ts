@@ -1,7 +1,8 @@
-import type { Activity, AttemptId, ExecutionId } from "@runvo/core";
-import type { Mask, Ports, Row, ShimAnswer, ShimCommand, ShimEvent, ShimLine, Tx } from "@runvo/ports";
+import { type Activity, type AttemptId, type ExecutionId, suggestsKnowledge } from "@runvo/core";
+import type { Mask, Ports, ReadTx, Row, ShimAnswer, ShimCommand, ShimEvent, ShimLine, Tx } from "@runvo/ports";
 import { knownSecretIn, maskFor } from "../connections";
 import { memoryRequests, saveSuggestion } from "../knowledge";
+import { knowledgeCall, knowledgeHistoryCall, recordGivenKnowledge } from "../knowledge/tools";
 import { apply, mark } from "../runs/change";
 import { changeLogin, signedIn } from "./logins";
 
@@ -108,12 +109,32 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
       const last = fresh.at(-1);
       if (!last) return;
       if (fresh[0]?.number !== spool + 1) throw new Error("an event of the agent is missing");
+      const ready = fresh.some(({ is }) => is === "ready");
+      if (ready) recordGivenKnowledge(tx, clock, row, row.memories?.entries);
+      // Antigravity receives inline notes with the first prompt, after it reports ready.
+      const heard =
+        row.agent === "agy"
+          ? fresh.some(
+              (event) =>
+                (event.is === "turn_ended" && event.how === "normal") ||
+                (event.is === "activity" && (isCall(event.activity) || ["message", "thinking", "usage", "memory"].includes(event.activity.kind))),
+            )
+          : ready;
+      if (heard) {
+        recordGivenKnowledge(tx, clock, row, row.fittingKnowledge);
+      }
       let { activity } = row;
       for (const event of fresh) {
         if (event.is === "activity") activity = keep(tx, clock.now(), { ...row, activity }, attempt.id, event.activity);
         if (event.is !== "remember") continue;
+        const calls = tx.table("knowledge_calls");
+        const keyOfCall = `${attempt.id}/${event.delivery}`;
+        if (calls.get(keyOfCall)) continue;
         const problem = saveSuggestion(tx, clock, row, run, attempt, event, (text) => mask.text(text) !== text || known?.(text) === true);
-        if (!problem) continue;
+        if (!problem) {
+          calls.add({ id: keyOfCall, project_id: run.project, result: "Handed over. It is used only if the owner approves it" });
+          continue;
+        }
         const key = `remember refusal/${problem}`;
         const previous = tx.table("activities").find({ attempt: attempt.id, key }, { limit: 1 })[0]?.activity.result;
         activity = keep(
@@ -132,7 +153,7 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
           true,
         );
       }
-      mark(tx, id, { spool: last.number, ...(activity && { activity }) });
+      mark(tx, id, { spool: last.number, ...(ready && { observedRunning: true }), ...(activity && { activity }) });
       const tell = (event: ShimEvent, quiet: boolean) => {
         if (event.is === "remember") return;
         const input = event.is === "asks" ? { ...event, memories: memoryRequests(tx, attempt) } : event;
@@ -210,6 +231,38 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
       let end = () => {};
       try {
         const line = await backend.connect_shim(id);
+        line.knowledge?.((request) => {
+          try {
+            const context = (tx: ReadTx) => {
+              const row = tx.table("executions").get(id);
+              const run = row && tx.table("runs").get(row.run);
+              const attempt = run?.facts.attempts.find((entry) => entry.id === row?.attempt);
+              return row && run && attempt && !over ? { row, run, attempt } : undefined;
+            };
+            const unavailable = { sent: false, text: "Not available now, go on without it" };
+            if (request.tool === "ask_history")
+              return store.read((tx) => {
+                const current = context(tx);
+                return current ? knowledgeHistoryCall(tx, request, current.row, current.run, current.attempt) : unavailable;
+              });
+            const writesText = suggestsKnowledge(request.tool) || request.tool === "knowledge_feedback";
+            const known = writesText
+              ? store.read((tx) => {
+                  const current = context(tx);
+                  if (!current) return () => true;
+                  const mask = maskFor(tx, vault, current.run.id);
+                  const known = knownSecretIn(tx, vault);
+                  return (text: string) => mask.text(text) !== text || known(text);
+                })
+              : () => false;
+            return store.change((tx) => {
+              const current = context(tx);
+              return current ? knowledgeCall(tx, clock, request, current.row, current.run, current.attempt, known) : unavailable;
+            });
+          } catch {
+            return { sent: false, text: "Not available now, go on without it" };
+          }
+        });
         lines.set(id, { line, ended: new Promise((done) => (end = () => done(undefined))) });
         if (!over) await take(id, line.events(row.spool ?? 0));
       } catch {

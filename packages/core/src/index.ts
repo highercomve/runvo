@@ -5,6 +5,7 @@ export * from "./events";
 export * from "./knowledge";
 export * from "./notifications";
 export * from "./pipeline";
+export { utf8Length } from "./pipeline/duration";
 export * from "./pipeline/footer";
 export * from "./pipeline/tools";
 export * from "./queue";

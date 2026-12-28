@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Problem, Result } from "./base";
+import { knowledgeMode } from "./later";
 import { toolReference } from "./tools";
 
 /** The name a step has in its pipeline, such as "checks". */
@@ -48,13 +49,14 @@ export const agentStep = z.strictObject({
   max_tool_calls: z.int().positive().optional(),
   interactive: z.boolean().optional(),
   interaction: interaction.optional(),
-  knowledge: z.enum(["off", "read", "suggest"]).optional(),
+  knowledge: knowledgeMode.optional(),
 });
 export const savedAgentDefinition = z.strictObject({
   cli: z.string().min(1),
   model: agentStep.shape.model,
   effort: agentStep.shape.effort,
   instructions: z.string().max(1_000_000).optional(),
+  knowledge: agentStep.shape.knowledge,
   tools: agentStep.shape.tools,
   output_schema: agentStep.shape.output_schema,
   timeout: agentStep.shape.timeout,

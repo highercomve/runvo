@@ -94,7 +94,7 @@ export async function line(folder: string, after = 0, hello: object = { token, a
     for (const text of lines) {
       const said: ShimSays = JSON.parse(text);
       if ("event" in said) heard.push(said.event);
-      else {
+      else if ("answer" in said) {
         const { id, ...answer } = said.answer;
         answers.set(id, [...(answers.get(id) ?? []), answer]);
       }

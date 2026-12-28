@@ -146,6 +146,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     const currentPipeline = pipeline;
     const saved = "type" in target && target.type === "agent" && target.use !== undefined;
     const hidden: readonly string[] = saved ? savedAgentFields : [];
+    const inheritedKnowledge = saved && "use" in target ? savedSelection(target.use, versions)?.version.definition.knowledge : undefined;
     return descriptions
       .filter((d) => !hidden.includes(d.name))
       .map((d) => {
@@ -177,7 +178,12 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           return { ...base, kind: d.kind, value: conditionValue, choices: choices ?? { is: "ready", value: [], old: false } };
         }
         if (d.kind === "choice")
-          return { ...base, kind: d.kind, value: typeof value === "string" ? value : d.name === "knowledge" ? "read" : undefined, choices: choices ?? { is: "ready", value: [], old: false } };
+          return {
+            ...base,
+            kind: d.kind,
+            value: typeof value === "string" ? value : d.name === "knowledge" ? (inheritedKnowledge ?? "read") : undefined,
+            choices: choices ?? { is: "ready", value: [], old: false },
+          };
         if (d.kind === "inputs")
           return {
             ...base,

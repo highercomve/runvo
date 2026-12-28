@@ -381,12 +381,14 @@ Owner's decision, draft 57. **The app has no special learning step and no built-
 
 **1. Tools (MCP).** Every agent step has a setting **Knowledge** in its form: *off*, *read* (default) or *read and suggest*. In YAML: `knowledge: suggest`. A step with the prompt "Look at what the steps before you found and save what is worth keeping" and *read and suggest* is then a learning step.
 
+Existing pipeline versions keep their saved setting. A missing setting reads, and explicit `suggest` still enables `remember` on trusted runs only. A saved agent can set the default for steps that use it. Steps can override that setting. Existing memory files and lessons suggested with the original three `remember` fields are still given automatically once approved. Already-launched shims using the original tool can still queue a suggestion while the server is away. Launches with knowledge mode check all suggestions on the server before acknowledging them, including three-field calls from older pipelines. Entries suggested with knowledge metadata are matched by text search.
+
 | Tool | With | Does |
 |---|---|---|
 | `search_knowledge`, `read_knowledge` | read | Finds and opens entries in use, with sources, links and history. Can also list what was rejected, with the reason |
 | `ask_history` | read | The app's own numbers: how long, how often failed, which agent |
 | `remember` | suggest | Suggests an entry: lesson, finding, decision, how-to, pitfall or idea, with topic and sources. A finding from the internet needs a link |
-| `suggest_change` | suggest | A better text, "is wrong", "is double", "replaces that one" |
+| `suggest_change` | suggest | Edit or retire an entry. For a replacement, specify the entry to retire and the approved entry to keep |
 | `link_knowledge` | suggest | "supports", "contradicts", "part of" |
 | `knowledge_feedback` | read | After using an entry: *helped*, *not needed* or *wrong*, with a sentence |
 
@@ -406,7 +408,7 @@ The tools can only suggest and give feedback. The server fills in project, run a
 
 - **Few and fitting.** A step is given at most 3 entries by itself (setting), each short; everything else it finds by searching. In a test with 87 tasks, a few focused texts written by people helped a lot, and big bundles less. Every entry says **when it applies**; that sentence decides whether it is given, and the owner sees and edits it.
 - **Is it worth keeping?** `remember` asks: would this go wrong again without the entry, and can't it be read from the code? If a test, a lint rule or a line in the repository's own `AGENTS.md` would prevent it better, the suggestion says so and becomes an idea.
-- **Entries about code name the file and the commit.** Before giving one, the app itself checks whether the file still exists or has changed since, without an AI. If so, the entry is given with "the code has changed since, check first", and the agent can confirm it or suggest a new text.
+- **Entries about code name the file and the commit.** Part 1 saves both. The warning "the code has changed since, check first" is deferred. Step checkouts fetch one commit, so the cited commit may be unavailable for comparison.
 - **One entry at a time.** Nothing ever rewrites the whole collection, not even a cleaning-up pipeline. In a published experiment, one such rewrite shrank 18,000 tokens to 122 and the results fell below those without any knowledge.
 - **Counting isn't approving.** The page shows how often an entry helped, wasn't needed or was wrong. Two times "wrong" puts it into the Inbox. No count ever approves anything.
 - **Cleaning up:** entries not used for 90 days are listed, for removing several at once.
