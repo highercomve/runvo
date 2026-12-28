@@ -23,6 +23,8 @@ const connectionKind = z.enum(["github", "gitlab", "gmail", "telegram", "slack",
 export const inputs = {
   "project.list": none,
   "project.save": z.strictObject({ id: project.optional(), name }),
+  "project.footer.save": z.strictObject({ project, template: z.string().max(400), comments: z.boolean(), descriptions: z.boolean() }),
+  "project.footer.dismiss": z.strictObject({ project }),
   "project.delete": z.strictObject({ id: project }),
   "project.trusted_repos.get": z.strictObject({ project }),
   "project.trusted_repos.set": z.strictObject({ project, repos: z.array(z.string().min(1).max(500)).max(200) }),

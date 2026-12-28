@@ -7,6 +7,8 @@ export type Action =
   | "project.list"
   | "project.save"
   | "project.delete"
+  | "project.footer.save"
+  | "project.footer.dismiss"
   | "project.trusted_repos.get"
   | "project.trusted_repos.set"
   | "pipeline.list"

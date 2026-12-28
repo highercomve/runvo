@@ -180,6 +180,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action.startsWith("skill.") ||
         action.startsWith("knowledge.") ||
         action.startsWith("tool.") ||
+        action === "project.footer.save" ||
         action === "agent.save" ||
         action === "agent.archive" ||
         action === "agent.delete" ||

@@ -61,6 +61,17 @@ export const launchSpec = z
       .array(toolMount)
       .max(2)
       .refine((tools) => new Set(tools.map(({ tool }) => tool)).size === tools.length),
+    footer: z
+      .strictObject({
+        line: z
+          .string()
+          .min(1)
+          .max(25_000)
+          .refine((line) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(line)),
+        comments: z.boolean(),
+        descriptions: z.boolean(),
+      })
+      .optional(),
     toolCheck: z.enum(["current", "candidate"]).optional(),
     files: z.strictObject({
       from: z.union([file, z.literal("empty"), z.literal("none")]),
@@ -73,6 +84,7 @@ export const launchSpec = z
   .refine((spec) =>
     spec.toolCheck ? spec.kind === "account_check" && spec.image === "helper" && spec.tools.length === 1 && !spec.login : !spec.tools.length || spec.kind === "agent" || spec.kind === "script",
   )
+  .refine((spec) => !spec.footer || (!spec.toolCheck && spec.tools.length > 0 && (spec.kind === "agent" || spec.kind === "script")), { message: "A project footer needs a step with tools." })
   .refine((spec) => !spec.skills || spec.kind === "agent", { message: "Only agent steps can have shared skills." })
   .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check" || (spec.kind === "account_check" && spec.toolCheck !== undefined), {
     message: 'Image "helper" is only allowed for checkout and source_check.',
@@ -146,7 +158,7 @@ export interface RunnerRequests {
     | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
     | {
         admitted: false;
-        why: "checkout_missing" | "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "tool_unavailable" | "other_run" /** False: this is final. */;
+        why: "checkout_missing" | "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "tool_unavailable" | "footer_unavailable" | "other_run" /** False: this is final. */;
         again: boolean;
       }
   >;
@@ -161,7 +173,7 @@ export interface RunnerRequests {
   list_installations(): Promise<{ id: string; roles: string[] }[]>;
   claim_live(firstOriginal: string, originals: string[]): Promise<c.Result<{ container: string }>>;
   release_live(firstOriginal: string): Promise<null>;
-  usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; gitlabTools?: true; locked?: string }>;
+  usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; gitlabTools?: true; toolFooters?: true; locked?: string }>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   /** Files are safely on disk before this answers. */
   publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch): Promise<c.Result<{ hash: string }>>;

@@ -1,4 +1,18 @@
-import { type AgentCommand, type AgentEvent, type AgentJob, type Attempt, type AttemptId, type ExecutionId, type FileId, maySuggest, ok, type RunJob, reached } from "@runvo/core";
+import {
+  type AgentCommand,
+  type AgentEvent,
+  type AgentJob,
+  type Attempt,
+  type AttemptId,
+  type ExecutionId,
+  type FileId,
+  FOOTER_RUNNER_UPDATE,
+  maySuggest,
+  ok,
+  type RunJob,
+  reached,
+  stepFooter,
+} from "@runvo/core";
 import { type Ports, type ReadTx, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
 import { outputFits } from "../agents/schema";
 import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
@@ -49,6 +63,7 @@ const REFUSED = {
   disk_full: "The disk is full.",
   locked: "The app is locked.",
   other_run: "The runner knows this start as another run.",
+  footer_unavailable: FOOTER_RUNNER_UPDATE,
   tool_unavailable: "Update the Runvo runner to use the GitLab CLI.",
 };
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
@@ -137,7 +152,9 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (((skills && skills.entries.length) || memories?.entries.length) && !tx.table("settings").get(SHARED_SKILLS_USED)) {
         tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
       }
+      const footer = selected?.length ? stepFooter(tx.table("projects").get(run.project)?.footer, { pipeline: run.facts.compiled.pipeline.name, step: attempt.step, run: run.id }) : undefined;
       mark(tx, current.id, {
+        footer,
         slotAt: clock.now(),
         waitReason: undefined,
         notStarted: undefined,
@@ -167,9 +184,10 @@ export function makeWork(ports: Ports, all: () => Services) {
     spec.value.secrets = secrets;
     const saved = store.read((tx) => {
       const row = tx.table("executions").get(execution.id);
-      return { login: row?.login, skills: launchSkills(tx, row?.skills), memories: launchMemories(tx, row?.memories), index: row?.memories?.index, remember: row?.remember };
+      return { footer: row?.footer, login: row?.login, skills: launchSkills(tx, row?.skills), memories: launchMemories(tx, row?.memories), index: row?.memories?.index, remember: row?.remember };
     });
     if (selected) spec.value.tools = selected.flatMap(({ tool, id, folder, host }) => (folder ? [{ tool, id, folder, ...(host && { host }) }] : []));
+    if (saved.footer && spec.value.tools.length) spec.value.footer = saved.footer;
     if (saved.login) spec.value.login = saved.login;
     if (saved.skills) spec.value.skills = saved.skills;
     if (saved.memories) spec.value.memories = saved.memories;
@@ -192,6 +210,7 @@ export function makeWork(ports: Ports, all: () => Services) {
             secretRefs: undefined,
             login: undefined,
             skills: undefined,
+            footer: undefined,
             memories: undefined,
             remember: undefined,
             ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }),

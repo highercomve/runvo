@@ -12,6 +12,7 @@ import type {
   Entry,
   ExecutionId,
   FileId,
+  Footer,
   KnowledgeId,
   LoginId,
   MemorySnapshot,
@@ -26,6 +27,7 @@ import type {
   RunState,
   SkillContent,
   SkillInfo,
+  StepFooter,
   StepName,
   Time,
   TriggerId,
@@ -74,7 +76,7 @@ export interface Tables {
   skills: SkillInfo;
   skill_revisions: SkillContent & { id: string; retired?: true };
   /** Projects */
-  projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time };
+  projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen" };
   /** Pipelines */
   pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
   saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };
@@ -176,6 +178,7 @@ export interface Tables {
     /** Set for an agent step: the CLI whose login it needs. */
     agent?: AgentName;
     /** The shared skills chosen for this execution. An empty set is saved too. */
+    footer?: StepFooter;
     skills?: SkillSnapshot;
     memories?: MemorySnapshot;
     remember?: true;
