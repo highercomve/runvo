@@ -1,9 +1,9 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { describeLive, isRunOver, openTrustedRepos, showHiddenChars } from "@runvo/screens";
+import { describeLive, endedRuns, isRunOver, openTrustedRepos, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
-import { InLine, PipelineRuns, RunningNow, RunRow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
+import { LiveSign, PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
+import { InLine, LastRun, RecentRuns, RunningNow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
@@ -71,7 +71,7 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
           </ul>
         )}
 
-        <form onSubmit={(e) => void handleAdd(e)} className="space-y-2">
+        <form onSubmit={(e) => void handleAdd(e)} className="space-y-2 max-w-xl">
           <label htmlFor="trusted-repo-input" className="block text-sm font-semibold">
             Repository address
           </label>
@@ -87,7 +87,7 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
               disabled={state?.saving}
               onChange={(e) => setDraft(e.target.value)}
             />
-            <button type="submit" className="btn btn-primary shrink-0" disabled={!screen || state?.saving}>
+            <button type="submit" className={`btn shrink-0 ${draft.trim() ? "btn-primary" : ""}`} disabled={!screen || state?.saving}>
               Add
             </button>
           </div>
@@ -117,7 +117,7 @@ export function ProjectPage({
   onOpenPipeline: (id: c.PipelineId) => void;
   onNewPipeline: () => void;
   onOpenMemories?: () => void;
-  onOpenRun: (id: c.RunId) => void;
+  onOpenRun: (id: c.RunId, step?: c.StepName) => void;
 }) {
   const projectsView = useWatch(() => client.watch("project.list", {}), [client]);
   const pipelinesView = useWatch(() => client.watch("pipeline.list", { project: projectId }), [client, projectId]);
@@ -130,11 +130,7 @@ export function ProjectPage({
   const now = useNow(30_000);
   const runs = runsView.is === "ready" ? runsView.value.items : [];
   const live = runs.filter((run) => !isRunOver(run));
-  const finished = runs.filter(isRunOver);
-  const liveOf = (pipeline: c.PipelineId) => {
-    const own = live.filter((run) => run.pipeline === pipeline);
-    return own.length ? describeLive(own) : undefined;
-  };
+  const finished = endedRuns(runs);
   const bigMonitor = useBigMonitor();
   const isNew = pipelinesView.is === "ready" && pipelinesView.value.items.length === 0;
 
@@ -198,7 +194,7 @@ export function ProjectPage({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-2 gap-3">
           {pipelinesView.value.items.map((pipeline) => (
             <button key={pipeline.id} type="button" onClick={() => onOpenPipeline(pipeline.id)} className="card card-open p-4 text-left flex flex-col gap-2 items-stretch justify-start">
               <div className="flex items-center justify-between gap-2">
@@ -207,14 +203,17 @@ export function ProjectPage({
                   v{pipeline.version}
                 </span>
               </div>
-              <PipelineRuns last={pipeline.lastRun} live={liveOf(pipeline.id)} now={now} />
+              <LastRun last={pipeline.lastRun} live={live.filter((run) => run.pipeline === pipeline.id)} now={now} none="No runs yet" />
+              <span className="text-sm font-semibold mt-auto" style={{ color: "var(--brand)" }}>
+                Start a run ›
+              </span>
             </button>
           ))}
         </div>
       )}
     </section>
   );
-  const recentRuns = (
+  const recentRuns = isNew ? null : (
     <section className="space-y-3">
       <h2 className="text-lg font-bold tracking-tight">Recent runs</h2>
       {runsView.is === "loading" ? (
@@ -228,11 +227,7 @@ export function ProjectPage({
           {runs.length === 0 ? "No runs yet." : "No finished runs yet."}
         </p>
       ) : (
-        <div className="card divide-y divide-(--line)">
-          {finished.map((run) => (
-            <RunRow key={run.id} run={run} now={now} onOpen={() => onOpenRun(run.id)} />
-          ))}
-        </div>
+        <RecentRuns runs={finished} now={now} onOpenRun={onOpenRun} />
       )}
     </section>
   );
@@ -251,9 +246,11 @@ export function ProjectPage({
         </>
       }
       right={
-        <button type="button" className={`btn text-sm ${isNew ? "" : "btn-primary"}`} onClick={onNewPipeline}>
-          New pipeline
-        </button>
+        isNew ? undefined : (
+          <button type="button" className="btn text-sm btn-primary" onClick={onNewPipeline}>
+            New pipeline
+          </button>
+        )
       }
     >
       <div className="space-y-8">
@@ -263,8 +260,9 @@ export function ProjectPage({
               <ProjectName client={client} id={projectId} />
             </h1>
             {runsView.is === "ready" ? (
-              <p className="text-sm" style={{ color: "var(--muted)" }}>
+              <p className="text-sm flex flex-wrap items-center gap-x-4" style={{ color: "var(--muted)" }}>
                 {describeLive(runs)}
+                <LiveSign state={liveState} />
               </p>
             ) : null}
           </div>
@@ -320,11 +318,11 @@ export function ProjectPage({
         {bigMonitor ? (
           <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,3fr)] gap-6 items-start">
             <div className="space-y-8">
+              {waitingForYou}
               {runningNow}
               {recentRuns}
             </div>
             <div className="space-y-8">
-              {waitingForYou}
               {inLine}
               {pipelines}
               {repositories}

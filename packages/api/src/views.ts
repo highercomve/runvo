@@ -27,7 +27,7 @@ export type RunLine = {
   title?: string;
   progress: StepLine[];
 };
-/** A step in a list of runs. The times and the open question are only there while the run isn't over. `doing` is what the agent did last. */
+/** A step in a list of runs. The times and the open question are only there while the run isn't over. `doing` is what the agent did last, and when. */
 export type StepLine = {
   name: c.StepName;
   group?: c.StepName;
@@ -35,10 +35,10 @@ export type StepLine = {
   state: StepView["state"];
   continuedAnyway?: true;
   reason?: string;
-  doing?: string;
+  doing?: { title: string; kind?: c.ActivityKind; at?: c.Time };
   begin?: c.Time;
   end?: c.Time;
-  ask?: { id: c.AskId; text: string };
+  ask?: { id: c.AskId; text: string; since: c.Time };
 };
 export type StepView = {
   skills?: string[];

@@ -37,7 +37,7 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           device={device}
           onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })}
-          onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
           onOpenKeys={() => void navigate({ to: "/keys" })}
           onOpenSecrets={() => void navigate({ to: "/connections-and-secrets" })}
           onOpenRecovery={() => void navigate({ to: "/recovery-key" })}
@@ -217,7 +217,7 @@ function buildRouter(client: Client, device: Device) {
           onHome={() => void navigate({ to: "/" })}
           onNewPipeline={() => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId } })}
           onOpenPipeline={(id) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } })}
-          onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
         />
       );
     },
@@ -328,6 +328,7 @@ function buildRouter(client: Client, device: Device) {
   const runRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/runs/$runId",
+    validateSearch: (search): { step?: c.StepName } => (typeof search.step === "string" ? { step: search.step } : {}),
     component: function RunRoute() {
       const navigate = useNavigate();
       const { runId } = runRoute.useParams();
@@ -337,6 +338,7 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           device={device}
           runId={runId as c.RunId}
+          step={runRoute.useSearch().step}
           onHome={() => void navigate({ to: "/" })}
           onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}

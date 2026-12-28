@@ -713,7 +713,11 @@ test("what an agent did is kept masked, in its order, once for each id, and goes
   const listed = await runs["run.list"](who, {}, s.next());
   expect(listed).toMatchObject({
     ok: true,
-    value: { items: [{ progress: [{ name: "one", state: "running", attempt, begin: expect.any(Number), doing: expect.stringMatching(/^echo (?!verylong)/) }] }] },
+    value: {
+      items: [
+        { progress: [{ name: "one", state: "running", attempt, begin: expect.any(Number), doing: { title: expect.stringMatching(/^echo (?!verylong)/), kind: "command", at: expect.any(Number) } }] },
+      ],
+    },
   });
   const first = await runs["run.activity"](who, { attempt }, s.next());
   if (!first.ok || !first.value.next) throw new Error("no second page");

@@ -21,6 +21,9 @@ export function titleOf({ compiled, inputs }: Run["facts"]): string | undefined 
   return texts.flatMap((text) => (typeof text === "string" && oneLine(text) ? [oneLine(text)] : []))[0];
 }
 
+/** Every id is a UUIDv7, which begins with the time it was made. */
+const madeAt = (id: string) => Number.parseInt(id.replace("-", "").slice(0, 12), 16);
+
 function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[], executions: Row<"executions">[], asks: Row<"asks">[]): StepLine {
   const attempt = attempts.findLast((entry) => entry.step === step.id);
   const reason = attempt && (attempt.reason ?? pauseOf(attempt, undefined));
@@ -33,10 +36,11 @@ function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[
     state: stateOf(attempt),
     ...(attempt?.toleratedBy && { continuedAnyway: true as const }),
     ...(reason && { reason: oneLine(reason) }),
-    ...(attempt?.state === "running" && attempt.agent && { attempt: attempt.id, ...(attempt.agent.lastActivity && { doing: oneLine(attempt.agent.lastActivity) }) }),
+    ...(attempt?.state === "running" &&
+      attempt.agent && { attempt: attempt.id, ...(attempt.agent.lastActivity && { doing: { title: oneLine(attempt.agent.lastActivity), ...attempt.agent.lastTold } }) }),
     ...(own[0] && { begin: own[0].begin }),
     ...(end !== undefined && { end }),
-    ...(ask && { ask: { id: ask.id, text: oneLine(ask.text) } }),
+    ...(ask && { ask: { id: ask.id, text: oneLine(ask.text), since: madeAt(ask.id) } }),
   };
 }
 

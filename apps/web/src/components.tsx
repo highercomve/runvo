@@ -118,10 +118,21 @@ export function StateBadge({ state }: { state: api.StepView["state"] | c.RunStat
   const style = toneStyles[info.tone];
   return (
     <span
-      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border"
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs 2xl:text-sm font-semibold whitespace-nowrap border"
       style={{ backgroundColor: style.bg, color: style.color, borderColor: style.border }}
     >
       {info.label}
+    </span>
+  );
+}
+
+/** Whether what the page shows is still news. */
+export function LiveSign({ state }: { state: "connecting" | "connected" | "offline" }) {
+  const color = state === "connected" ? "var(--good)" : state === "offline" ? "var(--bad)" : "var(--asks-ink)";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color }}>
+      <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
+      {state === "connected" ? "Live" : state === "offline" ? "Offline" : "Connecting"}
     </span>
   );
 }
@@ -215,6 +226,10 @@ export function PageShell({
             </button>
             {breadcrumbs ? (
               <div className="text-sm truncate hidden sm:flex items-center gap-1.5" style={{ color: "var(--muted)" }}>
+                <span>/</span>
+                <button type="button" onClick={onHome} className="cursor-pointer hover:underline">
+                  Overview
+                </button>
                 {breadcrumbs}
               </div>
             ) : null}
@@ -335,7 +350,14 @@ export function PageShell({
           </div>
         ) : null}
       </header>
-      <main className={`flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>{children}</main>
+      <main className={`flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>
+        {breadcrumbs ? (
+          <button type="button" onClick={onHome} className="sm:hidden -mt-4 mb-1 text-sm underline min-h-11 cursor-pointer">
+            ‹ Overview
+          </button>
+        ) : null}
+        {children}
+      </main>
     </div>
   );
 }
@@ -350,7 +372,7 @@ const barrierStyles: Record<"waiting" | "passed" | "blocked" | "skipped", { bg: 
 export function AskPill({ children }: { children: ReactNode }) {
   return (
     <span
-      className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold border whitespace-nowrap"
+      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs 2xl:text-sm font-semibold border whitespace-nowrap"
       style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }}
     >
       {children}

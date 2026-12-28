@@ -59,7 +59,7 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
                 startedBy: "Sam",
                 begin: 1000,
                 trust: "trusted",
-                progress: [{ name: "approval", state: decided ? "succeeded" : "waiting_input", ...(!decided && { begin: 1000, ask: { id: ask, text: longMessage } }) }],
+                progress: [{ name: "approval", state: decided ? "succeeded" : "waiting_input", ...(!decided && { begin: 1000, ask: { id: ask, text: longMessage, since: 1000 } }) }],
               },
             ],
           });
@@ -146,7 +146,7 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
       await page.goto(`http://127.0.0.1:${server.port}`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Waiting for you" }).waitFor();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.getByRole("button", { name: /Go on\?.*Review/ }).click();
+      await page.getByRole("button", { name: /^Review: Release/ }).click();
       await page.getByRole("button", { name: "Approve" }).waitFor();
       for (let i = 0; i < 50 && !live; i++) await Bun.sleep(100);
       expect(live).toBeDefined();
