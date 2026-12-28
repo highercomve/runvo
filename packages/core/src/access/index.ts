@@ -32,6 +32,7 @@ const table: AccessTable = {
   "run.press": { ...button, ...bots, cli: "yes" },
   "run.log": read,
   "run.activity": read,
+  "run.given": read,
   "run.files": read,
   "inbox.list": { ...read, ...bots },
   "inbox.get": { ...read, ...bots },

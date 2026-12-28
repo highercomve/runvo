@@ -27,6 +27,7 @@ export type Action =
   | "run.press"
   | "run.log"
   | "run.activity"
+  | "run.given"
   | "run.files"
   | "inbox.list"
   | "inbox.get"

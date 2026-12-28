@@ -615,7 +615,7 @@ Owner's decision, draft 59. Working prototype: [editor.html](editor.html).
 - **Results of earlier steps** are inserted with a button. Renaming a step changes it everywhere it is used.
 - **Problems show at once** on the card, for example when a step was moved before the one whose result it uses. Saving needs none left.
 - **YAML** is the same pipeline as text, in the same place, and can be edited too.
-- The run page uses the same drawing, read-only, with the live state of each step.
+- The run page uses the same drawing, read-only, with the live state of each step. “Started with” shows the masked inputs, source and pipeline version. The “Given” tab shows the selected attempt’s agent prompt and later messages, or the script’s image, command and variable names. Conversation text is removed 14 days after the run ends.
 
 ### 11.4 Other flows
 

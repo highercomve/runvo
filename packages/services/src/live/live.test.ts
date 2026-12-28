@@ -14,7 +14,7 @@ function start() {
   const store = fakeStore();
   const logs = fakeLogs();
   const services = makeServices({ store, logs, clock: fakeClock() } as Partial<Ports> as Ports);
-  services.runs = { "run.get": async () => ok({ id: run } as RunView) } as Partial<Runs> as Runs;
+  services.runs = { "run.get": async () => ok({ id: run, steps: [] } as unknown as RunView) } as Partial<Runs> as Runs;
   const add = (is: string, about: SavedEvent["about"], data: unknown = {}) => store.change((tx) => void tx.events.add({ at: 0, about, is, data }));
   return { store, logs, services, add };
 }
@@ -37,7 +37,7 @@ test("a page hears what is new, and one that was away what it missed", async () 
   await logs.append(execution, [{ at: 0, stream: "out", text: "hi", position: 0 }]);
   add("log", { run, execution }, { from: 0, to: 1 });
   expect(await heard).toEqual([
-    { number: 2, is: "run", run: { id: run } as RunView },
+    { number: 2, is: "run", run: { id: run, steps: [] } as unknown as RunView },
     { number: 3, is: "log", execution, lines: [{ at: 0, stream: "out", text: "hi", position: 0 }] },
   ]);
 

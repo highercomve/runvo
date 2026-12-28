@@ -33,6 +33,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "run.press": { id, button: "stop_run", basis: "1" },
   "run.log": { execution: id, from: 0 },
   "run.activity": { attempt: id },
+  "run.given": { id, attempt: id },
   "run.files": { id },
   "inbox.list": {},
   "inbox.get": { id },

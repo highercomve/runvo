@@ -491,3 +491,18 @@ export function explainerMask(tx: ReadTx, vault: Vault | undefined): (text: stri
       .join("");
   };
 }
+
+/** Also hide a known secret pasted into an input or answer, even before any step runs. */
+export function maskRunText(tx: ReadTx, vault: Vault | undefined, run: RunId): (text: string) => string {
+  const values = knownSecretValues(tx, vault);
+  if (!values) return HIDE_ALL.text;
+  const used = maskFor(tx, vault, run);
+  const known = vault && values.length ? vault.mask(values) : undefined;
+  const short = values.filter((value) => value.length > 0 && value.length < 4);
+  return (text) => {
+    const hidden = used.text(text);
+    if (hidden === UNREADABLE) return hidden;
+    const pasted = short.reduce((safe, value) => safe.replaceAll(value, "*".repeat(value.length)), known?.text(text) ?? text);
+    return combineMasks(hidden, pasted);
+  };
+}

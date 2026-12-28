@@ -9,7 +9,7 @@ const PASSED_STATES = new Set<api.StepView["state"]>(["succeeded", "skipped"]);
 const BLOCKING_STATES = new Set<api.StepView["state"]>(["failed", "lost", "stopped"]);
 
 /** Builds the shared read-only drawing from a compiled pipeline and optional live step views. */
-export function buildDrawing(compiled: c.Compiled, steps?: api.StepView[]): Drawing {
+export function buildDrawing(compiled: api.RunView["compiled"], steps?: api.StepView[]): Drawing {
   const stepStates = new Map<c.StepName, api.StepView["state"]>();
   if (steps) {
     for (const s of steps) stepStates.set(s.name, s.state);
@@ -57,7 +57,7 @@ export type GroupSummary = {
 };
 
 /** Checks whether a group's `fail_fast` option is turned on in the compiled pipeline. */
-export function groupFailFast(compiled: c.Compiled, groupName: c.StepName): boolean {
+export function groupFailFast(compiled: api.RunView["compiled"], groupName: c.StepName): boolean {
   for (const item of compiled.pipeline.steps) {
     if ("parallel" in item && item.id === groupName) return Boolean(item.fail_fast);
   }
@@ -65,7 +65,12 @@ export function groupFailFast(compiled: c.Compiled, groupName: c.StepName): bool
 }
 
 /** Summarizes a parallel group's state and the barrier after it from its members (or server override). */
-export function summarizeGroup(memberNames: c.StepName[], stepMap: Map<c.StepName, api.StepView>, compiled: c.Compiled, serverGroup?: { state: api.StepView["state"]; reason?: string }): GroupSummary {
+export function summarizeGroup(
+  memberNames: c.StepName[],
+  stepMap: Map<c.StepName, api.StepView>,
+  compiled: api.RunView["compiled"],
+  serverGroup?: { state: api.StepView["state"]; reason?: string },
+): GroupSummary {
   const firstMember = memberNames[0];
   const failFast = firstMember !== undefined ? groupFailFast(compiled, findGroupName(compiled, firstMember) ?? firstMember) : false;
   const members = memberNames.map((name) => stepMap.get(name)).filter((s): s is api.StepView => s !== undefined);
@@ -132,13 +137,13 @@ export function summarizeGroup(memberNames: c.StepName[], stepMap: Map<c.StepNam
   return { state, failFast, barrier, barrierText, blockedBy };
 }
 
-function findGroupName(compiled: c.Compiled, stepName: c.StepName | undefined): c.StepName | undefined {
+function findGroupName(compiled: api.RunView["compiled"], stepName: c.StepName | undefined): c.StepName | undefined {
   if (!stepName) return undefined;
   return compiled.steps.find((s) => s.step.id === stepName)?.group;
 }
 
 /** Names every step that a button will run again, including the group name for steps in parallel groups. */
-export function describeRunsAgain(runsAgain: c.StepName[], compiled: c.Compiled): string[] {
+export function describeRunsAgain(runsAgain: c.StepName[], compiled: api.RunView["compiled"]): string[] {
   const groups = new Map<c.StepName, c.StepName>();
   for (const entry of compiled.steps) {
     if (entry.group) groups.set(entry.step.id, entry.group);
@@ -150,7 +155,7 @@ export function describeRunsAgain(runsAgain: c.StepName[], compiled: c.Compiled)
 }
 
 /** Plain-words explanation of a button, naming steps in other groups clearly when they run again. */
-export function explainButton(button: c.Button, compiled: c.Compiled): { label: string; explains?: string } {
+export function explainButton(button: c.Button, compiled: api.RunView["compiled"]): { label: string; explains?: string } {
   const base = words.button(button);
   const parts: string[] = [];
   if (button.runsAgain.length > 0) {

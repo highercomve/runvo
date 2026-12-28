@@ -12,7 +12,7 @@ class Refused {
 function topicOf(action: Action, input: object): Topic {
   const id = "id" in input ? input.id : undefined;
   let topic: object | undefined;
-  if (action === "run.get") topic = { run: id };
+  if (action === "run.get" || action === "run.given") topic = { run: id };
   if (action === "run.log" && "execution" in input) topic = { log: input.execution };
   if (action === "run.activity" && "attempt" in input) topic = { activity: input.attempt };
   if (action === "chat.open") topic = { conversation: id };
@@ -37,7 +37,7 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
   const about = (field: string, id: string) => typeof input === "object" && input !== null && field in input && Object.values(input).includes(id);
   switch (event.is) {
     case "run":
-      return (action === "run.get" || action === "run.files" ? about("id", event.run.id) : action === "run.list") || starts("project.", "pipeline.list", "pipeline.get");
+      return (action === "run.get" || action === "run.files" || action === "run.given" ? about("id", event.run.id) : action === "run.list") || starts("project.", "pipeline.list", "pipeline.get");
     case "log":
       return action === "run.log" && about("execution", event.execution);
     case "activity":

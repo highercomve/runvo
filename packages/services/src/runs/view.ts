@@ -1,7 +1,8 @@
-import type { RunLine, RunView, StepLine, StepView } from "@runvo/api";
-import { type Actor, type Attempt, type Compiled, id, resolveTools, runRules } from "@runvo/core";
-import type { AgentCatalog, ReadTx, Row } from "@runvo/ports";
+import type { RunDrawing, RunLine, RunView, StepLine, StepView } from "@runvo/api";
+import { type Actor, type Attempt, type Compiled, id, resolveTools, runRules, type Step } from "@runvo/core";
+import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
+import { maskRunText } from "../connections";
 import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
 import { formatStartedBy } from "../triggers";
@@ -17,9 +18,12 @@ type Run = Row<"runs">;
 
 const oneLine = (text: string) => text.trim().split("\n", 1)[0]?.slice(0, IN_LIST) ?? "";
 
-export function titleOf({ compiled, inputs }: Run["facts"]): string | undefined {
-  const texts = ["title", ...Object.keys(compiled.pipeline.inputs ?? {})].map((name) => inputs[name]);
-  return texts.flatMap((text) => (typeof text === "string" && oneLine(text) ? [oneLine(text)] : []))[0];
+export function titleOf({ compiled, inputs }: Run["facts"], mask: (text: string) => string): string | undefined {
+  for (const name of ["title", ...Object.keys(compiled.pipeline.inputs ?? {})]) {
+    const text = inputs[name];
+    if (typeof text === "string" && text.trim()) return oneLine(mask(text));
+  }
+  return undefined;
 }
 
 /** Every id is a UUIDv7, which begins with the time it was made. */
@@ -47,13 +51,13 @@ function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[
 
 const stateOf = (attempt: Attempt | undefined): StepView["state"] => (!attempt || attempt.state === "pending" ? "waiting" : attempt.state);
 
-export function runLine(tx: ReadTx, run: Run, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
+export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>, mask?: (text: string) => string): RunLine {
   const { id, project, pipeline, facts, state, by, begin, end, trust } = run;
   const executions = unfinished(state) ? tx.table("executions").find({ run: id }) : [];
   const asks = unfinished(state) ? tx.table("asks").find({ run: id, state: "open" }) : [];
   const startedBy = formatStartedBy(tx, by, begin);
-  const waitingFor = waitingForOf(tx, run, knownHolders);
-  const title = titleOf(facts);
+  const waitingFor = waitingForOf(tx, run, vault, knownHolders);
+  const title = titleOf(facts, (text) => (mask ?? maskRunText(tx, vault, id))(text));
   return {
     id,
     project,
@@ -76,7 +80,7 @@ function decidedBy(by: Actor | undefined, users: Row<"users">[]): string | undef
 }
 
 /** What only an agent step has. */
-function agentView(step: Compiled["steps"][number]["step"], { agent, state }: Attempt, calls: number, moreWork: number): Partial<StepView> {
+function agentView(step: Compiled["steps"][number]["step"], { agent, state }: Attempt, calls: number, moreWork: number, mask: (text: string) => string): Partial<StepView> {
   if (step.type !== "agent" || !agent) return {};
   const waitsFor = agent.waits.flatMap(({ for: kind, ask, until, decision }) =>
     decision || (kind === "quota" && !ask) ? [] : [{ kind: kind === "quota" ? ("work_limit" as const) : kind, ...(ask && { ask }), until }],
@@ -86,8 +90,8 @@ function agentView(step: Compiled["steps"][number]["step"], { agent, state }: At
   const quotaUntil = reset === undefined || waitsFor.length ? reset : Math.max(reset, agent.tryAt ?? reset);
   const deadline = agent.quota?.deadline;
   const quotaExpiresAt = reset !== undefined && deadline !== undefined && deadline <= reset ? deadline : undefined;
-  const answers = agent.messages.filter((message) => message.state === "in_doubt").map(({ text }) => ({ kind: "answer" as const, text }));
-  const inDoubt = [...answers, ...agent.inDoubt.map(({ kind, text }) => ({ kind: kind === "turn" ? ("call" as const) : kind, text }))];
+  const answers = agent.messages.filter((message) => message.state === "in_doubt").map(() => ({ kind: "answer" as const }));
+  const inDoubt = [...answers, ...agent.inDoubt.map(({ kind, text }) => ({ kind: kind === "turn" ? ("call" as const) : kind, text: mask(text) }))];
   return {
     ...(agent.model && { model: agent.model }),
     calls,
@@ -106,7 +110,16 @@ function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): str
   return agent.tryAt === undefined ? undefined : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
 }
 
-function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, executions: Row<"executions">[], asks: Row<"asks">[], users: Row<"users">[], agents?: AgentCatalog): StepView {
+function stepView(
+  tx: ReadTx,
+  { step }: Compiled["steps"][number],
+  run: Run,
+  executions: Row<"executions">[],
+  asks: Row<"asks">[],
+  users: Row<"users">[],
+  mask: (text: string) => string,
+  agents?: AgentCatalog,
+): StepView {
   const { facts, project } = run;
   const attempt = facts.attempts.findLast((entry) => entry.step === step.id);
   const ask = asks.find((item) => item.attempt === attempt?.id);
@@ -137,11 +150,18 @@ function stepView(tx: ReadTx, { step }: Compiled["steps"][number], run: Run, exe
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
+    ...(current && { currentExecution: current.id }),
     ...(used?.memories?.entries.length && { memories: used.memories.entries.map(({ title }) => title) }),
     ...(used?.skills?.entries.length && { skills: used.skills.entries.map(({ name }) => name) }),
     ...(attempt &&
-      agentView(step, attempt, current?.activity?.calls ?? 0, asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && !item.choices && item.state === "answered").length)),
-    ...(attempt?.when && { when: attempt.when }),
+      agentView(
+        step,
+        attempt,
+        current?.activity?.calls ?? 0,
+        asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && !item.choices && item.state === "answered").length,
+        mask,
+      )),
+    ...(attempt?.when && { when: { run: attempt.when.run, saw: Object.fromEntries(Object.entries(attempt.when.saw).map(([key, value]) => [key, summarizeSeen(value, mask)])) } }),
     ...(attempt?.approval && {
       approval: {
         id: id<"ask">().parse(attempt.id),
@@ -199,18 +219,60 @@ function groupsOf(compiled: Compiled, steps: StepView[]): RunView["groups"] {
   return hasAny ? groups : undefined;
 }
 
-export function runView(tx: ReadTx, run: Run, agents?: AgentCatalog): RunView {
+function maskSeen(value: unknown, mask: (text: string) => string): unknown {
+  if (typeof value === "string") return mask(value);
+  if (Array.isArray(value)) return value.map((item) => maskSeen(item, mask));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, maskSeen(item, mask)]));
+  if (typeof value === "number" || typeof value === "boolean") {
+    const safe = mask(String(value));
+    return safe === String(value) ? value : safe;
+  }
+  return value;
+}
+
+function summarizeSeen(value: unknown, mask: (text: string) => string): unknown {
+  const safe = maskSeen(value, mask);
+  const text = typeof safe === "string" ? safe : JSON.stringify(safe);
+  return text && text.length > IN_LIST ? `${text.slice(0, IN_LIST)}…` : safe;
+}
+
+function drawingOf(compiled: Compiled): RunDrawing {
+  const drawStep = (step: Step) => ({ id: step.id, type: step.type, ...(step.type !== "approval" && step.continue_on_error && { continue_on_error: true }) });
+  return {
+    pipeline: {
+      steps: compiled.pipeline.steps.map((item) => ("parallel" in item ? { id: item.id, parallel: item.parallel.map(drawStep), ...(item.fail_fast && { fail_fast: true }) } : drawStep(item))),
+    },
+    steps: compiled.steps.map(({ step, group }) => ({ step: drawStep(step), ...(group && { group }) })),
+  };
+}
+
+function maskInputs(inputs: Run["facts"]["inputs"], mask: (text: string) => string) {
+  return Object.fromEntries(
+    Object.entries(inputs).map(([name, value]) => {
+      const safe = mask(String(value));
+      return [name, safe === String(value) ? value : safe];
+    }),
+  );
+}
+
+export function runView(tx: ReadTx, run: Run, { agents, vault }: Pick<Ports, "agents" | "vault">): RunView {
   const { compiled, inputs, basis } = run.facts;
   const executions = tx.table("executions").find({ run: run.id }).reverse();
   const asks = tx.table("asks").find({ run: run.id });
   const users = tx.table("users").find();
-  const steps = compiled.steps.map((entry) => stepView(tx, entry, run, executions, asks, users, agents));
+  const mask = maskRunText(tx, vault, run.id);
+  const safeInputs = maskInputs(inputs, mask);
+  const steps = compiled.steps.map((entry) => stepView(tx, entry, run, executions, asks, users, mask, agents));
+  const ref = run.repo && tx.table("start_requests").get(run.startKey)?.ref;
   const groups = groupsOf(compiled, steps);
   return {
-    ...runLine(tx, run),
+    ...runLine(tx, run, vault, undefined, mask),
     version: run.version,
-    compiled,
-    inputs,
+    compiled: drawingOf(compiled),
+    inputs: safeInputs,
+    ...(run.repo && { repo: mask(run.repo) }),
+    ...(ref && { ref: mask(ref) }),
+    ...(run.commit && { commit: mask(run.commit) }),
     steps,
     ...(groups && { groups }),
     // A new run isn't a change of this one, so the rules don't know this button.

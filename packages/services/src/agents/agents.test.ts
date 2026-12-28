@@ -782,12 +782,50 @@ test("an answer that the agent got is never sent again by itself, however early 
     await s.services().inbox["inbox.answer"](who, { id: askIdOf("Which way?"), text: "left" }, s.next());
     await s.becomes("lost");
     await s.quiet();
-    expect((await s.view()).steps[0]?.inDoubt).toContainEqual({ kind: "answer", text: "left" });
+    const view = await s.view();
+    expect(view.steps[0]?.inDoubt).toContainEqual({ kind: "answer" });
+    expect(await s.services().runs["run.given"](who, { id: view.id, attempt: s.latest().id }, s.next())).toMatchObject({
+      ok: true,
+      value: { text: { messages: [{ kind: "answer", text: "left", inDoubt: true }] } },
+    });
     if (how === "sign_in") await s.signIn("me@example.com");
     expect((await s.press("resume_step", "one", true)).ok).toBe(true);
     await s.becomes("succeeded");
     expect(s.heard()[0]?.filter((text) => text.includes("Answer: left"))).toHaveLength(2);
   }
+});
+
+test("Given for Resume includes an answer sent again and excludes an earlier answer", async () => {
+  const s = await story([agent("one")], {
+    think: (heard) => {
+      if (heard.length === 1) return { asks: ["First?"] };
+      if (heard.length === 2) return { asks: ["Second?"] };
+      return heard.length === 3 ? { how: "error" } : {};
+    },
+  });
+  for (const [question, text] of [
+    ["First?", "first answer"],
+    ["Second?", "second answer"],
+  ] as const) {
+    await s.becomes("waiting_input");
+    expect((await s.services().inbox["inbox.answer"](who, { id: askIdOf(question), text }, s.next())).ok).toBe(true);
+    await s.until(() => !s.asks().some(({ id }) => id === askIdOf(question)));
+  }
+  await s.becomes("lost");
+  await s.quiet();
+  expect((await s.press("resume_step", "one", true)).ok).toBe(true);
+  await s.becomes("succeeded");
+  expect(await s.services().runs["run.given"](who, { id: s.run, attempt: s.latest().id }, s.next())).toMatchObject({
+    ok: true,
+    value: {
+      text: {
+        messages: [
+          { kind: "answer", text: "second answer" },
+          { kind: "continue", text: "Continue." },
+        ],
+      },
+    },
+  });
 });
 
 test("a decision that came too late still has its time limit", async () => {

@@ -153,6 +153,10 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
     input: { command: `echo ${i}` },
   }));
 
+  const answer = `deploy to staging
+
+${"x".repeat(250)}
+Final answer line.`;
   const makeRunView = (attempt: string) => ({
     id: run1,
     pipeline: pipe1,
@@ -176,7 +180,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
         skills: ["review", "notes"],
         calls: 12,
         callLimit: 500,
-        inDoubt: [{ kind: "answer", text: "deploy to staging" }],
+        inDoubt: [{ kind: "answer" }],
         continuedAnyway: false,
         executions: [],
       },
@@ -241,6 +245,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
             basis: "quota-1",
           });
         }
+        if (action === "run.given") return ok({ type: "agent", text: { state: "recorded", prompt: "Fix the bug", messages: [{ id: "answer", kind: "answer", text: answer, inDoubt: true }] } });
         if (action === "run.files") return ok([]);
         if (action === "run.activity") {
           const attempt = (input as { attempt?: string }).attempt;
@@ -337,6 +342,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in at 120
       await page.getByText("12 of 500").waitFor();
       await page.getByText("Skills review, notes", { exact: true }).waitFor();
       await page.getByText("What may already have happened").waitFor();
+      await page.getByText("Final answer line.").waitFor();
       await page.getByText("Send my answer again").waitFor();
       await page.getByText("Go on without it").waitFor();
       expect(await page.getByRole("button", { name: /^Resume work$/i }).count()).toBe(0);

@@ -45,7 +45,16 @@ const KEPT_COPIES = 3;
 function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean): void {
   let oldest: { run: Row<"runs">["id"]; attempt: AttemptId; until: number } | undefined;
   eachRun(store, (tx, run) => {
-    if (!unfinished(run.state) && !run.facts.restartsExpired && (run.end ?? run.begin) + RESTART_DAYS * DAY_MS <= clock.now()) apply(tx, clock, run.id, { is: "expire_restart" });
+    const now = clock.now();
+    if (!unfinished(run.state) && (run.end ?? run.begin) + RESTART_DAYS * DAY_MS <= now) {
+      if (!run.facts.restartsExpired) apply(tx, clock, run.id, { is: "expire_restart" });
+      const ended = tx.table("runs").get(run.id);
+      if (ended?.facts.restartsExpired && ended.facts.attempts.every(({ quiet }) => quiet) && ended.facts.attempts.some(({ agent }) => agent?.messages.length)) {
+        const attempts = ended.facts.attempts.map((attempt) => (attempt.agent?.messages.length ? { ...attempt, agent: { ...attempt.agent, messages: [] } } : attempt));
+        tx.table("runs").replace(ended, { ...ended, facts: { ...ended.facts, attempts } });
+        tx.events.add({ at: now, about: { run: run.id, project: run.project }, is: "run", data: null });
+      }
+    }
     const kept = new Map<string, number>();
     for (const attempt of (tx.table("runs").get(run.id)?.facts.attempts ?? []).toReversed()) {
       if (attempt.resumeUntil === undefined || attempt.filesReleased) continue;
