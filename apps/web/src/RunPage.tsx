@@ -9,6 +9,7 @@ import {
   explainButton,
   formatBytes,
   formatDuration,
+  logLineTone,
   MAX_TEXT_PREVIEW_BYTES,
   openLog,
   openRunView,
@@ -112,7 +113,7 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
   );
 }
 
-function LogPanel({ client, device, executionId, ended }: { client: Client; device: Device; executionId: c.ExecutionId; ended: boolean }) {
+function LogPanel({ client, device, executionId, step, ended }: { client: Client; device: Device; executionId: c.ExecutionId; step: api.StepView; ended: boolean }) {
   const { screen, state } = useScreen(() => openLog(client, device, executionId), [client, device, executionId]);
   const [query, setQuery] = useState("");
   const [scrollTop, setScrollTop] = useState(0);
@@ -240,20 +241,25 @@ function LogPanel({ client, device, executionId, ended }: { client: Client; devi
               {visibleLines.map((line, offset) => {
                 const index = startIndex + offset;
                 const isActive = index === activeLineIndex;
-                const isMatch = foundSet.has(index);
+                const tone = logLineTone(line.stream, step, foundSet.has(index));
                 return (
                   <div
                     key={line.position}
-                    className={`whitespace-pre px-1.5 rounded ${isMatch ? "log-line-match" : ""}`}
+                    className={`whitespace-pre px-1.5 rounded ${tone === "match" ? "log-line-match" : ""}`}
                     style={{
                       height: ROW_HEIGHT,
                       lineHeight: `${ROW_HEIGHT}px`,
                       ...(isActive ? { outline: "2px solid var(--brand)" } : {}),
-                      ...(line.stream === "err" && !isMatch ? { color: "var(--bad)" } : {}),
+                      ...(tone === "error" ? { color: "var(--bad)" } : {}),
                     }}
                   >
-                    <span className="inline-block w-[5ch] text-right tabular-nums select-none mr-3 shrink-0" style={{ color: "var(--muted)" }}>
+                    <span className="inline-block w-[5ch] text-right tabular-nums select-none shrink-0" style={{ color: "var(--muted)" }}>
                       {line.position + 1}
+                    </span>
+                    <span className="inline-block w-3 text-center select-none">
+                      {line.stream === "err" ? (
+                        <span role="img" aria-label="Error stream" className="inline-block size-1 rounded-full align-middle" style={{ backgroundColor: "var(--muted)" }} />
+                      ) : null}
                     </span>
                     <span>{showHiddenChars(line.text)}</span>
                   </div>
@@ -935,14 +941,14 @@ export function RunPage({
                     </button>
                   </div>
                 ) : null}
-                {stepTab === "log" && executionId ? (
-                  <LogPanel client={client} device={device} executionId={executionId} ended={stepEnded} />
+                {stepTab === "log" && executionId && pickedStep ? (
+                  <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={pickedStep} ended={stepEnded} />
                 ) : pickedStep ? (
                   <ActivityPanel client={client} device={device} step={pickedStep} />
                 ) : null}
               </div>
-            ) : executionId ? (
-              <LogPanel client={client} device={device} executionId={executionId} ended={stepEnded} />
+            ) : executionId && pickedStep ? (
+              <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={pickedStep} ended={stepEnded} />
             ) : pickedStep?.state === "skipped" || pickedStep?.approval ? null : (
               <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
                 {stepEnded ? "This step ended without output." : "This step has not started yet."}

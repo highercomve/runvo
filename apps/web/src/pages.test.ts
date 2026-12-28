@@ -365,6 +365,8 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
   let startFailsWithImage = true;
   let checkingOffline = false;
   let startCalls = 0;
+  const greetExecution = "01900000-0000-7000-8000-000000000201";
+  const failedExecution = "01900000-0000-7000-8000-000000000202";
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const refuse = (code: string, text: string, status = 503) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
@@ -413,6 +415,8 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
         }
         if (action === "run.list") return ok({ items: [] });
         if (action === "run.get") {
+          const greet = { id: "greet_step", type: "script", image: "alpine:3", run: "echo hi" };
+          const fail = { id: "failed_step", type: "script", image: "alpine:3", run: "exit 1" };
           return ok({
             id: run1,
             pipeline: pipe1,
@@ -424,17 +428,36 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
             trust: "trusted",
             version: 1,
             compiled: {
-              pipeline: { version: 1, name: "Hello Runvo", steps: [{ id: "greet_step", type: "script", image: "alpine:3", run: "echo hi" }] },
-              steps: [{ step: { id: "greet_step", type: "script", image: "alpine:3", run: "echo hi" }, after: [] }],
+              pipeline: { version: 1, name: "Hello Runvo", steps: [greet, fail] },
+              steps: [
+                { step: greet, after: [] },
+                { step: fail, after: [greet.id] },
+              ],
             },
             inputs: {},
-            steps: [{ name: "greet_step", state: "succeeded", continuedAnyway: false, executions: ["01900000-0000-7000-8000-000000000201"] }],
+            steps: [
+              { name: greet.id, attempt: "01900000-0000-7000-8000-000000000301", state: "succeeded", begin: Date.now() - 9_000, continuedAnyway: false, executions: [greetExecution] },
+              { name: fail.id, attempt: "01900000-0000-7000-8000-000000000302", state: "failed", begin: Date.now() - 7_000, continuedAnyway: true, executions: [failedExecution] },
+            ],
             buttons: [],
             basis: "1",
           });
         }
         if (action === "run.log") {
-          return ok({ lines: [{ position: 0, at: Date.now(), stream: "out", text: "\u001b[31mred\u001b[0m \u202Elog" }], next: 1, over: true });
+          const input = JSON.parse(url.searchParams.get("input") ?? "{}") as { execution?: string };
+          if (input.execution === greetExecution) {
+            return ok({
+              lines: [
+                { position: 0, at: Date.now(), stream: "out", text: "\u001b[31mred\u001b[0m \u202Elog" },
+                { position: 1, at: Date.now(), stream: "err", text: "Progress on stderr" },
+              ],
+              next: 2,
+              over: true,
+            });
+          }
+          if (input.execution === failedExecution) {
+            return ok({ lines: [{ position: 0, at: Date.now(), stream: "err", text: "Build failed on stderr" }], next: 1, over: true });
+          }
         }
         if (action === "run.files") return ok([]);
         return refuse("unavailable", `${action} not mocked`, 503);
@@ -496,11 +519,33 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     await page.getByText("Paused: Holiday").waitFor();
     await page.getByText("Locked: The runner database needs repair. Restore a backup.").waitFor();
     await page.getByText("The disk is nearly full. No new steps start until there is room.").waitFor();
+    await page.getByRole("button", { name: /greet_step/ }).click();
     await page.getByText("red [U+202E]log").waitFor();
     await page.getByRole("heading", { name: "Hidden[U+202E]name" }).waitFor();
     expect(await page.getByRole("button", { name: /^Follow/ }).count()).toBe(0);
     const stepHeadingTransform = await page.getByRole("heading", { name: "greet_step" }).evaluate((el) => getComputedStyle(el).textTransform);
     expect(stepHeadingTransform).not.toBe("uppercase");
+
+    const log = page.getByRole("log");
+    const stdout = log.getByText("red [U+202E]log", { exact: true });
+    const stderr = log.getByText("Progress on stderr", { exact: true });
+    const stderrRow = stderr.locator("..");
+    const marker = stderrRow.getByRole("img", { name: "Error stream" });
+    await marker.waitFor();
+    expect(await marker.textContent()).toBe("");
+    expect(await stderr.evaluate((el) => getComputedStyle(el).color)).toBe(await stdout.evaluate((el) => getComputedStyle(el).color));
+
+    await page.getByRole("button", { name: /failed_step/ }).click();
+    await page.getByRole("heading", { name: "failed_step" }).waitFor();
+    const failedLine = log.getByText("Build failed on stderr", { exact: true });
+    await failedLine.waitFor();
+    expect(await stderr.count()).toBe(0);
+    expect(await failedLine.locator("..").evaluate((el) => el.style.color)).toBe("var(--bad)");
+    await page.getByRole("searchbox", { name: "Search log" }).fill("Build failed");
+    const match = log.locator(".log-line-match").filter({ hasText: "Build failed on stderr" });
+    await match.waitFor();
+    expect(await match.evaluate((el) => el.style.color)).toBe("");
+
     await page.getByRole("button", { name: "Menu" }).click();
     await page.getByRole("button", { name: "Project", exact: true }).click();
     await page.waitForURL(`**/projects/${p1}`);
