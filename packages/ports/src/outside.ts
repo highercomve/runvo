@@ -84,3 +84,16 @@ export interface Push {
   valid(subscription: c.PushSubscription): boolean;
   send(subscription: c.PushSubscription, message: c.PushMessage, key: { publicKey: string; privateKey: string }, now: c.Time): Promise<"sent" | "gone" | "retry">;
 }
+
+export interface Webhooks {
+  valid(address: URL, ownNetwork: boolean): Promise<boolean>;
+  send(
+    address: URL,
+    ownNetwork: boolean,
+    message: c.WebhookMessage,
+    project: c.ProjectId,
+    secret: string | undefined,
+    allowed: () => boolean,
+    failures?: number,
+  ): Promise<c.WebhookResult["status"] | "cancelled">;
+}

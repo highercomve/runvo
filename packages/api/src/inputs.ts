@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { buttonName, id, memoryState, memoryText, runState, savedAgentDefinition, skillFile, stepName, toolName, values } from "@runvo/core";
+import { buttonName, id, memoryState, memoryText, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -139,6 +139,21 @@ export const inputs = {
   "chat.send": z.strictObject({ to: conversation, text: z.string().min(1) }),
   "chat.stop_turn": z.strictObject({ id: conversation }),
   "chat.decide_proposal": z.strictObject({ id: id<"proposal">() satisfies z.ZodType<ProposalId>, approve: z.boolean(), basis: z.string() }),
+  "notification.webhook_list": z.strictObject({ project }),
+  "notification.webhook_save": z.strictObject({
+    project,
+    id: z.uuid().optional(),
+    name,
+    address: z.string().min(1).max(2048).optional(),
+    ownNetwork: z.boolean(),
+    sign: z.boolean(),
+    waits: z.boolean(),
+    pipelines: z.union([z.literal("all"), z.array(pipeline).min(1)]),
+    endings: z.array(z.enum(webhookEndings)).max(webhookEndings.length),
+  }),
+  "notification.webhook_switch": z.strictObject({ project, id: z.uuid(), on: z.boolean() }),
+  "notification.webhook_delete": z.strictObject({ project, id: z.uuid() }),
+  "notification.webhook_test": z.strictObject({ project, id: z.uuid() }),
   "notification.status": z.strictObject({ device: z.uuid() }),
   "notification.prepare": none,
   "notification.enable": z.strictObject({

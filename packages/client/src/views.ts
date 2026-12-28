@@ -22,15 +22,15 @@ function topicOf(action: Action, input: object): Topic {
 
 /** Which answers an event makes old, by the start of the action's name. */
 const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
-  projects: ["project.", "knowledge.search", "agent.saved"],
-  pipelines: ["pipeline.", "agent.saved"],
+  projects: ["project.", "notification.webhook_list", "knowledge.search", "agent.saved"],
+  pipelines: ["pipeline.", "notification.webhook_list", "agent.saved"],
   agents: ["agent.", "run.get"],
   tools: ["tool."],
   skills: ["skill."],
   triggers: ["trigger.", "start."],
   connections: ["connection."],
   knowledge: ["knowledge."],
-  system: ["system."],
+  system: ["system.", "notification.webhook_list"],
 };
 function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
   const starts = (...names: string[]) => names.some((name) => action.startsWith(name));

@@ -177,6 +177,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
       }
       // These writes save their audit record in the same transaction.
       const audited =
+        action.startsWith("notification.webhook_") ||
         action.startsWith("skill.") ||
         action.startsWith("knowledge.") ||
         action.startsWith("tool.") ||
@@ -186,10 +187,24 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action === "agent.delete" ||
         (action === "run.press" && "button" in input && input.button === "explain_failure");
       if (!audited || !result.ok) record(caller, action, input, true);
-      store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
+      store.change((tx) =>
+        tx.table("requests").replace(begun, {
+          ...begun,
+          answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : action === "notification.webhook_save" && result.ok ? ok({}) : result,
+        }),
+      );
       return result;
     })().finally(() => running.delete(id));
-    running.set(id, { action, answer });
+    running.set(id, {
+      action,
+      answer:
+        action === "notification.webhook_save"
+          ? answer.then(
+              (result) => (result.ok ? ok({}) : result),
+              () => refuse("unavailable", "This request could not be finished."),
+            )
+          : answer,
+    });
     return answer;
   }
 

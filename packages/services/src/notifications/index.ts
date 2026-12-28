@@ -1,6 +1,8 @@
 import { ok, type PushItem, type PushNotice, refuse, notificationRules as rules, type UserId } from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Handles } from "../interfaces";
+import { unfinished } from "../projects";
+import { runWebhook, webhookHandlers } from "./webhooks";
 
 const KEY = "push_vapid";
 const DEVICES = 8;
@@ -37,6 +39,10 @@ function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushI
 
 export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Row<"runs">) {
   if (standby(tx)) return;
+  if (run && unfinished(run.state) && ask.attempt && rules.waits(ask.state, ask.until, clock.now())) {
+    const others = tx.table("asks").find({ run: run.id, state: "open" });
+    if (!others.some((row) => row.id !== ask.id && row.attempt && rules.waits(row.state, row.until, clock.now()))) runWebhook(tx, clock, run, "waiting");
+  }
   const step = ask.step ?? run?.facts.attempts.find((attempt) => attempt.id === ask.attempt)?.step;
   const pipeline = run?.facts.compiled.pipeline.name;
   for (const user of ask.mayAnswer) {
@@ -51,13 +57,15 @@ export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, r
   enqueue(tx, clock, rules.failureGroup(user, run.id), { user, pipeline: run.facts.compiled.pipeline.name }, { failed: run.id });
 }
 
-export function notificationHandlers({ store, clock, push, vault }: Ports, session: string): Handles<"notification"> {
+export function notificationHandlers(ports: Ports, session: string): Handles<"notification"> {
+  const { store, clock, push, vault } = ports;
   const user = (tx: ReadTx) => {
     const row = tx.table("sessions").get(session);
     return row && row.until > clock.now() ? row.user : undefined;
   };
   const signedOut = () => refuse("signed_out", "Please sign in.");
   return {
+    ...webhookHandlers(ports, session),
     async "notification.status"(_who, { device }) {
       return store.read((tx) => {
         const id = user(tx);

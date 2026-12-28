@@ -4,6 +4,7 @@ import { describeLive, endedRuns, isRunOver, openTrustedRepos, showHiddenChars }
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { LiveSign, PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
 import { ProjectFooter } from "./ProjectFooter";
+import { ProjectWebhooks } from "./ProjectWebhooks";
 import { InLine, LastRun, RecentRuns, RunningNow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
@@ -178,6 +179,7 @@ export function ProjectPage({
     <>
       <TrustedReposSection client={client} projectId={projectId} />
       {project && <ProjectFooter key={project.id} client={client} project={project} />}
+      {project && <ProjectWebhooks key={`webhooks/${project.id}`} client={client} project={project.id} />}
     </>
   );
   const pipelines = (

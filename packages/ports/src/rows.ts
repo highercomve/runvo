@@ -34,11 +34,14 @@ import type {
   Trust,
   UserId,
   Value,
+  WebhookView,
 } from "@runvo/core";
 import type { ExecutionFacts } from "@runvo/protocol";
 import type { ModelChoice } from "./outside";
 
 export type SkillSnapshot = { hash: string; entries: { name: string; revision: string }[] };
+
+export type SavedWebhook = WebhookView & { sealed: string; signing?: string; revision: number };
 
 export interface Tables {
   knowledge_items: {
@@ -76,7 +79,7 @@ export interface Tables {
   skills: SkillInfo;
   skill_revisions: SkillContent & { id: string; retired?: true };
   /** Projects */
-  projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen" };
+  projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen"; webhooks?: SavedWebhook[] };
   /** Pipelines */
   pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
   saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };

@@ -284,6 +284,11 @@ export interface Outputs {
   "chat.send": Message;
   "chat.stop_turn": null;
   "chat.decide_proposal": null;
+  "notification.webhook_list": { addresses: c.WebhookView[]; pipelines: { id: c.PipelineId; name: string }[]; standby: boolean };
+  "notification.webhook_save": { signingSecret?: string };
+  "notification.webhook_switch": null;
+  "notification.webhook_delete": null;
+  "notification.webhook_test": null;
   "notification.status": { enabled: boolean; standby: boolean };
   "notification.prepare": { publicKey: string };
   "notification.enable": null;

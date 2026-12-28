@@ -20,6 +20,7 @@ import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { launchMemories, memorySnapshot } from "../knowledge";
 import { sendPush } from "../notifications";
+import { sendWebhook } from "../notifications/webhooks";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, syncPins, tidyUp } from "../retention";
 import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
@@ -453,6 +454,8 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (checkout) await backend.stop(checkout.execution, "stopped");
         return task.done();
       }
+      case "webhook":
+        return sendWebhook(ports, job, task);
       case "push":
         return sendPush(ports, job.batch, task);
       case "look_again":

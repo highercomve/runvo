@@ -982,6 +982,17 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         }
       }
 
+      for (const row of allSql<{ id: string; body: string }>("SELECT id, body FROM projects WHERE json_type(body, '$.webhooks') = 'array'")) {
+        const project = JSON.parse(row.body) as import("@runvo/ports").Row<"projects">;
+        const webhooks = project.webhooks?.map((address) => ({
+          ...address,
+          on: false,
+          last: address.last && { ...address.last, retryAt: undefined },
+          ...(recoveryMissing && { sealed: "", signing: undefined }),
+        }));
+        runSql("UPDATE projects SET body = ? WHERE id = ?", JSON.stringify({ ...project, webhooks }), row.id);
+      }
+
       // Keep originals (first one first) and mark standby. Schedules' `on` switches stay as in the backup.
       putSetting("originals", originals);
       putSetting("standby", {

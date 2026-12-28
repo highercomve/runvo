@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExecutionId, type FileId, id, type RunId } from "@runvo/core";
-import { BACKUP_MAGIC, cleanupBackupTemps, createBackup, newRecoveryKey, openFiles, openLogs, prepareRestoredStore, readRecoveryKey, sealMaster, verifyBackup } from "./index";
+import { BACKUP_MAGIC, cleanupBackupTemps, createBackup, newRecoveryKey, openFiles, openLogs, openVault, prepareRestoredStore, readRecoveryKey, sealMaster, verifyBackup } from "./index";
 import { createStore, openStore } from "./store";
 
 function makeTemp(prefix = "runvo-backup-test-"): string {
@@ -43,8 +43,8 @@ function setupSource(base: string, opts: { withRecovery?: boolean; installation?
     const rec = readRecoveryKey(recoveryKey);
     if (!rec.ok) throw new Error("failed to read recovery key");
     writeFileSync(join(keysDir, "seal"), rec.value.seal, { mode: 0o600 });
+    if (!openVault(store, keysDir).ok) throw new Error("Could not initialize the test vault.");
     store.change((tx) => {
-      tx.table("settings").add({ id: "keys", value: { current: 1 } });
       tx.table("settings").add({
         id: "recovery",
         value: { publicKey: rec.value.publicKey, sealed: sealMaster(masterKey, rec.value.publicKey), version: 1, confirmedAt: 1000 },
@@ -268,7 +268,28 @@ describe("backup format, verification and restore", () => {
       const active = id<"execution">().parse("01900000-0000-7000-8000-000000000012");
       const attempt = id<"attempt">().parse("01900000-0000-7000-8000-000000000013");
       const explanation = { source: attempt, result: { state: "done" as const, answer: { cause: "Missing file.", sure: "high" as const, lines: ["file missing"] } } };
+      const project = id<"project">().parse(Bun.randomUUIDv7());
+      const hookId = Bun.randomUUIDv7();
+      const address = `https://receiver.example/${Bun.randomUUIDv7()}`;
+      const vault = openVault(src.store, src.keysDir);
+      if (!vault.ok) throw new Error("Vault missing.");
+      const hook = {
+        id: hookId,
+        name: "Monitor",
+        host: "receiver.example",
+        lastFour: address.slice(-4),
+        sealed: vault.value.seal(address, hookId, 1),
+        revision: 1,
+        on: true,
+        ownNetwork: false,
+        sign: false,
+        waits: true,
+        pipelines: "all" as const,
+        endings: ["failed" as const],
+        last: { at: 1000, status: 204 },
+      };
       src.store.change((tx) => {
+        tx.table("projects").add({ id: project, name: "Site", createdBy: { user: subscriber }, createdAt: 1000, webhooks: [hook] });
         tx.table("saved_agents").add(agent);
         tx.table("saved_agent_versions").add(agentVersion);
         tx.table("skills").add(skill);
@@ -370,6 +391,7 @@ describe("backup format, verification and restore", () => {
       expect(readFileSync(backupFile).includes(Buffer.from("sess-1"))).toBe(false);
       expect(readFileSync(backupFile).includes(Buffer.from("folder of a login"))).toBe(false);
       expect(readFileSync(backupFile).includes(Buffer.from("123456"))).toBe(false);
+      expect(readFileSync(backupFile).includes(address)).toBe(false);
 
       // Restore WITH recovery key
       const extract1 = join(base, "restore-with-key");
@@ -397,6 +419,7 @@ describe("backup format, verification and restore", () => {
       expect(readFileSync(join(keys1, "master.1"))).toEqual(src.masterKey);
 
       const checkDb1 = new Database(join(extract1, "app", "app.db"), { readonly: true });
+      expect(checkDb1.query("SELECT json_extract(body, '$.webhooks[0]') AS address FROM projects").get()).toEqual({ address: JSON.stringify({ ...hook, on: false }) });
       const runRow1 = JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-active'").get()?.body ?? "{}");
       expect(runRow1.state).toBe("interrupted");
       expect(runRow1.facts.restartsExpired).toBe(true);
@@ -425,6 +448,10 @@ describe("backup format, verification and restore", () => {
       });
       checkDb1.close(false);
       const restored = openStore(join(extract1, "app", "app.db"), 1024 * 1024, "new-1");
+      const opened = openVault(restored, keys1);
+      if (!opened.ok) throw new Error("Restored vault missing.");
+      const restoredHook = restored.read((tx) => tx.table("projects").get(project)?.webhooks?.[0]);
+      expect(Boolean(restoredHook && opened.value.open(restoredHook.sealed, hookId, 1) === address)).toBe(true);
       restored.change((tx) => tx.table("runs").remove("run-active" as RunId));
       expect(restored.read((tx) => tx.table("executions").get(finished))).toBeUndefined();
       expect(restored.read((tx) => tx.table("executions").get(active))).toBeUndefined();
@@ -452,6 +479,7 @@ describe("backup format, verification and restore", () => {
       expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM connections WHERE id = 'c1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
       expect(checkDb2.query("SELECT count(*) AS count FROM push_subscriptions").get()).toEqual({ count: 0 });
       expect(checkDb2.query("SELECT id FROM settings WHERE id = 'push_vapid'").get()).toBeNull();
+      expect(checkDb2.query("SELECT json_extract(body, '$.webhooks[0].sealed') AS sealed FROM projects").get()).toEqual({ sealed: "" });
       checkDb2.close(false);
     } finally {
       rmSync(base, { recursive: true, force: true });

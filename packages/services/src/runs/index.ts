@@ -2,6 +2,7 @@ import { type Activity, ok, type RunId, reached, refuse, runRules } from "@runvo
 import { given } from "@runvo/ports";
 import { activityId } from "../agents/line";
 import type { Make, Runs } from "../interfaces";
+import { endedWebhook } from "../notifications/webhooks";
 import { unfinished } from "../projects";
 import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
@@ -60,7 +61,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         queueState = hold ? "holder" : "waiting";
         queueSeq = arrived.seq;
       }
-      tx.table("runs").add({
+      const row = {
         id,
         project,
         pipeline,
@@ -73,9 +74,11 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         ...(queueState && { queueState }),
         ...(queueSeq !== undefined && { queueSeq }),
         facts,
-        state: hold ? facts.state : "queued",
+        state: hold ? facts.state : ("queued" as const),
         begin,
-      });
+      };
+      tx.table("runs").add(row);
+      endedWebhook(tx, clock, { ...row, state: "queued" }, row);
       tx.events.add({ at: begin, about: { run: id, project }, is: "run", data: null, by });
       if (hold) addJobs(tx, clock, facts, jobs);
       // The holder that this run cancelled may have been quiet at once.
@@ -87,11 +90,10 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       for (const row of unfinishedRuns(tx)) {
         if (row.queueState === "waiting") {
           const { queueState: _, ...rest } = row;
-          tx.table("runs").replace(row, { ...rest, state: "stopped", end: clock.now() });
-          apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis });
-        } else {
-          apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis });
+          const stopped = { ...rest, state: "stopped" as const, end: clock.now() };
+          if (tx.table("runs").replace(row, stopped)) endedWebhook(tx, clock, row, stopped);
         }
+        apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis });
       }
     },
 
@@ -146,25 +148,26 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           const takesKey = begins && row.queueState !== "holder" && row.queueState !== "waiting";
           if (button === "stop_run" && row.queueState === "waiting") {
             const { queueState: _, ...rest } = row;
-            tx.table("runs").replace(row, { ...rest, state: "stopped", end: clock.now() });
+            const stopped = { ...rest, state: "stopped" as const, end: clock.now() };
+            if (tx.table("runs").replace(row, stopped)) endedWebhook(tx, clock, row, stopped);
             const done = apply(tx, clock, id, event);
             if (!done.ok) return done;
             advanceQueue(tx, clock, row.queueKey);
           } else if (takesKey && row.queueKey !== undefined) {
             const done = apply(tx, clock, id, event);
             if (!done.ok) return done;
-            // Resume always queues and never replaces a newer run.
-            const arrived = arriveQueue(
-              tx,
-              clock,
-              row.queueKey,
-              "queue",
-              id,
-              () => {},
-              () => {},
-            );
             const updated = tx.table("runs").get(id);
-            if (updated) {
+            // A tap that already finished the run has no work to queue.
+            if (updated && unfinished(updated.state)) {
+              const arrived = arriveQueue(
+                tx,
+                clock,
+                row.queueKey,
+                "queue",
+                id,
+                () => {},
+                () => {},
+              );
               tx.table("runs").replace(updated, {
                 ...updated,
                 queueState: arrived.hold ? "holder" : "waiting",

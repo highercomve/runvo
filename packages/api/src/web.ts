@@ -35,6 +35,7 @@ export const READS: readonly Action[] = [
   "knowledge.search",
   "knowledge.get",
   "chat.list",
+  "notification.webhook_list",
   "notification.status",
   "person.me",
   "person.keys",
