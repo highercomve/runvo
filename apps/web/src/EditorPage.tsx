@@ -63,18 +63,22 @@ export function EditorPage({
   const [savedYaml, setSavedYaml] = useState<string | undefined>(undefined);
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [secretChoices, setSecretChoices] = useState<string[]>([]);
+  const [agentChoices, setAgentChoices] = useState<{ id: string; name: string }[]>([]);
   const [toolChoices, setToolChoices] = useState<{ tool: c.ToolName; name: string }[]>([]);
   const [connectionChoices, setConnectionChoices] = useState<string[]>([]);
   const allowNextNavigateRef = useRef(false);
   const justDraggedRef = useRef(false);
   useEffect(() => {
     let active = true;
-    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {})]).then(([secrets, connections, tools]) => {
-      if (!active) return;
-      if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
-      if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)));
-      if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
-    });
+    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {}), client.call("agent.list", {})]).then(
+      ([secrets, connections, tools, agents]) => {
+        if (!active) return;
+        if (agents.ok) setAgentChoices(agents.value.filter((row) => row.state === "ready").map((row) => ({ id: row.agent, name: row.name })));
+        if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
+        if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)));
+        if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
+      },
+    );
     return () => {
       active = false;
     };
@@ -354,11 +358,17 @@ export function EditorPage({
               </button>
               <select
                 className="ed-pal ed-agent max-w-full"
-                aria-label="Add saved agent step"
+                aria-label="Add agent step"
                 value=""
-                disabled={Boolean(state.yamlBroken) || state.savedAgentChoices.length === 0}
+                disabled={Boolean(state.yamlBroken) || agentChoices.length + state.savedAgentChoices.length === 0}
+                title={agentChoices.length + state.savedAgentChoices.length === 0 ? "Sign in to an agent first" : undefined}
                 onChange={(event) => {
-                  const step = { id: uniqueStepId(state.drawing, "agent"), type: "agent" as const, use: event.target.value };
+                  const [kind, picked = ""] = event.target.value.split("/");
+                  const step = {
+                    id: uniqueStepId(state.drawing, "agent"),
+                    type: "agent" as const,
+                    ...(kind === "use" ? { use: picked } : { agent: picked, prompt: "Say what this agent should do." }),
+                  };
                   setRemovedNotice(undefined);
                   screen.edit({ do: "add", step, at: "last" });
                   if (screen.now().drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))) {
@@ -368,11 +378,20 @@ export function EditorPage({
                 }}
               >
                 <option value="">+ Agent</option>
-                {state.savedAgentChoices.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
+                {agentChoices.map(({ id, name }) => (
+                  <option key={id} value={`cli/${id}`}>
+                    {showHiddenChars(name)}
                   </option>
                 ))}
+                {state.savedAgentChoices.length > 0 ? (
+                  <optgroup label="Saved agents">
+                    {state.savedAgentChoices.map(({ id, name }) => (
+                      <option key={id} value={`use/${id}`}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
               </select>
               <button
                 type="button"

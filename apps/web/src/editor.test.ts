@@ -500,7 +500,7 @@ test("at 390 px an owner creates a saved agent from a template and pins it in th
     agent.versions.unshift({ version: 2, purpose: "Code reviewer", definition: { cli: "claude", instructions: "Review the next changes." } });
 
     await page.goto(`${base}/projects/${p1}/pipelines/new`);
-    await page.getByLabel("Add saved agent step").selectOption("code-reviewer@1");
+    await page.getByLabel("Add agent step").selectOption("use/code-reviewer@1");
     await page.locator('[data-step-card="agent"]').waitFor();
     expect(await page.getByLabel("Saved agent", { exact: true }).inputValue()).toBe("code-reviewer@1");
     await page.getByText("Review the changed tests.", { exact: true }).waitFor();
@@ -556,7 +556,12 @@ test("an archived definition stays visible and can become a direct step with its
     expect(await page.getByText("Version 2 is available.").count()).toBe(0);
     const choice = page.getByLabel("Saved agent", { exact: true });
     expect(await choice.locator("option").allTextContents()).toEqual(["Set up this step directly", "code-reviewer (version 1) · archived"]);
-    expect(await page.getByLabel("Add saved agent step").isDisabled()).toBe(true);
+    expect(await page.getByLabel("Add agent step").locator("option").allTextContents()).toEqual(["+ Agent", "Claude"]);
+    await page.getByLabel("Add agent step").selectOption("cli/claude");
+    expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe("Say what this agent should do.");
+    expect(await page.getByLabel("Agent", { exact: true }).inputValue()).toBe("claude");
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await page.locator('[data-step-card="review"]').click();
     await choice.selectOption("");
     expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe("Review the changes.\n\nFocus on fixtures.");
     await page.getByRole("button", { name: "Save", exact: true }).click();

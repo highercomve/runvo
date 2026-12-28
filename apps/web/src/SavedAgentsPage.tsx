@@ -3,7 +3,7 @@ import type { Client } from "@runvo/client";
 import { deepEqual, type PipelineId, type Problem, type ProjectId, type Result, type SavedAgentDefinition, type SavedAgentVersion, savedAgentDefinition } from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
 import { useState } from "react";
-import { PageShell, ProblemsList } from "./components";
+import { Badge, PageShell, ProblemsList } from "./components";
 import { ToolField } from "./EditorFields";
 import { useWatch } from "./useScreen";
 
@@ -25,7 +25,7 @@ const labels: Record<keyof SavedAgentDefinition, string> = {
 };
 const fields = Object.keys(labels).filter((key): key is keyof SavedAgentDefinition => Object.hasOwn(labels, key));
 function fact(value: unknown) {
-  return value === undefined || value === "" ? "Default" : showHiddenChars(typeof value === "string" ? value : JSON.stringify(value, null, 2));
+  return showHiddenChars(typeof value === "string" ? value : JSON.stringify(value, null, 2));
 }
 
 export function AgentDefinition({ version }: { version: SavedAgentVersion }) {
@@ -35,37 +35,53 @@ export function AgentDefinition({ version }: { version: SavedAgentVersion }) {
         <dt className="font-semibold">Purpose</dt>
         <dd className="break-words">{showHiddenChars(version.purpose)}</dd>
       </div>
-      {fields.map((key) => (
-        <div key={key}>
-          <dt className="font-semibold">{labels[key]}</dt>
-          <dd className="whitespace-pre-wrap break-words">{fact(version.definition[key])}</dd>
-        </div>
-      ))}
+      {fields
+        .filter((key) => version.definition[key] !== undefined)
+        .map((key) => (
+          <div key={key}>
+            <dt className="font-semibold">{labels[key]}</dt>
+            <dd className="whitespace-pre-wrap break-words">{fact(version.definition[key])}</dd>
+          </div>
+        ))}
     </dl>
   );
 }
 
 type Navigation = { onHome: () => void; onBack: () => void };
-function SavedAgentsShell({ onHome, onBack, title, children }: Navigation & { title: string; children: React.ReactNode }) {
+function SavedAgentsShell({ onHome, onBack, from, title, badge, about, children }: Navigation & { from: string; title: string; badge?: string; about?: string; children: React.ReactNode }) {
   return (
     <PageShell
       onHome={onHome}
       breadcrumbs={
         <>
           <span>/</span>
-          <span>Agents</span>
+          <button type="button" onClick={onBack} className="cursor-pointer hover:underline">
+            {from}
+          </button>
           <span>/</span>
-          <span>Saved agents</span>
+          <span className="font-semibold" style={{ color: "var(--ink)" }}>
+            {showHiddenChars(title)}
+          </span>
         </>
       }
       right={
         <button className="btn min-h-[44px]" type="button" onClick={onBack}>
-          Back
+          Back to {from}
         </button>
       }
     >
       <div className="space-y-4 min-w-0">
-        <h1 className="text-2xl font-bold break-words">{showHiddenChars(title)}</h1>
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight break-words">{showHiddenChars(title)}</h1>
+            {badge ? <Badge tone="quiet">{badge}</Badge> : null}
+          </div>
+          {about ? (
+            <p className="text-sm mt-0.5 break-words" style={{ color: "var(--muted)" }}>
+              {showHiddenChars(about)}
+            </p>
+          ) : null}
+        </div>
         {children}
       </div>
     </PageShell>
@@ -75,7 +91,7 @@ function SavedAgentsShell({ onHome, onBack, title, children }: Navigation & { ti
 export function SavedAgentsPage({ client, onNew, onOpen, ...navigation }: Navigation & { client: Client; onNew: () => void; onOpen: (name: string) => void }) {
   const agents = useWatch(() => client.watch("agent.saved", {}), [client]);
   return (
-    <SavedAgentsShell {...navigation} title="Saved agents">
+    <SavedAgentsShell {...navigation} from="Agents" title="Saved agents" about="Set up an agent once and use it in many pipelines.">
       <button className="btn btn-primary min-h-[44px]" type="button" onClick={onNew}>
         New saved agent
       </button>
@@ -85,14 +101,18 @@ export function SavedAgentsPage({ client, onNew, onOpen, ...navigation }: Naviga
       {agents.is === "ready" &&
         agents.value.map((agent) => (
           <section className="card p-4 space-y-1" key={agent.name}>
-            <button className="font-semibold hover:underline break-all text-left" type="button" onClick={() => onOpen(agent.name)}>
-              {agent.name}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className="text-lg font-bold hover:underline break-all text-left cursor-pointer" type="button" onClick={() => onOpen(agent.name)}>
+                {agent.name}
+              </button>
+              {agent.archived ? <Badge tone="quiet">Archived</Badge> : null}
+            </div>
             <p className="break-words">{showHiddenChars(agent.versions[0]?.purpose ?? "")}</p>
-            <p className="text-sm" style={{ color: "var(--muted)" }}>
-              Version {agent.versions[0]?.version}
-              {agent.archived ? " · Archived" : ""} · {agent.pipelines.length} pipelines
-            </p>
+            <div className="facts flex flex-wrap items-center text-sm" style={{ color: "var(--muted)" }}>
+              <span>{showHiddenChars([agent.versions[0]?.definition.cli, agent.versions[0]?.definition.model].filter(Boolean).join(" "))}</span>
+              <span>version {agent.versions[0]?.version}</span>
+              <span>{agent.pipelines.length === 0 ? "not used yet" : `used in ${agent.pipelines.length} ${agent.pipelines.length === 1 ? "pipeline" : "pipelines"}`}</span>
+            </div>
           </section>
         ))}
     </SavedAgentsShell>
@@ -400,14 +420,14 @@ export function SavedAgentPage({
   const [problems, setProblems] = useState<Problem[]>([]);
   const [busy, setBusy] = useState(false);
   return (
-    <SavedAgentsShell {...navigation} title={name ?? "New saved agent"}>
+    <SavedAgentsShell {...navigation} from="Saved agents" title={name ?? "New saved agent"} badge={agent?.archived ? "Archived" : undefined} about={latest?.purpose}>
       {!name ? <AgentForm client={client} onSaved={onSaved} /> : null}
       {name && agents.is === "loading" ? <p role="status">Loading saved agent…</p> : null}
       {name && agents.is === "failed" ? <ProblemsList problems={agents.problems} /> : null}
       {name && agents.is === "ready" && !agent ? <p>This saved agent could not be found.</p> : null}
       {agent && latest ? (
         <>
-          {agent.archived ? <p>Archived</p> : <AgentForm key={name} client={client} name={agent.name} latest={latest} onSaved={onSaved} />}
+          {agent.archived ? null : <AgentForm key={name} client={client} name={agent.name} latest={latest} onSaved={onSaved} />}
           <section className="card p-4 space-y-3">
             <h2 className="font-semibold">Versions</h2>
             {agent.versions.map((version) => (
@@ -425,7 +445,7 @@ export function SavedAgentPage({
               .map((action) => (
                 <button
                   key={action}
-                  className="btn min-h-[44px]"
+                  className={`btn min-h-[44px] ${action === "agent.delete" ? "btn-danger" : ""}`}
                   type="button"
                   disabled={busy}
                   onClick={async () => {
