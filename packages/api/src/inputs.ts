@@ -40,7 +40,13 @@ export const inputs = {
   "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
-  "run.press": z.strictObject({ id: run, button: buttonName, step: stepName.optional(), basis: z.string() }),
+  "run.press": z.strictObject({
+    id: run,
+    button: buttonName,
+    step: stepName.optional(),
+    basis: z.string(),
+    /** Resume, when an answer is in doubt: give it to the agent again, or go on without it. */ sendAgain: z.boolean().optional(),
+  }),
   // Below zero: that many lines before the end, so a long log opens at its end.
   "run.log": z.strictObject({ execution, from: z.int().min(-1000) }),
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
@@ -51,9 +57,12 @@ export const inputs = {
   "inbox.permit": z.strictObject({ id: ask, allow: z.boolean(), basis: z.string() }),
   "inbox.approve": z.strictObject({ id: ask, approve: z.boolean(), comment: z.string().optional(), basis: z.string() }),
   "inbox.allow_more_work": z.strictObject({ id: ask, goOn: z.boolean() }),
+  /** For a step that stays open until the owner is done with it (`interactive`). */
+  "inbox.finish": z.strictObject({ id: ask }),
   "agent.list": none,
   "agent.choices": z.strictObject({ login, askAgain: z.boolean().optional() }),
   "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
+  "agent.accept": z.strictObject({ login, accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.save": z.strictObject({ project, name, fields: agentStep.partial() }),
   "trigger.list": z.strictObject(perProject),

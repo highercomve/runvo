@@ -92,7 +92,7 @@ export function opened(socket: WebSocket): ReturnType<Platform["socket"]> {
     socket.addEventListener("close", failed);
     socket.addEventListener("open", () => {
       open = true;
-      done({ send: (data) => socket.send(new Uint8Array(data)), received: chunks(), close: () => socket.close() });
+      done({ send: (data) => socket.send(typeof data === "string" ? data : new Uint8Array(data)), received: chunks(), close: () => socket.close() });
     });
   });
 }

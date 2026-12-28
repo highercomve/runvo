@@ -31,7 +31,7 @@ function client() {
   return fakeClient({
     "pipeline.get": () => ok({ id, project, name: "Example", on: true, version: 4, yaml, images: [], savedInputs: [] }),
     "pipeline.save": (input) => ok({ id, project, name: "Example", on: true, version: (input.basedOn ?? 0) + 1, images: [], savedInputs: [] }),
-    "agent.list": () => ok([{ login: sampleId<"login">(3), agent: "codex", state: "ready", slots: 1 }]),
+    "agent.list": () => ok([{ login: sampleId<"login">(3), agent: "codex", name: "Codex", state: "ready", slots: 1, working: 0 }]),
     "agent.choices": () => ok({ models: [{ id: "server-model", name: "Server model", efforts: ["low", "high"] }], at: 1 }),
   });
 }

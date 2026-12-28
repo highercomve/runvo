@@ -194,6 +194,7 @@ export interface ConnectionsScreen extends Screen<{ connections: Loaded<api.Conn
 }
 export interface SignInScreen extends Screen<{ done: boolean; link?: string; problem?: string }> {
   type(keys: Uint8Array): void;
+  resize(columns: number, rows: number): void;
   shown: AsyncIterable<Uint8Array>;
 }
 export interface SetupScreen extends Screen<{ steps: { name: string; state: "done" | "now" | "later" | "skipped" }[]; problem?: string }> {

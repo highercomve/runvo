@@ -30,8 +30,13 @@ export type StepView = {
   reason?: string;
   begin?: c.Time;
   end?: c.Time;
+  /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   calls?: number;
+  callLimit?: number;
+  waitsFor?: { kind: Ask["kind"]; ask?: c.AskId; until?: c.Time }[];
+  /** After a bad ending: what the agent may or may not have got or done. Resume shows it, and asks about an answer. */
+  inDoubt?: { kind: "answer" | "permission" | "call"; text: string }[];
   continuedAnyway: boolean;
   when?: { run: boolean; saw: Record<string, unknown> };
   executions: c.ExecutionId[];
@@ -74,7 +79,21 @@ export type Ask = {
   basis: string;
 };
 export type Choice = { id: string; name: string; description?: string; efforts?: string[] };
-export type AgentView = { login: c.LoginId; agent: c.AgentName; account?: string; state: "ready" | "signed_out" | "quota" | "checking"; slots: number; until?: c.Time };
+export type AgentView = {
+  login: c.LoginId;
+  agent: c.AgentName;
+  /** The CLI's name for people. */
+  name: string;
+  account?: string;
+  /** `other_account`: the last sign-in was for `newAccount`; the owner says whether to use it. */
+  state: "ready" | "signed_out" | "quota" | "checking" | "other_account";
+  newAccount?: string;
+  problem?: string;
+  slots: number;
+  /** Steps that work with it now. */
+  working: number;
+  until?: c.Time;
+};
 export type TriggerView = {
   id: c.TriggerId;
   pipeline: c.PipelineId;
@@ -162,9 +181,11 @@ export interface Outputs {
   "inbox.permit": null;
   "inbox.approve": null;
   "inbox.allow_more_work": null;
+  "inbox.finish": null;
   "agent.list": AgentView[];
   "agent.choices": { models: Choice[]; at: c.Time };
   "agent.sign_in": { terminal: string };
+  "agent.accept": null;
   "agent.sign_out": null;
   "agent.save": { name: string; version: number };
   "trigger.list": Page<TriggerView>;

@@ -113,7 +113,7 @@ export const makeClient: MakeClient = (address, platform) => {
     },
     async terminal(id) {
       const socket = await platform.socket(`${server}${terminalPath(id)}`);
-      return { type: (keys) => socket.send(keys), shown: socket.received, close: () => socket.close() };
+      return { type: (keys) => socket.send(keys), resize: (columns, rows) => socket.send(JSON.stringify({ columns, rows })), shown: socket.received, close: () => socket.close() };
     },
   };
 

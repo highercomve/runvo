@@ -3,6 +3,7 @@ import type * as c from "@runvo/core";
 import { id } from "@runvo/core";
 import { z } from "zod";
 import type { ShimEvent, ShimLine } from "./shim";
+import { shimStart } from "./shim";
 
 const execution = id<"execution">();
 const file = id<"file">();
@@ -21,10 +22,14 @@ export const launchSpec = z
     attempt: id<"attempt">().optional(),
     generation: z.int().min(1),
     kind: z.enum(["agent", "script", "main_agent", "checkout", "source_check", "ask_cli", "account_check", "explainer", "learner"]),
-    /** An approved digest, never a name — or `"helper"` for `checkout` and `source_check`, where the runner uses its own helper image. */
-    image: z.union([z.string().regex(/@sha256:[0-9a-f]{64}$/), z.literal("helper")]),
+    /** An approved digest, never a name. Or one of the runner's own images: `"helper"` for `checkout` and `source_check`, `"agent"` for the CLI named in `agent` or `ask`. */
+    image: z.union([z.string().regex(/@sha256:[0-9a-f]{64}$/), z.literal("helper"), z.literal("agent")]),
     /** For a script the text of `run`. */
     script: z.string().max(100_000).optional(),
+    /** For an agent: how the shim starts its CLI. */
+    agent: shimStart.omit({ execution: true, seconds: true }).optional(),
+    /** For `ask_cli` and `account_check`: one short command of the CLI, without the shim. Its answer is the log. */
+    ask: z.strictObject({ agent: z.string().min(1), command: z.array(z.string()).min(1) }).optional(),
     env: z.record(z.string(), z.string()),
     secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
     login: z.strictObject({ id: login, folder: z.string() }).optional(),
@@ -39,7 +44,11 @@ export const launchSpec = z
   })
   .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check", {
     message: 'Image "helper" is only allowed for checkout and source_check.',
-  });
+  })
+  .refine((spec) => (spec.kind === "agent") === (spec.agent !== undefined) && (spec.kind === "ask_cli" || spec.kind === "account_check") === (spec.ask !== undefined), {
+    message: "`agent` belongs to an agent step, `ask` to a question to a CLI.",
+  })
+  .refine((spec) => (spec.agent === undefined && spec.ask === undefined) || (spec.login !== undefined && spec.image !== "helper"), { message: "A CLI needs its login and its image." });
 export type LaunchSpec = z.infer<typeof launchSpec>;
 /** The only facts the engine uses. Container ids, folders and exit codes stay with the backend. */
 export type ExecutionFacts = {
@@ -59,6 +68,10 @@ export type ExecutionFacts = {
   /** Why lines of the log may be missing, in words for a person. The lines that are left can still be read. */
   logGap?: string;
 };
+
+/** A CLI with a terminal and its sign-in hosts, in a new empty login folder. It ends by itself after 15 minutes. */
+export const signInSpec = z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()) });
+export type SignInSpec = z.infer<typeof signInSpec>;
 
 /** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
 export interface RunnerRequests {
@@ -91,8 +104,10 @@ export interface RunnerRequests {
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
   prepare_image(name: string): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
   set_allowed_images(digests: string[], version: number): Promise<null>;
-  auth_session(login: c.LoginId, agent: c.AgentName): Promise<{ execution: c.ExecutionId; folder: string }>;
+  /** The execution ends like any other: `inspect` tells, `stop` and `cleanup` work. The terminal goes on when nobody looks. */
+  auth_session(spec: SignInSpec): Promise<c.Result<{ execution: c.ExecutionId; folder: string }>>;
   clean_login(login: c.LoginId, folder: string): Promise<null>;
+  /** From now on only this folder may be launched with this login. The folder before goes when its last execution is quiet. */
   use_login(login: c.LoginId, folder: string): Promise<null>;
   read_log(execution: c.ExecutionId, from: number): AsyncIterable<c.LogLine>;
   /** Base64 pieces, one JSON string per line. */
@@ -130,7 +145,7 @@ export const runnerInputs = {
   cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
   prepare_image: z.tuple([z.string()]),
   set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0)]),
-  auth_session: z.tuple([login, z.string()]),
+  auth_session: z.tuple([signInSpec]),
   clean_login: z.tuple([login, z.string()]),
   use_login: z.tuple([login, z.string()]),
   read_log: z.tuple([execution, z.int().min(0)]),

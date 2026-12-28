@@ -97,5 +97,8 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
     async "inbox.allow_more_work"() {
       return unavailable();
     },
+    async "inbox.finish"() {
+      return unavailable();
+    },
   };
 };

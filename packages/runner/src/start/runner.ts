@@ -471,7 +471,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       });
     },
 
-    auth_session: (login, agent) => later.auth_session(login, agent),
+    auth_session: (spec) => later.auth_session(spec),
     clean_login: (login, folder) => later.clean_login(login, folder),
     read_spool: (execution, from) => later.read_spool(execution, from),
     connect_shim: (execution) => later.connect_shim(execution),

@@ -7,12 +7,17 @@ export interface Backend extends RunnerRequests {
   connected(tell: (now: boolean) => void): () => void;
 }
 
-export type DriverFacts = { hosts: { run: string[]; signIn: string[] }; image: string; loginCommand: string[]; sharedLogin: boolean; canBeMainAgent: boolean };
+/** `sharedLogin`: several steps may use one login at the same time. */
+export type DriverFacts = { name: string; hosts: { run: string[]; signIn: string[] }; loginCommand: string[]; sharedLogin: boolean };
+/** Models and effort levels in the CLI's own words. */
+export type ModelChoice = { id: string; name: string; description?: string; efforts?: string[] };
+export type AccountFacts = { signedIn: boolean; account?: string };
 /** The server's half of an agent: what to start and how to read short answers. The conversation itself runs in the shim (agents.ts). */
 export interface AgentCatalog {
   list(): c.AgentName[];
   facts(agent: c.AgentName): DriverFacts;
-  question(agent: c.AgentName, about: "models" | "account"): { command: string[]; read(output: string): c.Result<unknown> };
+  models(agent: c.AgentName): { command: string[]; read(output: string): c.Result<ModelChoice[]> };
+  account(agent: c.AgentName): { command: string[]; read(output: string): c.Result<AccountFacts> };
 }
 
 export type Incoming = {

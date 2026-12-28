@@ -1,28 +1,79 @@
-// The line between the server and a working agent (M2a). It can still change.
+// The line between the server and a working agent.
 import type * as c from "@runvo/core";
+import { id } from "@runvo/core";
+import { z } from "zod";
 
-/** Commands have ids; the shim keeps its decision for each and repeats it. */
-export type ShimCommand = { id: string } & (
-  | { do: "message"; text: string }
-  | { do: "decide"; ask: c.AskId; allow: boolean }
-  | { do: "checkpoint" }
-  | { do: "finish" }
-  | { do: "interrupt" }
-  | { do: "allow_calls"; more: number }
-  | { do: "confirm"; upTo: number }
-);
+/** Commands have ids; the shim keeps its decision for each on disk and repeats it. `turn` is the last turn the server knew of when it decided. */
+export const shimCommand = z.discriminatedUnion("do", [
+  /** `moreCalls` is the owner's "Go on" after the work limit. */
+  z.strictObject({ id: z.string().min(1), do: z.literal("message"), text: z.string().min(1), moreCalls: z.int().positive().optional() }),
+  z.strictObject({ id: z.string().min(1), do: z.literal("decide"), ask: id<"ask">(), allow: z.boolean() }),
+  /** The CLI saves its session and the container ends; the step goes on later. */
+  z.strictObject({ id: z.string().min(1), do: z.literal("checkpoint"), turn: z.int().min(0) }),
+  z.strictObject({ id: z.string().min(1), do: z.literal("finish"), turn: z.int().min(0) }),
+]);
+export type ShimCommand = z.infer<typeof shimCommand>;
+export type ShimAnswer = { done: true } | { done: false; why: "too_late" | "turn_active" | "newer_turn" };
+
+/** Every event is on disk in the spool before anybody hears of it, and before the CLI gets the message it speaks of. */
 export type ShimEvent = { number: number; at: c.Time } & (
-  | { is: "ready"; session?: string }
-  | { is: "handed"; message: string }
-  | { is: "turn_ended"; how: "normal" | "error" | "quota" | "sign_in" | "interrupted"; until?: c.Time; text?: string }
+  | { is: "ready"; session?: string; model?: string }
+  /** `message` is the id of the command. Without it the agent began by itself. */
+  | { is: "turn_began"; turn: number; message?: string }
+  | {
+      is: "turn_ended";
+      turn: number;
+      /** `work_limit`: paused after its running calls had ended. */
+      how: "normal" | "error" | "quota" | "sign_in" | "work_limit";
+      until?: c.Time;
+      reason?: string;
+      /** What the agent said last. */
+      text?: string;
+      /** Titles of calls without a result, and of those that ended in an error or a timeout. */
+      calls: { total: number; open: string[]; failed: string[] };
+    }
+  /** The same id again replaces what was said before. */
   | { is: "activity"; activity: c.Activity }
-  | { is: "asks"; ask: c.AskId; kind: "question" | "permission" | "work_limit"; text: string; choices?: string[] }
-  | { is: "knowledge"; call: string; input: unknown }
-  | { is: "checkpointed"; hash: string }
+  | { is: "asks"; ask: c.AskId; kind: "question" | "permission"; text: string; choices?: string[] }
+  /** The CLI took the decision about a permission. */
+  | { is: "settled"; ask: c.AskId }
+  | { is: "checkpointed" }
   | { is: "finished"; output: string }
 );
 export interface ShimLine {
-  send(command: ShimCommand): Promise<{ done: true } | { done: false; why: "too_late" | "turn_active" | "open_question" }>;
+  send(command: ShimCommand): Promise<ShimAnswer>;
+  /** What came after that number, then what comes. Ends when the shim or the line is gone. */
   events(after: number): AsyncIterable<ShimEvent>;
   close(): void;
 }
+
+/** What the runner writes for the shim before it starts the container. No prompt: that is the first message. */
+export const shimStart = z.strictObject({
+  execution: id<"execution">(),
+  agent: z.string().min(1),
+  /** Absent: the CLI's own default. */
+  model: z.string().optional(),
+  effort: z.string().optional(),
+  /** Goes on with this conversation of the CLI. */
+  session: z.string().optional(),
+  permissions: z.enum(["allow", "ask"]),
+  callLimit: z.int().positive(),
+  /** Only turns count, and not while only a permission is open. */
+  seconds: z.number().positive(),
+});
+export type ShimStart = z.infer<typeof shimStart>;
+/** An execution's own folder, mounted at `SHIM_FOLDER`: root and the server's group, never the agent's user. */
+export const SHIM_FOLDER = "/run/runvo-shim";
+export const SHIM_FILES = {
+  start: "start.json",
+  /** 64 hex digits from the runner. Who can read it may use the socket. */
+  token: "token",
+  socket: "control.sock",
+  /** One `ShimEvent` as JSON per line. Only whole lines count. */
+  spool: "spool.ndjson",
+  /** Written every 30 seconds. Older than 5 minutes: the runner stops the execution. */
+  alive: "alive",
+} as const;
+/** The socket speaks JSON, one value per line. The first line must be `{ token, after }`; then the shim sends every event after that number and answers each command. */
+export type ShimHello = { token: string; after: number };
+export type ShimSays = { event: ShimEvent } | { answer: { id: string } & ShimAnswer };

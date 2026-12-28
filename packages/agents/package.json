@@ -1,0 +1,17 @@
+{
+  "name": "@runvo/agents",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./drivers": "./src/drivers.ts"
+  },
+  "dependencies": {
+    "@runvo/core": "workspace:*",
+    "@runvo/ports": "workspace:*",
+    "@runvo/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@runvo/fakes": "workspace:*"
+  }
+}
