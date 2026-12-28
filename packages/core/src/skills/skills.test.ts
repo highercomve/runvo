@@ -15,6 +15,10 @@ test("a skill keeps the root instructions and nested UTF-8 files", () => {
   });
 });
 
+test("a published skill may name its license", () => {
+  expect(readSkill([main("review", "Review", "license: Apache-2.0\n")])).toMatchObject({ ok: true });
+});
+
 test("exclamation marks before ordinary Markdown code are accepted", () => {
   const skill = main("review", "Done! `npm test` must pass", "", "Be careful!\n\n```sh\nnpm test\n```");
   expect(readSkill([skill])).toMatchObject({ ok: true });
@@ -35,9 +39,9 @@ test.each<[string, SkillFile[], string]>([
   ["missing description", [file("SKILL.md", "---\nname: review\n---\n")], "description"],
   ["description too long", [main("review", "é".repeat(1025))], "1024"],
   ["non-text description", [main("review", "{}")], "must be text"],
-  ["tool permissions", [main("review", "Review", "allowed-tools: Bash\n")], "only name and description"],
-  ["hooks", [main("review", "Review", "hooks: {}\n")], "only name and description"],
-  ["unknown execution field", [main("review", "Review", "shell: sh\n")], "only name and description"],
+  ["tool permissions", [main("review", "Review", "allowed-tools: Bash\n")], "only name, description and license"],
+  ["hooks", [main("review", "Review", "hooks: {}\n")], "only name, description and license"],
+  ["unknown execution field", [main("review", "Review", "shell: sh\n")], "only name, description and license"],
   ["inline command", [main("review", "Review", "", "Before: !`printf sample`")], "cannot run commands"],
   ["fenced command", [main("review", "Review", "", "```!\nprintf sample\n```")], "cannot run commands"],
   ["decoded command", [main("review", '"!\\x60command\\x60"')], "cannot run commands"],

@@ -13,6 +13,8 @@ export const SKILL_NAME = /^[a-z0-9-]{1,64}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: detect non-text bytes in decoded input.
 const binary = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uD800-\uDFFF]/u;
 
+/** What gives no rights and runs nothing. */
+const FIELDS = ["name", "description", "license"];
 const loadCommand = /!`|^[ \t]*`{3,}[ \t]*!/mu;
 
 function headers(text: string): Result<Omit<SkillContent, "files">> {
@@ -26,8 +28,8 @@ function headers(text: string): Result<Omit<SkillContent, "files">> {
   if (doc.errors.length || doc.warnings.length || !isMap(doc.contents) || doc.contents.tag) return refuse("invalid", "The SKILL.md front matter must be a YAML map.");
   const fields = new Map<string, string>();
   for (const { key, value } of doc.contents.items) {
-    if (!isScalar(key) || key.tag || (key.value !== "name" && key.value !== "description")) return refuse("invalid", "Skill front matter may contain only name and description.");
-    if (!isScalar(value) || value.tag || typeof value.value !== "string") return refuse("invalid", "The skill name and description must be text.");
+    if (!isScalar(key) || key.tag || typeof key.value !== "string" || !FIELDS.includes(key.value)) return refuse("invalid", "Skill front matter may contain only name, description and license.");
+    if (!isScalar(value) || value.tag || typeof value.value !== "string") return refuse("invalid", `The skill ${key.value} must be text.`);
     fields.set(key.value, value.value);
   }
   const name = fields.get("name");
