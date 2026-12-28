@@ -111,7 +111,7 @@ export function AgentsPage({ client, onHome, onOpenTerminal }: { client: Client;
                         </span>
                       </div>
                       <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm" style={{ color: "var(--muted)" }}>
-                        <span>{agent.account ? showHiddenChars(agent.account) : "No account"}</span>
+                        <span>{agent.account ? showHiddenChars(agent.account) : agent.state === "ready" ? "Account not known" : "No account"}</span>
                         <span>
                           {agent.working} of {agent.slots} working
                         </span>
