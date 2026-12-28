@@ -136,7 +136,8 @@ test("a call is shown while it runs and when it ends, and a failed one is named 
 });
 
 test("each problem of the provider is told apart, although agy says all of them as its own text", async () => {
-  const { turn, shown } = await talk();
+  const home = newHome();
+  const { turn, shown } = await talk({}, home);
   // 2030-03-17T17:46:40Z, from `agy usage`: only of the limit that is used up, and only of this model's group.
   expect(await turn("quota")).toMatchObject({ how: "quota", until: 1900000000_000, reason: "You have exhausted your quota on this model." });
   // As the real one says it while the provider only has no room for more.
@@ -144,6 +145,10 @@ test("each problem of the provider is told apart, although agy says all of them 
   expect(await turn("sign-in")).toMatchObject({ how: "sign_in" });
   expect(await turn("offline")).toMatchObject({ how: "error", reason: expect.stringContaining("no connection") });
   expect(shown().filter((one) => one.kind === "error")).toHaveLength(4);
+  writeFileSync(join(home, "no-reset"), "");
+  const noReset = await turn("quota");
+  expect(noReset.how).toBe("quota");
+  expect(noReset.until).toBeUndefined();
   expect(await turn("say I have exhausted your quota on this model.")).toMatchObject({ how: "normal" });
 });
 

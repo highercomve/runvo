@@ -26,8 +26,14 @@ import {
   showHiddenChars,
   summarizeGroup,
   words,
+  workLimitButtons,
 } from "./index";
 import { openNotifications } from "./notifications";
+
+test("a usage limit offers Try again and Stop through the work limit buttons", () => {
+  expect(workLimitButtons({ choices: ["Try again", "Stop"] })).toEqual({ goOn: "Try again", stop: "Stop", accepted: "Retry scheduled." });
+  expect(workLimitButtons({})).toEqual({ goOn: "Go on", stop: "Stop", accepted: "Allowed more work." });
+});
 
 const fakeDevice = (): Device => {
   const memory = new Map<string, string>();

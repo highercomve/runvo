@@ -76,8 +76,8 @@ function putAsk(tx: Tx, clock: Clock, run: Row<"runs">, attempt: Attempt, { choi
 /** What an agent asks. After a Resume the same question, with the same id, belongs to the new attempt. */
 function openAsk(tx: Tx, clock: Clock, run: Row<"runs">, { attempt: of, wait }: Extract<RunJob, { do: "agent_open" }>) {
   const attempt = run.facts.attempts.find((entry) => entry.id === of);
-  if (!attempt || wait.for === "quota" || wait.for === "sign_in") return;
-  putAsk(tx, clock, run, attempt, { id: wait.ask, kind: wait.for, text: wait.text, choices: wait.choices, until: wait.until });
+  if (!attempt || wait.for === "sign_in") return;
+  putAsk(tx, clock, run, attempt, { id: wait.ask, kind: wait.for === "quota" ? "work_limit" : wait.for, text: wait.text, choices: wait.choices, until: wait.until });
 }
 
 function closeAsk(tx: Tx, clock: Clock, ask: AskId, state: "answered" | "expired" | "cancelled") {

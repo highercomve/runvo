@@ -307,16 +307,15 @@ test.each(["Try now", "reset time", "Try now after container loss"] as const)("a
   const first = s.launches()[0];
   if (!first) throw new Error("No launch");
   if (wake === "Try now after container loss") {
-    s.world.clock.pass(until - s.world.clock.now() - 60_000);
+    s.world.clock.pass(until - s.world.clock.now() - 30_000);
     s.world.runner.end(first.spec.execution, "unknown");
   } else {
     shim.emit({ is: "checkpointed" });
   }
   await s.until(() => s.latest().quiet);
   const view = await s.view();
-  const retryAt = s.latest().agent?.tryAt;
-  if (wake === "Try now after container loss") expect(retryAt).toBeGreaterThan(until);
-  expect(view.steps[0]?.quotaUntil).toBe(retryAt ?? until);
+  expect(s.latest().agent?.goingOn).toBe(0);
+  expect(view.steps[0]?.quotaUntil).toBe(until);
   expect(view.steps[0]?.reason).toContain("You've hit your 5-hour limit.");
   expect(view.buttons).toContainEqual({ name: "try_now", step: "one", runsAgain: [] });
   expect(s.asks()).toEqual([]);
@@ -341,6 +340,161 @@ test.each(["Try now", "reset time", "Try now after container loss"] as const)("a
   expect(s.heard()).toEqual([["Do one.", "Continue."]]);
   expect((await s.view()).steps[0]?.quotaUntil).toBeUndefined();
   if (wake !== "reset time") expect(s.world.clock.now()).toBeLessThan(until);
+});
+
+const usageMinute = 60_000;
+const usageText = "The usage limit was reached 5 times without a finished turn.";
+
+async function quotaStory(interaction = "", limits = 5) {
+  const s = await story([agent("one", interaction)], {
+    think: (heard) => (heard.length <= limits ? { holds: true } : {}),
+    prepare: ({ store }) =>
+      store.change((tx) => {
+        if ("user" in who.actor)
+          tx.table("push_subscriptions").add({
+            id: "quota-device",
+            user: who.actor.user,
+            device: "phone",
+            session: "session",
+            endpoint: "https://push.apple.com/endpoint",
+            p256dh: "public",
+            auth: "fixture",
+          });
+      }),
+  });
+  const { clock } = s.world;
+  async function report(number: number, reset?: number) {
+    await s.until(() => s.launches().length === number && s.latest().agent?.active === true);
+    const launch = s.launches()[number - 1];
+    const shim = launch && s.world.runner.shims.get(launch.spec.execution);
+    if (!shim) throw new Error("Missing shim");
+    const at = clock.now();
+    shim.emit({ is: "turn_ended", turn: 1, at, how: "quota", until: reset, calls: { total: 1, open: [], failed: [] }, used: { calls: 1, milliseconds: 0 } });
+    await s.until(() => shim.commands.some((command) => command.do === "checkpoint"));
+    shim.emit({ is: "checkpointed" });
+    await s.until(() => s.latest().quiet);
+    return at;
+  }
+  function reach(at: number) {
+    clock.pass(at - clock.now());
+  }
+  async function fourWaits() {
+    for (const [index, delay] of [5, 10, 20, 40].entries()) {
+      const at = await report(index + 1);
+      expect(s.asks()).toEqual([]);
+      expect((await s.view()).steps[0]?.quotaUntil).toBeGreaterThanOrEqual(at + delay * usageMinute);
+      expect((await s.press("try_now", "one")).ok).toBe(true);
+    }
+  }
+  return { ...s, clock, report, reach, fourWaits };
+}
+
+test.each(["Try again", "Stop"] as const)("the quota question offers %s without holding a container", async (choice) => {
+  const s = await quotaStory("    interaction: { timeout: 1h }\n");
+  await s.fourWaits();
+  const original = s.latest();
+  const reset = s.clock.now() + 2 * 60 * usageMinute;
+  await s.report(5, reset);
+  const listed = await s.services().inbox["inbox.list"](who, {}, s.next());
+  const ask = listed.ok ? listed.value.items[0] : undefined;
+  expect(ask).toMatchObject({ kind: "work_limit", text: usageText, choices: ["Try again", "Stop"] });
+  if (!ask) throw new Error("Missing Inbox question");
+  expect(s.latest()).toMatchObject({ state: "waiting_input", quiet: true });
+  expect(
+    s.world.store.read((tx) =>
+      tx
+        .table("push_batches")
+        .find()
+        .flatMap((batch) => batch.pending),
+    ),
+  ).toContainEqual({ ask: ask.id });
+  expect((await s.view()).buttons.some((button) => button.name === "try_now")).toBe(false);
+  const answer = () => s.services().inbox["inbox.allow_more_work"](who, { id: ask.id, goOn: choice === "Try again" }, s.next());
+  const answers = await Promise.all([answer(), answer()]);
+  expect(answers.filter(({ ok }) => ok)).toHaveLength(1);
+  await s.restart();
+  if (choice === "Try again") {
+    expect((await s.view()).steps[0]?.quotaUntil).toBe(reset);
+    if (ask.until === undefined) throw new Error("Missing quota deadline");
+    s.reach(ask.until);
+    await s.world.pass(20, () => s.latest().state === "failed");
+    expect(s.latest().state).toBe("waiting_input");
+    s.reach(reset - 1);
+    expect(s.launches()).toHaveLength(5);
+    s.reach(reset);
+    await s.becomes("succeeded");
+    expect(s.latest().id).toBe(original.id);
+    expect(s.launches()).toHaveLength(6);
+    expect(s.launches()[5]?.spec).toMatchObject({ agent: { session: "session 1", callLimit: 495 }, files: { goOnWith: s.launches()[4]?.spec.execution } });
+    expect(s.heard()).toEqual([["Do one.", "Continue.", "Continue.", "Continue.", "Continue.", "Continue."]]);
+  } else {
+    await s.becomes("stopped");
+    s.reach(reset);
+    await s.world.pass(20, () => s.launches().length > 5);
+    expect(s.launches()).toHaveLength(5);
+  }
+  expect(s.asks()).toEqual([]);
+});
+
+test("a quota answer at the first wait's deadline is too late even before the timer runs", async () => {
+  const s = await quotaStory("    interaction: { timeout: 1h }\n");
+  await s.fourWaits();
+  await s.report(5);
+  const ask = s.asks()[0];
+  if (ask?.until === undefined) throw new Error("Missing quota deadline");
+  s.reach(ask.until);
+  expect(await s.services().inbox["inbox.allow_more_work"](who, { id: ask.id, goOn: true }, s.next())).toMatchObject({
+    ok: false,
+    problems: [{ code: "changed_meanwhile", text: "This expired before your answer." }],
+  });
+  await s.becomes("failed");
+  expect(s.launches()).toHaveLength(5);
+});
+
+test("an interaction timeout runs across several automatic quota waits", async () => {
+  const s = await quotaStory("    interaction: { timeout: 16m, on_timeout: continue }\n");
+  const first = await s.report(1);
+  for (const next of [2, 3]) {
+    const until = (await s.view()).steps[0]?.quotaUntil;
+    if (until === undefined) throw new Error("Missing quota retry time");
+    s.reach(until);
+    await s.report(next, next === 3 ? first + 5 * 60 * usageMinute : undefined);
+  }
+  expect((await s.view()).steps[0]).toMatchObject({ quotaExpiresAt: first + 16 * usageMinute });
+  expect((await s.view()).steps[0]?.quotaUntil).toBeUndefined();
+  s.reach(first + 16 * usageMinute);
+  await s.becomes("failed");
+  expect(s.latest().reason).toBe("The usage limit wait expired.");
+  expect(s.launches()).toHaveLength(3);
+});
+
+test("a saved quota wait from the old format wakes at its original time after restart", async () => {
+  const s = await quotaStory("", 3);
+  await s.report(1);
+  for (const next of [2, 3]) {
+    expect((await s.press("try_now", "one")).ok).toBe(true);
+    await s.report(next);
+  }
+  const until = (await s.view()).steps[0]?.quotaUntil;
+  if (until === undefined) throw new Error("Missing quota retry time");
+  const original = s.latest();
+  s.world.store.change((tx) => {
+    const table = tx.table("runs");
+    const row = table.get(s.run);
+    if (!row) throw new Error("Missing saved run");
+    const attempts = row.facts.attempts.map((attempt) => {
+      if (!attempt.agent) return attempt;
+      const { quota: _, ...agent } = attempt.agent;
+      return { ...attempt, agent: { ...agent, goingOn: 3 } };
+    });
+    table.replace(row, { ...row, facts: { ...row.facts, attempts } });
+  });
+  await s.restart();
+  expect((await s.view()).steps[0]?.quotaUntil).toBe(until);
+  s.reach(until);
+  await s.becomes("succeeded");
+  expect(s.latest().id).toBe(original.id);
+  expect(s.launches()).toHaveLength(4);
 });
 
 test("a lost line, a runner that was away and a restart lose no event and repeat none", async () => {

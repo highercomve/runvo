@@ -110,8 +110,12 @@ test("keeps the end of an active turn when a second message joins, and detects a
 });
 
 test("reports quota, sign-in, overload and network failures, and an interrupted turn", async () => {
-  const { session, until, turn } = await talk();
+  const { session, until, turn, home } = await talk();
   expect(await turn("quota")).toMatchObject({ how: "quota", until: 1_900_000_000_000 });
+  writeFileSync(join(home, "no-reset"), "");
+  const noReset = await turn("quota");
+  expect(noReset.how).toBe("quota");
+  expect(noReset.until).toBeUndefined();
   expect(await turn("sign-in")).toMatchObject({ how: "sign_in" });
   expect(await turn("busy")).toMatchObject({ how: "error", reason: "Codex is busy. Try again later." });
   expect(await turn("network")).toMatchObject({ how: "error", reason: "Codex couldn't reach its provider." });

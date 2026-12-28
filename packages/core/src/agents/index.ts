@@ -22,6 +22,7 @@ export { sessionTurn } from "./session";
 const minute = 60_000;
 const HUMAN_WAIT_GRACE = 10 * minute;
 const retryMinutes = [1, 5, 15, 30, 60];
+const quotaWaitLimit = 4;
 const askId = id<"ask">();
 const CALLS = 500;
 /** Of a step that names none. */
@@ -128,6 +129,54 @@ function retry(change: Change, reason: string) {
   jobs.push({ do: "agent_time", at: facts.tryAt });
 }
 
+export const quotaDelay = (count: number) => Math.min(5 * 2 ** count, 6 * 60) * minute;
+const quotaQuestion = (wait: Wait) => wait.for === "quota" && wait.ask !== undefined;
+
+function startQuota({ facts, jobs, settings }: Change, count: number, at: number) {
+  const deadline = at + settings.waitMs;
+  facts.quota = { count, deadline };
+  jobs.push({ do: "agent_time", at: deadline });
+  return deadline;
+}
+
+function waitForQuota(change: Change, event: TurnEnd) {
+  const { facts, given, jobs } = change;
+  const count = facts.quota?.count ?? 0;
+  const deadline = facts.quota?.deadline ?? startQuota(change, count, event.at || given.now);
+  if (expireQuota(change)) return;
+  if (facts.waits.some(quotaQuestion)) {
+    if (event.until !== undefined) facts.waits = facts.waits.map((wait) => (quotaQuestion(wait) ? { ...wait, resetAt: event.until } : wait));
+    return;
+  }
+  if (count >= quotaWaitLimit) {
+    facts.waits = facts.waits.filter((wait) => wait.for !== "quota");
+    delete facts.tryAt;
+    const wait = {
+      for: "quota" as const,
+      ask: askId.parse(given.newId()),
+      until: deadline,
+      resetAt: event.until,
+      text: "The usage limit was reached 5 times without a finished turn.",
+      choices: ["Try again", "Stop"],
+    };
+    facts.waits.push(wait);
+    jobs.push({ do: "agent_open", wait });
+    return;
+  }
+  const until = Math.max(event.until ?? given.now, given.now + quotaDelay(count));
+  facts.quota = { deadline, count: count + 1 };
+  facts.waits.push({ for: "quota", until, text: event.reason ?? "" });
+  jobs.push({ do: "agent_time", at: until });
+}
+
+function expireQuota(change: Change) {
+  const { facts } = change;
+  if (facts.ending || facts.result || facts.quota?.deadline === undefined || change.given.now < facts.quota.deadline) return false;
+  for (const wait of facts.waits.filter(quotaQuestion)) close(change, wait, "expired");
+  end(change, { state: "failed", reason: "The usage limit wait expired." });
+  return true;
+}
+
 /** Several answers may go in one message, so each names its question. */
 const said = ({ text, about }: AgentMessage) => (about ? `You asked: ${about}\nAnswer: ${text}` : text);
 
@@ -216,7 +265,11 @@ function checkLeft(change: Change) {
 function waitForCheckpoint(change: Change, event: AgentEvent["is"]) {
   const { facts, given, jobs } = change;
   if (facts.waits.some((wait) => wait.for === "permission")) return;
-  if (event === "checkpoint" || facts.waits.some((wait) => wait.for === "quota")) {
+  if (facts.waits.some((wait) => wait.for === "quota")) {
+    tell(change, "checkpoint", true);
+    return;
+  }
+  if (event === "checkpoint") {
     tell(change, "checkpoint");
     return;
   }
@@ -342,6 +395,8 @@ function turnEnded(change: Change, event: TurnEnd) {
   facts.messages = facts.messages.map((item) => (item.state === "handed" ? { ...item, state: early && !event.calls.total ? "due" : "applied" } : item));
   if (event.how === "normal") {
     facts.goingOn = 0;
+    delete facts.quota;
+    facts.waits = facts.waits.filter((wait) => wait.for !== "quota" || wait.ask);
     return;
   }
   if (event.how === "work_limit") {
@@ -356,12 +411,8 @@ function turnEnded(change: Change, event: TurnEnd) {
     // Its container has the folder of the old login.
     facts.interrupting = true;
     change.jobs.push({ do: "agent_time", at: until }, { do: "agent_stop" });
-  } else if (event.how === "quota" && event.until !== undefined && facts.goingOn < retryMinutes.length) {
-    facts.goingOn++;
-    const until = Math.max(event.until, given.now + 5 * minute);
-    facts.waits.push({ for: "quota", until, text: event.reason ?? "" });
-    change.jobs.push({ do: "agent_time", at: until });
-  } else retry(change, event.reason ?? "The agent could not go on.");
+  } else if (event.how === "quota") waitForQuota(change, event);
+  else retry(change, event.reason ?? "The agent could not go on.");
 }
 
 function spool(change: Change, event: AgentSpoolEvent) {
@@ -476,7 +527,14 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
   } else if (event.again && !facts.ending) {
     facts.tryAt = change.given.now + minute;
     change.jobs.push({ do: "agent_time", at: facts.tryAt });
-  } else if (!checkpointed && !command?.humanCheckpoint && !facts.ending && !facts.result && !facts.waits.some((wait) => wait.for === "sign_in") && (finishing || due(facts).length)) {
+  } else if (
+    !checkpointed &&
+    !command?.humanCheckpoint &&
+    !facts.ending &&
+    !facts.result &&
+    !facts.waits.some((wait) => wait.for === "sign_in" || wait.for === "quota") &&
+    (finishing || due(facts).length)
+  ) {
     retry(change, "The agent did not take the message.");
   }
   facts.active = false;
@@ -505,6 +563,7 @@ function decide(change: Change, wait: Wait, id: NonNullable<Wait["ask"]>, allow:
 
 function expire(change: Change) {
   const { facts, given, settings, jobs } = change;
+  if (facts.waits.some((wait) => wait.for === "quota") && expireQuota(change)) return;
   if (facts.ending || facts.result) return;
   if (facts.tryAt !== undefined && facts.tryAt <= given.now) delete facts.tryAt;
   for (const wait of facts.waits) {
@@ -512,7 +571,7 @@ function expire(change: Change) {
     if (until === undefined || until > given.now) continue;
     if (wait.decision) {
       end(change, { state: "lost", reason: "The agent did not take the permission decision." });
-    } else if (wait.for === "quota") {
+    } else if (wait.for === "quota" && !wait.ask) {
       close(change, wait, "expired");
     } else if (settings.onTimeout === "continue" && wait.for === "question") {
       close(change, wait, "expired");
@@ -522,7 +581,7 @@ function expire(change: Change) {
     } else {
       if (wait.for === "question") facts.closed = true;
       close(change, wait, "expired");
-      end(change, { state: "failed", reason: "Expired." });
+      end(change, { state: "failed", reason: wait.for === "quota" ? "The usage limit wait expired." : "Expired." });
     }
     if (facts.ending) return;
   }
@@ -558,6 +617,18 @@ function owner(change: Change, event: Extract<AgentEvent, { ask: unknown }>) {
       add(change, "continue", agentText("continue"));
     } else end(change, { state: "stopped", reason: "Stopped at the work limit.", force: true });
   }
+  if (event.is === "work" && wait.for === "quota") {
+    close(change, wait, "answered");
+    if (!event.goOn) end(change, { state: "stopped", reason: "Stopped at the usage limit.", force: true });
+    else {
+      facts.quota = { count: 0 };
+      delete facts.tryAt;
+      if (wait.resetAt !== undefined && wait.resetAt > change.given.now) {
+        facts.waits.push({ for: "quota", until: wait.resetAt, text: "" });
+        change.jobs.push({ do: "agent_time", at: wait.resetAt });
+      }
+    }
+  }
 }
 
 export const agentRules: AgentRules = {
@@ -575,6 +646,14 @@ export const agentRules: AgentRules = {
     };
     const jobs: AgentJob[] = [];
     const change = { facts, jobs, settings, given };
+    if (!facts.quota && !facts.ending) {
+      // Legacy turn outcomes weren't kept. Leave ambiguous retries in the provider budget.
+      const known = facts.waits.filter((wait) => wait.for === "quota" && !wait.ask).length;
+      if (known) {
+        facts.goingOn = Math.max(0, facts.goingOn - known);
+        startQuota(change, known, given.now);
+      }
+    }
     if (event.is === "launch" && facts.box === "off" && !facts.ending && !facts.result && !facts.waits.length && facts.tryAt === undefined) {
       facts.box = "starting";
       facts.spool = 0;
@@ -585,8 +664,8 @@ export const agentRules: AgentRules = {
     else if (event.is === "end") end(change, event.ending);
     else if (event.is === "time") expire(change);
     else if (event.is === "try_quota_now" && !facts.ending && !facts.result) {
-      if (facts.waits.some((wait) => wait.for === "quota" && wait.until > given.now)) {
-        facts.waits = facts.waits.filter((wait) => wait.for !== "quota");
+      if (facts.waits.some((wait) => wait.for === "quota" && !wait.ask && wait.until > given.now) && !expireQuota(change)) {
+        facts.waits = facts.waits.filter((wait) => wait.for !== "quota" || wait.ask);
         delete facts.tryAt;
       }
     } else if (event.is === "decision_taken")

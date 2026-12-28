@@ -134,7 +134,8 @@ function message(tx: ReadTx, batch: Batch, active: NonNullable<Batch["active"]>,
     if ("test" in item) return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
     if ("failed" in item) return tx.table("runs").get(item.failed)?.state === "failed" ? [{ kind: "failed", run: item.failed }] : [];
     const row = tx.table("asks").get(item.ask);
-    return row && rules.waits(row.state, row.until, now) && row.mayAnswer.includes(batch.user) ? [{ kind: row.kind, ask: row.id }] : [];
+    if (!row || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user)) return [];
+    return [{ kind: row.kind === "work_limit" && row.choices ? "quota" : row.kind, ask: row.id }];
   });
   return rules.message(items, active.tag, batch.pipeline, batch.step);
 }

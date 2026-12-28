@@ -7,6 +7,11 @@ import type { Device, InboxScreen } from "./interfaces";
 
 const draftKey = (id: c.AskId) => `runvo.inbox.draft.${id}`;
 
+export function workLimitButtons(ask: Pick<api.Ask, "choices">) {
+  const [goOn = "Go on", stop = "Stop"] = ask.choices ?? [];
+  return { goOn, stop, accepted: ask.choices ? "Retry scheduled." : "Allowed more work." };
+}
+
 /** True when the server refused an answer because the question was already answered or is no longer open. */
 export function isStaleAskError(problems: c.Problem[]): boolean {
   return problems.some((p) => p.code === "changed_meanwhile" || p.code === "not_found");

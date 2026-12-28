@@ -92,6 +92,9 @@ test("a call is shown while it runs and when it ends, and a failed one is named 
 test("each problem of the provider is told apart, although all say success", async () => {
   const { turn } = await talk();
   expect(await turn("quota")).toMatchObject({ how: "quota", until: 1900000000_000, reason: "You've hit your 5-hour limit" });
+  const noReset = await turn("quota-no-reset");
+  expect(noReset.how).toBe("quota");
+  expect(noReset.until).toBeUndefined();
   expect(await turn("busy")).toMatchObject({ how: "error", reason: "Server is temporarily limiting requests" });
   expect(await turn("sign-in")).toMatchObject({ how: "sign_in" });
   expect(await turn("no-login")).toMatchObject({ how: "sign_in" });

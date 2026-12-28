@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type AgentEvent, type AgentHistory, type AgentJob, type AgentSettings, type AgentSpoolEvent, id } from "../types";
-import { agentLeft, agentRules, agentText } from "./index";
+import { agentLeft, agentRules, agentText, quotaDelay } from "./index";
 
 const minute = 60_000;
 const uuid = (number: number) => `01890f3d-4f4a-7000-8000-${String(number).padStart(12, "0")}`;
@@ -432,27 +432,203 @@ test("a lost login ends the container, and the step goes on in a new one after t
   expect(command(a.launch())).toMatchObject({ do: "message", text: "Continue." });
 });
 
-test("a used-up quota waits for its reset, at least five minutes, and not for ever", () => {
-  const a = agent();
-  let now = 0;
-  for (let turn = 1; turn <= 5; turn++) {
-    expect(command(a.launch())).toMatchObject({ do: "message", text: turn === 1 ? "Initial prompt" : "Continue." });
-    a.begin(1);
-    const reset = turn === 1 ? 20 * minute : now;
-    expect(command(a.ended(1, "quota", 1, [], [], reset))).toMatchObject({ do: "checkpoint", turn: 1 });
-    a.spool({ is: "checkpointed" });
-    a.gone();
+const quotaTimeout = 7 * 24 * 60 * minute;
+
+function quotaTurn(a: ReturnType<typeof agent>, reset?: number) {
+  expect(command(a.launch())).toMatchObject({ do: "message" });
+  a.begin(1);
+  const jobs = a.ended(1, "quota", 1, [], [], reset);
+  expect(command(jobs)).toMatchObject({ do: "checkpoint", turn: 1 });
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  return jobs;
+}
+
+test("quota waits follow the reset and double their minimum independently of provider retries", () => {
+  const a = agent({ waitMs: quotaTimeout });
+  a.launch();
+  a.begin(1);
+  a.ended(1, "error", 1);
+  expect(a.facts.goingOn).toBe(1);
+  a.time(minute);
+  a.begin(2);
+  a.ended(2, "quota", 1, [], [], 20 * minute);
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  expect(a.facts.waits).toMatchObject([{ for: "quota", until: 20 * minute }]);
+  let now = 20 * minute;
+  a.time(now);
+  for (const delay of [10, 20, 40]) {
+    quotaTurn(a);
+    a.time(now + delay * minute - 1);
     expect(a.state).toBe("waiting_input");
-    expect(command(a.time(now + 5 * minute - 1))).toBeUndefined();
-    now = Math.max(reset, now + 5 * minute);
+    now += delay * minute;
     a.time(now);
     expect(a.state).toBe("pending");
   }
+  expect(a.facts.goingOn).toBe(1);
   a.launch();
   a.begin(1);
-  expect(a.ended(1, "quota", 1, [], [], now)).toContainEqual({ do: "agent_stop" });
+  a.ended(1, "normal", 0);
+  expect(a.facts.goingOn).toBe(0);
+  a.begin(2);
+  a.ended(2, "quota", 1);
+  expect(a.facts.waits).toMatchObject([{ for: "quota", until: now + 5 * minute }]);
+});
+
+test("quota backoff is capped at 6 hours", () => {
+  expect(quotaDelay(6)).toBe(320 * minute);
+  expect(quotaDelay(7)).toBe(360 * minute);
+  expect(quotaDelay(10)).toBe(360 * minute);
+});
+
+function quotaQuestion(reset?: number, onTimeout: AgentSettings["onTimeout"] = "fail") {
+  const a = agent({ waitMs: quotaTimeout, onTimeout });
+  let now = 0;
+  for (const delay of [5, 10, 20, 40]) {
+    const jobs = quotaTurn(a);
+    expect(jobs.some((job) => job.do === "agent_open")).toBe(false);
+    now += delay * minute;
+    a.time(now);
+  }
+  const jobs = quotaTurn(a, reset);
+  const wait = a.facts.waits[0];
+  if (!wait?.ask) throw new Error("Missing quota question");
+  expect(jobs).toContainEqual({ do: "agent_open", wait: { ...wait, ask: wait.ask } });
+  expect(wait).toMatchObject({ until: quotaTimeout, choices: ["Try again", "Stop"] });
+  expect(a.state).toBe("waiting_input");
+  expect(a.facts.box).toBe("off");
+  return { a, ask: wait.ask, now };
+}
+
+test.each(["future", "past", "unknown"] as const)("Try again uses a %s reset exactly once and starts the count at zero", (reset) => {
+  const until = reset === "future" ? quotaTimeout + 120 * minute : reset === "past" ? minute : undefined;
+  const { a, ask, now } = quotaQuestion(until);
+  expect(a.next({ is: "try_quota_now" })).toEqual([]);
+  const work = { is: "work", ask, goOn: true } as const;
+  expect(a.next(work)).toContainEqual({ do: "agent_close", ask, outcome: "answered" });
+  expect(a.next(work)).toEqual([]);
+  if (until !== undefined && until > now) {
+    a.time(quotaTimeout);
+    expect(a.state).toBe("waiting_input");
+    a.time(until);
+  }
+  expect(a.state).toBe("pending");
+  quotaTurn(a);
+  expect(a.facts.waits).toMatchObject([{ for: "quota", until: Math.max(now, until ?? now) + 5 * minute }]);
+  expect(a.facts.grant).toBeUndefined();
+});
+
+test("Stop at the quota question ends the step", () => {
+  const { a, ask } = quotaQuestion();
+  a.next({ is: "work", ask, goOn: false });
+  expect(a.state).toBe("stopped");
+  expect(a.facts.ending?.force).toBe(true);
+  expect(a.next({ is: "work", ask, goOn: true })).toEqual([]);
+});
+
+test("a late quota answer fails at the first wait's deadline even with on_timeout continue", () => {
+  const { a, ask } = quotaQuestion(undefined, "continue");
+  a.advance(quotaTimeout);
+  expect(a.next({ is: "work", ask, goOn: true })).toContainEqual({ do: "agent_close", ask, outcome: "expired" });
+  expect(a.state).toBe("failed");
+  expect(a.facts.ending?.reason).toBe("The usage limit wait expired.");
+});
+
+test("the interaction deadline takes precedence over the provider reset", () => {
+  const a = agent({ waitMs: 16 * minute, onTimeout: "continue" });
+  quotaTurn(a);
+  a.time(5 * minute);
+  quotaTurn(a);
+  a.time(15 * minute);
+  quotaTurn(a, 100 * minute);
+  a.time(16 * minute);
+  expect(a.state).toBe("failed");
+});
+
+test.each([20, 70])("a resumed turn ending at %i minutes succeeds when read after the quota deadline", (endedAt) => {
+  const a = agent({ waitMs: 60 * minute });
+  quotaTurn(a);
+  a.time(5 * minute);
+  a.launch();
+  const message = a.facts.command?.wire.id;
+  a.advance(70 * minute);
+  a.spool({ is: "turn_began", turn: 1, message }, 6 * minute);
+  expect(a.time(70 * minute)).toEqual([]);
+  expect(command(a.spool({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 1, open: [], failed: [] } }, endedAt * minute))).toMatchObject({ do: "finish" });
+  a.spool({ is: "finished", output: "Done" });
+  a.gone();
+  expect(a.state).toBe("collecting");
+});
+
+test.each(["work_limit", "sign_in"] as const)("a %s wait keeps its own deadline after quota", (how) => {
+  const a = agent({ waitMs: 60 * minute });
+  quotaTurn(a);
+  a.time(5 * minute);
+  a.advance(50 * minute);
+  a.launch();
+  a.begin(1);
+  a.ended(1, how, 1);
+  a.gone();
+  a.time(60 * minute);
+  expect(a.state).toBe("waiting_input");
+  expect(a.facts.waits).toMatchObject([{ for: how, until: 110 * minute }]);
+});
+
+test("a question can time out and continue after a quota wait", () => {
+  const a = agent({ waitMs: 60 * minute, onTimeout: "continue" });
+  a.launch();
+  a.begin(1);
+  a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which one?" });
+  a.advance(minute);
+  a.ended(1, "quota", 1);
+  a.spool({ is: "checkpointed" });
+  a.gone();
+  a.time(6 * minute);
+  a.time(60 * minute);
+  expect(a.state).toBe("pending");
+  a.time(61 * minute);
+  expect(command(a.launch())).toMatchObject({ do: "message", text: expect.stringContaining("Decide yourself.") });
+});
+
+test("a quota error after the series deadline expires the wait", () => {
+  const a = agent({ waitMs: 60 * minute });
+  quotaTurn(a);
+  a.time(5 * minute);
+  a.launch();
+  a.begin(1);
+  a.time(60 * minute);
+  expect(a.state).toBe("running");
+  expect(a.ended(1, "quota", 0)).toContainEqual({ do: "agent_stop" });
   a.gone();
   expect(a.state).toBe("failed");
+  expect(a.facts.ending?.reason).toBe("The usage limit wait expired.");
+});
+
+test("a readable quota turn keeps its wait when the container disappears before checkpoint confirmation", () => {
+  const a = agent({ waitMs: quotaTimeout });
+  a.facts.goingOn = 5;
+  a.launch();
+  a.begin(1);
+  a.ended(1, "quota", 1);
+  a.gone();
+  expect(a.state).toBe("waiting_input");
+  expect(a.facts.goingOn).toBe(5);
+  a.time(5 * minute);
+  expect(a.state).toBe("pending");
+});
+
+test("an old stored quota wait keeps its reset and contributes one known quota wait", () => {
+  const a = agent({ waitMs: quotaTimeout });
+  a.facts.waits.push({ for: "quota", until: 20 * minute, text: "" });
+  a.facts.goingOn = 4;
+  a.time(20 * minute - 1);
+  expect(a.state).toBe("waiting_input");
+  a.time(20 * minute);
+  expect(a.state).toBe("pending");
+  quotaTurn(a);
+  expect(a.facts.waits).toMatchObject([{ for: "quota", until: 30 * minute }]);
+  expect(a.facts.goingOn).toBe(3);
 });
 
 test("a turn that takes too long fails the step, also after a Stop, and Resume goes on", () => {
