@@ -6,7 +6,7 @@ import { z } from "zod";
 /** Commands have ids; the shim keeps its decision for each on disk and repeats it. `turn` is the last turn the server knew of when it decided. */
 export const shimCommand = z.discriminatedUnion("do", [
   /** `moreCalls` is the owner's "Go on" after the work limit. */
-  z.strictObject({ id: z.string().min(1), do: z.literal("message"), text: z.string().min(1), moreCalls: z.int().positive().optional() }),
+  z.strictObject({ id: z.string().min(1), do: z.literal("message"), text: z.string().min(1), moreCalls: z.int().positive().optional(), ownerAnswer: z.literal(true).optional() }),
   z.strictObject({ id: z.string().min(1), do: z.literal("decide"), ask: id<"ask">(), allow: z.boolean() }),
   /** The CLI saves its session and the container ends; the step goes on later. */
   z.strictObject({ id: z.string().min(1), do: z.literal("checkpoint"), turn: z.int().min(0) }),
@@ -19,10 +19,13 @@ export type ShimAnswer = { done: true } | { done: false; why: "too_late" | "turn
 export type ShimEvent = { number: number; at: c.Time } & (
   | { is: "ready"; session?: string; model?: string }
   /** `message` is the id of the command. Without it the agent began by itself. */
-  | { is: "turn_began"; turn: number; message?: string }
+  | { is: "turn_began"; turn: number; message?: string; ownerAnswer?: true }
   | {
       is: "turn_ended";
       turn: number;
+      nativeTurn?: string;
+      cutOff?: true;
+      promptRefused?: true;
       /** `work_limit`: paused after its running calls had ended. `timeout`: `seconds` were used up, and the shim ends too. */
       how: "normal" | "error" | "quota" | "sign_in" | "work_limit" | "timeout";
       until?: c.Time;
@@ -35,7 +38,7 @@ export type ShimEvent = { number: number; at: c.Time } & (
       used: c.AgentUse;
     }
   /** The same id again replaces what was said before. */
-  | { is: "activity"; activity: c.Activity }
+  | { is: "activity"; activity: c.Activity; savedCall?: string }
   | { is: "asks"; ask: c.AskId; kind: "question" | "permission"; text: string; choices?: string[] }
   /** A permission is over: the CLI took your no or stopped waiting, or what you allowed has ended (as in agent.model.ts). That the CLI took a decision says the answer to `decide`. */
   | { is: "settled"; ask: c.AskId }
@@ -61,6 +64,12 @@ export const shimStart = z.strictObject({
   effort: z.string().optional(),
   /** Goes on with this conversation of the CLI. */
   session: z.string().optional(),
+  sessionCheck: z
+    .strictObject({
+      turns: z.array(z.strictObject({ message: z.string().optional(), ended: z.boolean(), nativeTurn: z.string().optional() })),
+      call: z.string().optional(),
+    })
+    .optional(),
   permissions: z.enum(["allow", "ask"]),
   /** The step's own variables and secrets. Only for the CLI: they must not reach the shim itself, which is root. */
   env: z.record(z.string(), z.string()),

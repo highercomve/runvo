@@ -1,8 +1,10 @@
 // Talks to Claude Code in its own language, stream-json. What it does was seen in M0 and with a fake provider, version 2.1.358.
 import { createHash, randomUUID } from "node:crypto";
-import { type Activity, type AskId, id as idType } from "@runvo/core";
+import { type Activity, type AskId, id as idType, ok, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
+import { checkFile, unreadableSession } from "../saved";
+import { transcript } from "../transcript";
 import { describeCall, permissionText, short, title } from "./activity";
 import { type Block, greeting, linesOf, type Message, message, parse } from "./messages";
 
@@ -32,7 +34,8 @@ const uuidOf = (id: string): string => {
 export const claude: AgentDriver = {
   agent: "claude",
   async start(options) {
-    return conversation(options);
+    if (options.session && !(await inspect(options, options.session, options.sessionCheck ?? { turns: [] }))) return unreadableSession();
+    return ok(conversation(options));
   },
 };
 
@@ -58,12 +61,13 @@ function conversation(options: StartOptions): AgentSession {
   let open = true;
   let lastWords = "";
   /** Messages whose turn hasn't ended. That the CLI repeats one says only that it has it, maybe while it works on something else. */
-  const waiting = new Set<string>();
+  const waiting = new Map<string, string>();
   const asks = new Map<AskId, Ask>();
+  const completed = new Map<string, SessionCheck["turns"][number]>();
   let turn = newTurn();
 
   const write = (value: unknown) => cli.write(`${JSON.stringify(value)}\n`);
-  const show = (activity: Activity) => said.push({ is: "activity", activity: { ...activity } });
+  const show = (activity: Activity, savedCall?: string) => said.push({ is: "activity", activity: { ...activity }, ...(savedCall && { savedCall }) });
   const once = (kind: Activity["kind"], name: string, more: Partial<Activity> = {}) => {
     const now = Date.now();
     show({ id: randomUUID(), kind, status: "done", title: title(name), begin: now, end: now, ...more });
@@ -77,7 +81,7 @@ function conversation(options: StartOptions): AgentSession {
     turn = newTurn();
     said.push({ is: "began_by_itself" });
   }
-  function end(how: End["how"], more: Pick<End, "until" | "reason" | "text"> = {}) {
+  function end(how: End["how"], more: Pick<End, "until" | "reason" | "text" | "cutOff" | "promptRefused"> = {}) {
     for (const [id, ask] of asks) if (!ask.answered?.allow) settle(id);
     // What you allowed and what never told its end isn't settled: its call is in `open`, and nobody knows what became of it.
     for (const ask of asks.values()) ask.answered?.tell(false);
@@ -86,10 +90,13 @@ function conversation(options: StartOptions): AgentSession {
     const open = calls.filter((call) => call.open);
     for (const { activity } of open) show({ ...activity, status: "failed", end: Date.now(), result: "It gave no result before the turn ended." });
     working = false;
+    const nativeTurn = more.cutOff ? undefined : (turn.entry ?? (turn.interrupted ? "interrupted" : "empty"));
+    for (const [uuid, message] of waiting) completed.set(uuid, { message, ended: !more.cutOff, nativeTurn });
     waiting.clear();
     said.push({
       is: "turn_ended",
       how,
+      ...(nativeTurn && { nativeTurn }),
       ...more,
       calls: {
         total: calls.length,
@@ -131,7 +138,7 @@ function conversation(options: StartOptions): AgentSession {
     if (!id || !call) return;
     call.open = false;
     call.activity = { ...call.activity, status: part.is_error ? "failed" : "done", end: Date.now(), result: short(part.content) };
-    show(call.activity);
+    show(call.activity, call.activity.parent ? `subagent:${id}` : id);
     for (const [ask, { tool }] of asks) if (tool === id) settle(ask, true);
   }
   function onPermission(from: Message) {
@@ -198,10 +205,12 @@ function conversation(options: StartOptions): AgentSession {
     switch (from.type) {
       case "assistant":
         begin();
+        if (!from.parent_tool_use_id && from.uuid) turn.entry = from.uuid;
         for (const part of parts) onPart(part, from);
         return;
       case "user":
         if (from.isReplay) return;
+        if (working && !from.parent_tool_use_id && from.uuid && !waiting.has(from.uuid)) turn.entry = from.uuid;
         for (const part of parts) if (part.type === "tool_result") onResult(part);
         return;
       case "control_request":
@@ -245,7 +254,7 @@ function conversation(options: StartOptions): AgentSession {
     await Promise.race([reading, Bun.sleep(LAST_READING)]);
     open = false;
     const reason = `Claude Code ended in the middle of its work (code ${code}).${lastWords && ` ${lastWords}`}`;
-    if (working && turn.interrupted) end("error", { reason });
+    if (working && turn.interrupted) end("error", { reason, cutOff: true });
     else if (working) once("error", reason, { status: "failed" });
     else if (code) once("error", `Claude Code ended (code ${code}). ${lastWords}`, { status: "failed" });
     said.close();
@@ -266,7 +275,7 @@ function conversation(options: StartOptions): AgentSession {
       const uuid = uuidOf(id);
       if (!working) turn = newTurn();
       working = true;
-      waiting.add(uuid);
+      waiting.set(uuid, id);
       write({ type: "user", uuid, session_id: "", parent_tool_use_id: null, message: { role: "user", content: [{ type: "text", text }] } });
     },
     decide(id, allow) {
@@ -283,12 +292,8 @@ function conversation(options: StartOptions): AgentSession {
       turn.interrupted = true;
       if (open) write({ type: "control_request", request_id: `interrupt-${randomUUID()}`, request: { subtype: "interrupt" } });
     },
-    async saved(id) {
-      // The files belong to the agent's user, so a program of that user reads them.
-      const script = 'f=$(find "$CLAUDE_CONFIG_DIR/projects" -name "$0.jsonl" | head -n 1) && [ -n "$f" ] && sync "$f" && cat "$f"';
-      const reading = options.spawn(["sh", "-c", script, session], { cwd: options.folder, env });
-      reading.closeInput();
-      return endsAfter(uuidOf(id), linesOf(reading.output));
+    saved(id) {
+      return inspect(options, session, { turns: [completed.get(uuidOf(id)) ?? { message: id, ended: true }] }, true);
     },
     async close() {
       if (open) cli.closeInput();
@@ -298,28 +303,95 @@ function conversation(options: StartOptions): AgentSession {
   };
 }
 /** `ours` are calls of our own tools: they are neither counted nor in doubt. */
-type Turn = { calls: Map<string, Call>; ours: Map<string, Call>; refused: Set<string>; interrupted?: true; text?: string; until?: number };
+type Turn = { calls: Map<string, Call>; ours: Map<string, Call>; refused: Set<string>; interrupted?: true; entry?: string; text?: string; until?: number };
 const newTurn = (): Turn => ({ calls: new Map(), ours: new Map(), refused: new Set() });
 
-/** Whether the conversation has this message, and after it the end of a turn. A file that was cut short loads without an error (M0), so it is always read. */
-async function endsAfter(uuid: string, lines: AsyncIterable<string>): Promise<boolean> {
-  let seen = false;
-  for await (const line of lines) {
-    const found = saved(parse(line));
-    if (!found) continue;
-    if (found.uuid === uuid) seen = true;
-    else if (seen && found.ends) return true;
-  }
-  return false;
+async function inspect(options: StartOptions, session: string, check: SessionCheck, checkpoint = false): Promise<boolean> {
+  if (!/^[0-9a-f-]{36}$/i.test(session)) return false;
+  const nested = check.call?.startsWith("subagent:") ?? false;
+  const callId = nested ? check.call?.slice("subagent:".length) : check.call;
+  const script =
+    'f=$(find "$CLAUDE_CONFIG_DIR/projects" -type f -name "$0.jsonl" -print -quit) && [ -n "$f" ] && sync "$f" && cat "$f"' +
+    (nested ? ` && find "\${f%.jsonl}/subagents" -type f -name "agent-*.jsonl" -exec sh -c 'sync "$@" && cat "$@"' sh {} +` : "");
+  const turns = check.turns.filter(({ message, ended }) => message !== undefined || ended).map((turn) => ({ ...turn, uuid: turn.message === undefined ? undefined : uuidOf(turn.message) }));
+  return (
+    (await checkFile(options, ["sh", "-c", script, session], options.folder, env, async (reader) => {
+      reader.closeInput();
+      let next = 0;
+      let seen = false;
+      let call = false;
+      let result = callId === undefined;
+      for await (const entry of transcript(reader.output, {
+        type: true,
+        uuid: true,
+        isMeta: true,
+        isCompactSummary: true,
+        isSidechain: true,
+        message: {
+          role: true,
+          stop_reason: true,
+          content: [
+            { type: true, id: true, tool_use_id: true, text: true },
+            (block) => {
+              const type = field(block, "type");
+              if (type === "text") return interruptedText(field(block, "text")) ? "interrupted" : "text";
+              if (type === "tool_use" && callId && field(block, "id") === callId) return type;
+              if (type === "tool_result") return callId && field(block, "tool_use_id") === callId ? "required result" : type;
+            },
+          ],
+        },
+      })) {
+        const type = field(entry, "type");
+        if (typeof type !== "string") return false;
+        const sidechain = Boolean(field(entry, "isSidechain"));
+        const body = field(entry, "message");
+        const content = field(body, "content");
+        const blocks = Array.isArray(content) ? content : [];
+        if (!result && sidechain === nested) {
+          if (type === "assistant" && blocks.some((block) => field(block, "type") === "tool_use" && field(block, "id") === callId)) call = true;
+          if (call && type === "user" && blocks.some((block) => field(block, "type") === "tool_result" && field(block, "tool_use_id") === callId)) result = true;
+        }
+        const turn = turns[next];
+        if (!turn || sidechain) continue;
+        const uuid = field(entry, "uuid");
+        const interrupted = type === "user" && (interruptedText(content) || blocks.some((block) => interruptedText(field(block, "text"))));
+        if (type === "user" && turn.uuid !== undefined && uuid === turn.uuid) {
+          if (turn.ended && turn.nativeTurn !== "empty") seen = true;
+          else next++;
+        } else if (
+          seen &&
+          type === "user" &&
+          !field(entry, "isMeta") &&
+          !field(entry, "isCompactSummary") &&
+          field(body, "role") === "user" &&
+          !blocks.some((block) => field(block, "type") === "tool_result") &&
+          !interrupted
+        ) {
+          return false;
+        } else if (seen || turn.uuid === undefined) {
+          const reason = field(body, "stop_reason");
+          const finalText =
+            type === "assistant" &&
+            typeof reason === "string" &&
+            reason !== "tool_use" &&
+            reason !== "max_tokens" &&
+            (typeof content === "string" || blocks.some((block) => field(block, "type") === "text"));
+          const ended = turn.nativeTurn === "interrupted" ? interrupted : turn.nativeTurn !== undefined ? uuid === turn.nativeTurn : seen && (interrupted || finalText);
+          if (ended) {
+            next++;
+            seen = false;
+          }
+        }
+        if (checkpoint && next === turns.length) return true;
+      }
+      return (await reader.exited) === 0 && next === turns.length && result;
+    })) ?? false
+  );
 }
-function saved(line: unknown): { uuid: unknown; ends: boolean } | undefined {
-  const field = (value: unknown, name: string): unknown => (typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined);
-  const type = field(line, "type");
-  if ((type !== "user" && type !== "assistant") || field(line, "isSidechain")) return undefined;
-  const reason = field(field(line, "message"), "stop_reason");
-  const interrupted = type === "user" && JSON.stringify(field(field(line, "message"), "content")).includes("[Request interrupted by user");
-  return { uuid: field(line, "uuid"), ends: interrupted || (type === "assistant" && typeof reason === "string" && reason !== "tool_use") };
-}
+
+const interruptedText = (text: unknown) => typeof text === "string" && text.startsWith("[Request interrupted by user");
+
+const field = (value: unknown, name: string): unknown => (typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined);
 
 /** Values that wait until somebody reads them. */
 export function queue<T>() {

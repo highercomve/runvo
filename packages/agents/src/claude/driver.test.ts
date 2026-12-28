@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, truncateSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentSession, Said, StartOptions } from "../interfaces";
+import type { Said, StartOptions } from "../interfaces";
 import { claude } from "./driver";
 import { linesOf } from "./messages";
 
@@ -13,7 +13,7 @@ afterEach(() => {
 });
 async function talk(more: Partial<StartOptions> = {}, home = mkdtempSync(join(tmpdir(), "runvo-claude-"))) {
   const heard: Said[] = [];
-  const session: AgentSession = await claude.start({
+  const started = await claude.start({
     agent: "claude",
     permissions: "allow",
     folder: home,
@@ -36,6 +36,8 @@ async function talk(more: Partial<StartOptions> = {}, home = mkdtempSync(join(tm
     },
     ...more,
   });
+  if (!started.ok) throw new Error(started.problems[0]?.text);
+  const session = started.value;
   clean.push(() => rmSync(home, { recursive: true, force: true }));
   const events = session.events[Symbol.asyncIterator]();
   async function until<K extends Said["is"]>(is: K): Promise<Extract<Said, { is: K }>> {
@@ -59,7 +61,7 @@ async function talk(more: Partial<StartOptions> = {}, home = mkdtempSync(join(tm
 test("starts with only our settings, tells its session and model, and answers", async () => {
   const { turn, ready, home, shown } = await talk({ model: "opus", effort: "high" });
   expect(ready).toEqual({ is: "ready", session: expect.any(String), model: "opus" });
-  expect(await turn("think Let me see\nsay Hello")).toEqual({ is: "turn_ended", how: "normal", text: "Hello", calls: { total: 0, open: [], failed: [] } });
+  expect(await turn("think Let me see\nsay Hello")).toMatchObject({ is: "turn_ended", how: "normal", text: "Hello", calls: { total: 0, open: [], failed: [] } });
   expect(shown().map((one) => [one.kind, one.title])).toEqual([
     ["thinking", "Let me see"],
     ["message", "Hello"],
@@ -203,7 +205,7 @@ test("when the CLI ends in a turn, nothing claims an end; a conversation that is
   await expect(turn("die")).rejects.toThrow("It ended without");
   expect(shown().at(-1)).toMatchObject({ kind: "error", status: "failed", title: "Claude Code ended in the middle of its work (code 7)." });
   expect(await session.decide((await import("@runvo/core")).id<"ask">().parse(Bun.randomUUIDv7()), true)).toEqual({ taken: false });
-  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow("No conversation found");
+  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow("saved conversation is missing");
 });
 
 test("the end of the CLI is noticed although something holds its output open", async () => {
@@ -243,4 +245,121 @@ test("a conversation goes on after a new start, and `saved` finds a message only
   appendFileSync(file, '\n{"type":"assistant","message":{"stop_reason":"tool_use"}}\n');
   expect(await second.session.saved("two")).toBe(false);
   expect(await second.session.saved("one")).toBe(true);
+});
+
+test("checks all handed messages, ended turns and the last tool result before resuming", async () => {
+  const first = await talk();
+  await first.turn("say One", "one");
+  await first.turn("run echo done\nsay Two", "two");
+  const result = first.heard.findLast((event) => event.is === "activity" && event.savedCall);
+  const call = result?.is === "activity" ? result.savedCall : undefined;
+  expect(call).toBeString();
+  const session = first.ready.session;
+  const file = join(first.home, "projects", "-w", `${session}.jsonl`);
+  await first.session.close();
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  const last = lines.at(-1) ?? "";
+  const one = { message: "one", ended: true };
+  const two = { message: "two", ended: true };
+  const resume = (turns = [one, two]) => talk({ session, sessionCheck: { turns, call } }, first.home);
+  await (await resume()).session.close();
+
+  writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+  await (await resume([one, { ...two, ended: false }])).session.close();
+  appendFileSync(file, last.slice(0, -4));
+  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
+
+  writeFileSync(file, `${lines.filter((line) => !line.includes('"content":"say One"')).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+  writeFileSync(file, `${lines.filter((line) => !line.includes('"type":"tool_result"')).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+
+  // A later turn's end cannot stand in for the first turn's missing end.
+  writeFileSync(file, `${lines.filter((line) => !line.includes('"text":"One"')).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+});
+
+test("resumes a conversation over 100 MB", async () => {
+  const first = await talk();
+  await first.turn("say Saved", "one");
+  await first.session.close();
+  const session = first.ready.session;
+  const file = join(first.home, "projects", "-w", `${session}.jsonl`);
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  writeFileSync(file, `${lines[0]}\n{"data":"`);
+  const chunk = "x".repeat(1024 * 1024);
+  for (let i = 0; i < 105; i++) appendFileSync(file, chunk);
+  appendFileSync(file, `","type":"progress"}\n${lines.slice(1).join("\n")}\n`);
+  expect(await first.session.saved("one")).toBe(true);
+  const resumed = await talk({ session, sessionCheck: { turns: [{ message: "one", ended: true }] } }, first.home);
+  await resumed.session.close();
+});
+
+test("an empty reply after a tool result can be checkpointed and followed by another turn", async () => {
+  const first = await talk();
+  const empty = await first.turn("run echo done\nempty", "one");
+  expect(empty.text).toBeUndefined();
+  expect(await first.session.saved("one")).toBe(true);
+  const next = await first.turn("say Two", "two");
+  await first.session.close();
+  await (
+    await talk(
+      {
+        session: first.ready.session,
+        sessionCheck: {
+          turns: [
+            { message: "one", ended: true, nativeTurn: empty.nativeTurn },
+            { message: "two", ended: true, nativeTurn: next.nativeTurn },
+          ],
+        },
+      },
+      first.home,
+    )
+  ).session.close();
+});
+
+test.each(["think hidden thought", "max first part"])("the final reply is required after %s", async (before) => {
+  const first = await talk();
+  const end = await first.turn(`${before}\nsay Final answer`, "one");
+  const session = first.ready.session;
+  const file = join(first.home, "projects", "-w", `${session}.jsonl`);
+  expect(await first.session.saved("one")).toBe(true);
+  await first.session.close();
+  const resume = () => talk({ session, sessionCheck: { turns: [{ message: "one", ended: true, nativeTurn: end.nativeTurn }] } }, first.home);
+  await (await resume()).session.close();
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
+  expect(await first.session.saved("one")).toBe(false);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+});
+
+test("a turn with no message must match its own reply and a subagent result must be in its transcript", async () => {
+  const first = await talk();
+  const one = await first.turn("subagent\nthink Before\nsay First\nlater 100 say By itself", "one");
+  await first.until("began_by_itself");
+  const later = await first.until("turn_ended");
+  const result = first.heard.findLast((event) => event.is === "activity" && event.savedCall);
+  const call = result?.is === "activity" ? result.savedCall : undefined;
+  expect(call).toStartWith("subagent:");
+  const session = first.ready.session;
+  const dir = join(first.home, "projects", "-w");
+  const file = join(dir, `${session}.jsonl`);
+  const child = join(dir, session ?? "", "subagents", "agent-test.jsonl");
+  await first.session.close();
+  const turns = [
+    { message: "one", ended: true, nativeTurn: one.nativeTurn },
+    { ended: true, nativeTurn: later.nativeTurn },
+  ];
+  const resume = () => talk({ session, sessionCheck: { turns, call } }, first.home);
+  await (await resume()).session.close();
+
+  const childText = readFileSync(child, "utf8");
+  writeFileSync(child, `${childText.split("\n")[0]}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+  writeFileSync(child, childText);
+
+  const all = readFileSync(file, "utf8").trimEnd().split("\n");
+  writeFileSync(file, `${all.slice(0, -1).join("\n")}\n`);
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
 });

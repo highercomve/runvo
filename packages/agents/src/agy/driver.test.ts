@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentSession, Said, StartOptions } from "../interfaces";
+import type { Said, StartOptions } from "../interfaces";
 import { agy } from "./driver";
 
 const fake = join(import.meta.dir, "fake-agy.ts");
@@ -20,7 +20,7 @@ const newHome = () => {
 async function talk(more: Partial<StartOptions> = {}, home = newHome()) {
   const heard: Said[] = [];
   const started: { command: string[]; cwd: string }[] = [];
-  const session: AgentSession = await agy.start({
+  const result = await agy.start({
     agent: "agy",
     permissions: "allow",
     folder: join(home, "project"),
@@ -45,6 +45,8 @@ async function talk(more: Partial<StartOptions> = {}, home = newHome()) {
     },
     ...more,
   });
+  if (!result.ok) throw new Error(result.problems[0]?.text);
+  const session = result.value;
   const events = session.events[Symbol.asyncIterator]();
   async function until<K extends Said["is"]>(is: K): Promise<Extract<Said, { is: K }>> {
     for (;;) {
@@ -75,7 +77,7 @@ async function talk(more: Partial<StartOptions> = {}, home = newHome()) {
 test("starts outside the project with our tool, takes model and level as one id, and gives text whole", async () => {
   const { turn, ready, shown, started, noted, home } = await talk({ model: "gemini-fake", effort: "low" });
   expect(ready).toEqual({ is: "ready", session: expect.any(String), model: "gemini-fake-low" });
-  expect(await turn("think Let me see\nsay Hello")).toEqual({ is: "turn_ended", how: "normal", text: "Hello", calls: { total: 0, open: [], failed: [] } });
+  expect(await turn("think Let me see\nsay Hello")).toMatchObject({ is: "turn_ended", how: "normal", text: "Hello", calls: { total: 0, open: [], failed: [] } });
   expect(shown().map((one) => [one.kind, one.title])).toEqual([
     ["thinking", "Let me see"],
     ["message", "Hello"],
@@ -149,12 +151,12 @@ test("without a login the first turn says so; an unknown model may be a missing 
   const home = newHome();
   writeFileSync(join(home, "signed-out"), "");
   const signedOut = await talk({}, home);
-  expect(await signedOut.turn("say Hello")).toMatchObject({ how: "sign_in", calls: { total: 0 } });
+  expect(await signedOut.turn("say Hello")).toMatchObject({ how: "sign_in", promptRefused: true, calls: { total: 0 } });
 
   const other = newHome();
   writeFileSync(join(other, "offline"), "");
   const offline = await talk({ model: "gemini-fake", effort: "high" }, other);
-  expect(await offline.turn("say Hello")).toMatchObject({ how: "error", reason: expect.stringContaining("no connection") });
+  expect(await offline.turn("say Hello")).toMatchObject({ how: "error", promptRefused: true, reason: expect.stringContaining("no connection") });
   expect(offline.noted("prompts")).toEqual([]);
   rmSync(join(other, "offline"));
   expect(await offline.turn("say Hello")).toMatchObject({ how: "normal", text: "Hello" });
@@ -215,7 +217,7 @@ test("our own tool needs no permission and isn't counted; agy's own question too
   const { turn, heard, noted } = await talk({ permissions: "ask" });
   const lazy = { name: "call_mcp_tool", input: { ServerName: "runvo", ToolName: "ask_human", Arguments: { question: "Which?" } } };
   const end = await turn(`use ${JSON.stringify({ name: "mcp_runvo_ask_human", input: { question: "Which?" } })}\nuse ${JSON.stringify(lazy)}\nquestion`);
-  expect(end).toEqual({ is: "turn_ended", how: "normal", calls: { total: 0, open: [], failed: [] } });
+  expect(end).toMatchObject({ is: "turn_ended", how: "normal", calls: { total: 0, open: [], failed: [] } });
   expect(heard.filter((said) => said.is === "asks")).toEqual([]);
   expect(noted("prompts").at(-1)).toContain("Nobody sees that question.");
 });
@@ -252,7 +254,7 @@ test("when agy ends in a turn, or works without being asked, nothing claims an e
   await second.turn("later sleep 5\nsay Done");
   await second.until("began_by_itself");
   await expect(second.until("turn_ended")).rejects.toThrow("It ended without");
-  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow("conversation not found");
+  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow("saved conversation is missing");
 });
 
 test("a conversation goes on after a new start, and `saved` finds a message only with the end of its turn", async () => {
@@ -282,4 +284,72 @@ test("a conversation goes on after a new start, and `saved` finds a message only
   expect(await second.session.saved("three")).toBe(true);
   truncateSync(file, readFileSync(file).length - 4096);
   expect(await second.session.saved("three")).toBe(false);
+});
+
+test("checks all handed messages and ended turns in SQLite before resuming", async () => {
+  const first = await talk();
+  await first.turn("say One", "one");
+  await first.turn("run echo done\nsay Two", "two");
+  const session = first.ready.session;
+  const file = join(first.home, ".gemini/antigravity-cli/conversations", `${session}.db`);
+  await first.session.close();
+  const one = { message: "one", ended: true };
+  const two = { message: "two", ended: true };
+  const result = first.heard.findLast((event) => event.is === "activity" && event.savedCall);
+  const call = result?.is === "activity" ? result.savedCall : undefined;
+  expect(call).toBeString();
+  const resume = (turns = [one, two]) => talk({ session, sessionCheck: { turns, call } }, first.home);
+
+  expect(first.shown().find((event) => event.kind === "command" && event.status === "done")?.result).toBe("done\n");
+  await (await resume()).session.close();
+
+  const db = new Database(file);
+  const row = db.query<{ step_payload: Uint8Array }, []>("SELECT step_payload FROM steps WHERE step_type = 132").get();
+  if (!row) throw new Error("No call result");
+  db.run("UPDATE steps SET step_payload = x'' WHERE step_type = 132");
+  db.close();
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+
+  const restore = new Database(file);
+  restore.query("UPDATE steps SET step_payload = ? WHERE step_type = 132").run(row.step_payload);
+  restore.run("DELETE FROM executor_metadata WHERE idx = 2");
+  restore.close();
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+  await (await resume([one, { ...two, ended: false }])).session.close();
+
+  const edit = new Database(file);
+  edit.run("DELETE FROM steps WHERE idx = 1");
+  edit.close();
+  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
+  truncateSync(file, 200);
+  await expect(resume([{ ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
+});
+
+test("resuming requires the final native prompt and its end after a refusal", async () => {
+  const first = await talk({ permissions: "ask" });
+  await first.session.send("run touch no", "one");
+  await first.session.decide((await first.until("asks")).ask, false);
+  const end = await first.until("turn_ended");
+  await first.session.close();
+  const session = first.ready.session;
+  const turns = [{ message: "one", ended: true, nativeTurn: end.nativeTurn }];
+  const resume = () => talk({ session, sessionCheck: { turns } }, first.home);
+  const file = join(first.home, ".gemini/antigravity-cli/conversations", `${session}.db`);
+  const db = new Database(file);
+  db.query("UPDATE steps SET step_payload = CAST(? || step_payload AS BLOB) WHERE idx = 1").run("x".repeat(1500));
+  db.close();
+  await (await resume()).session.close();
+
+  const cut = new Database(file);
+  const endRow = cut.query<{ data: Uint8Array }, []>("SELECT data FROM executor_metadata WHERE idx = 2").get();
+  if (!endRow) throw new Error("No continuation end");
+  cut.run("DELETE FROM executor_metadata WHERE idx = 2");
+  cut.close();
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
+
+  const missing = new Database(file);
+  missing.query("INSERT INTO executor_metadata (idx, data) VALUES (2, ?)").run(endRow.data);
+  missing.run("DELETE FROM steps WHERE idx = (SELECT MAX(idx) FROM steps WHERE step_type = 14)");
+  missing.close();
+  await expect(resume()).rejects.toThrow("saved conversation is missing");
 });

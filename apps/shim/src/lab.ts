@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { drivers } from "@runvo/agents/drivers";
-import { onPoint } from "@runvo/core";
+import { ok, onPoint } from "@runvo/core";
 import { processesOf } from "./processes";
 import { startShim } from "./shim";
 import { spawnWith } from "./spawn";
@@ -32,18 +32,19 @@ const shim = startShim({
         claude: {
           ...claude,
           async start(options) {
-            const session = await claude.start(options);
+            const started = await claude.start(options);
+            if (!started.ok) return started;
             const hang = () => new Promise<never>(() => {});
-            return { ...session, ...(stalled === "close" ? { close: hang } : { saved: hang }) };
+            return ok({ ...started.value, ...(stalled === "close" ? { close: hang } : { saved: hang }) });
           },
         },
       }
     : drivers,
-  spawn: (command, { cwd, env }) =>
-    spawnWith(changeUser)(process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [...slow, process.execPath, fake, ...command.slice(1)] : command, {
-      cwd,
-      env: { ...env, CLAUDE_CONFIG_DIR: join(folder, "home"), LAB_AGENT: folder },
-    }),
+  spawn(command, { cwd, env, helper }) {
+    const argv = process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [...slow, process.execPath, fake, ...command.slice(1)] : command;
+    const hold = helper && process.env.LAB_HOLD_READER ? ["sh", "-c", 'while [ ! -f "$LAB/read-now" ]; do sleep 0.01; done; exec "$@"', "sh"] : [];
+    return spawnWith(changeUser)([...hold, ...argv], { cwd, env: { ...env, CLAUDE_CONFIG_DIR: join(folder, "home"), LAB_AGENT: folder } });
+  },
   processes: () =>
     processesOf(process.getuid?.() ?? -1).filter(({ pid }) => {
       try {

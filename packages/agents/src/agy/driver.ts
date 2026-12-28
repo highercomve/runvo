@@ -1,12 +1,13 @@
 // Talks to the Antigravity CLI in the Agent Client Protocol (`agy acp`). What it does was seen in M0 and with a fake provider, version 1.6.4.
 import { randomUUID } from "node:crypto";
 import { extname, join } from "node:path";
-import { type Activity, type AskId, id as idType } from "@runvo/core";
+import { type Activity, type AskId, id as idType, ok, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
 import { short, title } from "../claude/activity";
 import { queue } from "../claude/driver";
 import { linesOf, parse } from "../claude/messages";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
+import { checkFile, unreadableSession } from "../saved";
 import { describeCall, permissionText } from "./activity";
 import { ended, type Message, message, opened, type ToolCall, type Update } from "./messages";
 
@@ -50,7 +51,8 @@ const isSignIn = (error: Error) => error instanceof Failed && error.code === NOT
 export const agy: AgentDriver = {
   agent: "agy",
   async start(options) {
-    return conversation(options);
+    if (options.session && !(await inspect(options, options.session, options.sessionCheck ?? { turns: [] }))) return unreadableSession();
+    return ok(conversation(options));
   },
 };
 
@@ -73,6 +75,7 @@ function conversation(options: StartOptions): AgentSession {
   let number = 0;
   const answers = new Map<number, { resolve(result: unknown): void; reject(error: Failed): void }>();
   const asks = new Map<AskId, Ask>();
+  const completed = new Map<string, SessionCheck["turns"][number]>();
   let turn = newTurn();
 
   const write = (value: object) => cli.write(`${JSON.stringify({ jsonrpc: "2.0", ...value })}\n`);
@@ -82,7 +85,7 @@ function conversation(options: StartOptions): AgentSession {
     write({ id: number, method, params });
     return promise;
   };
-  const show = (activity: Activity) => said.push({ is: "activity", activity: { ...activity } });
+  const show = (activity: Activity, savedCall?: string) => said.push({ is: "activity", activity: { ...activity }, ...(savedCall && { savedCall }) });
   const once = (kind: Activity["kind"], name: string, more: Partial<Activity> = {}) => {
     const now = Date.now();
     show({ id: randomUUID(), kind, status: "done", title: title(name), begin: now, end: now, ...more });
@@ -92,7 +95,7 @@ function conversation(options: StartOptions): AgentSession {
     write({ id: ask.request, result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } });
   };
 
-  function end(how: End["how"], more: Pick<End, "until" | "reason" | "text"> = {}) {
+  function end(how: End["how"], more: Pick<End, "until" | "reason" | "text" | "cutOff" | "promptRefused"> = {}) {
     for (const [id, ask] of asks) if (!ask.answered?.allow) settle(id);
     // What you allowed and what never told its end isn't settled: its call is in `open`, and nobody knows what became of it.
     for (const ask of asks.values()) ask.answered?.tell(false);
@@ -101,9 +104,12 @@ function conversation(options: StartOptions): AgentSession {
     const open = calls.filter((call) => call.open);
     for (const { activity } of open) show({ ...activity, status: "failed", end: Date.now(), result: "It gave no result before the turn ended." });
     working = false;
+    const nativeTurn = turn.prompts ? String(turn.prompts) : undefined;
+    if (turn.message) completed.set(turn.message, { message: turn.message, ended: !more.cutOff, nativeTurn });
     said.push({
       is: "turn_ended",
       how,
+      ...(nativeTurn && { nativeTurn }),
       ...more,
       calls: {
         total: calls.length,
@@ -166,7 +172,7 @@ function conversation(options: StartOptions): AgentSession {
       const output: unknown = code === undefined ? from.rawOutput : Reflect.get(Object(from.rawOutput), "output");
       call.open = false;
       call.activity = { ...call.activity, status: from.status === "failed" || (code !== undefined && code !== 0) ? "failed" : "done", end: Date.now(), result: short(output) };
-      show(call.activity);
+      show(call.activity, from.rawOutput != null ? id : undefined);
     }
     for (const [ask, { tool, answered }] of asks) {
       if (tool !== id) continue;
@@ -205,6 +211,7 @@ function conversation(options: StartOptions): AgentSession {
     said.push({ is: "asks", ask: id, kind: "permission", text });
   }
   function on(from: Message) {
+    if (!open) return;
     if (from.method === undefined) {
       const answer = answers.get(Number(from.id));
       answers.delete(Number(from.id));
@@ -218,10 +225,12 @@ function conversation(options: StartOptions): AgentSession {
     const isWork = from.method === "session/request_permission" || update?.sessionUpdate === "tool_call";
     if (isWork && !working) {
       // M0 never saw it. Nothing would tell the end of such a turn, so it is cut off here, and you decide how to go on.
+      open = false;
       working = true;
       turn = newTurn();
       said.push({ is: "began_by_itself" });
       cli.kill();
+      return;
     }
     if (from.method === "session/request_permission") return onPermission(from);
     if (update?.sessionUpdate === "agent_message_chunk") return onSpeech("message", update);
@@ -246,7 +255,7 @@ function conversation(options: StartOptions): AgentSession {
     open = false;
     finishSpeech();
     const reason = `Antigravity ended in the middle of its work (code ${code}).${lastWords && ` ${lastWords}`}`;
-    if (working && turn.interrupted) end("error", { reason });
+    if (working && turn.interrupted) end("error", { reason, cutOff: true });
     else if (working) once("error", reason, { status: "failed" });
     else if (code) once("error", `Antigravity ended (code ${code}). ${lastWords}`, { status: "failed" });
     said.close();
@@ -339,7 +348,9 @@ function conversation(options: StartOptions): AgentSession {
     while (next && !turn.interrupted) {
       briefed = true;
       turn.tell = undefined;
+      turn.submitted = true;
       stopReason = await prompt(mark + next);
+      turn.prompts++;
       next = stopReason === "end_turn" && !turn.problem ? turn.tell : undefined;
     }
     const said = turn.text ? { text: turn.text } : {};
@@ -357,14 +368,18 @@ function conversation(options: StartOptions): AgentSession {
   return {
     events: said.values,
     async send(text, id) {
-      turn = newTurn();
+      const sending = newTurn();
+      sending.message = id;
+      turn = sending;
       working = true;
       work(text, id).catch(async (error: Error) => {
         finishSpeech();
         // agy says the same when it can't renew the login because there is no connection.
         const offline = isSignIn(error) && (await ask(["agy", "login", "--status"], START)).errors.includes("could not verify saved credentials");
         const reason = offline ? "Antigravity couldn't check its login. Maybe there was no connection to the provider." : error.message;
-        end(isSignIn(error) && !offline ? "sign_in" : "error", { ...(turn.text && { text: turn.text }), reason });
+        if (!open || turn !== sending) return;
+        const promptRefused = !turn.submitted || (isSignIn(error) && !turn.prompts && !turn.calls.size && !turn.others.size && !turn.text);
+        end(isSignIn(error) && !offline ? "sign_in" : "error", { ...(turn.text && { text: turn.text }), reason, ...(promptRefused ? { promptRefused: true } : { cutOff: true }) });
       });
     },
     decide(id, allow) {
@@ -384,10 +399,8 @@ function conversation(options: StartOptions): AgentSession {
       turn.interrupted = true;
       if (open) write({ method: "session/cancel", params: { sessionId: session } });
     },
-    async saved(id) {
-      if (!session) return false;
-      const program = join(import.meta.dir, `saved${extname(import.meta.path)}`);
-      return (await ask([process.execPath, program, session, id], START)).code === 0;
+    saved(id) {
+      return session ? inspect(options, session, { turns: [completed.get(id) ?? { message: id, ended: true }] }) : Promise.resolve(false);
     },
     async close() {
       if (open) cli.closeInput();
@@ -396,5 +409,27 @@ function conversation(options: StartOptions): AgentSession {
   };
 }
 /** `others` are questions: they are neither counted nor in doubt. `tell` is what agy must hear before its turn is really over. */
-type Turn = { calls: Map<string, Call>; others: Map<string, Call>; refused: Set<string>; interrupted?: true; text?: string; problem?: string; tell?: string };
-const newTurn = (): Turn => ({ calls: new Map(), others: new Map(), refused: new Set() });
+type Turn = {
+  calls: Map<string, Call>;
+  others: Map<string, Call>;
+  refused: Set<string>;
+  interrupted?: true;
+  text?: string;
+  problem?: string;
+  tell?: string;
+  message?: string;
+  submitted?: true;
+  prompts: number;
+};
+const newTurn = (): Turn => ({ calls: new Map(), others: new Map(), refused: new Set(), prompts: 0 });
+
+async function inspect(options: StartOptions, session: string, check: SessionCheck): Promise<boolean> {
+  if (!/^[0-9a-f-]{36}$/i.test(session)) return false;
+  const program = join(import.meta.dir, `saved${extname(import.meta.path)}`);
+  const code = await checkFile(options, [process.execPath, program, session], START, env, (reader) => {
+    reader.write(JSON.stringify(check));
+    reader.closeInput();
+    return reader.exited;
+  });
+  return code === 0;
+}

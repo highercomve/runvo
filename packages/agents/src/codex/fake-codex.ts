@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { linesOf, parse } from "../claude/messages";
@@ -22,6 +22,7 @@ const request = z.object({
   result: z.object({ decision: z.string().optional() }).optional(),
 });
 let turnId = "";
+let paginated = true;
 let turnNumber = 0;
 let asked: { itemId: string; command: string; name: string } | undefined;
 
@@ -47,18 +48,23 @@ for await (const line of linesOf(Bun.stdin.stream())) {
     await Bun.sleep(25);
     const allow = result?.decision === "accept";
     if (allow) writeFileSync(join(home, name), "");
-    notify("item/completed", { turnId, item: { type: "commandExecution", id: itemId, command, status: allow ? "completed" : "declined" } });
+    const status = allow ? "completed" : "declined";
+    const output = allow ? { exitCode: 0, aggregatedOutput: "" } : { aggregatedOutput: "Refused" };
+    record({ type: "item_completed", turn_id: turnId, item: { type: "CommandExecution", id: itemId, command, status, aggregated_output: output.aggregatedOutput } });
+    notify("item/completed", { turnId, item: { type: "commandExecution", id: itemId, command, status, ...output } });
     end("Done");
   }
   if (method === "initialize") reply({});
   if (method === "thread/start" || method === "thread/resume") {
+    if (!existsSync(rollout)) appendFileSync(rollout, `${JSON.stringify({ type: "session_meta", payload: { history_mode: params?.historyMode } })}\n`);
+    paginated = (await Bun.file(rollout).text()).split("\n", 1)[0]?.includes('"history_mode":"paginated"') ?? false;
     await Bun.write(join(home, "settings.json"), JSON.stringify({ args: process.argv.slice(2), params }));
     reply({ thread: { id: session }, model: "actual" });
   }
   if (method === "account/rateLimits/read") reply({ rateLimits: { primary: { usedPercent: 100, resetsAt: 1_900_000_000 } } });
   if (method === "turn/start") {
     if (!turnId) {
-      turnId = `turn-${++turnNumber}`;
+      turnId = `turn-${process.pid}-${++turnNumber}`;
       record({ type: "task_started", turn_id: turnId });
       notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
     }
@@ -76,6 +82,25 @@ for await (const line of linesOf(Bun.stdin.stream())) {
         asked = { itemId, command, name: text };
         notify("item/started", { turnId, item: { type: "commandExecution", id: itemId, command } });
         send({ id: `permission-${turnId}`, method: "item/commandExecution/requestApproval", params: { threadId: session, turnId, itemId, command, cwd: home } });
+        break;
+      }
+      case "search": {
+        const id = "ws_fixture";
+        const action = { type: "search", query: "fixture" };
+        const results = [{ title: "fixture" }];
+        if (paginated) record({ type: "item_completed", turn_id: turnId, item: { type: "WebSearch", id, query: "fixture", action, results } });
+        else record({ type: "web_search_end", call_id: id, query: "fixture", action, results });
+        notify("item/completed", { turnId, item: { type: "webSearch", id, query: "fixture", action, results } });
+        end("Done");
+        break;
+      }
+      case "patch": {
+        const id = "patch_fixture";
+        const status = "completed";
+        if (paginated) record({ type: "item_completed", turn_id: turnId, item: { type: "FileChange", id, status, stdout: "Success.", stderr: "", changes: {} } });
+        else record({ type: "patch_apply_end", turn_id: turnId, call_id: id, status, stdout: "Success.", stderr: "", success: true, changes: {} });
+        notify("item/completed", { turnId, item: { type: "fileChange", id, status, changes: [] } });
+        end("Done");
         break;
       }
       case "quota":

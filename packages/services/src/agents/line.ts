@@ -111,6 +111,8 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
       mark(tx, id, { spool: last.number, ...(activity && { activity }) });
       const tell = (event: ShimEvent, quiet: boolean) => apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion, event: { is: "spool", event } }, quiet);
       const doing = fresh.findLast((event) => event.is === "activity");
+      const result = fresh.findLast((event) => event.is === "activity" && event.savedCall !== undefined);
+      if (result && result !== doing) tell(result, true);
       if (doing) tell(doing, doing !== last || activity?.calls === row.activity?.calls);
       if (doing !== last) tell(last, false);
       if (last.is === "turn_ended" && last.how === "sign_in" && row.login) signedOut(tx, row.login);

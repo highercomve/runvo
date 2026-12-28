@@ -9,14 +9,21 @@ export type Activity = { id: string; parent?: string; kind: ActivityKind; status
 /** `missing`: some of it was removed, or never kept. */
 export type AgentHistory = { items: { call?: string; text?: string }[]; missing: boolean };
 
+/** Evidence the current CLI conversation must contain. Message ids name commands, which may include several answers. */
+export type SessionCheck = { turns: { message?: string; ended: boolean; nativeTurn?: string }[]; call?: string };
+
 export type AgentUse = { calls: number; milliseconds: number };
 /** The shim spool, read in order within one launch. */
 export type AgentSpoolEvent = { number: number; at: Time } & (
   | { is: "ready"; session?: string; model?: string }
-  | { is: "turn_began"; turn: number; message?: string }
+  | { is: "turn_began"; turn: number; message?: string; ownerAnswer?: true }
   | {
       is: "turn_ended";
       turn: number;
+      nativeTurn?: string;
+      cutOff?: true;
+      /** The CLI refused the prompt before it took it. */
+      promptRefused?: true;
       how: "normal" | "error" | "quota" | "sign_in" | "work_limit" | "timeout";
       until?: Time;
       reason?: string;
@@ -25,7 +32,7 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
       /** What this container has used of the limits, all its turns together. */
       used?: AgentUse;
     }
-  | { is: "activity"; activity: Activity }
+  | { is: "activity"; activity: Activity; savedCall?: string }
   | { is: "asks"; ask: AskId; kind: "question" | "permission"; text: string; choices?: string[] }
   | { is: "settled"; ask: AskId }
   | { is: "checkpointed" }
@@ -36,7 +43,9 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
 );
 
 export type AgentCommand =
-  { id: string; do: "message"; text: string; moreCalls?: number } | { id: string; do: "decide"; ask: AskId; allow: boolean } | { id: string; do: "checkpoint" | "finish"; turn: number };
+  | { id: string; do: "message"; text: string; moreCalls?: number; ownerAnswer?: true }
+  | { id: string; do: "decide"; ask: AskId; allow: boolean }
+  | { id: string; do: "checkpoint" | "finish"; turn: number };
 
 export type AgentMessage = {
   id: string;
@@ -75,6 +84,7 @@ export type AgentFacts = {
   awaitTurn?: number;
   interrupting?: true;
   session?: string;
+  sessionCheck?: SessionCheck;
   model?: string;
   lastText?: string;
   lastActivity?: string;

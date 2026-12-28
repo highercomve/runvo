@@ -48,6 +48,16 @@ const failure = (text: string) => {
   last++;
   chunk(`\n⚠ ${text}\n`);
 };
+/** The result and its ACP id have the same fields as in agy 1.6.4. */
+function saveCall(id: string, status: number, result: unknown) {
+  const key = Buffer.from(id);
+  const metadata = Buffer.concat([Buffer.from([0x22, key.length + 2, 0x0a, key.length]), key]);
+  const output = Buffer.from(JSON.stringify(result).slice(0, 100));
+  const error = status === 7;
+  const tag = error ? [0xfa, 0x01] : [0xe2, 0x08];
+  const payload = Buffer.concat([Buffer.from([...tag, output.length + 2, 0x12, output.length]), output]);
+  db?.query("INSERT INTO steps (step_type, status, metadata, step_payload) VALUES (132, ?, ?, ?)").run(status, metadata, payload);
+}
 async function use(name: string, args: object, work: (one: { kill(): void }) => Promise<unknown>): Promise<"refused" | undefined> {
   const id = `call_${++number}`;
   const about = { toolCallId: id, name, args, kind: "execute", title: name, rawInput: args };
@@ -68,6 +78,7 @@ async function use(name: string, args: object, work: (one: { kill(): void }) => 
   const rawOutput = isAllowed ? await work(one) : `permission check failed for "${name}": user denied permission`;
   if (!running.includes(one)) return undefined;
   running = running.filter((other) => other !== one);
+  saveCall(id, isAllowed ? 3 : 7, rawOutput);
   tell({ sessionUpdate: "tool_call_update", ...about, status: isAllowed ? "completed" : "failed", rawOutput });
   return isAllowed ? undefined : "refused";
 }
@@ -126,9 +137,11 @@ async function turn(id: unknown, text: string) {
     }
   };
   const stopped = (await Promise.race([work(), stop.promise])) === "stop";
-  for (const { about, kill } of stopped ? running.splice(0) : []) {
+  for (const { about, id, kill } of stopped ? running.splice(0) : []) {
     kill();
-    tell({ sessionUpdate: "tool_call_update", ...about, status: "failed", rawOutput: { output: "Command was terminated by signal or canceled.", exit_code: -1 } });
+    const rawOutput = { output: "Command was terminated by signal or canceled.", exit_code: -1 };
+    saveCall(id, 6, rawOutput);
+    tell({ sessionUpdate: "tool_call_update", ...about, status: "failed", rawOutput });
   }
   db?.query("INSERT INTO executor_metadata (data) VALUES (?)").run(Buffer.from(`\x08\x04J$${name}`));
   say({ id, result: { stopReason: stopped ? "cancelled" : "end_turn", usage: { inputTokens: 10, cachedReadTokens: 2, outputTokens: 5 } } });

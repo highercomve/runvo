@@ -36,9 +36,16 @@ let stop = Promise.withResolvers<"stop" | "done">();
 let running: { id: string; ends: Promise<unknown>; kill(): void }[] = [];
 const answers = new Map<string, (answer: unknown) => void>();
 const id = (kind: string) => `${kind}_${process.pid}_${++number}`;
-const assistant = (part: object, more: object = {}) => say({ type: "assistant", uuid: crypto.randomUUID(), parent_tool_use_id: null, message: { role: "assistant", content: [part] }, ...more });
-const result = (call: string, content: unknown, is_error = false) =>
-  say({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: call, content, is_error }] } });
+const assistant = (part: object, more: object = {}, stop_reason?: string) => {
+  const value = { type: "assistant", uuid: crypto.randomUUID(), parent_tool_use_id: null, message: { role: "assistant", stop_reason, content: [part] }, ...more };
+  keep(value);
+  say(value);
+};
+const result = (call: string, content: unknown, is_error = false) => {
+  const value = { type: "user", uuid: crypto.randomUUID(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: call, content, is_error }] } };
+  keep(value);
+  say(value);
+};
 const request = (value: object) => {
   const request_id = crypto.randomUUID();
   const { promise, resolve } = Promise.withResolvers<unknown>();
@@ -88,15 +95,40 @@ async function use({ name, input }: { name: string; input: object }) {
   result(call, String(field(answer, "message") ?? "used"), field(answer, "behavior") !== "allow");
 }
 const failure = (text: string, more: object): object => {
-  assistant({ type: "text", text }, { is_api_error_message: true });
+  assistant({ type: "text", text }, { is_api_error_message: true }, "stop_sequence");
   return { is_error: true, terminal_reason: "api_error", result: text, ...more };
 };
 const steps: Record<string, (rest: string) => unknown> = {
   say: (text) => {
     last = text;
-    assistant({ type: "text", text });
+    assistant({ type: "text", text }, {}, "end_turn");
   },
-  think: (thinking) => assistant({ type: "thinking", thinking }),
+  subagent: () => {
+    const call = id("toolu");
+    const parent_tool_use_id = id("parent");
+    const path = join(folder, session, "subagents");
+    mkdirSync(path, { recursive: true });
+    const file = join(path, "agent-test.jsonl");
+    for (const value of [
+      { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: call, name: "Bash", input: { command: "echo child" } }] } },
+      { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: call, content: "child" }] } },
+    ]) {
+      appendFileSync(file, `${JSON.stringify({ ...value, isSidechain: true })}\n`);
+      say({ ...value, parent_tool_use_id });
+    }
+  },
+  empty: () => {
+    const value = {
+      type: "user",
+      uuid: crypto.randomUUID(),
+      isMeta: true,
+      message: { role: "user", content: "[Your previous response had no visible output. Please continue and produce a user-visible response.]" },
+    };
+    keep(value);
+    say(value);
+  },
+  think: (thinking) => assistant({ type: "thinking", thinking }, {}, "end_turn"),
+  max: (text) => assistant({ type: "text", text }, {}, "max_tokens"),
   /** Runs a command and waits for it; `start` doesn't wait. */
   run: (command) => bash(command),
   start: (command) => void bash(command),
@@ -204,10 +236,11 @@ async function turn(script: string, uuid?: string) {
   if ((await Promise.race([work(), stop.promise])) === "stop") {
     for (const one of running) one.kill();
     running = [];
-    say({ type: "user", uuid: crypto.randomUUID(), message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
-    keep({ type: "user", uuid: crypto.randomUUID(), message: { content: "[Request interrupted by user]" } });
+    const uuid = crypto.randomUUID();
+    say({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+    keep({ type: "user", uuid, message: { content: "[Request interrupted by user]" } });
     how = { is_error: true, subtype: "error_during_execution", terminal_reason: "aborted_streaming", errors: ["[ede_diagnostic]"] };
-  } else keep({ type: "assistant", uuid: crypto.randomUUID(), message: { stop_reason: "end_turn", content: last } });
+  }
   say({ type: "result", subtype: "success", uuid: crypto.randomUUID(), usage: { input_tokens: 10, output_tokens: 5 }, ...(uuid && { user_message_uuids: [uuid] }), ...how });
   after?.();
   after = undefined;

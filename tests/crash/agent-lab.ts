@@ -251,7 +251,7 @@ steps:
   async conversations(execution: string): Promise<string[][]> {
     const files = await docker("exec", this.helper, "sh", "-c", 'for file in "$0"/*.jsonl; do tr "\\n" "," < "$file"; echo; done', this.conversationsOf(execution));
     const read = (text: string): { type: string; message: { content: string } }[] => JSON.parse(`[${text.replace(/,$/, "")}]`);
-    return files.split("\n").map((file) => read(file).flatMap(({ type, message }) => (type === "user" ? [message.content] : [])));
+    return files.split("\n").map((file) => read(file).flatMap(({ type, message }) => (type === "user" && typeof message.content === "string" ? [message.content] : [])));
   }
   /** Power can fail before the conversation is on the disk. */
   async loseConversation(execution: string) {
