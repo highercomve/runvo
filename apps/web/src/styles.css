@@ -33,7 +33,7 @@
     --surface: #131f1c;
     --surface-alt: #1a2925;
     --ink: #edf7f3;
-    --muted: #a7bdb6;
+    --muted: #b6cac3;
     --line: #2e443e;
     --brand: #2ab396;
     --brand-hover: #35c7a8;
@@ -850,9 +850,8 @@ body {
   border: 1px solid var(--asks-ink);
 }
 .bar-broken {
-  border-radius: 1px;
-  height: 14px;
-  margin-top: -6px;
+  height: 12px;
+  margin-block: -2px;
 }
 .bar-allowed {
   border: 1px solid currentColor;
@@ -875,6 +874,12 @@ body {
 }
 
 /* A card or a row that opens something. */
+.card-cover {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  border-radius: inherit;
+}
 .card-open {
   cursor: pointer;
 }

@@ -12,6 +12,8 @@ type RunProgress = {
   asking: api.StepLine[];
   /** The first column that hasn't begun. */
   next?: string;
+  /** The steps that failed and were allowed to. */
+  tolerated: number;
   /** Why the run ended as it did, or what went wrong although it ended well. */
   note?: string;
 };
@@ -19,6 +21,17 @@ type RunProgress = {
 const isDone = ({ state, continuedAnyway }: api.StepLine) => state === "succeeded" || state === "skipped" || Boolean(continuedAnyway);
 
 export const isRunOver = ({ state }: api.RunLine) => state !== "queued" && state !== "running" && state !== "waiting";
+
+/** The runs that are over, the one that ended last first. */
+export const endedRuns = (runs: api.RunLine[]): api.RunLine[] => runs.filter(isRunOver).sort((a, b) => (b.end ?? b.begin) - (a.end ?? a.begin));
+
+/** So long without news from an agent is worth a word. */
+const LONG_SILENCE = 2 * 60_000;
+
+/** What an agent did last, in words, and since when nothing more came from it if that is long. */
+export function describeDoing({ title, kind, at }: NonNullable<api.StepLine["doing"]>, now: c.Time): { text: string; silentSince?: c.Time } {
+  return { text: kind === "command" ? `Command: ${title}` : title, ...(at !== undefined && now - at >= LONG_SILENCE && { silentSince: at }) };
+}
 
 function noteOf({ state, progress }: api.RunLine): string | undefined {
   const allowed = progress.filter((step) => step.continuedAnyway).map(({ name }) => name);
@@ -45,6 +58,7 @@ export function runProgress(run: api.RunLine): RunProgress {
     total: run.progress.length,
     active: run.progress.filter(({ state }) => state === "starting" || state === "running" || state === "waiting_input" || state === "collecting"),
     asking: run.progress.filter(({ ask }) => ask),
+    tolerated: run.progress.filter(({ continuedAnyway }) => continuedAnyway).length,
     ...(next && { next: next.steps.map(({ name }) => name).join(", ") }),
     ...(note && { note }),
   };

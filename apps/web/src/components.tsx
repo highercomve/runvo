@@ -126,6 +126,17 @@ export function StateBadge({ state }: { state: api.StepView["state"] | c.RunStat
   );
 }
 
+/** Whether what the page shows is still news. */
+export function LiveSign({ state }: { state: "connecting" | "connected" | "offline" }) {
+  const color = state === "connected" ? "var(--good)" : state === "offline" ? "var(--bad)" : "var(--asks-ink)";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color }}>
+      <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
+      {state === "connected" ? "Live" : state === "offline" ? "Offline" : "Connecting"}
+    </span>
+  );
+}
+
 export function ProblemsList({ problems, title = "Problems" }: { problems: c.Problem[]; title?: string }) {
   if (problems.length === 0) return null;
   return (
@@ -215,6 +226,10 @@ export function PageShell({
             </button>
             {breadcrumbs ? (
               <div className="text-sm truncate hidden sm:flex items-center gap-1.5" style={{ color: "var(--muted)" }}>
+                <span>/</span>
+                <button type="button" onClick={onHome} className="cursor-pointer hover:underline">
+                  Overview
+                </button>
                 {breadcrumbs}
               </div>
             ) : null}
@@ -335,7 +350,14 @@ export function PageShell({
           </div>
         ) : null}
       </header>
-      <main className={`flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>{children}</main>
+      <main className={`flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>
+        {breadcrumbs ? (
+          <button type="button" onClick={onHome} className="sm:hidden -mt-4 mb-1 text-sm underline min-h-11 cursor-pointer">
+            ‹ Overview
+          </button>
+        ) : null}
+        {children}
+      </main>
     </div>
   );
 }

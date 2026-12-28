@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
 import type { StepLine } from "@runvo/api";
 import { sampleId, sampleRun } from "@runvo/fakes";
-import { describeLive, liveRuns, runProgress } from "./progress";
+import { describeDoing, describeLive, endedRuns, liveRuns, runProgress } from "./progress";
 
-const ask = { id: sampleId<"ask">(9), text: "Publish it?" };
+const ask = { id: sampleId<"ask">(9), text: "Publish it?", since: 1000 };
 const of = (state: "running" | "succeeded" | "failed" | "stopped", ...progress: StepLine[]) => runProgress(sampleRun({ state, progress }));
 
 test("a group is one column, and what works, asks and comes next is named", () => {
   const seen = of(
     "running",
     { name: "build", state: "succeeded" },
-    { name: "a", group: "review", state: "running", doing: "Read" },
+    { name: "a", group: "review", state: "running", doing: { title: "Read" } },
     { name: "b", group: "review", state: "waiting_input", ask },
     { name: "types", group: "checks", state: "waiting" },
     { name: "rules", group: "checks", state: "waiting" },
@@ -41,4 +41,15 @@ test("what needs the owner comes before what runs, and the line is in its order"
   expect([asking, working, inLine].map((list) => list.map(({ id }) => id))).toEqual([[sampleId(3)], [sampleId(2)], [sampleId(4), sampleId(5)]]);
   expect(describeLive(runs)).toBe("1 waiting for you, 1 running, 2 in line");
   expect(describeLive([])).toBe("Nothing is running");
+});
+
+test("what an agent does is said in words, and a long silence is noticed", () => {
+  expect(describeDoing({ title: "ls", kind: "command", at: 0 }, 60_000)).toEqual({ text: "Command: ls" });
+  expect(describeDoing({ title: "Read: a.ts", kind: "tool_call", at: 0 }, 180_000)).toEqual({ text: "Read: a.ts", silentSince: 0 });
+  expect(describeDoing({ title: "Read: a.ts" }, 180_000)).toEqual({ text: "Read: a.ts" });
+});
+
+test("of the runs that are over, the one that ended last is first", () => {
+  const run = (n: number, begin: number, end?: number) => sampleRun({ id: sampleId(n), state: end ? "succeeded" : "running", begin, ...(end && { end }) });
+  expect(endedRuns([run(3, 30), run(2, 20, 25), run(1, 10, 40)]).map(({ id }) => id)).toEqual([sampleId(1), sampleId(2)]);
 });

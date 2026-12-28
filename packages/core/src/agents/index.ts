@@ -327,6 +327,7 @@ function handed(facts: AgentFacts, turn: number, id?: string) {
       turns: [...facts.sessionCheck.turns, { ...(id !== undefined && { message: id }), ended: false }],
     };
   delete facts.lastActivity;
+  delete facts.lastTold;
   delete facts.outputCheck;
   if (facts.command?.wire.id !== id || !facts.command) return;
   const ids = facts.command.messages;
@@ -437,6 +438,7 @@ function spool(change: Change, event: AgentSpoolEvent) {
     cutOff(change, "log_limit", facts.active && facts.lastActivity ? [facts.lastActivity] : []);
   } else if (event.is === "activity" && facts.active) {
     facts.lastActivity = event.activity.title;
+    facts.lastTold = { kind: event.activity.kind, at: event.at };
     if (facts.sessionCheck && event.savedCall !== undefined) facts.sessionCheck = { ...facts.sessionCheck, call: event.savedCall };
   } else if (event.is === "asks" && !facts.result && !facts.requests.includes(event.ask)) {
     const requests = agentRequests(facts);

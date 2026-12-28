@@ -43,7 +43,13 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     state: "running",
     begin: Date.now() - 65_000,
     progress: steps((index) =>
-      index < 3 || index === 4 ? { state: "succeeded" } : index === 3 ? { state: "running", attempt, doing: "Read the diff", begin: Date.now() - 30_000 } : index === 5 ? { state: "running" } : {},
+      index < 3 || index === 4
+        ? { state: "succeeded" }
+        : index === 3
+          ? { state: "running", attempt, doing: { title: "Read the diff", kind: "tool_call", at: Date.now() - 200_000 }, begin: Date.now() - 30_000 }
+          : index === 5
+            ? { state: "running" }
+            : {},
     ),
   });
   const { end: _end, ...open } = line(4, { begin: Date.now() - 65_000 });
@@ -51,7 +57,9 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     ...open,
     title: "release-2026-12",
     state: "waiting",
-    progress: steps((index) => (index === 0 ? { state: "succeeded" } : index === 1 ? { state: "waiting_input", begin: Date.now() - 30_000, ask: { id: askId, text: "Publish it?" } } : {})),
+    progress: steps((index) =>
+      index === 0 ? { state: "succeeded" } : index === 1 ? { state: "waiting_input", begin: Date.now() - 30_000, ask: { id: askId, text: "Publish it?", since: Date.now() - 30_000 } } : {},
+    ),
   };
   const queued: RunLine = { ...open, id: runId(5), title: "GitLab's tool", state: "queued", waitingFor: { id: runId(1), name: "GitHub's own tool" }, progress: steps(() => ({})) };
   let runs: RunLine[] = [
@@ -124,12 +132,13 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     await now.getByText("4 of 10 steps done").first().waitFor();
     await now.getByText("✓ build").waitFor();
     await now.getByText("Read the diff").waitFor();
+    await now.getByText("no news for 3m").waitFor();
     await now.getByText(/^1m \d+s$/).waitFor();
     await page.getByText("build: The agent stopped.").waitFor();
     await page.getByText("1 waiting for you, 1 running, 1 in line").first().waitFor();
     await page
       .getByRole("region", { name: "Waiting for you" })
-      .getByRole("button", { name: /release-2026-12.*Publish it\?.*Review/ })
+      .getByRole("button", { name: /^Review: release-2026-12. Publish it/ })
       .waitFor();
     await page.getByRole("region", { name: "In line" }).getByText("Starts after: GitHub's own tool").waitFor();
 
@@ -144,6 +153,13 @@ test("a running run shows its steps and what its agent does, and a failed one wh
       await page.setViewportSize({ width, height: 900 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       if (shots) await page.screenshot({ path: join(shots, `runs-${width}.png`) });
+      // Only a phone has too little room for the names of the steps.
+      const more = now.getByRole("button", { name: "Show steps" });
+      expect(await more.isVisible()).toBe(width === 390);
+      if (width !== 390) continue;
+      await more.click();
+      await now.getByRole("listitem").filter({ hasText: "pull_request" }).getByText("Not yet").waitFor();
+      await now.getByRole("button", { name: "Hide steps" }).click();
     }
 
     await page.goto(new URL("/", server.url).href);

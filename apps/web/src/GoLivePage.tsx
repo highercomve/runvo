@@ -41,7 +41,7 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
   };
 
   return (
-    <PageShell onHome={onHome} breadcrumbs={<span>Go live</span>}>
+    <PageShell onHome={onHome} breadcrumbs={<span>/ Go live</span>}>
       <div className="flex flex-col gap-4 max-w-2xl">
         <h1 className="text-xl font-bold">Go live</h1>
         {done ? (

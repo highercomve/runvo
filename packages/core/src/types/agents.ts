@@ -91,6 +91,8 @@ export type AgentFacts = {
   model?: string;
   lastText?: string;
   lastActivity?: string;
+  /** What kind of thing `lastActivity` was, and when it was told. */
+  lastTold?: { kind: ActivityKind; at: Time };
   warn?: true;
   closed?: true;
   grant?: true;

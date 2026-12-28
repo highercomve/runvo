@@ -1,9 +1,9 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, describeLive, liveRuns, openHome, showHiddenChars } from "@runvo/screens";
+import { type Device, describeLive, endedRuns, liveRuns, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
-import { AskPill, browserTimers, PageShell, ProblemsList, useStartChecking } from "./components";
-import { InLine, RunningNow, useBigMonitor, WaitingForYou } from "./RunCards";
+import { browserTimers, LiveSign, PageShell, ProblemsList, useStartChecking } from "./components";
+import { Arrow, InLine, LastRun, RecentRuns, RunningNow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
 import { useScreen, useWatch } from "./useScreen";
 
 export function HomePage({
@@ -30,9 +30,10 @@ export function HomePage({
   const listed = [running, waiting, queued].flatMap((view) => (view.is === "ready" ? view.value.items : []));
   // A run that changes its state can be in two of the lists for a moment.
   const live = [...new Map(listed.map((run) => [run.id, run])).values()];
-  const { asking, working, inLine: queue } = liveRuns(live);
-  const others = [...working, ...queue];
-  const quiet = (project: c.ProjectId) => !others.some((run) => run.project === project);
+  // The live ones are asked for by themselves above: here they could be on a later page.
+  const newest = useWatch(() => client.watch("run.list", {}), [client]);
+  const ended = newest.is === "ready" ? endedRuns(newest.value.items) : [];
+  const now = useNow(30_000);
   const projects = new Map(state?.projects.is === "ready" ? state.projects.value.map(({ id, name }) => [id, name]) : []);
   const bigMonitor = useBigMonitor();
   const startChecking = useStartChecking(client, onOpenRun);
@@ -107,6 +108,8 @@ export function HomePage({
   const connection = state?.connection ?? "connecting";
   const paused = state?.paused;
   const openAsks = state?.openAsks ?? 0;
+  /** Questions that no run waits for, such as a memory to approve. */
+  const otherAsks = Math.max(0, openAsks - live.flatMap((run) => run.progress).filter(({ ask }) => ask).length);
   const runningCount = state?.runningCount ?? 0;
   const isOffline = connection !== "connected" || (state?.projects.is === "ready" && state.projects.old);
   const gettingStarted = state?.gettingStarted;
@@ -138,6 +141,88 @@ export function HomePage({
   const runningNow = <RunningNow client={client} runs={live} projects={projects} onOpenRun={onOpenRun} />;
   const inLine = <InLine runs={live} projects={projects} onOpenRun={onOpenRun} />;
 
+  const recentRuns =
+    ended.length > 0 ? (
+      <section className="space-y-3" aria-labelledby="recent-runs">
+        <h2 id="recent-runs" className="text-lg font-bold tracking-tight">
+          Recent runs
+        </h2>
+        <RecentRuns runs={ended.slice(0, 5)} projects={projects} now={now} onOpenRun={onOpenRun} />
+      </section>
+    ) : null;
+  const projectList = (
+    <section className="space-y-3">
+      <h2 className="text-lg font-bold tracking-tight">Projects</h2>
+      {!state || state.projects.is === "loading" ? (
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
+          Loading projects...
+        </p>
+      ) : state.projects.is === "failed" ? (
+        <ProblemsList problems={state.projects.problems} title="Could not load projects" />
+      ) : firstProjectInList ? null : state.projects.value.length === 0 ? (
+        <div className="card p-6 text-center space-y-2">
+          <p className="font-semibold">No projects yet</p>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>
+            Create your first project below to add a pipeline.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-2 gap-3">
+          {state.projects.value.map((project) => (
+            <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card card-open p-4 text-left flex flex-col gap-3 justify-start">
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-semibold text-base truncate">{showHiddenChars(project.name)}</span>
+                {project.paused ? (
+                  <span
+                    className="text-xs font-semibold px-2 py-0.5 rounded-full border shrink-0"
+                    style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+                  >
+                    Paused
+                  </span>
+                ) : (
+                  <Arrow />
+                )}
+              </div>
+              <LastRun last={ended.find((run) => run.project === project.id)} live={live.filter((run) => run.project === project.id)} now={now} none="Nothing is running" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {firstProjectInList ? null : (
+        <form onSubmit={addProject} className="flex flex-col sm:flex-row gap-2 max-w-xl">
+          <label htmlFor="new-project-name" className="sr-only">
+            New project name
+          </label>
+          <input id="new-project-name" type="text" className="input flex-1" placeholder="New project name" value={newName} onChange={(e) => setNewName(e.target.value)} disabled={creating} />
+          <button type="submit" className={`btn shrink-0 ${newName.trim() ? "btn-primary" : ""}`} disabled={creating || !newName.trim()}>
+            {creating ? "Creating..." : "New project"}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+  const settings = (
+    <section className="space-y-3" aria-labelledby="settings">
+      <h2 id="settings" className="text-lg font-bold tracking-tight">
+        Settings
+      </h2>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn text-sm min-h-11" onClick={onOpenSecrets}>
+          Connections and secrets
+        </button>
+        <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
+          Recovery key
+        </button>
+        {showGettingStartedToggle ? (
+          <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
+            Show getting started
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+
   return (
     <PageShell
       wide
@@ -145,21 +230,6 @@ export function HomePage({
       offline={Boolean(state) && isOffline}
       right={
         <>
-          <span
-            className="text-xs font-medium px-2 py-1 rounded-full border hidden sm:inline-flex items-center gap-1.5"
-            style={{
-              borderColor: "var(--line)",
-              color: connection === "connected" ? "var(--good)" : connection === "offline" ? "var(--bad)" : "var(--muted)",
-            }}
-          >
-            <span
-              className="inline-block w-2 h-2 rounded-full"
-              style={{
-                backgroundColor: connection === "connected" ? "var(--good)" : connection === "offline" ? "var(--bad)" : "var(--asks)",
-              }}
-            />
-            {connection === "connected" ? "Live" : connection === "offline" ? "Offline" : "Connecting"}
-          </span>
           <button type="button" className="btn text-sm min-h-[44px]" onClick={onOpenKeys}>
             Keys
           </button>
@@ -278,8 +348,10 @@ export function HomePage({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Overview</h1>
-            <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-              {openAsks > 0 ? `${openAsks} waiting for your answer` : "All clear"}
+            <p className="text-sm mt-0.5 flex flex-wrap items-center gap-x-4" style={{ color: "var(--muted)" }}>
+              {otherAsks > 0 ? <span>{otherAsks} more in the Inbox</span> : null}
+              <span>{live.length > 0 || otherAsks > 0 ? describeLive(live) : "All clear"}</span>
+              <LiveSign state={connection} />
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -352,12 +424,17 @@ export function HomePage({
 
         <ProblemsList problems={[...(state?.problems ?? []), ...problems]} />
 
-        {bigMonitor && working.length > 0 && asking.length + queue.length > 0 ? (
+        {bigMonitor && (live.length > 0 || ended.length > 0) ? (
           <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,3fr)] gap-6 items-start">
-            <div className="space-y-6">{runningNow}</div>
-            <div className="space-y-6">
+            <div className="space-y-8">
               {waitingForYou}
+              {runningNow}
+              {recentRuns}
+            </div>
+            <div className="space-y-8">
               {inLine}
+              {projectList}
+              {settings}
             </div>
           </div>
         ) : (
@@ -365,77 +442,11 @@ export function HomePage({
             {waitingForYou}
             {runningNow}
             {inLine}
+            {projectList}
+            {recentRuns}
+            {settings}
           </>
         )}
-
-        <h2 className="text-lg font-bold tracking-tight">Projects</h2>
-        {!state || state.projects.is === "loading" ? (
-          <p className="text-sm" style={{ color: "var(--muted)" }}>
-            Loading projects...
-          </p>
-        ) : state.projects.is === "failed" ? (
-          <ProblemsList problems={state.projects.problems} title="Could not load projects" />
-        ) : firstProjectInList ? null : state.projects.value.length === 0 ? (
-          <div className="card p-6 text-center space-y-2">
-            <p className="font-semibold">No projects yet</p>
-            <p className="text-sm" style={{ color: "var(--muted)" }}>
-              Create your first project below to add a pipeline.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3">
-            {state.projects.value.map((project) => (
-              <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card card-open p-4 text-left flex flex-col gap-3 justify-start">
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-semibold text-base truncate">{showHiddenChars(project.name)}</span>
-                  {project.paused ? (
-                    <span
-                      className="text-xs font-semibold px-2 py-0.5 rounded-full border shrink-0"
-                      style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
-                    >
-                      Paused
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-sm" style={{ color: "var(--muted)" }}>
-                  {project.asks > 0 ? <AskPill>{project.asks} waiting for you</AskPill> : null}
-                  {quiet(project.id) && project.asks > 0 ? null : <span>{describeLive(others.filter((run) => run.project === project.id))}</span>}
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {firstProjectInList ? null : (
-          <form onSubmit={addProject} className="card p-4 flex flex-col sm:flex-row gap-2">
-            <label htmlFor="new-project-name" className="sr-only">
-              New project name
-            </label>
-            <input id="new-project-name" type="text" className="input flex-1" placeholder="New project name" value={newName} onChange={(e) => setNewName(e.target.value)} disabled={creating} />
-            <button type="submit" className="btn btn-primary shrink-0" disabled={creating || !newName.trim()}>
-              {creating ? "Creating..." : "New project"}
-            </button>
-          </form>
-        )}
-
-        <section className="space-y-3" aria-labelledby="settings">
-          <h2 id="settings" className="text-lg font-bold tracking-tight">
-            Settings
-          </h2>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn text-sm min-h-11" onClick={onOpenSecrets}>
-              Connections and secrets
-            </button>
-            <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
-              Recovery key
-            </button>
-            {showGettingStartedToggle ? (
-              <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
-                Show getting started
-              </button>
-            ) : null}
-          </div>
-        </section>
       </div>
     </PageShell>
   );
