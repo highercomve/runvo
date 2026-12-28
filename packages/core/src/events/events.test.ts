@@ -469,16 +469,17 @@ test("review recovery waits for an actual update version", () => {
   expect(startKeysOf("trigger", approval, updated).objectVersion).toBeDefined();
 });
 
-test("withholding shared text preserves read-only, bot and missing permission findings", () => {
+test("withheld shared text never counts against trust, while the starter and mapped text still do", () => {
   const event = { ...pr, sender: { id: 12, login: "made-up-colleague" } };
   const colleague = { id: 12, permission: "write" } as const;
   const accounts = { shared: [11], mappedTexts: [], startsInLastHour: 0 };
   expect(postingRules(event, accounts)).toMatchObject({ is: "continue", withheld: event.texts });
   for (const permission of ["read", "bot", "unknown"] as const) {
-    expect(trust(event, { ...code, authors: [colleague, { id: 11, permission }], posting: { accounts } })).toBe("untrusted");
+    expect(trust(event, { ...code, authors: [colleague, { id: 11, permission }], posting: { accounts } })).toBe("trusted");
+    expect(trust(event, { ...code, authors: [{ id: 12, permission }, trusted], posting: { accounts } })).toBe("untrusted");
   }
-  expect(trust(event, { ...code, authors: [colleague], posting: { accounts } })).toBe("untrusted");
   const mapped = { ...accounts, mappedTexts: event.texts };
+  expect(trust(event, { ...code, authors: [colleague], posting: { accounts: mapped } })).toBe("untrusted");
   expect(originOf(event, { ...code, authors: [colleague, trusted], posting: { accounts: mapped } }).origin.text).toHaveLength(2);
   expect(originOf({ ...comment, kind: "push" }, { ...code, authors: [trusted], posting: { accounts } }).origin.text).toHaveLength(comment.texts.length);
 });

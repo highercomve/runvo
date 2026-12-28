@@ -155,10 +155,8 @@ export function originOf(event: WebhookEvent, answers: OriginAnswers): EventOrig
           onBranch: !!commit && (checkedCommit === undefined || checkedCommit === commit) && checkout?.branchCheck?.commit === commit && checkout.branchCheck.onBranch === true,
         };
   const posting = answers.posting && postingRules(event, { ...answers.posting.accounts, lastEditors: answers.lastEditors }, answers.posting.confirmed);
-  const text = event.texts.flatMap((item) => {
-    const trust = textTrust(item, answers);
-    return trust.by === "trusted" && posting?.is === "continue" && posting.withheld.includes(item) ? [] : [trust];
-  });
+  const withheld = posting?.is === "continue" ? posting.withheld : [];
+  const text = event.texts.filter((item) => !withheld.includes(item)).map((item) => textTrust(item, answers));
   return { origin: { starter: starter === "owner" ? "owner" : starter === "trusted" ? "trusted_author" : "stranger", code, text }, commit, needsCommit };
 }
 
