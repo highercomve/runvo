@@ -335,12 +335,19 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       });
       expect(restart1.exitCode).toBe(0);
       expect(restart1.stdout.toString()).not.toContain("./start logs server");
+
+      // A forgotten password is replaced from this computer, without a restart.
+      const replaced = "another-owner-password-456";
+      const reset = Bun.spawnSync([join(install1, "setup"), "password"], { cwd: install1, stdin: Buffer.from(`${replaced}\n${replaced}\n`) });
+      expect(reset.exitCode, reset.stderr.toString()).toBe(0);
+      const forgotten = await fetch(`${baseUrl}/api/person.sign_in`, { method: "POST", headers: { origin }, body: JSON.stringify({ input: { password }, request: "forgotten-1" }) });
+      expect(forgotten.status).toBe(403);
       console.log(`timings: setup=${(setupMs / 1000).toFixed(1)}s start=${(startMs / 1000).toFixed(1)}s stop=${(stopMs / 1000).toFixed(1)}s`);
 
       const signIn = await fetch(`${baseUrl}/api/person.sign_in`, {
         method: "POST",
         headers: { "content-type": "application/json", origin },
-        body: JSON.stringify({ input: { password }, request: "signin-1" }),
+        body: JSON.stringify({ input: { password: replaced }, request: "signin-1" }),
       });
       expect(signIn.status).toBe(200);
       const signInJson = (await signIn.json()) as { ok: boolean };

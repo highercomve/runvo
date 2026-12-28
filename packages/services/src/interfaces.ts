@@ -84,6 +84,8 @@ export interface People extends Handles<"person"> {
   /** The answer of `person.sign_in` and `person.set_up` is only "ok"; the web layer sets this cookie. */
   open(proof: Operations["person.sign_in"]["in"] | Operations["person.set_up"]["in"], listener: Listener, address: string): Promise<c.Result<{ cookie: string; until: c.Time }>>;
   close(cookie: string): void;
+  /** For whoever has the computer: sets the owner's password and ends all browser sessions. Never reachable through the `Door`. */
+  resetPassword(password: string): Promise<c.Result<null>>;
   /** Makes the setup code if nobody has signed up yet, to print it in the server's log. */
   setUpCode(): string | undefined;
 }

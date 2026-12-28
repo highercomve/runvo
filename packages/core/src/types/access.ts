@@ -82,6 +82,8 @@ export type Action =
   | "system.recovery_make"
   | "system.recovery_confirm"
   | "system.audit";
+/** What the audit log names: also what is only done at the computer itself, never through the `Door`. */
+export type AuditAction = Action | "person.reset_password";
 /** Where a request came in. The same person may do less from some places. */
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
 /** The scope of a CLI key, carried on the caller when authenticated by `Authorization: Bearer`. */

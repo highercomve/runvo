@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ./setup [--from <backup> [--yes-unsealed] [--recovery-key-fd <fd>]] | ./setup stop <id>
+# ./setup [--from <backup> [--yes-unsealed] [--recovery-key-fd <fd>]] | ./setup password | ./setup stop <id>
 # Prepares a Runvo installation (id, free port, Tailscale name, per-installation images,
 # labeled external volumes, markers and databases). Safe to run again after being killed at any point.
 set -euo pipefail
@@ -78,6 +78,21 @@ if [ "${1:-}" = "stop" ]; then
   exit 0
 fi
 
+# `./setup password`: a new password for the owner of the installation in this folder.
+NEW_PASSWORD=0
+if [ "${1:-}" = "password" ]; then
+  if [ "$#" -ne 1 ]; then
+    echo "Usage: ./setup password. It asks for the new password; never write it into the command." >&2
+    exit 1
+  fi
+  if [ ! -f "$ENV_FILE" ]; then
+    echo "Runvo is not set up yet. Run ./setup first." >&2
+    exit 1
+  fi
+  NEW_PASSWORD=1
+  shift
+fi
+
 RESTORE_FILE=""
 YES_UNSEALED=0
 RECOVERY_KEY_FD=""
@@ -98,7 +113,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     *)
-      echo "Usage: ./setup [--from <backup> [--yes-unsealed] [--recovery-key-fd <fd>]] | ./setup stop <id>" >&2
+      echo "Usage: ./setup [--from <backup> [--yes-unsealed] [--recovery-key-fd <fd>]] | ./setup password | ./setup stop <id>" >&2
       exit 1
       ;;
   esac
@@ -393,6 +408,42 @@ fi
 if [ -f "$STATE_DIR/update" ]; then
   echo "Run ./update to finish the update." >&2
   exit 1
+fi
+
+# The server has the database open, so it makes the change itself.
+if [ "$NEW_PASSWORD" -eq 1 ]; then
+  # The role keeps steps out: they carry the installation too, and any other label their image brings.
+  SERVER_CID="$(docker ps -q --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --filter "label=runvo.role=service" --filter "label=com.docker.compose.service=server" --filter status=running | head -n 1)"
+  if [ -z "$SERVER_CID" ]; then
+    echo "Runvo is not running. Run ./start, then ./setup password again." >&2
+    exit 1
+  fi
+  FIRST="" SECOND=""
+  IFS= read -r -s -p "New password (at least 12 characters): " FIRST || true
+  if [ -t 0 ]; then echo >&2; fi
+  IFS= read -r -s -p "The same password again: " SECOND || true
+  if [ -t 0 ]; then echo >&2; fi
+  if [ "$FIRST" != "$SECOND" ]; then
+    echo "The two passwords are different. Nothing was changed." >&2
+    exit 1
+  fi
+  printf '%s' "$FIRST" | docker exec -i "$SERVER_CID" bun -e '
+    const fail = (text) => { console.error(text); process.exit(1); };
+    const typed = await Bun.stdin.bytes();
+    let body = "";
+    try {
+      body = new TextDecoder("utf-8", { fatal: true }).decode(typed);
+    } catch {
+      fail("This terminal does not send UTF-8, so the password would be saved wrong. Use only plain letters, digits and signs. Nothing was changed.");
+    }
+    const unix = process.env.RUNVO_BACKUP_SOCKET ?? "/run/runvo/backup.sock";
+    const res = await fetch("http://local/password", { unix, method: "POST", body }).catch(() => fail("The server does not answer. See ./start logs server."));
+    if (res.status === 404) fail("The running server is too old for this. Run ./update first.");
+    const done = await res.json().catch(() => fail("The server could not set the password. See ./start logs server."));
+    if (!done.ok) fail(done.problems[0].text);
+  '
+  echo "The new password is set. All browsers are signed out."
+  exit 0
 fi
 if grep -Eq '"ready":[[:space:]]*true' "$STATE_DIR/installation.json" 2>/dev/null; then
   . "$ROOT/docker/schemas.sh"

@@ -6,6 +6,7 @@ import type {
   AgentName,
   AskId,
   AttemptId,
+  AuditAction,
   Compiled,
   Entry,
   ExecutionId,
@@ -213,7 +214,7 @@ export interface Tables {
     removedAt?: Time;
   };
   /** Door */
-  audit: { id: string; at: Time; by?: Actor; entry: Entry; action: Action; about: string; allowed: boolean /** The name of the key that asked. */; key?: string };
+  audit: { id: string; at: Time; by?: Actor; entry: Entry; action: AuditAction; about: string; allowed: boolean /** The name of the key that asked. */; key?: string };
   /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */
   requests: { id: string; action: Action; answer: unknown; at: Time };
   /** Triggers (schedules in M1b; other kinds come later). */

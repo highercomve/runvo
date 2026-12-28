@@ -159,6 +159,10 @@ When the databases need to change, Runvo enters maintenance and saves a backup i
 
 Run `./update` again after a crash or power loss. Press Ctrl+C or run `./update cancel` to cancel before the app database changes. After that, finish with `./update`. To go back to an earlier version, restore the backup into a new installation.
 
+## Forgot your password
+
+While Runvo is running, run `./setup password` in your installation folder. It asks for a new password twice and signs out all browsers; keys, projects, runs and secrets stay.
+
 ## Logs and stop
 
 View logs:
