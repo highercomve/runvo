@@ -161,7 +161,7 @@ export function openPipelineView(
       update();
       return;
     }
-    void client.call("pipeline.check", { project: target.project, yaml }).then((result) => {
+    void client.call("pipeline.check", { project: target.project, id: target.pipeline, yaml }).then((result) => {
       if (closed || seq !== checkSeq) return;
       serverProblems = result.ok ? result.value.problems : result.problems;
       update();

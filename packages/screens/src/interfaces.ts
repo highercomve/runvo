@@ -90,6 +90,9 @@ export interface EditorScreen
     drawing: Drawing;
     picked?: c.StepName;
     fields: Field[];
+    savedAgentChoices: api.Choice[];
+    savedAgentVersion?: c.SavedAgentVersion;
+    savedAgentNotice?: string;
     yaml: string;
     yamlBroken?: c.Problem;
     canUndo: boolean;

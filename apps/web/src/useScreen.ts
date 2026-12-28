@@ -11,11 +11,12 @@ export function useWatched<T>(watched: Watched<T>): T {
   return value;
 }
 
-export function useWatch<T>(open: () => Watched<Loaded<T>> & { close(): void }, deps: readonly unknown[]): Loaded<T> {
+export function useWatch<T>(open: () => (Watched<Loaded<T>> & { close(): void }) | undefined, deps: readonly unknown[]): Loaded<T> {
   const [value, setValue] = useState<Loaded<T>>({ is: "loading" });
   useEffect(() => {
     const view = open();
-    setValue(view.now());
+    setValue(view?.now() ?? { is: "loading" });
+    if (!view) return;
     const stop = view.changed(() => setValue(view.now()));
     return () => {
       stop();

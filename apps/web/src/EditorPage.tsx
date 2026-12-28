@@ -4,8 +4,9 @@ import { type Device, findHiddenChars, openEditor, showHiddenChars } from "@runv
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageShell, ProblemsList, ProjectName } from "./components";
-import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep } from "./EditorCanvas";
+import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep, uniqueStepId } from "./EditorCanvas";
 import { EditorFields } from "./EditorFields";
+import { AgentDefinition } from "./SavedAgentsPage";
 import { useScreen, useWatched } from "./useScreen";
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -165,6 +166,7 @@ export function EditorPage({
   const pickedRow = state.picked ? state.drawing.rows.find((r) => r.group === state.picked || r.steps.some((s) => s.name === state.picked)) : undefined;
   const pickedStep = state.picked ? pickedRow?.steps.find((s) => s.name === state.picked) : undefined;
   const isGroupPicked = Boolean(state.picked && pickedRow?.group === state.picked);
+  const savedVersion = state.savedAgentVersion;
   const earlierSteps = findEarlierSteps(state.drawing, state.picked);
   const panelTitle = isGroupPicked ? "At the same time" : pickedStep ? pickedStep.title : "Pipeline";
   const panelSubtitle = isGroupPicked ? "Group" : pickedStep ? pickedStep.type : undefined;
@@ -350,9 +352,28 @@ export function EditorPage({
               >
                 + Script
               </button>
-              <button type="button" className="ed-pal ed-agent" disabled title="Comes later" aria-label="Agent — Comes later">
-                Agent <small className="ed-later">Comes later</small>
-              </button>
+              <select
+                className="ed-pal ed-agent max-w-full"
+                aria-label="Add saved agent step"
+                value=""
+                disabled={Boolean(state.yamlBroken) || state.savedAgentChoices.length === 0}
+                onChange={(event) => {
+                  const step = { id: uniqueStepId(state.drawing, "agent"), type: "agent" as const, use: event.target.value };
+                  setRemovedNotice(undefined);
+                  screen.edit({ do: "add", step, at: "last" });
+                  if (screen.now().drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))) {
+                    screen.pick(step.id);
+                    setLiveMessage(`Added ${step.id} last.`);
+                  } else setLiveMessage(screen.now().problems[0]?.text ?? "Could not add step.");
+                }}
+              >
+                <option value="">+ Agent</option>
+                {state.savedAgentChoices.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 data-ed-palette="approval"
@@ -498,7 +519,15 @@ export function EditorPage({
                   toolChoices={toolChoices}
                   connectionChoices={connectionChoices}
                   {...(onOpenAgents && { onOpenAgents })}
-                />
+                >
+                  {savedVersion ? (
+                    <details className="ed-details p-2" open>
+                      <summary className="cursor-pointer font-semibold">Saved definition · Version {savedVersion.version}</summary>
+                      {state.savedAgentNotice ? <p className="ed-help">{state.savedAgentNotice}</p> : null}
+                      <AgentDefinition version={savedVersion} />
+                    </details>
+                  ) : null}
+                </EditorFields>
               )}
             </aside>
           </div>

@@ -1,5 +1,5 @@
 import { inputs, type Operations, READS } from "@runvo/api";
-import { type Action, accessRules, type Caller, type ExecutionId, ok, type PipelineId, type ProjectId, type RequestId, type Result, type RunId, refuse } from "@runvo/core";
+import { type Action, accessRules, type Caller, type ExecutionId, ok, type PipelineId, type ProjectId, type RequestId, type Result, type RunId, refuse, stepName } from "@runvo/core";
 import type { Ports, ReadTx } from "@runvo/ports";
 import type { Door, Make, Services, Visitor } from "../interfaces";
 import { notificationHandlers } from "../notifications";
@@ -58,8 +58,9 @@ function ofSession({ people }: Services, ports: Ports, session: string | undefin
 }
 
 /** The id of the thing that was asked about. Never a value, so no secret gets into the log. */
-function aboutOf(input: unknown): string {
+function aboutOf(action: Action, input: unknown): string {
   const fields = new Map(typeof input === "object" && input ? Object.entries(input) : []);
+  if (action === "agent.update_pipelines") return stepName.safeParse(fields.get("name")).data ?? "";
   const found = ["id", "pipeline", "project", "login", "to"].map((name) => fields.get(name)).find((value) => typeof value === "string");
   return typeof found === "string" && UUID.test(found) ? found : "";
 }
@@ -104,7 +105,9 @@ export const makeDoor: Make<Door> = (ports, all) => {
   const running = new Map<string, { action: Action; answer: Promise<unknown> }>();
 
   function record(who: Caller, action: Action, input: unknown, allowed: boolean) {
-    store.change((tx) => tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: aboutOf(input), allowed, ...(who.key && { key: who.key.name }) }));
+    store.change((tx) =>
+      tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: aboutOf(action, input), allowed, ...(who.key && { key: who.key.name }) }),
+    );
   }
 
   function check<A extends Action>(who: Visitor, action: A, input: unknown): Result<Operations[A]["in"]> {
@@ -173,7 +176,9 @@ export const makeDoor: Make<Door> = (ports, all) => {
         throw error;
       }
       // These writes save their audit record in the same transaction.
-      if ((!action.startsWith("skill.") && !action.startsWith("knowledge.") && !action.startsWith("tool.")) || !result.ok) record(caller, action, input, true);
+      const audited =
+        action.startsWith("skill.") || action.startsWith("knowledge.") || action.startsWith("tool.") || action === "agent.save" || action === "agent.archive" || action === "agent.delete";
+      if (!audited || !result.ok) record(caller, action, input, true);
       store.change((tx) => tx.table("requests").replace(begun, { ...begun, answer: (action === "person.make_key" || action === "system.recovery_make") && result.ok ? KEY_SHOWN : result }));
       return result;
     })().finally(() => running.delete(id));

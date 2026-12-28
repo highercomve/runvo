@@ -1,15 +1,17 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
+import type { Operations, SavedAgentView } from "@runvo/api";
+import { id } from "@runvo/core";
 import { shots } from "./shots";
 
 // Starting a browser can take long while the computer is busy.
 setDefaultTimeout(30_000);
 
 const distDir = join(import.meta.dir, "../dist");
-const p1 = "01900000-0000-7000-8000-000000000001";
-const pipe1 = "01900000-0000-7000-8000-000000000010";
-const pipeNew = "01900000-0000-7000-8000-000000000020";
+const p1 = id<"project">().parse("01900000-0000-7000-8000-000000000001");
+const pipe1 = id<"pipeline">().parse("01900000-0000-7000-8000-000000000010");
+const pipeNew = id<"pipeline">().parse("01900000-0000-7000-8000-000000000020");
 
 const baseYaml = `version: 1
 name: Build the site
@@ -41,6 +43,17 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
   let savedYaml = opts?.yaml ?? baseYaml;
   let version = 1;
   const savedInputs: SaveInput[] = [];
+  const agents: SavedAgentView[] = [];
+  const agentWrites: Operations["agent.save"]["in"][] = [];
+  const updates: Operations["agent.update_pipelines"]["in"][] = [];
+  const lines = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const encoder = new TextEncoder();
+  let number = 0;
+  function agentsChanged() {
+    number++;
+    const data = encoder.encode(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "agents" })}\n\n`);
+    for (const line of lines) line.enqueue(data);
+  }
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
@@ -50,9 +63,15 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
+        let line: ReadableStreamDefaultController<Uint8Array>;
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new TextEncoder().encode(": keepalive\n\n"));
+            line = controller;
+            lines.add(line);
+            line.enqueue(encoder.encode(": keepalive\n\n"));
+          },
+          cancel() {
+            lines.delete(line);
           },
         });
         return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
@@ -67,6 +86,38 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
         if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
         if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version, images: [], savedInputs: [] }] });
         if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version, yaml: savedYaml, images: [], savedInputs: [] });
+        if (action === "agent.list") return ok([{ login: pipeNew, agent: "claude", name: "Claude", state: "ready", slots: 1, working: 0, workingOn: [] }]);
+        if (action === "agent.choices") return ok({ models: [{ id: "offered-model", name: "Offered model", efforts: ["high"] }], at: 1 });
+        if (action === "agent.saved") return ok(agents);
+        if (action === "agent.update_pipelines") {
+          const update = parsed.input as Operations["agent.update_pipelines"]["in"];
+          updates.push(update);
+          return ok(
+            update.pipelines.map(({ id }) => ({
+              id,
+              result: id === pipe1 ? { ok: true, value: {} } : { ok: false, problems: [{ code: "changed_meanwhile", text: "Somebody saved this pipeline meanwhile. Load it again." }] },
+            })),
+          );
+        }
+        if (action === "agent.archive" || action === "agent.delete") {
+          const index = agents.findIndex((agent) => agent.name === parsed.input?.name);
+          const agent = agents[index];
+          if (!agent) return refuse("not_found", "There is no such saved agent.");
+          if (action === "agent.archive") agent.archived = true;
+          else agents.splice(index, 1);
+          agentsChanged();
+          return ok(null);
+        }
+        if (action === "agent.save") {
+          const saved = parsed.input as Operations["agent.save"]["in"];
+          agentWrites.push(saved);
+          const existing = agents.find((agent) => agent.name === saved.name);
+          const version = (existing?.versions[0]?.version ?? 0) + 1;
+          const next = { version, purpose: saved.purpose, definition: saved.definition };
+          if (existing) existing.versions.unshift(next);
+          else agents.push({ name: saved.name, archived: false, versions: [next], pipelines: [] });
+          return ok({ name: saved.name, version });
+        }
         if (action === "tool.list") return ok([{ id: pipeNew, tool: "gh", name: "work", projects: [p1], defaults: [p1], ready: true, enabled: true, checking: false }]);
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "pipeline.save") {
@@ -87,7 +138,7 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
     },
   });
 
-  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs };
+  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs, agentWrites, agents, updates };
 }
 
 async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -419,3 +470,172 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     server.stop(true);
   }
 }, 30_000);
+
+test("at 390 px an owner creates a saved agent from a template and pins it in the visual editor", async () => {
+  const { server, base, savedInputs, agentWrites, agents } = startServer();
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/agents`);
+    await page.getByRole("button", { name: "Saved agents" }).click();
+    await page.getByRole("button", { name: "New saved agent" }).click();
+    await page.getByLabel("Start from").selectOption("code-reviewer");
+    expect(await page.getByLabel("CLI").inputValue()).toBe("claude");
+    expect(await page.getByLabel("Model").inputValue()).toBe("");
+    expect(agentWrites).toHaveLength(0);
+    await page.getByLabel("Name").fill("Bad Name");
+    expect(await page.getByLabel("Name").evaluate((input: HTMLInputElement) => input.validity.patternMismatch)).toBe(true);
+    await page.getByLabel("Name").fill("code-reviewer");
+    expect(await page.getByLabel("Name").evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(true);
+    await page.getByLabel("Instructions").fill("Review the changed tests.");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.getByRole("button", { name: "Save agent", exact: true }).click();
+    await page.getByRole("heading", { name: "code-reviewer" }).waitFor();
+    expect(agentWrites).toEqual([{ name: "code-reviewer", purpose: "Code reviewer", definition: { cli: "claude", instructions: "Review the changed tests." } }]);
+    const agent = agents[0];
+    if (!agent) throw new Error("No saved agent");
+    agent.versions.unshift({ version: 2, purpose: "Code reviewer", definition: { cli: "claude", instructions: "Review the next changes." } });
+
+    await page.goto(`${base}/projects/${p1}/pipelines/new`);
+    await page.getByLabel("Add saved agent step").selectOption("code-reviewer@1");
+    await page.locator('[data-step-card="agent"]').waitFor();
+    expect(await page.getByLabel("Saved agent", { exact: true }).inputValue()).toBe("code-reviewer@1");
+    await page.getByText("Review the changed tests.", { exact: true }).waitFor();
+    await page.getByText("Version 2 is available.").waitFor();
+    expect(await page.getByLabel("Model", { exact: true }).count()).toBe(0);
+    await page.getByLabel("Task", { exact: true }).fill("Focus on the fixtures.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForURL(`**/pipelines/${pipeNew}`);
+    expect(savedInputs[0]?.yaml).toContain("use: code-reviewer@1");
+    expect(savedInputs[0]?.yaml).toContain("prompt: Focus on the fixtures.");
+    expect(savedInputs[0]?.yaml).not.toContain("Review the changed tests.");
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+});
+
+test("an archived definition stays visible and can become a direct step with its full settings", async () => {
+  const source =
+    baseYaml +
+    "  - id: review\n    type: agent\n    use: code-reviewer@1\n    prompt: Focus on fixtures.\n    knowledge: off\n" +
+    "  - id: next\n    type: approval\n    message: Continue?\n    when: { steps.review.output.passed: true }\n";
+  const { server, base, agents, savedInputs } = startServer({ yaml: source });
+  agents.push({
+    name: "code-reviewer",
+    archived: true,
+    pipelines: [],
+    versions: [
+      { version: 2, purpose: "Review changes", definition: { cli: "claude", instructions: "Review again." } },
+      {
+        version: 1,
+        purpose: "Review changes",
+        definition: {
+          cli: "claude",
+          instructions: "Review the changes.",
+          model: "offered-model",
+          effort: "high",
+          tools: [{ use: "gh", login: "work" }],
+          output_schema: { type: "object", properties: { passed: { type: "boolean" } }, required: ["passed"] },
+          timeout: "5m",
+          max_tool_calls: 10,
+        },
+      },
+    ],
+  });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`);
+    await page.locator('[data-step-card="review"]').click();
+    await page.getByText("Review the changes.", { exact: true }).waitFor();
+    expect(await page.getByText("Version 2 is available.").count()).toBe(0);
+    const choice = page.getByLabel("Saved agent", { exact: true });
+    expect(await choice.locator("option").allTextContents()).toEqual(["Set up this step directly", "code-reviewer (version 1) · archived"]);
+    expect(await page.getByLabel("Add saved agent step").isDisabled()).toBe(true);
+    await choice.selectOption("");
+    expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe("Review the changes.\n\nFocus on fixtures.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForURL(`**/pipelines/${pipe1}`);
+    const yaml = savedInputs[0]?.yaml ?? "";
+    for (const field of [
+      "agent: claude",
+      "model: offered-model",
+      "effort: high",
+      "use: gh",
+      "login: work",
+      "output_schema:",
+      "steps.review.output.passed: true",
+      "timeout: 5m",
+      "max_tool_calls: 10",
+      "knowledge: off",
+    ]) {
+      expect(yaml).toContain(field);
+    }
+    expect(yaml).not.toContain("use: code-reviewer");
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+});
+
+test("the saved agent page shows changes, updates checked pipelines, explains refusals, and offers archive and delete", async () => {
+  const { server, base, agents, updates } = startServer();
+  const name = "code-reviewer";
+  const route = `${base}/agents/saved/view/${name}`;
+  const agent: SavedAgentView = {
+    name,
+    archived: false,
+    versions: [
+      { version: 2, purpose: "Review changes", definition: { cli: "claude", instructions: "Default" } },
+      { version: 1, purpose: "Review changes", definition: { cli: "claude" } },
+    ],
+    pipelines: [pipe1, pipeNew].map((id) => ({ id, project: p1, name: "Build the site", version: 1, uses: [1] })),
+  };
+  agents.push(agent);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(5000);
+    await page.goto(route);
+    const first = page.getByRole("checkbox", { name: `Update Website / Build the site (${pipe1})`, exact: true });
+    const second = page.getByRole("checkbox", { name: `Update Website / Build the site (${pipeNew})`, exact: true });
+    await page.getByText("Version 1 → 2", { exact: true }).first().click();
+    await page.locator("details[open]").getByText("Instructions before", { exact: true }).waitFor();
+    await page.locator("details[open]").getByText("Unset", { exact: true }).waitFor();
+    await page.locator("details[open]").getByText("Default", { exact: true }).waitFor();
+    await first.check();
+    await second.check();
+    await page.getByRole("button", { name: "Update selected pipelines (2)" }).click();
+    await page.getByText(/Somebody saved this pipeline meanwhile/).waitFor();
+    await page.getByText(/· Updated/).waitFor();
+    expect(updates).toEqual([
+      {
+        name,
+        version: 2,
+        pipelines: [
+          { id: pipe1, basedOn: 1 },
+          { id: pipeNew, basedOn: 1 },
+        ],
+      },
+    ]);
+    expect(await page.getByRole("button", { name: "Delete agent" }).count()).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const archived = page.waitForResponse((response) => response.url().endsWith("/api/agent.archive"));
+    await page.getByRole("button", { name: "Archive agent" }).click();
+    expect(await (await archived).json()).toMatchObject({ ok: true });
+    await page.getByText("Archived", { exact: true }).waitFor();
+    expect(await page.getByRole("checkbox").count()).toBe(0);
+    agent.pipelines = [];
+    await page.reload();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Delete agent" }).click();
+    await page.waitForURL("**/agents/saved");
+    await page.getByText("No saved agents yet.").waitFor();
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+});

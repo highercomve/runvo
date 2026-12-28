@@ -20,12 +20,14 @@ export function AgentsPage({
   onOpenSkills,
   onOpenTools,
   onOpenMemories,
+  onOpenSavedAgents,
 }: {
   client: Client;
   onHome: () => void;
   onOpenTools?: () => void;
   onOpenSkills: () => void;
   onOpenMemories?: () => void;
+  onOpenSavedAgents?: () => void;
   onOpenTerminal: (terminalId: string) => void;
 }) {
   const { screen, state } = useScreen(() => openAgents(client), [client]);
@@ -64,6 +66,11 @@ export function AgentsPage({
               Sign in to each CLI with your own subscription. Models come straight from each CLI.
             </p>
           </div>
+          {onOpenSavedAgents ? (
+            <button type="button" className="btn min-h-[44px]" onClick={onOpenSavedAgents}>
+              Saved agents
+            </button>
+          ) : null}
           {onOpenTools ? (
             <button type="button" className="btn min-h-[44px]" onClick={onOpenTools}>
               Tools

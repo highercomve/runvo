@@ -6,6 +6,7 @@ import { agentLimit, apply, mark, readyLogin, workingWith } from "../runs/change
 import { STANDBY_REFUSAL } from "../system/backup";
 import { makeLines } from "./line";
 import { askModels, changeLogin, dropSignIn, ensureLogin, makeLoginJobs, openLoginTerminal, removeFolder } from "./logins";
+import { makeSavedAgents } from "./saved";
 import { agentStepsOf } from "./steps";
 
 const ANSWER = 60_000;
@@ -76,6 +77,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
 
   return {
     ...lines,
+    ...makeSavedAgents(ports, all),
     check: (compiled) => agentStepsOf(compiled, agents),
     async rest() {
       const waiting = store.change((tx) => {
@@ -167,9 +169,6 @@ export const makeAgents: Make<Agents> = (ports, all) => {
         if (folder !== undefined) removeFolder(tx, id, folder, [madeBy, asking]);
         return ok(null);
       });
-    },
-    async "agent.save"() {
-      return refuse("unavailable", "Saved agents aren't available yet.");
     },
   };
 };
