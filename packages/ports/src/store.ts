@@ -1,4 +1,4 @@
-import type { Actor, ExecutionId, FileId, Given, KnowledgeId, KnowledgeKind, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId, WebhookMessage } from "@runvo/core";
+import type { Actor, ExecutionId, FileId, Given, KnowledgeId, KnowledgeKind, KnowledgeState, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId, WebhookMessage } from "@runvo/core";
 import type { Tables } from "./rows";
 
 /** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
@@ -57,7 +57,12 @@ export type Job = {
 export type Taken = Job & { id: string; lease: string; tries: number };
 export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };
 export interface ReadTx {
-  searchKnowledge?(search: { words: string; project: ProjectId; kind?: KnowledgeKind; topic?: string; rejected?: boolean; limit: number; exclude?: readonly string[] }): Tables["knowledge_items"][];
+  searchKnowledge?(
+    search: { words: string; kind?: KnowledgeKind; topic?: string; limit: number } & (
+      | { project: ProjectId; rejected?: boolean; exclude?: readonly string[]; owner?: never }
+      | { owner: { project?: ProjectId | null; state?: KnowledgeState; next?: string }; project?: never; rejected?: never; exclude?: never }
+    ),
+  ): Tables["knowledge_items"][];
   knowledgeHistory?(query: {
     project: ProjectId;
     pipeline?: string;

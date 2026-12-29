@@ -8,6 +8,7 @@ import {
   containsMemorySecret,
   id,
   type KnowledgeDecision,
+  knowledgeRelation,
   type Memory,
   type MemorySnapshot,
   type MemoryText,
@@ -33,9 +34,9 @@ import { projectOf } from "../projects";
 export type Item = Row<"knowledge_items">;
 type Version = Row<"knowledge_versions">;
 const key = (id: string, version: number) => `${id}/${version}`;
-const missing = () => refuse("not_found", "There is no such memory.");
-const changed = () => refuse("changed_meanwhile", "A memory changed. Open it again before deciding.");
-const full = () => refuse("invalid", "This scope already has 200 memories in use.");
+const missing = () => refuse("not_found", "There is no such entry.");
+const changed = () => refuse("changed_meanwhile", "An entry changed. Open it again.");
+const full = () => refuse("invalid", "This scope already has 200 entries in use.");
 export const versionOf = (tx: ReadTx, id: string, version: number) => {
   const row = tx.table("knowledge_versions").get(key(id, version));
   if (!row) throw new Error("A saved memory version is missing.");
@@ -60,6 +61,7 @@ function view(tx: ReadTx, item: Item): Memory {
     state: item.state,
     kind: item.kind,
     ...(item.topic && { topic: item.topic }),
+    ...(item.from_internet && { fromInternet: true }),
     sources: sourcesOf(tx, item).map(({ kind, ref, at_commit: atCommit, quote }) => ({ kind, ref, atCommit, quote })),
     ...(proposal && {
       proposal: {
@@ -240,44 +242,94 @@ export function saveSuggestion(
 
 export const makeKnowledge: Make<Handles<"knowledge">> = ({ store, clock }) => {
   const allowed = (tx: ReadTx, who: Caller, action: Action) => !who.key && accessRules.can(who, action, { owner: tx.table("users").find()[0]?.id }) === "yes";
-  const denied = () => refuse("not_allowed", "Sign in as the owner to manage memories.");
+  const denied = () => refuse("not_allowed", "Sign in as the owner to manage knowledge.");
   return {
-    async "knowledge.search"(who, { project, global, state, next }) {
+    async "knowledge.search"(who, { project, global, state, next, words, kind, topic }) {
       return store.read((tx) => {
         if (!allowed(tx, who, "knowledge.search")) return denied();
         const table = tx.table("knowledge_items");
-        const scope = global ? { project_id: null } : project ? { project_id: project } : {};
-        const rows = (state ? [state] : (["in_use", "rejected"] as const))
-          .flatMap((state) =>
-            state === "suggested"
-              ? table
-                  .find({ ...scope, state })
-                  .filter((item) => (!next || item.id < next) && (item.project_id === null || projectOf(tx, item.project_id)))
-                  .slice(0, 51)
-              : state === "rejected"
-                ? table
-                    .find({ ...scope, state })
-                    .filter((item) => (!next || item.id < next) && !tx.table("knowledge_proposals").get(item.id))
-                    .slice(0, 51)
-                : table.find({ ...scope, state }, { limit: 51, next }),
-          )
-          .sort((a, b) => b.id.localeCompare(a.id));
-        return ok({ items: rows.slice(0, 50).map((item) => view(tx, item)), ...(rows.length > 50 && { next: rows[49]?.id }) });
+        const project_id = global ? null : project;
+        const proposals = tx.table("knowledge_proposals");
+        const limit = 51;
+        const rows =
+          state !== "suggested" && tx.searchKnowledge
+            ? tx.searchKnowledge({ words: words ?? "", kind, topic, owner: { project: project_id, state, next }, limit })
+            : words
+              ? []
+              : table
+                  .find({ project_id, kind, state })
+                  .filter(
+                    (item) =>
+                      (!next || item.id < next) &&
+                      (topic === undefined || item.topic?.toLowerCase() === topic.toLowerCase()) &&
+                      (state === "suggested" ? item.project_id === null || projectOf(tx, item.project_id) : item.state !== "suggested" && !proposals.get(item.id)),
+                  )
+                  .slice(0, limit);
+        const counts = new Map<string, number>();
+        if (state !== "suggested") {
+          for (const item of table.find({ project_id })) {
+            const { topic, state } = item;
+            if (!topic || state === "suggested" || (state !== "in_use" && proposals.get(item.id))) continue;
+            counts.set(topic, (counts.get(topic) ?? 0) + Number(state === "in_use"));
+          }
+        }
+        const topics = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([topic, count]) => ({ topic, count }));
+        return ok({ items: rows.slice(0, 50).map((item) => view(tx, item)), topics, ...(rows.length > 50 && { next: rows[49]?.id }) });
       });
     },
     async "knowledge.get"(who, { id }) {
       return store.read((tx) => {
         if (!allowed(tx, who, "knowledge.get")) return denied();
-        const item = tx.table("knowledge_items").get(id);
+        const items = tx.table("knowledge_items");
+        const item = items.get(id);
         if (!item) return missing();
-        const versions = tx
-          .table("knowledge_versions")
-          .find({ item_id: id })
-          .sort((a, b) => b.version - a.version);
-        return ok({ ...view(tx, item), versions: versions.map((row) => ({ ...textOf(row), version: row.version, createdAt: row.created_at })) });
+        const links = tx.table("knowledge_links");
+        const decisions = (id: Item["id"]) =>
+          tx
+            .table("knowledge_decisions")
+            .find({ item_id: id })
+            .sort((a, b) => b.at - a.at)
+            .map(({ id, version, decision, actor, at, reason }) => ({ id, version, decision, actor, at, reason }));
+        const proposals = tx.table("knowledge_proposals");
+        return ok({
+          ...view(tx, item),
+          sources: tx
+            .table("knowledge_sources")
+            .find({ item_id: id, version: item.version })
+            .map(({ id, kind, ref, at_commit: atCommit, quote, seen_at: seenAt }) => ({ id, kind, ref, atCommit, quote, seenAt })),
+          links: [...links.find({ from_id: id }), ...links.find({ to_id: id })].flatMap(({ from_id, to_id, relation }) => {
+            const incoming = to_id === id;
+            const related = items.get(incoming ? from_id : to_id);
+            return related ? [{ id: related.id, title: versionOf(tx, related.id, related.version).title, relation, incoming }] : [];
+          }),
+          uses: tx
+            .table("knowledge_uses")
+            .find({ item_id: id })
+            .sort((a, b) => b.at - a.at)
+            .map(({ id, run_id: run, step_id: step, version, how, at, verdict, sentence }) => ({ id, run, step, version, how, at, verdict, sentence })),
+          versions: tx
+            .table("knowledge_versions")
+            .find({ item_id: id })
+            .sort((a, b) => b.version - a.version)
+            .map((row) => ({ ...textOf(row), version: row.version, createdAt: row.created_at, actor: row.actor, run: row.run_id, step: row.step_id, reason: row.reason })),
+          decisions: decisions(id),
+          proposals: [...proposals.find({ target_id: id }), ...proposals.find({ other_id: id })]
+            .flatMap((proposal) => {
+              if (proposal.id === id) return [];
+              const incoming = proposal.other_id === id;
+              const version = incoming ? proposal.other_version : proposal.target_version;
+              if (version === undefined) return [];
+              const { actor, created_at: at } = versionOf(tx, proposal.id, 1);
+              const related = incoming ? proposal.target_id : proposal.other_id;
+              const relatedVersion = incoming ? proposal.target_version : proposal.other_version;
+              const otherTitle = related && relatedVersion !== undefined ? versionOf(tx, related, relatedVersion).title : undefined;
+              return [{ id: proposal.id, version, action: proposal.action, actor, at, reason: proposal.reason, otherTitle, decisions: decisions(proposal.id) }];
+            })
+            .sort((a, b) => b.at - a.at),
+        });
       });
     },
-    async "knowledge.save"(who, { id: itemId, basedOn, project, entry, restore }) {
+    async "knowledge.save"(who, { id: itemId, basedOn, project, entry, restore, kind, topic }) {
       return store.change((tx) => {
         if (!allowed(tx, who, "knowledge.save")) return denied();
         if (project && !projectOf(tx, project)) return refuse("not_found", "There is no such project.");
@@ -286,13 +338,15 @@ export const makeKnowledge: Make<Handles<"knowledge">> = ({ store, clock }) => {
         if (itemId && !before) return missing();
         const move = restore ? "restore" : before && project !== before.project_id ? "move" : "edit";
         if (before && (before.version !== basedOn || !memoryMove(before.state, move))) return changed();
-        if (before && !mayMoveMemory(before.project_id, project)) return refuse("invalid", "A private memory can stay in its project or be made global.");
+        if (before && !mayMoveMemory(before.project_id, project)) return refuse("invalid", "A project entry can stay in its project or be made global.");
         const earlier = restore && before ? tx.table("knowledge_versions").get(key(before.id, restore)) : undefined;
         if (restore && !earlier) return missing();
         if ((!before || before.project_id !== project) && memoryScopeFull(count(tx, project))) return full();
         const after: Item = before
           ? { ...before, version: before.version + 1, project_id: project, state: "in_use", confirmed_at: clock.now() }
           : { id: id<"knowledge">().parse(clock.newId()), kind: "lesson", project_id: project, state: "in_use", version: 1, created_at: clock.now(), confirmed_at: clock.now() };
+        if (kind !== undefined) after.kind = kind;
+        if (topic !== undefined) after.topic = topic.trim();
         if (before) table.replace(before, after);
         else table.add(after);
         addVersion(tx, clock, after, earlier ? textOf(earlier) : entry, who.actor);
@@ -376,8 +430,24 @@ export const makeKnowledge: Make<Handles<"knowledge">> = ({ store, clock }) => {
         return ok(null);
       });
     },
-    async "knowledge.link"() {
-      return refuse("unavailable", "Memory links aren't available.");
+    async "knowledge.link"(who, { from, to, how }) {
+      return store.change((tx) => {
+        if (!allowed(tx, who, "knowledge.link")) return denied();
+        const relation = knowledgeRelation.safeParse(how);
+        if (!relation.success || from === to) return refuse("invalid", "Choose a different entry and a connection.");
+        const items = tx.table("knowledge_items");
+        const first = items.get(from);
+        const second = items.get(to);
+        if (first?.state !== "in_use" || second?.state !== "in_use") return refuse("invalid", "Both entries must be in use.");
+        if (first.project_id !== second.project_id) return refuse("invalid", "Both entries must be in the same scope.");
+        const links = tx.table("knowledge_links");
+        const id = `${from}/${to}/${relation.data}`;
+        if (!links.get(id)) {
+          links.add({ id, from_id: from, to_id: to, relation: relation.data });
+          audit(tx, clock, who, "knowledge.link", first);
+        }
+        return ok(null);
+      });
     },
   };
 };

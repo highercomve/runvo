@@ -70,6 +70,7 @@ export interface Tables {
     actor: Actor;
     run_id?: RunId;
     step_id?: StepName;
+    reason?: string;
     created_at: Time;
   };
   knowledge_decisions: {

@@ -282,7 +282,7 @@ export function ProjectPage({
             ) : null}
             {onOpenMemories ? (
               <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onOpenMemories}>
-                Memories
+                Knowledge
               </button>
             ) : null}
           </div>

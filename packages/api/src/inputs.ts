@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { buttonName, id, memoryState, memoryText, modelLevels, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
+import { buttonName, id, knowledgeKind, memoryState, memoryText, modelLevels, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -121,13 +121,22 @@ export const inputs = {
   "tool.test": z.strictObject({ login }),
   "tool.switch_off": z.strictObject({ login }),
   "tool.delete": z.strictObject({ login }),
-  "knowledge.search": z.strictObject({ ...perProject, global: z.literal(true).optional(), state: memoryState.optional() }),
+  "knowledge.search": z.strictObject({
+    ...perProject,
+    global: z.literal(true).optional(),
+    state: memoryState.optional(),
+    words: z.string().trim().max(500).optional(),
+    kind: knowledgeKind.optional(),
+    topic: z.string().trim().max(500).optional(),
+  }),
   "knowledge.get": z.strictObject({ id: knowledge }),
   "knowledge.save": z.strictObject({
     id: knowledge.optional(),
     basedOn: z.int().positive().optional(),
     project: project.nullable(),
     entry: memoryText,
+    kind: knowledgeKind.optional(),
+    topic: z.string().trim().max(500).optional(),
     restore: z.int().positive().optional(),
   }),
   "knowledge.decide": z.strictObject({
