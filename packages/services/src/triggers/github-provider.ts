@@ -1,23 +1,8 @@
 import { type AuthorAnswer, type EventText, isCommitSha, isValidGitRef, type LastEditors, type WebhookEvent } from "@runvo/core";
 
-export function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
-}
-
-export async function fingerprint(value: string): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export type GitHubDelivery = {
-  event: WebhookEvent;
-  headKey?: string;
-  objectKey?: string;
-  subjectNode?: string;
-  commentNode?: string;
-  subjectVersion?: number;
-  commentVersion?: number;
-};
+import { responseObject } from "@runvo/ports";
+import type { RepositoryDelivery, RepositoryEvent } from "../interfaces";
+import { fingerprint, numericId, record } from "./provider";
 
 function nodeOf(value: unknown) {
   const node = record(value).node_id;
@@ -30,18 +15,20 @@ function date(value: unknown) {
   return Number.isFinite(at) ? at : undefined;
 }
 
-export async function minimize(event: WebhookEvent, body: Record<string, unknown>): Promise<GitHubDelivery> {
+export function githubEvent(headers: Record<string, unknown>, body: Record<string, unknown> | undefined, event: WebhookEvent | undefined, repository: unknown): RepositoryEvent {
+  const name = record(body?.repository).full_name;
   return {
-    event: { ...event, deliveryId: await fingerprint(event.deliveryId), texts: await Promise.all(event.texts.map(async (item) => ({ ...item, value: await fingerprint(item.value) }))) },
-    subjectNode: nodeOf(body.pull_request ?? body.issue),
-    commentNode: nodeOf(body.comment ?? body.review),
-    subjectVersion: date(record(body.pull_request ?? body.issue).updated_at),
-    commentVersion: date(event.updatedAt ?? event.submittedAt),
+    deliveryId: headers["x-github-delivery"],
+    repository: typeof name === "string" ? name.toLowerCase() : undefined,
+    test: headers["x-github-event"] === "ping" && typeof name === "string" && name.toLowerCase() === repository,
+    edit: event?.kind === "pr" && body?.action === "edited",
+    details: {
+      subjectNode: nodeOf(body?.pull_request ?? body?.issue),
+      commentNode: nodeOf(body?.comment ?? body?.review),
+      subjectVersion: date(record(body?.pull_request ?? body?.issue).updated_at),
+      commentVersion: date(event?.updatedAt ?? event?.submittedAt),
+    },
   };
-}
-
-function numericId(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function githubApi(address: string) {
@@ -59,27 +46,6 @@ export async function githubRepositoryId(address: string, path: string, token?: 
     return numericId(repo.id) ? repo.id : undefined;
   } catch {
     return undefined;
-  }
-}
-
-async function responseObject(response: Response) {
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    return {};
-  }
-  const reader = response.body.getReader();
-  let bytes = 0;
-  let body = "";
-  const decode = new TextDecoder("utf-8", { fatal: true });
-  for (;;) {
-    const piece = await reader.read();
-    if (piece.done) return record(JSON.parse(body + decode.decode()));
-    bytes += piece.value.length;
-    if (bytes > 2 * 1024 * 1024) {
-      await reader.cancel();
-      return {};
-    }
-    body += decode.decode(piece.value, { stream: true });
   }
 }
 
@@ -113,7 +79,7 @@ function editorOf(node: Record<string, unknown>, item: EventText, version: numbe
   return { valid: inVersion(node.lastEditedAt) && !!node.editor, actor: node.editor };
 }
 
-export async function githubFacts(address: string, token: string, repository: string, delivery: GitHubDelivery, unavailable: () => void) {
+export async function githubFacts(address: string, token: string, repository: string, delivery: RepositoryDelivery, unavailable: () => void) {
   const prefix = githubApi(address);
   const graphql = address === "https://github.com" ? `${prefix}/graphql` : `${address}/api/graphql`;
   const repoPath = `${prefix}/repos/${repository}`;

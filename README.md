@@ -112,6 +112,8 @@ GitHub must reach Runvo to say that something happened. `./hooks on` opens a pub
 4. On the pipeline's page, add a GitHub trigger: the repository, the events and which values go into which inputs.
 5. Runvo then shows an address and a secret, once. In GitHub, open the repository's **Settings → Webhooks → Add webhook**, paste both and choose `application/json`. Pick **Let me select individual events** and tick the ones that Runvo names beside the address, for example **Pull requests**; others start nothing. The trigger shows **Connected** after GitHub's test call.
 
+For **GitLab**, save a GitLab connection with the site's address and a token that can read the project, and add a GitLab trigger with the whole project path, such as `group/subgroup/project`. In GitLab, open the project's **Settings → Webhooks**, paste the address, put Runvo's secret into **Secret token** and tick the triggers that Runvo names. The trigger shows **Connected** after the first call, for example from GitLab's **Test** button.
+
 `./hooks off` closes the public address and signs `runvo-hooks` out.
 
 ## Use the command line

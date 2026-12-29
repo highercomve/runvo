@@ -44,6 +44,15 @@ export interface CodeHost {
   /** Carries the run's marker, so a repeat updates instead of adding. */
   comment(on: string, text: string, marker: string): Promise<c.Result<null>>;
 }
+
+export type GitLabApi = {
+  get(path: string): Promise<{ status: number; data: Record<string, unknown> }>;
+  graphql(query: string, variables: Record<string, unknown>): Promise<Record<string, unknown>>;
+};
+
+export interface GitLabCodeHost {
+  connect(address: string, token?: string, unavailable?: () => void): GitLabApi;
+}
 /** Where people are reached. Only direct messages. */
 export interface Channel {
   name: "telegram" | "slack" | "email" | "push";

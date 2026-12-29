@@ -1,6 +1,17 @@
-import { type ConnectionView, type GitHubSettings, githubActions, githubInputs, githubKinds, githubSettings, githubSubscriptions, type TriggerView } from "@runvo/api";
+import {
+  type ConnectionView,
+  type GitHubSettings,
+  githubActions,
+  githubInputs,
+  githubKinds,
+  githubSettings,
+  githubSubscriptions,
+  gitlabSettings,
+  gitlabSubscriptions,
+  type TriggerView,
+} from "@runvo/api";
 import type { Client } from "@runvo/client";
-import type { InputRule, PipelineId, ProjectId } from "@runvo/core";
+import type { EventProvider, InputRule, PipelineId, ProjectId } from "@runvo/core";
 import { openTriggerList, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { ProblemsList } from "./components";
@@ -10,6 +21,14 @@ import { useScreen } from "./useScreen";
 const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
 const kinds = { pr: "Pull requests", push: "Pushes", issue: "Issues", label: "Labels", comment: "Comments", review: "Reviews" };
+const gitlabActions: Record<(typeof githubKinds)[number], readonly (typeof githubActions)[number][]> = {
+  pr: ["opened", "updated", "reopened", "closed"],
+  push: ["pushed"],
+  issue: ["opened", "reopened", "edited"],
+  label: ["added"],
+  comment: ["created", "edited"],
+  review: ["approved", "unapproved"],
+};
 const defaults: GitHubSettings = { name: "", repository: "", connection: "", filter: { kinds: ["pr"], actions: ["opened", "updated"] }, paths: {} };
 const split = (value: string) =>
   value
@@ -17,14 +36,26 @@ const split = (value: string) =>
     .map((part) => part.trim())
     .filter(Boolean);
 
-function Setup({ item, secret, done }: { item: Pick<TriggerView, "settings" | "address" | "connected">; secret?: string; done?: () => void }) {
-  const settings = githubSettings.safeParse(item.settings);
+const providers = {
+  github: { name: "GitHub", settings: githubSettings, subscriptions: githubSubscriptions, path: "Repository", example: "owner/repository" },
+  gitlab: { name: "GitLab", settings: gitlabSettings, subscriptions: gitlabSubscriptions, path: "Project path", example: "group/subgroup/project" },
+};
+
+function Setup({ kind, item, secret, done }: { kind: EventProvider; item: Pick<TriggerView, "settings" | "address" | "connected">; secret?: string; done?: () => void }) {
+  const provider = providers[kind];
+  const settings = provider.settings.safeParse(item.settings);
   if (!settings.success) return null;
+  const gitlab = kind === "gitlab";
+  const ssl = (
+    <li>
+      <strong>SSL verification</strong> Enable SSL verification.
+    </li>
+  );
   return (
     <div className="space-y-2 text-xs">
       <ol className="list-decimal pl-5 space-y-2">
         <li>
-          <strong>Payload URL</strong>
+          <strong>{gitlab ? "URL" : "Payload URL"}</strong>
           {item.address ? (
             <code className="block break-all select-all">{item.address}</code>
           ) : (
@@ -33,11 +64,13 @@ function Setup({ item, secret, done }: { item: Pick<TriggerView, "settings" | "a
             </p>
           )}
         </li>
+        {!gitlab ? (
+          <li>
+            <strong>Content type</strong> <code>application/json</code>
+          </li>
+        ) : null}
         <li>
-          <strong>Content type</strong> <code>application/json</code>
-        </li>
-        <li>
-          <strong>Secret</strong>
+          <strong>{gitlab ? "Secret token" : "Secret"}</strong>
           {secret ? (
             <>
               <p>Copy this secret now. Runvo shows it only once.</p>
@@ -50,27 +83,44 @@ function Setup({ item, secret, done }: { item: Pick<TriggerView, "settings" | "a
             <p>Use the secret shown when you saved the trigger or make a new one.</p>
           )}
         </li>
+        {!gitlab && ssl}
         <li>
-          <strong>SSL verification</strong> Enable SSL verification.
+          <strong>{gitlab ? "Trigger" : "Events"}</strong> {!gitlab && "Choose “Let me select individual events.” "}Tick {provider.subscriptions(settings.data.filter).join(", ")}.
+          {gitlab && settings.data.filter.kinds.some((kind) => kind === "issue" || kind === "label") ? <p>Older GitLab versions call work item events “Issue events.”</p> : null}
         </li>
-        <li>
-          <strong>Events</strong> Choose “Let me select individual events.” Tick {githubSubscriptions(settings.data.filter).join(", ")}.
-        </li>
-        <li>
-          <strong>Active</strong> Leave checked, then choose “Add webhook.”
-        </li>
+        {gitlab ? (
+          ssl
+        ) : (
+          <li>
+            <strong>Active</strong> Leave checked, then choose “Add webhook.”
+          </li>
+        )}
       </ol>
-      <p>{item.connected ? "Connected" : "Waiting for GitHub’s connection test."}</p>
+      <p>{item.connected ? "Connected" : `Waiting for ${provider.name}’s connection test.`}</p>
     </div>
   );
 }
 
-export function GitHubSection({ client, project, pipeline, inputRules }: { client: Client; project: ProjectId; pipeline: PipelineId; inputRules: Record<string, InputRule> }) {
-  const { screen, state } = useScreen(() => openTriggerList(client, { project, pipeline }, "github"), [client, project, pipeline]);
+export function RepositoryTriggerSection({
+  kind,
+  client,
+  project,
+  pipeline,
+  inputRules,
+}: {
+  kind: EventProvider;
+  client: Client;
+  project: ProjectId;
+  pipeline: PipelineId;
+  inputRules: Record<string, InputRule>;
+}) {
+  const provider = providers[kind];
+  const { name } = provider;
+  const { screen, state } = useScreen(() => openTriggerList(client, { project, pipeline }, kind), [client, project, pipeline, kind]);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [draft, setDraft] = useState<GitHubSettings>();
   const [editing, setEditing] = useState<TriggerView>();
-  const [credential, setCredential] = useState<{ id: TriggerView["id"]; settings: TriggerView["settings"]; value: string }>();
+  const [credential, setCredential] = useState<{ item: TriggerView; value: string }>();
   const [authorProblem, setAuthorProblem] = useState(false);
   const [deleting, setDeleting] = useState<TriggerView>();
   const [lists, setLists] = useState({ branches: "", labels: "", authors: "" });
@@ -78,53 +128,54 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
   useEffect(() => {
     let live = true;
     void client.call("connection.list", {}).then((result) => {
-      if (live && result.ok) setConnections(result.value.filter((item) => item.kind === "github"));
+      if (live && result.ok) setConnections(result.value.filter((item) => item.kind === kind));
     });
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, kind]);
 
   function edit(item?: TriggerView) {
-    const parsed = item && githubSettings.safeParse(item.settings);
+    const parsed = item && provider.settings.safeParse(item.settings);
     const settings = parsed?.success ? parsed.data : { ...defaults, connection: connections[0]?.name ?? "" };
     setAuthorProblem(false);
     setEditing(item);
-    setDraft(settings);
+    const actions = settings.filter.actions?.filter((action) => settings.filter.kinds.some((event) => gitlabActions[event].includes(action)));
+    setDraft(kind === "gitlab" ? { ...settings, filter: { ...settings.filter, actions: actions?.length ? actions : undefined } } : settings);
     setLists({ branches: settings.filter.branches?.join(", ") ?? "", labels: settings.filter.labels?.join(", ") ?? "", authors: settings.filter.authors?.join(", ") ?? "" });
   }
 
   async function save(settings: GitHubSettings, item?: TriggerView, rotate = false) {
-    const result = await screen?.save({ id: item?.id, pipeline, kind: "github", on: item?.on ?? true, settings: { ...settings, rotate } });
+    const result = await screen?.save({ id: item?.id, pipeline, kind, on: item?.on ?? true, settings: { ...settings, rotate } });
     if (result?.ok) {
-      const { id, settings, credential } = result.value;
-      if (credential) setCredential({ id, settings, value: credential });
+      const { credential, ...item } = result.value;
+      if (credential) setCredential({ item, value: credential });
       setDraft(undefined);
     }
   }
 
   const saving = state?.saving ?? false;
   return (
-    <section aria-label="GitHub" className="card p-5 flex flex-col gap-4 mt-6 min-w-0">
+    <section aria-label={name} className="card p-5 flex flex-col gap-4 mt-6 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-bold">GitHub</h2>
+        <h2 className="text-base font-bold">{name}</h2>
         {!draft ? (
           <button type="button" className={button} onClick={() => edit()}>
-            Add GitHub trigger
+            Add {name} trigger
           </button>
         ) : null}
       </div>
       <ProblemsList problems={state?.problems ?? []} />
       {credential ? (
         <div className="rounded-lg border p-3.5" style={border} role="status">
-          <Setup item={state?.items.find((item) => item.id === credential.id) ?? { settings: credential.settings }} secret={credential.value} done={() => setCredential(undefined)} />
+          <Setup kind={kind} item={state?.items.find((item) => item.id === credential.item.id) ?? credential.item} secret={credential.value} done={() => setCredential(undefined)} />
         </div>
       ) : null}
       {draft ? (
         <form
           className="rounded-lg border p-3.5 space-y-3"
           style={border}
-          aria-label="GitHub trigger settings"
+          aria-label={`${name} trigger settings`}
           onSubmit={(event) => {
             event.preventDefault();
             const { branches, labels, authors } = lists;
@@ -143,11 +194,11 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
               <input className="input text-sm" required maxLength={100} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
             </label>
             <label className="text-xs font-semibold">
-              Repository
-              <input className="input text-sm" required placeholder="owner/repository" value={draft.repository} onChange={(e) => setDraft({ ...draft, repository: e.target.value })} />
+              {provider.path}
+              <input className="input text-sm" required placeholder={provider.example} value={draft.repository} onChange={(e) => setDraft({ ...draft, repository: e.target.value })} />
             </label>
             <label className="text-xs font-semibold">
-              GitHub connection
+              {name} connection
               <select className="input text-sm" required value={draft.connection} onChange={(e) => setDraft({ ...draft, connection: e.target.value })}>
                 <option value="">Choose a connection</option>
                 {connections.map((item) => (
@@ -170,7 +221,7 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
                     setLists({ ...lists, [key]: e.target.value });
                   }}
                 />
-                {key === "authors" && authorProblem ? <span role="alert">Enter positive numeric GitHub account IDs, separated by commas.</span> : null}
+                {key === "authors" && authorProblem ? <span role="alert">Enter positive numeric {name} account IDs, separated by commas.</span> : null}
               </label>
             ))}
             <label className="text-xs font-semibold">
@@ -194,10 +245,18 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
                     onChange={(e) => {
                       const current = draft.filter.kinds ?? [];
                       const selected = e.target.checked ? [...current, kind] : current.filter((value) => value !== kind);
-                      setDraft({ ...draft, filter: { ...draft.filter, kinds: selected } });
+                      const filter = { ...draft.filter, kinds: selected };
+                      if (name === "GitLab" && filter.actions) {
+                        // Keep what was chosen. An added event brings its main action, or it would start nothing.
+                        const actions = filter.actions.filter((action) => selected.some((event) => gitlabActions[event].includes(action)));
+                        const main = gitlabActions[kind][0];
+                        if (e.target.checked && main && !actions.some((action) => gitlabActions[kind].includes(action))) actions.push(main);
+                        filter.actions = actions.length ? actions : undefined;
+                      }
+                      setDraft({ ...draft, filter });
                     }}
                   />
-                  {kinds[kind]}
+                  {kind === "pr" && name === "GitLab" ? "Merge requests" : kinds[kind]}
                 </label>
               ))}
             </div>
@@ -205,20 +264,22 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
           <fieldset>
             <legend className="text-xs font-semibold">Actions (leave empty for all)</legend>
             <div className="flex flex-wrap gap-x-3">
-              {githubActions.map((action) => (
-                <label className="flex items-center gap-1 min-h-[44px] text-xs capitalize" key={action}>
-                  <input
-                    type="checkbox"
-                    checked={draft.filter.actions?.includes(action) ?? false}
-                    onChange={(e) => {
-                      const current = draft.filter.actions ?? [];
-                      const selected = e.target.checked ? [...current, action] : current.filter((value) => value !== action);
-                      setDraft({ ...draft, filter: { ...draft.filter, actions: selected.length ? selected : undefined } });
-                    }}
-                  />
-                  {action}
-                </label>
-              ))}
+              {githubActions
+                .filter((action) => kind === "github" || draft.filter.kinds.some((event) => gitlabActions[event].includes(action)))
+                .map((action) => (
+                  <label className="flex items-center gap-1 min-h-[44px] text-xs capitalize" key={action}>
+                    <input
+                      type="checkbox"
+                      checked={draft.filter.actions?.includes(action) ?? false}
+                      onChange={(e) => {
+                        const current = draft.filter.actions ?? [];
+                        const selected = e.target.checked ? [...current, action] : current.filter((value) => value !== action);
+                        setDraft({ ...draft, filter: { ...draft.filter, actions: selected.length ? selected : undefined } });
+                      }}
+                    />
+                    {action}
+                  </label>
+                ))}
             </div>
           </fieldset>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -245,7 +306,7 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
           </div>
           <div className="flex flex-wrap gap-2">
             <button className={`${button} btn-primary`} type="submit" disabled={saving}>
-              Save GitHub trigger
+              Save {name} trigger
             </button>
             <button className={button} type="button" onClick={() => setDraft(undefined)}>
               Cancel
@@ -270,7 +331,7 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
                 type="button"
                 disabled={saving}
                 onClick={() => {
-                  const settings = githubSettings.safeParse(item.settings);
+                  const settings = provider.settings.safeParse(item.settings);
                   if (settings.success) void save(settings.data, item, true);
                 }}
               >
@@ -282,8 +343,8 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
             </div>
           </div>
           {deleting?.id === item.id ? (
-            <div role="alertdialog" aria-label="Confirm delete GitHub trigger" className="flex flex-wrap gap-2 text-sm">
-              <p className="w-full">Delete this GitHub trigger?</p>
+            <div role="alertdialog" aria-label={`Confirm delete ${name} trigger`} className="flex flex-wrap gap-2 text-sm">
+              <p className="w-full">Delete this {name} trigger?</p>
               <button
                 className={`${button} btn-danger`}
                 type="button"
@@ -303,12 +364,12 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
             <summary className="cursor-pointer py-2">
               {item.connected ? "Connected" : "Set up webhook"} · {showHiddenChars(String(item.settings.repository))}
             </summary>
-            <Setup item={item} />
+            <Setup kind={kind} item={item} />
           </details>
           {item.calls?.length ? (
-            <ul aria-label="Recent GitHub events" className="space-y-2 text-xs">
+            <ul aria-label={`Recent ${name} events`} className="space-y-2 text-xs">
               {item.calls.map((call) => (
-                <TriggerStart key={call.id} call={call} release={(start) => void screen?.release(call.id, start)} />
+                <TriggerStart key={call.id} call={call} startLabel={kind === "gitlab" ? "Try again" : undefined} release={(start) => void screen?.release(call.id, start)} />
               ))}
             </ul>
           ) : null}
@@ -316,7 +377,7 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
       ))}
       {state?.more ? (
         <button type="button" className={`${button} self-start`} onClick={() => screen?.more()}>
-          More GitHub triggers
+          More {name} triggers
         </button>
       ) : null}
     </section>
