@@ -12,7 +12,8 @@ export function TriggerStart({ call, release, follows }: { call: WebCall; releas
     <li className="space-y-2 border-t pt-2 break-words" style={border}>
       <div className="flex flex-wrap gap-x-2">
         <time dateTime={new Date(call.at).toISOString()}>{new Date(call.at).toLocaleString()}</time>
-        <strong>{results[call.state]}</strong>
+        {call.event ? <span>{call.event}</span> : null}
+        {call.reason === "Connected." ? null : <strong>{results[call.state]}</strong>}
         {follows ? (
           <Link to="/runs/$runId" params={{ runId: follows }} className="underline">
             Source run

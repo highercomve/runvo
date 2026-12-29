@@ -38,8 +38,7 @@ export type Job = {
     | { do: "check_start"; start: string }
     | { do: "cleanup_check"; execution: ExecutionId; disposition: "saved" | "dropped" }
     | { do: "delete_check_file"; file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }
-    | { do: "run_dispatch"; start: string }
-    | { do: "http_dispatch" | "http_expire"; start: string }
+    | { do: "http_dispatch" | "http_expire" | "github_dispatch" | "github_expire" | "run_dispatch"; start: string }
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
     | { do: "push"; batch: string }
     | { do: "webhook"; project: ProjectId; address: string; revision: number; message: WebhookMessage; failures: number }

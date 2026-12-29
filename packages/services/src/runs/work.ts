@@ -55,6 +55,7 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "http_dispatch",
   "run_dispatch",
   "http_expire",
+  "github_expire",
   "agent_command",
   "agent_time",
   "agent_stop",
@@ -718,6 +719,17 @@ export function makeWork(ports: Ports, all: () => Services) {
           await backend.stop(id, "stopped");
           void follow(id);
         }
+        return task.done();
+      case "github_dispatch":
+        if (all().system.locked() !== undefined) return task.again(RECONCILE);
+        try {
+          await all().triggers.dispatchGitHub(job.start);
+        } catch {
+          throw new Error("The GitHub event could not be dispatched.");
+        }
+        return task.done();
+      case "github_expire":
+        all().triggers.expireGitHub(job.start);
         return task.done();
       case "run_dispatch":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);

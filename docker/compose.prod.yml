@@ -24,6 +24,8 @@ services:
       RUNVO_PORT: "8080"
       RUNVO_ADDRESS: http://localhost:${RUNVO_PORT:-8080}
       RUNVO_HOOKS_PORT: "8082"
+      RUNVO_FUNNEL_STATE: /var/lib/runvo-hooks/hooks-url
+      RUNVO_FUNNEL_PEER: runvo-hooks
       RUNVO_HOOKS_ADDRESS: ${RUNVO_HOOKS_ADDRESS:-http://localhost:${RUNVO_HOOKS_PORT:-8082}}
       RUNVO_PRIVATE_PORT: "8081"
       RUNVO_PRIVATE_ADDRESS: ${RUNVO_PRIVATE_ADDRESS:-}
@@ -34,6 +36,7 @@ services:
     volumes:
       - app:/data
       - keys:/keys
+      - hooks-address:/var/lib/runvo-hooks:ro
       - run:/run/runvo
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
@@ -42,6 +45,7 @@ services:
       runvo.test: ${RUNVO_TEST_ID:-}
     networks:
       - private
+      - hooks
 
   runner:
     extends:
@@ -151,14 +155,39 @@ services:
     networks:
       - private
 
+  runvo-hooks:
+    profiles: [hooks]
+    image: ${RUNVO_TAILSCALE_IMAGE:-tailscale/tailscale:v1.104.7}
+    restart: unless-stopped
+    entrypoint: ["tailscaled", "--tun=userspace-networking", "--statedir=/var/lib/tailscale", "--socket=/tmp/hooks.sock"]
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - hooks-tailscale:/var/lib/tailscale
+      - hooks-address:/var/lib/runvo-hooks
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.home: ${RUNVO_HOME:-.}
+      runvo.test: ${RUNVO_TEST_ID:-}
+    networks:
+      - hooks
+
 networks:
+  hooks:
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.test: ${RUNVO_TEST_ID:-}
   # Egress proxy only (has outside access; no other service joins it).
   outside:
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service
       runvo.test: ${RUNVO_TEST_ID:-}
-  # Shared only by server and Tailscale so Tailscale can reach server:8081.
+  # Carries the private app and the webhook listener to their Tailscale nodes.
   private:
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
@@ -187,6 +216,18 @@ volumes:
   tailscale:
     external: true
     name: ${RUNVO_INSTALLATION}-tailscale
+  hooks-address:
+    name: ${RUNVO_INSTALLATION}-hooks-address
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.test: ${RUNVO_TEST_ID:-}
+  hooks-tailscale:
+    name: ${RUNVO_INSTALLATION}-hooks-tailscale
+    labels:
+      runvo.installation: ${RUNVO_INSTALLATION}
+      runvo.role: service
+      runvo.test: ${RUNVO_TEST_ID:-}
   outside:
     external: true
     name: ${RUNVO_INSTALLATION}-outside

@@ -147,6 +147,16 @@ export interface Tables {
     endedStates?: import("@runvo/core").RunTriggerEnding[];
     httpPaths?: Record<string, string>;
     httpPaused?: true;
+    githubEvent?: string;
+    githubRepositoryId?: number;
+    githubRevision?: number;
+    githubObject?: string;
+    githubHead?: string;
+    githubBranch?: string;
+    githubAdmittedAt?: Time;
+    githubPaused?: true;
+    githubTapped?: true;
+    githubRetried?: true;
     state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
     problem?: string;
@@ -393,6 +403,8 @@ export interface Tables {
     settings: Record<string, unknown>;
     runSource?: PipelineId;
     httpProof?: { sealed: string; version: number };
+    githubConnected?: true;
+    githubRevision?: number;
     by: Actor;
     nextAt?: Time;
     lastAt?: Time;

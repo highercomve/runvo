@@ -1,0 +1,145 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { chromium } from "@playwright/test";
+
+const project = "01900000-0000-7000-8000-000000000001";
+const pipeline = "01900000-0000-7000-8000-000000000002";
+const trigger = "01900000-0000-7000-8000-000000000003";
+const run = "01900000-0000-7000-8000-000000000004";
+const address = `https://runvo-hooks.example.ts.net/hooks/${trigger}`;
+const yaml = `version: 1
+name: GitHub build
+inputs:
+  pull_request: {type: number, required: true}
+steps:
+  - id: build
+    type: script
+    image: alpine:3
+    run: echo build
+`;
+
+test("GitHub setup and delivery history fit phone and wide layouts", async () => {
+  const example = crypto.randomUUID();
+  let settings: Record<string, unknown> | undefined;
+  let connected = false;
+  let sequence = 0;
+  const listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const encoder = new TextEncoder();
+  const server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/live") {
+        let listener: ReadableStreamDefaultController<Uint8Array>;
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              listener = controller;
+              listeners.add(controller);
+              controller.enqueue(encoder.encode(": ready\n\n"));
+            },
+            cancel() {
+              listeners.delete(listener);
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      const ok = (value: unknown) => Response.json({ ok: true, value });
+      const kind = () => JSON.parse(url.searchParams.get("input") ?? "{}").kind;
+      switch (url.pathname) {
+        case "/api/system.status":
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        case "/api/person.me":
+          return ok({ id: project, name: "Owner", entry: "app", csrf: "csrf" });
+        case "/api/project.list":
+          return ok([{ id: project, name: "Project", paused: false, running: 0, asks: 0 }]);
+        case "/api/pipeline.get":
+          return ok({ id: pipeline, project, name: "GitHub build", on: true, version: 1, yaml, images: [], savedInputs: [] });
+        case "/api/pipeline.check":
+          return ok({ problems: [] });
+        case "/api/connection.list":
+          return ok([{ id: trigger, name: "GitHub token", kind: "github", state: "works", usedBy: [] }]);
+        case "/api/trigger.save": {
+          const body: { input: { settings: Record<string, unknown> } } = await request.json();
+          const { rotate: _rotate, ...saved } = body.input.settings;
+          settings = saved;
+          return ok({ id: trigger, pipeline, kind: "github", on: true, settings, credential: example });
+        }
+        case "/api/trigger.list":
+          return ok({
+            items:
+              kind() !== "github" || !settings
+                ? []
+                : [
+                    {
+                      id: trigger,
+                      pipeline,
+                      kind: "github",
+                      on: true,
+                      address: connected ? address : undefined,
+                      settings,
+                      connected,
+                      calls: [
+                        { id: "started", at: Date.now(), event: "Pull request opened", state: "started", run },
+                        { id: "held", at: Date.now(), event: "Pull request updated", state: "held", reason: "This pull request is from a fork." },
+                      ],
+                    },
+                  ],
+          });
+        case "/api/inbox.list":
+          return ok({ items: [] });
+        default: {
+          if (url.pathname.startsWith("/api")) return ok({});
+          const name = !url.pathname.includes(".") ? "index.html" : url.pathname;
+          return new Response(Bun.file(join(import.meta.dir, "../dist", name)));
+        }
+      }
+    },
+  });
+  const browser = await chromium.launch();
+  try {
+    for (const width of [360, 1400]) {
+      settings = undefined;
+      connected = false;
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const url = `http://127.0.0.1:${server.port}/projects/${project}/pipelines/${pipeline}`;
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      const section = page.getByRole("region", { name: "GitHub" });
+      await section.getByRole("button", { name: "Add GitHub trigger" }).click();
+      await section.getByLabel("Name", { exact: true }).fill("Pull request build");
+      await section.getByLabel("Repository", { exact: true }).fill("team/repo");
+      await section.getByLabel("GitHub connection").selectOption("GitHub token");
+      await section.getByLabel("pull_request").selectOption("pr.number");
+      await section.getByLabel("Author IDs").fill("alice, 2");
+      await section.getByRole("button", { name: "Save GitHub trigger" }).click();
+      await section.getByRole("alert").getByText("Enter positive numeric GitHub account IDs", { exact: false }).waitFor();
+      expect(settings).toBeUndefined();
+      await section.getByLabel("Author IDs").fill("");
+      await section.getByRole("button", { name: "Save GitHub trigger" }).click();
+      const setup = section.getByRole("status");
+      await setup.getByText("Copy this secret now.", { exact: false }).waitFor();
+      expect(await setup.locator("strong").allTextContents()).toEqual(["Payload URL", "Content type", "Secret", "SSL verification", "Events", "Active"]);
+      expect(settings).toMatchObject({ repository: "team/repo", paths: { pull_request: "pr.number" }, filter: { kinds: ["pr"], actions: ["opened", "updated"] } });
+      expect(await section.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await setup.getByText("Waiting for GitHub’s connection test.").waitFor();
+      connected = true;
+      sequence++;
+      for (const listener of listeners) listener.enqueue(encoder.encode(`id: ${sequence}\ndata: ${JSON.stringify({ number: sequence, is: "changed", what: "triggers" })}\n\n`));
+      await setup.getByText("Connected", { exact: true }).waitFor();
+      await setup.getByText(address, { exact: true }).waitFor();
+      await setup.getByRole("button", { name: "Done" }).click();
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await section.getByText("Pull request opened", { exact: true }).waitFor();
+      await section.getByText("This pull request is from a fork.").waitFor();
+      await section.getByText("Connected · team/repo").waitFor();
+      expect(await section.getByRole("status").count()).toBe(0);
+      expect(await section.getByRole("button", { name: "Start held call" }).count()).toBe(0);
+      expect(await section.getByRole("link", { name: "View run" }).getAttribute("href")).toBe(`/runs/${run}`);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 20_000);

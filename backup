@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
 DEST_DIR="${1:-$ROOT/backups}"
+STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
 
 if [ ! -f "$ENV_FILE" ]; then
   echo "Runvo is not set up yet. Run ./setup first." >&2
@@ -42,14 +43,17 @@ OUT_FILE="${DEST_DIR}/runvo-backup-${STAMP}.rvb"
 TMP_OUT="${DEST_DIR}/.runvo-backup-${STAMP}.$$.tmp"
 trap 'rm -f "$TMP_OUT"' EXIT
 
+HOOKS=off
+if [ -f "$STATE_DIR/hooks-on" ] && [ "$(cat "$STATE_DIR/hooks-on")" = "$RUNVO_INSTALLATION" ]; then HOOKS=on; fi
+
 SERVER_CID="$(docker ps -q --filter "label=runvo.installation=${RUNVO_INSTALLATION}" --filter "label=com.docker.compose.service=server" | head -n 1 || true)"
 
 if [ -n "$SERVER_CID" ] && [ "${RUNVO_BACKUP_OFFLINE:-0}" != 1 ]; then
   # Running (or locked): ask the running server via its local 0600 unix socket.
-  if ! RESULT="$(docker exec "$SERVER_CID" bun -e '
+  if ! RESULT="$(docker exec -e "RUNVO_BACKUP_HOOKS=$HOOKS" "$SERVER_CID" bun -e '
     import { verifyBackup } from "./packages/db/src/index.ts";
     const sock = process.env.RUNVO_BACKUP_SOCKET ?? "/run/runvo/backup.sock";
-    const res = await fetch("http://backup/backup", { unix: sock, method: "POST" });
+    const res = await fetch(`http://backup/backup?hooks=${process.env.RUNVO_BACKUP_HOOKS}`, { unix: sock, method: "POST" });
     const data = await res.json();
     if (!data.ok) { console.error(data.problems?.[0]?.text ?? "Backup failed."); process.exit(1); }
     const verified = verifyBackup(data.value.path, { allowUnsealed: true });
@@ -80,7 +84,7 @@ else
     --label "runvo.role=backup" \
     -v "${RUNVO_INSTALLATION}-app:/data" \
     "${KEY_MOUNT[@]}" \
-    -e "RUNVO_INSTALLATION=${RUNVO_INSTALLATION}" \
+    -e "RUNVO_INSTALLATION=${RUNVO_INSTALLATION}" -e "RUNVO_BACKUP_HOOKS=$HOOKS" \
     "${RUNVO_BACKUP_IMAGE:-$RUNVO_SERVER_IMAGE}" \
     bun -e '
       import { createBackup } from "./packages/db/src/index.ts";
@@ -99,6 +103,7 @@ else
         logsDir: "/data/logs",
         keysDir: existsSync("/keys") ? "/keys" : undefined,
         installation: process.env.RUNVO_INSTALLATION,
+        hooksEnabled: process.env.RUNVO_BACKUP_HOOKS === "on",
       });
       await Bun.write("/tmp/runvo-backup.status", `${res.sealed ? "sealed" : "not sealed"}\t${res.manifest.missing?.length ?? 0}\n`);
     ' >/dev/null; then

@@ -186,6 +186,7 @@ if [ -n "$RESTORE_FILE" ]; then
       process.exit(res.problems[0]?.text?.includes("Nobody can tell") ? 2 : 1);
     }
     if (res.value.warning) console.error(`Warning: ${res.value.warning}`);
+    if (res.value.manifest.hooksEnabled) console.error("Public web calls were on in this backup. They are off after the restore. Run ./hooks on when this copy should receive them.");
   ' || STATUS=$?
   if [ "$STATUS" -ne 0 ]; then
     if [ "$STATUS" -eq 2 ] && [ "$YES_UNSEALED" -eq 0 ] && [ -t 0 ]; then

@@ -4,7 +4,7 @@ import { makeWorld, pipeline, request, savePipeline, script, who } from "../runs
 import { trustedReposKey } from "./check";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const REPO = "https://github.com/example/repo";
+const REPO = "https://git.example.com/example/repo";
 
 async function start(yaml: string, inputs = {}) {
   const world = makeWorld();
@@ -187,7 +187,7 @@ test("public repo start uses helper image, saves ids before launch, retries up t
   expect(specs.filter((s) => s.kind === "checkout")).toHaveLength(3);
   for (const s of specs) {
     expect(s.image).toBe("helper");
-    expect(s.hosts).toEqual(["github.com"]);
+    expect(s.hosts).toEqual(["git.example.com"]);
     if (s.kind === "checkout") expect(s.commit).toBe(COMMIT);
   }
   const req = world.requests()[0];
@@ -333,9 +333,9 @@ test("project.trusted_repos get/set validates HTTPS owner/name and deduplicates"
   expect(await world.services.projects["project.trusted_repos.get"](who, { project: world.project }, request("g0"))).toEqual({ ok: true, value: { repos: [] } });
   expect((await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["http://github.com/a/b"] }, request("s1"))).ok).toBe(false);
   expect((await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["https://github.com/only-owner"] }, request("s2"))).ok).toBe(false);
-  const okSet = await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: [REPO, REPO] }, request("s3"));
-  expect(okSet).toEqual({ ok: true, value: { repos: [REPO] } });
-  expect(await world.services.projects["project.trusted_repos.get"](who, { project: world.project }, request("g1"))).toEqual({ ok: true, value: { repos: [REPO] } });
+  const okSet = await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["https://git.example/a/b", "https://git.example/a/b"] }, request("s3"));
+  expect(okSet).toEqual({ ok: true, value: { repos: ["https://git.example/a/b"] } });
+  expect(await world.services.projects["project.trusted_repos.get"](who, { project: world.project }, request("g1"))).toEqual({ ok: true, value: { repos: ["https://git.example/a/b"] } });
 });
 
 test("restart_run on a checked pipeline returns checking id instead of not_found", async () => {

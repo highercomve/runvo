@@ -13,7 +13,7 @@ export type BackupRuntimeOptions = {
   backupsDir: string;
   installation?: string;
   /** Performs the streaming backup (injected from `@runvo/db` by the server so `services` stays free of db). */
-  createBackup: (options: { to: string; now: Time }) => Promise<{ path: string; size: number; sealed: boolean }>;
+  createBackup: (options: { to: string; now: Time; hooksEnabled?: boolean }) => Promise<{ path: string; size: number; sealed: boolean }>;
 };
 
 let activeBackupHolds = 0;

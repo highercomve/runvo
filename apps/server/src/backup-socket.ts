@@ -31,7 +31,8 @@ export function serveBackupSocket(socketPath: string, services: Services, update
       if (req.method !== "POST" || url.pathname !== "/backup") {
         return Response.json({ ok: false, problems: [{ code: "not_found", text: "Not found." }] }, { status: 404 });
       }
-      const res = await services.system["system.backup"]({ actor: { service: "app", id: "backup-cli" }, entry: "service" }, {}, `backup-${Date.now()}` as never);
+      const setting = url.searchParams.get("hooks");
+      const res = await services.system.backupFromHost(setting === null ? undefined : setting === "on");
       if (!res.ok) return Response.json(res, { status: 503 });
       return Response.json(res, { status: 200 });
     },

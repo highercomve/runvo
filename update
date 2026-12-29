@@ -498,6 +498,7 @@ ask_runner off
 if [ "$was_runner" -eq 0 ]; then compose stop runner; fi
 if [ "$was_proxy" -eq 0 ]; then compose stop proxy; fi
 if [ -n "$(service tailscale)" ]; then compose up -d --no-deps tailscale; fi
+if [ -f "$STATE_DIR/hooks-on" ]; then "$ROOT/hooks" resume || echo "Runvo is available. Public hooks need attention." >&2; fi
 finish
 remove_unused_images
 echo "Runvo is up to date."

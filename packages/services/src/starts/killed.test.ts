@@ -7,7 +7,7 @@ import { makeWorld, pipeline, request, savePipeline, script, who } from "../runs
 import { trustedReposKey } from "./check";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const REPO = "https://github.com/example/repo";
+const REPO = "https://git.example.com/example/repo";
 
 type Story = {
   ref: string;

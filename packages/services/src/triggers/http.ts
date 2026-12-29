@@ -43,12 +43,14 @@ export function webCalls(tx: ReadTx, trigger: Row<"triggers">): WebCall[] {
       at: row.at,
       state: row.state,
       run: row.run,
+      event: row.githubEvent,
       reason: row.problem ?? row.reason,
       ...(row.state === "held" && { inputs: row.inputs, canStart: canRelease(row, trigger) }),
     }));
 }
 
 function canRelease(row: Row<"start_requests">, trigger: Row<"triggers"> | undefined) {
+  if (row.githubEvent) return row.githubPaused === true;
   return row.httpPaused === true && trigger?.settings.outside === false && trustRules.of(row.origin).trust === "trusted";
 }
 
@@ -90,6 +92,11 @@ export function discardOrStart(ports: Ports, services: Services, { ids, start }:
         checkPublished: undefined,
         origin: { ...row.origin, code: { none: true as const } },
       };
+      if (row.githubEvent) {
+        tx.table("start_requests").replace(row, { ...pending, githubPaused: undefined, githubTapped: true });
+        tx.jobs.add({ key: `github_dispatch:${row.id}:${clock.newId()}`, job: { do: "github_dispatch", start: row.id } });
+        continue;
+      }
       tx.table("start_requests").replace(row, pending);
       if (row.runTrigger) {
         launchRunTrigger(tx, clock, services, pending, true);
@@ -106,7 +113,7 @@ export function discardOrStart(ports: Ports, services: Services, { ids, start }:
   });
 }
 
-function jsonObject(body: string): Record<string, unknown> | undefined {
+export function jsonObject(body: string): Record<string, unknown> | undefined {
   try {
     const value: unknown = JSON.parse(body);
     return object(value) ? value : undefined;
@@ -115,7 +122,7 @@ function jsonObject(body: string): Record<string, unknown> | undefined {
   }
 }
 
-function utf8(body: Uint8Array) {
+export function utf8(body: Uint8Array) {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(body);
   } catch {
@@ -123,10 +130,10 @@ function utf8(body: Uint8Array) {
   }
 }
 
-function bodyMask(tx: ReadTx, vault: Vault, proof: string[]) {
+export function bodyMask(tx: ReadTx, vault: Vault, proof: string[]) {
   const secrets = [...tx.table("secrets").find(), ...tx.table("connections").find()].filter((item) => item.problem !== "Enter it again.");
   const values = secrets.flatMap(({ id, version, sealed, old }) => [...old, ...(sealed ? [{ version, sealed }] : [])].map((item) => vault.open(item.sealed, id, item.version)));
-  for (const { id, httpProof } of tx.table("triggers").find({ kind: "http" })) {
+  for (const { id, httpProof } of tx.table("triggers").find()) {
     if (httpProof) values.push(vault.open(httpProof.sealed, id, httpProof.version));
   }
   const mask = vault.mask([...values, ...proof]);
@@ -134,7 +141,7 @@ function bodyMask(tx: ReadTx, vault: Vault, proof: string[]) {
 }
 
 /** Mask decoded strings without walking a caller-controlled stack. */
-function maskedBody(text: string, mask: (text: string) => string) {
+export function maskedBody(text: string, mask: (text: string) => string) {
   return text.replace(/"(?:[^"\\]|\\[\s\S])*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|true|false|null/gi, (token) => {
     const quoted = token.startsWith('"');
     const value: string = quoted ? JSON.parse(token) : token;

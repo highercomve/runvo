@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { isIP } from "node:net";
 import { id } from "@runvo/core";
 import type { Clock } from "@runvo/ports";
 import type { Services } from "@runvo/services";
@@ -44,8 +45,11 @@ function readBody(req: IncomingMessage, out: ServerResponse): Promise<Buffer | u
 
 const proofBytes = (text: string | undefined) => (text && /^[0-9a-f]{64}$/i.test(text) ? Buffer.from(text, "hex") : Buffer.alloc(32));
 
-/** The hooks port can be forwarded by a tunnel of its own. Only the socket peer supplies the sender address. */
-export async function serveHooks(triggers: Pick<Services["triggers"], "hasHttp" | "http">, clock: Clock, { hostname, port }: { hostname: string; port: number }) {
+export async function serveHooks(
+  triggers: Pick<Services["triggers"], "hasHttp" | "http"> & Partial<Pick<Services["triggers"], "isGitHubHook" | "github">>,
+  clock: Clock,
+  { hostname, port, funnelPeer }: { hostname: string; port: number; funnelPeer?: (peer: string) => boolean },
+) {
   type Bucket = { until: number; count: number; open: number };
   const senders = new Map<string, Bucket>();
   const hooks = new Map<string, Bucket>();
@@ -70,7 +74,11 @@ export async function serveHooks(triggers: Pick<Services["triggers"], "hasHttp" 
     const match = req.method === "POST" ? /^\/hooks\/([^/?]{1,100})(?:\?.*)?$/.exec(req.url ?? "") : null;
     if (!match?.[1]) return reply(out, 404, "Not found.");
     const now = clock.now();
-    const sender = bucket(senders, req.socket.remoteAddress ?? "", now);
+    const peer = req.socket.remoteAddress ?? "";
+    // Tailscale replaces X-Forwarded-For with a single address. An unexpected chain is ambiguous.
+    const forwarded = req.headers["x-forwarded-for"];
+    const fromFunnel = req.headers["tailscale-funnel-request"] === "?1" && funnelPeer?.(peer);
+    const sender = bucket(senders, fromFunnel && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer, now);
     if (sender.open >= SENDER.open || sender.count >= SENDER.rate) return reply(out, 429, "Too many web calls.");
     const path = match[1].toLowerCase();
     const target = triggerId.safeParse(path);
@@ -85,6 +93,18 @@ export async function serveHooks(triggers: Pick<Services["triggers"], "hasHttp" 
     try {
       const raw = await readBody(req, out);
       if (raw === undefined) return;
+      if (target.success && triggers.isGitHubHook?.(target.data)) {
+        const signature = req.headers["x-hub-signature-256"];
+        const signed = typeof signature === "string" ? /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1] : undefined;
+        const start = await triggers.github?.(
+          target.data,
+          req.headers,
+          raw,
+          (secret) => timingSafeEqual(proofBytes(signed), createHmac("sha256", secret).update(raw).digest()) && signed !== undefined,
+        );
+        if (!start) return reply(out, 401, refused);
+        return reply(out, 202, JSON.stringify({ id: start }), "application/json");
+      }
       const authorization = req.headers.authorization;
       const signature = req.headers["x-runvo-signature"];
       const token = /^Bearer ([0-9a-f]{64})$/i.exec(authorization ?? "")?.[1];
@@ -123,7 +143,7 @@ export async function serveHooks(triggers: Pick<Services["triggers"], "hasHttp" 
   server.on("connection", (socket) => {
     const sender = socket.remoteAddress ?? "";
     const open = sockets.get(sender) ?? 0;
-    if (open >= SENDER.open) return void socket.destroy();
+    if (open >= (funnelPeer?.(sender) ? TRIGGER.open * 8 : SENDER.open)) return void socket.destroy();
     sockets.set(sender, open + 1);
     socket.once("close", () => {
       const remaining = (sockets.get(sender) ?? 1) - 1;
