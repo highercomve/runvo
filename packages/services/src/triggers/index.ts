@@ -26,13 +26,13 @@ import { projectOf } from "../projects";
 import { isRunQuiet } from "../queue";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
-import { makeGitHub } from "./github";
 import { makeHttp, webCalls } from "./http";
+import { makeRepositoryHooks, repositoryHook } from "./repository";
 import { runStarts, saveRunTrigger } from "./run";
 
 const PAGE = 50;
 const MISSED_GRACE_MS = 60_000;
-const NOT_YET_KIND = "This trigger kind comes later. Web calls, GitHub, schedules and run triggers are available.";
+const NOT_YET_KIND = "This trigger kind comes later. Web calls, GitHub, GitLab, schedules and run triggers are available.";
 
 function formatClock(ms: Time, timeZone: string): string {
   try {
@@ -307,15 +307,15 @@ export function dueTriggerInTx(tx: Tx, clock: Clock, services: Services, trigger
 export const makeTriggers: Make<Triggers> = (ports, all) => {
   const { store, clock } = ports;
   const http = makeHttp(ports, all);
-  const github = makeGitHub(ports, all);
+  const repository = makeRepositoryHooks(ports, all);
   const view = (row: Row<"triggers">, tx?: ReadTx): TriggerView => {
-    const address = row.kind === "github" && ports.publicHooksAddress ? ports.publicHooksAddress() : http.address;
+    const address = repositoryHook(row.kind) && ports.publicHooksAddress ? ports.publicHooksAddress() : http.address;
     return {
       ...triggerView(row),
-      ...((row.kind === "http" || row.kind === "github") && address && { address: `${address}/hooks/${row.id}` }),
-      ...(tx && (row.kind === "http" || row.kind === "github") && { calls: webCalls(tx, row) }),
+      ...((row.kind === "http" || repositoryHook(row.kind)) && address && { address: `${address}/hooks/${row.id}` }),
+      ...(tx && (row.kind === "http" || repositoryHook(row.kind)) && { calls: webCalls(tx, row) }),
       ...(tx && row.kind === "run" && { runStarts: runStarts(tx, row) }),
-      ...(row.kind === "github" && { connected: row.githubConnected === true }),
+      ...(repositoryHook(row.kind) && { connected: row.githubConnected === true }),
     };
   };
   const dueOne = (triggerId: TriggerId, now: Time): boolean => {
@@ -325,11 +325,15 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
   };
 
   return {
-    hasHttp: (id) => store.read((tx) => ["http", "github"].includes(tx.table("triggers").get(id)?.kind ?? "")),
-    isGitHubHook: (id) => store.read((tx) => tx.table("triggers").get(id)?.kind === "github"),
-    github: github.arrive,
-    dispatchGitHub: github.dispatch,
-    expireGitHub: github.expire,
+    hasHttp: (id) => store.read((tx) => ["http", "github", "gitlab"].includes(tx.table("triggers").get(id)?.kind ?? "")),
+    repositoryHook: (id) =>
+      store.read((tx) => {
+        const kind = tx.table("triggers").get(id)?.kind;
+        return repositoryHook(kind) ? kind : undefined;
+      }),
+    repository: repository.arrive,
+    dispatchGitHub: repository.dispatch,
+    expireGitHub: repository.expire,
     http: http.arrive,
     dispatchHttp: http.dispatch,
     expireHttp: http.expire,
@@ -370,8 +374,8 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
         const saved = http.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
         return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
       }
-      if (kind === "github") {
-        const saved = github.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
+      if (repositoryHook(kind)) {
+        const saved = repository.save(kind, who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
         return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
       }
       if (kind === "run")
@@ -433,9 +437,9 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
         if (!row || row.removedAt !== undefined) return refuse("not_found", "This trigger no longer exists.");
-        if (row.kind === "http" || row.kind === "github" || row.kind === "run") {
+        if (row.kind === "http" || repositoryHook(row.kind) || row.kind === "run") {
           if (on && row.kind !== "run" && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this trigger.");
-          const updated = { ...row, on, ...(row.kind === "github" && { githubRevision: (row.githubRevision ?? 0) + 1 }) };
+          const updated = { ...row, on, ...(repositoryHook(row.kind) && { githubRevision: (row.githubRevision ?? 0) + 1 }) };
           tx.table("triggers").replace(row, updated);
           changed(tx, now, "triggers", who.actor);
           return ok(view(updated, tx));

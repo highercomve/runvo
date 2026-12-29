@@ -4,7 +4,7 @@ import { type Device, drawPipelineYaml, isRepoListedError, openPipelineView, sho
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, useStartChecking } from "./components";
-import { GitHubSection } from "./GitHubSection";
+import { RepositoryTriggerSection } from "./RepositoryTriggerSection";
 import { RunTriggersSection } from "./RunTriggersSection";
 import { SchedulesSection } from "./SchedulesSection";
 import { useScreen, useWatched } from "./useScreen";
@@ -471,7 +471,12 @@ export function PipelinePage({
 
         {state.pipelineId ? <RunTriggersSection key={`run-triggers:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
         {state.pipelineId ? <WebCallsSection key={state.pipelineId} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
-        {state.pipelineId ? <GitHubSection key={`github:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
+        {state.pipelineId ? (
+          <>
+            <RepositoryTriggerSection kind="github" key={`github:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} />
+            <RepositoryTriggerSection kind="gitlab" key={`gitlab:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} />
+          </>
+        ) : null}
         {state.pipelineId ? (
           <SchedulesSection
             client={client}

@@ -4,9 +4,10 @@ import type { Projects, Services } from "../interfaces";
 import { listedRepo, trustedReposKey } from "../starts/github-repository";
 import { changed } from "../system";
 import { githubRepositoryId } from "../triggers/github-provider";
+import { gitlabRepositoryId } from "../triggers/gitlab-provider";
 import { projectOf } from ".";
 
-export function trustedRepositories(store: Ports["store"], clock: Ports["clock"], all: () => Services): Pick<Projects, "project.trusted_repos.get" | "project.trusted_repos.set"> {
+export function trustedRepositories({ store, clock, gitlab }: Ports, all: () => Services): Pick<Projects, "project.trusted_repos.get" | "project.trusted_repos.set"> {
   const missing = () => refuse("not_found", "There is no such project.");
   return {
     async "project.trusted_repos.get"(_who, { project }) {
@@ -33,7 +34,11 @@ export function trustedRepositories(store: Ports["store"], clock: Ports["clock"]
             saved: tx.table("settings").get(key)?.value,
             connections: tx
               .table("connections")
-              .find({ kind: "github" })
+              .find()
+              .filter((item) => item.removedAt === undefined),
+            triggers: tx
+              .table("triggers")
+              .find({ project, kind: "gitlab" })
               .filter((item) => item.removedAt === undefined),
           },
       );
@@ -44,13 +49,38 @@ export function trustedRepositories(store: Ports["store"], clock: Ports["clock"]
           if (listedRepo(previous)) return previous;
           const address = URL.parse(url);
           if (!address) return undefined;
-          const connection = before.connections.find((item) => item.address === address.origin && item.on);
-          const github = address.hostname === "github.com" || before.connections.some((item) => item.address === address.origin);
-          if (!github) return url;
-          if (!connection && address.hostname !== "github.com") return undefined;
-          const selected = connection && store.read((tx) => all().connections.forCheckout(tx, connection.name, address.origin, connection.version));
-          if (selected && (!selected.ok || selected.value.id !== connection?.id)) return undefined;
+          const connections = before.connections.filter((item) => item.address === address.origin);
           const path = address.pathname.replace(/\.git$/, "");
+          const matching = new Set(before.triggers.filter((item) => item.settings.repository === path.slice(1)).map((item) => item.settings.connection));
+          const gitlabConnections = connections.filter((item) => item.kind === "gitlab");
+          const chosen = gitlabConnections.filter((item) => matching.has(item.name));
+          const provider =
+            address.hostname === "github.com"
+              ? "github"
+              : address.hostname === "gitlab.com" || chosen.length
+                ? "gitlab"
+                : connections.some((item) => item.kind === "github")
+                  ? "github"
+                  : gitlabConnections.length
+                    ? "gitlab"
+                    : undefined;
+          if (!provider) return url;
+          if (provider === "gitlab") {
+            if (!/^(?:\/[\w.-]+){2,}$/.test(path)) return url;
+            for (const candidate of chosen.length ? chosen : gitlabConnections) {
+              if (!candidate.on) continue;
+              const selected = store.read((tx) => all().connections.forCheckout(tx, candidate.name, address.origin, candidate.version));
+              if (!selected.ok || selected.value.id !== candidate.id) continue;
+              const id = await gitlabRepositoryId(gitlab, address.origin, path, selected.value.value);
+              if (id !== undefined) return { url, origin: address.origin, id, provider };
+            }
+            // Existing URL approvals still work for owner starts. Webhooks require a verified id.
+            return url;
+          }
+          const connection = connections.find((item) => item.kind === provider && item.on);
+          const selected = connection && store.read((tx) => all().connections.forCheckout(tx, connection.name, address.origin, connection.version));
+          if (!connection && address.hostname !== "github.com") return undefined;
+          if (selected && (!selected.ok || selected.value.id !== connection?.id)) return undefined;
           if (!/^\/[\w.-]+\/[\w.-]+$/.test(path)) return undefined;
           const id = await githubRepositoryId(address.origin, path, selected?.value.value);
           return id === undefined ? undefined : { url, origin: address.origin, id };

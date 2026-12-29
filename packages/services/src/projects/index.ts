@@ -13,7 +13,8 @@ export function projectOf(tx: ReadTx, id: ProjectId): Row<"projects"> | undefine
   return row?.removedAt === undefined ? row : undefined;
 }
 
-export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
+export const makeProjects: Make<Projects> = (ports, all) => {
+  const { store, clock } = ports;
   const missing = () => refuse("not_found", "There is no such project.");
   const readyToolProjects = (tx: ReadTx) =>
     new Set(
@@ -111,6 +112,6 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
         return ok(null);
       });
     },
-    ...trustedRepositories(store, clock, all),
+    ...trustedRepositories(ports, all),
   };
 };

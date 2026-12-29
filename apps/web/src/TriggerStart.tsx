@@ -7,7 +7,7 @@ const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
 const results = { pending: "Received", checking: "Checking code", held: "Held", refused: "Refused", skipped: "Skipped", started: "Started" };
 
-export function TriggerStart({ call, release, follows }: { call: WebCall; release: (start: boolean) => void; follows?: RunId }) {
+export function TriggerStart({ call, release, follows, startLabel }: { call: WebCall; release: (start: boolean) => void; follows?: RunId; startLabel?: string }) {
   return (
     <li className="space-y-2 border-t pt-2 break-words" style={border}>
       <div className="flex flex-wrap gap-x-2">
@@ -34,7 +34,7 @@ export function TriggerStart({ call, release, follows }: { call: WebCall; releas
           <div className="flex flex-wrap gap-2">
             {call.canStart ? (
               <button type="button" className={button} onClick={() => release(true)}>
-                {follows ? "Start held request" : "Start held call"}
+                {startLabel ?? (follows ? "Start held request" : "Start held call")}
               </button>
             ) : null}
             <button type="button" className={button} onClick={() => release(false)}>
