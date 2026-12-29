@@ -298,6 +298,26 @@ test("the saved job dispatches once for the same delivery and the same PR commit
     expect(f.authSeen.every(Boolean)).toBe(true);
   }));
 
+test("an event of another repository, or one that a filter doesn't name, starts nothing", () =>
+  use(async (f) => {
+    const event = f.pr(1);
+    const cases: [Record<string, unknown>, unknown, "held" | "skipped"][] = [
+      [{ filter: { kinds: ["pr"], labels: ["urgent"] } }, event, "skipped"],
+      [{ filter: { kinds: ["pr"], authors: [2] } }, event, "skipped"],
+      [{ filter: { kinds: ["pr"], branches: ["release"] } }, event, "skipped"],
+      [{ filter: { kinds: ["pr"], actions: ["closed"] } }, event, "skipped"],
+      [{}, { ...event, repository: { id: 6, full_name: "team/other", html_url: `${f.address}/team/other` } }, "held"],
+    ];
+    for (const [settings, body, state] of cases) {
+      const t = await f.save(settings);
+      const start = await f.accept(t.id, t.credential, body);
+      await f.dispatch(start);
+      expect(f.row(start)?.state).toBe(state);
+    }
+    expect(f.reads()).toBe(0);
+    expect(f.runs()).toHaveLength(0);
+  }));
+
 test("a PR opened by Runvo's pipeline through a shared human account starts with unmapped text and respects the branch brake", () =>
   use(async (f) => {
     f.setTokenUser(alice);
