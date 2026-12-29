@@ -25,7 +25,14 @@ test("a project exposes setup and a preview without saving", async () => {
 test("pipeline drafts compile and use the chosen repository and protected paths", () => {
   const repo = repositoryOf("https://github.com/Example/Site");
   if (!repo.ok) throw Error("Repository could not be parsed.");
-  const recipe = recipeOf({ baseBranch: "release/current", protectedPaths: ["ops/release.yml"], checks: [{ name: "unit", command: "make test" }], image: "gcc:14" });
+  const recipe = recipeOf({
+    baseBranch: "release/current",
+    protectedPaths: ["ops/release.yml"],
+    checks: [{ name: "unit", command: "make test" }],
+    image: "gcc:14",
+    modelList: "reviewers",
+    credentials: { kind: "secret", name: "REPO_WRITER" },
+  });
   for (const role of ["build", "validate", "fix"] as const) {
     const yaml = pipelineYaml(role, repo.value, recipe);
     const parsed = pipelineText.read(yaml);
@@ -33,6 +40,13 @@ test("pipeline drafts compile and use the chosen repository and protected paths"
     expect(yaml).toContain("ops/release.yml");
     expect(yaml).toContain("LAWS.md");
     expect(yaml).toContain("make test");
+    const steps = take(parsed).steps.flatMap((item) => ("parallel" in item ? item.parallel : [item]));
+    for (const id of ["install", "check-unit"]) expect(steps.find((step) => step.id === id)).toMatchObject({ image: "gcc:14" });
+    expect(steps.find((step) => step.id === { build: "plan", validate: "requirements", fix: "repair" }[role])).toMatchObject({ pick_from: "reviewers" });
+    expect(steps.find((step) => step.id === { build: "pull_request", validate: "verdict", fix: "update" }[role])).toMatchObject({
+      secrets: ["REPO_WRITER"],
+      run: expect.stringContaining("$REPO_WRITER"),
+    });
   }
 });
 
@@ -637,6 +651,8 @@ test("notification choices are used on real run endings for both channels", asyn
       saveRun(tx, clock, row, { ...row, state });
     }
   });
+  const setup = take(await services.projects["project.setup"](who, { project }, request("notifications state")));
+  for (const channel of ["browser", "telegram"]) expect(setup.needs.find(({ part }) => part === channel)?.ready).toBe(true);
   const notices = store.read((tx) => ({ browser: tx.table("push_batches").find(), telegram: tx.table("telegram_messages").find() }));
   expect(notices.browser).toEqual([expect.objectContaining({ pending: [{ ended: success, ending: "succeeded" }] })]);
   expect(notices.telegram).toEqual([expect.objectContaining({ items: [expect.objectContaining({ run: success, state: "succeeded" })] })]);
@@ -766,6 +782,58 @@ test("saved pipelines aren't ready once their writing credential is switched off
     tx.table("secrets").replace(secret, { ...secret, on: false });
   });
   for (const need of await pipelines()) expect(need).toMatchObject({ ready: false, detail: expect.stringContaining("writing credential"), where: expect.stringContaining("Connections and secrets") });
+});
+
+test.each(["build", "validate", "fix"] as const)("setup reports the saved %s pipeline's own repository, connection and missing secrets", async (role) => {
+  const {
+    services: { projects, pipelines, starts },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const read = async () => take(await projects["project.setup"](who, { project }, request("state")));
+  const initial = await read();
+  const current = initial.pipelines[role];
+  if (!current) throw Error("Expected a saved pipeline.");
+  const head = take(await pipelines["pipeline.get"](who, { id: current.id }, request("head")));
+  const repository = "https://github.com/team/elsewhere";
+  const choice = recipeOf({ ...initial.choices, connection: "Other checkout", credentials: { kind: "secret", name: "OTHER_WRITER" } });
+  const yaml = pipelineYaml(role, take(repositoryOf(repository)), choice).replace(/( {2}- id: install\n {4}type: script\n)/, "$1    secrets: [PACKAGE_KEY]\n");
+  take(await pipelines["pipeline.save"](who, { project, id: current.id, basedOn: head.version, yaml }, request("edit")));
+  const state = await read();
+  expect(state.pipelines[role]).toMatchObject({ edited: true, repository, connection: "Other checkout", choices: { credentials: { name: "OTHER_WRITER" } } });
+  const need = state.needs.find(({ part }) => part === role);
+  expect(need?.ready).toBe(false);
+  for (const item of [repository, "Other checkout", "OTHER_WRITER", "PACKAGE_KEY"]) expect(need?.detail).toContain(item);
+  for (const destination of ["Repositories Runvo may use", "Connections and secrets"]) expect(need?.where).toContain(destination);
+  expect(state.needs.filter(({ part }) => ["build", "validate", "fix"].includes(part) && part !== role).map(({ ready }) => ready)).toEqual([true, true]);
+  const start = await starts["start.now"](who, { pipeline: current.id, inputs: {} }, request("try to start"));
+  expect(start).toMatchObject({ ok: false, problems: [expect.objectContaining({ text: expect.stringMatching(/OTHER_WRITER|PACKAGE_KEY/) })] });
+});
+
+test("setup waits to create a trigger for a hand-edited fixer until its own secret is available", async () => {
+  const {
+    ports,
+    services: { connections, pipelines, projects },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const save = async (fixTrigger: boolean) => take(await projects["project.setup_save"](who, { project, choices: { ...choices, fixTrigger } }, request("save")));
+  await save(false);
+  const fixer = take(await projects["project.setup"](who, { project }, request("state"))).pipelines.fix?.id;
+  if (!fixer) throw Error("Expected the saved fixer.");
+  const head = take(await pipelines["pipeline.get"](who, { id: fixer }, request("fixer")));
+  const yaml = head.yaml.replaceAll('secrets: ["GITHUB_TOKEN"]', 'secrets: ["OTHER_WRITER"]').replaceAll("      :\n", '      export GITHUB_TOKEN="$OTHER_WRITER"\n');
+  take(await pipelines["pipeline.save"](who, { project, id: fixer, basedOn: head.version, yaml }, request("edit")));
+  const preview = take(await projects["project.setup_preview"](who, { project, choices: { ...choices, fixTrigger: true } }, request("preview")));
+  const pending = await save(true);
+  for (const result of [preview, pending]) {
+    expect(result.changes.find(({ part }) => part === "fixTrigger")).toMatchObject({ status: "skipped", reason: expect.stringContaining("OTHER_WRITER") });
+  }
+  take(await connections["secret.save"](who, { project, name: "OTHER_WRITER", value: ports.clock.secret() }, request("writer")));
+  expect((await save(true)).changes.find(({ part }) => part === "fixTrigger")?.status).toBe("made");
 });
 
 test("builder edits leave the other pipelines on the selected base and accepting a proposal resumes setup updates", async () => {
@@ -952,6 +1020,20 @@ test("setup reports each live prerequisite and rejects GitLab for these pipeline
     "idea",
   ]);
   expect(get.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/repos/owner/example"]);
+  ports.store.change((tx) => {
+    const table = tx.table("tool_logins");
+    const writer = table.find({ name: "Writer" })[0];
+    if (!writer) throw Error("No configured writer.");
+    table.replace(writer, { ...writer, enabled: false });
+  });
+  const disabled = await read();
+  for (const role of ["build", "validate", "fix"]) {
+    expect(disabled.needs.find(({ part }) => part === role)).toMatchObject({
+      ready: false,
+      detail: expect.stringContaining("Writer"),
+      where: expect.stringContaining("Agents → Tools"),
+    });
+  }
 });
 
 test("one maker can build, two can check each other, and a third settles if there is one", async () => {

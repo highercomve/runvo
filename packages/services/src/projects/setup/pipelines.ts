@@ -112,7 +112,7 @@ function checksOf(role: SetupPipeline, recipe: Recipe) {
         ];
   const ids = commands.length ? commands.map(({ id }) => id) : ["no-checks"];
   const statuses = ids.map((id) => `${id} \${{ steps.${id}.status }}`);
-  if (role === "validate") statuses.push(`protected \${{ steps.fetch.output.protected }}`);
+  if (role === "validate") statuses.push(`protected \${{ steps.protected.status }}`);
   return {
     section: ["  - id: checks", ...repair, "    parallel:", ...items].join("\n"),
     status: json(statuses.join(", ")),
@@ -208,7 +208,7 @@ export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, le
     CHECKS: checks.section,
     CHECK_STATUS: checks.status,
     MODELS: json(recipe.modelList),
-    SETTLER: maker(third).replaceAll("\n        ", "\n    "),
+    SETTLER: maker(third),
     MERGE: String(recipe.merge),
     STATUS_CONTEXT: json(recipe.statusContext),
     OWNER_ACCOUNT: json(String(recipe.ownerAccountId ?? "")),
@@ -269,7 +269,7 @@ export function pipelineChoices(role: SetupPipeline, compiled: Compiled, modelLi
     const quoted = argument?.match(shellWord)?.[0];
     return quoted && unquote(quoted);
   };
-  const patch = script("patch") ?? script("fetch");
+  const patch = script("patch") ?? script("protected") ?? script("fetch");
   const protectedLine = patch?.run.split("\n").find((line) => line.includes("git --literal-pathspecs diff") && line.includes(" -- "));
   const protectedPaths = (protectedLine?.split(" -- ")[1]?.match(shellWord) ?? []).map(unquote);
   const first = maker("first");

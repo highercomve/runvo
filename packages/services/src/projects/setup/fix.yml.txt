@@ -53,6 +53,7 @@ steps:
           if (!owner) throw Error("Set the GitHub owner account ID before fixing a pull request.");
           const rounds = [0];
           const left = [];
+          const validated = `<!-- validated ${head.sha} -->`;
           let latest;
           for (let page = 1; ; page++) {
             const more = await ask(`${path}?per_page=100&page=${page}`);
@@ -62,14 +63,14 @@ steps:
               const round = /^## (?:Started a fix|Fixed) after a validation \(round (\d+)\)(?:\r?\n|$)/.exec(text);
               if (round) rounds.push(Number(round[1]));
               if (!text.startsWith("## Validation: ")) continue;
-              latest = text;
+              if (text.split(/\r?\n/)[2] === validated) latest = text;
               const [, unmet, unclear, checks] = /^\d+ of \d+ requirements met, (\d+) not met, (\d+) unclear\.(.*)$/m.exec(text) ?? [];
               if (unmet) left.push(Number(unmet) + Number(unclear) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
             }
             if (more.length < 100) break;
           }
           const round = Math.max(...rounds) + 1;
-          if (latest?.split(/\r?\n/)[2] !== `<!-- validated ${head.sha} -->`) throw Error("There is no finished validation of the newest commit. Validate it first.");
+          if (!latest) throw Error("There is no finished validation of the newest commit. Validate it first.");
           if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
           const report = latest.split("<details>")[0].trim();
           const findings = [...report.matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
@@ -80,7 +81,7 @@ steps:
           }
           if (checks?.[2] === "failed") findings.push(["Commit status", "Commit status failed"]);
           // As long as fewer points are left, the next round starts by itself. A person who starts one needs no question.
-          const stuck = left.length > 2 && left.at(-1) >= left.at(-2) && left.at(-2) >= left.at(-3);
+          const stuck = round > 2 && left.length > 2 && left.at(-1) >= left.at(-2) && left.at(-2) >= left.at(-3);
           const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({

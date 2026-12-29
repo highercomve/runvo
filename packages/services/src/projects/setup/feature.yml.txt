@@ -192,7 +192,7 @@ __CHECKS__
         const body = `${TASK}\n\n## Report\n${clean(REPORT)}\n\n## After the review\n${clean(FIXES)}\n\nChecks: ${CHECKS}`.slice(0, 60000);
         const { html_url, number } = pr
           ? await request(endpoint + "/" + pr, "PATCH", { title: TITLE, body })
-          : await request(endpoint, "POST", { title: TITLE, head, base: BASE_BRANCH, draft: /failed|lost|skipped/.test(CHECKS), body });
+          : await request(endpoint, "POST", { title: TITLE, head, base: BASE_BRANCH, draft: CHECKS.split(", ").some((check) => !check.endsWith(" succeeded")), body });
         if (typeof html_url !== "string" || !html_url || !Number.isSafeInteger(number) || number < 1) throw Error("GitHub did not return a pull request URL and number.");
         require("fs").writeFileSync(RUNVO_OUTPUT, JSON.stringify({ url: html_url, number }));
         console.log(html_url);

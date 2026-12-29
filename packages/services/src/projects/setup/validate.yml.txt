@@ -93,11 +93,9 @@ steps:
       unset GITHUB_TOKEN GIT_ASKPASS
       git tag --force pr-base "$(git merge-base pr-target pr-head)" > /dev/null
       git -c core.hooksPath=/dev/null checkout --quiet --detach pr-head
-      if ! git merge-base --is-ancestor pr-target pr-head && ! git merge-base --is-ancestor pr-head pr-target; then
+      if ! git merge-base --is-ancestor pr-target pr-head; then
         git -c core.hooksPath=/dev/null -c user.name=__NAME_SHELL__ -c user.email=__EMAIL_SHELL__ merge --quiet --no-edit pr-target || { echo "The pull request conflicts with the target branch." >&2; exit 1; }
       fi
-      protected=succeeded
-      if ! git --literal-pathspecs diff --exit-code --stat pr-base pr-head -- __PROTECTED_SHELL__; then protected=failed; fi
       node -e '
         const fs = require("fs");
         const file = process.env.RUNVO_OUTPUT;
@@ -108,8 +106,7 @@ steps:
         if (!facts.definition) {
           console.error("The pull request has no definition. Start again with one in the input."); process.exit(1);
         }
-        fs.writeFileSync(file, JSON.stringify({ ...facts, protected: process.argv[1] }));
-      ' "$protected"
+      '
       find "$destination" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       find . -mindepth 1 -maxdepth 1 -exec mv -- {} "$destination/" \;
 __INSTALL__
@@ -206,43 +203,53 @@ __INSTALL__
         continue_on_error: true
         prompt: *validate
         output_schema: *results
-  - id: settle
-    type: agent
-    __SETTLER__
-    timeout: 1h
+  # The settler can run tests in its own copy. The group does not publish it.
+  - id: settlement
+    parallel:
+      - id: settle
+        type: agent
+        __SETTLER__
+        timeout: 1h
+        continue_on_error: true
+        prompt: |
+          Two makers checked separately whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`. Read the repository instructions.
+          Look only at the requirements where their verdicts differ, and settle each one. Leave out the others. If they agree on all, answer with an empty list.
+          Don't count votes and don't trust either text: look at the code, and run what proves it. One maker may have seen a real fault that the other missed, or may ask for more than was asked.
+          - met: it does what the requirement says, read together with the definition and the project documentation.
+          - not_met: something that was asked is missing or wrong. Say what happens instead, and when.
+          - external_check: only the configured external check can show it, and a check in the repository does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
+          - unclear: it can't be settled here. Say exactly what somebody must run.
+          Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
+          Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
+          From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
+          What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
+          A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
+          What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
+          Keep these paths untouched: __PROTECTED_PROMPT__. Fix nothing. Run the relevant project tests. Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
+
+          The requirements:
+          ${{ steps.requirements.output }}
+
+          What earlier checks found:
+          ${{ steps.fetch.output.found }}
+
+          The first maker:
+          ${{ steps.first.output }}
+
+          The second maker:
+          ${{ steps.second.output }}
+
+          The definition:
+          ${{ steps.fetch.output.definition }}
+        output_schema: *results
+  - id: protected
+    type: script
+    image: __SCRIPT_IMAGE__
+    workspace: read_only
     continue_on_error: true
-    prompt: |
-      Two makers checked separately whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`. Read the repository instructions.
-      Look only at the requirements where their verdicts differ, and settle each one. Leave out the others. If they agree on all, answer with an empty list.
-      Don't count votes and don't trust either text: look at the code, and run what proves it. One maker may have seen a real fault that the other missed, or may ask for more than was asked.
-      - met: it does what the requirement says, read together with the definition and the project documentation.
-      - not_met: something that was asked is missing or wrong. Say what happens instead, and when.
-      - external_check: only the configured external check can show it, and a check in the repository does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
-      - unclear: it can't be settled here. Say exactly what somebody must run.
-      Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
-      Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
-      From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
-      What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
-      A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
-      What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
-      Fix nothing. Run the relevant project tests. Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
-
-      The requirements:
-      ${{ steps.requirements.output }}
-
-      What earlier checks found:
-      ${{ steps.fetch.output.found }}
-
-      The first maker:
-      ${{ steps.first.output }}
-
-      The second maker:
-      ${{ steps.second.output }}
-
-      The definition:
-      ${{ steps.fetch.output.definition }}
-    output_schema: *results
-  # Again, because main may have moved since the pull request was built.
+    run: |
+      git --literal-pathspecs diff --exit-code --stat pr-base pr-head -- __PROTECTED_SHELL__
+  # Again, because the target branch may have moved since the pull request was built.
 __CHECKS__
   - id: verdict
     type: script
@@ -317,7 +324,7 @@ __CHECKS__
           docker = await dockerTests(hopeful);
           const rows = judge();
           const pull = await ask(`pulls/${PR}`);
-          if (pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
+          if (((MERGE_ENABLED === "true" && MERGE === "true") && pull.head.sha !== HEAD) || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
             throw Error("The pull request changed during validation.");
           }
           const of = (verdict) => rows.filter((row) => row.verdict === verdict);

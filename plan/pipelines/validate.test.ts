@@ -83,8 +83,10 @@ test("a rare case found late is listed for later and holds nothing back", () => 
   expect(verdict({ marks: ["success"] }).said).not.toContain("For later");
 });
 
-test("the checks run before an agent that may leave files behind", () => {
-  const order = pipeline.value.steps.map(({ id }) => id);
-  expect(order.indexOf("checks")).toBeGreaterThan(0);
-  expect(order.indexOf("checks")).toBeLessThan(order.indexOf("settle"));
+test("no agent's files reach the checks", () => {
+  const order = pipeline.value.steps;
+  const agents = order.slice(0, order.findIndex(({ id }) => id === "checks")).filter((item) => "type" in item && item.type === "agent" && item.workspace !== "none");
+  expect(agents).toEqual([]);
+  const passing = order.flatMap((item) => ("type" in item ? [] : item.parallel)).filter((step) => step.type === "agent" && step.publish);
+  expect(passing).toEqual([]);
 });

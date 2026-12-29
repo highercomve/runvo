@@ -190,6 +190,45 @@ steps:
         continue_on_error: true
         prompt: *validate
         output_schema: *results
+  # It may try things in its own copy. A group passes no files on, so the checks see the pull request and nothing else.
+  - id: settlement
+    parallel:
+      - id: settle
+        type: agent
+        pick_from: building
+        timeout: 1h
+        continue_on_error: true
+        prompt: |
+          Two makers checked separately whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`. Read CLAUDE.md first.
+          Look only at the requirements where their verdicts differ, and settle each one. Leave out the others. If they agree on all, answer with an empty list.
+          Don't count votes and don't trust either text: look at the code, and run what proves it. One maker may have seen a real fault that the other missed, or may ask for more than was asked.
+          - met: it does what the requirement says, read together with the definition, plan/CONTRACTS.md and plan/PLAN.md.
+          - not_met: something that was asked is missing or wrong. Say what happens instead, and when.
+          - docker_test: only Docker can show it, and a test in the repository that needs Docker does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
+          - unclear: it can't be settled here. Say exactly what somebody must run.
+          Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
+          Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
+          From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
+          What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
+          A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
+          What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
+          Fix nothing. Run tests with TMPDIR=/dev/shm, and never write gigabytes to the disk.
+
+          The requirements:
+          ${{ steps.requirements.output }}
+
+          What earlier checks found:
+          ${{ steps.fetch.output.found }}
+
+          The first maker:
+          ${{ steps.claude.output }}
+
+          The second maker:
+          ${{ steps.codex.output }}
+
+          The definition:
+          ${{ steps.fetch.output.definition }}
+        output_schema: *results
   # Again, because main may have moved since the pull request was built.
   - id: checks
     parallel:
@@ -216,43 +255,6 @@ steps:
         image: "node:24"
         continue_on_error: true
         run: git diff --exit-code --stat pr-base pr-head -- LAWS.md LAWS.lock lawgate.json tests/laws plan/model
-  # After the checks: its files go on to the next step, and a check must see the pull request and nothing else.
-  - id: settle
-    type: agent
-    pick_from: building
-    timeout: 1h
-    continue_on_error: true
-    prompt: |
-      Two makers checked separately whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`. Read CLAUDE.md first.
-      Look only at the requirements where their verdicts differ, and settle each one. Leave out the others. If they agree on all, answer with an empty list.
-      Don't count votes and don't trust either text: look at the code, and run what proves it. One maker may have seen a real fault that the other missed, or may ask for more than was asked.
-      - met: it does what the requirement says, read together with the definition, plan/CONTRACTS.md and plan/PLAN.md.
-      - not_met: something that was asked is missing or wrong. Say what happens instead, and when.
-      - docker_test: only Docker can show it, and a test in the repository that needs Docker does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
-      - unclear: it can't be settled here. Say exactly what somebody must run.
-      Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
-      Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
-      From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
-      What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
-      A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
-      What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
-      Fix nothing. Run tests with TMPDIR=/dev/shm, and never write gigabytes to the disk.
-
-      The requirements:
-      ${{ steps.requirements.output }}
-
-      What earlier checks found:
-      ${{ steps.fetch.output.found }}
-
-      The first maker:
-      ${{ steps.claude.output }}
-
-      The second maker:
-      ${{ steps.codex.output }}
-
-      The definition:
-      ${{ steps.fetch.output.definition }}
-    output_schema: *results
   # Has the token, so it sees texts only, never the files of the pull request.
   - id: verdict
     type: script
