@@ -1063,10 +1063,8 @@ test("Telegram preserves the reason and step from the ending that queued the not
   });
   await f.until(() => f.remote.sent.length === 2, "original ending");
   expect(f.remote.sent[1]?.text).toContain(" · ship\nRun failed\nOriginal failure");
-  const agent = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Try it" }');
-  f.store.change((tx) => use(f.services.runs.apply(tx, agent.run, { is: "refused", attempt: agent.attempt, again: false, reason: `I gave up. ${"Because. ".repeat(60)}` })));
-  // Its missing login was a message too, so this one waits for the minute.
-  for (let i = 0; i < 40; i++) await f.tick(2000);
+  const other = await f.launch(lastStep);
+  f.store.change((tx) => use(f.services.runs.apply(tx, other.run, { is: "refused", attempt: other.attempt, again: false, reason: `I gave up. ${"Because. ".repeat(60)}` })));
   await f.until(() => f.remote.sent.some(({ text }) => text.includes("I gave up.")), "a long reason");
   expect(f.remote.sent.find(({ text }) => text.includes("I gave up."))?.text.length).toBeLessThan(500);
 });
