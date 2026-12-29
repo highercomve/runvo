@@ -163,6 +163,10 @@ function checkRefs(ctx: CheckContext, refs: Ref[], at: Problem["at"], checkOutpu
       ctx.problems.push({ code: "invalid", text: `Step "${ref.step}" isn't finished yet at this point`, ...(at && { at }) });
       continue;
     }
+    const referenced = ctx.allSteps.get(ref.step);
+    if (ref.kind === "output" && referenced?.type === "script" && referenced.reuse) {
+      ctx.problems.push({ code: "invalid", text: `Step "${ref.step}" uses reuse and cannot provide output.`, at });
+    }
     if (checkOutputField && ref.kind === "output" && ref.path.length > 0) {
       const target = ctx.allSteps.get(ref.step);
       const topField = ref.path[0] ?? "";
@@ -272,6 +276,11 @@ function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], in
   }
 
   if (s.type === "script") {
+    if (s.reuse) {
+      const invalid = (text: string) => ctx.problems.push({ code: "invalid", text, at: ctx.locate([...basePath, "reuse"]) });
+      if (s.secrets?.length || s.tools?.length) invalid("A step with reuse cannot use secrets or tool logins.");
+      if (s.workspace) invalid("A step with reuse needs a writable workspace.");
+    }
     if (s.fix) checkPick(ctx, s.fix, [...basePath, "fix"]);
     if (s.fix?.prompt) checkTemplate(ctx, s.fix.prompt, [...basePath, "fix", "prompt"]);
     if (s.run.includes("${{")) {

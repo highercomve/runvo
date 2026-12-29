@@ -5,8 +5,9 @@ import { queueKeyOf, queueLine } from "../queue";
 import { syncPins } from "../retention";
 import { changed } from "../system";
 import { recordScheduleStartResult } from "../triggers";
+import { runStartChanged } from "../triggers/run";
 import { checkGitHubRepository, isTrustedRepo, trustedReposKey } from "./github-repository";
-import { recordHttpTrust } from "./request";
+import { recordTriggerTrust } from "./request";
 
 export { trustedReposKey } from "./github-repository";
 
@@ -15,6 +16,8 @@ const MAX_CHECK_ATTEMPTS = 3;
 const CHECK_POLL_MS = 1000;
 const OUTSIDE_UNKNOWN = "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.";
 const DISK_LOW = "The disk is nearly full. No new steps start until there is room.";
+
+const heldByPause = (row: Row<"start_requests">): Partial<Row<"start_requests">> => (row.runTrigger ? { runPaused: true } : { httpPaused: true, ...(row.githubEvent && { githubPaused: true }) });
 
 type LaunchSpec = Parameters<Ports["backend"]["launch"]>[0];
 
@@ -81,12 +84,11 @@ function refuseStart(
   ports.store.change((tx) => {
     const current = tx.table("start_requests").get(id);
     if (current?.state !== "checking") return;
-    const held = hold && current.httpTrigger && !current.checkStopping;
+    const held = hold && (current.httpTrigger || current.runTrigger) && !current.checkStopping;
     tx.table("start_requests").replace(current, { ...current, ...extra, ...(held ? { state: "held", reason: problem } : { state: "refused", problem }) });
-    if (current.httpTrigger) {
-      changed(tx, ports.clock.now(), "triggers");
-      if (held && !extra?.httpPaused) recordHttpTrust(tx, ports.clock, current, false);
-    }
+    if (current.httpTrigger) changed(tx, ports.clock.now(), "triggers");
+    if (held && !extra?.httpPaused && !extra?.runPaused) recordTriggerTrust(tx, ports.clock, current, false);
+    runStartChanged(tx, ports.clock, current);
     recordScheduleStartResult(tx, ports.clock.now(), current, { outcome: "failed", reason: problem });
     if (cleanup) enqueueCleanup(tx, cleanup.execution, cleanup.disposition);
     if (deleteFile) enqueueDeleteFile(tx, deleteFile.file, deleteFile.execution, deleteFile.owner, deleteFile.epoch);
@@ -124,14 +126,16 @@ export async function deleteCheckFile({ backend }: Pick<Ports, "backend">, job: 
 export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId): void {
   const rows = pipeline ? tx.table("start_requests").find({ pipeline }) : tx.table("start_requests").find();
   for (const row of rows) {
-    if ((row.state === "held" && (!pipeline || row.httpTrigger)) || row.state === "pending") {
+    if ((row.state === "held" && (!pipeline || row.httpTrigger || row.runTrigger)) || row.state === "pending") {
       tx.table("start_requests").replace(row, { ...row, state: "refused", problem: pipeline ? "The pipeline was deleted." : "Stopped." });
       if (row.httpTrigger) changed(tx, clock.now(), "triggers");
+      runStartChanged(tx, clock, row);
       continue;
     }
     if (row.state !== "checking") continue;
     if (!row.checkExecution) {
       if (row.httpTrigger) changed(tx, clock.now(), "triggers");
+      runStartChanged(tx, clock, row);
       tx.table("start_requests").replace(row, {
         ...row,
         state: "refused",
@@ -200,7 +204,7 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   const { req, pipeline, saved, trusted } = loaded;
   const stopping = Boolean(req.checkStopping || !pipeline || pipeline.removedAt !== undefined || !saved);
   const trust = trustRules.of(req.origin);
-  const hold = !stopping && !!req.httpTrigger && trust.trust !== "trusted";
+  const hold = !stopping && !!(req.httpTrigger || req.runTrigger) && trust.trust !== "trusted";
   const stopReason = hold ? trust.because : !pipeline || pipeline.removedAt !== undefined ? "The pipeline was deleted." : "Stopped.";
 
   if (stopping || hold || !saved) {
@@ -227,8 +231,8 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     );
   }
 
-  if (req.httpTrigger && req.untapped && !req.checkExecution && pipeline && services.system.pausedAt(pipeline.project, clock.now()))
-    return refuseStart(ports, startId, "Runvo was paused.", { httpPaused: true, ...(req.githubEvent && { githubPaused: true }) }, undefined, undefined, true);
+  if ((req.httpTrigger || req.runTrigger) && req.untapped && !req.checkExecution && pipeline && services.system.pausedAt(pipeline.project, clock.now()))
+    return refuseStart(ports, startId, "Runvo was paused.", heldByPause(req), undefined, undefined, true);
 
   const repoUrl = req.repo;
   const ref = req.ref;
@@ -237,7 +241,7 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   if (!parsed.ok) return refuseStart(ports, startId, parsed.problems[0]?.text ?? "The repository URL is invalid.");
   if (!isValidGitRef(ref)) return refuseStart(ports, startId, "The repository ref is invalid.");
 
-  if (!store.read((tx) => isTrustedRepo(tx, trusted, parsed.value.url, req))) {
+  if (!isTrustedRepo(trusted, parsed.value.url, req)) {
     const verdict = trustRules.of({
       starter: req.origin.starter,
       code: { repositoryListed: false, sameRepository: true, onBranch: false },
@@ -523,6 +527,7 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
       recordScheduleStartResult(tx, ports.clock.now(), current, { outcome, reason: problem });
     };
     if (current.httpTrigger) changed(tx, ports.clock.now(), "triggers");
+    runStartChanged(tx, ports.clock, current);
     if (current.checkStopping) return refuseIt("Stopped.");
     const pipeline = tx.table("pipelines").get(current.pipeline);
     if (!pipeline || pipeline.removedAt !== undefined) return refuseIt("The pipeline was deleted.");
@@ -533,27 +538,27 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
         return refuseIt("The GitHub trigger changed or is unavailable.");
       }
     }
+    if (current.runTrigger && !tx.table("triggers").get(current.runTrigger)?.on) return refuseIt("The run trigger was switched off.");
     const trust = trustRules.of(current.origin);
-    const trustProblem = !isTrustedRepo(tx, tx.table("settings").get(trustedReposKey(pipeline.project))?.value, repoUrl, current)
+    const trustProblem = !isTrustedRepo(tx.table("settings").get(trustedReposKey(pipeline.project))?.value, repoUrl, current)
       ? "The repository isn't on the project's trusted list."
-      : current.httpTrigger && trust.trust !== "trusted"
+      : (current.httpTrigger || current.runTrigger) && trust.trust !== "trusted"
         ? trust.because
         : undefined;
     if (trustProblem) {
       if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile);
       tx.table("start_requests").replace(current, { ...current, state: "held", reason: trustProblem, checkExecution: undefined, checkAdmitted: false });
-      recordHttpTrust(tx, ports.clock, current, false);
+      recordTriggerTrust(tx, ports.clock, current, false);
       return;
     }
     if (current.untapped && services.system.pausedAt(pipeline.project, ports.clock.now())) {
-      if (!current.httpTrigger) return refuseIt("Runvo was paused.");
+      if (!current.httpTrigger && !current.runTrigger) return refuseIt("Runvo was paused.");
       if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile);
       tx.table("start_requests").replace(current, {
         ...current,
         state: "held",
         reason: "Runvo was paused.",
-        httpPaused: true,
-        ...(current.githubEvent && { githubPaused: true }),
+        ...heldByPause(current),
         checkExecution: undefined,
         checkAdmitted: false,
       });
@@ -564,7 +569,7 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
       if (!schedule || schedule.removedAt !== undefined) return refuseIt("The schedule was deleted.");
       if (!schedule.on) return refuseIt("The schedule was switched off.");
     }
-    recordHttpTrust(tx, ports.clock, current, true);
+    recordTriggerTrust(tx, ports.clock, current, true);
     const queueKey = queueKeyOf(current.pipeline, compiled, current.inputs);
     if (!queueKey.ok) return refuseIt(queueKey.problems[0]?.text ?? "Invalid concurrency key.", "failed");
     if (queueKey.value !== undefined && compiled.pipeline.concurrency?.on_conflict === "skip") {
@@ -607,6 +612,7 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
       checkExecution: undefined,
       checkAdmitted: false,
     });
+    runStartChanged(tx, ports.clock, current, run);
     recordScheduleStartResult(tx, ports.clock.now(), current, { outcome: "started", reason: "Started.", run });
   });
 }

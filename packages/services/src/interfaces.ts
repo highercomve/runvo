@@ -28,6 +28,7 @@ export type StartRequest = {
   startKey: string;
   origin: c.Origin;
   tapped: boolean;
+  endedStates?: c.RunTriggerEnding[];
 };
 /** From "something wants a run" to a run or a refusal: inputs, commit, trust, approval, pause, waiting line. */
 export interface Starts extends Handles<"start"> {

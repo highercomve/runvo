@@ -795,3 +795,23 @@ describe("Round-trip property test", () => {
     }
   });
 });
+
+test("reuse is accepted for writable scripts with file patterns and without results or credentials", () => {
+  const reuse = "    reuse: { files: [bun.lock, 'packages/*/package.json'] }\n";
+  const yaml = (step: string, later = "") => `version: 1\nname: Dependencies\nsteps:\n${step}${reuse}${later}`;
+  const script = "  - id: install\n    type: script\n    image: alpine:3\n    run: bun install\n";
+  expect(pipelineText.read(yaml(script))).toMatchObject({ ok: true });
+  expect(pipelineText.read(yaml(script.replace("run: bun install", 'run: "bun install # RUNVO_OUTPUT is unused"')))).toMatchObject({ ok: true });
+  for (const [text, problem] of [
+    [yaml(`${script}    secrets: [TOKEN]\n`), "secrets"],
+    [yaml(`${script}    workspace: read_only\n`), "writable workspace"],
+    [yaml("  - id: install\n    type: agent\n    agent: claude\n    prompt: Install dependencies\n"), "Only script steps"],
+    [yaml(script, '  - id: next\n    type: script\n    image: alpine:3\n    run: echo ready\n    env: { BASE: "${{ steps.install.output }}" }\n'), "cannot provide output"],
+    [yaml(script).replace("bun.lock", "../bun.lock"), "workspace-relative"],
+    [yaml(script).replace("bun.lock, 'packages/*/package.json'", ""), "at least"],
+  ] as const) {
+    const read = pipelineText.read(text);
+    expect(read.ok).toBe(false);
+    if (!read.ok) expect(read.problems.map(({ text }) => text).join(" ")).toContain(problem);
+  }
+});

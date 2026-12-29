@@ -4,6 +4,7 @@ import { chmod, chown, lstat, mkdir, open, readdir, readFile, readlink, realpath
 import { join, posix, relative } from "node:path";
 import type { ExecutionId, FileId, Result } from "@runvo/core";
 import { id, ok, reached, refuse } from "@runvo/core";
+import type { LaunchSpec, PublishedWorkspace } from "@runvo/protocol";
 import { SHIM_FOLDER } from "@runvo/protocol";
 import type { RunnerSettings, StartHelper, StepFiles } from "../interfaces";
 import { Refused } from "../start/docker";
@@ -83,9 +84,10 @@ function overlaps(left: string, right: string): boolean {
   return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
 }
 
-async function layerHash(upper: string, lowerHash: string): Promise<string> {
+async function layerHash(upper: string, lowerHash: string) {
   const hash = createHash("sha256").update(lowerHash);
   const links = new Map<bigint, string>();
+  let bytes = 0;
   await walkFiles(upper, async (path, name, info) => {
     const encoded = name.toString("base64");
     hash.update(JSON.stringify([encoded, Number(info.mode), String(info.rdev)]));
@@ -97,11 +99,12 @@ async function layerHash(upper: string, lowerHash: string): Promise<string> {
       return;
     }
     if (info.nlink > 1n) links.set(info.ino, encoded);
+    bytes += Number(info.blocks) * 512;
     hash.update(JSON.stringify(String(info.size)));
     await using file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk);
   });
-  return hash.digest("hex");
+  return { hash: hash.digest("hex"), bytes };
 }
 
 export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper): StepFiles {
@@ -134,14 +137,14 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     }
   };
 
-  const runHelper = async (mode: Parameters<typeof helperCommand>[0], limit: number, mounts: Mount[]): Promise<Result<string>> => {
+  const runHelper = async (mode: Parameters<typeof helperCommand>[0], limit: number, mounts: Mount[], patterns?: string[]): Promise<Result<string>> => {
     // Helpers of an earlier runner must be gone before this runner reuses staging.
     const { code, output } = await startHelper({
-      command: helperCommand(mode, limit),
+      command: helperCommand(mode, limit, patterns),
       mounts,
       seconds: 30 * 60,
       ...(mode === "sanitize" && { overlayMaintenance: "clean" }),
-      ...((mode === "scan" || mode === "delta") && overlay && { overlayMaintenance: "read" }),
+      ...((mode === "scan" || mode === "delta" || mode === "reuse") && overlay && { overlayMaintenance: "read" }),
     });
     const lines = output.trim().split("\n");
     if (code === 0) {
@@ -154,6 +157,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     if (code === 4) return refuse("invalid", `There are more than ${artifactCount} artifacts.`);
     if (code === 2) return refuse("unavailable", "The disk is full.");
     const path = output.trim();
+    if (code === 7) return refuse("not_found", `Reuse file or pattern ${path} did not match a file.`);
     return refuse("invalid", path.startsWith('"') && path.endsWith('"') && path.length < 5_000 ? `Cannot use ${path}.` : `The file helper could not ${mode} the files.`);
   };
 
@@ -194,19 +198,28 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     throw new Error("Invalid workspace input.");
   };
 
+  const sharedOf = async (folder: string) => {
+    const source = await readNote(join(folder, "shared"));
+    if (!source) return undefined;
+    const layer = generation(fileId.parse(source));
+    return (await statIfPresent(join(layer, "upper"))) ? layer : undefined;
+  };
+
   const lowersOf = async (folder: string) => {
+    const visited = new Set<string>();
     const paths: string[] = [];
     let current = folder;
     if (!(await statIfPresent(root))?.isDirectory()) return undefined;
     const realRoot = await realpath(root);
     for (;;) {
+      if (visited.has(current)) throw new Error("Circular workspace layers.");
+      visited.add(current);
       if (!(await statIfPresent(current))?.isDirectory()) return undefined;
       if ((await realpath(current)) !== join(realRoot, relative(root, current))) throw new Error("A workspace path contains a symbolic link.");
       const lower = await lowerOf(current);
-      const path = join(current, lower ? "upper" : "workspace");
+      const path = join((await sharedOf(current)) ?? current, lower ? "upper" : "workspace");
       if (!(await statIfPresent(path))?.isDirectory()) return undefined;
-      if (paths.includes(path)) throw new Error("Circular workspace layers.");
-      paths.push(path);
+      if (!paths.includes(path)) paths.push(path);
       const compacted = join(current, "squashed");
       if ((await statIfPresent(compacted))?.isDirectory()) paths.push(compacted);
       if (!lower) return paths;
@@ -254,8 +267,9 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
       const baseline = await readNote(join(folder, "baseline"));
       const base = baseline ? ok(parseUsage(baseline)) : await usageOf(name, lower);
       if (!base.ok) return base;
-      const upper = join(folder, "upper");
-      if (!(await readdir(upper)).length) {
+      const shared = await sharedOf(folder);
+      const upper = join(shared ?? folder, "upper");
+      if (!shared && !(await readdir(upper)).length) {
         result = ok(`${base.value.bytes} ${base.value.entries}`);
       } else {
         const measure = (before: Mount) => withView(name, folder, "/source", (source) => runHelper("delta", 0, [before, source, mount(upper, "/upper", true)]));
@@ -308,7 +322,23 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
       const history = await readNote(join(folder, "history"));
       const base = history ? ok(history) : await hashOf(lower);
       if (!base.ok) return base;
-      hash = await layerHash(join(folder, "upper"), base.value);
+      const shared = await sharedOf(folder);
+      if (shared || (await readNote(join(folder, "reuse-key")))) {
+        const receipt = join(shared ?? folder, "layer");
+        let saved = await readNote(receipt);
+        if (!saved) {
+          if (shared) throw new Error("The reused layer has no receipt.");
+          const layer = await layerHash(join(folder, "upper"), "");
+          saved = `${layer.hash} ${layer.bytes}`;
+          await saveNote(receipt, saved);
+        }
+        hash = createHash("sha256")
+          .update(base.value)
+          .update(saved.split(" ")[0] ?? "")
+          .digest("hex");
+      } else {
+        hash = (await layerHash(join(folder, "upper"), base.value)).hash;
+      }
     } else {
       const measured = await helper("hash", workspaceLimit, join(folder, "workspace"));
       if (!measured.ok) return measured;
@@ -325,6 +355,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     const base = attempt(execution);
     const target = copy(execution);
     if (await statIfPresent(target)) return ok(null);
+    if (from && (await statIfPresent(join(from.folder, "no-copy")))) return refuse("unavailable", "A shared workspace must use Docker layers.");
     await directory(attempts);
     await directory(base);
     const staging = join(base, "copying");
@@ -354,7 +385,41 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
 
   const members = async (folder: string) => ((await statIfPresent(folder)) ? await readdir(folder) : []);
 
-  const prepareOverlay = async (execution: ExecutionId, input: Input, limit: number, from: string): Promise<Result<Mount | undefined>> => {
+  const compactInput = async (execution: ExecutionId, input: Input, paths: string[], staging: string, sharedInput: boolean, top?: string) => {
+    const complete = paths.at(-1);
+    const stack = top ? [top, ...paths] : paths;
+    if (
+      !overlay ||
+      !complete ||
+      paths.length < 2 ||
+      (stack.length <= 20 &&
+        (await overlay.fits(
+          stack.map((path) => relative(root, path)),
+          relative(root, copy(execution)),
+          relative(root, workPath(execution)),
+        )))
+    )
+      return ok({ paths, lower: undefined });
+    const inside = (path: string) => join("/files", relative(root, path));
+    const { code, output } = await startHelper({
+      command: compactCommand(paths.slice(0, -1).map(inside), inside(join(staging, "squashed")), sharedInput),
+      mounts: [overlayMount(settings.filesVolume, "/files", false)],
+      overlayMaintenance: "compact",
+      seconds: 30 * 60,
+    });
+    if (code || output.trim() !== helperDone) return refuse("unavailable", "The workspace layers could not be joined.");
+    const basePath = relative(root, complete).split("/");
+    const baseKind = basePath[0] === "generations" ? "generation" : "attempt";
+    const history = await hashOf(input.folder);
+    if (!history.ok) return history;
+    const measured = await usageOf(`${execution}-size`, input.folder);
+    if (!measured.ok) return measured;
+    await writeFile(join(staging, "history"), history.value, { flag: "wx" });
+    await writeFile(join(staging, "baseline"), `${measured.value.bytes} ${measured.value.entries}`, { flag: "wx" });
+    return ok({ paths: [join(copy(execution), "squashed"), complete], lower: `${baseKind} ${basePath[1]}` });
+  };
+
+  const prepareOverlay = async (execution: ExecutionId, input: Input, limit: number, from: string, sharedInput: boolean): Promise<Result<Mount | undefined>> => {
     if (!overlay) return ok(undefined);
     const paths = await lowersOf(input.folder);
     const first = paths?.[0];
@@ -396,40 +461,14 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     await chmod(upper, info.mode & 0o7777);
     await utimes(upper, info.atime, info.mtime);
     await saveNote(join(staging, "lower"), `${from} ${limit}`);
-    const complete = paths.at(-1);
-    let mountPaths = paths;
-    if (
-      complete &&
-      paths.length > 2 &&
-      (paths.length > 20 ||
-        !(await overlay.fits(
-          paths.map((path) => relative(root, path)),
-          relative(root, saved),
-          relative(root, work),
-        )))
-    ) {
-      const inside = (path: string) => join("/files", relative(root, path));
-      const { code, output } = await startHelper({
-        command: compactCommand(paths.slice(0, -1).map(inside), inside(join(staging, "squashed"))),
-        mounts: [overlayMount(settings.filesVolume, "/files", false)],
-        overlayMaintenance: "compact",
-        seconds: 30 * 60,
-      });
-      if (code || output.trim() !== helperDone) {
-        await discard();
-        return ok(undefined);
-      }
-      mountPaths = [join(saved, "squashed"), complete];
-      const basePath = relative(root, complete).split("/");
-      const baseKind = basePath[0] === "generations" ? "generation" : "attempt";
-      from = `${baseKind} ${basePath[1]}`;
-      const history = await hashOf(input.folder);
-      if (!history.ok) return history;
-      await writeFile(join(staging, "history"), history.value, { flag: "wx" });
-      const measured = await usageOf(`${execution}-size`, input.folder);
-      if (!measured.ok) return measured;
-      await writeFile(join(staging, "baseline"), `${measured.value.bytes} ${measured.value.entries}`, { flag: "wx" });
+    if (sharedInput) await saveNote(join(staging, "no-copy"), "");
+    const compacted = await compactInput(execution, input, paths, staging, sharedInput);
+    if (!compacted.ok) {
+      await discard();
+      return compacted.problems[0]?.code === "unavailable" && !sharedInput ? ok(undefined) : compacted;
     }
+    const { paths: mountPaths, lower } = compacted.value;
+    from = lower ?? from;
     await saveNote(join(staging, "lower"), `${from} ${limit}`);
     if (input.input) await writeFile(join(staging, "input"), input.input, { flag: "wx" });
     await saveCopy(execution, staging);
@@ -457,13 +496,58 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     }
   };
 
+  const reuseKey = async (spec: LaunchSpec, input: Input) => {
+    const { execution, reuse, image, env, hosts, limits, script } = spec;
+    if (!reuse) throw new Error("Reuse is missing.");
+    const found = await withView(`${execution}-reuse`, input.folder, "/source", (view) => runHelper("reuse", workspaceLimit, [view], reuse.files));
+    if (!found.ok) return found;
+    if (!/^[0-9a-f]{64}$/.test(found.value)) return refuse("unavailable", "The file helper returned an invalid reuse hash.");
+    return ok(
+      createHash("sha256")
+        .update(JSON.stringify([reuse.project, reuse.trusted, reuse.definition, image, script, Object.entries(env).sort(), hosts, limits, found.value]))
+        .digest("hex"),
+    );
+  };
+
+  const availableLayer = async (source: FileId, key: string) => {
+    const folder = generation(source);
+    return (
+      !!(await statIfPresent(join(folder, "upper")))?.isDirectory() &&
+      !(await statIfPresent(join(folder, "discarded"))) &&
+      (await readNote(join(folder, "reuse-key"))) === key &&
+      !!(await statIfPresent(join(folder, "layer")))
+    );
+  };
+
+  const attachShared = async (execution: ExecutionId, from: FileId, source: FileId, key: string, limit: number) => {
+    if (!(await availableLayer(source, key))) return ok(false);
+    const staging = join(attempt(execution), "copying");
+    await removeTree(staging);
+    await directory(staging);
+    const input = { folder: generation(from), input: from };
+    const paths = await lowersOf(input.folder);
+    if (!paths) return refuse("not_found", "The step's input files are missing.");
+    const compacted = await compactInput(execution, input, paths, staging, true, join(generation(source), "upper"));
+    if (!compacted.ok) return compacted;
+    await writeFile(join(staging, "lower"), `${compacted.value.lower ?? `generation ${from}`} ${limit}`);
+    await writeFile(join(staging, "input"), from);
+    await writeFile(join(staging, "shared"), source);
+    await writeFile(join(staging, "no-copy"), "");
+    await writeFile(join(staging, "quiet"), "");
+    await saveCopy(execution, staging);
+    return ok(true);
+  };
+
+  const hashing = new Map<ExecutionId, string>();
   const references = async () => {
-    const used = new Set<string>();
+    const used = new Set(hashing.values());
     const abandoned: { entry: string; data: string; name: string }[] = [];
     const visit = async (entry: string, data: string, name: string) => {
       if (await statIfPresent(join(entry, "discarded"))) abandoned.push({ entry, data, name });
       const lower = await lowerOf(data);
       if (lower) used.add(lower);
+      const shared = await readNote(join(data, "shared"));
+      if (shared) used.add(generation(fileId.parse(shared)));
       if (entry !== data) {
         const staging = await lowerOf(join(entry, "copying"));
         if (staging) used.add(staging);
@@ -518,6 +602,22 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
 
   const abandon = async (folder: string) => {
     if (await statIfPresent(folder)) await saveNote(join(folder, "discarded"), "");
+  };
+
+  const saveUpper = async (workspace: string, own: FileId, key: string) => {
+    const layer = generation(own);
+    await directory(layer);
+    const upper = join(workspace, "upper");
+    if (await statIfPresent(upper)) {
+      await saveNote(join(layer, "reuse-key"), key);
+      await saveNote(join(layer, "layer"), await readFile(join(workspace, "layer"), "utf8"));
+      // The local upper still works if a crash interrupts the rename.
+      await saveNote(join(workspace, "shared"), own);
+      await rename(upper, join(layer, "upper"));
+    }
+    await syncDirectory(layer);
+    await syncDirectory(workspace);
+    await syncDirectory(generations);
   };
 
   const sealLayer = async (execution: ExecutionId, path: string) => {
@@ -596,15 +696,28 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
   return {
     hasWorkspace: async (file) => !!(await lowersOf(generation(file))),
     prepare: (spec, volumes) =>
-      separate(spec.execution, () =>
-        withInputs(async () => {
-          try {
+      separate(spec.execution, async () => {
+        const { from } = spec.files;
+        let key: string | undefined;
+        try {
+          if (spec.reuse) {
+            if (from === "empty" || from === "none") return refuse("not_found", `Reuse file or pattern ${JSON.stringify(spec.reuse.files[0])} did not match a file.`);
+            const folder = generation(from);
+            await withInputs(async () => {
+              hashing.set(spec.execution, folder);
+            });
+            const found = await reuseKey(spec, { folder });
+            if (!found.ok) return found;
+            if (!overlay) return refuse("unavailable", "Reuse needs Docker workspace layers.");
+            key = found.value;
+          }
+          return await withInputs(async () => {
             const workspace = spec.files.from !== "none";
             const saved = copy(spec.execution);
             const base = attempt(spec.execution);
             const results = join(base, "results");
             const cliOnly = spec.ask !== undefined;
-            const mounts = cliOnly ? [] : [mount(results, resultsMount)];
+            const mounts = cliOnly ? [] : [mount(results, resultsMount, !!spec.reuse)];
             const paths = ["/tmp", "/home/agent"];
             const supplied = [resultsMount, stepWorkingDirectory, "/siblings", ...(spec.agent ? [SHIM_FOLDER] : []), ...paths];
             for (const volume of volumes) {
@@ -625,6 +738,19 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             const limit = Math.min(spec.limits.diskMb * 1_000_000, workspaceLimit);
             await directory(attempts);
             await directory(base);
+            const sharedInput = !!input && !!(await statIfPresent(join(input.folder, "no-copy")));
+            const candidate = key && spec.reuse?.candidates[key];
+            if (key && candidate && from !== "empty" && from !== "none") {
+              const attached = await attachShared(spec.execution, from, candidate, key, limit);
+              if (!attached.ok) return attached;
+              if (attached.value) {
+                await directory(results, true);
+                await directory(join(results, "artifacts"), true);
+                await syncTree(results);
+                await syncDirectory(base);
+                return ok({ mounts: [], reused: true as const });
+              }
+            }
             await saveNote(join(base, "siblings"), String(workspace ? Object.keys(spec.files.siblings).length : 0));
             const pinned = new Set<string>();
             if (workspace) {
@@ -633,10 +759,13 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
                 const view = await readView(`${spec.execution}-sibling-${index}`, generation(file), `/siblings/${step}`);
                 if (!view) return refuse("not_found", `The files of sibling "${step}" are missing.`);
                 mounts.push(view);
+                pinned.add(file);
               }
             }
-            const overlaid = !readsInput && input ? await prepareOverlay(spec.execution, input, limit, resume ? `attempt ${resume}` : `generation ${from}`) : ok(undefined);
+            const overlaid = !readsInput && input ? await prepareOverlay(spec.execution, input, limit, resume ? `attempt ${resume}` : `generation ${from}`, sharedInput || !!key) : ok(undefined);
             if (!overlaid.ok) return overlaid;
+            if ((key || (sharedInput && !readsInput)) && !overlaid.value) return refuse("unavailable", "Docker could not mount the workspace layers.");
+            if (key) await saveNote(join(saved, "reuse-key"), key);
             if (readsInput && input) {
               const source = await readView(`${spec.execution}-input`, input.folder, "/source");
               if (!source) return refuse("not_found", "The step's input files are missing.");
@@ -654,7 +783,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
               if (!prepared.ok) return prepared;
             }
             if (pinned.size) await saveNote(join(base, "mounts"), [...pinned].join("\n"));
-            await saveNote(join(base, "siblings"), String(workspace ? Object.keys(spec.files.siblings).length : 0));
+
             await directory(results, true);
             await directory(join(results, "artifacts"), true);
 
@@ -670,11 +799,18 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
               mounts.push(mount(folder, path));
             }
             return ok({ mounts });
-          } catch (error) {
-            return failed(error, "The step's folders could not be prepared.");
-          }
-        }),
-      ),
+          });
+        } catch (error) {
+          return failed(error, "The step's folders could not be prepared.");
+        } finally {
+          if (hashing.has(spec.execution))
+            await withInputs(async () => {
+              const folder = hashing.get(spec.execution);
+              hashing.delete(spec.execution);
+              if (folder && (await statIfPresent(join(folder, "discarded")))) await sweep();
+            });
+        }
+      }),
 
     sync: (execution) =>
       separate(execution, async () => {
@@ -708,9 +844,16 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           const staged = join(base, "collecting");
           const collected = join(base, "collected");
           if (!(await statIfPresent(collected))) {
+            const saved = copy(execution);
+            const source = join(base, "results");
+            if ((await readNote(join(saved, "reuse-key"))) || (await readNote(join(saved, "shared")))) {
+              const reports = await statIfPresent(join(source, "artifacts"));
+              if ((await statIfPresent(join(source, "output"))) || (reports && (!reports.isDirectory() || (await readdir(join(source, "artifacts"))).length))) {
+                return refuse("invalid", "A step with reuse cannot write output or artifacts.");
+              }
+            }
             await removeTree(staged);
             await directory(staged, true);
-            const source = join(base, "results");
             await repairAccess(source, false);
             const result = await helper("collect", artifactLimit, source, staged);
             if (!result.ok) {
@@ -753,7 +896,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
         }
       }),
 
-    publish: (execution, as) =>
+    publish: (execution, as, candidates) =>
       separate(execution, () =>
         withInputs(async () => {
           try {
@@ -763,7 +906,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             const target = generation(as);
             const moved = await move(source, target, execution, async (path, moving) => {
               const receipt = join(path, "hash");
-              if (!moving) return ok(await readFile(receipt, "utf8"));
+              if (!moving) return (await statIfPresent(receipt)) ? ok(await readFile(receipt, "utf8")) : hashOf(path);
               const lower = await lowerOf(path);
               if (lower) {
                 if (!(await statIfPresent(join(path, "quiet")))) await sealLayer(execution, path);
@@ -780,7 +923,41 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
               }
               return hash;
             });
-            return moved.ok ? ok({ hash: moved.value }) : moved;
+            if (!moved.ok) return moved;
+            const value: PublishedWorkspace = { hash: moved.value };
+            const [kind, lower, limit] = (await readNote(join(target, "lower")))?.split(" ") ?? [];
+            if (kind === "generation") value.lower = fileId.parse(lower);
+            const key = await readNote(join(target, "reuse-key"));
+            let shared = await readNote(join(target, "shared"));
+            const own = fileId.parse(execution);
+            if (key && candidates && (!shared || shared === own)) {
+              const candidate = candidates[key];
+              if (candidate && candidate !== own && (await availableLayer(candidate, key))) {
+                await removeTree(join(target, "hash"));
+                await removeTree(join(target, "usage"));
+                await saveNote(join(target, "shared"), candidate);
+                shared = candidate;
+              } else {
+                await saveUpper(target, own, key);
+                shared = own;
+              }
+            }
+            if (key && shared && shared !== own) {
+              const checked = await within(`${execution}-size`, target, Number(limit));
+              if (!checked.ok) return checked;
+              const hash = await hashOf(target);
+              if (!hash.ok) return hash;
+              value.hash = hash.value;
+              await removeOwned(join(target, "upper"));
+              await syncDirectory(target);
+              await abandon(generation(own));
+              await sweep();
+            }
+            if (shared && (!key || shared !== own)) value.reuse = { from: fileId.parse(shared), ...(key && { installed: true as const }) };
+            else if (key && candidates) {
+              value.reuse = { key, bytes: Number((await readFile(join(target, "layer"), "utf8")).split(" ")[1]) };
+            }
+            return ok(value);
           } catch (error) {
             return failed(error, "The step's files could not be published.");
           }
@@ -795,12 +972,14 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             const target = copy(to);
             if (!(await statIfPresent(source)) && (await statIfPresent(target))) {
               if (!(await owns(target, to))) return refuse("changed_meanwhile", "These files belong to a different step.");
+              if (await readNote(join(target, "reuse-key"))) await abandon(generation(fileId.parse(to)));
               await syncDirectory(attempt(to));
               if (await statIfPresent(generations)) await syncDirectory(generations);
               return ok(null);
             }
             if ((await references()).used.has(source)) return refuse("unavailable", "The step's workspace is still in use.");
             const moved = await move(source, target, to, undefined, true);
+            if (moved.ok && (await readNote(join(target, "reuse-key")))) await abandon(generation(fileId.parse(to)));
             return moved.ok ? ok(null) : moved;
           } catch (error) {
             return failed(error, "The step's files could not be taken back.");
@@ -857,7 +1036,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           const base = attempt(what.execution);
           if (!(await statIfPresent(base))) return;
           const count = Number((await readNote(join(base, "siblings"))) ?? 0);
-          const names = [what.execution, `${what.execution}-input`, `${what.execution}-copy`, `${what.execution}-size`, `${what.execution}-size-before`];
+          const names = [what.execution, `${what.execution}-input`, `${what.execution}-copy`, `${what.execution}-size`, `${what.execution}-size-before`, `${what.execution}-reuse`];
           for (let index = 0; index < count; index++) names.push(`${what.execution}-sibling-${index}`);
           let released = true;
           for (const name of names) if (overlay && !(await overlay.remove(name))) released = false;

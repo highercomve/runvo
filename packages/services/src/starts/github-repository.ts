@@ -1,5 +1,5 @@
 import type { ProjectId } from "@runvo/core";
-import type { Ports, ReadTx, Row } from "@runvo/ports";
+import type { Ports, Row } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { githubRepositoryId } from "../triggers/github-provider";
 
@@ -17,13 +17,11 @@ function githubRepo(value: unknown, repoUrl: string) {
   return entries.find((item) => listedRepo(item) && item.url === repoUrl && item.origin === URL.parse(repoUrl)?.origin);
 }
 
-export function isTrustedRepo(tx: ReadTx, value: unknown, repoUrl: string, req: Row<"start_requests">): boolean {
+/** An event starts only from a repository whose id was approved. The owner's own starts also accept an approval by address, as saved before ids existed. */
+export function isTrustedRepo(value: unknown, repoUrl: string, req: Row<"start_requests">): boolean {
   const pinned = githubRepo(value, repoUrl);
   if (req.githubEvent) return listedRepo(pinned) && pinned.id === req.githubRepositoryId;
-  if (listedRepo(pinned)) return true;
-  const url = URL.parse(repoUrl);
-  if (!url || url.hostname === "github.com" || tx.table("connections").find({ kind: "github", address: url.origin }).length > 0) return false;
-  return Array.isArray(value) && value.includes(repoUrl);
+  return listedRepo(pinned) || (Array.isArray(value) && value.includes(repoUrl));
 }
 
 export async function checkGitHubRepository(services: Services, store: Ports["store"], trusted: unknown, repoUrl: string, req: Row<"start_requests">, checkoutToken?: string) {

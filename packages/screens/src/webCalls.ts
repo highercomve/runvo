@@ -4,9 +4,10 @@ import type { PipelineId, Problem, ProjectId, Result } from "@runvo/core";
 import { box } from "./box";
 
 type Target = { project: ProjectId; pipeline: PipelineId };
+export const openWebCalls = (client: Client, target: Target) => openTriggerList(client, target, "http");
 type State = { items: TriggerView[]; loaded: boolean; more: boolean; saving: boolean; problems: Problem[] };
 
-export function openWebCalls(client: Client, target: Target, kind: "http" | "github" = "http") {
+export function openTriggerList(client: Client, target: Target, kind: "http" | "github" | "run") {
   const state = box<State>({ items: [], loaded: false, more: false, saving: false, problems: [] });
   const pages = new Map<string | undefined, { now(): Loaded<Operations["trigger.list"]["out"]>; close(): void }>();
   let pageCount = 1;

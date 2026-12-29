@@ -1,17 +1,15 @@
-import type { TriggerView, WebCall } from "@runvo/api";
+import type { TriggerView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { InputRule, PipelineId, ProjectId, Value } from "@runvo/core";
 import { openWebCalls, showHiddenChars } from "@runvo/screens";
-import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { ProblemsList } from "./components";
+import { TriggerStart } from "./TriggerStart";
 import { useScreen } from "./useScreen";
 
 type Draft = { item?: TriggerView; name: string; proof: "bearer" | "hmac"; outside: boolean; paths: Record<string, string> };
 const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
-const results = { pending: "Received", checking: "Checking code", held: "Held", refused: "Refused", skipped: "Skipped", started: "Started" };
-
 function fieldPath(paths: unknown, name: string): string | undefined {
   const path = typeof paths === "object" && paths ? Object.getOwnPropertyDescriptor(paths, name)?.value : undefined;
   return typeof path === "string" ? path : undefined;
@@ -49,41 +47,6 @@ function curl(address: string, settings: TriggerView["settings"], rules: Record<
   );
 }
 
-export function Call({ call, release }: { call: WebCall; release: (start: boolean) => void }) {
-  return (
-    <li className="space-y-2 border-t pt-2 break-words" style={border}>
-      <div className="flex flex-wrap gap-x-2">
-        <time dateTime={new Date(call.at).toISOString()}>{new Date(call.at).toLocaleString()}</time>
-        {call.event ? <span>{call.event}</span> : null}
-        {call.reason === "Connected." ? null : <strong>{results[call.state]}</strong>}
-        {call.run ? (
-          <Link to="/runs/$runId" params={{ runId: call.run }} className="underline">
-            View run
-          </Link>
-        ) : null}
-      </div>
-      {call.reason ? <p>{showHiddenChars(call.reason)}</p> : null}
-      {call.state === "held" ? (
-        <>
-          {call.inputs && Object.keys(call.inputs).length > 0 ? (
-            <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{showHiddenChars(JSON.stringify(call.inputs, null, 2))}</pre>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            {call.canStart ? (
-              <button type="button" className={button} onClick={() => release(true)}>
-                Start held call
-              </button>
-            ) : null}
-            <button type="button" className={button} onClick={() => release(false)}>
-              Discard held call
-            </button>
-          </div>
-        </>
-      ) : null}
-    </li>
-  );
-}
-
 export function WebCallsSection({ client, project, pipeline, inputRules }: { client: Client; project: ProjectId; pipeline: PipelineId; inputRules: Record<string, InputRule> }) {
   const { screen, state } = useScreen(() => openWebCalls(client, { project, pipeline }), [client, project, pipeline]);
   const [draft, setDraft] = useState<Draft>();
@@ -112,9 +75,9 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
   async function save(value: Draft) {
     const result = await screen?.save({
       id: value.item?.id,
+      ...(!value.item && { on: true }),
       pipeline,
       kind: "http",
-      on: value.item?.on ?? true,
       settings: {
         name: value.name,
         proof: value.proof,
@@ -132,7 +95,7 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
   }
 
   async function rotate(item: TriggerView) {
-    const result = await screen?.save({ id: item.id, pipeline, kind: "http", on: item.on, settings: { ...item.settings, rotate: true } });
+    const result = await screen?.save({ id: item.id, pipeline, kind: "http", settings: { ...item.settings, rotate: true } });
     if (result?.ok && result.value.credential) setCredential({ value: result.value.credential, proof: item.settings.proof === "hmac" ? "hmac" : "bearer" });
   }
 
@@ -285,7 +248,7 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
           {item.calls?.length ? (
             <ul aria-label="Recent and held calls" className="space-y-2 text-xs">
               {item.calls.map((call) => (
-                <Call key={call.id} call={call} release={(start) => void screen?.release(call.id, start)} />
+                <TriggerStart key={call.id} call={call} release={(start) => void screen?.release(call.id, start)} />
               ))}
             </ul>
           ) : null}

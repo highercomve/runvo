@@ -746,3 +746,52 @@ test("backup and restore keep knowledge sources, uses, links and the search inde
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("backup retains run triggers and their history, and restore switches them off", async () => {
+  const base = makeTemp();
+  const src = setupSource(base);
+  try {
+    const project = id<"project">().parse(Bun.randomUUIDv7());
+    const trigger = id<"trigger">().parse(Bun.randomUUIDv7());
+    const target = id<"pipeline">().parse(Bun.randomUUIDv7());
+    const source = id<"pipeline">().parse(Bun.randomUUIDv7());
+    const follows = id<"run">().parse(Bun.randomUUIDv7());
+    const settings = { source, endings: ["succeeded"], inputs: { pull_request: { from: "steps.pr.output.number" } } };
+    const startKey = `run:${trigger}:${follows}`;
+    src.store.change((tx) => {
+      tx.table("triggers").add({ id: trigger, project, pipeline: target, kind: "run", on: true, runSource: source, settings, by: { service: "app", id: "test" } });
+      tx.table("start_requests").add({
+        id: startKey,
+        startKey,
+        pipeline: target,
+        version: 1,
+        runTrigger: trigger,
+        follows,
+        followDepth: 1,
+        inputs: { pull_request: 42 },
+        at: 100,
+        state: "pending",
+        by: { service: "trigger", id: trigger },
+        origin: { starter: "owner", code: { none: true }, text: [] },
+      });
+    });
+    const file = join(base, "run-triggers.rvb");
+    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    const extracted = join(base, "extracted");
+    const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
+    if (!verified.ok) throw new Error("Could not read the backup");
+    const database = join(extracted, "app", "app.db");
+    const installation = "restored";
+    expect(prepareRestoredStore({ database, installation, keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 1000 }).ok).toBe(true);
+    const store = openStore(database, 0, installation);
+    try {
+      expect(store.read((tx) => tx.table("triggers").get(trigger))).toMatchObject({ on: false, kind: "run", runSource: source, settings });
+      expect(store.read((tx) => tx.table("start_requests").get(startKey))).toMatchObject({ follows, state: "refused", problem: expect.stringContaining("restored") });
+    } finally {
+      store.close();
+    }
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

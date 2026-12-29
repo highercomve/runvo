@@ -28,10 +28,11 @@ import { startRun } from "../starts/request";
 import { changed } from "../system";
 import { makeGitHub } from "./github";
 import { makeHttp, webCalls } from "./http";
+import { runStarts, saveRunTrigger } from "./run";
 
 const PAGE = 50;
 const MISSED_GRACE_MS = 60_000;
-const NOT_YET_KIND = "This trigger kind comes later. Web calls, GitHub and schedules are available.";
+const NOT_YET_KIND = "This trigger kind comes later. Web calls, GitHub, schedules and run triggers are available.";
 
 function formatClock(ms: Time, timeZone: string): string {
   try {
@@ -313,6 +314,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       ...triggerView(row),
       ...((row.kind === "http" || row.kind === "github") && address && { address: `${address}/hooks/${row.id}` }),
       ...(tx && (row.kind === "http" || row.kind === "github") && { calls: webCalls(tx, row) }),
+      ...(tx && row.kind === "run" && { runStarts: runStarts(tx, row) }),
       ...(row.kind === "github" && { connected: row.githubConnected === true }),
     };
   };
@@ -355,7 +357,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
             .table("triggers")
             .find({ project, pipeline, kind })
             .filter((row) => row.removedAt === undefined && (!next || row.id < next));
-          const items = rows.slice(0, PAGE).map((row) => view(row, kind === "http" || kind === "github" ? tx : undefined));
+          const items = rows.slice(0, PAGE).map((row) => view(row, tx));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -363,7 +365,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
     },
 
     async "trigger.save"(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings }) {
-      if (on && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
+      if ((on ?? !id) && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
       if (kind === "http") {
         const saved = http.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
         return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
@@ -372,13 +374,19 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
         const saved = github.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
         return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
       }
+      if (kind === "run")
+        return store.change((tx) => {
+          const result = saveRunTrigger(tx, clock, who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
+          return result.ok ? ok(view(result.value, tx)) : result;
+        });
       if (kind !== "schedule") return refuse("unavailable", NOT_YET_KIND);
       const parsed = parseScheduleSettings(rawSettings);
       if (!parsed.ok) return parsed;
       const now = clock.now();
-      const next = on ? nextScheduleTime(parsed.value.cron, parsed.value.timeZone, now) : ok(undefined);
+      const enabled = on ?? true;
+      const next = enabled ? nextScheduleTime(parsed.value.cron, parsed.value.timeZone, now) : ok(undefined);
       if (!next.ok) return next;
-      if (on && next.value === undefined) return refuse("invalid", "This schedule will never run.");
+      if (enabled && next.value === undefined) return refuse("invalid", "This schedule will never run.");
 
       return store.change((tx) => {
         const pipeline = tx.table("pipelines").get(pipelineId);
@@ -404,7 +412,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
           project: pipeline.project,
           pipeline: pipelineId,
           kind: "schedule",
-          on,
+          on: enabled,
           settings: parsed.value,
           by: latest?.by ?? who.actor,
           ...(next.value !== undefined && { nextAt: next.value }),
@@ -424,13 +432,13 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       const now = clock.now();
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
-        if (!row || row.removedAt !== undefined) return refuse("not_found", "There is no such schedule.");
-        if (row.kind === "http" || row.kind === "github") {
-          if (on && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this trigger.");
+        if (!row || row.removedAt !== undefined) return refuse("not_found", "This trigger no longer exists.");
+        if (row.kind === "http" || row.kind === "github" || row.kind === "run") {
+          if (on && row.kind !== "run" && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this trigger.");
           const updated = { ...row, on, ...(row.kind === "github" && { githubRevision: (row.githubRevision ?? 0) + 1 }) };
           tx.table("triggers").replace(row, updated);
           changed(tx, now, "triggers", who.actor);
-          return ok(view(updated));
+          return ok(view(updated, tx));
         }
         if (row.kind !== "schedule") return refuse("unavailable", NOT_YET_KIND);
         if (row.on && row.nextAt !== undefined && row.nextAt <= now) {
@@ -458,7 +466,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       const now = clock.now();
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
-        if (!row || row.removedAt !== undefined) return refuse("not_found", "There is no such schedule.");
+        if (!row || row.removedAt !== undefined) return refuse("not_found", "This trigger no longer exists.");
         tx.table("triggers").replace(row, { ...row, on: false, nextAt: undefined, removedAt: now });
         changed(tx, now, "triggers", who.actor);
         return ok(null);

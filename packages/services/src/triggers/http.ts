@@ -5,6 +5,7 @@ import type { Services } from "../interfaces";
 import { projectOf } from "../projects";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
+import { canStartRunTrigger, launchRunTrigger } from "./run";
 
 const KEEP_BODY = 14 * 24 * 60 * 60_000;
 const PATH = /^[\w-]+(?:\.[\w-]+)*$/;
@@ -58,10 +59,11 @@ export function discardOrStart(ports: Ports, services: Services, { ids, start }:
   return store.change((tx) => {
     const requests = [...new Set(ids)].map((id) => tx.table("start_requests").get(id));
     for (const row of requests) {
-      if (!row?.httpTrigger || row.state !== "held") return refuse("not_found", "This event is no longer held.");
-      const trigger = tx.table("triggers").get(row.httpTrigger);
-      if (start && !trigger?.on) return refuse("not_allowed", row.githubEvent ? "Switch on the GitHub trigger first." : "Switch on the web call first.");
-      if (start && !canRelease(row, trigger)) return refuse("not_allowed", row.githubEvent ? "This event can only be discarded." : "This web call can only be discarded.");
+      const triggerId = row?.httpTrigger ?? row?.runTrigger;
+      if (!triggerId || row?.state !== "held") return refuse("not_found", "This request is no longer held.");
+      const trigger = tx.table("triggers").get(triggerId);
+      if (start && !trigger?.on) return refuse("not_allowed", "Switch on the trigger first.");
+      if (start && !(row.runTrigger ? canStartRunTrigger(row) : canRelease(row, trigger))) return refuse("not_allowed", "This request can only be discarded.");
     }
     for (const row of requests) {
       if (!row) continue;
@@ -74,6 +76,7 @@ export function discardOrStart(ports: Ports, services: Services, { ids, start }:
         state: "pending" as const,
         reason: undefined,
         httpPaused: undefined,
+        runPaused: undefined,
         repo: undefined,
         ref: undefined,
         connection: undefined,
@@ -95,6 +98,10 @@ export function discardOrStart(ports: Ports, services: Services, { ids, start }:
         continue;
       }
       tx.table("start_requests").replace(row, pending);
+      if (row.runTrigger) {
+        launchRunTrigger(tx, clock, services, pending, true);
+        continue;
+      }
       const result = startRun(tx, clock, services, { ...pending, tapped: true });
       if (!result.ok) {
         const current = tx.table("start_requests").get(row.id) ?? pending;
@@ -193,7 +200,7 @@ export function makeHttp({ store, clock, vault, hooksAddress }: Ports, all: () =
           pipeline: pipelineId,
           project: pipeline.project,
           kind: "http",
-          on,
+          on: on ?? before?.on ?? true,
           settings,
           by: before?.by ?? who.actor,
           httpProof: credential ? { sealed: vault.seal(credential, triggerId, version), version } : before?.httpProof,

@@ -49,11 +49,8 @@ if [ "$action" = off ]; then
     docker volume rm "$installation-hooks-tailscale" >/dev/null
   fi
   echo "Public hooks are off."
-  if [ "$logged_out" -eq 1 ]; then
-    echo "The runvo-hooks node was removed."
-  else
-    echo "Tailscale removes an offline ephemeral node automatically."
-  fi
+  if [ "$logged_out" -eq 1 ]; then echo "The runvo-hooks node is signed out."; fi
+  echo "Remove runvo-hooks from the machines in the Tailscale admin console."
   exit 0
 fi
 
@@ -81,15 +78,9 @@ done
 state="$(ts status --peers=false --json)" || die "Tailscale is unavailable. Run ./hooks on to try again."
 if ! printf '%s\n' "$state" | grep -Eq '"BackendState":[[:space:]]*"Running"'; then
   [ "$action" = on ] || die "Tailscale needs to sign in again. Run ./hooks on."
-  echo "In the Tailscale admin console, open Settings → Keys → Generate auth key."
-  echo "Turn on Ephemeral. Turn off Reusable. Approve the device if your tailnet requires approval."
-  read -r -s -p "Paste the ephemeral auth key: " hooks_key
-  echo
-  [ -n "$hooks_key" ] || die "An ephemeral auth key is required."
-  if ! printf '%s\n' "$hooks_key" | ts up --hostname=runvo-hooks --auth-key=file:/dev/stdin --timeout=45s >/dev/null 2>&1; then
-    die "Tailscale could not sign in runvo-hooks. Check the key and device approval."
-  fi
-  unset hooks_key
+  echo "Open the link below and add runvo-hooks to your own Tailscale account."
+  echo "Afterwards turn off key expiry for runvo-hooks in the Tailscale admin console, or it stops after some months."
+  ts up --hostname=runvo-hooks --timeout=10m || die "Tailscale could not sign in runvo-hooks. Run ./hooks on to try again."
   state="$(ts status --peers=false --json)"
 fi
 host="$(printf '%s\n' "$state" | sed -n 's/.*"DNSName":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"

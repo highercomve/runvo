@@ -1,11 +1,11 @@
 import { type ConnectionView, type GitHubSettings, githubActions, githubInputs, githubKinds, githubSettings, githubSubscriptions, type TriggerView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { InputRule, PipelineId, ProjectId } from "@runvo/core";
-import { openWebCalls, showHiddenChars } from "@runvo/screens";
+import { openTriggerList, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { ProblemsList } from "./components";
+import { TriggerStart } from "./TriggerStart";
 import { useScreen } from "./useScreen";
-import { Call } from "./WebCallsSection";
 
 const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
@@ -66,7 +66,7 @@ function Setup({ item, secret, done }: { item: Pick<TriggerView, "settings" | "a
 }
 
 export function GitHubSection({ client, project, pipeline, inputRules }: { client: Client; project: ProjectId; pipeline: PipelineId; inputRules: Record<string, InputRule> }) {
-  const { screen, state } = useScreen(() => openWebCalls(client, { project, pipeline }, "github"), [client, project, pipeline]);
+  const { screen, state } = useScreen(() => openTriggerList(client, { project, pipeline }, "github"), [client, project, pipeline]);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [draft, setDraft] = useState<GitHubSettings>();
   const [editing, setEditing] = useState<TriggerView>();
@@ -308,7 +308,7 @@ export function GitHubSection({ client, project, pipeline, inputRules }: { clien
           {item.calls?.length ? (
             <ul aria-label="Recent GitHub events" className="space-y-2 text-xs">
               {item.calls.map((call) => (
-                <Call key={call.id} call={call} release={(start) => void screen?.release(call.id, start)} />
+                <TriggerStart key={call.id} call={call} release={(start) => void screen?.release(call.id, start)} />
               ))}
             </ul>
           ) : null}

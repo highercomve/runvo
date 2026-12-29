@@ -968,9 +968,9 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         }
       }
 
-      // Restored web calls need a new credential, even after going live.
+      // These triggers are off after a restore. Web calls and GitHub also need a new credential.
       if (tableExists(db, "triggers"))
-        runSql("UPDATE triggers SET body = json_remove(json_set(body, '$.on', json('false')), '$.httpProof', '$.githubConnected') WHERE json_extract(body, '$.kind') IN ('http', 'github')");
+        runSql("UPDATE triggers SET body = json_remove(json_set(body, '$.on', json('false')), '$.httpProof', '$.githubConnected') WHERE json_extract(body, '$.kind') IN ('http', 'github', 'run')");
       if (tableExists(db, "trigger_events")) runSql("DELETE FROM trigger_events");
       runSql("UPDATE start_requests SET body = json_remove(json_set(body, '$.inputs', json('{}')), '$.httpPaths') WHERE json_extract(body, '$.httpTrigger') IS NOT NULL");
 

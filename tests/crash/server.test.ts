@@ -55,6 +55,56 @@ function row(name: string, work: (lab: WebLab) => Promise<void>, define: (name: 
   );
 }
 
+row(
+  "Docker reuse reinstalls on Restart and serves the replacement to the next run",
+  async (lab) => {
+    const pipeline = await lab.pipeline(
+      step("checkout", "echo pinned > bun.lock") +
+        step(
+          "install",
+          "mkdir node_modules; dd if=/dev/zero of=node_modules/large bs=1000000 count=8 2>/dev/null; cat /proc/sys/kernel/random/uuid > node_modules/token",
+          "    reuse: { files: [bun.lock] }\n",
+        ) +
+        step("read", "cat node_modules/token"),
+    );
+    const seen = new Set<RunId>();
+    const start = async () => {
+      value(await pendingStart(lab, pipeline));
+      const run = await until("new run", async () => (await lab.call("run.list", { pipeline })).items.find(({ id }) => !seen.has(id))?.id);
+      seen.add(run);
+      return run;
+    };
+    const token = async (run: RunId) => {
+      const read = await lab.step(run, "read", "succeeded");
+      const [execution] = read.executions.slice(-1);
+      if (!execution) throw new Error("The reader did not run.");
+      const { lines } = await lab.call("run.log", { execution, from: 0 });
+      const value = lines.at(-1)?.text;
+      expect(value).toMatch(/^[0-9a-f-]{36}$/);
+      return value;
+    };
+    const originalRun = await start();
+    const original = await token(originalRun);
+    // Folders that only the kernel may open hold nothing, so what `du` can't read doesn't matter.
+    const stored = () => Number(Bun.spawnSync(["du", "-sx", "-B1", lab.env.RUNVO_FILES_FOLDER]).stdout.toString().split(/\s/)[0]);
+    await until("the runs' files are saved", () => stored() > 8_000_000);
+    const before = stored();
+    const hit = await start();
+    expect(await token(hit)).toBe(original);
+    expect(stored() - before).toBeLessThanOrEqual(1_000_000);
+    expect((await lab.step(hit, "install", "succeeded")).reason).toContain(`Reused from ${originalRun}, `);
+    expect(lab.startsOf(hit, "install")).toHaveLength(0);
+    await lab.press(originalRun, "restart_step", "install");
+    await until("the restarted install starts", () => lab.startsOf(originalRun, "install").length === 2);
+    const replacement = await token(originalRun);
+    expect(replacement).not.toBe(original);
+    const third = await start();
+    expect(await token(third)).toBe(replacement);
+    expect(lab.startsOf(third, "install")).toHaveLength(0);
+  },
+  test.skipIf(!existsSync("/var/run/docker.sock")),
+);
+
 row("row 3 · crash after committing the launch job and before sending it", async (lab) => {
   const pipeline = await lab.pipeline(step("script", "echo ran"));
   lab.arm("server", "server.launch_saved");

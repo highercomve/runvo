@@ -66,7 +66,7 @@ export function makeGitHub({ store, clock, vault }: Ports, all: () => Services) 
           pipeline: pipelineId,
           project: pipeline.project,
           kind: "github",
-          on,
+          on: on ?? before?.on ?? true,
           settings,
           by: before?.by ?? who.actor,
           httpProof: credential ? { sealed: vault.seal(credential, triggerId, version), version } : before?.httpProof,

@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import type { ExecutionId, FileId, PipelineId, RunId } from "@runvo/core";
-import { ok, refuse } from "@runvo/core";
+import { id, ok, refuse } from "@runvo/core";
 import { type Backend, type Clock, RUNNER_PROTOCOL_VERSION, type Vault } from "@runvo/ports";
+import { DAY_MS, tidyUp } from "../retention";
 import { apply } from "./change";
+import { launchSpec } from "./launch";
 import { makeWorld, type Play, pipeline, request, savePipeline, script, who } from "./world.test";
 
 const FILE = "01900000-0000-7000-8000-00000000000f" as FileId;
@@ -637,4 +639,171 @@ test("system status explains a low disk and clears the warning after recovery", 
   disk = undefined;
   await program.services.runs.reconcile();
   expect(await status()).toMatchObject({ ok: true, value: { problems: [] } });
+});
+
+test("concurrent installs save one reusable layer and a manual Restart replaces it", async () => {
+  const key = "b".repeat(64);
+  const reused = new Map<ExecutionId, FileId>();
+  const neverStarted = new Set<ExecutionId>();
+  const seen: Parameters<Backend["launch"]>[0][] = [];
+  let missNextStart = false;
+  const {
+    world,
+    services,
+    pipeline: pipelineId,
+    run: first,
+    press,
+  } = await start(
+    pipeline(script("checkout"), script("install", "    reuse: { files: [bun.lock] }\n    retry: 1\n"), script("use")),
+    (step) => (step === "install" ? "never" : { success: true, output: "" }),
+    (backend) => ({
+      async launch(spec) {
+        if (spec.reuse) seen.push(spec);
+        if (spec.reuse && missNextStart) {
+          missNextStart = false;
+          neverStarted.add(spec.execution);
+          return { admitted: true };
+        }
+        const source = spec.reuse?.candidates[key];
+        if (source) reused.set(spec.execution, source);
+        return backend.launch(spec);
+      },
+      async inspect(execution) {
+        if (neverStarted.has(execution)) return { execution, state: "never_started", log: "complete", result: "none", spool: "complete" };
+        return backend.inspect(execution);
+      },
+      async publish(execution, file, epoch, candidates) {
+        const published = await backend.publish(execution, file, epoch);
+        if (!published.ok || !epoch.owner.endsWith("/install")) return published;
+        const from = reused.get(execution);
+        const winner = candidates?.[key];
+        return ok({ ...published.value, reuse: from ? { from } : winner ? { from: winner, installed: true as const } : { key, bytes: 30 } });
+      },
+    }),
+  );
+  const again = async (name: string) => {
+    const started = await services.starts["start.now"](who, { pipeline: pipelineId, inputs: {} }, request(name));
+    if (!started.ok || !started.value.run) throw new Error(JSON.stringify(started));
+    return started.value.run;
+  };
+  const second = await again("second");
+  const started = (run: RunId, count = 1) =>
+    world
+      .launched("install")
+      .filter(({ spec }) => spec.run === run)
+      .at(count - 1);
+  const end = async (run: RunId, count = 1) => {
+    expect(await world.pass(400, () => !!started(run, count))).toBe(true);
+    const execution = started(run, count)?.spec.execution;
+    if (!execution) throw new Error("Install did not begin.");
+    world.runner.end(execution, { success: true, output: "" });
+    expect(await world.pass(400, () => world.facts(run).state === "succeeded")).toBe(true);
+    const file = world.facts(run).attempts.findLast(({ step }) => step === "install")?.files;
+    if (!file) throw new Error("Install did not publish.");
+    return { file, layer: id<"file">().parse(execution) };
+  };
+  expect(await world.pass(400, () => !!started(first) && !!started(second))).toBe(true);
+  expect(started(first)?.spec.reuse?.candidates).toEqual({});
+  expect(started(second)?.spec.reuse?.candidates).toEqual({});
+  const { layer: winner } = await end(second);
+  const losing = await end(first);
+  expect(world.store.read((tx) => tx.table("generations").get(losing.file)?.layer)).toBe(winner);
+  const active = () =>
+    world.store.read((tx) =>
+      tx
+        .table("generations")
+        .find()
+        .filter(({ reuse }) => reuse && !reuse.retired)
+        .map(({ id }) => id),
+    );
+  expect(active()).toEqual([winner]);
+  expect((await press("restart_step", "install")).ok).toBe(true);
+  expect(await world.pass(400, () => !!started(first, 2))).toBe(true);
+  expect(started(first, 2)?.spec.reuse?.candidates).toEqual({});
+  const restarted = started(first, 2)?.spec.execution;
+  if (!restarted) throw new Error("Install did not restart.");
+  missNextStart = true;
+  world.runner.end(restarted, { success: false });
+  const { layer: replacement } = await end(first, 3);
+  expect(started(first, 3)?.spec.reuse?.candidates).toEqual({});
+  expect(neverStarted.size).toBe(1);
+  expect(seen.find(({ execution }) => neverStarted.has(execution))?.reuse?.candidates).toEqual({});
+  expect(active()).toEqual([replacement]);
+  const fourth = await again("after-restart");
+  expect(await world.pass(400, () => !!started(fourth))).toBe(true);
+  expect(started(fourth)?.spec.reuse?.candidates).toEqual({ [key]: replacement });
+  world.store.change((tx) => {
+    const table = tx.table("generations");
+    const layer = table.get(replacement);
+    if (!layer?.reuse) throw new Error("The reusable layer is missing.");
+    table.replace(layer, { ...layer, reuse: { ...layer.reuse, lastUsed: world.clock.now() - 14 * DAY_MS } });
+  });
+  await tidyUp({ ...world, backend: world.runner });
+  expect(world.store.read((tx) => tx.table("generations").get(replacement))).toMatchObject({ state: "published", reuse: { retired: true } });
+  await end(fourth);
+  const view = await services.runs["run.get"](who, { id: fourth }, request("reused run"));
+  expect(view).toMatchObject({
+    ok: true,
+    value: { steps: expect.arrayContaining([expect.objectContaining({ name: "install", state: "succeeded", reason: expect.stringContaining(`Reused from ${first}, `) })]) },
+  });
+  expect(world.store.read((tx) => tx.table("generations").get(replacement)?.reuse)).toMatchObject({ bytes: 30, usedBy: [first, fourth] });
+});
+
+test("the server sends the full reuse definition and uses repository trust", async () => {
+  const { world, run, until } = await start(
+    pipeline(script("checkout"), script("install", "    reuse: { files: [bun.lock] }\n    network: [example.com]\n    env: { MODE: ci }\n    resources: { cpu: 1 }\n")),
+    () => ({ success: true, output: "" }),
+  );
+  await until("succeeded");
+  const builds = world.store.read((tx) => {
+    const row = tx.table("runs").get(run);
+    const attempt = row?.facts.attempts.find(({ step }) => step === "install");
+    const execution = tx.table("executions").find({ run, step: "install" })[0];
+    if (!row || !attempt || !execution) throw new Error("The install is missing.");
+    return (["trusted", "run_as_trusted"] as const).map((trust) => {
+      const result = launchSpec(tx, { ...row, trust, approvedHosts: ["example.com"] }, attempt, execution);
+      if (result === "wait" || !result.ok) throw new Error("The install could not be prepared.");
+      return result.value;
+    });
+  });
+  const [trusted, approved] = builds;
+  expect(trusted).toMatchObject({ hosts: ["example.com"], env: { MODE: "ci" }, limits: { cpu: 1 }, image: `alpine@sha256:${"a".repeat(64)}`, reuse: { trusted: true, files: ["bun.lock"] } });
+  expect(approved).toMatchObject({ hosts: trusted?.hosts, reuse: { trusted: false } });
+  expect(JSON.parse(trusted?.reuse?.definition ?? "{}")).toEqual(world.facts(run).compiled.steps.find(({ step }) => step.id === "install")?.step);
+});
+
+test("an install whose publication reply was lost becomes reusable only with its saved success", async () => {
+  const key = "c".repeat(64);
+  let replyLost = false;
+  let replyAvailable = false;
+  const { world, run, until } = await start(
+    pipeline(script("checkout"), script("install", "    reuse: { files: [bun.lock] }\n")),
+    () => ({ success: true, output: "" }),
+    (backend) => ({
+      async publish(execution, file, epoch) {
+        const result = await backend.publish(execution, file, epoch);
+        if (!result.ok || !epoch.owner.endsWith("/install")) return result;
+        if (!replyAvailable) {
+          replyLost = true;
+          throw new Error("The runner disconnected after moving the layer.");
+        }
+        return ok({ ...result.value, reuse: { key, bytes: 30 } });
+      },
+    }),
+  );
+  const reusable = () =>
+    world.store.read((tx) =>
+      tx
+        .table("generations")
+        .find()
+        .filter(({ reuse }) => reuse?.key === key),
+    );
+  expect(await world.pass(400, () => replyLost)).toBe(true);
+  expect(world.facts(run).attempts.at(-1)).toMatchObject({ state: "collecting", publication: "publishing" });
+  expect(reusable()).toEqual([]);
+  replyAvailable = true;
+  await until("succeeded");
+  expect(reusable()).toHaveLength(1);
+  const file = world.facts(run).attempts.at(-1)?.files;
+  expect(file && world.store.read((tx) => tx.table("generations").get(file)?.layer)).toBe(reusable()[0]?.id);
 });

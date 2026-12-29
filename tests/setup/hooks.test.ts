@@ -25,9 +25,10 @@ test("public hooks are off by default and use a second node through Funnel on po
 printf '%s\n' "$*" >> "$FUNNEL_TEST_CALLS"
 case "$*" in
   *"up -d --no-deps runvo-hooks") [ "$FUNNEL_TEST_MODE" != unavailable ] || exit 1;;
+  *"up --hostname=runvo-hooks"*) echo "https://login.tailscale.com/a/test"; touch "$FUNNEL_TEST_ADDRESS.signed-in";;
   *"funnel --bg"*) [ -f "$RUNVO_STATE_DIR/hooks-on" ] || exit 1;;
   *"status --peers=false --json")
-    if [ "$FUNNEL_TEST_MODE" = signed-out ]; then echo '{"BackendState":"NeedsLogin"}'; exit 0; fi
+    if [ "$FUNNEL_TEST_MODE" = signed-out ] && ! [ -f "$FUNNEL_TEST_ADDRESS.signed-in" ]; then echo '{"BackendState":"NeedsLogin"}'; exit 0; fi
     printf '%s\n' '{"BackendState": "Running", "Self": {"DNSName": "runvo-hooks.example.ts.net."}}';;
   *"ps -q --status running server"|*"ps -q --status running runvo-hooks") echo running;;
   *"sh -c cat >"*"hooks-url") cat > "$FUNNEL_TEST_ADDRESS";;
@@ -80,6 +81,10 @@ esac
     expect(signedOut.exitCode).toBe(1);
     expect(signedOut.stderr.toString()).toContain("Tailscale needs to sign in again");
     expect(existsSync(address)).toBe(false);
+    const signedIn = run("on", "signed-out");
+    expect(signedIn.exitCode).toBe(0);
+    expect(signedIn.stdout.toString()).toContain("https://login.tailscale.com/a/test");
+    expect(readFileSync(address, "utf8")).toBe("https://runvo-hooks.example.ts.net\n");
     const unavailable = run("resume", "unavailable");
     expect(unavailable.exitCode).toBe(1);
     expect(unavailable.stderr.toString()).toContain("Public hooks could not start");

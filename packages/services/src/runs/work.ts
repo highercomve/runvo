@@ -7,6 +7,7 @@ import {
   type ExecutionId,
   type FileId,
   FOOTER_RUNNER_UPDATE,
+  id,
   maySuggest,
   ok,
   type RunJob,
@@ -28,10 +29,11 @@ import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILL
 import { signInEnded } from "../system";
 import { endToolCheck } from "../tools";
 import { toolForStep, toolStillAllowed } from "../tools/step";
+import { dispatchRun } from "../triggers/run";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
-import { launchSpec } from "./launch";
+import { launchSpec, reuseCandidates } from "./launch";
 import { allowsAgentLogin, approvalLoginChanged, pickForAttempt, refreshPickUsage } from "./modelPick";
 
 const TICK = 500;
@@ -51,6 +53,7 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "lock_runner",
   "schedule_due",
   "http_dispatch",
+  "run_dispatch",
   "http_expire",
   "github_expire",
   "agent_command",
@@ -92,6 +95,18 @@ export function makeWork(ports: Ports, all: () => Services) {
   let lastDiskTidyAt = Number.NEGATIVE_INFINITY;
   let tidyingSkills = false;
   const { follow, openLog, follows } = makeFollow(ports, life, all);
+  const reusePublications = new Map<string, Promise<void>>();
+
+  function pinReuse(tx: Tx, run: Row<"runs">, attempt: Attempt, execution: ExecutionId) {
+    const candidates = reuseCandidates(tx, run, attempt);
+    const row = tx.table("executions").get(execution);
+    const current = tx.table("runs").get(run.id);
+    if (row && current && Object.keys(candidates).length) {
+      mark(tx, execution, { reuseCandidates: [...new Set([...(row.reuseCandidates ?? []), ...Object.values(candidates)])] });
+      syncPins(tx, current);
+    }
+    return candidates;
+  }
 
   function find(run: Row<"runs">["id"], id: AttemptId): Step | undefined {
     return store.read((tx) => {
@@ -112,7 +127,15 @@ export function makeWork(ports: Ports, all: () => Services) {
     const step = entry?.step;
     const refused = (reason: string, again: boolean) =>
       task.done((tx) => {
-        mark(tx, execution.id, { logOver: true, end: clock.now(), slotAt: undefined, waitReason: undefined, notStarted: again ? reason : undefined, ...(!again && { disposition: "dropped" }) });
+        mark(tx, execution.id, {
+          logOver: true,
+          end: clock.now(),
+          slotAt: undefined,
+          waitReason: undefined,
+          reuseCandidates: undefined,
+          notStarted: again ? reason : undefined,
+          ...(!again && { disposition: "dropped" }),
+        });
         apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
       });
     const admitted = (facts: ExecutionFacts) => {
@@ -276,6 +299,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (saved.notes) spec.value.agent.knowledgeNotes = saved.notes;
     }
     if (run.trust === "run_as_trusted" && store.read((tx) => approvalLoginChanged(tx, run))) return refused("This agent login needs approval.", false);
+    if (spec.value.reuse) spec.value.reuse.candidates = store.change((tx) => pinReuse(tx, run, attempt, execution.id));
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
@@ -292,6 +316,7 @@ export function makeWork(ports: Ports, all: () => Services) {
             remember: undefined,
             knowledgeNotes: undefined,
             fittingKnowledge: undefined,
+            reuseCandidates: undefined,
             ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }),
             waitReason: REFUSED.update,
           }),
@@ -366,7 +391,10 @@ export function makeWork(ports: Ports, all: () => Services) {
     const found = await backend.collect(execution.id);
     const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
     const artifacts = found.ok ? found.value.artifacts.map((artifact) => ({ ...artifact, name: mask.text(artifact.name) })) : [];
+    const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+    const reuseWithResults = step?.type === "script" && step.reuse && found.ok && (found.value.output || artifacts.length);
     let problem = mask === HIDE_ALL ? UNREADABLE : found.ok ? undefined : mask.text(found.problems[0]?.text ?? "The result can't be read.");
+    if (!problem && reuseWithResults) problem = "A step with reuse cannot write output or artifacts.";
     const fits = checkOutput(run, attempt, attempt.output ?? "");
     if (!problem && !fits.ok) problem = fits.problems[0]?.text;
     for (const artifact of artifacts) if (!problem && !(await copyArtifact(artifact))) problem = `The file ${artifact.name} can't be saved.`;
@@ -397,19 +425,73 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (row) tx.table("generations").replace(row, { ...row, ...fields });
   }
 
-  async function publish({ run, attempt, execution }: Step, task: Task, tries: number) {
+  function recordReuse(
+    tx: Tx,
+    run: Row<"runs">,
+    attempt: Attempt,
+    file: FileId,
+    execution: ExecutionId,
+    reuse: NonNullable<Extract<Awaited<ReturnType<typeof backend.publish>>, { ok: true }>["value"]["reuse"]>,
+  ) {
+    const at = clock.now();
+    const table = tx.table("generations");
+    if ("from" in reuse) {
+      const source = table.get(reuse.from);
+      if (!source?.reuse || source.state !== "published") throw new Error("The reused workspace has no published record.");
+      const { usedBy, savedAt } = source.reuse;
+      table.replace(source, { ...source, reuse: { ...source.reuse, lastUsed: at, usedBy: [...new Set([...usedBy, run.id])].slice(0, 3) } });
+      markFiles(tx, file, { layer: source.id });
+      return reuse.installed ? undefined : `Reused from ${source.run}, ${new Date(savedAt).toISOString()}`;
+    }
+    const existing = table.find({ step: attempt.step, state: "published" }).find(({ reuse: saved }) => saved?.project === run.project && saved.key === reuse.key && !saved.retired);
+    if (existing?.reuse) table.replace(existing, { ...existing, reuse: { ...existing.reuse, retired: true } });
+    const layer = id<"file">().parse(execution);
+    table.add({
+      id: layer,
+      run: run.id,
+      step: attempt.step,
+      execution,
+      state: "published",
+      at,
+      reuse: { key: reuse.key, bytes: reuse.bytes, project: run.project, pipeline: run.pipeline, savedAt: at, lastUsed: at, usedBy: [run.id] },
+    });
+    markFiles(tx, file, { layer });
+  }
+
+  async function publish(step: Step, task: Task, tries: number) {
+    const { run, attempt } = step;
+    const definition = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+    if (definition?.type !== "script" || !definition.reuse || attempt.state === "failed" || attempt.failedAfterPublish || !step.execution) {
+      return publishFiles(step, task, tries);
+    }
+    const key = `${run.project}/${attempt.step}`;
+    const previous = reusePublications.get(key);
+    const save = async () => {
+      if (!life.over) await publishFiles(step, task, tries, true);
+    };
+    const publishing = (previous ?? Promise.resolve()).then(save, save);
+    reusePublications.set(key, publishing);
+    try {
+      await publishing;
+    } finally {
+      if (reusePublications.get(key) === publishing) reusePublications.delete(key);
+    }
+  }
+
+  async function publishFiles({ run, attempt, execution }: Step, task: Task, tries: number, reusable = false) {
     if (attempt.publication !== "publishing") return task.done();
     if (!execution) return task.done((tx) => void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files are missing." }));
     if (!execution.logOver) return task.again(SOON);
     const file = attempt.publicationFile;
     const epoch = { owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch };
-    const moved = file ? await backend.publish(execution.id, file, epoch) : undefined;
+    const candidates = reusable && file ? store.change((tx) => pinReuse(tx, run, attempt, execution.id)) : undefined;
+    const moved = !file ? undefined : candidates ? await backend.publish(execution.id, file, epoch, candidates) : await backend.publish(execution.id, file, epoch);
     if (moved?.ok === false && moved.problems.some(({ code }) => code === "unavailable") && tries < 3) return task.again(5_000);
     reached("server.published");
     if (attempt.state === "failed") {
       task.done((tx) => {
         if (!moved?.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files can't be saved." });
-        markFiles(tx, file, { state: "published", hash: moved.value.hash });
+        markFiles(tx, file, { state: "published", hash: moved.value.hash, lower: moved.value.lower });
         apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: "", files: file });
       });
       reached("server.result_saved");
@@ -420,8 +502,16 @@ export function makeWork(ports: Ports, all: () => Services) {
     task.done((tx) => {
       if (mask === HIDE_ALL) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: UNREADABLE });
       if (!result.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: mask.text(result.problems[0]?.text ?? "The files can't be saved.") });
-      markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash }) });
-      apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: attempt.agent ? (attempt.output ?? "") : mask.text(result.value.output), ...(file && { files: file }) });
+      markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash, lower: moved.value.lower }) });
+      const reuse = moved?.ok && moved.value.reuse;
+      const note = file && reusable && reuse ? recordReuse(tx, run, attempt, file, execution.id, reuse) : undefined;
+      apply(tx, clock, run.id, {
+        is: "saved",
+        attempt: attempt.id,
+        output: attempt.agent ? (attempt.output ?? "") : mask.text(result.value.output),
+        ...(file && { files: file }),
+        ...(note && { note }),
+      });
       const updated = tx.table("runs").get(run.id);
       if (updated) syncPins(tx, updated);
     });
@@ -452,6 +542,8 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
     task.done((tx) => {
       mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition, slotAt: undefined, waitReason: undefined });
+      const updated = tx.table("runs").get(run.id);
+      if (updated) syncPins(tx, updated);
     });
   }
 
@@ -638,6 +730,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         return task.done();
       case "github_expire":
         all().triggers.expireGitHub(job.start);
+        return task.done();
+      case "run_dispatch":
+        if (all().system.locked() !== undefined) return task.again(RECONCILE);
+        dispatchRun(ports, all(), job.start);
         return task.done();
       case "http_dispatch":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
