@@ -1165,3 +1165,139 @@ steps:
     server.stop(true);
   }
 }, 25_000);
+
+for (const width of [360, 1400]) {
+  test(`Free up space at ${width}px confirms by keyboard and updates the run and overview`, async () => {
+    let freed = false;
+    let writes = 0;
+    let number = 0;
+    const listeners = new Set<ReadableStreamDefaultController<string>>();
+    const step = { id: "build", type: "script", run: "echo ok", image: "alpine" };
+    const run = () => ({
+      id: run1,
+      project: p1,
+      pipeline: pipe1,
+      version: 1,
+      name: "Build",
+      state: "failed",
+      trust: "trusted",
+      startedBy: "Sam",
+      begin: Date.UTC(2026, 11, 20),
+      end: Date.UTC(2026, 11, 21),
+      compiled: { pipeline: { version: 1, name: "Build", steps: [step] }, steps: [{ step, after: [] }] },
+      inputs: {},
+      steps: [{ name: "build", state: "failed", executions: [] }],
+      buttons: freed
+        ? []
+        : [
+            { name: "resume_run", runsAgain: [] },
+            { name: "restart_run", runsAgain: [] },
+          ],
+      basis: freed ? "2" : "1",
+      ...(freed ? { spaceFreedAt: Date.UTC(2026, 11, 22, 12) } : { canFreeSpace: true }),
+    });
+    const ok = (value: unknown) => Response.json({ ok: true, value });
+    const server = Bun.serve({
+      port: 0,
+      idleTimeout: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const action = url.pathname.slice(5);
+        switch (action) {
+          case "live":
+            return new Response(
+              new ReadableStream<string>({
+                start(controller) {
+                  listeners.add(controller);
+                  controller.enqueue(": connected\n\n");
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            );
+          case "person.me":
+            return ok({ id: p1, name: "Sam", entry: "web", csrf: "csrf" });
+          case "system.status":
+            return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
+          case "project.list":
+            return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+          case "pipeline.get":
+            return ok({ id: pipe1, project: p1, name: "Build" });
+          case "run.get":
+            return ok(run());
+          case "run.files":
+            return ok([{ id: run1, name: "report.txt", size: 14, step: "build" }]);
+          case "run.list":
+          case "inbox.list":
+            return ok({ items: [] });
+          case "system.space_to_free": {
+            const input = JSON.parse(url.searchParams.get("input") ?? "{}");
+            return ok(input.id ? { runs: 1, basis: "one", bytes: 1024 } : { runs: 2, basis: "all" });
+          }
+          case "system.free_up_space": {
+            const { input } = await req.json();
+            expect(input).toEqual(input.id ? { id: run1, basis: "one" } : { basis: "all" });
+            writes++;
+            freed = true;
+            number++;
+            for (const controller of listeners) {
+              try {
+                controller.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "run", run: run() })}\n\n`);
+              } catch {
+                listeners.delete(controller);
+              }
+            }
+            return ok({ runs: input.id ? 1 : 2 });
+          }
+        }
+        if (url.pathname.startsWith("/api/")) return ok({});
+        const path = join(distDir, url.pathname.includes(".") ? url.pathname : "index.html");
+        return new Response(Bun.file(path), { headers: { "content-type": mime(path) } });
+      },
+    });
+
+    try {
+      const browser = await chromium.launch();
+      try {
+        const page = await browser.newPage({ viewport: { width, height: 850 } });
+        const base = `http://localhost:${server.port}`;
+        await page.goto(`${base}/runs/${run1}`);
+        const button = page.getByRole("button", { name: /Free up space.*1\.0 KB/i });
+        await button.press("Enter", { timeout: 3500 });
+        const dialog = page.getByRole("alertdialog");
+        await dialog.getByText(/saved files.*Resume and Restart/).waitFor();
+        await dialog.getByText(/results, artifacts, logs and conversations/).waitFor();
+        expect(await dialog.evaluate((element) => document.activeElement === element)).toBe(true);
+        expect(writes).toBe(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await dialog.getByRole("button", { name: "Cancel" }).press("Enter");
+        expect(await button.evaluate((element) => document.activeElement === element)).toBe(true);
+        await button.press("Enter");
+        await dialog.getByRole("button", { name: "Confirm: Free up space" }).press("Enter");
+        const notice = page.getByText(/Its files were deleted to free up space.*22 Dec 2026/);
+        await notice.waitFor();
+        expect(await notice.evaluate((element) => document.activeElement === element)).toBe(true);
+        expect(await page.getByRole("button", { name: /^(Resume|Restart)/ }).count()).toBe(0);
+        await page.getByRole("button", { name: "Open pipeline to start a new run" }).waitFor();
+        await page.getByText("report.txt").waitFor();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+        await page.goto(base);
+        const overviewButton = page.getByRole("button", { name: "Free up space", exact: true });
+        await overviewButton.press("Enter");
+        await dialog.getByText(/2 runs/).waitFor();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await dialog.getByText(/KB|MB|GB/).count()).toBe(0);
+        expect(writes).toBe(1);
+        await dialog.getByRole("button", { name: "Confirm: Free up space" }).press("Enter");
+        await page.getByText(/Cleanup queued for 2 runs/).waitFor();
+        expect(await overviewButton.evaluate((element) => document.activeElement === element)).toBe(true);
+        expect(writes).toBe(2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      server.stop(true);
+    }
+  });
+}

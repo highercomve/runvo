@@ -113,6 +113,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "system.status": {},
   "system.pause": { on: true },
   "system.stop_everything": {},
+  "system.space_to_free": { id },
+  "system.free_up_space": { id, basis: "1" },
   "system.settings": {},
   "system.save_settings": {},
   "system.backup": {},

@@ -113,6 +113,8 @@ const table: AccessTable = {
   "system.status": { ...read, ...bots },
   "system.pause": { ...button, ...bots },
   "system.stop_everything": { ...button, ...bots },
+  "system.space_to_free": owner,
+  "system.free_up_space": owner,
   "system.settings": owner,
   "system.save_settings": inApp,
   "system.backup": inApp,
@@ -144,6 +146,7 @@ function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
 function can(caller: Caller, action: Action, on: Subject): Verdict {
   if (!isOwners(caller, on.owner)) return "no";
   const { entry } = caller;
+  if ((action === "system.space_to_free" || action === "system.free_up_space") && (caller.key || !("user" in caller.actor))) return "no";
   if (action === "run.press" && on.fields?.some((field) => field === "explain_failure" || field === "stop_explanation" || field === "fix_failure"))
     return !caller.key && "user" in caller.actor && (entry === "app" || entry === "public_app") ? "yes" : "no";
   // "Continue anyway" is an approval: never for a program.

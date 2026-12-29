@@ -93,6 +93,8 @@ function projectOf(tx: ReadTx, action: Action, input: object): ProjectId | undef
     case "run.press":
     case "run.files":
     case "run.given":
+    case "system.space_to_free":
+    case "system.free_up_space":
       return ofRun(id as RunId);
     case "run.log":
       return ofRun(tx.table("executions").get(fields.get("execution") as ExecutionId)?.run);
@@ -134,7 +136,14 @@ export const makeDoor: Make<Door> = (ports, all) => {
     const subject = { ...(owner && { owner }), ...(project && { project }), ...(typeof button === "string" && { fields: [button] }) };
     const verdict = accessRules.can(who.caller, action, subject);
     const needsSession =
-      button === "explain_failure" || button === "stop_explanation" || button === "fix_failure" || action.startsWith("notification.") || action.startsWith("skill.") || action.startsWith("knowledge.");
+      button === "explain_failure" ||
+      button === "stop_explanation" ||
+      button === "fix_failure" ||
+      action === "system.space_to_free" ||
+      action === "system.free_up_space" ||
+      action.startsWith("notification.") ||
+      action.startsWith("skill.") ||
+      action.startsWith("knowledge.");
     if (verdict === "yes" && (!needsSession || (who.session && !who.caller.key))) return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
@@ -195,6 +204,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action === "agent.save" ||
         action === "agent.archive" ||
         action === "agent.delete" ||
+        action === "system.free_up_space" ||
         (action === "run.press" && "button" in input && (input.button === "explain_failure" || input.button === "fix_failure"));
       if (!audited || !result.ok) record(caller, action, input, true);
       store.change((tx) =>

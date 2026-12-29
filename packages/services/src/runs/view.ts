@@ -5,6 +5,7 @@ import { callLimitOf } from "../agents/steps";
 import { maskRunText } from "../connections";
 import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
+import { spaceToFree } from "../retention";
 import { formatStartedBy } from "../triggers";
 import { approvalResults } from "./change";
 import { explanationView, knownFailure, repairDefault } from "./explainer";
@@ -306,7 +307,7 @@ function maskInputs(inputs: Run["facts"]["inputs"], mask: (text: string) => stri
   );
 }
 
-export function runView(tx: ReadTx, run: Run, { agents, vault }: Pick<Ports, "agents" | "vault">): RunView {
+export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Ports, "agents" | "vault" | "clock">): RunView {
   const { compiled, inputs, basis } = run.facts;
   const executions = tx.table("executions").find({ run: run.id }).reverse();
   const asks = tx.table("asks").find({ run: run.id });
@@ -315,6 +316,7 @@ export function runView(tx: ReadTx, run: Run, { agents, vault }: Pick<Ports, "ag
   const safeInputs = maskInputs(inputs, mask);
   const showRepair = run.trust === "trusted" && run.state !== "queued" && !executions.some((row) => row.explanation && !row.cleaned);
   const buttons = runRules.buttons(run.facts);
+  const space = spaceToFree(tx, clock.now(), run.id);
   const steps = compiled.steps.map((entry) => {
     const view = stepView(tx, entry, run, executions, asks, users, mask, agents);
     if (!showRepair || view.state !== "failed" || entry.step.type !== "script") return view;
@@ -345,7 +347,9 @@ export function runView(tx: ReadTx, run: Run, { agents, vault }: Pick<Ports, "ag
     steps,
     ...(groups && { groups }),
     // A new run isn't a change of this one, so the rules don't know this button.
-    buttons: [...buttons, ...(unfinished(run.state) ? [] : [{ name: "restart_run" as const, runsAgain: [] }])],
+    buttons: [...buttons, ...(unfinished(run.state) || run.facts.spaceReleasedAt !== undefined ? [] : [{ name: "restart_run" as const, runsAgain: [] }])],
+    ...(space.ok && space.value.runs > 0 && { canFreeSpace: true }),
+    ...(run.spaceFreedAt !== undefined ? { spaceFreedAt: run.spaceFreedAt } : run.facts.spaceReleasedAt !== undefined && !run.spaceCleanupEnded ? { spaceCleanupPending: true } : {}),
     basis: String(basis),
   };
 }

@@ -107,6 +107,8 @@ export type Action =
   | "system.status"
   | "system.pause"
   | "system.stop_everything"
+  | "system.space_to_free"
+  | "system.free_up_space"
   | "system.settings"
   | "system.save_settings"
   | "system.backup"

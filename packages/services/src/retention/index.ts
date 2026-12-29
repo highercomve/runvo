@@ -1,12 +1,15 @@
-import type { AttemptId, ExecutionId, FileId } from "@runvo/core";
-import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import { createHash } from "node:crypto";
+import { type AttemptId, type Caller, canExpireRestartEarly, type ExecutionId, type FileId, ok, type RunId, refuse } from "@runvo/core";
+import type { Ports, ReadTx, Row, SpaceCleanup, Tx } from "@runvo/ports";
 import { pruneOldSecrets } from "../connections";
 import { unfinished } from "../projects";
 import { apply } from "../runs/change";
 import { filesForStep } from "../runs/launch";
 import { beginRetentionHold, isBackupHoldActive } from "../system/backup";
 
-export const DAY_MS = 24 * 60 * 60 * 1000;
+import { DAY_MS, RESTART_DAYS, textRetentionEnded } from "./age";
+
+export { DAY_MS } from "./age";
 export const LOG_RETENTION_REASON = "removed by retention";
 const BATCH = 200;
 
@@ -37,8 +40,6 @@ export function retentionSettings(tx: ReadTx): RetentionSettings {
 /** Whether a step of this run may still begin and so needs its input: it isn't over, or Restart is still offered. */
 const mayBeginAgain = ({ state, facts }: Row<"runs">): boolean => unfinished(state) || !facts.restartsExpired;
 
-/** An ended run offers Restart for this long. */
-const RESTART_DAYS = 14;
 const KEPT_COPIES = 3;
 
 /** Takes away buttons whose files are too old, too many or, in an emergency, the oldest. The rules release the files together with the button. */
@@ -46,10 +47,10 @@ function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean
   let oldest: { run: Row<"runs">["id"]; attempt: AttemptId; until: number } | undefined;
   eachRun(store, (tx, run) => {
     const now = clock.now();
-    if (!unfinished(run.state) && (run.end ?? run.begin) + RESTART_DAYS * DAY_MS <= now) {
+    if (!unfinished(run.state) && textRetentionEnded(run, now)) {
       if (!run.facts.restartsExpired) apply(tx, clock, run.id, { is: "expire_restart" });
       const ended = tx.table("runs").get(run.id);
-      if (ended?.facts.restartsExpired && ended.facts.attempts.every(({ quiet }) => quiet) && ended.facts.attempts.some(({ agent }) => agent?.messages.length)) {
+      if (ended?.facts.attempts.every(({ quiet }) => quiet) && ended.facts.attempts.some(({ agent }) => agent?.messages.length)) {
         const attempts = ended.facts.attempts.map((attempt) => (attempt.agent?.messages.length ? { ...attempt, agent: { ...attempt.agent, messages: [] } } : attempt));
         tx.table("runs").replace(ended, { ...ended, facts: { ...ended.facts, attempts } });
         tx.events.add({ at: now, about: { run: run.id, project: run.project }, is: "run", data: null });
@@ -64,7 +65,7 @@ function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean
       else if (!unfinished(run.state) && (!oldest || attempt.resumeUntil < oldest.until)) oldest = { run: run.id, attempt: attempt.id, until: attempt.resumeUntil };
     }
   });
-  store.change(pruneOldSecrets);
+  store.change((tx) => pruneOldSecrets(tx, clock.now()));
   const last = oldest;
   if (emergency && last) store.change((tx) => apply(tx, clock, last.run, { is: "release_copy", attempt: last.attempt, reason: "disk_full" }));
 }
@@ -145,6 +146,131 @@ export function isPinned(tx: ReadTx, file: FileId | ExecutionId): boolean {
   return tx.table("pins").find({ file }, { limit: 1 }).length > 0;
 }
 
+function spaceSelection(tx: ReadTx, now: number, id?: RunId) {
+  const run = id && tx.table("runs").get(id);
+  const candidates = id ? (run ? [run] : []) : tx.table("runs").find();
+  const executions = new Map<RunId, ExecutionId[]>();
+  for (const candidate of candidates) {
+    if (unfinished(candidate.state) || candidate.state === "interrupted" || !canExpireRestartEarly(candidate.facts)) continue;
+    const rows = tx.table("executions").find({ run: candidate.id });
+    if (rows.some((row) => row.explanation && !row.cleaned)) continue;
+    const released = new Set<string>(candidate.facts.attempts.filter((attempt) => !attempt.filesReleased && (attempt.mayHaveRun || attempt.keptFiles)).map(({ id }) => id));
+    executions.set(
+      candidate.id,
+      rows.filter((row) => released.has(row.attempt) && !row.filesGone && (row.facts ? row.facts.state !== "never_started" : row.stopReason !== undefined)).map(({ id }) => id),
+    );
+  }
+  const scope = new Set(executions.keys());
+  let selected: SpaceCleanup[] = [];
+  let bytes: number | undefined;
+  while (scope.size) {
+    const before = scope.size;
+    // Runs with no deletable files keep their pins, which can protect another candidate’s files.
+    const { remove, pinned } = generationPlan(tx, now, false, scope);
+    const generations = new Map<RunId, FileId[]>();
+    for (const row of remove) {
+      const files = generations.get(row.run) ?? [];
+      files.push(row.id);
+      generations.set(row.run, files);
+    }
+    selected = [];
+    for (const run of scope) {
+      const files = generations.get(run) ?? [];
+      const work = (executions.get(run) ?? []).filter((execution) => !pinned.has(execution));
+      if (files.length || work.length) selected.push({ run, generations: files, executions: work });
+      else scope.delete(run);
+    }
+    if (scope.size === before) {
+      if (selected.length && selected.every(({ executions }) => !executions.length) && remove.every(({ reuse }) => reuse !== undefined)) {
+        bytes = remove.reduce((sum, row) => sum + (row.reuse?.bytes ?? 0), 0);
+      }
+      break;
+    }
+  }
+  const basis = createHash("sha256")
+    .update(JSON.stringify(selected.map((target) => [target, tx.table("runs").get(target.run)?.facts.basis])))
+    .digest("hex");
+  return { run, selected, basis, bytes };
+}
+
+export function spaceToFree(tx: ReadTx, now: number, id?: RunId) {
+  const { run, selected, basis, bytes } = spaceSelection(tx, now, id);
+  if (id && !run) return refuse("not_found", "There is no such run.");
+  return ok({ runs: selected.length, basis, ...(bytes !== undefined && { bytes }) });
+}
+
+export function freeUpSpace(store: Ports["store"], clock: Ports["clock"], who: Caller, basis: string, id?: RunId) {
+  const at = clock.now();
+  const { run, selected, basis: current } = store.read((tx) => spaceSelection(tx, at, id));
+  if (id && !run) return refuse("not_found", "There is no such run.");
+  if (run?.facts.spaceReleasedAt !== undefined) return ok({ runs: 0 });
+  if (run && !selected.length) return refuse("not_allowed", "This run is still active or unclear, or it has no saved files to release.");
+  if (!selected.length) return ok({ runs: 0 });
+  if (basis !== current) return refuse("changed_meanwhile", "The runs changed. Check what can be freed and confirm again.");
+  const auditId = clock.newId();
+  // Keep the confirmed selection in one turn, with a durable cleanup job for each committed batch.
+  const batchSize = 25;
+  for (let offset = 0; offset < selected.length; offset += batchSize) {
+    const batch = selected.slice(offset, offset + batchSize);
+    store.change((tx) => {
+      for (const { run } of batch) {
+        const expired = apply(tx, clock, run, { is: "expire_restart", freeSpace: true });
+        if (!expired.ok || tx.table("runs").get(run)?.facts.spaceReleasedAt === undefined) throw new Error("A selected run must be finished.");
+      }
+      tx.jobs.add({ key: `tidy_up:${auditId}:${offset}`, job: { do: "tidy_up", spaceCleanup: batch } });
+      if (offset === 0) tx.table("audit").add({ id: auditId, at, by: who.actor, entry: who.entry, action: "system.free_up_space", about: id ?? "", allowed: true });
+    });
+  }
+  return ok({ runs: selected.length });
+}
+
+function generationPlan(tx: ReadTx, now: number, pressure: boolean, preview?: ReadonlySet<RunId>, releasedFiles?: ReadonlySet<FileId>) {
+  const generations = tx.table("generations").find();
+  const pinned = new Set(
+    tx
+      .table("pins")
+      .find()
+      .filter((pin) => {
+        if (!tx.table("runs").get(pin.run)) return false;
+        if (!preview?.has(pin.run)) return true;
+        return pin.id.startsWith(`${pin.run}:reuse:`) || pin.reason === "checkpoint" || pin.reason === "publishing";
+      })
+      .map(({ file }) => file),
+  );
+  const byId = new Map<string, Row<"generations">>(generations.map((generation) => [generation.id, generation]));
+  for (const file of pinned) {
+    const generation = byId.get(file);
+    if (generation?.lower) pinned.add(generation.lower);
+    if (generation?.layer) pinned.add(generation.layer);
+  }
+  const newer = new Map<string, number>();
+  for (const { step, reuse } of generations) {
+    if (!reuse || reuse.usedBy.length < 3) continue;
+    const key = `${reuse.pipeline}/${step}`;
+    newer.set(key, Math.max(newer.get(key) ?? -Infinity, reuse.savedAt));
+  }
+  const remove: Row<"generations">[] = [];
+  const retire: Row<"generations">[] = [];
+  for (const generation of generations) {
+    if ((preview && !preview.has(generation.run)) || (releasedFiles && !releasedFiles.has(generation.id))) continue;
+    const { reuse, step, state, id } = generation;
+    if (state === "removing") {
+      if (!preview && (!releasedFiles || !pinned.has(id))) remove.push(generation);
+      continue;
+    }
+    const needed = pinned.has(id);
+    if (reuse && !reuse.retired) {
+      if (reuse.lastUsed > now - RESTART_DAYS * DAY_MS && (newer.get(`${reuse.pipeline}/${step}`) ?? -Infinity) <= reuse.savedAt && (!pressure || needed)) continue;
+      if (needed) {
+        if (!preview && !releasedFiles) retire.push(generation);
+        continue;
+      }
+    }
+    if ((state === "published" || (!preview && state === "taken_back")) && !needed) remove.push(generation);
+  }
+  return { remove, retire, pinned };
+}
+
 /** In batches, so that no single transaction holds every run. */
 function eachRun(store: Ports["store"], work: (tx: Tx, run: Row<"runs">) => void): void {
   let next: string | undefined;
@@ -160,7 +286,10 @@ function eachRun(store: Ports["store"], work: (tx: Tx, run: Row<"runs">) => void
 }
 
 /** Noted first, then deleted. Each kind runs independently so one failure does not block the others. */
-export async function tidyUp(ports: Pick<Ports, "store" | "backend" | "files" | "logs" | "clock">): Promise<{
+export async function tidyUp(
+  ports: Pick<Ports, "store" | "backend" | "files" | "logs" | "clock">,
+  releasedFiles?: ReadonlySet<FileId>,
+): Promise<{
   generationsRemoved: number;
   artifactsRemoved: number;
   logsRemoved: number;
@@ -175,57 +304,20 @@ export async function tidyUp(ports: Pick<Ports, "store" | "backend" | "files" | 
     let artifactsRemoved = 0;
     let logsRemoved = 0;
 
-    const { disk } = await backend.usage().catch(() => ({ disk: undefined }));
-    endOld(store, clock, disk === "emergency");
-    eachRun(store, syncPins);
+    const { disk } = releasedFiles ? { disk: undefined } : await backend.usage().catch(() => ({ disk: undefined }));
+    if (!releasedFiles) {
+      endOld(store, clock, disk === "emergency");
+      eachRun(store, syncPins);
+    }
 
     // 1. Generations
     try {
+      const { remove, retire } = store.read((tx) => generationPlan(tx, now, disk === "low" || disk === "emergency", undefined, releasedFiles));
       const generationIds = store.change((tx) => {
-        const ids: FileId[] = [];
         const table = tx.table("generations");
-        const generations = table.find();
-        const pinned = new Set(
-          tx
-            .table("pins")
-            .find()
-            .filter((pin) => tx.table("runs").get(pin.run))
-            .map((pin) => pin.file),
-        );
-        const byId = new Map<string, Row<"generations">>(generations.map((generation) => [generation.id, generation]));
-        for (const file of pinned) {
-          const generation = byId.get(file);
-          if (generation?.lower) pinned.add(generation.lower);
-          if (generation?.layer) pinned.add(generation.layer);
-        }
-        const pressure = disk === "low" || disk === "emergency";
-        const newer = new Map<string, number>();
-        const stepKey = (step: string, pipeline: string) => `${pipeline}/${step}`;
-        for (const { step, reuse } of generations) {
-          if (!reuse || reuse.usedBy.length < 3) continue;
-          const key = stepKey(step, reuse.pipeline);
-          newer.set(key, Math.max(newer.get(key) ?? -Infinity, reuse.savedAt));
-        }
-        for (const generation of generations) {
-          if (generation.state === "removing") {
-            ids.push(generation.id);
-            continue;
-          }
-          const { reuse, step } = generation;
-          const needed = pinned.has(generation.id);
-          if (reuse && !reuse.retired) {
-            if (reuse.lastUsed > now - 14 * DAY_MS && (newer.get(stepKey(step, reuse.pipeline)) ?? -Infinity) <= reuse.savedAt && (!pressure || needed)) continue;
-            if (needed) {
-              table.replace(generation, { ...generation, reuse: { ...reuse, retired: true } });
-              continue;
-            }
-          }
-          if ((generation.state === "published" || generation.state === "taken_back") && !needed) {
-            tx.table("generations").replace(generation, { ...generation, state: "removing" });
-            ids.push(generation.id);
-          }
-        }
-        return ids;
+        for (const row of retire) if (row.reuse) table.replace(row, { ...row, reuse: { ...row.reuse, retired: true } });
+        for (const row of remove) if (row.state !== "removing") table.replace(row, { ...row, state: "removing" });
+        return remove.map(({ id }) => id);
       });
       if (generationIds.length > 0) {
         await backend.delete_files(generationIds);
@@ -239,6 +331,11 @@ export async function tidyUp(ports: Pick<Ports, "store" | "backend" | "files" | 
       generationsRemoved = generationIds.length;
     } catch (error) {
       errors.push(error);
+    }
+
+    if (releasedFiles) {
+      if (errors.length > 0) throw errors[0];
+      return { generationsRemoved, artifactsRemoved, logsRemoved };
     }
 
     // 2. Artifacts (stored in both server `files` and runner `artifacts/`).
