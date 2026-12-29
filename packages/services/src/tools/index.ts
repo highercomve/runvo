@@ -97,7 +97,9 @@ export async function checkToolAccount(
     if (line.stream === "out") out += `${line.text}\n`;
     else err += `${line.text}\n`;
   }
-  return readToolAccount(out, err, facts.ending.success, tool);
+  const account = readToolAccount(out, err, facts.ending.success, tool);
+  // Only its owner knows how an own tool says that a login has ended.
+  return account === "retry" && definition ? "refused" : account;
 }
 
 function drop(tx: Tx, row: Login, signIn: SignIn) {
@@ -196,7 +198,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
       if (answer === "pending" || (typeof answer === "object" && "busy" in answer)) return 1000;
       const check = candidate.check;
       const unavailable = typeof answer === "object" && "unavailable" in answer ? answer.unavailable : undefined;
-      const again = answer === "retry" || unavailable !== undefined;
+      const again = answer === "retry" || answer === "refused" || unavailable !== undefined;
       replace((tx, current) => {
         endToolCheck(tx, check);
         if (again) {
@@ -253,11 +255,13 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
             ? answer.unavailable
             : answer === "retry"
               ? `${toolLabel(row.tool)} could not be reached. Try again.`
-              : typeof answer === "string"
-                ? "Sign in again to use this login."
-                : answer.accountId !== row.accountId
-                  ? `${toolLabel(row.tool)} reported a different account. Sign in again.`
-                  : `${toolLabel(row.tool)} confirmed this login.`;
+              : answer === "refused"
+                ? `${toolLabel(row.tool)} did not confirm this login. Test it again, or sign in again if it has ended.`
+                : typeof answer === "string"
+                  ? "Sign in again to use this login."
+                  : answer.accountId !== row.accountId
+                    ? `${toolLabel(row.tool)} reported a different account. Sign in again.`
+                    : `${toolLabel(row.tool)} confirmed this login.`;
       if (typeof answer === "object" && "accountId" in answer) rememberToolAccount(tx, current, answer);
       if (typeof answer === "object" && "accountId" in answer && answer.accountId === current.accountId) {
         for (const execution of tx.table("executions").find({ logOver: false })) {

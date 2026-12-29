@@ -9,6 +9,8 @@ type Execution = Row<"executions">;
 type Run = Row<"runs">;
 type Selected = NonNullable<Execution["tools"]>[number];
 const sameDefinition = (a: Selected["definition"], b: Selected["definition"]) => JSON.stringify(a) === JSON.stringify(b);
+/** So long a failing account check may be a short fault. Then the owner is asked to sign in again. */
+const DOUBT = 2 * 60_000;
 const matches = (one?: string, other?: string) => one === undefined || one === other;
 
 export function toolStillAllowed(tx: ReadTx, run: Run, selection: Selected) {
@@ -94,7 +96,16 @@ export function toolForStep({ store, clock, backend }: Ports) {
           }
           if (entry.folder === folder && entry.checked) continue;
           const check = (entry.folder === folder && entry.check) || id<"execution">().parse(clock.newId());
-          const next = { ...entry, name: row.name, account: entry.account ?? row.account, accountId: entry.accountId ?? row.accountId, folder, check, checked: false };
+          const next = {
+            ...entry,
+            name: row.name,
+            account: entry.account ?? row.account,
+            accountId: entry.accountId ?? row.accountId,
+            folder,
+            check,
+            checked: false,
+            ...(entry.folder !== folder && { failingSince: undefined }),
+          };
           if (entry.check && entry.check !== check) endToolCheck(tx, entry.check);
           if (entry.check !== check) save(tx, run, current, replace(next), current.notStarted);
           return { check, next };
@@ -127,17 +138,19 @@ export function toolForStep({ store, clock, backend }: Ports) {
             selected.map((entry) => (entry.id === next.id ? selection : reason ? { ...entry, checked: false, waiting: false } : entry)),
             reason,
           );
-        if (answer === "retry" || answer === "changed" || (typeof answer === "object" && "unavailable" in answer)) {
-          const reason = typeof answer === "object" ? answer.unavailable : `Checking the ${toolLabel(next.tool)} login.`;
-          replace({ ...next, waiting: false, check: id<"execution">().parse(clock.newId()) }, `${reason} Runvo will try again.`);
+        const failingSince = answer === "refused" ? (next.failingSince ?? clock.now()) : undefined;
+        const doubtful = failingSince !== undefined && clock.now() - failingSince < DOUBT;
+        if (doubtful || answer === "retry" || answer === "changed" || (typeof answer === "object" && "unavailable" in answer)) {
+          const reason = typeof answer === "object" && "unavailable" in answer ? answer.unavailable : `Checking the ${toolLabel(next.tool)} login.`;
+          replace({ ...next, failingSince, waiting: false, check: id<"execution">().parse(clock.newId()) }, `${reason} Runvo will try again.`);
           return false;
         }
         if (typeof answer !== "string") rememberToolAccount(tx, next, answer);
         if (typeof answer === "string" || !matches(next.accountId, answer.accountId)) {
-          replace({ ...next, waiting: true, check: undefined, failedFolder: next.folder }, signIn(next));
+          replace({ ...next, failingSince: undefined, waiting: true, check: undefined, failedFolder: next.folder }, signIn(next));
           return false;
         }
-        replace({ ...next, account: answer.account, accountId: answer.accountId, checked: true, waiting: false, check: undefined, failedFolder: undefined });
+        replace({ ...next, account: answer.account, accountId: answer.accountId, checked: true, waiting: false, check: undefined, failedFolder: undefined, failingSince: undefined });
         return true;
       });
       if (!verified) return "wait" as const;
@@ -177,7 +190,7 @@ export async function checkRenewedTools({ store, backend, clock }: Ports, execut
       const current = tx.table("executions").get(execution.id);
       const selection = current?.tools?.find(({ renewalCheck }) => renewalCheck === check);
       if (!current?.tools || !selection) return true;
-      const retry = answer === "retry" || answer === "changed" || (typeof answer === "object" && "unavailable" in answer);
+      const retry = answer === "retry" || answer === "refused" || answer === "changed" || (typeof answer === "object" && "unavailable" in answer);
       mark(tx, current.id, { tools: current.tools.map((item) => (item === selection ? { ...item, renewed: !retry, renewalCheck: undefined } : item)) });
       const table = tx.table("tool_logins");
       const row = table.get(login);

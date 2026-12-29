@@ -607,6 +607,24 @@ test("custom sign-in shows the account before accepting, then checks a renewing 
   expect(world.store.read((tx) => tx.table("projects").get(project)?.footerHint)).toBeUndefined();
   value(await tools["tool.test"](who, { login }, request("test")));
   await advance(() => row()?.problem === "probe confirmed this login.");
+  // An own tool can't say that a login has ended. After a while the owner is asked, and a good test lets the step go on.
+  const asking = value(await pipelines["pipeline.save"](who, { project, yaml: pipeline(script("ended", "    tools: [{use: probe, login: work}]\n")) }, request("save ended"))).id;
+  networkFailures = Number.POSITIVE_INFINITY;
+  value(await tools["tool.test"](who, { login }, request("test ended")));
+  await advance(() => row()?.problem?.includes("sign in again if it has ended") === true);
+  const ended = value(await starts["start.now"](who, { pipeline: asking, inputs: {} }, request("start ended"))).run;
+  const asked = () => world.store.read((tx) => tx.table("asks").find({ run: ended, kind: "sign_in", state: "open" }).length);
+  await advance(() => world.rows().some((entry) => entry.run === ended && entry.notStarted?.includes("Runvo will try again")));
+  expect(asked()).toBe(0);
+  world.clock.pass(2 * 60_000);
+  await advance(() => asked() === 1);
+  networkFailures = 0;
+  value(await tools["tool.test"](who, { login }, request("test back")));
+  await advance(() => world.launched("ended").length === 1);
+  expect(asked()).toBe(0);
+  world.runner.end(world.launched("ended")[0]?.spec.execution ?? terminal, { success: true });
+  await advance(() => world.rows().some((entry) => entry.run === ended && entry.cleaned));
+
   const yaml = pipeline(script("one", "    tools: [{use: probe, login: work}]\n"));
   const saved = value(await pipelines["pipeline.save"](who, { project, yaml }, request("save"))).id;
   value(await system["system.save_settings"](who, { maxScripts: 2 }, request("two slots")));

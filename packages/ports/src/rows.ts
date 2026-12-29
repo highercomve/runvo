@@ -254,6 +254,8 @@ export interface Tables {
       checked?: boolean;
       waiting?: boolean;
       failedFolder?: string;
+      /** Since when the account check of an own tool fails. */
+      failingSince?: Time;
       renewed?: boolean;
       renewalCheck?: ExecutionId;
     })[];
