@@ -3,7 +3,7 @@
 Runvo runs pipelines of scripts and AI agents in Docker. The plan is in `plan/`: PLAN.md (what), CONTRACTS.md (technical rules), TESTS.md (crash tests), LAYERS.md (packages). A checked model in `plan/model/` wins over any text.
 
 ## Commands
-- `bun install`, then `bun run check` (types, lint, layers) and `bun test <folder>`. `bun run fix` formats.
+- `bun install`, then `bun run check` (types, lint, layers) and `bun test <folder>`. `bun run fix` formats. The tests need Bun 1.5; run the browser tests with `bun run test:web`, which keeps Docker's network changes away from them.
 
 ## Code
 - TypeScript, strict. No `any`, no `!`, no casts to silence an error. Biome formats.

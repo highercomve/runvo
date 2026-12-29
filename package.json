@@ -3,6 +3,7 @@
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
+  "engines": { "bun": ">=1.5.0" },
   "workspaces": [
     "packages/*",
     "apps/*",
@@ -11,6 +12,7 @@
   "scripts": {
     "check": "bun tests/check.ts",
     "fix": "biome check --write packages apps tests",
+    "test:web": "sh tests/web.sh",
     "laws": "go run github.com/pantacor/lawgate/cmd/lawgate@v0.2.0 check"
   },
   "devDependencies": {
