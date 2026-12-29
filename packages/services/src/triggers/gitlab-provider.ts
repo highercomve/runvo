@@ -11,6 +11,9 @@ function date(value: unknown) {
   return Number.isFinite(seconds) ? seconds + Number(`0.${time[2] ?? "0"}`) * 1000 : undefined;
 }
 
+/** REST gives milliseconds, GraphQL and webhooks whole seconds. */
+const second = (at: number | undefined) => (at === undefined ? undefined : Math.floor(at / 1000));
+
 export function gitlabEvent(headers: Record<string, unknown>, body: Record<string, unknown> | undefined, event: WebhookEvent | undefined): RepositoryEvent {
   const hook = headers["x-gitlab-event"];
   const primary = headers["webhook-id"];
@@ -68,7 +71,7 @@ async function editorsOf(api: GitLabApi, repository: string, delivery: Repositor
     const answer = await api.graphql(query, { path: repository, iid: String(subject.number), after });
     if (answer.errors) return {};
     const snapshot = record(record(record(answer.data).project).subject);
-    if (snapshot.id !== subjectId || snapshot.title !== parent.title || snapshot.description !== parent.description || date(snapshot.updatedAt) !== version) return {};
+    if (snapshot.id !== subjectId || snapshot.title !== parent.title || snapshot.description !== parent.description || second(date(snapshot.updatedAt)) !== second(version)) return {};
     const notes = record(snapshot.notes);
     if (!Array.isArray(notes.nodes)) return {};
     for (const item of notes.nodes) {
@@ -129,7 +132,7 @@ function noteEditor(note: Record<string, unknown>, delivery: RepositoryDelivery)
   const updated = date(note.updatedAt);
   const edited = date(note.lastEditedAt);
   const version = delivery.commentVersion;
-  if (updated === undefined || version === undefined || updated < version || (updated !== version && (version % 1000 !== 0 || updated >= version + 1000))) return undefined;
+  if (updated === undefined || second(updated) !== second(version)) return undefined;
   // GitLab falls back to updatedAt when there is no editor.
   if (note.lastEditedBy === null) return note.lastEditedAt === null || edited === updated ? null : undefined;
   if (edited !== undefined && edited <= updated) return gitlabUserId(note.lastEditedBy);
