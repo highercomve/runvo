@@ -232,6 +232,13 @@ test("a validation waits until GitHub shows the commit that started it", () => {
   expect(f.fetched().head).toBe(newer);
 });
 
+test("a late message about a closed pull request checks nothing, by hand it still can", () => {
+  const f = fixture();
+  f.save({ ...f.state, pr: { ...f.state.pr, state: "closed" } });
+  expect(f.beginValidation(f.head)).toMatchObject({ code: 1, log: expect.stringContaining("closed already") });
+  expect(f.beginValidation("")).toMatchObject({ code: 0 });
+});
+
 test("a validation checks the newest commit when the message was about an older one, and gives up if GitHub never agrees", () => {
   const f = fixture();
   f.save();

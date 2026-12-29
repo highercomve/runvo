@@ -57,6 +57,8 @@ export function PipelinePage({
   }, []);
   const startCheck = useStartChecking(client, handleStarted);
 
+  const [deleting, setDeleting] = useState(false);
+  const [deleteProblems, setDeleteProblems] = useState<c.Problem[]>([]);
   const { screen, state } = useScreen(
     () =>
       openPipelineView(
@@ -171,6 +173,20 @@ export function PipelinePage({
 
   const inputEntries = Object.entries(state.inputRules);
 
+  const handleDelete = async (id: c.PipelineId) => {
+    if (!window.confirm(`Delete "${showHiddenChars(state.name)}"? Its triggers, schedules and saved inputs go too. Its past runs stay. This can't be undone.`)) return;
+    setDeleting(true);
+    setDeleteProblems([]);
+    try {
+      const result = await client.call("pipeline.delete", { id });
+      if (!result.ok) return setDeleteProblems(result.problems);
+      allowNextNavigateRef.current = true;
+      onBackToProject();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleStart = async () => {
     if (startCheck.waitingStopped) return startCheck.lookAgain();
     if (!screen || checking) return;
@@ -236,9 +252,15 @@ export function PipelinePage({
                 Copy
               </button>
             ) : null}
+            {pipelineId ? (
+              <button type="button" className="btn btn-danger" disabled={deleting} onClick={() => void handleDelete(pipelineId)}>
+                Delete
+              </button>
+            ) : null}
           </div>
         </div>
 
+        <ProblemsList problems={deleteProblems} title="Could not delete the pipeline" />
         <PipelineProposals client={client} pipeline={pipelineId} />
 
         {shownSavedNote ? (
