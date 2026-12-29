@@ -36,6 +36,7 @@ function knowledgeFilters(search: Record<string, unknown>): KnowledgeFilters {
     topic: field(search.topic),
     state: state === "suggested" ? undefined : state,
     next: field(search.next),
+    unused: search.unused === true ? true : undefined,
   };
 }
 

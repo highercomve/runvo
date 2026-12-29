@@ -3,7 +3,7 @@ import type { Action, Problem, Result } from "@runvo/core";
 
 /** Goes up when an older client would no longer understand the answers. */
 export const API = 1;
-/** Reads: `GET <path>?input=<JSON>`. Writes: `POST <path>` with a `Write`. The answer is always a `Result` as JSON. */
+/** Reads: `GET <path>?input=<JSON>`. Writes: `POST <path>` with a `Write`. The answer is a `Result` as JSON. A successful `knowledge.export` returns ZIP bytes. */
 export const pathOf = (action: Action): string => `/api/${action}`;
 export type Write = { input: unknown; request: string };
 /** Actions that change nothing. All others are writes and need a request id and, with a cookie, the CSRF header. */
@@ -44,6 +44,7 @@ export const READS: readonly Action[] = [
   "secret.list",
   "knowledge.search",
   "knowledge.get",
+  "knowledge.export",
   "knowledge.ideas",
   "knowledge.idea_compare",
   "chat.list",

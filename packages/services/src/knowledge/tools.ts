@@ -76,7 +76,11 @@ function findApproved(tx: ReadTx, project: ProjectId, id: KnowledgeId) {
 export function recordKnowledgeUse(tx: Tx, clock: Clock, row: Execution, item: Pick<Item, "id" | "version">, how: "given" | "searched") {
   const key = `${row.attempt}/${item.id}/${item.version}/${how}`;
   const uses = tx.table("knowledge_uses");
-  if (!uses.get(key)) uses.add({ id: key, item_id: item.id, version: item.version, run_id: row.run, step_id: row.step, attempt_id: id<"attempt">().parse(row.attempt), how, at: clock.now() });
+  const before = uses.get(key);
+  const at = clock.now();
+  const day = 24 * 60 * 60 * 1000;
+  if (!before) uses.add({ id: key, item_id: item.id, version: item.version, run_id: row.run, step_id: row.step, attempt_id: id<"attempt">().parse(row.attempt), how, at });
+  else if (Math.floor(at / day) > Math.floor(before.at / day)) uses.replace(before, { ...before, at });
 }
 
 export function recordGivenKnowledge(tx: Tx, clock: Clock, row: Execution, entries: readonly Pick<Item, "id" | "version">[] | undefined) {
@@ -126,12 +130,8 @@ export function ageKnowledge(tx: Tx, clock: Clock, project?: ProjectId) {
     tx
       .table("knowledge_items")
       .find({ state: "in_use" })
-      .filter(
-        (item) =>
-          (project === undefined || scope(item, project)) &&
-          knowledgeAged(item.state, !!tx.table("knowledge_uses").find({ item_id: item.id, version: item.version }, { limit: 1 }).length, item.confirmed_at ?? item.created_at, now),
-      );
-  for (const item of due) askAgain(tx, clock, item, "Used by steps and due for confirmation after 90 days.");
+      .filter((item) => (project === undefined || scope(item, project)) && knowledgeAged(item.state, !!item.from_internet, item.confirmed_at ?? item.created_at, now));
+  for (const item of due) askAgain(tx, clock, item, "This internet entry is due for confirmation after 90 days.");
 }
 
 export function fittingKnowledge(tx: ReadTx, project: ProjectId, words: string, exclude: readonly string[] = []) {
@@ -232,13 +232,12 @@ function suggestEdit(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Execu
   return answer({ message: "Sent for owner approval." });
 }
 
-function findKnowledge(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Execution, run: Run) {
+function findKnowledge(tx: ReadTx, request: KnowledgeRequest, run: Run) {
   const parsed = knowledgeSearchInput.safeParse(request.args);
   if (!parsed.success) return problem();
   const results = tx.searchKnowledge?.({ ...parsed.data, project: run.project, limit: 10 }) ?? [];
   return answer(
     results.map((item) => {
-      if (!parsed.data.rejected) recordKnowledgeUse(tx, clock, row, item, "searched");
       const { title, appliesWhen } = fields(tx, item);
       const reason = parsed.data.rejected ? tx.table("knowledge_decisions").find({ item_id: item.id, decision: "reject" }, { limit: 1 })[0]?.reason : undefined;
       const feedback = !parsed.data.rejected && item.kind === "idea" ? ideaAnswers(tx, item.id, 1)[0] : undefined;
@@ -322,18 +321,26 @@ function giveFeedback(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Exec
   const item = tx.table("knowledge_items").get(parsed.data.entry);
   if (!item || !scope(item, run.project) || !["in_use", "still_true"].includes(item.state)) return missing();
   const table = tx.table("knowledge_uses");
-  const used = table.find({ item_id: item.id, attempt_id: id<"attempt">().parse(row.attempt) }).sort((a, b) => b.version - a.version)[0];
+  const used = table
+    .find({ item_id: item.id, attempt_id: id<"attempt">().parse(row.attempt) })
+    .sort((a, b) => b.version - a.version || Number(b.feedback_at !== undefined) - Number(a.feedback_at !== undefined))[0];
   if (!used) return no("Use the entry before giving feedback.");
   table.replace(used, { ...used, verdict, sentence, feedback_at: clock.now() });
-  if (
-    run.trust === "trusted" &&
-    verdict === "wrong" &&
-    used.version === item.version &&
-    table
-      .find({ item_id: item.id, version: item.version, verdict })
-      .some(({ run_id, feedback_at, at }) => run_id !== run.id && (feedback_at ?? at) >= (item.confirmed_at ?? item.created_at) && tx.table("runs").get(run_id)?.trust === "trusted")
-  ) {
-    askAgain(tx, clock, item, "Two different runs reported that this entry was wrong.");
+  if (run.trust === "trusted" && verdict === "wrong" && used.version === item.version && !used.reviewed) {
+    const open = tx
+      .table("knowledge_proposals")
+      .find({ target_id: item.id, target_version: item.version, action: "feedback" })
+      .some(({ id }) => tx.table("knowledge_items").get(id)?.state === "suggested");
+    if (open) return answer({ message: "Feedback saved." });
+    const reports = new Map<string, NonNullable<Proposal["feedback"]>[number]>();
+    for (const use of table.find({ item_id: item.id, version: item.version, verdict: "wrong" })) {
+      if (use.reviewed || (use.run_id !== run.id && tx.table("runs").get(use.run_id)?.trust !== "trusted")) continue;
+      reports.set(use.attempt_id, { id: use.id, run: use.run_id, sentence: use.sentence ?? "" });
+      if (reports.size === 2) break;
+    }
+    if (reports.size === 2) {
+      propose(tx, clock, item, { action: "feedback", reason: "Two agents reported that this entry was wrong.", feedback: [...reports.values()] }, fields(tx, item), { service: "app", id: item.id });
+    }
   }
   return answer({ message: "Feedback saved." });
 }
@@ -383,7 +390,7 @@ export function knowledgeCall(tx: Tx, clock: Clock, request: KnowledgeRequest, r
   if ((suggesting || request.tool === "knowledge_feedback") && secret(request.args, known)) return no("The request may contain a secret.");
   if (request.tool === "ask_history") return runHistory(tx, request, run);
   ageKnowledge(tx, clock, run.project);
-  if (request.tool === "search_knowledge") return findKnowledge(tx, clock, request, row, run);
+  if (request.tool === "search_knowledge") return findKnowledge(tx, request, run);
   if (request.tool === "read_knowledge") return readKnowledge(tx, clock, request, row, run);
   if (request.tool === "knowledge_feedback") return giveFeedback(tx, clock, request, row, run);
   const key = `${attempt.id}/${request.id}`;

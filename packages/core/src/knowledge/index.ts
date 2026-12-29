@@ -3,6 +3,8 @@ import type { ProjectId, Trust } from "../types";
 import type { KnowledgeState } from "../types/later";
 import type { Memory, MemoryState, MemoryText } from "../types/memories";
 
+export { safeHref } from "./safe-link";
+
 export const MEMORY_LIMIT = 200;
 export const REQUEST_LIMIT = { open: 20, all: 200 };
 export const MEMORY_FOLDER = "/runvo/memories";
@@ -20,7 +22,7 @@ export const requestsFull = (open: number, all: number) => open >= REQUEST_LIMIT
 export const knowledgeSuggestion = (rejectedSource: boolean): KnowledgeState | undefined => (rejectedSource ? undefined : "suggested");
 export const knowledgeVisible = (state: KnowledgeState) => state === "in_use";
 export const KNOWLEDGE_REVIEW_AGE = 90 * 24 * 60 * 60 * 1000;
-export const knowledgeAged = (state: KnowledgeState, used: boolean, confirmed: number, now: number) => knowledgeVisible(state) && used && now - confirmed >= KNOWLEDGE_REVIEW_AGE;
+export const knowledgeAged = (state: KnowledgeState, fromInternet: boolean, confirmed: number, now: number) => knowledgeVisible(state) && fromInternet && now - confirmed >= KNOWLEDGE_REVIEW_AGE;
 export function memoryMove(state: MemoryState, action: "approve" | "reject" | "retire" | "edit" | "move" | "restore" | "still_true" | "expire"): MemoryState | undefined {
   if (state === "still_true") return action === "still_true" || action === "edit" ? "in_use" : action === "retire" ? "retired" : undefined;
   if (state === "suggested") return action === "approve" ? "in_use" : action === "reject" ? "rejected" : undefined;

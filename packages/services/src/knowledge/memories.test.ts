@@ -12,7 +12,7 @@ const lesson = { title: "Local cache", appliesWhen: "When checking a change.", b
 const call = () => id<"knowledge">().parse(Bun.randomUUIDv7());
 const basis = ({ id, version }: Memory) => ({ id, version });
 
-test("suggestions replay once, survive completion, and a stale batch approves nothing", async () => {
+test("suggestions replay once, survive completion, and a stale batch still approves matching entries", async () => {
   const s = await story([agent("one", "    knowledge: suggest\n"), agent("two")], {
     think: (heard, step) => (step === "one" && heard.length === 1 ? { asks: ["Go on?"] } : {}),
   });
@@ -35,18 +35,18 @@ test("suggestions replay once, survive completion, and a stale batch approves no
   const edited = { ...lesson, body: "Use the newer cache." };
   take(await get()["knowledge.decide"](who, { items: [{ id: first, version: 1 }], decision: "approve", edit: edited }, s.next()));
   expect(await get()["knowledge.decide"](who, { items: shown, decision: "approve" }, s.next())).toMatchObject({ ok: false, problems: [{ code: "changed_meanwhile" }] });
-  expect((await list()).map(({ id }) => id)).toEqual([second]);
+  expect(await list()).toEqual([]);
 
   take(await s.services().inbox["inbox.answer"](who, { id: askIdOf("Go on?"), text: "Go on" }, s.next()));
   await s.becomes("succeeded", "two");
   const launch = s.launches().at(-1)?.spec;
   expect(launch?.agent?.remember).toBeUndefined();
   expect(launch?.agent?.memoryIndex).toContain("Local cache");
-  expect(launch?.agent?.memoryIndex).not.toContain("Second memory");
-  expect(launch?.memories?.files[0]?.text).toContain(edited.body);
-  expect(launch?.memories?.files).toHaveLength(1);
-  expect((await s.view()).steps[1]?.memories).toEqual([lesson.title]);
-  expect((await list()).map(({ id }) => id)).toEqual([second]);
+  expect(launch?.agent?.memoryIndex).toContain("Second memory");
+  expect(launch?.memories?.files.some(({ text }) => text.includes(edited.body))).toBe(true);
+  expect(launch?.memories?.files).toHaveLength(2);
+  expect((await s.view()).steps[1]?.memories?.sort()).toEqual([lesson.title, "Second memory"]);
+  expect(await list()).toEqual([]);
 });
 
 test("rejected repeats, credentials and excess suggestions leave only a reason in activity", async () => {
@@ -359,4 +359,133 @@ test("Knowledge details include sources, both link directions, use, feedback, an
       { version: 1, decision: "approve", actor: who.actor },
     ],
   });
+});
+
+test("unused knowledge uses the last recorded use or the approval date, and can be retired and restored", async () => {
+  const s = await story([agent("one")]);
+  const knowledge = s.services().knowledge;
+  async function save(title: string) {
+    return take(await knowledge["knowledge.save"](who, { project: null, entry: { ...lesson, title } }, s.next()));
+  }
+  const never = await save("Never used");
+  const old = await save("Old use");
+  const recent = await save("Recent use");
+  const age = 90 * 24 * 60 * 60 * 1000;
+  const firstUse = s.world.clock.now() + 1;
+  const attempt = s.latest().id;
+  function used(memory: Memory, how: "given" | "searched") {
+    s.world.store.change((tx) =>
+      tx.table("knowledge_uses").add({
+        id: `use/${memory.id}`,
+        item_id: memory.id,
+        version: memory.version,
+        how,
+        run_id: s.run,
+        step_id: "one",
+        attempt_id: attempt,
+        at: s.world.clock.now(),
+      }),
+    );
+  }
+  s.world.clock.pass(1);
+  used(old, "searched");
+  s.world.clock.pass(age - 1);
+  used(recent, "given");
+  const justApproved = await save("Just approved");
+  s.world.store.change((tx) => {
+    const table = tx.table("knowledge_items");
+    const before = table.get(justApproved.id);
+    if (!before) throw new Error("Missing newly approved entry");
+    table.replace(before, { ...before, created_at: s.world.clock.now() - age - 1 });
+  });
+  const list = async () => take(await knowledge["knowledge.search"](who, { global: true, unused: true }, s.next())).items;
+  expect((await list()).map(({ title, lastUsed }) => [title, lastUsed])).toEqual([["Never used", null]]);
+  s.world.clock.pass(1);
+  const unused = await list();
+  expect(unused.map(({ title, lastUsed }) => [title, lastUsed]).sort()).toEqual([
+    ["Never used", null],
+    ["Old use", firstUse],
+  ]);
+  take(await knowledge["knowledge.decide"](who, { items: unused.map(basis), decision: "retire", reason: "Unused." }, s.next()));
+  expect(await list()).toEqual([]);
+  take(await knowledge["knowledge.decide"](who, { items: [basis(never)], decision: "restore" }, s.next()));
+  expect(take(await knowledge["knowledge.get"](who, { id: never.id }, s.next()))).toMatchObject({ state: "in_use", version: 2 });
+  take(await knowledge["knowledge.decide"](who, { items: [basis(old)], decision: "restore" }, s.next()));
+  expect(await list()).toEqual([]);
+});
+
+test("batch rejection has one reason, leaves unselected arrivals, and skips a changed version", async () => {
+  const s = await story([agent("one")]);
+  const { knowledge } = s.services();
+  const at = s.world.clock.now();
+  const first = call();
+  const stale = call();
+  const arrival = call();
+  const internet = call();
+  s.world.store.change((tx) => {
+    for (const [id, version] of [
+      [first, 1],
+      [stale, 2],
+      [arrival, 1],
+      [internet, 1],
+    ] as const) {
+      tx.table("knowledge_items").add({ id, project_id: null, kind: "lesson", state: "suggested", version, created_at: at, ...(id === internet && { from_internet: 1 }) });
+      for (let n = 1; n <= version; n++) {
+        tx.table("knowledge_versions").add({ id: `${id}/${n}`, item_id: id, version: n, title: lesson.title, applies_when: lesson.appliesWhen, body: lesson.body, actor: who.actor, created_at: at });
+      }
+    }
+  });
+  expect(await knowledge["knowledge.decide"](who, { items: [{ id: first, version: 1 }], decision: "keep", edit: lesson }, s.next())).toMatchObject({
+    ok: false,
+    problems: [{ code: "invalid" }],
+  });
+  const batch = [
+    { id: first, version: 1 },
+    { id: stale, version: 1 },
+  ];
+  expect(await knowledge["knowledge.decide"](who, { items: batch, decision: "reject" }, s.next())).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
+  expect(await knowledge["knowledge.decide"](who, { items: [{ id: internet, version: 1 }, ...batch], decision: "approve" }, s.next())).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
+  expect(await knowledge["knowledge.decide"](who, { items: batch, decision: "reject", reason: "It is already documented." }, s.next())).toMatchObject({
+    ok: false,
+    problems: [{ code: "changed_meanwhile", text: expect.stringContaining("One entry changed and was skipped.") }],
+  });
+  expect(take(await knowledge["knowledge.get"](who, { id: first }, s.next()))).toMatchObject({ state: "rejected", reason: "It is already documented." });
+  const pending = take(await knowledge["knowledge.search"](who, { state: "suggested" }, s.next())).items;
+  expect(pending.map(({ id, version }) => [id, version]).sort()).toEqual(
+    [
+      [stale, 2],
+      [arrival, 1],
+      [internet, 1],
+    ].sort(),
+  );
+});
+
+test.each([false, true])("batch approval reports every outcome at capacity (stale entry: %s)", async (stale) => {
+  const s = await story([agent("one")]);
+  const { knowledge } = s.services();
+  const suggested = [call(), call(), call()];
+  const at = s.world.clock.now();
+  s.world.store.change((tx) => {
+    for (let n = 0; n < 199; n++) {
+      tx.table("knowledge_items").add({ id: id<"knowledge">().parse(s.world.clock.newId()), project_id: null, kind: "lesson", state: "in_use", version: 1, created_at: at });
+    }
+    for (const entry of suggested) {
+      tx.table("knowledge_items").add({ id: entry, project_id: null, kind: "lesson", state: "suggested", version: 1, created_at: at });
+      tx.table("knowledge_versions").add({ id: `${entry}/1`, item_id: entry, version: 1, title: lesson.title, applies_when: lesson.appliesWhen, body: lesson.body, actor: who.actor, created_at: at });
+    }
+  });
+  const items = suggested.slice(0, stale ? 3 : 2).map((id, index) => ({ id, version: index === 2 ? 2 : 1 }));
+  const result = await knowledge["knowledge.decide"](who, { items, decision: "approve" }, s.next());
+  expect(result).toMatchObject({
+    ok: false,
+    problems: [
+      { code: "invalid", text: expect.stringContaining("1 entry was approved.") },
+      ...(stale ? [{ code: "changed_meanwhile", text: expect.stringContaining("One entry changed and was skipped.") }] : []),
+    ],
+  });
+  expect(
+    take(await knowledge["knowledge.search"](who, { state: "suggested" }, s.next()))
+      .items.map(({ id }) => id)
+      .sort(),
+  ).toEqual(suggested.slice(1).sort());
 });

@@ -57,8 +57,16 @@ test.each([360, 1400])(
     const calls: unknown[] = [];
     const streams = new Set<ReadableStreamDefaultController<string>>();
     let number = 0;
-    let suggestions = [memory, other];
+    const eligible = { ...other, fromInternet: undefined };
+    const third = { ...eligible, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000104"), title: "Local run note" };
+    const arrived = { ...eligible, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000105"), title: "New arrival" };
+    const global = { ...eligible, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000106"), title: "Global note", project: null };
+    let suggestions = [memory, eligible, third, global];
     let saved: MemoryDetail | undefined;
+    const cleanup = { ...related, title: "Old local notes", lastUsed: 1000 };
+    let cleanupAvailable = true;
+    const downloads: unknown[] = [];
+    let refuseDownload = true;
     const writes: unknown[] = [];
     let refuseEdit = true;
     function changed() {
@@ -100,8 +108,21 @@ test.each([360, 1400])(
             return out({ items: [], openCount: 0 });
           case "/api/notification.status":
             return out({ enabled: false, standby: false });
+          case "/api/knowledge.export":
+            if (refuseDownload) {
+              refuseDownload = false;
+              return Response.json({ ok: false, problems: [{ code: "invalid", text: "This download exceeds 64 MiB or 10,000 entries." }] }, { status: 400 });
+            }
+            downloads.push(inputs["knowledge.export"].parse(JSON.parse(url.searchParams.get("input") ?? "{}")));
+            return new Response(Uint8Array.of(80, 75, 5, 6), { headers: { "content-type": "application/zip" } });
           case "/api/knowledge.search": {
             const input = inputs["knowledge.search"].parse(JSON.parse(url.searchParams.get("input") ?? "{}"));
+            if (input.project === project && input.unused) {
+              return out({ items: [...(saved?.state === "in_use" ? [{ ...saved, lastUsed: null }] : []), ...(cleanupAvailable ? [cleanup] : [])], topics: [] });
+            }
+            if (input.project === project && input.state === "still_true" && saved?.state === "still_true") {
+              return out({ items: [saved, { ...cleanup, state: "still_true" }], topics: [] });
+            }
             if (input.words === "notes") return out({ items: input.project === related.project && input.state === "in_use" ? [related] : [], topics: [] });
             const matches =
               saved &&
@@ -166,8 +187,13 @@ test.each([360, 1400])(
             const decision = inputs["knowledge.decide"].parse(input);
             calls.push(decision);
             if (calls.length === 1) return Response.json({ ok: false, problems: [{ code: "changed_meanwhile", text: "A memory changed. Open it again before deciding." }] });
-            if (decision.decision === "retire" && saved) saved = { ...saved, state: "retired" };
-            else if (decision.decision === "still_true" && saved) saved = { ...saved, state: "in_use" };
+            if (decision.decision === "reject") {
+              suggestions = suggestions.filter((item) => !decision.items.some(({ id }) => id === item.id));
+            } else if (decision.decision === "restore" && saved) saved = { ...saved, state: "in_use", version: saved.version + 1 };
+            else if (decision.decision === "retire" && saved) {
+              if (decision.items.some(({ id }) => id === cleanup.id)) cleanupAvailable = false;
+              saved = { ...saved, state: "retired" };
+            } else if (decision.decision === "still_true" && saved) saved = { ...saved, state: "in_use" };
             else suggestions = [];
             changed();
             return out(null);
@@ -185,25 +211,51 @@ test.each([360, 1400])(
       const region = page.getByRole("region", { name: "Memory suggestions" });
       await region.getByText(text.body, { exact: true }).first().waitFor();
       expect(await page.locator("#from-agent").count()).toBe(0);
-      await page.getByText("2 open", { exact: true }).waitFor();
+      await page.getByText("4 open", { exact: true }).waitFor();
       expect(await page.getByText("All clear").count()).toBe(0);
-      await region.getByText("Project Site").first().waitFor();
+      await region.getByRole("article").first().getByText("Project Site", { exact: true }).waitFor();
       await region.getByText("Step review").first().waitFor();
-      expect(await region.getByText("From the internet", { exact: true }).count()).toBe(2);
-      for (const checkbox of await region.getByRole("checkbox", { name: "Select" }).all()) await checkbox.check();
+      expect(await region.getByText("From the internet", { exact: true }).count()).toBe(1);
+      await region.getByText("Open internet suggestions, changes, and replacements one at a time.").waitFor();
+      const selectAll = region.getByRole("button", { name: "Select all on this page" });
+      await selectAll.focus();
+      await page.keyboard.press("Enter");
+      suggestions = [global, memory, { ...eligible, version: 2 }, third, arrived];
+      changed();
+      await region.getByText(arrived.title, { exact: true }).waitFor();
       await region.getByRole("button", { name: "Approve selected (2)" }).click();
       await region.getByText("A memory changed. Open it again before deciding.").waitFor();
       expect(calls[0]).toEqual({
         decision: "approve",
         items: [
-          { id: memory.id, version: 1 },
           { id: other.id, version: 1 },
+          { id: third.id, version: 1 },
         ],
       });
-      await region.getByRole("button", { name: "Edit and approve" }).last().click();
+      await region.getByLabel("Select from").selectOption("");
+      await selectAll.press("Enter");
+      await region.getByRole("button", { name: "Approve selected (1)" }).waitFor();
+      await region.getByLabel("Select from").selectOption(project);
+      for (const title of [third.title, arrived.title]) {
+        await region.getByRole("article").filter({ hasText: title }).getByRole("checkbox", { name: "Select" }).press("Space");
+      }
+      await region.getByRole("button", { name: "Reject selected (2)" }).press("Enter");
+      await region.getByRole("textbox", { name: "Reason for these suggestions" }).fill("Already documented.");
+      await region.getByRole("button", { name: "Reject 2 memories" }).press("Enter");
+      await region.getByText(arrived.title, { exact: true }).waitFor({ state: "detached" });
+      expect(calls[1]).toEqual({
+        decision: "reject",
+        reason: "Already documented.",
+        items: [
+          { id: third.id, version: 1 },
+          { id: arrived.id, version: 1 },
+        ],
+      });
+      await region.getByRole("article").filter({ hasText: eligible.title }).getByRole("button", { name: "Edit and approve" }).click();
       await region.getByRole("button", { name: "Approve edited memory" }).waitFor();
       suggestions = [memory, { ...other, body: "Use the new cache folder.", proposal: { action: "edit", before: { ...text, body: "Use the old cache folder." }, reason: "The folder moved." } }];
       changed();
+      await region.getByRole("button", { name: "Open Another memory", exact: true }).click();
       await region.getByText("Current text").waitFor();
       await region.getByText("Use the old cache folder.").waitFor();
       await region.getByText("Proposed text").waitFor();
@@ -212,16 +264,36 @@ test.each([360, 1400])(
       changed();
       await region.getByText("Retire Another memory", { exact: true }).waitFor();
       await region.getByText("Keep Current cache setup", { exact: true }).waitFor();
+      suggestions = [
+        memory,
+        {
+          ...eligible,
+          proposal: { action: "feedback", before: eligible, reason: "Two agents reported that this entry was wrong." },
+          wrongReports: [
+            { id: "one", run, sentence: "The cache path changed." },
+            { id: "two", run, sentence: "The service no longer runs." },
+          ],
+        },
+      ];
+      changed();
+      const reports = region.getByRole("list", { name: "Wrong reports" });
+      await reports.getByText("The cache path changed.").waitFor();
+      await reports.getByText("The service no longer runs.").waitFor();
+      expect(await reports.getByRole("button", { name: "Open run" }).count()).toBe(2);
+      await region.getByRole("button", { name: "Keep", exact: true }).waitFor();
+      await region.getByRole("button", { name: "Edit", exact: true }).waitFor();
+      await region.getByRole("button", { name: "Retire", exact: true }).waitFor();
       suggestions = [memory];
       changed();
       await region.getByRole("button", { name: "Approve edited memory" }).waitFor({ state: "detached" });
+      await region.getByRole("button", { name: "Open Cache setup", exact: true }).press("Enter");
       expect(await region.getByRole("button", { name: "Approve", exact: true }).isEnabled()).toBe(true);
       await region.getByRole("button", { name: "Edit and approve" }).first().click();
       await region.getByRole("textbox", { name: "Memory", exact: true }).fill("Use the local cache.");
       await region.getByRole("button", { name: "Approve edited memory" }).click();
       await region.waitFor({ state: "detached" });
       await page.getByText("All clear").waitFor();
-      expect(calls[1]).toMatchObject({ decision: "approve", items: [{ id: memory.id, version: 1 }], edit: { body: "Use the local cache." } });
+      expect(calls[2]).toMatchObject({ decision: "approve", items: [{ id: memory.id, version: 1 }], edit: { body: "Use the local cache." } });
       await page.goto(new URL("/agents", server.url).href);
       await page.getByRole("button", { name: "Knowledge", exact: true }).click();
       await page.waitForURL("**/agents/knowledge");
@@ -331,9 +403,12 @@ test.each([360, 1400])(
       if (saved) saved = { ...saved, state: "still_true" };
       changed();
       await page.getByLabel("Filter by state").selectOption("still_true");
-      await entry.click();
-      await page.getByRole("button", { name: "Still true", exact: true }).click();
+      await page.getByRole("checkbox", { name: "Select Handwritten" }).press("Space");
+      await page.getByRole("checkbox", { name: `Select ${cleanup.title}` }).press("Space");
+      await page.getByRole("button", { name: "Still true for selected (2)" }).press("Enter");
+      expect(calls.at(-1)).toMatchObject({ decision: "still_true", items: [{ id: memory.id }, { id: cleanup.id }] });
       await page.getByLabel("Filter by state").selectOption("in_use");
+      await entry.click();
       const retire = page.getByRole("button", { name: "Retire", exact: true });
       page.once("dialog", async (dialog) => {
         expect(dialog.message()).toContain("removed from future attempts");
@@ -344,6 +419,27 @@ test.each([360, 1400])(
       page.once("dialog", (dialog) => dialog.accept());
       await retire.click();
       await entry.waitFor({ state: "detached" });
+      await page.getByLabel("Filter by state").selectOption("retired");
+      await entry.click();
+      await page.getByRole("button", { name: "Restore to use" }).and(page.locator(":enabled")).press("Enter");
+      await details.getByRole("button", { name: "Edit", exact: true }).waitFor();
+      await page.getByLabel("Filter by state").selectOption("unused");
+      await page.getByText("Never used", { exact: true }).waitFor();
+      const oldest = await page.evaluate(() => new Date(1000).toLocaleDateString());
+      await page.getByText(`Last used ${oldest}`).waitFor();
+      await page.getByRole("checkbox", { name: "Select Handwritten" }).press("Space");
+      await page.getByRole("checkbox", { name: `Select ${cleanup.title}` }).press("Space");
+      await page.getByRole("button", { name: "Retire selected (2)" }).press("Enter");
+      await page.getByText("No matching entries", { exact: false }).waitFor();
+      expect(calls.at(-1)).toMatchObject({ decision: "retire", items: [{ id: memory.id }, { id: cleanup.id }] });
+      await page.getByRole("checkbox", { name: "Include retired and rejected entries" }).press("Space");
+      await page.getByRole("button", { name: "Download as files" }).press("Enter");
+      await page.getByText("This download exceeds 64 MiB or 10,000 entries.", { exact: true }).waitFor();
+      const downloaded = page.waitForEvent("download");
+      await page.getByRole("button", { name: "Download as files" }).press("Enter");
+      expect((await downloaded).suggestedFilename()).toBe("project-knowledge.zip");
+      expect(downloads).toEqual([{ project, includeArchived: true }]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       expect(writes).toMatchObject([
         { project: null, entry: { body: "Keep the first text." } },
         { project, basedOn: 1, entry: { body: "Use the second text." } },

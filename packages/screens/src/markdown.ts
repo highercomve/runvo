@@ -1,3 +1,4 @@
+import { safeHref } from "@runvo/core";
 import { showHiddenChars } from "./text";
 
 export type InlinePart =
@@ -10,14 +11,7 @@ export type MarkdownBlock =
   | { kind: "list"; ordered: boolean; items: InlinePart[][] }
   | { kind: "quote"; parts: InlinePart[] };
 
-const SAFE_LINK = /^(?:https?:\/\/[^\s<>"{}|\\^`[\]]+|mailto:[^\s<>"{}|\\^`[\]@]+@[^\s<>"{}|\\^`[\]]+)$/i;
-
-/** Returns the URL only when it uses a safe scheme (http, https, mailto); otherwise undefined. */
-export function safeHref(raw: string): string | undefined {
-  const trimmed = raw.trim();
-  if (!trimmed || !SAFE_LINK.test(trimmed)) return undefined;
-  return trimmed;
-}
+export { safeHref };
 
 /** Parses inline Markdown without allowing raw HTML, remote images, or hidden/mismatched links. */
 export function parseInlineMarkdown(raw: string): InlinePart[] {

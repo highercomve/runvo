@@ -302,6 +302,22 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     // Anybody may ask for the status, also with a cookie or key that no longer counts.
     if (caller && !caller.ok && name !== "system.status") return answer(caller);
     const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
+    if (name === "knowledge.export") {
+      const result = await door.handle(who, name, body.input, id);
+      const headers = { "cache-control": "no-store" };
+      if (!result.ok) return answer(result, headers);
+      const chunks = result.value.values();
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(out) {
+            const next = chunks.next();
+            if (next.done) out.close();
+            else out.enqueue(next.value);
+          },
+        }),
+        { headers: { ...headers, "content-type": "application/zip", "content-disposition": 'attachment; filename="knowledge.zip"' } },
+      );
+    }
     const result = await door.handle(who, name, body.input, id);
     if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
     if (name === "trigger.save") return answer(result, { "cache-control": "no-store" });

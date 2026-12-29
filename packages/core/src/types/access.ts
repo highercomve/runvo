@@ -95,6 +95,7 @@ export type Action =
   | "knowledge.get"
   | "knowledge.save"
   | "knowledge.decide"
+  | "knowledge.export"
   | "knowledge.link"
   | "knowledge.ideas"
   | "knowledge.idea_start"

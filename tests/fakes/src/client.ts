@@ -53,6 +53,7 @@ export function fakeClient(answers: Answers): Client & { asked: { action: Action
     },
     transfers: {
       download: async () => (async function* () {})(),
+      downloadKnowledge: async () => (async function* () {})(),
       terminal: async () => {
         throw new Error("no terminal here");
       },

@@ -3,7 +3,7 @@ import { constants, Database, type SQLQueryBindings, type Statement } from "bun:
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type RunId, reached } from "@runvo/core";
+import { type RunId, reached, type Time } from "@runvo/core";
 import type { Job, Page, ReadTx, Row, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 import { replaceFile } from "./disk";
 
@@ -328,8 +328,8 @@ const knowledgeColumns: Partial<Record<keyof Tables, readonly string[]>> = {
   knowledge_versions: ["item_id", "version", "title", "applies_when", "body", "actor", "run_id", "step_id", "created_at", "reason"],
   knowledge_sources: ["id", "item_id", "version", "kind", "ref", "web_ref", "at_commit", "quote", "seen_at"],
   knowledge_links: ["id", "from_id", "to_id", "relation"],
-  knowledge_uses: ["id", "item_id", "version", "run_id", "step_id", "attempt_id", "how", "verdict", "sentence", "feedback_at", "at"],
-  knowledge_proposals: ["id", "target_id", "target_version", "other_id", "other_version", "action", "reason"],
+  knowledge_uses: ["id", "item_id", "version", "run_id", "step_id", "attempt_id", "how", "verdict", "sentence", "feedback_at", "at", "reviewed"],
+  knowledge_proposals: ["id", "target_id", "target_version", "other_id", "other_version", "action", "reason", "feedback"],
   knowledge_calls: ["id", "project_id", "result"],
   knowledge_decisions: ["id", "item_id", "version", "decision", "actor", "reason", "at"],
 };
@@ -339,7 +339,7 @@ function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tabl
   const read = (row: R): R => {
     // Match the port's optional fields. A null project is an explicit global scope.
     for (const [key, value] of Object.entries(row)) {
-      if ((key === "actor" || key === "published_refs" || key === "change_edits") && typeof value === "string") Reflect.set(row, key, JSON.parse(value));
+      if ((key === "actor" || key === "published_refs" || key === "change_edits" || key === "feedback") && typeof value === "string") Reflect.set(row, key, JSON.parse(value));
       if (value === null && key !== "project_id") Reflect.deleteProperty(row, key);
     }
     return row;
@@ -351,9 +351,11 @@ function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tabl
   };
   const defaults: Record<string, unknown> = name === "knowledge_items" ? { topic: "", from_internet: 0, always_given: 1 } : {};
   const values = (row: R, fields: readonly string[]) => fields.map((field) => bind(Reflect.get(row, field) ?? defaults[field]));
-  const select = `SELECT *, ${identifier} AS id FROM ${name}`;
+  const select = `SELECT ${columns.join(", ")}, ${identifier} AS id FROM ${name}`;
   const get = (id: R["id"]) => {
-    const row = query<R>(`${select} WHERE ${identifier} = ?`).get(id);
+    const slash = id.lastIndexOf("/");
+    const row =
+      name === "knowledge_versions" ? query<R>(`${select} WHERE item_id = ? AND version = ?`).get(id.slice(0, slash), Number(id.slice(slash + 1))) : query<R>(`${select} WHERE id = ?`).get(id);
     return row ? read(row) : undefined;
   };
   return {
@@ -418,14 +420,30 @@ const commonWords = new Set(
   ),
 );
 
+export const unusedKnowledgePage = (scope: boolean, words: boolean, page: boolean) => `WITH page AS MATERIALIZED (
+  SELECT i.id FROM knowledge_items i INDEXED BY ${scope ? "knowledge_unused_by_scope" : "knowledge_unused_everywhere"}
+  WHERE ${scope ? "i.project_id IS ? AND " : ""}i.state = 'in_use'
+    ${page ? "AND i.id < ?" : ""}
+    AND (? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)
+    ${words ? "AND i.id IN (SELECT item_id FROM knowledge_text WHERE knowledge_text MATCH ?)" : ""}
+    AND i.unused_since <= ?
+    AND (i.last_used_day IS NULL OR i.last_used_day < ? OR NOT EXISTS (
+      SELECT 1 FROM knowledge_uses u WHERE u.item_id = i.id AND u.at > ?
+    ))
+  ORDER BY i.id DESC LIMIT ?
+)
+SELECT i.*, (SELECT u.at FROM knowledge_uses u WHERE u.item_id = i.id ORDER BY u.at DESC LIMIT 1) AS last_used
+FROM page JOIN knowledge_items i ON i.id = page.id ORDER BY i.id DESC`;
+
 function readTx(query: Query, check: () => void): ReadTx {
   const rows = (sql: string, ...params: SQLQueryBindings[]) =>
-    query<Row<"knowledge_items">>(sql)
+    query<Row<"knowledge_items"> & { last_used?: Time | null; last_used_day?: Time; unused_since?: Time; approved_at?: Time }>(sql)
       .all(...params)
       .map((row) => {
         if (row.confirmed_at === null) delete row.confirmed_at;
         if (row.attempt_id === null) delete row.attempt_id;
-        return row;
+        const { last_used_day, unused_since, approved_at, ...item } = row;
+        return item;
       });
   return {
     searchKnowledge({ words, project, kind, topic, rejected, limit, exclude, owner }) {
@@ -433,17 +451,33 @@ function readTx(query: Query, check: () => void): ReadTx {
       const matches = exclude === undefined ? terms : terms.filter((term) => term.length > 2 && !commonWords.has(term));
       const matchWords = matches.map((term) => JSON.stringify(term)).join(" OR ");
       if (owner) {
-        const filters = `(? OR i.project_id IS ?) AND (? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)
-          AND (? IS NULL OR i.state = ?)`;
-        const params = [Number(owner.project === undefined), owner.project ?? null, kind ?? null, kind ?? null, topic ?? null, topic ?? null, owner.state ?? null, owner.state ?? null];
+        if (owner.unusedBefore !== undefined) {
+          if (words && !matches.length) return [];
+          return rows(
+            unusedKnowledgePage(owner.project !== undefined, !!words, !!owner.next),
+            ...(owner.project !== undefined ? [owner.project] : []),
+            ...(owner.next ? [owner.next] : []),
+            kind ?? null,
+            kind ?? null,
+            topic ?? null,
+            topic ?? null,
+            ...(words ? [matchWords] : []),
+            owner.unusedBefore,
+            Math.floor(owner.unusedBefore / 86_400_000) * 86_400_000,
+            owner.unusedBefore,
+            limit,
+          );
+        }
+        const filters = `${owner.project === undefined ? "" : "i.project_id IS ? AND "}(? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)
+          ${owner.state ? "AND i.state = ?" : ""}`;
+        const params = [...(owner.project === undefined ? [] : [owner.project]), kind ?? null, kind ?? null, topic ?? null, topic ?? null, ...(owner.state ? [owner.state] : [])];
         if (!words) {
           return rows(
             `SELECT i.* FROM knowledge_items i WHERE ${filters} AND i.state <> 'suggested'
               AND NOT EXISTS (SELECT 1 FROM knowledge_proposals p WHERE p.id = i.id)
-              AND (? IS NULL OR i.id < ?) ORDER BY i.id DESC LIMIT ?`,
+              ${owner.next ? "AND i.id < ?" : ""} ORDER BY i.id DESC LIMIT ?`,
             ...params,
-            owner.next ?? null,
-            owner.next ?? null,
+            ...(owner.next ? [owner.next] : []),
             limit,
           );
         }
@@ -492,6 +526,17 @@ function readTx(query: Query, check: () => void): ReadTx {
         JSON.stringify(exclude ?? []),
         limit,
       );
+    },
+    knowledgeVersionRuns(item) {
+      return query<{ run_id: RunId }>("SELECT DISTINCT run_id FROM knowledge_versions WHERE item_id = ? AND run_id IS NOT NULL")
+        .all(item)
+        .map(({ run_id }) => run_id);
+    },
+    knowledgeTopics(project) {
+      return query<{ topic: string; count: number }>(`SELECT i.topic, sum(i.state = 'in_use') AS count
+        FROM knowledge_items i INDEXED BY knowledge_topic_counts WHERE ${project === undefined ? "" : "i.project_id IS ? AND "}i.topic <> '' AND i.state <> 'suggested'
+        AND (i.state = 'in_use' OR NOT EXISTS (SELECT 1 FROM knowledge_proposals p WHERE p.id = i.id))
+        GROUP BY i.topic`).all(...(project === undefined ? [] : [project]));
     },
     knowledgeHistory({ project, pipeline, step }) {
       type History = ReturnType<NonNullable<ReadTx["knowledgeHistory"]>>[number];
@@ -559,8 +604,7 @@ function readTx(query: Query, check: () => void): ReadTx {
     knowledgeDue(project, cutoff) {
       return rows(
         `SELECT i.* FROM knowledge_items i WHERE (? IS NULL OR i.project_id = ? OR i.project_id IS NULL)
-        AND i.state = 'in_use' AND coalesce(i.confirmed_at, i.created_at) <= ?
-        AND EXISTS (SELECT 1 FROM knowledge_uses u WHERE u.item_id = i.id AND u.version = i.version)`,
+        AND i.state = 'in_use' AND i.from_internet = 1 AND coalesce(i.confirmed_at, i.created_at) <= ?`,
         project ?? null,
         project ?? null,
         cutoff,
