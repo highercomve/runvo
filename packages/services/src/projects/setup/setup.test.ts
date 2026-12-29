@@ -271,6 +271,7 @@ test("project-scoped read keys can read and preview, and only an owner session c
   expect(await door.handle(key, "project.setup", { project: other })).toMatchObject({ ok: false });
   const preview = await door.handle(key, "project.setup_preview", { project, choices });
   expect(preview).toMatchObject({ ok: true });
+  expect(await door.handle(key, "project.setup_preview", { project, choices: {}, draftCommands: ["npm test"] })).toMatchObject({ ok: false });
   expect(get.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/repos/owner/example", "/user"]);
   expect(await door.handle(key, "project.setup_save", { project, choices }, request("key"))).toMatchObject({ ok: false });
   expect(await door.handle(owner, "project.setup_save", { project, choices }, request("no session"))).toMatchObject({ ok: false });
@@ -1007,6 +1008,7 @@ test("setup reports each live prerequisite and rejects GitLab for these pipeline
   expect(saved.pipelines.validate?.yaml).toContain('tools: [{ use: gh, login: "Writer" }]');
   const configured = await read();
   expect(configured.options.credentials).toContainEqual({ kind: "login", name: "Writer" });
+  expect(configured.options.credentials).toContainEqual({ kind: "login" });
   expect(configured.needs.filter(({ ready }) => ready).map(({ part }) => part)).toEqual([
     "repository",
     "connection",
@@ -1310,4 +1312,50 @@ test("setup preserves a hand-edited validator even when the edited choice can be
   expect(saved.pipelines.validate).toEqual({ yaml: before.yaml, existingYaml: yaml });
   expect((await get()).yaml).toBe(yaml);
   expect(await read()).toMatchObject({ choices: { merge: false }, pipelines: { validate: { edited: true } } });
+});
+
+test("switching model lists can reset the validator's reviewers and clearing the owner rechecks account ownership", async () => {
+  const {
+    ports,
+    services: { projects, agents, connections },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async (url) => (new URL(String(url)).pathname === "/user" ? Response.json({ id: 17, type: "User" }) : Response.json({ id: 17, owner: { id: 40, type: "Organization" } })));
+  take(await projects["project.setup_save"](who, { project, choices }, request("first")));
+  take(
+    await agents["agent.save_model_list"](
+      who,
+      {
+        name: "cheap",
+        levels: [
+          [
+            { agent: "claude", model: "haiku" },
+            { agent: "codex", model: "mini" },
+          ],
+        ],
+      },
+      request("models"),
+    ),
+  );
+  const preview = take(await projects["project.setup_preview"](who, { project, choices: { modelList: "cheap", validationReviewers: null } }, request("preview")));
+  expect(preview.pipelines.validate?.yaml).toContain('model: "haiku"');
+  expect(preview.pipelines.validate?.yaml).toContain('model: "mini"');
+  expect(preview.pipelines.validate?.yaml).not.toContain('model: "opus"');
+  const cleared = take(await projects["project.setup_preview"](who, { project, choices: { ownerAccountId: null } }, request("clear")));
+  expect(cleared.changes.find(({ part }) => part === "credentials")?.status).toBe("skipped");
+
+  const savedValue = ports.clock.secret();
+  take(await connections["secret.save"](who, { project, name: "EXAMPLE", value: savedValue }, request("secret")));
+  take(await projects["project.setup_preview"](who, { project, choices: {}, draftCommands: ["npm test"] }, request("screen")));
+  const screened = await projects["project.setup_preview"](who, { project, choices: {}, draftCommands: [`npm run example ${savedValue}`] }, request("screen-secret"));
+  expect(screened.ok).toBe(false);
+  ports.publicHooksAddress = () => "http://localhost:8082";
+  const waiting = take(await projects["project.setup"](who, { project }, request("no-public-address"))).webhook;
+  expect(waiting).toMatchObject({ state: "manual", reason: expect.stringContaining("RUNVO_HOOKS_ADDRESS") });
+  expect(waiting?.address).toBeUndefined();
+  const disabled = take(await projects["project.setup_save"](who, { project, choices: { validationTrigger: false } }, request("disable")));
+  expect(disabled.webhook).toBeUndefined();
+  expect(take(await projects["project.setup"](who, { project }, request("state"))).webhook).toBeUndefined();
+  expect(ports.store.read((tx) => tx.table("triggers").find({ kind: "github" })[0]?.on)).toBe(false);
 });

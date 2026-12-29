@@ -13,6 +13,7 @@ const command = z
   .string()
   .max(16000)
   .refine((value) => !value.includes("\0"));
+export const setupCheckLimit = 12;
 const checks = z
   .array(
     z.strictObject({
@@ -23,7 +24,7 @@ const checks = z
       readOnly: z.boolean().optional(),
     }),
   )
-  .max(12);
+  .max(setupCheckLimit);
 export const setupRepository = line.min(1);
 const buildReviewer = modelChoice.extend({ model: modelChoice.shape.model.optional() });
 export const setupChoices = z.strictObject({
@@ -47,12 +48,12 @@ export const setupChoices = z.strictObject({
   checks: checks.optional(),
   validationChecks: checks.optional(),
   buildReviewers: z.tuple([buildReviewer, buildReviewer, buildReviewer]).optional(),
-  validationReviewers: z.tuple([modelChoice, modelChoice]).optional(),
+  validationReviewers: z.tuple([modelChoice, modelChoice]).nullable().optional(),
   protectedPaths: z.array(line.min(1)).max(100).optional(),
   commitName: line.min(1).optional(),
   commitEmail: line.min(1).optional(),
   statusContext: line.optional(),
-  ownerAccountId: z.int().positive().optional(),
+  ownerAccountId: z.int().positive().nullable().optional(),
   merge: z.boolean().optional(),
   pipelines: z.array(z.enum(setupPipelines)).max(3).optional(),
   validationTrigger: z.boolean().optional(),
@@ -81,6 +82,7 @@ export type SetupState = {
   pipelines: Partial<Record<SetupPipeline, { id: PipelineId; edited: boolean; on: boolean; repository?: string; connection?: string; baseBranch?: string; choices?: SetupChoices }>>;
   triggers: Partial<Record<SetupSave["triggers"][number]["part"], { id: TriggerId; on: boolean; settings: Record<string, unknown> }>>;
   webhook?: SetupWebhook;
+  notificationsConfigured?: boolean;
   provider: string;
 };
 export type SetupSuggestion = Pick<SetupChoices, "image" | "install" | "checks">;
@@ -89,6 +91,7 @@ export type SetupChange = {
   part: SetupPart;
   status: "made" | "changed" | "unchanged" | "skipped";
   reason?: string;
+  field?: keyof SetupChoices;
   id?: PipelineId | TriggerId;
 };
 export type SetupSave = {

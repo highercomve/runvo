@@ -15,7 +15,7 @@ import { missingTriggerInput, runTriggerLoops, saveRunTrigger } from "../../trig
 import { projectOf } from "..";
 import { lookAtRepository } from "./look";
 import { checkRecipe, makerNeed, pipelineChoices, pipelineNames, pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
-import { hookEvents, hookView, publicHookOrigin, queueHook } from "./webhook";
+import { hookEvents, hookView, missingPublicHook, publicHookOrigin, queueHook } from "./webhook";
 
 type Actions = Pick<Projects, "project.setup" | "project.setup_look" | "project.setup_preview" | "project.setup_save">;
 type TriggerPart = SetupSave["triggers"][number]["part"];
@@ -430,7 +430,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const user = ownerOf(tx)?.id;
     const browser = !!(user && tx.table("push_subscriptions").find({ user }, { limit: 1 }).length);
     need("browser", browser, browser ? "Browser notifications are enabled." : "Enable notifications on the browser that should receive them.", notificationSettings);
-    const webhook = data.validationTrigger && hookView(ports, tx, data.validationTrigger);
+    const webhook = data.validationTrigger?.on ? hookView(ports, tx, data.validationTrigger) : undefined;
     need(
       "webhook",
       webhook?.state === "connected",
@@ -447,7 +447,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           .map(({ name }) => name),
       ),
     ];
-    const credentials: SetupState["options"]["credentials"] = names.map((name) => ({ kind: "secret", name }));
+    const credentials: SetupState["options"]["credentials"] = [...names.map((name) => ({ kind: "secret" as const, name })), { kind: "login" }];
     for (const login of tx.table("tool_logins").find({ tool: "gh", enabled: true })) {
       if (login.projects.includes(project) && login.folder) credentials.push({ kind: "login", name: login.name });
     }
@@ -463,7 +463,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       const row = data[part];
       if (row && !hasSecret(JSON.stringify(row.settings))) triggers[part] = { id: row.id, on: row.on, settings: row.settings };
     }
-    return { choices, options, needs, pipelines, triggers, provider, ...(webhook && { webhook }) };
+    const notificationsConfigured = (["telegram", "browser"] as const).some((channel) => projectNotices(tx, project, channel) !== undefined);
+    return { choices, options, needs, pipelines, triggers, provider, notificationsConfigured, ...(webhook && { webhook }) };
   }
 
   function plan(
@@ -483,8 +484,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const repository = repo?.value;
     const choices: SetupChoices = { ...recipe, ...(repository && { repository: repository.url }) };
     const changes: SetupChange[] = [];
-    const report = (part: SetupChange["part"], status: SetupChange["status"], reason?: string, target?: SetupChange["id"]) =>
-      changes.push({ part, status, ...(reason && { reason }), ...(target && { id: target }) });
+    const report = (part: SetupChange["part"], status: SetupChange["status"], reason?: string, target?: SetupChange["id"], field?: SetupChange["field"]) =>
+      changes.push({ part, status, ...(reason && { reason }), ...(target && { id: target }), ...(field && { field }) });
     const answer: SetupSave = { choices, changes, pipelines: {}, triggers: [], permissions: [] };
     const exists = repository && repoEntry(tx, project, repository.url);
     const trustedId = listedRepo(exists) ? exists.id : verifiedId;
@@ -525,6 +526,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         const unchanged = Object.fromEntries(
           Object.entries(settings).filter(([key]) => {
             const name = setupChoices.keyof().parse(key);
+            if (name === "validationReviewers" && input.validationReviewers === null) return false;
             if (name === "validationChecks" && data.defaults.validationChecks === undefined && differs("checks")) return false;
             return !differs(name);
           }),
@@ -562,12 +564,18 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       }
       const needed = makerNeed(role, effective, effective.modelList === recipe.modelList ? list : modelListOf(tx, effective.modelList));
       if (!draft || !repoReady || !writing || needed || (recipe.connection && !connection)) {
-        report(role, "skipped", !repoReady ? "Verify a GitHub repository first." : !writing ? ownerCredential : (needed ?? "Choose an active GitHub connection."), saved?.row.id);
+        report(
+          role,
+          "skipped",
+          !repoReady ? "Verify a GitHub repository first." : !writing ? ownerCredential : (needed ?? "Choose an active GitHub connection."),
+          saved?.row.id,
+          !repoReady ? "repository" : !writing ? "credentials" : needed ? "modelList" : "connection",
+        );
         continue;
       }
       const checked = all().pipelines.prepareSave(tx, project, draft.yaml, saved?.row);
       if (!checked.ok) {
-        report(role, "skipped", checked.problems[0]?.text, saved?.row.id);
+        report(role, "skipped", checked.problems[0]?.text, saved?.row.id, "checks");
         continue;
       }
       if (!saved || saved.row.on) usable.set(role, checked.value.compiled.pipeline.inputs ?? {});
@@ -624,7 +632,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         ...(!validation && settings.source === undefined && { sourcePipeline: "validate" as const }),
       };
       answer.triggers.push(trigger);
-      if (validation && on && data.validationAmbiguous) return report(part, "skipped", `More than one trigger matches. Choose one to keep in ${validationTriggerSettings}.`);
+      if (validation && on && data.validationAmbiguous) return report(part, "skipped", `More than one trigger matches. Choose one to keep in ${validationTriggerSettings}.`, undefined, part);
       if (!on && !prior) return report(part, "skipped", "Left out of setup.");
       if (on && (!usable.has(role) || (validation ? !connection : !usable.has("validate")))) {
         if (validation && prior?.on) {
@@ -634,7 +642,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         return report(part, "skipped", unmet.get(role) ?? (!validation ? unmet.get("validate") : undefined) ?? "Set up the enabled pipelines and their connection first.", prior?.id);
       }
       if (on && !validation && data.fix && source && runTriggerLoops(tx, project, data.fix.row.id, source, prior?.id))
-        return report(part, "skipped", "This trigger would make a loop between pipelines.", prior?.id);
+        return report(part, "skipped", "This trigger would make a loop between pipelines.", prior?.id, part);
       const oldWorkspace = data.validate?.workspace?.repo;
       const oldConnection = (oldWorkspace && URL.parse(oldWorkspace)?.origin) || (prior && configuredOrigin(tx, prior.settings.connection));
       const moveHook = !!(validation && prior && on && (prior.settings.repository !== settings.repository || (connectionChanged && oldConnection && oldConnection !== connection?.address)));
@@ -647,7 +655,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           if (!checked.ok) throw new SetupRefusal(checked);
         }
         const missing = missingTriggerInput(rules, record(validation ? settings.paths : settings.inputs));
-        if (missing) throw new SetupRefusal(refuse("invalid", missing));
+        if (missing) throw new SetupRefusal(refuse("invalid", missing, { field: part }));
       }
       report(part, status, undefined, prior?.id);
       if (validation && on) {
@@ -657,7 +665,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
             ? hookView(ports, tx, prior)
             : publicHookOrigin(ports)
               ? { state: "pending", events: hookEvents }
-              : { state: "manual", events: hookEvents, reason: "Turn on the public webhook address in Settings." };
+              : { state: "manual", events: hookEvents, reason: missingPublicHook };
       }
       if (!apply) return;
       if (!on && prior && status !== "unchanged") {
@@ -754,8 +762,12 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const prepared = store.read((tx) => {
       if (!allowed(tx, who, action, project)) return denied();
       if (!projectOf(tx, project)) return missing();
-      if (knownSecretIn(tx, vault)(JSON.stringify(input))) return refuse("invalid", "Use credential names in setup choices.");
-      const current = inventory(tx, project, knownSecretIn(tx, vault));
+      const containsSecret = knownSecretIn(tx, vault);
+      if (containsSecret(JSON.stringify(input))) {
+        const sensitive = Object.entries(input).find(([, value]) => containsSecret(JSON.stringify(value) ?? ""));
+        return refuse("invalid", "Use credential names in setup choices.", { field: sensitive?.[0] });
+      }
+      const current = inventory(tx, project, containsSecret);
       const origin = input.repository && URL.parse(input.repository)?.origin;
       const previous = current.active.find(({ name }) => name === current.defaults.connection);
       const connectionName = input.connection ?? (origin && previous?.address !== origin ? current.active.find(({ address }) => address === origin)?.name : current.defaults.connection);
@@ -770,7 +782,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         ...input,
         notifications: { ...current.defaults.notifications, ...input.notifications },
         connection: connectionName,
-        ownerAccountId: input.ownerAccountId ?? (repoChanged ? undefined : current.defaults.ownerAccountId),
+        ownerAccountId: input.ownerAccountId === undefined && !repoChanged ? current.defaults.ownerAccountId : input.ownerAccountId,
       });
       const checked = checkRecipe(recipe);
       if (!checked.ok) return checked;
@@ -804,7 +816,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       if (!projectOf(tx, project)) return missing();
       if (connected && !pinned) {
         const latest = tx.table("connections").get(connected.id);
-        if (!latest?.on || latest.version !== connected.version || latest.removedAt !== undefined) return refuse("changed_meanwhile", "The GitHub connection changed. Try setup again.");
+        if (!latest?.on || latest.version !== connected.version || latest.removedAt !== undefined)
+          return refuse("changed_meanwhile", "The GitHub connection changed. Try setup again.", { field: "connection" });
       }
       const latestWriter = writer(tx, project, recipe, repo?.host);
       const matched = latestWriter.account ?? (latestWriter.proof && Bun.deepEquals(latestWriter.proof, candidate.proof) ? checkedAccount : undefined);
@@ -830,11 +843,11 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         if (!projectOf(tx, project)) return missing();
         const recipe = recipeOf({ repository, connection: connection ?? inventory(tx, project, knownSecretIn(tx, vault)).defaults.connection });
         const selected = getRepo(tx, recipe);
-        if (!selected.repo?.ok) return selected.repo ?? refuse("invalid", "Choose a GitHub repository.");
+        if (!selected.repo?.ok) return selected.repo ?? refuse("invalid", "Choose a GitHub repository.", { field: "repository" });
         const repo = selected.repo.value;
         const pinned = repoEntry(tx, project, repo.url);
-        if (!listedRepo(pinned)) return refuse("not_allowed", "Add this GitHub repository to the trusted list first.");
-        if (connection && !selected.connection) return refuse("invalid", "Choose an active GitHub connection for this repository.");
+        if (!listedRepo(pinned)) return refuse("not_allowed", "Add this GitHub repository to the trusted list first.", { field: "checks" });
+        if (connection && !selected.connection) return refuse("invalid", "Choose an active GitHub connection for this repository.", { field: "connection" });
         const credentials = selected.connection && all().connections.forCheckout(tx, selected.connection.name, repo.origin);
         if (credentials && !credentials.ok) return credentials;
         return ok({ repo, pinned, token: credentials?.value.value });
@@ -842,10 +855,18 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       if (!prepared.ok) return prepared;
       const { repo, pinned, token } = prepared.value;
       const actual = await githubRepositoryId(repo.origin, `/${repo.name}`, token);
-      if (pinned.id !== actual) return refuse("unavailable", "GitHub did not verify the trusted repository.");
+      if (pinned.id !== actual) return refuse("unavailable", "GitHub did not verify the trusted repository.", { field: "checks" });
       return lookAtRepository(repo.origin, repo.name, token, branch);
     },
-    "project.setup_preview": (who, { project, choices }) => save(who, project, choices, true),
+    async "project.setup_preview"(who, { project, choices, draftCommands }) {
+      if (draftCommands === undefined) return save(who, project, choices, true);
+      return store.read((tx) => {
+        if (!allowed(tx, who, "project.setup_save", project)) return denied();
+        if (!projectOf(tx, project)) return missing();
+        if (draftCommands.some(knownSecretIn(tx, vault))) return refuse("invalid", "Use credential names in setup choices.", { field: "checks" });
+        return ok({ choices: {}, changes: [], pipelines: {}, triggers: [], permissions: [] });
+      });
+    },
     "project.setup_save": (who, { project, choices }) => save(who, project, choices, false),
   };
 }

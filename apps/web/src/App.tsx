@@ -3,11 +3,11 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
 import { type Device, type KnowledgeFilters, scheduleAt } from "@runvo/screens";
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useNavigate } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { AgentsPage } from "./AgentsPage";
 import { BackupsPage } from "./BackupsPage";
-import { BrandLogo, browserTimers, PageShell, PauseContext, ProblemsList } from "./components";
+import { BrandLogo, browserTimers, PageShell, PauseContext, ProblemsList, SetupReturnContext } from "./components";
 import { EditorPage, type EditorPageProps } from "./EditorPage";
 import { GoLivePage } from "./GoLivePage";
 import { HomePage } from "./HomePage";
@@ -20,6 +20,7 @@ import { NewPipelinePage } from "./NewPipelinePage";
 import { NotificationsPage } from "./NotificationsPage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
+import { ProjectSetupPage } from "./ProjectSetupPage";
 import { RecoveryPage } from "./RecoveryPage";
 import { RunPage } from "./RunPage";
 import { SavedAgentPage, SavedAgentsPage } from "./SavedAgentsPage";
@@ -74,9 +75,22 @@ function ProposalEditor({ proposalId, ...props }: EditorPageProps & { proposalId
 
 const proposalSearch = (search: Record<string, unknown>) => ({ proposal: id<"proposal">().safeParse(search.proposal).data });
 
+function useSetupReturn() {
+  const search = useLocation({ select: (location) => location.searchStr });
+  return id<"project">().safeParse(new URLSearchParams(search).get("setupProject")).data;
+}
+
+function SetupOutlet() {
+  return (
+    <SetupReturnContext.Provider value={useSetupReturn()}>
+      <Outlet />
+    </SetupReturnContext.Provider>
+  );
+}
+
 function buildRouter(client: Client, device: Device) {
   const savedNotes = new Map<c.PipelineId, string>();
-  const rootRoute = createRootRoute({ component: Outlet });
+  const rootRoute = createRootRoute({ component: SetupOutlet });
 
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -87,6 +101,7 @@ function buildRouter(client: Client, device: Device) {
         <HomePage
           client={client}
           device={device}
+          onSetupProject={(id) => void navigate({ to: "/projects/$projectId/setup", params: { projectId: id } })}
           onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })}
           onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
           onOpenKeys={() => void navigate({ to: "/keys" })}
@@ -228,12 +243,13 @@ function buildRouter(client: Client, device: Device) {
     path: "/agents/tools",
     component: function ToolsRoute() {
       const navigate = useNavigate();
+      const setupProject = useSetupReturn();
       return (
         <ToolsPage
           client={client}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/agents" })}
-          onOpenTerminal={(terminalId, tool) => void navigate({ to: "/agents/tools/sign-in/$terminalId", params: { terminalId }, search: { tool } })}
+          onOpenTerminal={(terminalId, tool) => void navigate({ to: "/agents/tools/sign-in/$terminalId", params: { terminalId }, search: { tool, setupProject } })}
         />
       );
     },
@@ -246,7 +262,16 @@ function buildRouter(client: Client, device: Device) {
       const navigate = useNavigate();
       const { terminalId } = toolSignInRoute.useParams();
       const { tool } = toolSignInRoute.useSearch();
-      return <TerminalSignInPage client={client} terminalId={terminalId} tool={tool} onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents/tools" })} />;
+      const setupProject = useSetupReturn();
+      return (
+        <TerminalSignInPage
+          client={client}
+          terminalId={terminalId}
+          tool={tool}
+          onHome={() => void navigate({ to: "/" })}
+          onBack={() => void navigate({ to: "/agents/tools", search: { setupProject } })}
+        />
+      );
     },
   });
 
@@ -408,6 +433,24 @@ function buildRouter(client: Client, device: Device) {
           onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
         />
       );
+    },
+  });
+
+  const projectSetupRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/projects/$projectId/setup",
+    component: function ProjectSetupRoute() {
+      const navigate = useNavigate();
+      const { projectId } = projectSetupRoute.useParams();
+      const project = id<"project">().safeParse(projectId);
+      const onHome = () => void navigate({ to: "/" });
+      if (!project.success)
+        return (
+          <PageShell onHome={onHome}>
+            <p>There is no such project.</p>
+          </PageShell>
+        );
+      return <ProjectSetupPage key={projectId} client={client} device={device} project={project.data} onHome={onHome} />;
     },
   });
 
@@ -589,6 +632,7 @@ function buildRouter(client: Client, device: Device) {
       projectIdeasRoute,
       terminalSignInRoute,
       projectRoute,
+      projectSetupRoute,
       newPipelineRoute,
       editPipelineRoute,
       copyPipelineRoute,

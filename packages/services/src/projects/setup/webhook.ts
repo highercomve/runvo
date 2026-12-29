@@ -10,8 +10,12 @@ const events = hookEvents;
 const permission = "The GitHub connection needs Webhooks write permission (write:repo_hook for a classic token). To install it by hand, use Make new secret in Project → Triggers.";
 const keyOf = (id: TriggerId) => `setup_webhook:${id}`;
 
+export const missingPublicHook = "On a Runvo server using Tailscale Funnel, run ./hooks on. Otherwise, expose the webhook listener publicly and set RUNVO_HOOKS_ADDRESS to that address.";
+
 export function publicHookOrigin(ports: Ports) {
-  return ports.publicHooksAddress ? ports.publicHooksAddress() : ports.hooksAddress;
+  const address = ports.publicHooksAddress ? ports.publicHooksAddress() : ports.hooksAddress;
+  const url = address && URL.parse(address);
+  if (url && /^https?:$/.test(url.protocol) && !/(^|\.)localhost\.?$|^127\.|^\[::1\]$/i.test(url.hostname)) return address;
 }
 
 function hookAddress(ports: Ports, id: TriggerId) {
@@ -21,7 +25,7 @@ function hookAddress(ports: Ports, id: TriggerId) {
 
 export function hookView(ports: Ports, tx: ReadTx, row: Row<"triggers">): SetupWebhook {
   const address = hookAddress(ports, row.id);
-  if (!address) return { state: "manual", events, reason: "Turn on the public webhook address in Settings." };
+  if (!address) return { state: "manual", events, reason: missingPublicHook };
   const delivery = row.githubDelivery;
   if (delivery && row.httpProof?.version === delivery.proofVersion && address === delivery.origin + "/hooks/" + row.id) return { state: "connected", address, events };
   const saved = record(tx.table("settings").get(keyOf(row.id))?.value);

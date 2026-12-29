@@ -3,7 +3,7 @@ import type { Client } from "@runvo/client";
 import { type InputRule, type PipelineId, type ProjectId, readRunTrigger, runEndings } from "@runvo/core";
 import { canOmitRunInput, openTriggerList, type RunInputMapping, runBindings, runInputMappings, showHiddenChars, watchRunSources } from "@runvo/screens";
 import { useState } from "react";
-import { ProblemsList } from "./components";
+import { ProblemsList, useTriggerTarget } from "./components";
 import { TriggerStart } from "./TriggerStart";
 import { useScreen, useWatch } from "./useScreen";
 
@@ -67,6 +67,7 @@ export function RunTriggersSection({ client, project, pipeline, inputRules }: Pr
   const sources = watchedSources.is === "ready" ? watchedSources.value : [];
   const sourceProblems = watchedSources.is === "failed" ? watchedSources.problems : [];
 
+  useTriggerTarget(state?.items);
   const items = state?.items ?? [];
   const saving = state?.saving ?? false;
   const sourceName = (id: string) => showHiddenChars(sources.find((item) => item.id === id)?.name ?? id);
@@ -203,7 +204,7 @@ export function RunTriggersSection({ client, project, pipeline, inputRules }: Pr
         if (!settings.ok) return <ProblemsList key={item.id} problems={settings.problems} />;
         const name = sourceName(settings.value.source);
         return (
-          <div key={item.id} className="rounded-lg border p-3.5 space-y-2.5 min-w-0" style={border}>
+          <div key={item.id} id={`trigger-${item.id}`} tabIndex={-1} className="rounded-lg border p-3.5 space-y-2.5 min-w-0 scroll-mt-20" style={border}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 break-words">
                 <h3 className="font-semibold text-sm">{name}</h3>
