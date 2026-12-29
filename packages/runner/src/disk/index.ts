@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, open, readdir, rename, rm, statfs, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExecutionId } from "@runvo/core";
+import { overlayInput, workspaceLimit } from "../files/overlay";
 import { walkFiles } from "../files/walk";
 import type { AttemptUsage, Disk, DiskLevel, ExplainerDiskLimits, RunnerSettings } from "../interfaces";
 
@@ -13,7 +14,7 @@ export const DISK_LOW_MB = 20_000;
 export const DISK_EMERGENCY_MB = 5_000;
 export const DEFAULT_BALLAST_MB = 2_000;
 export const DEFAULT_BALLAST_FILES = 2_000;
-export const MAX_STEP_BYTES = 20_000_000_000;
+export const MAX_STEP_BYTES = workspaceLimit;
 export const MAX_STEP_FILES = 2_000_000;
 /** Inode weight for victim scoring: 1 inode counts like 50 KB (matches m0/volfull.sh). */
 const INODE_WEIGHT = 50_000;
@@ -201,7 +202,11 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
       const roots = explainer ? [join(attempt, "private"), join(attempt, "results")] : [attempt];
       if (explainer && settings.agent) roots.push(join(settings.agent.runFolder, "steps", execution));
       if (home) roots.push(join(home, "steps/private", execution));
-      const limit = Math.min(maxStepBytes, explainer?.bytes ?? maxStepBytes);
+      // The lower tree already occupies disk space outside this attempt.
+      // Publication checks the size of the complete merged tree separately.
+      const overlay = !explainer && (await overlayInput(attempt));
+      if (overlay) roots.splice(0, 1, join(attempt, "copy", "upper"), join(attempt, "private"), join(attempt, "results"));
+      const limit = Math.min(maxStepBytes, explainer?.bytes ?? (overlay ? overlay.limit : maxStepBytes));
       const total: AttemptUsage = { bytes: 0, files: 0, overLimit: false };
       for (const root of roots) {
         const result = await measureTree(root, limit - total.bytes, maxStepFiles - total.files, deadlineAt);

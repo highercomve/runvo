@@ -102,6 +102,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journal.noted("update") && (spec.kind !== "account_check" || spec.toolCheck)) return no("update", true);
     if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
+    if (spec.files.goOnWith && spec.files.from !== "none" && journal.open().some(({ execution }) => execution === spec.files.goOnWith)) return no("blocked", true);
     for (const { tool, id, folder, host } of spec.tools) {
       if (folderBlocked(id, folder)) return no("blocked");
       const current = journal.noted(`login/${id}`) === folder;
@@ -291,11 +292,11 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     else if (row && isSent(row)) void follow(execution);
   }
 
-  /** What never started leaves nothing behind. Its copy of the files goes with the server's `cleanup`. */
+  /** What never started leaves nothing behind. */
   async function tidy(row: Entry): Promise<void> {
     await containers.remove(row.containerId ?? nameOf(row.execution), row.execution);
     await networks.remove(row.execution);
-    await files.remove({ execution: row.execution, privateOnly: true });
+    await files.remove({ execution: row.execution, privateOnly: false });
     terminals.get(row.execution)?.close();
     terminals.delete(row.execution);
     await agents?.removeRun(row.execution);

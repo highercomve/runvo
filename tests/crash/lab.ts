@@ -394,6 +394,30 @@ export class Lab {
       }
     } finally {
       openLabs.delete(this);
+      await this.removeRoot();
+    }
+  }
+
+  private async removeRoot() {
+    try {
+      rmSync(this.root, { recursive: true, force: true });
+    } catch (error) {
+      // OverlayFS creates root-owned work directories even for an unprivileged step.
+      if (!this.usesDocker || !(error instanceof Error) || !("code" in error) || error.code !== "EACCES") throw error;
+      await docker(
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network",
+        "none",
+        ...this.labels,
+        "--mount",
+        `type=bind,src=${this.env.RUNVO_FILES_DIR},dst=/files`,
+        "debian:stable-slim",
+        "sh",
+        "-ec",
+        "rm -rf -- /files/attempts/*/work",
+      );
       rmSync(this.root, { recursive: true, force: true });
     }
   }

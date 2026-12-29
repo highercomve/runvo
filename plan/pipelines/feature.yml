@@ -38,8 +38,10 @@ steps:
   # Without a change there is nothing to review, and "fix" would build it with nobody looking.
   - id: changed
     type: script
+    workspace: read_only
     image: "node:24"
     env:
+      GIT_OPTIONAL_LOCKS: "0"
       BASE: "${{ steps.install.output }}"
       REPORT: "${{ steps.build.output }}"
     run: |
@@ -107,6 +109,7 @@ steps:
     parallel:
       - id: types
         type: script
+        workspace: read_only
         image: "oven/bun:1.5.0"
         continue_on_error: true
         retry: 1
@@ -152,6 +155,7 @@ steps:
       mv /tmp/change.patch change.patch
   - id: pull_request
     type: script
+    workspace: read_only
     image: "node:24"
     secrets: [GITHUB_TOKEN]
     network: [github.com, api.github.com]

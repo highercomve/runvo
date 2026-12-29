@@ -1,6 +1,5 @@
 import type { Images, RunnerSettings } from "../interfaces";
-import { labelsOf } from "./containers";
-import { isGone, openDocker, Refused, withContainer } from "./docker";
+import { isGone, labelsOf, openDocker, Refused, withContainer } from "./docker";
 
 const NAME = /^[a-z0-9][\w.\-/:@]*$/;
 type Inspected = { RepoDigests: string[] | null; Config: { Labels?: Record<string, string>; User?: string; Env?: string[]; Volumes?: Record<string, object> | null } | null };

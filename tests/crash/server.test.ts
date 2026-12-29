@@ -559,8 +559,9 @@ test("row 44 · tolerated parallel failure publishes a sibling copy, including a
         await killed(lab, "server.publish_noted");
         await lab.server();
         await lab.step(run, "a", "failed");
-        const copies = readdirSync(join(lab.env.RUNVO_FILES_FOLDER, "generations")).filter((file) => existsSync(join(lab.env.RUNVO_FILES_FOLDER, "generations", file, "workspace", "mine")));
-        expect(copies.length).toBeGreaterThan(0);
+        const generations = join(lab.env.RUNVO_FILES_FOLDER, "generations");
+        const saved = readdirSync(generations).some((file) => existsSync(join(generations, file, "upper", "mine")));
+        expect(saved).toBe(true);
         const b = await lab.step(run, "b", "running");
         expect(lab.startsOf(run, "after")).toHaveLength(0);
         await lab.release(b.executions[0]);

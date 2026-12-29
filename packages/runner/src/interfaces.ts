@@ -100,4 +100,9 @@ export type RunnerSettings = {
   outsideAddresses?: string[];
 };
 /** Folders are made in the runner itself with calls that follow no link, copies and collecting in helper containers (CONTRACTS 1). */
-export type StartHelper = (helper: { command: string[]; mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[]; seconds: number }) => Promise<{ code: number; output: string }>;
+export type StartHelper = (helper: {
+  overlayMaintenance?: "compact" | "clean" | "read";
+  command: string[];
+  mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[];
+  seconds: number;
+}) => Promise<{ code: number; output: string }>;

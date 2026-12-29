@@ -23,7 +23,7 @@ const working = {
   env: z.record(z.string(), z.string()).optional(),
   secrets: z.array(z.string()).optional(),
   tools: z.array(toolReference).optional(),
-  workspace: z.literal("none").optional(),
+  workspace: z.enum(["none", "read_only"]).optional(),
   continue_on_error: z.boolean().optional(),
   publish: z.boolean().optional(),
   network: z.array(z.string()).optional(),

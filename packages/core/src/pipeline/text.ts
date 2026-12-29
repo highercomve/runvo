@@ -263,6 +263,13 @@ function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], in
       at: ctx.locate([...basePath, "publish"]),
     });
   }
+  if (s.type !== "approval" && s.publish && s.workspace === "read_only") {
+    ctx.problems.push({
+      code: "invalid",
+      text: 'A step with "workspace: read_only" cannot publish a workspace',
+      at: ctx.locate([...basePath, "publish"]),
+    });
+  }
 
   if (s.type === "script") {
     if (s.fix) checkPick(ctx, s.fix, [...basePath, "fix"]);
