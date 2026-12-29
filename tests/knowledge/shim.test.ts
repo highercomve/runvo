@@ -194,6 +194,16 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
         .map(({ relation }) => relation)
         .sort(),
     ).toEqual(["part_of", "supports"]);
+    const linkedHistory = take(await knowledge["knowledge.get"](who, { id: global }, s.next())).proposals;
+    expect(linkedHistory).toContainEqual(
+      expect.objectContaining({
+        id: link.id,
+        action: "supports",
+        version: 1,
+        otherTitle: title,
+        decisions: [expect.objectContaining({ decision: "approve", actor: who.actor, at: expect.any(Number) })],
+      }),
+    );
     await until("first turn ended", () => readFileSync(join(shimFolder, "spool.ndjson"), "utf8").includes('"is":"turn_ended"'));
     await lines.send(row.id, {
       id: "second",
@@ -249,6 +259,17 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
     const confirmation = (await inbox())[0];
     if (!confirmation) throw new Error("Missing confirmation");
     expect(confirmation.proposal?.action).toBe("confirm");
+    const confirmationHistory = take(await knowledge["knowledge.get"](who, { id: global }, s.next())).proposals;
+    expect(confirmationHistory).toContainEqual(
+      expect.objectContaining({
+        id: confirmation.id,
+        version: 1,
+        action: "confirm",
+        actor: { service: "app", id: global },
+        at: expect.any(Number),
+        reason: expect.stringContaining("90 days"),
+      }),
+    );
     await decide(confirmation, "approve");
     expect(store.read((tx) => fittingKnowledge(tx, project.id, "Redis"))?.fittingKnowledge).toHaveLength(1);
     clock.pass(1);
