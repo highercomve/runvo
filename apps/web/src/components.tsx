@@ -188,6 +188,18 @@ export function ProjectName({ client, id }: { client: Client; id: c.ProjectId })
   return <>{project ? showHiddenChars(project.name) : "Project"}</>;
 }
 
+export function useTriggerTarget(items?: readonly { id: c.TriggerId }[]) {
+  const target = typeof window === "undefined" ? undefined : items?.find(({ id }) => window.location.hash === `#trigger-${id}`)?.id;
+  useEffect(() => {
+    if (!target) return;
+    const item = document.getElementById(`trigger-${target}`);
+    item?.focus({ preventScroll: true });
+    item?.scrollIntoView({ block: "start" });
+  }, [target]);
+}
+
+export const SetupReturnContext = createContext<c.ProjectId | undefined>(undefined);
+
 /** `wide`: for pages with columns or a drawing. A page of text or forms stays narrow, so that its lines can be read. */
 export function PageShell({
   onHome,
@@ -207,6 +219,7 @@ export function PageShell({
   children: ReactNode;
 }) {
   const showOffline = useLasting(offline);
+  const setupProject = useContext(SetupReturnContext);
   const pause = useContext(PauseContext);
   const pauseText = formatPauseText(pause.paused, pause.stopping);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -375,6 +388,11 @@ export function PageShell({
             ‹ Overview
           </button>
         ) : null}
+        {setupProject && (
+          <a className="btn min-h-11 mb-4" href={`/projects/${setupProject}/setup`}>
+            Back to project setup
+          </a>
+        )}
         {children}
       </main>
     </div>

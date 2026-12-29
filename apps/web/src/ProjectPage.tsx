@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { describeLive, endedRuns, isRunOver, openTrustedRepos, showHiddenChars } from "@runvo/screens";
+import { describeLive, endedRuns, isRunOver, openTrustedRepos, setupInventory, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { LiveSign, PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
 import { ProjectFooter } from "./ProjectFooter";
@@ -122,6 +122,8 @@ export function ProjectPage({
   onOpenRun: (id: c.RunId, step?: c.StepName) => void;
 }) {
   const projectsView = useWatch(() => client.watch("project.list", {}), [client]);
+  const setupView = useWatch(() => client.watch("project.setup", { project: projectId }), [client, projectId]);
+  const setupUrl = `/projects/${projectId}/setup`;
   const pipelinesView = useWatch(() => client.watch("pipeline.list", { project: projectId }), [client, projectId]);
   const runsView = useWatch(() => client.watch("run.list", { project: projectId }), [client, projectId]);
   const liveState = useWatched(client.live.state);
@@ -195,11 +197,16 @@ export function ProjectPage({
         <div data-testid="project-empty" className="card p-6 text-center space-y-3">
           <p className="font-semibold">No pipelines yet</p>
           <p className="text-sm" style={{ color: "var(--muted)" }}>
-            A pipeline is a list of steps. Each step is a script or an AI agent, and Runvo runs them for you, one after another or side by side.
+            Build features, check pull requests and fix failed checks.
           </p>
-          <button type="button" className="btn btn-primary" onClick={onNewPipeline}>
-            New pipeline
-          </button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <a className="btn btn-primary min-h-11" href={setupUrl}>
+              Set up
+            </a>
+            <button type="button" className="btn min-h-11" onClick={onNewPipeline}>
+              New pipeline
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-2 gap-3">
@@ -288,6 +295,23 @@ export function ProjectPage({
           </div>
         </div>
 
+        {!isNew && pipelinesView.is === "ready" && (
+          <section className="card p-4 space-y-3" aria-label="Project setup">
+            {setupView.is === "ready" && (
+              <ul className="grid gap-2 sm:grid-cols-3 text-sm">
+                {setupInventory(setupView.value).map(({ part, label, status }) => (
+                  <li key={part}>
+                    <strong>{label}</strong>
+                    <p>{status}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <a className="btn min-h-11" href={setupUrl}>
+              Set up
+            </a>
+          </section>
+        )}
         <ProjectPauseBanner client={client} projectId={projectId} />
 
         {showPauseForm && !projectPause ? (

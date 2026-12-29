@@ -102,10 +102,10 @@ steps:
       set -eu
       url=https://github.com/highercomve/runvo
       [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow "$url" main
-      git fetch --quiet "$url" "$BASE" "+refs/pull/$PR/head:refs/tags/pr-head"
+      git fetch --quiet "$url" "$BASE" "+refs/heads/main:refs/tags/pr-target" "+refs/pull/$PR/head:refs/tags/pr-head"
       [ "$(git rev-parse pr-head)" = "$HEAD" ] || { echo "The pull request changed just now. Start again." >&2; exit 1; }
       git tag --force pr-base "$(git merge-base "$BASE" pr-head)" > /dev/null
-      main=$(git rev-parse HEAD)
+      main=$(git rev-parse "pr-target^{commit}")
       git checkout --quiet --detach pr-head
       if ! git merge-base --is-ancestor "$main" pr-head; then
         git -c user.name=Runvo -c user.email=runvo@localhost merge --quiet --no-edit "$main" || { echo "The pull request conflicts with main. Join them first." >&2; exit 1; }

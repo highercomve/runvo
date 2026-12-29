@@ -77,7 +77,7 @@ export function repositoryTriggerSettings(tx: ReadTx, kind: EventProvider, raw: 
   const parsed = schema.safeParse(value);
   if (!parsed.success || typeof rotate !== "boolean") return refuse("invalid", `Check the ${kind === "github" ? "repository" : "project path"}, ${name} connection, filters and input mappings.`);
   const settings = parsed.data;
-  if (!configured(tx, kind, settings.connection)) return refuse("invalid", `Choose a saved ${name} connection.`);
+  if (!configured(tx, kind, settings.connection)) return refuse("invalid", `Choose a saved ${name} connection.`, { field: "connection" });
   const previous = record(previousPaths);
   if (Object.entries(settings.paths).some(([name, source]) => !Object.hasOwn(rules, name) && !(rotate && previous[name] === source))) {
     return refuse("invalid", "Map only inputs that belong to this pipeline.");

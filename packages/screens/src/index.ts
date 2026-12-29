@@ -54,6 +54,7 @@ export {
   type SchedulesScreen,
   type SchedulesState,
 } from "./schedules";
+export { openSetup, setupEndingLabels, setupInventory, setupLabels, setupWork } from "./setup";
 export { findHiddenChars, showHiddenChars, showReviewText } from "./text";
 export { scheduleAt, type TimerApi } from "./time";
 export * from "./tools";

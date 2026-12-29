@@ -56,7 +56,7 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
     case "reply":
       return false;
     case "changed":
-      return starts(...AREAS[event.what]);
+      return starts(...AREAS[event.what]) || (action === "project.setup" && ["pipelines", "agents", "tools", "triggers", "connections", "system"].includes(event.what));
     case "start_over":
       return true;
   }

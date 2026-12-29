@@ -66,9 +66,12 @@ steps:
       SCRIPT
       url=https://github.com/highercomve/runvo
       [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow "$url" main
+      # Started by GitHub, the workspace is at the pull request's commit, not at main.
+      git fetch --quiet "$url" "+refs/heads/main:refs/tags/pr-target"
+      main=$(git rev-parse "pr-target^{commit}")
       # GitHub tells about a push a moment before all its answers know the new commit.
       for wait in 5 10 15 30 0; do
-        node "$work/facts.cjs" "$(git rev-parse HEAD)" "$work"
+        node "$work/facts.cjs" "$main" "$work"
         git fetch --quiet "$url" "$(cat "$work/base")" "+refs/pull/$PR/head:refs/tags/pr-head"
         head=$(cat "$work/head")
         if [ "$(git rev-parse pr-head)" = "$head" ]; then
@@ -91,7 +94,6 @@ steps:
           if (!output.definition) throw Error("The pull request has no definition. Start again with one in the input.");
           fs.writeFileSync(process.env.RUNVO_OUTPUT, JSON.stringify(output));
         '
-      main=$(git rev-parse HEAD)
       git checkout --quiet --detach pr-head
       if ! git merge-base --is-ancestor pr-head "$main"; then
         git -c user.name=Runvo -c user.email=runvo@localhost merge --quiet --no-edit "$main" || { echo "The pull request conflicts with main. Join them first." >&2; exit 1; }

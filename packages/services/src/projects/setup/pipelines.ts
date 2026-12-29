@@ -20,11 +20,11 @@ const block = (value: string, spaces: number) =>
 export function repositoryOf(raw: string, enterprise?: string) {
   const url = URL.parse(raw);
   if (!url || url.protocol !== "https:" || url.username || url.password || url.hash || url.search || (url.origin !== "https://github.com" && url.origin !== enterprise)) {
-    return refuse("invalid", "Choose a GitHub repository. GitLab merge requests are not supported by project setup.");
+    return refuse("invalid", "Choose a GitHub repository. GitLab merge requests are not supported by project setup.", { field: "repository" });
   }
   const path = /^\/([\w-]{1,100})\/([\w.-]{1,100}?)\/?$/.exec(url.pathname);
   const repo = path?.[2]?.replace(/\.git$/i, "");
-  if (!path?.[1] || !repo || repo === "." || repo === "..") return refuse("invalid", "Enter the GitHub repository URL with its owner and name.");
+  if (!path?.[1] || !repo || repo === "." || repo === "..") return refuse("invalid", "Enter the GitHub repository URL with its owner and name.", { field: "repository" });
   const name = `${path[1]}/${repo}`.toLowerCase();
   return ok({ name, url: `${url.origin}/${name}`, origin: url.origin, host: url.hostname, owner: path[1].toLowerCase() });
 }
@@ -50,7 +50,9 @@ export const defaults = {
   notifications: { telegram: [], browser: ["failed"] },
 } satisfies SetupChoices;
 export type Recipe = Omit<Required<SetupChoices>, "notifications" | "repository" | "connection" | "validationChecks" | "buildReviewers" | "validationReviewers" | "ownerAccountId"> &
-  Pick<SetupChoices, "repository" | "connection" | "validationChecks" | "buildReviewers" | "validationReviewers" | "ownerAccountId"> & {
+  Pick<SetupChoices, "repository" | "connection" | "validationChecks" | "buildReviewers"> & {
+    validationReviewers?: NonNullable<SetupChoices["validationReviewers"]>;
+    ownerAccountId?: number;
     notifications: Required<NonNullable<SetupChoices["notifications"]>>;
   };
 
@@ -58,6 +60,8 @@ export function recipeOf(input: SetupChoices): Recipe {
   const combined = { ...defaults, ...input };
   return {
     ...combined,
+    validationReviewers: combined.validationReviewers ?? undefined,
+    ownerAccountId: combined.ownerAccountId ?? undefined,
     notifications: { ...defaults.notifications, ...input.notifications },
     protectedPaths: [...new Set([...laws, ...combined.protectedPaths])],
     pipelines: [...new Set(combined.pipelines)],
@@ -66,19 +70,20 @@ export function recipeOf(input: SetupChoices): Recipe {
 
 export function checkRecipe(recipe: Recipe) {
   if (!isValidGitRef(recipe.baseBranch) || recipe.baseBranch.startsWith("refs/")) {
-    return refuse("invalid", "Enter a base branch such as main or release/stable.");
+    return refuse("invalid", "Enter a base branch such as main or release/stable.", { field: "baseBranch" });
   }
   for (const checks of [recipe.checks, recipe.validationChecks ?? []])
     if (new Set(checks.map(({ name }) => name)).size !== checks.length) {
-      return refuse("invalid", "Use a different name for each check.");
+      return refuse("invalid", "Use a different name for each check.", { field: "checks" });
     }
   if (recipe.protectedPaths.some((path) => path.startsWith("/") || path.split("/").some((part) => part === "." || part === ".." || part === ""))) {
-    return refuse("invalid", "Use repository-relative paths for protected files and folders.");
+    return refuse("invalid", "Use repository-relative paths for protected files and folders.", { field: "protectedPaths" });
   }
   if (!recipe.commitName.trim() || /[<>]/.test(recipe.commitName) || !/^[^\s<>@]+@[^\s<>@]+$/.test(recipe.commitEmail)) {
-    return refuse("invalid", "Enter a name and email address for commits.");
+    return refuse("invalid", "Enter a name and email address for commits.", { field: "commitName" });
   }
-  if (JSON.stringify(recipe).includes("${{")) return refuse("invalid", "Setup choices cannot contain pipeline expressions.");
+  const expression = Object.entries(recipe).find(([, value]) => JSON.stringify(value)?.includes("${{"));
+  if (expression) return refuse("invalid", "Setup choices cannot contain pipeline expressions.", { field: expression[0] });
   return ok(null);
 }
 

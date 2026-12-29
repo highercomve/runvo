@@ -130,9 +130,9 @@ function fixture() {
       return [name, filled.value];
     }));
   /** The first steps of the validation. `onSleep` is what happens at GitHub while it waits. */
-  const beginValidation = (commit: string, onSleep = "") => {
+  const beginValidation = (commit: string, onSleep = "", at = "main") => {
     writeFileSync(join(root, "sleep"), `#!/bin/sh\n${onSleep}\n`, { mode: 0o700 });
-    git(checkout, "checkout", "main");
+    git(checkout, "checkout", at);
     return run("fetch", { COMMIT: commit, GIVEN: "" }, checkout, validationSteps);
   };
   const finishValidation = (verdict: "met" | "not_met") => {
@@ -215,7 +215,7 @@ function fixture() {
   };
   const gitCalls = () => readFileSync(gitLog, "utf8").trim().split("\n").filter(Boolean);
   const checkedFile = () => readFileSync(join(checkout, "bug.txt"), "utf8");
-  return { root, origin, base, head, beginValidation, finishValidation, git, gitCalls, checkedFile, state, save, read, fetchReport, fetched, patch, publishRepair, update };
+  return { root, origin, checkout, base, head, beginValidation, finishValidation, git, gitCalls, checkedFile, state, save, read, fetchReport, fetched, patch, publishRepair, update };
 }
 
 test("a validation waits until GitHub shows the commit that started it", () => {
@@ -461,4 +461,21 @@ test("R30 validates and merges the commit pushed for a failed validation", () =>
   expect(f.checkedFile()).toBe("repaired\n");
   expect(f.finishValidation("met")).toMatchObject({ code: 0, log: expect.stringContaining("Merged.") });
   expect(f.read().merged).toBe(repaired);
+});
+
+test("a validation that GitHub starts at the pull request's commit joins today's main and merges on it", () => {
+  const f = fixture();
+  f.save();
+  f.git(f.checkout, "fetch", f.origin, f.head);
+  writeFileSync(join(f.origin, "newer.txt"), "main went on\n");
+  f.git(f.origin, "add", ".");
+  f.git(f.origin, "commit", "-m", "Newer main");
+  const main = f.git(f.origin, "rev-parse", "main");
+  f.state.pr.base.sha = main;
+  f.save();
+  expect(f.beginValidation(f.head, "", f.head)).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ main, head: f.head });
+  expect(readFileSync(join(f.checkout, "newer.txt"), "utf8")).toBe("main went on\n");
+  expect(f.finishValidation("met").log).toContain("Merged.");
+  expect(f.read().merged).toBe(f.head);
 });
