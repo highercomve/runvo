@@ -110,7 +110,7 @@ GitHub must reach Runvo to say that something happened. `./hooks on` opens a pub
 2. In the Tailscale admin console, choose **Disable key expiry** for `runvo-hooks`. Otherwise it stops after some months.
 3. Under **Connections and secrets**, save a GitHub token that can read the repository.
 4. On the pipeline's page, add a GitHub trigger: the repository, the events and which values go into which inputs.
-5. Runvo then shows an address and a secret, once. In GitHub, open the repository's **Settings → Webhooks → Add webhook**, paste both and choose `application/json`. The trigger shows **Connected** after GitHub's test call.
+5. Runvo then shows an address and a secret, once. In GitHub, open the repository's **Settings → Webhooks → Add webhook**, paste both and choose `application/json`. Pick **Let me select individual events** and tick the ones that Runvo names beside the address, for example **Pull requests**; others start nothing. The trigger shows **Connected** after GitHub's test call.
 
 `./hooks off` closes the public address and signs `runvo-hooks` out.
 

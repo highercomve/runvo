@@ -107,16 +107,21 @@ status() { curl -sS --noproxy '*' --doh-url https://cloudflare-dns.com/dns-query
 echo "Checking the address from outside. The first time this can take a few minutes."
 verified=0
 for attempt in {1..36}; do
-  if [ "$(status -X POST "$url/hooks/x" || true)" = 401 ] &&
-     [ "$(status "$url/" || true)" = 404 ] &&
-     [ "$(status "$url/api" || true)" = 404 ] &&
-     [ "$(status -X POST "$url/api/person.me" || true)" = 404 ]; then
+  closed=1
+  for path in / /api /api/person.me; do
+    method=GET; [ "$path" != /api/person.me ] || method=POST
+    code="$(status -X "$method" "$url$path" || true)"
+    # An app that asks for a sign-in or sends you elsewhere can be reached too.
+    case "$code" in
+      2* | 3* | 401 | 403) die "$path can be reached from outside, so the public address was closed. Only /hooks/ may answer there." ;;
+      404) ;;
+      *) closed=0 ;;
+    esac
+  done
+  if [ "$closed" -eq 1 ] && [ "$(status -X POST "$url/hooks/x" || true)" = 401 ]; then
     verified=1
     break
   fi
-  for path in / /api; do
-    [[ "$(status "$url$path" || true)" != 2* ]] || die "More than the hooks can be reached from outside, so the public address was closed."
-  done
   sleep 5
 done
 [ "$verified" -eq 1 ] || die "The public address did not answer in time. Run ./hooks on again. If it keeps failing, check that Tailscale allows Funnel for runvo-hooks."
