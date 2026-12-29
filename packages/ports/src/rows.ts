@@ -88,6 +88,8 @@ export interface Tables {
     pending?: true;
     /** When a notice goes out. Until then more can join it. */
     sendAt?: Time;
+    /** When it went out, or was last tried. */
+    sentAt?: Time;
     actions?: Record<string, TelegramAction>;
     text?: string;
     buttons?: { label: string; action: TelegramAction }[];

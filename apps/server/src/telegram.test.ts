@@ -338,6 +338,123 @@ test("a step sends at most one Telegram message a minute, and none about what is
   expect(f.remote.sent).toHaveLength(3);
 });
 
+async function asking(f: Awaited<ReturnType<typeof fixture>>) {
+  const target = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Ask something" }');
+  // Its login is missing, which is a message of its own.
+  await f.until(() => f.remote.sent.length === 2, "the sign-in notice");
+  await f.tick(2 * minute);
+  return (text: string, choices?: string[]) =>
+    f.store.change((tx) => {
+      const user = tx.table("users").find()[0]?.id;
+      if (!user) throw new Error("No owner");
+      return f.services.inbox.ask(tx, { run: target.run, attempt: target.attempt, kind: "question", text, choices, mayAnswer: [user] });
+    });
+}
+const gaps = (times: number[]) => times.slice(1).map((at, index) => at - (times[index] ?? 0));
+
+test("the minute counts from when a message really went out, also for failures, many questions and after being offline", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const ask = await asking(f);
+  const from = f.remote.sendTimes.length;
+  for (let n = 1; n <= 9; n++) ask(`Question ${n}?`);
+  await f.until(() => f.remote.sent.length === 3, "eight questions");
+  // Longer than the minute, in steps short enough to see a message that is too early.
+  const later = async () => {
+    for (let i = 0; i < 40; i++) await f.tick(2000);
+  };
+  await later();
+  await f.until(() => f.remote.sent.length === 4, "the ninth");
+  expect(f.remote.sent[2]?.text).toContain("Question 8?");
+  expect(f.remote.sent[3]?.text).toContain("Question 9?");
+  expect(gaps(f.remote.sendTimes.slice(from))[0]).toBeGreaterThanOrEqual(minute);
+
+  await f.tick(2 * minute);
+  f.remote.sendError("offline");
+  ask("Before the network went?");
+  for (let i = 0; i < 20; i++) await f.tick(2500);
+  f.remote.sendError(0);
+  await f.until(() => f.remote.sent.length === 5, "sent when the network is back");
+  const back = f.remote.sendTimes.at(-1) ?? 0;
+  ask("And one more?");
+  await later();
+  await f.until(() => f.remote.sent.length === 6, "the next one");
+  expect((f.remote.sendTimes.at(-1) ?? 0) - back).toBeGreaterThanOrEqual(minute);
+
+  const script = await f.launch(lastStep);
+  const sent = f.remote.sent.length;
+  const facts = () => {
+    const found = f.store.read((tx) => tx.table("runs").get(script.run))?.facts;
+    if (!found) throw new Error("No run");
+    return found;
+  };
+  const fail = () => {
+    const attempts = facts().attempts;
+    const attempt = attempts.at(-1)?.id ?? script.attempt;
+    f.store.change((tx) => {
+      if (attempts.length === 1) use(f.services.runs.apply(tx, script.run, { is: "refused", attempt, again: false, reason: "It broke." }));
+      else use(f.services.runs.apply(tx, script.run, { is: "ended", attempt, ending: { known: true, success: false, endedBeforeSignal: true } }));
+    });
+  };
+  fail();
+  await f.until(() => f.remote.sent.length === sent + 1, "the first failure");
+  const failed = f.remote.sendTimes.at(-1) ?? 0;
+  await f.tick(4000);
+  use(await f.call("run.press", { id: script.run, button: "restart_step", step: "ship", basis: String(facts().basis) }));
+  await f.until(() => facts().attempts[1]?.state === "running", "the step again");
+  fail();
+  await later();
+  await f.until(() => f.remote.sent.length === sent + 2, "the second failure");
+  expect((f.remote.sendTimes.at(-1) ?? 0) - failed).toBeGreaterThanOrEqual(minute);
+  await f.tick(2 * minute);
+  await f.tick();
+  expect(
+    f.store.read((tx) =>
+      tx
+        .table("telegram_messages")
+        .find()
+        .filter(({ items }) => items?.some((item) => "run" in item)),
+    ),
+  ).toEqual([]);
+});
+
+test("a question that is answered while Telegram can't be reached isn't sent any more", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const ask = await asking(f);
+  f.remote.sendError("offline");
+  const id = ask("Still wanted?");
+  const tries = f.remote.sendTimes.length;
+  await f.until(() => f.remote.sendTimes.length > tries + 1, "two tries");
+  f.store.change((tx) => f.services.inbox.close(tx, id, "answered"));
+  f.remote.sendError(0);
+  for (let i = 0; i < 20; i++) await f.tick(10_000);
+  expect(f.remote.sent).toHaveLength(2);
+});
+
+test("choices that are too long for a button are written out, and each has its button", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const ask = await asking(f);
+  const long = `Keep the old address and ${"send everybody a letter ".repeat(3)}`.trim();
+  const id = ask("What now?", [long, "Stop"]);
+  await f.until(() => f.remote.sent.length === 3, "the question");
+  expect(f.remote.sent[2]?.text).toContain(`1) ${long}\n2) Stop`);
+  const labels = f.remote.sent[2]?.reply_markup.inline_keyboard.flat().map(({ text }) => text) ?? [];
+  expect(labels).toHaveLength(2);
+  expect(labels[0]?.length).toBeLessThanOrEqual(60);
+  const actions = f.store.read((tx) =>
+    tx
+      .table("telegram_messages")
+      .find()
+      .flatMap(({ actions }) => Object.values(actions ?? {})),
+  );
+  expect(actions).toEqual([0, 1].map((choice) => expect.objectContaining({ kind: "ask", ask: id, choice })));
+});
+
 test("an approval says when its message quotes earlier steps", async () => {
   const f = await fixture();
   f.start();
@@ -521,6 +638,16 @@ test("Telegram commands show live and recent runs, require confirmation for star
   f.remote.text("/runs");
   await f.until(() => f.remote.sent.some(({ text }) => text.includes("Last ended")), "recent runs");
   expect(f.remote.sent.find(({ text }) => text.includes("Last ended"))?.text).toContain("Ready to go");
+  for (const name of ["Oldest", "Older", "Newer", "Newest"]) {
+    const { run } = await f.launch(waitStep, { name });
+    const basis = String(f.store.read((tx) => tx.table("runs").get(run)?.facts.basis));
+    use(await f.call("run.press", { id: run, button: "stop_run", basis }));
+    await f.tick(1000);
+  }
+  f.remote.text("/runs");
+  await f.until(() => f.remote.sent.some(({ text }) => text.includes("Newest")), "the last three");
+  const ended = f.remote.sent.find(({ text }) => text.includes("Newest"))?.text.split("Last ended")[1] ?? "";
+  expect(["Newest", "Newer", "Older", "Oldest"].map((name) => ended.indexOf(name) > 0)).toEqual([true, true, true, false]);
   f.remote.text("/new");
   await f.until(() => f.remote.sent.some(({ text }) => text.startsWith("Use /runs")), "supported commands");
   expect(f.remote.sent.find(({ text }) => text.startsWith("Use /runs"))?.text.split("\n")).toHaveLength(1);
@@ -936,4 +1063,10 @@ test("Telegram preserves the reason and step from the ending that queued the not
   });
   await f.until(() => f.remote.sent.length === 2, "original ending");
   expect(f.remote.sent[1]?.text).toContain(" · ship\nRun failed\nOriginal failure");
+  const agent = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Try it" }');
+  f.store.change((tx) => use(f.services.runs.apply(tx, agent.run, { is: "refused", attempt: agent.attempt, again: false, reason: `I gave up. ${"Because. ".repeat(60)}` })));
+  // Its missing login was a message too, so this one waits for the minute.
+  for (let i = 0; i < 40; i++) await f.tick(2000);
+  await f.until(() => f.remote.sent.some(({ text }) => text.includes("I gave up.")), "a long reason");
+  expect(f.remote.sent.find(({ text }) => text.includes("I gave up."))?.text.length).toBeLessThan(500);
 });

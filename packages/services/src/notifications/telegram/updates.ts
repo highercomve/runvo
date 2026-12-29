@@ -15,6 +15,7 @@ const ANSWERED = "This was already answered.";
 const DONE = "Done.";
 const activeStates: RunState[] = ["running", "waiting", "queued"];
 const PAGE = 8;
+const ENDED = 3;
 const clean = (text: string) => visibleTelegramText(text).slice(0, 120);
 
 function visitor(ports: Ports, update: Update): Visitor | undefined {
@@ -61,13 +62,13 @@ async function command(ports: Ports, services: Services, who: Visitor, text: str
     const running = live.slice(end - PAGE, end);
     const more = live.length > end ? [`More runs: ${name} ${page + 1}`] : [];
     if (name === "/runs") {
-      const last = page === 1 ? (await listRuns(services, who, ["succeeded", "failed", "stopped", "interrupted"], 1))[0] : undefined;
+      const last = page === 1 ? (await listRuns(services, who, ["succeeded", "failed", "stopped", "interrupted"], ENDED)).slice(0, ENDED) : [];
       const line = (row: RunLine) => {
         const link = telegramLink(ports, `/runs/${row.id}`);
         const state = row.state === "interrupted" || row.progress.some((step) => step.state === "lost") ? "unclear" : row.state;
         return `${state} · ${runLabel(ports, row)}${link ? `\n${link}` : ""}`;
       };
-      return { text: [...(running.length ? running.map(line) : ["No running or waiting runs on this page."]), ...more, ...(last ? ["Last ended", line(last)] : [])].join("\n") };
+      return { text: [...(running.length ? running.map(line) : ["No running or waiting runs on this page."]), ...more, ...(last.length ? ["Last ended", ...last.map(line)] : [])].join("\n") };
     }
     const options = (
       await Promise.all(

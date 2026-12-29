@@ -21,14 +21,20 @@ function stepOf(tx: ReadTx, item: TelegramItem) {
   return run && step && `${run}/${step}`;
 }
 
-/** What comes within a few seconds is one message. A step gets at most one a minute. */
+/** Until when nothing new may be sent about these steps: a step gets at most one message a minute. */
+function quietUntil(tx: ReadTx, generation: string, items: TelegramItem[], except?: string) {
+  const about = new Set(items.map((item) => stepOf(tx, item)).filter(Boolean));
+  const sent = tx.table("telegram_messages").find({ generation }, { limit: 100 });
+  return Math.max(0, ...sent.flatMap(({ id, sentAt, items }) => (id !== except && sentAt && items?.some((item) => about.has(stepOf(tx, item))) ? [sentAt + MINUTE] : [])));
+}
+
+/** What comes within a few seconds is one message, and what comes while its step must be quiet joins the next. */
 function queue(tx: Tx, clock: Clock, bot: Row<"telegram_bot">, item: TelegramItem) {
   const table = tx.table("telegram_messages");
   const now = clock.now();
   const recent = table.find({ generation: bot.generation }, { limit: 100 });
   if (recent.some(({ pending, items }) => pending && items?.some((other) => Bun.deepEquals(other, item)))) return;
-  const about = stepOf(tx, item);
-  const quiet = Math.max(0, ...recent.flatMap(({ pending, sendAt, items }) => (!pending && sendAt && about && items?.some((other) => stepOf(tx, other) === about) ? [sendAt + MINUTE] : [])));
+  const quiet = quietUntil(tx, bot.generation, [item]);
   const open = recent.find(({ pending, items, sendAt }) => pending && items && items.length < BATCH && sendAt && now < sendAt && sendAt >= quiet);
   if (open?.items) {
     table.replace(open, { ...open, items: [...open.items, item], ...("ask" in item && { question: true }) });
@@ -180,11 +186,16 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
               : [make("Allow more work", true), make("Stop", false)];
     return { text, actions };
   }
-  const text = `${header}\n${ask.kind === "question" ? "Agent: " : ""}${brief(ask.text, Math.min(260, Math.max(40, room - header.length - opened.length - 50)))}${opened}`;
+  let text = `${header}\n${ask.kind === "question" ? "Agent: " : ""}${brief(ask.text, Math.min(260, Math.max(40, room - header.length - opened.length - 50)))}${opened}`;
   if (ask.kind !== "question") return { text };
   if (!ask.choices?.length) return { text, reply: { ask: ask.id, basis: ask.basis } };
-  if (ask.choices.length > 10 || ask.choices.some((choice) => visibleTelegramText(safe(choice)) !== choice || choice.length > 60)) return { text: `Open in the app${opened}` };
-  return { text, actions: ask.choices.map((choice, index) => make(choice, undefined, index)) };
+  const { choices } = ask;
+  if (choices.length > 10 || choices.some((choice) => visibleTelegramText(safe(choice)) !== choice)) return { text: `Open in the app${opened}` };
+  if (choices.every((choice) => choice.length <= 60)) return { text, actions: choices.map((choice, index) => make(choice, undefined, index)) };
+  // A button cuts long words, so the message has them whole.
+  const list = choices.map((choice, index) => `${index + 1}) ${choice}`);
+  text = [text, ...list].join("\n");
+  return text.length > room ? { text: `Open in the app${opened}` } : { text, actions: choices.map((choice, index) => make(`${index + 1}) ${choice}`, undefined, index)) };
 }
 
 function compose(tx: ReadTx, ports: Ports, row: Message, token: string, replyRef: string) {
@@ -241,8 +252,9 @@ function retire(tx: Tx, row: Message, now: number) {
 
 export async function sendTelegram(ports: Ports, id: string, task: PushTask, locked: () => boolean, expire?: true) {
   const { store, clock } = ports;
-  const row = store.read((tx) => tx.table("telegram_messages").get(id));
-  if (!row) return task.done();
+  const found = store.read((tx) => tx.table("telegram_messages").get(id));
+  if (!found) return task.done();
+  let row = found;
   const remove = () => task.done((tx) => removeMessage(tx, row));
   const saved = store.read(botOf);
   const edits = row.remote !== undefined || Boolean(row.copies?.length);
@@ -268,10 +280,23 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
       retire(tx, row, clock.now());
     });
   }
-  // Answered before it was even sent.
-  const over = (item: TelegramItem) => "ask" in item && store.read((tx) => tx.table("asks").get(item.ask)?.state !== "open");
-  if (row.pending && row.items?.length && row.items.every(over)) return remove();
   const now = clock.now();
+  const unsent = !edits && row.shown === undefined && row.items?.length ? row.items : undefined;
+  if (unsent) {
+    // Answered before it was sent, also while Telegram couldn't be reached.
+    const over = (item: TelegramItem) => "ask" in item && store.read((tx) => tx.table("asks").get(item.ask)?.state !== "open");
+    if (unsent.every(over)) return remove();
+    // Later the numbers of the buttons must stay as they were sent.
+    if (row.pending && unsent.some(over)) {
+      const items = unsent.filter((item) => !over(item));
+      const fresh = { ...row, items, question: items.some((item) => "ask" in item) || undefined };
+      store.change((tx) => {
+        tx.table("telegram_messages").replace(row, fresh);
+        for (const item of unsent) if ("ask" in item && !items.includes(item)) tx.table("telegram_questions").remove(`${item.ask}/${row.id}`);
+      });
+      row = fresh;
+    }
+  }
   const retryFrom = row.retryFrom ?? (edits ? now : row.at);
   const failed = () =>
     task.done((tx) => {
@@ -307,7 +332,13 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
       replyRef: row.replyRef ?? (replies.length ? replyRef : undefined),
       replies: row.replies?.length ? [...row.replies, ...replies.filter((target) => !row.replies?.some((other) => other.ask === target.ask))] : replies,
     };
-    store.change((tx) => tx.table("telegram_messages").replace(row, { ...pending, retryFrom }));
+    // Claimed in the same transaction: another message about this step may be on its way at this moment.
+    const quiet = store.change((tx) => {
+      const until = unsent ? quietUntil(tx, row.generation, unsent, id) : 0;
+      if (until <= clock.now()) tx.table("telegram_messages").replace(row, { ...pending, retryFrom, ...(unsent && { sentAt: clock.now() }) });
+      return until;
+    });
+    if (quiet > clock.now()) return task.again(quiet - clock.now());
     reached("server.telegram_before_send");
     if (controller.signal.aborted || locked() || activeBot(ports)?.generation !== current.generation) return task.again(MINUTE);
     // sendMessage has no idempotency key. A lost response can leave a copy in chat.
@@ -327,7 +358,14 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
         const table = tx.table("telegram_messages");
         const latest = table.get(id);
         if (!latest) return;
-        if (!row.question && !row.buttons) return removeMessage(tx, latest);
+        const sentAt = edits ? latest.sentAt : clock.now();
+        if (!row.question && !row.buttons) {
+          if (!row.items) return removeMessage(tx, latest);
+          // Kept for a minute, so that its step stays quiet.
+          table.replace(latest, { ...latest, retryFrom: undefined, failures: undefined, shown: text, sentAt });
+          tx.jobs.add({ key: `telegram:expire:${id}`, notBefore: clock.now() + MINUTE, job: { do: "telegram_message", message: id, expire: true } });
+          return;
+        }
         const copiesChanged = !Bun.deepEquals(row.copies, latest.copies);
         table.replace(latest, {
           ...latest,
@@ -335,6 +373,7 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
           failures: undefined,
           shown: copiesChanged ? undefined : text,
           shownButtons,
+          sentAt,
           ...(reply.ok && typeof reply.value === "number" && { remote: reply.value }),
         });
         // A close during the HTTP call may have queued an edit already.
