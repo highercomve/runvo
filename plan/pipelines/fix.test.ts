@@ -118,9 +118,9 @@ function fixture() {
     const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], { cwd, env: { ...env, PR: "42", ...vars } });
     return { code: result.exitCode, log: result.stdout.toString() + result.stderr.toString() };
   };
-  const fetchReport = () => {
+  const fetchReport = (vars: Record<string, string> = {}) => {
     git(checkout, "checkout", "main");
-    return run("fetch", {}, checkout);
+    return run("fetch", vars, checkout);
   };
   const done = (value: unknown) => ({ status: "succeeded" as const, output: JSON.stringify(value), tolerated: false });
   const fillEnv = (env: Record<string, string>, known: Parameters<typeof pipelineText.fill>[1]) =>
@@ -241,8 +241,14 @@ test("a validation checks the newest commit when the message was about an older 
   expect(f.beginValidation(f.head)).toMatchObject({ code: 1, log: expect.stringContaining("keeps changing") });
 });
 
-test("R2 exposes only the pull request number as input", () => {
-  expect(Object.keys(parsed.value.inputs ?? {})).toEqual(["pull_request"]);
+test("R2 needs only the pull request number, and refuses a commit that isn't the newest without using up a round", () => {
+  expect(parsed.value.inputs).toEqual({ pull_request: { type: "number", required: true }, commit: { type: "string", default: "" } });
+  const f = fixture();
+  f.state.comments = [report(f.head)];
+  f.save();
+  expect(f.fetchReport({ COMMIT: f.base })).toMatchObject({ code: 1, log: expect.stringContaining("newer commit") });
+  expect(f.read().comments).toHaveLength(1);
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
 });
 
 test("a fix with a validation report for an older commit reserves no round", () => {
