@@ -13,6 +13,7 @@ test("the trigger links to a keyboard-accessible Inbox review at 360 and 1400 px
   const yaml = "version: 1\nname: Build\nsteps:\n  - { id: build, type: script, image: alpine:3, run: echo build }";
   let loads = 0;
   let taps = 0;
+  let discarded = 0;
   let answered = false;
   let checking = true;
   let showChecking = true;
@@ -79,6 +80,11 @@ test("the trigger links to a keyboard-accessible Inbox review at 360 and 1400 px
           });
         case "/api/trigger.decide_text": {
           const data = await request.json();
+          if (data.input.basis === undefined) {
+            discarded++;
+            answered = true;
+            return ok(null);
+          }
           taps++;
           if (taps === 1 && data.input.basis === "first") {
             return Response.json({ ok: false, problems: [{ code: "changed_meanwhile", text: "The event changed. Read it again." }] }, { status: 409 });
@@ -114,6 +120,7 @@ test("the trigger links to a keyboard-accessible Inbox review at 360 and 1400 px
     for (const width of [360, 1400]) {
       loads = 0;
       taps = 0;
+      discarded = 0;
       answered = false;
       checking = true;
       showChecking = width === 1400;
@@ -142,10 +149,18 @@ test("the trigger links to a keyboard-accessible Inbox review at 360 and 1400 px
       expect(await card.getByRole("button", { name: "Try again" }).isDisabled()).toBe(true);
       refresh.resolve();
       await card.getByText("Changed comment").waitFor();
+      await card.getByText("Written by alice (#1). Last edited by bob (#2).").waitFor();
       expect(taps).toBe(1);
       await start.press("Enter");
       await page.getByRole("status").getByText("Event sent to start.").waitFor();
       expect(taps).toBe(2);
+
+      answered = false;
+      await page.reload();
+      await card.getByRole("button", { name: "I wrote this. Start it" }).waitFor();
+      await card.getByRole("button", { name: "Discard" }).press("Enter");
+      await page.getByRole("status").getByText("Event discarded.").waitFor();
+      expect([taps, discarded, await card.count()]).toEqual([2, 1, 0]);
       await page.close();
     }
   } finally {
