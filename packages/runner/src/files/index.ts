@@ -19,6 +19,7 @@ const artifactLimit = 500_000_000;
 const fileId = id<"file">();
 const executionId = id<"execution">();
 const resultsMount = "/runvo";
+const privateTargets = ["/tmp", "/home/agent"];
 export const stepEnvironment = {
   RUNVO_OUTPUT: `${resultsMount}/output`,
   RUNVO_ARTIFACTS: `${resultsMount}/artifacts`,
@@ -118,6 +119,8 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
   const copy = (execution: ExecutionId) => join(attempt(execution), "copy");
   const generation = (file: FileId) => join(generations, fileId.parse(file));
   const workPath = (execution: ExecutionId) => join(attempt(execution), "work");
+  const privateWork = (execution: ExecutionId) => join(attempt(execution), "private-work");
+  const privateVolume = (execution: ExecutionId, slot: number | "probe") => `${execution}-private-${slot}`;
   const artifactPath = (file: FileId) => join(artifacts, fileId.parse(file));
   const mount = (path: string, at: string, readOnly = false): Mount => ({
     volume: settings.filesVolume,
@@ -164,6 +167,117 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
   const helper = (mode: "copy" | "collect" | "hash" | "scan", limit: number, source: string, destination?: string) =>
     runHelper(mode, limit, [mount(source, "/source", true), ...(destination ? [mount(destination, "/destination")] : [])]);
   const overlayMount = (volume: string, at: string, readOnly: boolean): Mount => ({ volume, subpath: "", at, readOnly });
+
+  const makeVolatile = async (execution: ExecutionId, slot: number | "probe", upper: string) => {
+    const scratch = privateWork(execution);
+    const work = join(scratch, `work-${slot}`);
+    await directory(work);
+    try {
+      return await overlay?.make(privateVolume(execution, slot), [relative(root, join(scratch, "empty"))], {
+        upper: relative(root, upper),
+        work: relative(root, work),
+        volatile: true,
+      });
+    } catch (error) {
+      if (!(error instanceof Refused) || error.status !== 500) throw error;
+    }
+  };
+
+  let volatileSupport: Promise<boolean> | undefined;
+  const probeVolatile = async (execution: ExecutionId) => {
+    const scratch = privateWork(execution);
+    const upper = join(scratch, "probe-upper");
+    await directory(upper, true);
+    try {
+      const volume = await makeVolatile(execution, "probe", upper);
+      return !!volume && (await runHelper("probe", 0, [overlayMount(volume, "/source", true)])).ok;
+    } catch (error) {
+      if (!(error instanceof Refused) || error.status !== 500) throw error;
+      return false;
+    } finally {
+      if (await overlay?.remove(privateVolume(execution, "probe"))) {
+        await removeOwned(upper);
+        await removeOwned(join(scratch, "work-probe"));
+      }
+    }
+  };
+
+  const releasePrivate = async (execution: ExecutionId) => {
+    if (!overlay) return true;
+    const volumes = overlay;
+    const slots = ["probe", ...privateTargets.keys()] as const;
+    const released = await Promise.allSettled(slots.map((slot) => volumes.remove(privateVolume(execution, slot))));
+    for (const result of released) if (result.status === "rejected") throw result.reason;
+    return released.every((result) => result.status === "fulfilled" && result.value);
+  };
+
+  // The caller has established that Docker won't start or write to these folders.
+  const removePrivate = async (execution: ExecutionId) => {
+    await removeOwned(join(attempt(execution), "private"));
+    const released = await releasePrivate(execution);
+    if (released) await removeOwned(privateWork(execution));
+    return released;
+  };
+
+  const preparePrivate = async (execution: ExecutionId, paths: string[], tools: boolean, mounts: Mount[]) => {
+    const base = attempt(execution);
+    const scratch = privateWork(execution);
+    const folder = join(base, "private");
+    if (overlay) {
+      // Keep the fence after cleanup. The work directory also fences attempts prepared by older runners.
+      await using fence = await open(join(base, "private-prepared"), "wx");
+      await mkdir(scratch);
+    }
+    try {
+      let supported = false;
+      if (overlay) {
+        await syncDirectory(base);
+        await directory(join(scratch, "empty"));
+        volatileSupport ??= probeVolatile(execution).catch((error) => {
+          volatileSupport = undefined;
+          throw error;
+        });
+        supported = await volatileSupport;
+      }
+      await directory(folder);
+      const plain: Mount[] = [];
+      const volatile: Mount[] = [];
+      const scratchVolumes: string[] = [];
+      for (const [index, path] of paths.entries()) {
+        const upper = join(folder, String(index));
+        await directory(upper, true);
+        if (path === "/home/agent" && tools) {
+          // The read-only extensions mount must have user-owned parent directories.
+          for (const part of [".local", ".local/share", ".local/share/gh"]) await directory(join(upper, part), true);
+        }
+        const useOverlay = supported && index < privateTargets.length;
+        if (useOverlay && path === "/tmp") await chmod(upper, 0o1777);
+        const volume = useOverlay ? await makeVolatile(execution, index, upper) : undefined;
+        const bind = mount(upper, path);
+        if (!volume && useOverlay && path === "/tmp") await chmod(upper, 0o755);
+        plain.push(bind);
+        volatile.push(volume ? overlayMount(volume, path, false) : bind);
+        if (volume) scratchVolumes.push(volume);
+      }
+      return {
+        mounts: [...mounts, ...volatile],
+        ...(scratchVolumes.length && {
+          scratch: {
+            volumes: scratchVolumes,
+            async fallback() {
+              if (!(await releasePrivate(execution))) throw new Error("The step's scratch volumes are still in use.");
+              await removeOwned(scratch);
+              if (volatile[0]?.volume !== plain[0]?.volume) await chmod(join(folder, "0"), 0o755);
+              return [...mounts, ...plain];
+            },
+          },
+        }),
+      };
+    } catch (error) {
+      await removePrivate(execution).catch(() => {});
+      throw error;
+    }
+  };
 
   /** The published files that a copy began with, also over several attempts. */
   const inputOf = async (folder: string): Promise<FileId | undefined> => {
@@ -711,14 +825,17 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             if (!overlay) return refuse("unavailable", "Reuse needs Docker workspace layers.");
             key = found.value;
           }
-          return await withInputs(async () => {
+          const prepared = await withInputs(async () => {
             const workspace = spec.files.from !== "none";
             const saved = copy(spec.execution);
             const base = attempt(spec.execution);
+            if (overlay && ((await statIfPresent(join(base, "private-prepared"))) || (await statIfPresent(privateWork(spec.execution))))) {
+              return refuse("changed_meanwhile", "The step's private folders were already prepared.");
+            }
             const results = join(base, "results");
             const cliOnly = spec.ask !== undefined;
             const mounts = cliOnly ? [] : [mount(results, resultsMount, !!spec.reuse)];
-            const paths = ["/tmp", "/home/agent"];
+            const paths = [...privateTargets];
             const supplied = [resultsMount, stepWorkingDirectory, "/siblings", ...(spec.agent ? [SHIM_FOLDER] : []), ...paths];
             for (const volume of volumes) {
               if (!volume.startsWith("/") || volume === "/" || posix.normalize(volume) !== volume || volume.endsWith("/") || volume.includes("\0") || supplied.some((path) => overlaps(path, volume))) {
@@ -787,19 +904,11 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             await directory(results, true);
             await directory(join(results, "artifacts"), true);
 
-            const privateFolder = join(attempt(spec.execution), "private");
-            await directory(privateFolder);
-            for (const [index, path] of paths.entries()) {
-              const folder = join(privateFolder, String(index));
-              await directory(folder, true);
-              if (path === "/home/agent" && spec.tools.length) {
-                // The read-only extensions mount must have user-owned parent directories.
-                for (const part of [".local", ".local/share", ".local/share/gh"]) await directory(join(folder, part), true);
-              }
-              mounts.push(mount(folder, path));
-            }
-            return ok({ mounts });
+            return ok({ mounts, paths });
           });
+          if (!prepared.ok) return prepared;
+          if ("reused" in prepared.value) return ok(prepared.value);
+          return ok(await preparePrivate(spec.execution, prepared.value.paths, spec.tools.length > 0, prepared.value.mounts));
         } catch (error) {
           return failed(error, "The step's folders could not be prepared.");
         } finally {
@@ -1015,6 +1124,21 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
       }
     },
 
+    async sweepPrivate(isOrphan) {
+      if (!overlay) return;
+      for (const name of new Set(await overlay.privateExecutions())) {
+        const parsed = executionId.safeParse(name);
+        if (!parsed.success || !isOrphan(parsed.data)) continue;
+        const execution = parsed.data;
+        await separate(execution, async () => {
+          // If an orphan container couldn't be removed, Docker still holds its volumes.
+          if (!isOrphan(execution) || !(await releasePrivate(execution))) return;
+          await removeOwned(join(attempt(execution), "private"));
+          await removeOwned(privateWork(execution));
+        }).catch(() => {});
+      }
+    },
+
     async remove(what) {
       reached("runner.cleaning");
       if ("files" in what) {
@@ -1031,8 +1155,9 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           await sweep();
         });
       }
-      return separate(what.execution, () =>
-        withInputs(async () => {
+      return separate(what.execution, async () => {
+        if (!(await removePrivate(what.execution)) && !what.privateOnly) throw new Error("The step's scratch volumes are still in use.");
+        return withInputs(async () => {
           const base = attempt(what.execution);
           if (!(await statIfPresent(base))) return;
           const count = Number((await readNote(join(base, "siblings"))) ?? 0);
@@ -1046,12 +1171,11 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
             if (await statIfPresent(note)) await unlink(note);
           }
           if (!what.privateOnly && !released) throw new Error("The step's workspace is still in use.");
-          await removeTree(join(base, "private"));
           if (!what.privateOnly) await abandon(base);
           await syncDirectory(base);
           await sweep();
-        }),
-      );
+        });
+      });
     },
   };
 }

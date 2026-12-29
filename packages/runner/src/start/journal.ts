@@ -18,6 +18,7 @@ export type Entry = JournalRow & {
   toolHost?: string;
   agent?: true;
   checkoutMissing?: true;
+  diskMb?: number;
   explainerDiskMb?: number;
   skills?: string;
   memories?: string;
@@ -47,6 +48,7 @@ export type Entry = JournalRow & {
   logLost?: boolean;
   /** Why lines may be missing, for a person. */
   logGap?: string;
+  scratchCleared?: true;
   cleaned?: boolean;
 };
 export interface RunnerJournal extends Journal {

@@ -34,13 +34,14 @@ export type FollowParts = {
   journal: RunnerJournal;
   containers: RunnerContainers;
   files: StepFiles;
+  removeScratch(execution: ExecutionId): Promise<void>;
   disk: Pick<Disk, "free">;
   graceSeconds: number;
   createdSeconds: number;
   agents?: ReturnType<typeof agentFiles>;
 };
 /** Goes with an execution whose `start` was sent until it is over: the table "Journal, Docker, Action" of CONTRACTS 1. While Docker can't be reached nothing is decided. */
-export function makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents }: FollowParts): (execution: ExecutionId) => Promise<void> {
+export function makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents, removeScratch }: FollowParts): (execution: ExecutionId) => Promise<void> {
   const following = new Set<ExecutionId>();
 
   async function finish(row: Entry, outcome: Outcome, signInEndedAt?: number): Promise<void> {
@@ -64,7 +65,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     const current = journal.row(row.execution) ?? row;
     const signIn = current.signIn ? (last.ending?.known && last.ending.success ? { signedInAt: signInEndedAt ?? Date.now() } : { discardLogin: true as const }) : {};
     journal.write({ ...current, outcome: written(last), ...signIn });
-    await files.remove({ execution: row.execution, privateOnly: true }).catch(() => {});
+    await removeScratch(row.execution).catch(() => {});
   }
   /** It ends by what it was fenced for, or nobody knows how. */
   const forced = (row: Entry): Outcome["ending"] => (row.doubt ? { known: false } : { known: true, success: false, endedBeforeSignal: false, reason: row.reason });

@@ -25,7 +25,7 @@ test("the explainer limit combines its scratch files, CLI home and shim spool", 
     const runFolder = join(root, "run");
     const homeFolder = join(root, "home");
     const disk = makeDisk({ ...settings, filesFolder: root, agent: { runFolder, serverGroup: 0, homes: { claude: { image: "image", homeFolder } } } });
-    const limit = new Map([[execution, { bytes: 10_000, cli: "claude" }]]);
+    const limit = new Map([[execution, { bytes: 10_000, explainerCli: "claude" }]]);
     for (const path of [join(root, "attempts", execution, "private"), join(homeFolder, "steps/private", execution), join(runFolder, "steps", execution)]) {
       await fs.mkdir(path, { recursive: true });
       await fs.writeFile(join(path, "data"), Buffer.alloc(4096, 1));
@@ -49,6 +49,22 @@ test("the disk guard charges an overlay's writable files against its step limit"
     expect((await disk.pickVictim([execution])).overLimit).toEqual([]);
     await fs.writeFile(join(overlay, "upper", "changed"), Buffer.alloc(8193, 1));
     expect((await disk.pickVictim([execution])).overLimit).toEqual([execution]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a step with no workspace overlay is stopped at its own disk limit", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "runvo-step-disk-"));
+  try {
+    const execution = Bun.randomUUIDv7() as ExecutionId;
+    const scratch = join(root, "attempts", execution, "private", "0");
+    await fs.mkdir(scratch, { recursive: true });
+    await fs.writeFile(join(scratch, "fill"), Buffer.alloc(8192, 1));
+    const disk = makeDisk({ ...settings, filesFolder: root });
+    const limit = new Map([[execution, { bytes: 4096 }]]);
+    expect((await disk.pickVictim([execution], undefined, undefined, limit)).overLimit).toEqual([execution]);
+    expect((await disk.pickVictim([execution])).overLimit).toEqual([]);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

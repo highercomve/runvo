@@ -4,9 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id, onPoint } from "@runvo/core";
 import { launchSpec } from "@runvo/protocol";
+import { makeDisk } from "../disk";
 import type { RunnerSettings, StartHelper } from "../interfaces";
-import { makeContainers } from "../start/containers";
+import { makeContainers, nameOf } from "../start/containers";
 import { Refused } from "../start/docker";
+import { makeGate } from "../start/gate";
+import { createJournal, makeJournal } from "../start/journal";
+import { makeRunner } from "../start/runner";
 import { helperCommand } from "./helper";
 import { makeStepFiles } from "./index";
 import * as tree from "./tree";
@@ -136,27 +140,130 @@ test("private cleanup leaves the attempt, and full cleanup unlinks a hostile lin
   await expect(access(base)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-function volumeServer() {
+function volumeServer(failVolume?: (name: string) => boolean) {
   const volumes = new Map<string, object>();
+  const inUse = new Set<string>();
   const socket = join(root, "docker.sock");
   const server = Bun.serve({
     unix: socket,
     async fetch(request) {
       const name = new URL(request.url).pathname.split("/").at(-1) ?? "";
+      if (request.method === "GET" && name === "volumes") return Response.json({ Volumes: [...volumes.values()] });
       if (request.method === "POST" && name === "create") {
         const body = await request.json();
+        if (failVolume?.(body.Name)) return Response.json({ message: "Volume creation refused" }, { status: 400 });
         const volume = { ...body, Options: body.DriverOpts };
         volumes.set(body.Name, volume);
         return Response.json(volume);
       }
       if (name === settings.filesVolume) return Response.json({ Driver: "local", Mountpoint: root, Options: null });
+      if (request.method === "DELETE" && inUse.has(name)) return new Response(null, { status: 409 });
       if (request.method === "DELETE" && volumes.delete(name)) return new Response(null, { status: 204 });
       const volume = volumes.get(name);
       return volume ? Response.json(volume) : new Response(null, { status: 404 });
     },
   });
-  return { server, volumes, configured: { ...settings, dockerSocket: socket } };
+  return { server, volumes, inUse, configured: { ...settings, dockerSocket: socket } };
 }
+
+test("volatile scratch is deleted while an exited container still references its volumes", async () => {
+  const { server, volumes, inUse, configured } = volumeServer();
+  try {
+    const spec = launch();
+    let probes = 0;
+    const files = makeStepFiles(configured, async ({ command, mounts }) => {
+      probes++;
+      expect(command[3]).toBe("probe");
+      expect(volumes.get(mounts[0]?.volume ?? "")).toMatchObject({ Options: { o: expect.stringMatching(/work-probe,.*volatile$/) } });
+      return { code: 0, output: "RUNVO_FILES_DONE" };
+    });
+    const prepared = await files.prepare(spec, ["/cache"]);
+    if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
+    const tmp = prepared.value.mounts.find(({ at }) => at === "/tmp");
+    const home = prepared.value.mounts.find(({ at }) => at === "/home/agent");
+    if (!tmp || !home) throw new Error("Scratch mounts are missing.");
+    expect(prepared.value.mounts).toContainEqual(expect.objectContaining({ at: "/cache", volume: settings.filesVolume }));
+    for (const [index, mount] of [tmp, home].entries()) {
+      expect(mount.subpath).toBe("");
+      expect(volumes.get(mount.volume)).toMatchObject({ Options: { o: expect.stringContaining(`/private/${index},workdir=`) } });
+    }
+    expect(volumes.size).toBe(2);
+    const base = join(root, "attempts", spec.execution);
+    await writeFile(join(base, "private", "0", "old"), "scratch");
+    inUse.add(tmp.volume);
+    await files.remove({ execution: spec.execution, privateOnly: true });
+    await expect(access(join(base, "private"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(volumes.has(tmp.volume)).toBe(true);
+    expect(
+      (
+        await makeStepFiles(configured, async () => {
+          throw new Error("Unexpected remount");
+        }).prepare(spec, [])
+      ).ok,
+    ).toBe(false);
+    inUse.clear();
+    await files.remove({ execution: spec.execution, privateOnly: true });
+    expect(volumes.size).toBe(0);
+    await expect(access(join(base, "private"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(join(base, "private-work"))).rejects.toMatchObject({ code: "ENOENT" });
+    await access(join(base, "copy"));
+
+    const next = launch();
+    expect((await files.prepare(next, [])).ok).toBe(true);
+    expect(probes).toBe(1);
+    await rm(join(root, "attempts", next.execution, "private-work"), { recursive: true });
+    await files.remove({ execution: next.execution, privateOnly: true });
+    expect(volumes.size).toBe(0);
+
+    const orphan = launch();
+    expect((await files.prepare(orphan, [])).ok).toBe(true);
+    const recovered = makeStepFiles(configured, async () => {
+      throw new Error("Unexpected remount");
+    });
+    await recovered.sweepPrivate?.((execution) => execution === orphan.execution);
+    expect(volumes.size).toBe(0);
+    await expect(access(join(root, "attempts", orphan.execution, "private"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("a failed scratch preparation rolls back the earlier volume and its folders", async () => {
+  const { server, volumes, configured } = volumeServer((name) => name.endsWith("-private-1"));
+  try {
+    const spec = launch();
+    const files = makeStepFiles(configured, async () => ({ code: 0, output: "RUNVO_FILES_DONE" }));
+    await expect(files.prepare(spec, [])).rejects.toMatchObject({ status: 400 });
+    expect(volumes.size).toBe(0);
+    const base = join(root, "attempts", spec.execution);
+    for (const folder of ["private", "private-work"]) await expect(access(join(base, folder))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await files.prepare(spec, [])).ok).toBe(false);
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("a stalled scratch probe leaves unrelated file cleanup free", async () => {
+  const { server, configured } = volumeServer();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const files = makeStepFiles(configured, async () => {
+    started.resolve();
+    await finish.promise;
+    return { code: 0, output: "RUNVO_FILES_DONE" };
+  });
+  const preparing = files.prepare(launch(), []);
+  try {
+    await started.promise;
+    const input = await publishedInput();
+    await files.remove({ files: [input] });
+    expect(await files.hasWorkspace(input)).toBe(false);
+  } finally {
+    finish.resolve();
+    await preparing;
+    server.stop(true);
+  }
+});
 
 async function publishedInput() {
   const file = fileId();
@@ -229,6 +336,7 @@ test("a slow reuse hash pins its input and lets unrelated work prepare", async (
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const files = makeStepFiles(configured, async ({ command }) => {
+    if (command[3] === "probe") return { code: 0, output: "RUNVO_FILES_DONE" };
     if (command[3] === "reuse") {
       started.resolve();
       await finish.promise;
@@ -283,7 +391,10 @@ test.each(["limit", "mount"] as const)("a %s failure while checking an overlay d
     });
     const prepared = await files.prepare(spec, []);
     if (failure === "mount") {
-      expect(prepared).toMatchObject({ ok: true, value: { mounts: expect.arrayContaining([expect.objectContaining({ volume: settings.filesVolume, at: "/workspace" })]) } });
+      expect(prepared).toMatchObject({
+        ok: true,
+        value: { mounts: expect.arrayContaining(["/workspace", "/tmp", "/home/agent"].map((at) => expect.objectContaining({ at, volume: settings.filesVolume }))) },
+      });
     } else {
       expect(prepared).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("1000000 bytes") }] });
     }
@@ -309,7 +420,7 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
     const container = `runvo-r6-${Bun.randomUUIDv7()}`;
     const flags = mounts
       .filter(({ at }) => !fullDestination || at !== "/destination")
-      .flatMap(({ volume, subpath, at, readOnly }) => ["--mount", `type=volume,src=${volume},dst=${at},volume-subpath=${subpath}${readOnly ? ",readonly" : ""}`]);
+      .flatMap(({ volume, subpath, at, readOnly }) => ["--mount", `type=volume,src=${volume},dst=${at},volume-nocopy${subpath ? `,volume-subpath=${subpath}` : ""}${readOnly ? ",readonly" : ""}`]);
     const running = Bun.spawn(
       [
         "docker",
@@ -383,6 +494,174 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
 }
 
 const dockerTest = process.env.RUNVO_DOCKER === "1" ? test : test.skip;
+const scratchImage = "oven/bun:1.5.0-slim";
+
+function scratchSettings(filesFolder = root) {
+  return { ...settings, filesFolder, dockerSocket: "/var/run/docker.sock" };
+}
+
+async function prepareScratch(files: ReturnType<typeof makeStepFiles>, spec: ReturnType<typeof launch>) {
+  const prepared = await files.prepare(spec, []);
+  if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
+  const tmp = prepared.value.mounts.find(({ at }) => at === "/tmp");
+  expect(tmp).toMatchObject({ subpath: "" });
+  return prepared.value.mounts;
+}
+
+dockerTest(
+  "500 SQLite commits in Docker /tmp write under 5 MB to the files volume",
+  async () => {
+    // An isolated block device keeps unrelated host writes out of the measurement.
+    async function host(...command: string[]) {
+      const process = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
+      const [code, output, error] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
+      if (code) throw new Error(`${command[0]}: ${error}`);
+      return output.trim();
+    }
+    const image = join(root, "files.ext4");
+    const backing = join(root, "backing");
+    await mkdir(backing);
+    await host("truncate", "-s", "64M", image);
+    await host("mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=0,lazy_journal_init=0", image);
+    await host("mount", "-o", "loop", image, backing);
+    try {
+      await withDocker(
+        async () => {
+          const configured = scratchSettings(backing);
+          const { helper } = makeContainers(configured, scratchImage);
+          const files = makeStepFiles(configured, helper);
+          const spec = launch();
+          const mounts = await prepareScratch(files, spec);
+          const device = await host("stat", "-c", "%Hd:%Ld", backing);
+          const written = async () => {
+            await host("sync", "-f", backing);
+            return Number((await readFile(`/sys/dev/block/${device}/stat`, "utf8")).trim().split(/\s+/)[6]) * 512;
+          };
+          const before = await written();
+          expect(
+            await helper({
+              mounts,
+              seconds: 30,
+              command: [
+                "bun",
+                "-e",
+                `import { Database } from "bun:sqlite";
+              const db = new Database("/tmp/commits.db");
+              db.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE writes (id INTEGER, data BLOB); INSERT INTO writes VALUES (0, zeroblob(8192))");
+              const update = db.prepare("UPDATE writes SET id=?, data=?");
+              const data = Buffer.alloc(8192);
+              for (let i = 1; i <= 500; i++) update.run(i, data.fill(i));
+              if (db.query("SELECT id FROM writes").get().id !== 500) throw new Error("Missing commits");
+              db.close();
+              for (let i = 0; i < 110; i++) await Bun.write("/workspace/kept-" + i, "keep");`,
+              ],
+            }),
+          ).toMatchObject({ code: 0 });
+          await files.sync(spec.execution);
+          await files.remove({ execution: spec.execution, privateOnly: true });
+          const bytes = (await written()) - before;
+          expect(bytes).toBeGreaterThan(0);
+          expect(bytes).toBeLessThan(5_000_000);
+          await files.remove({ execution: spec.execution, privateOnly: false });
+        },
+        [],
+        false,
+        backing,
+      );
+    } finally {
+      await host("umount", backing);
+    }
+  },
+  60_000,
+);
+
+dockerTest(
+  "the step after a killed Docker container starts with a clean /tmp",
+  async () => {
+    await withDocker(async () => {
+      const configured = scratchSettings();
+      const containers = makeContainers(configured, scratchImage);
+      const files = makeStepFiles(configured, containers.helper);
+      const first = { ...launch(), image: scratchImage, script: "touch /tmp/old; exec sleep 30" };
+      const next = { ...launch(), image: scratchImage, script: 'test -z "$(ls -A /tmp)"' };
+      const privatePath = join(root, "attempts", first.execution, "private");
+      try {
+        const mounts = await prepareScratch(files, first);
+        const oldVolume = mounts.find(({ at }) => at === "/tmp")?.volume ?? "";
+        const container = await containers.create(first, "none", mounts);
+        await containers.start(container);
+        for (let i = 0; i < 100 && !(await Bun.file(join(privatePath, "0", "old")).exists()); i++) await Bun.sleep(50);
+        await access(join(privatePath, "0", "old"));
+        expect(await containers.signal(container, "kill")).toBe(true);
+        expect(await docker("wait", container)).toMatchObject({ code: 0, output: "137\n" });
+
+        // Model what the kernel leaves after an unclean unmount, without restarting a shared daemon.
+        const marker = join(root, "attempts", first.execution, "private-work", "work-0", "work", "incompat", "volatile");
+        await mkdir(marker, { recursive: true });
+        await containers.remove(container, first.execution);
+        const recovered = makeStepFiles(configured, async (helper) => {
+          expect(helper.mounts.some(({ volume }) => volume === oldVolume)).toBe(false);
+          return containers.helper(helper);
+        });
+        // The old execution has no journal row in this recovered runner.
+        await recovered.sweepPrivate?.((execution) => execution === first.execution);
+        expect((await recovered.prepare(first, [])).ok).toBe(false);
+        const fresh = await prepareScratch(recovered, next);
+        expect(fresh.find(({ at }) => at === "/tmp")?.volume).not.toBe(oldVolume);
+        const second = await containers.create(next, "none", fresh);
+        await containers.start(second);
+        expect(await docker("wait", second)).toMatchObject({ code: 0, output: "0\n" });
+
+        expect((await docker("volume", "inspect", oldVolume)).code).not.toBe(0);
+        await expect(access(privatePath)).rejects.toMatchObject({ code: "ENOENT" });
+      } finally {
+        for (const spec of [first, next]) await containers.remove(nameOf(spec.execution), spec.execution);
+      }
+    });
+  },
+  60_000,
+);
+
+dockerTest(
+  "the Docker disk guard stops a step that fills its volatile /tmp",
+  async () => {
+    await withDocker(async () => {
+      const configured = { ...scratchSettings(), database: join(root, "runner.db") };
+      const containers = makeContainers(configured, scratchImage);
+      const files = makeStepFiles(configured, containers.helper);
+      createJournal(configured.database, configured.installation, 1);
+      const journal = makeJournal(configured, 1);
+      const gate = makeGate({ journal });
+      await gate.atBoot();
+      const disk = makeDisk(configured, { ballastMb: 0, ballastFiles: 0 });
+      const runner = makeRunner({
+        journal,
+        gate,
+        containers,
+        files,
+        disk: { ...disk, level: async () => undefined, watch: () => () => {} },
+        images: { look: async () => ({ user: "1000", volumes: [] }), fetch: async () => ({ digest: scratchImage }), allow: () => {}, allowed: () => true },
+        networks: { make: async () => ({ name: "none" }), remove: async () => {}, restore: async () => {} },
+      });
+      const spec = launch();
+      spec.image = scratchImage;
+      spec.limits.seconds = 60;
+      spec.script = "dd if=/dev/zero of=/tmp/fill bs=1000000 count=4; exec sleep 60";
+      try {
+        expect(await runner.launch(spec)).toMatchObject({ admitted: true });
+        const until = Date.now() + 45_000;
+        while ((await runner.inspect(spec.execution))?.state !== "over" && Date.now() < until) await Bun.sleep(100);
+        expect(await runner.inspect(spec.execution)).toMatchObject({ state: "over", ending: { success: false, reason: "disk" } });
+        const found = await docker("inspect", "--format", '{{range .Mounts}}{{if eq .Destination "/tmp"}}{{.Name}}{{end}}{{end}}', nameOf(spec.execution));
+        expect(found).toMatchObject({ code: 0, output: expect.stringContaining(`${spec.execution}-private-0`) });
+        await runner.cleanup(spec.execution, "dropped", "nothing");
+      } finally {
+        await containers.remove(nameOf(spec.execution), spec.execution);
+      }
+    });
+  },
+  60_000,
+);
 
 dockerTest(
   "Docker layers preserve edits through siblings, interrupted publication, take back and Resume",

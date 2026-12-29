@@ -6,6 +6,7 @@ import { isGone, labelsOf, openDocker, Refused } from "../start/docker";
 import { errorCode } from "./tree";
 
 type Volume = { Name: string; Driver: string; Mountpoint: string; Labels: Record<string, string> | null; Options: Record<string, string> | null };
+type Writable = { upper: string; work: string; volatile?: true };
 
 export const workspaceLimit = 20_000_000_000;
 
@@ -24,7 +25,7 @@ export function overlayVolumes(settings: RunnerSettings) {
   const inspect = (name: string) => docker.ask<Volume>("GET", `/volumes/${encodeURIComponent(name)}`);
   const nameOf = (execution: string) => `runvo-${settings.installation}-workspace-${execution}`;
   const ours = (volume: Volume) => volume.Driver === "local" && Object.entries(labels).every(([key, value]) => volume.Labels?.[key] === value);
-  const optionsFor = async (lowers: string[], writable?: { upper: string; work: string }) => {
+  const optionsFor = async (lowers: string[], writable?: Writable) => {
     const files = await inspect(settings.filesVolume);
     const root = files.Options?.type === "none" && files.Options.o === "bind" ? (files.Options.device ?? "") : files.Mountpoint;
     // The paths are interpreted in the daemon's mount namespace.
@@ -43,6 +44,7 @@ export function overlayVolumes(settings: RunnerSettings) {
         "index=off",
         "redirect_dir=off",
         "metacopy=off",
+        ...(writable?.volatile ? ["volatile"] : []),
       ].join(","),
     };
   };
@@ -51,7 +53,7 @@ export function overlayVolumes(settings: RunnerSettings) {
     async fits(lowers: string[], storage: string, work: string) {
       return fits(await optionsFor(lowers, { upper: join(storage, "upper"), work }));
     },
-    async make(execution: string, lowers: string[], writable?: { upper: string; work: string }) {
+    async make(execution: string, lowers: string[], writable?: Writable) {
       const name = nameOf(execution);
       const options = await optionsFor(lowers, writable);
       if (!options || !fits(options)) return undefined;
@@ -60,6 +62,14 @@ export function overlayVolumes(settings: RunnerSettings) {
         throw new Error("The workspace volume belongs to different files.");
       }
       return name;
+    },
+    async privateExecutions() {
+      const prefix = nameOf("");
+      const filter = encodeURIComponent(JSON.stringify({ label: Object.entries(labels).map(([key, value]) => `${key}=${value}`) }));
+      const { Volumes } = await docker.ask<{ Volumes: Volume[] | null }>("GET", `/volumes?filters=${filter}`);
+      return (Volumes ?? []).flatMap((volume) =>
+        ours(volume) && volume.Name.startsWith(prefix) && /-private-(?:probe|[01])$/.test(volume.Name) ? [volume.Name.slice(prefix.length, volume.Name.lastIndexOf("-private-"))] : [],
+      );
     },
     async remove(execution: string) {
       const name = nameOf(execution);

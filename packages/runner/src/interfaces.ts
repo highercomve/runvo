@@ -22,10 +22,11 @@ export interface Gate {
   through<T>(work: () => Promise<T>): Promise<T>;
   atBoot(): Promise<void>;
 }
+export type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
 export type ContainerFacts = { id: string; state: "created" | "running" | "exited" | "missing"; started: boolean; exit?: number; endedAt?: c.Time; oom?: boolean };
 /** Docker's Engine API, only what we use. The template is built here, never taken from a request. */
 export interface Containers {
-  create(spec: LaunchSpec, network: string, mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[], proxy?: string): Promise<string>;
+  create(spec: LaunchSpec, network: string, mounts: Mount[], proxy?: string): Promise<string>;
   start(id: string): Promise<void>;
   signal(id: string, how: "term" | "kill"): Promise<void>;
   look(id: string): Promise<ContainerFacts>;
@@ -50,8 +51,9 @@ export interface Networks {
 export interface StepFiles {
   hasWorkspace(file: c.FileId): Promise<boolean>;
   /** The mounts of an execution: its own copy, output, artifacts, siblings, and private folders for `/tmp`, home and the image's volumes. */
-  prepare(spec: LaunchSpec, volumes: string[]): Promise<c.Result<{ mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[]; reused?: true }>>;
-  /** Everything the step wrote is safely on disk. Noted together with "ended". */
+  prepare(spec: LaunchSpec, volumes: string[]): Promise<c.Result<{ mounts: Mount[]; reused?: true; scratch?: { volumes: string[]; fallback(): Promise<Mount[]> } }>>;
+  sweepPrivate?(isOrphan: (execution: c.ExecutionId) => boolean): Promise<void>;
+  /** The files kept from the step are safely on disk. Noted together with "ended". */
   sync(execution: c.ExecutionId): Promise<void>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   publish(execution: c.ExecutionId, as: c.FileId, reuse?: Record<string, c.FileId>): Promise<c.Result<PublishedWorkspace>>;
@@ -63,7 +65,7 @@ export interface StepFiles {
 }
 export type DiskLevel = "low" | "emergency" | undefined;
 export type AttemptUsage = { bytes: number; files: number; overLimit: boolean; unreadable?: true };
-export type ExplainerDiskLimits = ReadonlyMap<c.ExecutionId, { bytes: number; cli: string }>;
+export type AttemptDiskLimits = ReadonlyMap<c.ExecutionId, { bytes: number; explainerCli?: string }>;
 /** Measures and guards the space (CONTRACTS 6). */
 export interface Disk {
   free(): Promise<{ mb: number; inodesPercent: number }>;
@@ -71,12 +73,12 @@ export interface Disk {
   ensureBallast(): Promise<boolean>;
   dropBallast(): Promise<boolean>;
   hasBallast(): Promise<boolean>;
-  measureAttempts(executions: c.ExecutionId[], deadlineAt?: number, explainers?: ExplainerDiskLimits): Promise<Map<c.ExecutionId, AttemptUsage>>;
+  measureAttempts(executions: c.ExecutionId[], deadlineAt?: number, limits?: AttemptDiskLimits): Promise<Map<c.ExecutionId, AttemptUsage>>;
   pickVictim(
     executions: c.ExecutionId[],
     previous?: Map<c.ExecutionId, AttemptUsage>,
     deadlineAt?: number,
-    explainers?: ExplainerDiskLimits,
+    limits?: AttemptDiskLimits,
   ): Promise<{ victim?: c.ExecutionId; usage: Map<c.ExecutionId, AttemptUsage>; overLimit: c.ExecutionId[]; timedOut?: true }>;
   watch(tooFull: (level: "low" | "emergency") => void): () => void;
 }
@@ -100,9 +102,4 @@ export type RunnerSettings = {
   outsideAddresses?: string[];
 };
 /** Folders are made in the runner itself with calls that follow no link, copies and collecting in helper containers (CONTRACTS 1). */
-export type StartHelper = (helper: {
-  overlayMaintenance?: "compact" | "clean" | "read";
-  command: string[];
-  mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[];
-  seconds: number;
-}) => Promise<{ code: number; output: string }>;
+export type StartHelper = (helper: { overlayMaintenance?: "compact" | "clean" | "read"; command: string[]; mounts: Mount[]; seconds: number }) => Promise<{ code: number; output: string }>;

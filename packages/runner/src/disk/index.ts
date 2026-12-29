@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ExecutionId } from "@runvo/core";
 import { overlayInput, workspaceLimit } from "../files/overlay";
 import { walkFiles } from "../files/walk";
-import type { AttemptUsage, Disk, DiskLevel, ExplainerDiskLimits, RunnerSettings } from "../interfaces";
+import type { AttemptDiskLimits, AttemptUsage, Disk, DiskLevel, RunnerSettings } from "../interfaces";
 
 const mb = 1_000_000;
 const chunkBytes = mb;
@@ -192,13 +192,14 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
     }
   };
 
-  const measureAttempts = async (executions: ExecutionId[], deadlineAt?: number, explainers?: ExplainerDiskLimits): Promise<Map<ExecutionId, AttemptUsage>> => {
+  const measureAttempts = async (executions: ExecutionId[], deadlineAt?: number, limits?: AttemptDiskLimits): Promise<Map<ExecutionId, AttemptUsage>> => {
     const usage = new Map<ExecutionId, AttemptUsage>();
     for (const execution of executions) {
       if (deadlineAt !== undefined && Date.now() >= deadlineAt) break;
       const attempt = join(settings.filesFolder, "attempts", execution);
-      const explainer = explainers?.get(execution);
-      const home = explainer && settings.agent?.homes[explainer.cli]?.homeFolder;
+      const configured = limits?.get(execution);
+      const explainer = configured?.explainerCli;
+      const home = explainer && settings.agent?.homes[explainer]?.homeFolder;
       const roots = explainer ? [join(attempt, "private"), join(attempt, "results")] : [attempt];
       if (explainer && settings.agent) roots.push(join(settings.agent.runFolder, "steps", execution));
       if (home) roots.push(join(home, "steps/private", execution));
@@ -206,7 +207,7 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
       // Publication checks the size of the complete merged tree separately.
       const overlay = !explainer && (await overlayInput(attempt));
       if (overlay) roots.splice(0, 1, join(attempt, "copy", "upper"), join(attempt, "private"), join(attempt, "results"));
-      const limit = Math.min(maxStepBytes, explainer?.bytes ?? (overlay ? overlay.limit : maxStepBytes));
+      const limit = Math.min(maxStepBytes, configured?.bytes ?? (overlay ? overlay.limit : maxStepBytes));
       const total: AttemptUsage = { bytes: 0, files: 0, overLimit: false };
       for (const root of roots) {
         const result = await measureTree(root, limit - total.bytes, maxStepFiles - total.files, deadlineAt);
@@ -237,8 +238,8 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
     dropBallast,
     hasBallast,
     measureAttempts,
-    async pickVictim(executions, previous, deadlineAt, explainers) {
-      const usage = await measureAttempts(executions, deadlineAt, explainers);
+    async pickVictim(executions, previous, deadlineAt, limits) {
+      const usage = await measureAttempts(executions, deadlineAt, limits);
       const timedOut = deadlineAt !== undefined && Date.now() >= deadlineAt && usage.size < executions.length;
       const overLimit = [...usage.entries()].filter(([, value]) => value.overLimit || value.unreadable).map(([id]) => id);
       return { victim: chooseVictim(executions, usage, previous), usage, overLimit, ...(timedOut && { timedOut: true as const }) };
