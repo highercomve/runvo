@@ -45,14 +45,17 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
         return {
           ...super.env,
           RUNVO_OUTSIDE_ADDRESSES: "",
+          RUNVO_DOCKER_SOCKET: join(this.root, "front.sock"),
           ...(ghImage && { RUNVO_TOOL_GH_IMAGE: ghImage, RUNVO_TOOL_LOGINS_FOLDER: join(this.root, "tool-logins") }),
         };
       }
     })("outside");
+    const door = lab.terminalDoor();
     const upstream = provider();
     const toolTag = `runvo-outside-gh:${lab.installation}`;
     let madeTool = false;
     try {
+      await new Promise<void>((done) => door.server.listen(lab.env.RUNVO_DOCKER_SOCKET, done));
       await lab.prepare();
       const build = join(lab.root, "tool");
       mkdirSync(build);
@@ -67,6 +70,15 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
       const logins = join(lab.root, "tool-logins");
       mkdirSync(logins);
       await docker("volume", "create", ...lab.labels, "--label", "runvo.volume=tool-logins", "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${logins}`, `${lab.installation}-tool-logins`);
+      // A step with hosts needs the addresses of this computer. Here the reader sees only its own.
+      lab.reply = (request, forward) => {
+        const body = request.path.startsWith("/containers/create") && request.body ? JSON.parse(request.body) : undefined;
+        if (body?.Labels?.["runvo-address-reader"] === "true") {
+          body.HostConfig.NetworkMode = "none";
+          request.body = JSON.stringify(body);
+        }
+        return forward();
+      };
       await lab.runner();
 
       const runner = connectRunner(lab.socket);
@@ -76,7 +88,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
         const facts = await runner.inspect(execution);
         return facts?.state === "over" || facts?.state === "never_started" ? facts : undefined;
       });
-      expect(signedIn.ending).toMatchObject({ known: true, success: true });
+      expect(signedIn).toMatchObject({ state: "over", ending: { known: true, success: true } });
       await runner.use_login(login, folder);
 
       const store = fakeStore();
@@ -224,6 +236,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
         await worker.stop();
       }
     } finally {
+      door.close();
       upstream.stop(true);
       try {
         await lab.close();

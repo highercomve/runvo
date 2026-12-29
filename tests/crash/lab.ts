@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Point, Result } from "@runvo/core";
@@ -9,6 +10,7 @@ import { createJournal } from "../../packages/runner/src";
 
 const repo = resolve(import.meta.dir, "../..");
 const DOCKER = "/var/run/docker.sock";
+const ATTACH = /^POST \/v1\.48\/containers\/([a-f0-9]{64})\/attach\?/;
 const HELPER = "harnessnitor-m0";
 const TEST_LABEL = "C1";
 
@@ -73,6 +75,39 @@ export async function docker(...args: string[]) {
   return result.out;
 }
 
+/** Passes each connection on, to the socket that its first bytes ask for. */
+export function passOn(where: (first: Buffer) => Promise<string>) {
+  const connections = new Set<Socket>();
+  const server = createServer((from) => {
+    from.on("error", () => from.destroy());
+    from.once("data", async (first: Buffer) => {
+      from.pause();
+      const to = connect(await where(first));
+      for (const [one, other] of [
+        [from, to],
+        [to, from],
+      ] as const) {
+        connections.add(one);
+        one.on("error", () => other.destroy());
+        one.on("close", () => {
+          connections.delete(one);
+          other.destroy();
+        });
+      }
+      to.write(first);
+      from.pipe(to);
+      to.pipe(from);
+    });
+  });
+  return {
+    server,
+    close() {
+      for (const socket of connections) socket.destroy();
+      server.close();
+    },
+  };
+}
+
 type Program = "runner" | "server" | "setup";
 type Request = { method: string; path: string; body?: string };
 type Reply = (request: Request, upstream: () => Promise<Response>) => Promise<Response>;
@@ -83,6 +118,7 @@ export class Lab {
   readonly installation = Bun.randomUUIDv7();
   readonly proxy = `c1-${this.installation}`;
   readonly socket = join(this.root, "run", "runner.sock");
+  readonly relaySocket = join(this.root, "docker.sock");
   readonly proxySocket = join(this.root, "proxy", "proxy.sock");
   get env() {
     return {
@@ -99,7 +135,7 @@ export class Lab {
       RUNVO_FILES_VOLUME: this.installation,
       RUNVO_RUNNER_SOCKET: this.socket,
       RUNVO_SERVER_USER: String(process.getuid?.() ?? -1),
-      RUNVO_DOCKER_SOCKET: join(this.root, "docker.sock"),
+      RUNVO_DOCKER_SOCKET: this.relaySocket,
       RUNVO_PROXY_SOCKET: this.proxySocket,
       RUNVO_PROXY_CONTAINER: this.proxy,
       RUNVO_LABELS: JSON.stringify({ "runvo-test": this.testLabel }),
@@ -148,7 +184,7 @@ export class Lab {
     this.usesDocker = true;
     await this.create("volume", "create", ...this.labels, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${this.env.RUNVO_FILES_FOLDER}`, this.installation);
     this.relay = Bun.serve({
-      unix: this.env.RUNVO_DOCKER_SOCKET,
+      unix: this.relaySocket,
       idleTimeout: 0,
       fetch: async (request) => {
         const url = new URL(request.url);
@@ -352,6 +388,14 @@ export class Lab {
       60_000,
     ).catch((error: Error) => {
       throw new Error(`${error.message} Last runner state: ${last ?? "unknown"}.`);
+    });
+  }
+  /** The only door to Docker is the relay of the lab. It can't carry a terminal, so a terminal of our own sign-in goes past it. */
+  terminalDoor() {
+    return passOn(async (first) => {
+      const container = ATTACH.exec(first.toString("latin1"))?.[1];
+      const ours = container !== undefined && (await this.detached("container", ["--no-trunc"])).includes(container);
+      return ours ? DOCKER : this.relaySocket;
     });
   }
   async detached(kind: "network" | "container" | "volume", extra: string[] = []) {
