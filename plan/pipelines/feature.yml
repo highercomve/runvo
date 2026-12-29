@@ -1,4 +1,4 @@
-# Builds one feature of Runvo with Runvo: Codex writes it, three others review it (Claude, Antigravity and a fresh Codex), and it ends as a pull request.
+# Builds one feature of Runvo with Runvo: the subscription with the most left writes it, three others review it (Claude, Antigravity and Codex), and it ends as a pull request.
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
 version: 1
 name: Build a feature
@@ -21,9 +21,7 @@ steps:
       /tmp/bun/node_modules/.bin/bun install --frozen-lockfile
   - id: build
     type: agent
-    agent: codex
-    model: gpt-6.2-sol
-    effort: medium
+    pick_from: building
     timeout: 3h
     prompt: |
       Read CLAUDE.md and LAWS.md first. Then build this in /workspace, with tests:
@@ -85,9 +83,7 @@ steps:
           Report only what you have checked in the code: file and line, what is wrong and what to do instead. Say "Nothing found" if so.
   - id: fix
     type: agent
-    agent: codex
-    model: gpt-6.2-sol
-    effort: medium
+    pick_from: building
     timeout: 2h
     prompt: |
       The uncommitted change in /workspace was reviewed. Read CLAUDE.md and LAWS.md, check each finding in the code, and fix those that are right.
@@ -105,7 +101,7 @@ steps:
       Simplicity (${{ steps.simplicity.status }}): ${{ steps.simplicity.output }}
   # The tests save a lot, so they do it in memory: /dev/shm may hold half of the memory limit.
   - id: checks
-    fix: { agent: codex, model: gpt-6.2-sol, effort: medium, rounds: 2, prompt: "Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit. Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never copy or write gigabytes to the disk, also not to measure something." }
+    fix: { pick_from: building, rounds: 2, prompt: "Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit. Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never copy or write gigabytes to the disk, also not to measure something." }
     parallel:
       - id: types
         type: script
