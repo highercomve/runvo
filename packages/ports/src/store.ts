@@ -61,6 +61,8 @@ export type Job = {
     | { do: "http_dispatch" | "http_expire" | "github_dispatch" | "github_expire" | "run_dispatch"; start: string }
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
     | { do: "push"; batch: string }
+    | { do: "telegram_message"; message: string; expire?: true }
+    | { do: "telegram_update"; update: import("@runvo/core").RequestId }
     | { do: "webhook"; project: ProjectId; address: string; revision: number; message: WebhookMessage; failures: number }
     | { do: "tidy_up"; spaceCleanup?: SpaceCleanup[] }
     | { do: "lock_runner" }

@@ -112,6 +112,7 @@ export type RepositoryEvent = {
 export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
   due(now: c.Time, trigger?: c.TriggerId): void;
+  checkRepositoryHooks(): Promise<void>;
   hasHttp(id: c.TriggerId): boolean;
   repositoryHook(id: c.TriggerId): c.EventProvider | undefined;
   http(id: c.TriggerId, key: string | undefined, body: Uint8Array, verify: (mode: "bearer" | "hmac", secret: string) => boolean, proof: string[]): string | undefined;
@@ -154,6 +155,7 @@ export interface System extends Handles<"system"> {
   configureBackup(options: import("./system/backup").BackupRuntimeOptions): void;
   tickBackups(): Promise<void>;
   ensureLiveClaim(): Promise<boolean>;
+  liveClaimed(): boolean;
   lock(reason: string): Promise<void>;
   problem(key: string, text: string | undefined): void;
 }

@@ -2,6 +2,7 @@ import { inputs, type Operations } from "@runvo/api";
 import { type Actor, type Caller, checkTimeZone, ok, type Result, refuse, type UserId } from "@runvo/core";
 import type { Listener, ReadTx, Tx } from "@runvo/ports";
 import type { Make, People } from "../interfaces";
+import { pairTelegram } from "../notifications/telegram/settings";
 
 const MINUTE = 60_000;
 const SESSION = 30 * 24 * 60 * MINUTE;
@@ -22,7 +23,8 @@ export const originAllowed = (origin: string | undefined, address: string): bool
 /** The first user; in v1 the only one who may do anything. */
 export const ownerOf = (tx: ReadTx) => tx.table("users").find().at(-1);
 
-export const makePeople: Make<People> = ({ store, clock }) => {
+export const makePeople: Make<People> = (ports) => {
+  const { store, clock } = ports;
   const failed = new Map<string, number[]>();
   /** Apart from passwords, so that a forgotten program with an old key never keeps its owner out. */
   const wrongKeys = new Map<string, number[]>();
@@ -205,7 +207,9 @@ export const makePeople: Make<People> = ({ store, clock }) => {
     },
     "person.set_up": onlyByPage,
     "person.sign_in": onlyByPage,
-    "person.pair": notYet,
+    async "person.pair"(who, input) {
+      return input.with === "telegram" ? pairTelegram(ports, who) : notYet();
+    },
     async "person.keys"(who) {
       const user = userOf(who);
       if (!user) return refuse("signed_out", "Please sign in.");

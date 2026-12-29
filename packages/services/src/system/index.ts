@@ -137,6 +137,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
   let backupOptions: BackupRuntimeOptions | undefined;
+  let liveClaimed = false;
   const backups = scheduledBackups({ store, clock }, () => backupOptions?.scheduled);
   const problems = new Map<string, string>();
   const change = (work: (tx: Tx) => void) => {
@@ -220,6 +221,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
     configureBackup(options: BackupRuntimeOptions) {
       backupOptions = options;
     },
+    liveClaimed: () => !backupOptions?.installation || liveClaimed,
     async ensureLiveClaim() {
       if (!backupOptions?.installation) return true;
       if (standby()) return false;
@@ -228,6 +230,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       const first = originals[0];
       if (!first) return false;
       const claim = await backend.claim_live(first, originals);
+      liveClaimed = claim.ok;
       const reason = claim.ok ? undefined : (claim.problems[0]?.text ?? "Another copy is already live.");
       if (problems.get("live_claim") !== reason) {
         if (reason) problems.set("live_claim", reason);
@@ -360,9 +363,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       return ok(
         store.read((tx) => {
           const rows = tx.table("audit").find({}, { limit: PAGE + 1, ...(next && { next }) });
-          const items = rows
-            .slice(0, PAGE)
-            .map((row) => ({ at: row.at, who: row.key === undefined ? nameOf(tx, row.by) : `${nameOf(tx, row.by)}, key "${row.key}"`, action: row.action, about: row.about }));
+          const items = rows.slice(0, PAGE).map((row) => ({
+            at: row.at,
+            who: row.key !== undefined ? `${nameOf(tx, row.by)}, key "${row.key}"` : row.entry === "telegram" ? `${nameOf(tx, row.by)} (Telegram)` : nameOf(tx, row.by),
+            action: row.action,
+            about: row.about,
+          }));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -415,6 +421,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       if (!firstOriginal) return refuse("unavailable", "This installation has no original id recorded.");
       const claim = await backend.claim_live(firstOriginal, originals);
       if (!claim.ok) return claim;
+      liveClaimed = true;
       const now = clock.now();
       change((tx) => {
         tx.table("settings").remove("standby");

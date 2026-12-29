@@ -14,6 +14,7 @@ import {
   savedAgentDefinition,
   skillFile,
   stepName,
+  telegramNotices,
   toolDefinition,
   toolName,
   values,
@@ -79,7 +80,7 @@ export const inputs = {
   "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable() }),
   "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional(), version: z.int().positive().optional() }),
   "start.get": z.strictObject({ id: z.string().min(1) }),
-  "start.held": z.strictObject(perProject),
+  "start.held": z.strictObject({ ...perProject, recovered: z.literal(true).optional() }),
   "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
@@ -141,6 +142,8 @@ export const inputs = {
   "trigger.save": z
     .strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule", "run"]), on: z.boolean().optional(), settings })
     .refine(({ id, kind, on }) => on !== undefined || (id !== undefined && kind !== "schedule"), { path: ["on"] }),
+  "trigger.check": z.strictObject({ id: trigger }),
+  "trigger.ack_gap": z.strictObject({ id: trigger, from: z.number(), to: z.number() }),
   "trigger.delete": z.strictObject({ id: trigger }),
   "trigger.switch": z.strictObject({ id: trigger, on: z.boolean() }),
   "connection.list": none,
@@ -238,6 +241,20 @@ export const inputs = {
   "notification.webhook_switch": z.strictObject({ project, id: z.uuid(), on: z.boolean() }),
   "notification.webhook_delete": z.strictObject({ project, id: z.uuid() }),
   "notification.webhook_test": z.strictObject({ project, id: z.uuid() }),
+  "notification.telegram_status": none,
+  "notification.telegram_save": z.strictObject({
+    token: z
+      .string()
+      .trim()
+      .regex(/^\d{1,20}:[A-Za-z0-9_-]{20,100}$/)
+      .optional(),
+    projects: z.union([z.literal("all"), z.array(project).max(1000)]),
+    notices: z.array(z.enum(telegramNotices)).max(telegramNotices.length),
+  }),
+  "notification.telegram_switch": z.strictObject({ on: z.boolean() }),
+  "notification.telegram_remove": none,
+  "notification.telegram_unlink": none,
+  "notification.telegram_test": none,
   "notification.status": z.strictObject({ device: z.uuid() }),
   "notification.prepare": none,
   "notification.enable": z.strictObject({

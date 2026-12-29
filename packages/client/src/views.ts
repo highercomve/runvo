@@ -30,7 +30,7 @@ const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
   triggers: ["trigger.", "start."],
   connections: ["connection."],
   knowledge: ["knowledge."],
-  system: ["system.", "notification.webhook_list"],
+  system: ["system.", "notification.webhook_list", "notification.telegram_status"],
 };
 function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
   const starts = (...names: string[]) => names.some((name) => action.startsWith(name));
@@ -81,6 +81,7 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
     type Out = Operations[A]["out"];
     const observer = new QueryObserver<Out, Refused>(queries, {
       queryKey: [action, input],
+      ...(action === "trigger.list" && "kind" in input && (input.kind === "github" || input.kind === "gitlab") && { refetchInterval: 30_000 }),
       queryFn: async () => {
         const result = await call(action, input);
         if (!result.ok) throw new Refused(result.problems);

@@ -208,6 +208,26 @@ export function RepositoryTriggerSection({
                 ))}
               </select>
             </label>
+            <div className="text-xs font-semibold space-y-2">
+              {draft.holdAfterMinutes !== "never" && (
+                <label>
+                  Hold recovered messages older than (minutes)
+                  <input
+                    className="input text-sm"
+                    type="number"
+                    min={1}
+                    max={10080}
+                    required
+                    value={Number.isNaN(draft.holdAfterMinutes) ? "" : (draft.holdAfterMinutes ?? 60)}
+                    onChange={(e) => setDraft({ ...draft, holdAfterMinutes: e.target.valueAsNumber })}
+                  />
+                </label>
+              )}
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={draft.holdAfterMinutes === "never"} onChange={(e) => setDraft({ ...draft, holdAfterMinutes: e.target.checked ? "never" : 60 })} />
+                Never hold based on age
+              </label>
+            </div>
             {(["branches", "labels", "authors"] as const).map((key) => (
               <label className="text-xs font-semibold capitalize" key={key}>
                 {key === "authors" ? "Author IDs" : key}
@@ -366,6 +386,33 @@ export function RepositoryTriggerSection({
             </summary>
             <Setup kind={kind} item={item} />
           </details>
+          <div className="space-y-2 text-xs">
+            <p>
+              {item.recovery?.lastAt === undefined ? "Webhook history has not been checked yet." : `Last checked ${new Date(item.recovery.lastAt).toLocaleString()}.`} Messages fetched:{" "}
+              {item.recovery?.fetched ?? 0}.
+            </p>
+            {item.recovery?.problem && <p role="status">{item.recovery.problem}</p>}
+            {item.recovery?.gap && (
+              <div role="status">
+                <p>
+                  Messages may be missing from {new Date(item.recovery.gap.from).toLocaleString()} to {new Date(item.recovery.gap.to).toLocaleString()}.
+                </p>
+                <button
+                  className={button}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    if (item.recovery?.gap) void screen?.acknowledgeGap(item.id, item.recovery.gap);
+                  }}
+                >
+                  I know
+                </button>
+              </div>
+            )}
+            <button className={button} type="button" disabled={saving || !item.on || !item.address} onClick={() => void screen?.check(item.id)}>
+              Check now
+            </button>
+          </div>
           {item.calls?.length ? (
             <ul aria-label={`Recent ${name} events`} className="space-y-2 text-xs">
               {item.calls.map((call) => (

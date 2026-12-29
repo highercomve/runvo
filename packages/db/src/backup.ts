@@ -1009,6 +1009,27 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       db.run(`PRAGMA application_id = ${mark}`);
 
       // Keys & recovery settings
+      if (tableExists(db, "telegram_messages")) db.run("DELETE FROM telegram_messages");
+      if (tableExists(db, "telegram_updates")) db.run("DELETE FROM telegram_updates");
+      if (tableExists(db, "telegram_questions")) db.run("DELETE FROM telegram_questions");
+      if (tableExists(db, "telegram_bot")) {
+        const bot = readJsonRow<import("@runvo/ports").Row<"telegram_bot">>(db, "telegram_bot", "telegram");
+        if (bot) {
+          const { id, generation, projects, notices, sealed } = bot;
+          runSql(
+            "UPDATE telegram_bot SET body = ? WHERE id = ?",
+            JSON.stringify({
+              id,
+              generation,
+              projects,
+              notices,
+              on: false,
+              ...(recoveryMissing ? {} : { sealed }),
+            }),
+            id,
+          );
+        }
+      }
       if (tableExists(db, "push_batches")) db.run("DELETE FROM push_batches");
       if (tableExists(db, "push_subscriptions")) {
         if (recoveryMissing) db.run("DELETE FROM push_subscriptions");
@@ -1124,15 +1145,30 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         runSql(
           "UPDATE triggers SET body = json_remove(json_set(body, '$.on', json('false')), '$.httpProof', '$.githubConnected') WHERE json_extract(body, '$.kind') IN ('http', 'github', 'gitlab', 'run')",
         );
+      if (tableExists(db, "triggers"))
+        runSql(
+          "UPDATE triggers SET body = json_set(body, '$.recovery', json_patch(json_object('since', ?, 'restoreAt', ?), json_object('restoreOriginalAddress', json_extract(body, '$.recovery.address'), 'restoreOriginalHook', json_extract(body, '$.recovery.hook'), 'gap', json_extract(body, '$.recovery.gap')))) WHERE json_extract(body, '$.kind') IN ('github', 'gitlab')",
+          manifest.createdAt,
+          manifest.createdAt,
+        );
       if (tableExists(db, "trigger_events")) runSql("DELETE FROM trigger_events");
       runSql("UPDATE start_requests SET body = json_remove(json_set(body, '$.inputs', json('{}')), '$.httpPaths') WHERE json_extract(body, '$.httpTrigger') IS NOT NULL");
 
       // Refuse open start requests
       const startRows = allSql<{ id: string; body: string }>("SELECT id, body FROM start_requests");
       for (const row of startRows) {
-        const req = JSON.parse(row.body) as { state: string };
+        const req = JSON.parse(row.body) as { state: string; run?: string; githubEvent?: string };
         if (req.state === "checking" || req.state === "held" || req.state === "pending") {
-          runSql("UPDATE start_requests SET body = ? WHERE id = ?", JSON.stringify({ ...req, state: "refused", problem: "This installation was restored from a backup." }), row.id);
+          runSql(
+            "UPDATE start_requests SET body = ? WHERE id = ?",
+            JSON.stringify({
+              ...req,
+              state: "refused",
+              problem: "This installation was restored from a backup.",
+              ...(req.githubEvent && !req.run && { githubRestoreRefetch: true }),
+            }),
+            row.id,
+          );
         }
       }
 

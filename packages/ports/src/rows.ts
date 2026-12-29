@@ -24,6 +24,7 @@ import type {
   ProjectId,
   PushQueue,
   PushSubscription,
+  RequestId,
   RunFacts,
   RunId,
   RunState,
@@ -32,6 +33,8 @@ import type {
   Source,
   StepFooter,
   StepName,
+  TelegramNotice,
+  TelegramPreferences,
   Time,
   TriggerId,
   Trust,
@@ -47,10 +50,67 @@ export type SkillSnapshot = { hash: string; entries: { name: string; revision: s
 
 export type SavedWebhook = WebhookView & { sealed: string; signing?: string; revision: number };
 
+export type TelegramAction =
+  { kind: "ask"; ask: AskId; basis: string; choice?: number; yes?: boolean } | { kind: "start"; pipeline: PipelineId; version: number } | { kind: "stop"; run: RunId; basis: string };
+export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice; step?: string; reason?: string; agent?: true };
+
 export interface Tables {
   idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };
   idea_answers: IdeaAnswer & { item_id: KnowledgeId };
   idea_merges: { id: string; at: Time };
+  telegram_bot: TelegramPreferences & {
+    id: string;
+    generation: string;
+    sealed?: string;
+    on: boolean;
+    deliveryGeneration?: string;
+    offset?: number;
+    offsetAt?: Time;
+    account?: { id: string; name: string; user: UserId };
+    pairing?: { hash: string; until: Time; tries: number; user: UserId };
+    problem?: string;
+    delivery?: string;
+  };
+  telegram_updates: {
+    id: RequestId;
+    generation: string;
+    remote: number;
+    at: Time;
+    text?: string;
+    replyTo?: number;
+    replyRef?: string;
+    callback?: { id: string; data: string; message: number };
+    decision?: true;
+    confirmation?: string;
+  };
+  telegram_questions: { id: string; ask: AskId; message: string };
+  telegram_messages: {
+    id: string;
+    generation: string;
+    at: Time;
+    items?: TelegramItem[];
+    pending?: true;
+    /** When a notice goes out. Until then more can join it. */
+    sendAt?: Time;
+    /** When it went out, or was last tried. */
+    sentAt?: Time;
+    actions?: Record<string, TelegramAction>;
+    text?: string;
+    buttons?: { label: string; action: TelegramAction }[];
+    replies?: { ask: AskId; basis: string; number?: number }[];
+    callback?: string;
+    question?: true;
+    deliveryGeneration?: string;
+    deferred?: true;
+    remote?: number;
+    copies?: number[];
+    replyRef?: string;
+    retryFrom?: Time;
+    failures?: number;
+    shown?: string;
+    shownButtons?: number[];
+    consumed?: RequestId;
+  };
   knowledge_items: {
     id: KnowledgeId;
     project_id: ProjectId | null;
@@ -162,6 +222,9 @@ export interface Tables {
     githubBranch?: string;
     githubAdmittedAt?: Time;
     githubPaused?: true;
+    githubRecoveryHold?: string;
+    githubRecoveredAt?: Time;
+    githubRestoreRefetch?: true;
     githubTapped?: true;
     githubRetried?: true;
     state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
@@ -453,6 +516,31 @@ export interface Tables {
     runSource?: PipelineId;
     httpProof?: { sealed: string; version: number };
     githubConnected?: true;
+    recovery?: {
+      since: Time;
+      goodSince?: Time;
+      gapAcknowledgedTo?: Time;
+      enabledSince?: Time;
+      hookProblem?: string;
+      restoreCompleteAt?: Time;
+      restoreOriginalAddress?: string;
+      restoreOriginalRead?: true;
+      restoreOriginalHook?: { scope: number; id: number };
+      address?: string;
+      providerAddress?: string;
+      repository?: string;
+      hook?: { scope: number; id: number };
+      lastAt?: Time;
+      fetched?: number;
+      pending?: Record<string, { at: Time; id: string; retryAt: Time; attempts?: number; oversized?: boolean; destination: string; hold?: true; restore?: true }>;
+      testFrom?: Time;
+      testUntil?: Time;
+      refused?: { connection: string; until: Time };
+      problem?: string;
+      gap?: { from: Time; to: Time };
+      restoreAt?: Time;
+      restoreCompleteAddress?: string;
+    };
     githubRevision?: number;
     by: Actor;
     nextAt?: Time;

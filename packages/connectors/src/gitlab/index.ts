@@ -1,5 +1,7 @@
 import { type GitLabCodeHost, responseObject } from "@runvo/ports";
 
+export const gitlabHeaders = (token?: string) => ({ Accept: "application/json", ...(token && { "PRIVATE-TOKEN": token }) });
+
 export const gitlabCodeHost: GitLabCodeHost = {
   connect(address, token, unavailable) {
     const signal = AbortSignal.timeout(10_000);
@@ -7,7 +9,7 @@ export const gitlabCodeHost: GitLabCodeHost = {
       let status = 0;
       try {
         const response = await fetch(address + path, {
-          headers: { Accept: "application/json", ...(token && { "PRIVATE-TOKEN": token }), ...(body && { "Content-Type": "application/json" }) },
+          headers: { ...gitlabHeaders(token), ...(body && { "Content-Type": "application/json" }) },
           redirect: "error",
           signal,
           ...(body && { method: "POST", body: JSON.stringify(body) }),

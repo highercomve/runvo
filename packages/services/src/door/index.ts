@@ -25,14 +25,30 @@ const DAY = 24 * 60 * 60_000;
 const OPEN: readonly Action[] = ["person.set_up", "person.sign_in", "system.status"];
 
 /** What still works while the app is locked (CONTRACTS 11.2): looking, signing in and out, and a backup. */
-const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign_in", "person.sign_out", "notification.disable", "system.backup", "system.backup_now"];
+const WHILE_LOCKED: readonly Action[] = [
+  ...READS,
+  "person.set_up",
+  "person.sign_in",
+  "person.sign_out",
+  "notification.disable",
+  "notification.telegram_remove",
+  "notification.telegram_unlink",
+  "system.backup",
+  "system.backup_now",
+];
 
 /** Kept instead of the answer with a new key, which is shown once and never stored. */
 const KEY_SHOWN = refuse("changed_meanwhile", "This key was already made and is shown only once. Revoke it and make a new one.");
+const PAIRING_SHOWN = refuse("changed_meanwhile", "This pairing code is shown once. Get a new code.");
+const hiddenAnswer = (action: Action) => (action === "person.pair" ? PAIRING_SHOWN : KEY_SHOWN);
 
 function shownOnce(action: Action, result: Result<unknown>) {
   return (
-    result.ok && (action === "person.make_key" || action === "system.recovery_make" || (action === "trigger.save" && result.value && typeof result.value === "object" && "credential" in result.value))
+    result.ok &&
+    (action === "person.make_key" ||
+      action === "person.pair" ||
+      action === "system.recovery_make" ||
+      (action === "trigger.save" && result.value && typeof result.value === "object" && "credential" in result.value))
   );
 }
 
@@ -221,7 +237,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
     if (before && before.action !== action) return Promise.resolve(refuse("invalid", "This request id was already used."));
     // Begun, but never answered: the app stopped in between.
     if (before && before.answer === null) return Promise.resolve(refuse("changed_meanwhile", "Runvo stopped while it was doing this. Look whether it happened before you try again."));
-    if (before) return (Promise.resolve(before.answer) as Answer).then((result) => (shownOnce(action, result) ? KEY_SHOWN : result));
+    if (before) return (Promise.resolve(before.answer) as Answer).then((result) => (shownOnce(action, result) ? hiddenAnswer(action) : result));
     const begun = { id, action, answer: null, at: clock.now() };
     store.change((tx) => tx.table("requests").add(begun));
     const answer = (async () => {
@@ -268,7 +284,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
         else
           requests.replace(begun, {
             ...begun,
-            answer: shownOnce(action, result) ? KEY_SHOWN : action === "notification.webhook_save" && result.ok ? ok({}) : result,
+            answer: shownOnce(action, result) ? hiddenAnswer(action) : action === "notification.webhook_save" && result.ok ? ok({}) : result,
           });
       });
       return result;
@@ -290,10 +306,12 @@ export const makeDoor: Make<Door> = (ports, all) => {
     async handle(who, action, input, request) {
       const checked = check(who, action, input);
       if (!checked.ok) return checked;
-      const locked = WHILE_LOCKED.includes(action) ? undefined : all().system.locked();
+      const turnsTelegramOff = action === "notification.telegram_switch" && "on" in checked.value && checked.value.on === false;
+      const locked = WHILE_LOCKED.includes(action) || turnsTelegramOff ? undefined : all().system.locked();
       if (locked) return refuse("locked", `The app is locked: ${locked}`);
       if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
       if (!request) return refuse("invalid", "This request has no id.");
+      if (who.caller?.entry === "telegram" && (action.startsWith("inbox.") || action === "start.now" || action === "run.press")) return call(who, action, checked.value, request);
       if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);
       // Never answered from memory: each session must really end.
       record(who.caller, action, checked.value, true);

@@ -1,5 +1,6 @@
 import { ok, reached, refuse } from "@runvo/core";
 import type { Make, Starts } from "../interfaces";
+import { telegramChange } from "../notifications/telegram/decisions";
 import { savedInputsOf } from "../pipelines";
 import { discardOrStart } from "../triggers/http";
 import { checkStart } from "./check";
@@ -11,7 +12,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
 
   async "start.now"(who, { pipeline, inputs, saved, version }, request) {
     const startKey = startKeyOf("page", who, request);
-    const started = ports.store.change((tx) => {
+    const started = telegramChange(ports.store, ports.clock, who, request, "start.now", pipeline, (tx) => {
       let resolvedInputs = inputs;
       const existed = tx.table("start_requests").get(startKey);
       // A repeated request gets its first answer, also when the set has gone meanwhile.
@@ -55,16 +56,32 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
       ...(row.run && { run: row.run }),
     });
   },
-  async "start.held"(_who, { project, next }) {
+  async "start.held"(_who, { project, next, recovered }) {
     return ok(
       ports.store.read((tx) => {
         const rows = tx
           .table("start_requests")
           .find({ state: "held" })
-          .filter((row) => (row.httpTrigger || row.runTrigger) && (!next || row.id < next) && (!project || tx.table("pipelines").get(row.pipeline)?.project === project));
+          .filter(
+            (row) =>
+              (row.httpTrigger || row.runTrigger) &&
+              (!recovered || (row.githubRecoveryHold && !row.githubTapped)) &&
+              (!next || row.id < next) &&
+              (!project || tx.table("pipelines").get(row.pipeline)?.project === project),
+          );
         const items = rows.slice(0, 50).flatMap((row) => {
           const trigger = row.httpTrigger ?? row.runTrigger;
-          return trigger ? [{ id: row.id, trigger, at: row.at, about: row.reason ?? "Held." }] : [];
+          if (!trigger) return [];
+          const canStart = recovered && row.githubPaused === true && tx.table("triggers").get(trigger)?.on === true;
+          return [
+            {
+              id: row.id,
+              trigger,
+              at: row.at,
+              about: row.reason ?? "Held.",
+              ...(recovered && { event: row.githubEvent, canStart: !!canStart, recoveredAt: row.githubRecoveredAt }),
+            },
+          ];
         });
         return { items, ...(rows.length > 50 && { next: items.at(-1)?.id }) };
       }),

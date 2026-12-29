@@ -22,7 +22,11 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
   const example = crypto.randomUUID();
   let settings: Record<string, unknown> | undefined;
   let connected = false;
+  let released = false;
+  const recoveredAt = Date.UTC(2026, 11, 20, 9);
   let sequence = 0;
+  const gap = { from: Date.UTC(2026, 11, 20), to: Date.UTC(2026, 11, 21) };
+  let recovery: { lastAt: number; fetched: number; gap?: typeof gap } | undefined;
   const listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const encoder = new TextEncoder();
   const server = Bun.serve({
@@ -47,6 +51,10 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       }
       const ok = (value: unknown) => Response.json({ ok: true, value });
       const kind = () => JSON.parse(url.searchParams.get("input") ?? "{}").kind;
+      const announce = () => {
+        sequence++;
+        for (const listener of listeners) listener.enqueue(encoder.encode(`id: ${sequence}\ndata: ${JSON.stringify({ number: sequence, is: "changed", what: "triggers" })}\n\n`));
+      };
       switch (url.pathname) {
         case "/api/system.status":
           return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
@@ -66,6 +74,19 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
           settings = saved;
           return ok({ id: trigger, pipeline, kind: "github", on: true, settings, credential: example });
         }
+        case "/api/trigger.check": {
+          const body: { input: { id: string } } = await request.json();
+          if (body.input.id !== trigger) return new Response(null, { status: 400 });
+          recovery = { lastAt: gap.to, fetched: 2, gap };
+          return ok({ id: trigger, pipeline, kind: "github", on: true, settings, recovery });
+        }
+        case "/api/trigger.ack_gap": {
+          const body: { input: { id: string; from: number; to: number } } = await request.json();
+          if (body.input.id !== trigger || body.input.from !== gap.from || body.input.to !== gap.to || !recovery) return new Response(null, { status: 400 });
+          recovery = { ...recovery, gap: undefined };
+          announce();
+          return ok(null);
+        }
         case "/api/trigger.list":
           return ok({
             items:
@@ -80,6 +101,7 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
                       address: connected ? address : undefined,
                       settings,
                       connected,
+                      recovery,
                       calls: [
                         { id: "started", at: Date.now(), event: "Pull request opened", state: "started", run },
                         { id: "held", at: Date.now(), event: "Pull request updated", state: "held", reason: "This pull request is from a fork." },
@@ -87,7 +109,24 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
                     },
                   ],
           });
+        case "/api/start.held": {
+          const input: { recovered?: boolean } = JSON.parse(url.searchParams.get("input") ?? "{}");
+          return ok({
+            items:
+              input.recovered && !released
+                ? [{ id: "recovered", trigger, at: gap.to, about: "This arrived while Runvo was away. Start it?", recoveredAt, canStart: true, event: "Pull request opened" }]
+                : [],
+          });
+        }
+        case "/api/start.release": {
+          const body: { input: { ids: string[]; start: boolean } } = await request.json();
+          released = body.input.start && body.input.ids[0] === "recovered";
+          announce();
+          return ok(null);
+        }
         case "/api/inbox.list":
+        case "/api/knowledge.search":
+        case "/api/pipeline.proposals":
           return ok({ items: [] });
         default: {
           if (url.pathname.startsWith("/api")) return ok({});
@@ -102,7 +141,10 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
     for (const width of [360, 1400]) {
       settings = undefined;
       connected = false;
+      released = false;
+      recovery = undefined;
       const page = await browser.newPage({ viewport: { width, height: 900 } });
+      await page.clock.install();
       const url = `http://127.0.0.1:${server.port}/projects/${project}/pipelines/${pipeline}`;
       await page.goto(url, { waitUntil: "domcontentloaded" });
       const section = page.getByRole("region", { name: "GitHub" });
@@ -111,6 +153,7 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       await section.getByLabel("Repository", { exact: true }).fill("team/repo");
       await section.getByLabel("GitHub connection").selectOption("GitHub token");
       await section.getByLabel("pull_request").selectOption("pr.number");
+      await section.getByLabel("Never hold based on age").check({ timeout: 2000 });
       await section.getByLabel("Author IDs").fill("alice, 2");
       await section.getByRole("button", { name: "Save GitHub trigger" }).click();
       await section.getByRole("alert").getByText("Enter positive numeric GitHub account IDs", { exact: false }).waitFor();
@@ -120,7 +163,7 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       const setup = section.getByRole("status");
       await setup.getByText("Copy this secret now.", { exact: false }).waitFor();
       expect(await setup.locator("strong").allTextContents()).toEqual(["Payload URL", "Content type", "Secret", "SSL verification", "Events", "Active"]);
-      expect(settings).toMatchObject({ repository: "team/repo", paths: { pull_request: "pr.number" }, filter: { kinds: ["pr"], actions: ["opened", "updated"] } });
+      expect(settings).toMatchObject({ holdAfterMinutes: "never", repository: "team/repo", paths: { pull_request: "pr.number" }, filter: { kinds: ["pr"], actions: ["opened", "updated"] } });
       expect(await section.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       await setup.getByText("Waiting for GitHub’s connection test.").waitFor();
       connected = true;
@@ -134,8 +177,25 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       await section.getByText("This pull request is from a fork.").waitFor();
       await section.getByText("Connected · team/repo").waitFor();
       expect(await section.getByRole("status").count()).toBe(0);
+      await section.getByRole("button", { name: "Check now" }).click();
+      await section.getByText("Messages fetched: 2.", { exact: false }).waitFor();
+      await section.getByText("Messages may be missing from", { exact: false }).waitFor();
+      await section.getByRole("button", { name: "I know" }).click();
+      await section.getByRole("button", { name: "I know" }).waitFor({ state: "detached" });
       expect(await section.getByRole("button", { name: "Start held call" }).count()).toBe(0);
       expect(await section.getByRole("link", { name: "View run" }).getAttribute("href")).toBe(`/runs/${run}`);
+      const nextCheckAt = gap.to + 60_000;
+      recovery = { lastAt: nextCheckAt, fetched: 2 };
+      await page.clock.fastForward(31_000);
+      const checkedTime = await page.evaluate((at) => new Date(at).toLocaleString(), nextCheckAt);
+      await section.getByText(`Last checked ${checkedTime}.`, { exact: false }).waitFor({ timeout: 3000 });
+      await page.goto(`http://127.0.0.1:${server.port}/inbox`, { waitUntil: "domcontentloaded" });
+      const recovered = page.getByRole("region", { name: "Recovered messages" });
+      const localTime = await page.evaluate((at) => new Date(at).toLocaleString(), recoveredAt);
+      await recovered.getByText(`This is from ${localTime}, while Runvo was away. Start it?`).waitFor({ timeout: 3000 });
+      await recovered.getByRole("button", { name: "Start it" }).click();
+      await recovered.waitFor({ state: "detached" });
+      expect(released).toBe(true);
       await page.close();
     }
   } finally {

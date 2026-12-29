@@ -20,7 +20,7 @@ export {
 export { type EditorInput, openEditor } from "./editor";
 export { openHome } from "./home";
 export { ideaInputValues } from "./ideas";
-export { isStaleAskError, openInbox, workLimitButtons } from "./inbox";
+export { isStaleAskError, openInbox, openRecoveredMessages, workLimitButtons } from "./inbox";
 export * from "./interfaces";
 export { logLineTone, openLog } from "./log";
 export {
