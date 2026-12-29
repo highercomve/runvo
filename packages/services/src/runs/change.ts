@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { type AgentName, type AskId, type Attempt, type AttemptId, type ExecutionId, id, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
 import { askNotification, failureNotification } from "../notifications";
-import { endedWebhook } from "../notifications/webhooks";
 import { unfinished } from "../projects";
-import { advanceQueue } from "../queue";
 import { syncPins } from "../retention";
+import { saveRun } from "./ending";
+import { advanceQueue } from "./queue";
 
 export type ExecutionFacts = NonNullable<Row<"executions">["facts"]>;
 
@@ -15,13 +15,13 @@ const AFTER_LOG: RunJob["do"][] = ["collect", "cleanup", "release_files"];
 export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jobs: RunJob[], event?: RunEvent, quiet = false) {
   const now = clock.now();
   const { end = now, ...rest } = was;
-  const waiting = was.queueState === "waiting";
+  const queueState = was.queueState === "waiting" && event?.is === "tap" && event.button === "stop_run" ? undefined : was.queueState;
+  const waiting = queueState === "waiting";
   const state = waiting ? "queued" : facts.state;
   const finished = !waiting && !unfinished(facts.state);
-  const next = { ...rest, facts, state, ...(finished && { end }) };
-  tx.table("runs").replace(was, next);
+  const next = { ...rest, queueState, facts, state, ...(finished && { end }) };
+  saveRun(tx, clock, was, next);
   failureNotification(tx, clock, was, next);
-  endedWebhook(tx, clock, was, next);
   for (const job of jobs) {
     if (job.do === "agent_open") openAsk(tx, clock, next, job);
     if (job.do === "agent_close") closeAsk(tx, clock, job.ask, job.outcome);

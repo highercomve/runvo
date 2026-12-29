@@ -28,6 +28,7 @@ import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILL
 import { signInEnded } from "../system";
 import { endToolCheck } from "../tools";
 import { toolForStep, toolStillAllowed } from "../tools/step";
+import { dispatchRun } from "../triggers/run";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
@@ -51,6 +52,7 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "lock_runner",
   "schedule_due",
   "http_dispatch",
+  "run_dispatch",
   "http_expire",
   "agent_command",
   "agent_time",
@@ -626,6 +628,10 @@ export function makeWork(ports: Ports, all: () => Services) {
           await backend.stop(id, "stopped");
           void follow(id);
         }
+        return task.done();
+      case "run_dispatch":
+        if (all().system.locked() !== undefined) return task.again(RECONCILE);
+        dispatchRun(ports, all(), job.start);
         return task.done();
       case "http_dispatch":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);

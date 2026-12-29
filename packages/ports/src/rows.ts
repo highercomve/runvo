@@ -140,6 +140,11 @@ export interface Tables {
     origin: Origin;
     scheduleId?: TriggerId;
     httpTrigger?: TriggerId;
+    runTrigger?: TriggerId;
+    follows?: RunId;
+    followDepth?: number;
+    runPaused?: true;
+    endedStates?: import("@runvo/core").RunTriggerEnding[];
     httpPaths?: Record<string, string>;
     httpPaused?: true;
     state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
@@ -174,6 +179,8 @@ export interface Tables {
     by: Actor;
     scheduleId?: TriggerId;
     trust: Trust;
+    followDepth?: number;
+    endedStates?: import("@runvo/core").RunTriggerEnding[];
     approvedHosts?: string[];
     approvedAgentLogins?: { id: LoginId; folder: string }[];
     queueKey?: string;
@@ -369,9 +376,10 @@ export interface Tables {
     id: TriggerId;
     project: ProjectId;
     pipeline: PipelineId;
-    kind: "http" | "github" | "gitlab" | "gmail" | "schedule";
+    kind: "http" | "github" | "gitlab" | "gmail" | "schedule" | "run";
     on: boolean;
     settings: Record<string, unknown>;
+    runSource?: PipelineId;
     httpProof?: { sealed: string; version: number };
     by: Actor;
     nextAt?: Time;

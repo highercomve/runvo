@@ -11,6 +11,10 @@ const distDir = join(import.meta.dir, "../dist");
 const saveShots = Boolean(process.env.SAVE_SCHEDULE_SHOTS);
 const p1 = "01900000-0000-7000-8000-000000000001";
 const pipe1 = "01900000-0000-7000-8000-000000000010";
+const pipe2 = "01900000-0000-7000-8000-000000000020";
+const sourceRun = "01900000-0000-7000-8000-000000000120";
+const childRun = "01900000-0000-7000-8000-000000000121";
+const runTrigger = "01900000-0000-7000-8000-000000000223";
 const trig1 = "01900000-0000-7000-8000-000000000111";
 
 const sampleYaml = `version: 1
@@ -33,7 +37,7 @@ const mime = (path: string) => {
   return "application/octet-stream";
 };
 
-test("Schedules and Web calls work on phone and wide screens", async () => {
+test("Schedules, Web calls and run triggers work on phone and wide screens", async () => {
   const shotDir = saveShots ? join(tmpdir(), "runvo-schedules-shots") : undefined;
   if (shotDir) mkdirSync(shotDir, { recursive: true });
   let triggers: Record<string, unknown>[] = [
@@ -64,6 +68,7 @@ test("Schedules and Web calls work on phone and wide screens", async () => {
     ],
   });
   const projectPaused = true;
+  let sourceName = "Publish pull request";
   let liveController: ReadableStreamDefaultController<Uint8Array> | undefined;
   let eventSeq = 0;
   const enc = new TextEncoder();
@@ -99,14 +104,53 @@ test("Schedules and Web calls work on phone and wide screens", async () => {
         if (action === "person.me") return ok({ id: p1, name: "Owner", entry: "app", csrf: "csrf-1" });
         if (action === "project.list") return ok([{ id: p1, name: "Website", paused: projectPaused, running: 0, asks: 0 }]);
         if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] });
+        if (action === "pipeline.list") return ok({ items: [{ id: pipe2, project: p1, name: sourceName, on: true, version: 1 }] });
+        if (action === "run.get") {
+          const source = body.id === sourceRun;
+          return ok({
+            id: body.id,
+            project: p1,
+            pipeline: source ? pipe2 : pipe1,
+            name: source ? "Publish pull request" : "Build the site",
+            version: 1,
+            trust: "trusted",
+            state: "succeeded",
+            startedBy: "Owner",
+            begin: 1,
+            end: 2,
+            compiled: { pipeline: { steps: [] }, steps: [] },
+            steps: [],
+            progress: [],
+            inputs: {},
+            buttons: [],
+            basis: "test",
+            ...(source ? { startedRuns: [childRun] } : { follows: sourceRun }),
+          });
+        }
+        if (action === "run.files") return ok([]);
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "trigger.list") {
-          if (body.kind !== "http") return ok({ items: triggers });
+          if (!body.kind) return ok({ items: triggers });
+          if (body.kind !== "http") return ok({ items: triggers.filter((item) => item.kind === body.kind) });
           if (body.next === firstHook) return ok({ items: triggers.filter((item) => item.id === hook) });
           return ok({ items: triggers.filter((item) => item.id === firstHook), ...(triggers.some((item) => item.id === hook) && { next: firstHook }) });
         }
         if (action === "trigger.save") {
-          const item = { id: body.id ?? "01900000-0000-7000-8000-000000000222", pipeline: pipe1, kind: "schedule", on: body.on ?? true, settings: body.settings ?? {} };
+          const before = triggers.find(({ id }) => id === body.id);
+          const item = {
+            ...before,
+            id: body.id ?? (body.kind === "run" ? runTrigger : "01900000-0000-7000-8000-000000000222"),
+            pipeline: pipe1,
+            kind: body.kind,
+            on: body.on ?? before?.on ?? true,
+            settings: body.settings ?? {},
+            ...(body.kind === "run" && {
+              runStarts: [
+                { id: "follow-started", at: Date.now(), state: "started", follows: sourceRun, run: childRun },
+                { id: "follow-refused", at: Date.now(), state: "refused", follows: sourceRun, reason: 'No value was available for input "count".' },
+              ],
+            }),
+          };
           triggers = body.id ? triggers.map((t) => (t.id === body.id ? item : t)) : [...triggers, item];
           pushChanged("triggers");
           return ok(item);
@@ -144,6 +188,7 @@ test("Schedules and Web calls work on phone and wide screens", async () => {
       [390, "light"],
     ] as const) {
       const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme: scheme });
+      page.setDefaultTimeout(5000);
       await page.goto(`http://127.0.0.1:${server.port}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
       await page.getByRole("region", { name: "Schedules" }).waitFor();
       await page.getByText("Morning build").waitFor();
@@ -159,6 +204,7 @@ test("Schedules and Web calls work on phone and wide screens", async () => {
 
     for (const width of [360, 1400]) {
       const tab = await browser.newPage({ viewport: { width, height: 900 } });
+      tab.setDefaultTimeout(5000);
       await tab.goto(`http://127.0.0.1:${server.port}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
       const hooks = tab.getByRole("region", { name: "Web calls" });
       await hooks.getByRole("button", { name: "More web calls" }).click();
@@ -178,13 +224,64 @@ test("Schedules and Web calls work on phone and wide screens", async () => {
       if (width === 1400) {
         await hooks.getByRole("button", { name: "Discard held call" }).click();
         await hooks.getByText("Discarded.").waitFor();
+        const card = hooks.locator("div.rounded-lg.border").filter({ hasText: "Build by API" }).first();
+        await card.getByRole("button", { name: "Edit" }).click();
         await hooks.getByLabel("Switch Build by API off").click();
         await hooks.getByLabel("Switch Build by API on").waitFor();
-        const card = hooks.locator("div.rounded-lg.border").filter({ hasText: "Build by API" }).first();
-        await card.getByRole("button", { name: "Delete" }).click();
+        await hooks.getByRole("button", { name: "Save web call" }).click();
+        await hooks.getByRole("form", { name: "Web call settings" }).waitFor({ state: "detached" });
+        expect(triggers.find(({ id }) => id === hook)?.on).toBe(false);
+        const savedCard = hooks.locator("div.rounded-lg.border").filter({ hasText: "Build by API" }).first();
+        await savedCard.getByRole("button", { name: "Delete" }).click();
         await hooks.getByRole("alertdialog", { name: "Confirm delete web call" }).getByRole("button", { name: "Delete" }).click();
         await hooks.getByText(addr, { exact: true }).waitFor({ state: "detached" });
       }
+      await tab.close();
+    }
+
+    for (const width of [360, 1400]) {
+      const tab = await browser.newPage({ viewport: { width, height: 900 } });
+      tab.setDefaultTimeout(5000);
+      await tab.goto(`http://127.0.0.1:${server.port}/projects/${p1}/pipelines/${pipe1}`);
+      const section = tab.locator('section[aria-label="After another pipeline"]');
+      await section.waitFor();
+      expect(await section.count()).toBe(1);
+      if (width === 360) {
+        await section.getByRole("button", { name: "Add run trigger" }).click();
+        await section.getByRole("option", { name: sourceName }).waitFor({ state: "attached" });
+        sourceName = "Open pull request";
+        pushChanged("pipelines");
+        await section.getByRole("option", { name: sourceName }).waitFor({ state: "attached" });
+        await section.getByLabel("Source pipeline").selectOption(pipe2);
+        expect(await section.getByLabel("count (number)").locator("option[value=default]").count()).toBe(0);
+        await section.getByLabel("title source field").fill("id");
+        await section.getByLabel("ready (boolean)").selectOption("fixed");
+        expect(await section.getByRole("checkbox", { name: "Succeeded" }).isChecked()).toBe(true);
+        await section.getByRole("checkbox", { name: "Failed" }).check();
+        await section.getByLabel("count (number)").selectOption("run");
+        await section.getByLabel("count source field").fill("steps.pr.output.number");
+        await section.getByRole("button", { name: "Save run trigger" }).click();
+        expect((await section.getByRole("button", { name: "Edit" }).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        expect(triggers.find(({ id }) => id === runTrigger)?.settings).toEqual({
+          source: pipe2,
+          endings: ["succeeded", "failed"],
+          inputs: { title: { from: "id" }, count: { from: "steps.pr.output.number" }, ready: false },
+        });
+      } else {
+        await section.getByRole("button", { name: "Edit" }).click();
+        expect(await section.getByLabel("count source field").inputValue()).toBe("steps.pr.output.number");
+        await section.getByLabel(`Switch ${sourceName} off`).click();
+        await section.getByLabel(`Switch ${sourceName} on`).waitFor();
+        await section.getByRole("button", { name: "Save run trigger" }).click();
+        await section.getByRole("form", { name: "Run trigger settings" }).waitFor({ state: "detached" });
+        expect(triggers.find(({ id }) => id === runTrigger)?.on).toBe(false);
+      }
+      await section.getByText('No value was available for input "count".').waitFor();
+      expect(await section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await section.getByRole("link", { name: "Source run" }).first().getAttribute("href")).toBe(`/runs/${sourceRun}`);
+      await section.getByRole("link", { name: "View run" }).click();
+      await tab.getByRole("link", { name: "Follows source run" }).click();
+      expect(await tab.getByRole("link", { name: "Started run", exact: true }).getAttribute("href")).toBe(`/runs/${childRun}`);
       await tab.close();
     }
 

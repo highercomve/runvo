@@ -17,8 +17,9 @@ export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "orig
   tapped: !key,
 });
 
-export function recordHttpTrust(tx: Tx, clock: Clock, row: Pick<Row<"start_requests">, "by" | "httpTrigger">, allowed: boolean): void {
-  if (row.httpTrigger) tx.table("audit").add({ id: clock.newId(), by: row.by, entry: "service", action: "trigger.trust", about: row.httpTrigger, allowed, at: clock.now() });
+export function recordTriggerTrust(tx: Tx, clock: Clock, row: Pick<Row<"start_requests">, "by" | "httpTrigger" | "runTrigger">, allowed: boolean): void {
+  const trigger = row.httpTrigger ?? row.runTrigger;
+  if (trigger) tx.table("audit").add({ id: clock.newId(), by: row.by, entry: "service", action: "trigger.trust", about: trigger, allowed, at: clock.now() });
 }
 
 /** What a pipeline may say, but the engine can't do yet. */
@@ -67,16 +68,18 @@ export function startRun(
   if (mustBeVersion !== undefined && mustBeVersion !== pipeline.version) return refuse("changed_meanwhile", "This pipeline was changed meanwhile. Load it again.");
   if (system.standby()) return refuse("paused", STANDBY_REFUSAL);
   if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
-  const http = before?.state === "pending" && before.httpTrigger ? before : undefined;
-  if (!http && (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length)) return refuse("unavailable", "Only you can start runs yet.");
+  const pending = before?.state === "pending" && (before.httpTrigger || before.runTrigger) ? before : undefined;
+  const http = pending?.httpTrigger ? pending : undefined;
+  if (!pending && (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length)) return refuse("unavailable", "Only you can start runs yet.");
   const trust = trustRules.of(origin);
   const workspaceConfig = saved.compiled.pipeline.workspace;
   const keep = (row: Row<"start_requests">) => {
-    if (http) tx.table("start_requests").replace(http, { ...http, untapped: undefined, ...row, at: http.at });
+    if (start.endedStates?.length) row.endedStates = start.endedStates;
+    if (pending) tx.table("start_requests").replace(pending, { ...pending, untapped: undefined, ...row, at: pending.at });
     else tx.table("start_requests").add(row);
   };
-  if (http && trust.trust !== "trusted") {
-    recordHttpTrust(tx, clock, http, false);
+  if (pending && trust.trust !== "trusted") {
+    recordTriggerTrust(tx, clock, pending, false);
     keep({ id: startKey, startKey, pipeline: id, version: saved.version, inputs: start.inputs, by, origin, state: "held", reason: trust.because, at: clock.now() });
     return ok({ checking: startKey });
   }
@@ -124,7 +127,7 @@ export function startRun(
     return ok({ checking: startKey });
   }
 
-  if (http) recordHttpTrust(tx, clock, http, true);
+  if (pending) recordTriggerTrust(tx, clock, pending, true);
   const queueKey = queueKeyOf(id, saved.compiled, inputs.value);
   if (!queueKey.ok) return queueKey;
   if (queueKey.value !== undefined && saved.compiled.pipeline.concurrency?.on_conflict === "skip") {

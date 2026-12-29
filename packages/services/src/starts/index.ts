@@ -44,8 +44,11 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
         const rows = tx
           .table("start_requests")
           .find({ state: "held" })
-          .filter((row) => row.httpTrigger && (!next || row.id < next) && (!project || tx.table("pipelines").get(row.pipeline)?.project === project));
-        const items = rows.slice(0, 50).flatMap((row) => (row.httpTrigger ? [{ id: row.id, trigger: row.httpTrigger, at: row.at, about: row.reason ?? "Held." }] : []));
+          .filter((row) => (row.httpTrigger || row.runTrigger) && (!next || row.id < next) && (!project || tx.table("pipelines").get(row.pipeline)?.project === project));
+        const items = rows.slice(0, 50).flatMap((row) => {
+          const trigger = row.httpTrigger ?? row.runTrigger;
+          return trigger ? [{ id: row.id, trigger, at: row.at, about: row.reason ?? "Held." }] : [];
+        });
         return { items, ...(rows.length > 50 && { next: items.at(-1)?.id }) };
       }),
     );

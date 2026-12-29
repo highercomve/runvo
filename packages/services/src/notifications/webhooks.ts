@@ -63,23 +63,6 @@ export function runWebhook(tx: Tx, clock: Clock, run: Row<"runs">, state: Exclud
   }
 }
 
-export function endedWebhook(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
-  const ending = (row: Row<"runs">) => {
-    if (row.state === "interrupted") return "unclear";
-    if (row.state === "failed") {
-      return row.facts.compiled.steps.some(({ step }) => {
-        const attempt = row.facts.attempts.findLast((item) => item.step === step.id);
-        return attempt?.state === "lost" && !attempt.toleratedBy;
-      })
-        ? "unclear"
-        : "failed";
-    }
-    if (row.state === "stopped" || row.state === "succeeded") return row.state;
-  };
-  const state = ending(run);
-  if (state && ending(before) !== state) runWebhook(tx, clock, run, state);
-}
-
 export function webhookHandlers({ store, clock, vault, webhooks }: Ports, session: string): Pick<Handles<"notification">, `notification.webhook_${"list" | "save" | "switch" | "delete" | "test"}`> {
   const sessionProblem = (tx: ReadTx, write = true) => {
     if ((tx.table("sessions").get(session)?.until ?? 0) <= clock.now()) return refuse("signed_out", "Please sign in.");

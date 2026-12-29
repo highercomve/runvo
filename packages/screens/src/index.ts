@@ -39,6 +39,7 @@ export * from "./notifications";
 export { openPipeline, openPipelineView, type PipelineHooks } from "./pipeline";
 export { describeDoing, describeLive, endedRuns, isRunOver, liveRuns, runProgress } from "./progress";
 export { openRun, openRunView, type RunHooks } from "./run";
+export { canOmitRunInput, type RunInputMapping, runBindings, runInputMappings, watchRunSources } from "./runTriggers";
 export {
   buildCronFromDraft,
   describeSchedule,
@@ -54,5 +55,5 @@ export { findHiddenChars, showHiddenChars } from "./text";
 export { scheduleAt, type TimerApi } from "./time";
 export * from "./tools";
 export { isRepoListedError, openTrustedRepos, type TrustedReposScreen, type TrustedReposState } from "./trustedRepos";
-export { openWebCalls } from "./webCalls";
+export { openTriggerList, openWebCalls } from "./webCalls";
 export { words } from "./words";
