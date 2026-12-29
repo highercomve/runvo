@@ -5,8 +5,9 @@ import { queueKeyOf, queueLine } from "../queue";
 import { syncPins } from "../retention";
 import { changed } from "../system";
 import { recordScheduleStartResult } from "../triggers";
+import { providerName, providerOfStart } from "../triggers/provider";
 import { runStartChanged } from "../triggers/run";
-import { checkGitHubRepository, isTrustedRepo, trustedReposKey } from "./github-repository";
+import { checkPinnedRepository, isTrustedRepo, trustedReposKey } from "./github-repository";
 import { recordTriggerTrust } from "./request";
 
 export { trustedReposKey } from "./github-repository";
@@ -297,14 +298,14 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   }
 
   if (!admitted) {
-    const repositoryProblem = await checkGitHubRepository(services, store, trusted, repoUrl, req, spec.secrets[0]?.value);
+    const repositoryProblem = await checkPinnedRepository(services, ports, trusted, repoUrl, req, spec.secrets[0]?.value);
     if (repositoryProblem) {
       await backend.stop(execution, "cancelled");
       return refuseStart(
         ports,
         startId,
-        "GitHub did not verify the trusted repository.",
-        { checkExecution: undefined, checkAdmitted: false, ...(req.githubEvent && repositoryProblem === "unavailable" && { githubPaused: true }) },
+        `${providerName(repositoryProblem.provider)} did not verify the trusted repository.`,
+        { checkExecution: undefined, checkAdmitted: false, ...(req.githubEvent && repositoryProblem.unavailable && { githubPaused: true }) },
         { execution, disposition: "dropped" },
         undefined,
         true,
@@ -533,9 +534,9 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
     if (!pipeline || pipeline.removedAt !== undefined) return refuseIt("The pipeline was deleted.");
     if (current.httpTrigger) {
       const trigger = tx.table("triggers").get(current.httpTrigger);
-      if (!trigger?.on) return refuseIt(current.githubEvent ? "The GitHub trigger was switched off." : "The web call was switched off.");
+      if (!trigger?.on) return refuseIt(current.githubEvent ? `The ${providerName(providerOfStart(current.id))} trigger was switched off.` : "The web call was switched off.");
       if (current.githubEvent && (trigger.githubRevision !== current.githubRevision || services.system.locked() || services.system.standby())) {
-        return refuseIt("The GitHub trigger changed or is unavailable.");
+        return refuseIt(`The ${trigger.kind === "gitlab" ? "GitLab" : "GitHub"} trigger changed or is unavailable.`);
       }
     }
     if (current.runTrigger && !tx.table("triggers").get(current.runTrigger)?.on) return refuseIt("The run trigger was switched off.");

@@ -6,6 +6,7 @@ import { memoryMb } from "../runs/launch";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { checkTools } from "../tools";
 import { scheduleOf } from "../triggers";
+import { providerOfStart } from "../triggers/provider";
 
 /** The start key of a request. Each key has its own, so that it never gets the start of another caller. */
 export const startKeyOf = (what: "page" | "again", { key }: Caller, request: RequestId): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
@@ -99,7 +100,11 @@ export function startRun(
   const eventCheckout = start.eventCheckout;
   if (eventCheckout && workspace.value) {
     const repo = parseRepoUrl(eventCheckout.repo);
-    if (!repo.ok || repo.value.url !== workspace.value.repo) return refuse("not_allowed", "The workspace repository must match the GitHub trigger repository.");
+    if (!repo.ok || repo.value.url !== workspace.value.repo)
+      return refuse(
+        "not_allowed",
+        providerOfStart(startKey) === "gitlab" ? "The workspace repository must match the GitLab trigger project." : "The workspace repository must match the GitHub trigger repository.",
+      );
     if (eventCheckout.commit) workspace.value.ref = eventCheckout.commit;
   }
   const connectionName = saved.compiled.pipeline.workspace?.connection;

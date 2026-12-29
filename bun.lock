@@ -57,6 +57,7 @@
         "@runvo/agents": "workspace:*",
         "@runvo/api": "workspace:*",
         "@runvo/backend": "workspace:*",
+        "@runvo/connectors": "workspace:*",
         "@runvo/core": "workspace:*",
         "@runvo/db": "workspace:*",
         "@runvo/installation": "workspace:*",
@@ -151,6 +152,12 @@
       },
       "devDependencies": {
         "@runvo/fakes": "workspace:*",
+      },
+    },
+    "packages/connectors": {
+      "name": "@runvo/connectors",
+      "dependencies": {
+        "@runvo/ports": "workspace:*",
       },
     },
     "packages/core": {
@@ -341,6 +348,8 @@
     "@runvo/cli": ["@runvo/cli@workspace:apps/cli"],
 
     "@runvo/client": ["@runvo/client@workspace:packages/client"],
+
+    "@runvo/connectors": ["@runvo/connectors@workspace:packages/connectors"],
 
     "@runvo/core": ["@runvo/core@workspace:packages/core"],
 

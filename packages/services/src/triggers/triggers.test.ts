@@ -69,13 +69,11 @@ async function setup(startIso = "2026-01-10T08:00:00Z") {
 }
 
 describe("Triggers service (schedules)", () => {
-  test("refuses future trigger kinds with plain words", async () => {
+  test("refuses the future Gmail trigger kind with plain words", async () => {
     const { services, who, pipeline } = await setup();
-    for (const kind of ["gitlab", "gmail"] as const) {
-      const res = await services.triggers["trigger.save"](who, { pipeline, kind, on: true, settings: {} }, req(`t-${kind}`));
-      expect(res.ok).toBe(false);
-      if (!res.ok) expect(res.problems[0]?.text.toLowerCase()).toContain("comes later");
-    }
+    const res = await services.triggers["trigger.save"](who, { pipeline, kind: "gmail", on: true, settings: {} }, req("t-gmail"));
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.problems[0]?.text.toLowerCase()).toContain("comes later");
   });
 
   test("validates cron, time zone, and never-occurring schedules", async () => {

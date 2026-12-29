@@ -74,14 +74,48 @@ export interface Tools extends Handles<"tool"> {
   terminal(id: string): c.ExecutionId | undefined;
   stopSignIns(tx: Tx): string[];
 }
+export type RepositoryDelivery = {
+  event: c.WebhookEvent;
+  headKey?: string;
+  objectKey?: string;
+  verifiedCommit?: string;
+  subjectNode?: string;
+  commentNode?: string;
+  subjectVersion?: number;
+  commentVersion?: number;
+  confidential?: boolean;
+};
+
+export type RepositoryFacts = {
+  sourceRepositoryId?: number;
+  branch?: string;
+  resolvedCommit?: string;
+  authors: c.AuthorAnswer[];
+  lastEditors: c.LastEditors;
+  texts: c.EventText[];
+  identity?: number;
+  sender?: c.WebhookEvent["sender"];
+  subjectUrl?: string;
+  confidential?: boolean;
+};
+
+export type RepositoryEvent = {
+  deliveryId: unknown;
+  repository: unknown;
+  test?: boolean;
+  edit?: boolean;
+  details: Omit<RepositoryDelivery, "event" | "headKey" | "objectKey" | "verifiedCommit">;
+};
+
 export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
   due(now: c.Time, trigger?: c.TriggerId): void;
   hasHttp(id: c.TriggerId): boolean;
-  isGitHubHook(id: c.TriggerId): boolean;
+  repositoryHook(id: c.TriggerId): c.EventProvider | undefined;
   http(id: c.TriggerId, key: string | undefined, body: Uint8Array, verify: (mode: "bearer" | "hmac", secret: string) => boolean, proof: string[]): string | undefined;
   dispatchHttp(start: string): void;
-  github(id: c.TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean): Promise<string | undefined>;
+  repository(kind: c.EventProvider, id: c.TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean): Promise<string | undefined>;
+  /** Both repository providers use the existing dispatch and expiry jobs. */
   dispatchGitHub(start: string): Promise<void>;
   expireGitHub(start: string): void;
   expireHttp(start: string): void;
