@@ -1,5 +1,6 @@
 import { ok, reached, refuse } from "@runvo/core";
 import type { Make, Starts } from "../interfaces";
+import { telegramChange } from "../notifications/telegram/decisions";
 import { savedInputsOf } from "../pipelines";
 import { discardOrStart } from "../triggers/http";
 import { checkStart } from "./check";
@@ -11,7 +12,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
 
   async "start.now"(who, { pipeline, inputs, saved, version }, request) {
     const startKey = startKeyOf("page", who, request);
-    const started = ports.store.change((tx) => {
+    const started = telegramChange(ports.store, ports.clock, who, request, "start.now", pipeline, (tx) => {
       let resolvedInputs = inputs;
       const existed = tx.table("start_requests").get(startKey);
       // A repeated request gets its first answer, also when the set has gone meanwhile.

@@ -83,7 +83,7 @@ test("the backup worker publishes a checked file, leaves hand-made files alone a
 
 test("the newest three and two earlier weeks survive; disk pressure leaves the newest good backup and other files", async () => {
   const w = fixture();
-  let free = 1_000_000;
+  let free = 2_000_000;
   const disk = localBackups(w.location, w.store.snapshotForBackup, () => free);
   const { folder } = w.location;
   try {
@@ -106,7 +106,7 @@ test("the newest three and two earlier weeks survive; disk pressure leaves the n
     const afterFloor = disk.inspect(settings);
     expect(afterFloor.files.filter((file) => file.source === "automatic")).toHaveLength(5);
 
-    free = 1_000_000;
+    free = 2_000_000;
     const lowLimit = { ...settings, limitBytes: newest.size - 1 };
     expect(disk.inspect(lowLimit).blocked).toContain(newest.size.toLocaleString("en-US"));
     await expect(disk.make(input(start + 3 * week, lowLimit))).rejects.toThrow("exceeds the backup limit");
@@ -167,7 +167,7 @@ test("after a new recovery key the earlier automatic backups are still listed, c
 
 test("keeps the first oversized backup, pauses automatic backups, and lets the owner back up by hand", async () => {
   const w = fixture();
-  let free = 1_000_000;
+  let free = 2_000_000;
   const disk = localBackups(w.location, w.store.snapshotForBackup, () => free);
   try {
     const small = { ...settings, limitBytes: 1 };

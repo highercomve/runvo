@@ -2,6 +2,7 @@ import type { WebhookHistory } from "@runvo/ports";
 import { gitlabHeaders } from "./gitlab";
 
 export { gitlabCodeHost } from "./gitlab";
+export { telegramConnect } from "./telegram";
 
 export const webhookHistory: WebhookHistory = (provider, url, token, method) =>
   fetch(url, {

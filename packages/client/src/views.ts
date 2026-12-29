@@ -30,7 +30,7 @@ const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
   triggers: ["trigger.", "start."],
   connections: ["connection."],
   knowledge: ["knowledge."],
-  system: ["system.", "notification.webhook_list"],
+  system: ["system.", "notification.webhook_list", "notification.telegram_status"],
 };
 function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
   const starts = (...names: string[]) => names.some((name) => action.startsWith(name));

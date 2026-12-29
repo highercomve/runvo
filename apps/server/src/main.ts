@@ -4,11 +4,11 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentCatalog } from "@runvo/agents";
 import { connectRunner } from "@runvo/backend";
-import { gitlabCodeHost, webhookHistory } from "@runvo/connectors";
+import { gitlabCodeHost, telegramConnect, webhookHistory } from "@runvo/connectors";
 import { cleanupBackupTemps, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
-import { changed, makeServices } from "@runvo/services";
+import { changed, makeServices, pollTelegram } from "@runvo/services";
 import { serveBackupSocket } from "./backup-socket";
 import { backupWorker } from "./backups";
 import { realClock } from "./clock";
@@ -104,7 +104,7 @@ const publicHooks = funnel(process.env.RUNVO_FUNNEL_STATE, process.env.RUNVO_FUN
   }
   checkRepositoryHooks();
 });
-const services = makeServices({
+const ports = {
   store,
   files,
   logs: openLogs(join(data, "logs")),
@@ -117,10 +117,12 @@ const services = makeServices({
   gitlab: gitlabCodeHost,
   webhookHistory,
   push: browserPush(),
+  telegram: { connect: telegramConnect(), address: privateAddress || process.env.RUNVO_ADDRESS, development: process.env.NODE_ENV !== "production" },
   // The address for web calls is Runvo itself too.
   webhooks: runWebhooks([...listeners, { listener: "local", address: hooksAddress, port: hooksPort, hostname }]),
   ...(vault.ok && { vault: vault.value }),
-});
+};
+const services = makeServices(ports);
 if (!vault.ok) services.system.problem("keys", vault.problems[0]?.text);
 const sealHash = store.read((tx) => tx.table("settings").get("seal_hash")?.value);
 if (typeof sealHash === "string") {
@@ -164,6 +166,7 @@ for (const at of listeners) console.log(`Listening for ${at.address}`);
 
 await services.runs.reconcile();
 const work = services.runs.work();
+const telegram = pollTelegram(ports, () => services.system.locked() !== undefined);
 const tickBackups = () => void services.system.tickBackups().catch((error) => console.error("Could not save backup status:", error));
 tickBackups();
 const backupTimer = setInterval(tickBackups, 30_000);
@@ -178,6 +181,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
     backups.stop();
     backupSocket.stop();
     for (const server of servers) server.stop();
+    await telegram.stop();
     await work.stop();
     store.close();
     process.exit(0);

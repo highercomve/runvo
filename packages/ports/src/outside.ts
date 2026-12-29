@@ -109,3 +109,27 @@ export interface Webhooks {
     failures?: number,
   ): Promise<c.WebhookResult["status"] | "cancelled">;
 }
+
+/** Telegram's update cursor and callback acknowledgements need a durable consumer. */
+export type TelegramUpdate = {
+  id: number;
+  direct?: {
+    account: string;
+    name: string;
+    text?: string;
+    replyTo?: number;
+    replyRef?: string;
+    callback?: { id: string; data: string; message: number };
+  };
+};
+export type TelegramResult<T> = { ok: true; value: T } | { ok: false; status: number; retryAfter?: number; unchanged?: true };
+export type TelegramButton = { label: string; id: string };
+export interface TelegramChannel {
+  getMe(): Promise<TelegramResult<string>>;
+  deleteWebhook(): Promise<TelegramResult<true>>;
+  updates(offset?: number): Promise<TelegramResult<TelegramUpdate[]>>;
+  send(to: string, text: string, buttons: TelegramButton[]): Promise<TelegramResult<number>>;
+  update(to: string, message: number, text: string, buttons: TelegramButton[]): Promise<TelegramResult<true>>;
+  acknowledge(callback: string, text: string): Promise<TelegramResult<true>>;
+}
+export type Telegram = { connect(token: string, signal?: AbortSignal): TelegramChannel; address?: string; development?: boolean };
