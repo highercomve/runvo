@@ -80,6 +80,8 @@ test("the owner reaches Backups, uses the keyboard and copies a restore command 
       await page.getByRole("heading", { name: "Backups", exact: true }).waitFor();
       await page.getByRole("link", { name: "Recovery key" }).waitFor();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const shownHour = () => page.getByLabel("Hour").evaluate((box) => (box instanceof HTMLSelectElement ? box.selectedOptions[0]?.textContent : undefined));
+      expect(await shownHour()).toBe(width === 360 ? "04:00" : "07:00");
       const copy = page.getByRole("button", { name: "Copy command" });
       await copy.focus();
       await copy.press("Enter");
@@ -87,13 +89,16 @@ test("the owner reaches Backups, uses the keyboard and copies a restore command 
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("./setup --from './runvo-backup-auto-20270104T090000Z-ffaa0011.rvb'");
       if (width === 360) {
         await page.getByLabel("Frequency").selectOption("weekly");
+        for (const _ of [1, 2, 3]) await page.getByLabel("Hour").press("ArrowDown");
+        expect(await shownHour()).toBe("07:00");
         await Promise.all([
           page.waitForResponse((response) => response.url().endsWith("/api/system.backup_settings") && response.ok()),
           page.getByRole("button", { name: "Save settings" }).press("Enter"),
         ]);
         await page.getByText("Backup settings saved.", { exact: true }).waitFor();
+        expect(await shownHour()).toBe("07:00");
         await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Save settings");
-        expect(updates.at(-1)).toMatchObject({ frequency: "weekly", hour: 4 });
+        expect(updates.at(-1)).toMatchObject({ frequency: "weekly", hour: 7 });
         const start = page.getByRole("button", { name: "Back up now" }).and(page.locator("button:enabled"));
         await Promise.all([page.waitForResponse((response) => response.url().endsWith("/api/system.backup_now") && response.ok()), start.press("Enter")]);
         await page.getByText(/Nothing changed since/).waitFor();

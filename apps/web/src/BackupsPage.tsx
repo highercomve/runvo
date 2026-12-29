@@ -93,9 +93,9 @@ function BackupDetails({ client, view }: { client: Client; view: BackupView }) {
           <label className="grid gap-1 min-w-0">
             Hour
             <select className="input min-h-11" value={hour} onChange={(event) => setDraft({ ...draft, hour: Number(event.target.value) })}>
-              {Array.from({ length: 24 }, (_, h) => String(h).padStart(2, "0")).map((h) => (
-                <option value={h} key={h}>
-                  {h}:00
+              {Array.from({ length: 24 }, (_, h) => (
+                <option value={h} key={String(h)}>
+                  {String(h).padStart(2, "0")}:00
                 </option>
               ))}
             </select>
