@@ -421,7 +421,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
               case "agent":
                 return !ready.some((agent) => !first || first.levels.some((level) => level.some((option) => option.agent === agent)));
               case "connection":
-                return !(providers.includes("github") && github) && !(providers.includes("gitlab") && active.some(({ kind, address }) => kind === "gitlab" && address === `https://${gitlabHost}`));
+                return name === "GitHub" ? !github : !active.some(({ kind, address }) => kind === "gitlab" && address === `https://${gitlabHost}`);
               case "repository":
                 return !(trusted.ok && trusted.value.repos.some((repo) => URL.parse(repo)?.origin === "https://github.com"));
               case "secret": {

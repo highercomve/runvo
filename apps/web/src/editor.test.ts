@@ -944,7 +944,8 @@ test("New pipeline offers keyboard-accessible copies and a disabled weekly sched
         yaml,
         needs: [
           { kind: "tool", name: "GitHub", missing: true },
-          { kind: "connection", name: "GitHub or GitLab", missing: true },
+          { kind: "connection", name: "GitHub", missing: false },
+          { kind: "connection", name: "GitLab", missing: true },
           { kind: "secret", name: "GITHUB_TOKEN", missing: true },
           { kind: "repository", name: "trusted repository", missing: true },
         ],
