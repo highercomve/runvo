@@ -420,6 +420,7 @@ export interface Outputs {
   "knowledge.idea_compare": { before: c.IdeaNumbers; after: c.IdeaNumbers; enough: boolean; comparedMs: number };
   "knowledge.save": c.Memory;
   "knowledge.decide": null;
+  "knowledge.export": Uint8Array<ArrayBuffer>[];
   "knowledge.link": null;
   "chat.list": Page<Conversation>;
   "chat.open": Conversation & { messages: Message[] };

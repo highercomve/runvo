@@ -76,7 +76,16 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
       [global, null, "Redis global checks"],
       [privateEntry, outside, "Redis private details"],
     ] as const) {
-      const item: Row<"knowledge_items"> = { id, project_id, kind: "lesson", state: "in_use", version: 1, created_at: clock.now(), confirmed_at: clock.now() };
+      const item: Row<"knowledge_items"> = {
+        id,
+        project_id,
+        kind: "lesson",
+        state: "in_use",
+        version: 1,
+        created_at: clock.now(),
+        confirmed_at: clock.now(),
+        ...(id === global && { from_internet: 1 }),
+      };
       tx.table("knowledge_items").add(item);
       addVersion(tx, clock, item, { ...note, title: name }, who.actor);
     }
@@ -187,7 +196,8 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
       );
       expect(reply.text).toContain("already in the Inbox");
     });
-    take(await knowledge["knowledge.decide"](who, { items: [link, part].map(({ id, version }) => ({ id, version })), decision: "approve" }, s.next()));
+    await decide(link, "approve");
+    await decide(part, "approve");
     expect(
       store
         .read((tx) => tx.table("knowledge_links").find())
@@ -250,6 +260,7 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
     expect(store.read((tx) => tx.table("knowledge_items").get(local)?.state)).toBe("retired");
     expect(store.read((tx) => tx.table("knowledge_items").get(global)?.state)).toBe("in_use");
 
+    expect(store.read((tx) => tx.table("knowledge_uses").find({ item_id: global }))).toEqual([]);
     const fitting = store.read((tx) => fittingKnowledge(tx, project.id, "Redis"));
     expect(fitting?.fittingKnowledge.map(({ id }) => id)).toEqual([global]);
     store.change((tx) => recordKnowledgeUse(tx, clock, row, { id: global, version: 1 }, "given"));
@@ -284,20 +295,74 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
       tx.table("runs").add(nextRun);
       recordKnowledgeUse(tx, clock, nextRow, { id: global, version: 1 }, "given");
       expect(knowledgeCall(tx, clock, feedbackRequest, nextRow, nextRun, nextAttempt, () => false).sent).toBe(true);
-      expect(tx.table("knowledge_items").get(global)?.state).toBe("still_true");
+      expect(tx.table("knowledge_items").get(global)?.state).toBe("in_use");
       for (const trust of ["untrusted", "run_as_trusted"] as const) {
         const refused = knowledgeCall(tx, clock, { id: "untrusted", tool: "remember", args: newNote }, row, { ...run, trust }, attempt, () => false);
         expect(refused.sent).toBe(false);
       }
     });
-    expect((await inbox())[0]?.proposal?.reason).toContain("Two different runs");
+    const originalUse = store.read((tx) => tx.table("knowledge_uses").find({ item_id: global, run_id: run.id })[0]);
+    if (!originalUse) throw new Error("Missing recorded use");
+    clock.pass(KNOWLEDGE_REVIEW_AGE);
+    store.change((tx) => recordKnowledgeUse(tx, clock, row, { id: global, version: 1 }, "given"));
+    expect(store.read((tx) => tx.table("knowledge_uses").find({ item_id: global, run_id: run.id }))).toEqual([{ ...originalUse, at: clock.now() }]);
+    const report = (await inbox()).find(({ proposal }) => proposal?.action === "feedback");
+    if (!report) throw new Error("Missing wrong feedback review");
+    expect(report.wrongReports).toEqual([
+      { id: expect.any(String), run: expect.any(String), sentence: feedbackRequest.args.sentence },
+      { id: expect.any(String), run: expect.any(String), sentence: feedbackRequest.args.sentence },
+    ]);
+    const review = async (decision: "keep" | "retire", edit?: typeof note) => {
+      const shown = (await inbox()).find(({ proposal }) => proposal?.action === "feedback");
+      if (!shown) throw new Error("Missing wrong feedback review");
+      take(await knowledge["knowledge.decide"](who, { items: [{ id: shown.id, version: shown.version }], decision, edit }, s.next()));
+    };
+    const reportFromNewAttempt = () =>
+      store.change((tx) => {
+        const nextRun = { ...run, id: id<"run">().parse(clock.newId()) };
+        const nextAttempt = { ...attempt, id: id<"attempt">().parse(clock.newId()) };
+        const nextRow = { ...row, run: nextRun.id, attempt: nextAttempt.id };
+        const current = tx.table("knowledge_items").get(global);
+        if (!current) throw new Error("Missing entry");
+        tx.table("runs").add(nextRun);
+        recordKnowledgeUse(tx, clock, nextRow, current, "given");
+        expect(knowledgeCall(tx, clock, feedbackRequest, nextRow, nextRun, nextAttempt, () => false).sent).toBe(true);
+      });
+    reportFromNewAttempt();
+    await review("keep");
+    expect((await inbox()).some(({ wrongReports }) => wrongReports)).toBe(false);
+    reportFromNewAttempt();
+    expect((await inbox()).some(({ wrongReports }) => wrongReports)).toBe(false);
+    reportFromNewAttempt();
+    const followUp = (await inbox()).find(({ wrongReports }) => wrongReports);
+    expect(followUp?.wrongReports).toHaveLength(2);
+    expect(followUp?.wrongReports?.some(({ id }) => report.wrongReports?.some((prior) => prior.id === id))).toBe(false);
+    clock.pass(KNOWLEDGE_REVIEW_AGE);
+    store.change((tx) => ageKnowledge(tx, clock, project.id));
+    expect(store.read((tx) => tx.table("knowledge_items").get(global)?.state)).toBe("still_true");
+    await review("keep", { ...note, title: "Corrected Redis guide" });
+    expect((await inbox()).some(({ proposal }) => proposal?.action === "confirm")).toBe(false);
+    expect(store.read((tx) => tx.table("knowledge_items").get(global))).toMatchObject({ state: "in_use", version: 2 });
+    reportFromNewAttempt();
+    expect((await inbox()).some(({ wrongReports }) => wrongReports)).toBe(false);
+    reportFromNewAttempt();
+    await review("retire");
+    expect(store.read((tx) => tx.table("knowledge_items").get(global)?.state)).toBe("retired");
     store.change((tx) => {
       const at = clock.now() - KNOWLEDGE_REVIEW_AGE;
       for (let i = 0; i < 20; i++) {
-        const item: Row<"knowledge_items"> = { id: id<"knowledge">().parse(clock.newId()), kind: "lesson", project_id: run.project, state: "in_use", version: 1, created_at: at };
+        const item: Row<"knowledge_items"> = { id: id<"knowledge">().parse(clock.newId()), kind: "finding", from_internet: 1, project_id: run.project, state: "in_use", version: 1, created_at: at };
         tx.table("knowledge_items").add(item);
         addVersion(tx, clock, item, note, who.actor);
         recordKnowledgeUse(tx, clock, row, item, "given");
+        const nextRun = { ...run, id: id<"run">().parse(clock.newId()) };
+        const nextAttempt = { ...attempt, id: id<"attempt">().parse(clock.newId()) };
+        const nextRow = { ...row, run: nextRun.id, attempt: nextAttempt.id };
+        tx.table("runs").add(nextRun);
+        recordKnowledgeUse(tx, clock, nextRow, item, "given");
+        const request = { ...feedbackRequest, args: { ...feedbackRequest.args, entry: item.id } };
+        expect(knowledgeCall(tx, clock, request, row, run, attempt, () => false).sent).toBe(true);
+        expect(knowledgeCall(tx, clock, request, nextRow, nextRun, nextAttempt, () => false).sent).toBe(true);
       }
       const response = knowledgeCall(
         tx,
@@ -310,7 +375,8 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
       );
       expect(response.sent).toBe(true);
     });
-    expect((await inbox()).filter(({ proposal }) => proposal?.action === "confirm")).toHaveLength(21);
+    expect((await inbox()).filter(({ proposal }) => proposal?.action === "confirm")).toHaveLength(20);
+    expect((await inbox()).filter(({ proposal }) => proposal?.action === "feedback")).toHaveLength(20);
   } finally {
     lines.close();
     store.close();

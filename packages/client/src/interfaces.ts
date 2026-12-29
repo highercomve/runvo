@@ -40,6 +40,7 @@ export interface LiveLine {
 }
 export interface Transfers {
   download(file: c.FileId): Promise<AsyncIterable<Uint8Array>>;
+  downloadKnowledge(input: Operations["knowledge.export"]["in"]): Promise<AsyncIterable<Uint8Array>>;
   terminal(id: string): Promise<{ type(keys: Uint8Array): void; resize(columns: number, rows: number): void; shown: AsyncIterable<Uint8Array>; close(): void }>;
 }
 /** Which server, and signed in or not. Refuses a server whose API number it doesn't know. */

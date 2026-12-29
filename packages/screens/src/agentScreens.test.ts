@@ -78,6 +78,9 @@ function makeFakeClient(handlers: { call?: (action: string, input: unknown) => P
       async download() {
         return (async function* () {})();
       },
+      async downloadKnowledge() {
+        return (async function* () {})();
+      },
       async terminal() {
         return { type() {}, resize() {}, shown: (async function* () {})(), close() {} };
       },

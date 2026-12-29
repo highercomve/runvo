@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
-import type { Memory, MemoryBasis, MemoryText, RunId } from "@runvo/core";
-import { memoryBasis, openMemoryReview, showHiddenChars } from "@runvo/screens";
+import type { KnowledgeId, Memory, MemoryBasis, MemoryText, ProjectId, RunId } from "@runvo/core";
+import { canSelectSuggestion, memoryBasis, openMemoryReview, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { ProblemsList } from "./components";
 import { MemoryFields, MemoryOrigin, MemoryQuote } from "./MemoriesPage";
@@ -15,6 +15,7 @@ const proposalLabels: Record<string, string> = {
   contradicts: "Contradicts",
   part_of: "Part of",
   confirm: "Still true?",
+  feedback: "Marked wrong by two agents",
 };
 
 export function KnowledgeSuggestionText({ memory }: { memory: Memory }) {
@@ -22,7 +23,7 @@ export function KnowledgeSuggestionText({ memory }: { memory: Memory }) {
   return (
     <>
       {proposal ? (
-        <div>
+        <div className="[overflow-wrap:anywhere]">
           <h3 className="font-semibold">{proposalLabels[proposal.action]}</h3>
           {proposal.targetProject === null && memory.project ? <p>Global entry</p> : null}
           {proposal.reason ? <p>{showHiddenChars(proposal.reason)}</p> : null}
@@ -73,6 +74,8 @@ export function KnowledgeSuggestionText({ memory }: { memory: Memory }) {
 
 export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (id: RunId) => void }) {
   const [next, setNext] = useState<string>();
+  const [opened, setOpened] = useState<KnowledgeId>();
+  const [selectionProject, setSelectionProject] = useState<ProjectId | null>();
   const [review] = useState(() => openMemoryReview(client));
   const { selected, editing, rejecting, reason, busy, problems } = useWatched(review);
   const suggestions = useWatch(() => client.watch("knowledge.search", { state: "suggested", next }), [client, next]);
@@ -80,27 +83,76 @@ export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (i
   useEffect(() => {
     if (suggestions.is === "ready") review.reconcile(suggestions.value.items);
   }, [review, suggestions]);
-  async function decide(items: MemoryBasis[], decision: "approve" | "reject", edit?: MemoryText) {
+  async function decide(items: MemoryBasis[], decision: "approve" | "reject" | "keep" | "retire", edit?: MemoryText) {
     if (await review.decide(items, decision, edit)) setNext(undefined);
   }
   function page(next?: string) {
     review.clear();
+    setOpened(undefined);
+    setSelectionProject(undefined);
     setNext(next);
   }
   if (suggestions.is === "loading") return null;
   if (suggestions.is === "failed") return <ProblemsList problems={suggestions.problems} title="Could not load memory suggestions" />;
   if (!suggestions.value.items.length && !next && !problems.length) return null;
+  const eligible = suggestions.value.items.filter(canSelectSuggestion);
+  const scopes = [...new Set(eligible.map(({ project }) => project))];
+  const active = selectionProject !== undefined && scopes.includes(selectionProject) ? selectionProject : scopes[0];
+  const projectName = (project: ProjectId | null) =>
+    project ? `Project ${showHiddenChars((projects.is === "ready" ? projects.value.find(({ id }) => id === project)?.name : undefined) ?? project)}` : "Global";
+  const selectable = eligible.filter(({ project }) => project === active);
+  const currentSelection = selected.filter(({ id }) => selectable.some((memory) => memory.id === id));
+  const disabled = busy || !!rejecting || !!editing;
   return (
     <section className="space-y-3" aria-label="Memory suggestions">
       <h2 className="text-lg font-bold">Memory suggestions</h2>
       {problems.length ? <ProblemsList problems={problems} /> : null}
-      {selected.length ? (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => void decide(selected, "approve")}>
-            Approve selected ({selected.length})
+      <p>Open internet suggestions, changes, and replacements one at a time.</p>
+      {scopes.length > 0 && (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block min-w-0">
+            Select from
+            <select
+              className="input block max-w-full"
+              value={active ?? ""}
+              disabled={disabled}
+              onChange={(event) => {
+                review.clear();
+                setSelectionProject(scopes.find((scope) => (scope ?? "") === event.target.value));
+              }}
+            >
+              {scopes.map((scope) => (
+                <option key={scope ?? ""} value={scope ?? ""}>
+                  {projectName(scope)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn"
+            disabled={disabled || currentSelection.length === selectable.length}
+            onClick={() => {
+              setSelectionProject(active);
+              review.selectAll(selectable);
+            }}
+          >
+            Select all on this page
           </button>
-          <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.reject(selected)}>
-            Reject selected ({selected.length})
+          {!!currentSelection.length && (
+            <button type="button" className="btn" disabled={disabled} onClick={review.clear}>
+              Clear selection
+            </button>
+          )}
+        </div>
+      )}
+      {currentSelection.length ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => void decide(currentSelection, "approve")}>
+            Approve selected ({currentSelection.length})
+          </button>
+          <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.reject(currentSelection)}>
+            Reject selected ({currentSelection.length})
           </button>
         </div>
       ) : null}
@@ -113,8 +165,8 @@ export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (i
           }}
         >
           <label className="block">
-            Reason (optional)
-            <textarea className="input block w-full" maxLength={4000} value={reason} onChange={(event) => review.reason(event.target.value)} />
+            {rejecting.length > 1 ? "Reason for these suggestions" : "Reason (optional)"}
+            <textarea className="input block w-full" maxLength={4000} required={rejecting.length > 1} value={reason} onChange={(event) => review.reason(event.target.value)} />
           </label>
           <button type="submit" className="btn btn-danger" disabled={busy}>
             Reject {rejecting.length === 1 ? "memory" : `${rejecting.length} memories`}
@@ -125,46 +177,92 @@ export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (i
         </form>
       ) : null}
       {suggestions.value.items.map((memory) => {
-        const project = projects.is === "ready" ? projects.value.find(({ id }) => id === memory.project)?.name : undefined;
-        const checked = selected.some(({ id }) => id === memory.id);
+        const checked = currentSelection.some(({ id }) => id === memory.id);
+        const feedback = memory.proposal?.action === "feedback";
+        const individual = !canSelectSuggestion(memory);
+        const expanded = !individual || opened === memory.id;
         return (
           <article className="card p-4 space-y-3" key={memory.id}>
-            <div className="text-sm font-semibold">{memory.project ? `Project ${showHiddenChars(project ?? memory.project)}` : "Global"}</div>
-            <MemoryOrigin memory={memory} onRun={onRun} />
-            <KnowledgeSuggestionText memory={memory} />
-            {editing?.basis.id === memory.id ? (
-              <form
-                className="space-y-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void decide([editing.basis], "approve", editing.text);
-                }}
-              >
-                <MemoryFields text={editing.text} onChange={(text) => review.type(text)} />
-                <button type="submit" className="btn btn-primary" disabled={busy}>
-                  Approve edited memory
-                </button>{" "}
-                <button type="button" className="btn" disabled={busy} onClick={() => review.edit()}>
-                  Cancel
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-semibold">{projectName(memory.project)}</div>
+              {individual && (
+                <button type="button" className="btn text-left [overflow-wrap:anywhere]" aria-expanded={expanded} disabled={disabled} onClick={() => setOpened(expanded ? undefined : memory.id)}>
+                  {expanded ? "Close" : "Open"} {showHiddenChars(memory.title)}
                 </button>
-              </form>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={checked} disabled={busy || !!rejecting || !!editing} onChange={(event) => review.select(memory, event.target.checked)} /> Select
-                </label>
-                <button type="button" className="btn btn-primary" disabled={busy || !!rejecting || !!editing} onClick={() => void decide([memoryBasis(memory)], "approve")}>
-                  {memory.proposal?.action === "confirm" ? "Still true" : "Approve"}
-                </button>
-                {!memory.proposal ? (
-                  <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.edit(memory)}>
-                    Edit and approve
-                  </button>
-                ) : null}
-                <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.reject([memoryBasis(memory)])}>
-                  {memory.proposal?.action === "confirm" ? "No longer true" : "Reject"}
-                </button>
+              )}
+            </div>
+            {!expanded ? (
+              <div className="text-sm">
+                {memory.fromInternet && <p>From the internet</p>}
+                {memory.proposal && <p>{proposalLabels[memory.proposal.action]}</p>}
               </div>
+            ) : (
+              <>
+                <MemoryOrigin memory={memory} onRun={onRun} />
+                <KnowledgeSuggestionText memory={memory} />
+                {memory.wrongReports && (
+                  <ul className="list-disc pl-5 space-y-2" aria-label="Wrong reports">
+                    {memory.wrongReports.map(({ id, run, sentence }) => (
+                      <li className="break-words" key={id}>
+                        <p>{showHiddenChars(sentence)}</p>
+                        <button type="button" className="btn" onClick={() => onRun(run)}>
+                          Open run
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {editing?.basis.id === memory.id ? (
+                  <form
+                    className="space-y-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void decide([editing.basis], feedback ? "keep" : "approve", editing.text);
+                    }}
+                  >
+                    <MemoryFields text={editing.text} onChange={(text) => review.type(text)} />
+                    <button type="submit" className="btn btn-primary" disabled={busy}>
+                      {feedback ? "Save edit" : "Approve edited memory"}
+                    </button>{" "}
+                    <button type="button" className="btn" disabled={busy} onClick={() => review.edit()}>
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canSelectSuggestion(memory) && memory.project === active && (
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={(event) => {
+                            if (event.target.checked) setSelectionProject(memory.project);
+                            review.select(memory, event.target.checked);
+                          }}
+                        />{" "}
+                        Select
+                      </label>
+                    )}
+                    <button type="button" className="btn btn-primary" disabled={busy || !!rejecting || !!editing} onClick={() => void decide([memoryBasis(memory)], feedback ? "keep" : "approve")}>
+                      {feedback ? "Keep" : memory.proposal?.action === "confirm" ? "Still true" : "Approve"}
+                    </button>
+                    {!memory.proposal || feedback ? (
+                      <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.edit(memory)}>
+                        {feedback ? "Edit" : "Edit and approve"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy || !!rejecting || !!editing}
+                      onClick={() => (feedback ? void decide([memoryBasis(memory)], "retire") : review.reject([memoryBasis(memory)]))}
+                    >
+                      {feedback ? "Retire" : memory.proposal?.action === "confirm" ? "No longer true" : "Reject"}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </article>
         );

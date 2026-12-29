@@ -186,10 +186,12 @@ export const inputs = {
     ...perProject,
     global: z.literal(true).optional(),
     state: memoryState.optional(),
+    unused: z.literal(true).optional(),
     words: z.string().trim().max(500).optional(),
     kind: knowledgeKind.optional(),
     topic: z.string().trim().max(500).optional(),
   }),
+  "knowledge.export": z.strictObject({ project: project.nullable(), includeArchived: z.boolean().optional() }),
   "knowledge.get": z.strictObject({ id: knowledge }),
   "knowledge.ideas": z.strictObject({ project: project.nullable() }),
   "knowledge.idea_start": z.strictObject({ id: knowledge, pipeline, version: z.int().positive(), inputs: values }),
@@ -220,7 +222,7 @@ export const inputs = {
       .array(z.strictObject({ id: knowledge, version: z.int().positive() }))
       .min(1)
       .max(200),
-    decision: z.enum(["approve", "reject", "retire", "still_true"]),
+    decision: z.enum(["approve", "reject", "retire", "still_true", "restore", "keep"]),
     reason: z.string().max(4000).optional(),
     edit: memoryText.optional(),
   }),

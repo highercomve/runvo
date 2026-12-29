@@ -101,6 +101,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "tool.delete": { login: id },
   "knowledge.search": {},
   "knowledge.get": { id },
+  "knowledge.export": { project: null },
   "knowledge.save": { project: null, entry: { title: "t", appliesWhen: "When it applies.", body: "b" } },
   "knowledge.decide": { items: [{ id, version: 1 }], decision: "approve" },
   "knowledge.link": { from: id, to: id, how: "h" },
@@ -334,6 +335,10 @@ test("memory writes require the signed-in owner, including decisions made with a
   if (!result.ok) throw new Error("The memory was not added");
   const items = [{ id: result.value.id, version: result.value.version }];
   expect(code(await door.handle(cli, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("not_allowed");
+  const agent = { ...app, caller: { actor: { service: "main_agent", id: "chat", setUpBy: owner }, entry: "main_agent" } } satisfies Visitor;
+  expect(code(await door.handle(agent, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("not_allowed");
+  expect(code(await door.handle(agent, "knowledge.export", { project: null }))).toBe("not_allowed");
+  expect(code(await door.handle(withoutSession, "knowledge.export", { project: null }))).toBe("not_allowed");
   expect(code(await door.handle(app, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("ok");
   expect(
     audit()

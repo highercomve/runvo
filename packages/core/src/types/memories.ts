@@ -37,6 +37,8 @@ export type Memory = MemoryText & {
   origin?: { run: RunId; step: StepName };
   reason?: string;
   suggestionReason?: string;
+  lastUsed?: Time | null;
+  wrongReports?: { id: string; run: RunId; sentence: string }[];
 };
 export type MemoryVersion = MemoryText & { version: number; createdAt: Time; actor: Actor; run?: RunId; step?: StepName; reason?: string };
 type MemoryHistoryDecision = { id: string; version: number; decision: KnowledgeDecision | "edit"; actor: Actor; at: Time; reason?: string };
@@ -50,7 +52,7 @@ export type MemoryDetail = Omit<Memory, "sources"> & {
   proposals?: {
     id: KnowledgeId;
     version: number;
-    action: "edit" | "wrong" | "double" | "replaces" | "supports" | "contradicts" | "part_of" | "confirm";
+    action: "edit" | "wrong" | "double" | "replaces" | "supports" | "contradicts" | "part_of" | "confirm" | "feedback";
     actor: Actor;
     at: Time;
     reason: string;
