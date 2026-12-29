@@ -22,6 +22,24 @@ const value = <T>(result: Result<T>): T => {
   return result.value;
 };
 
+/** The tests use short numbers and one address. GitHub numbers deliveries with 19 digits, and its links name the repository by number. */
+const realForm = {
+  asked: (path: string) => path.replace("/repositories/1514421382/", "/repos/team/repo/").replace(/\/deliveries\/38623321014(\d{8})\//, (_, id) => `/deliveries/${Number(id)}/`),
+  request(request: Request) {
+    const url = new URL(request.url);
+    url.pathname = this.asked(url.pathname);
+    return new Request(url, { method: request.method, headers: request.headers });
+  },
+  async answer(response: Response) {
+    const headers = new Headers(response.headers);
+    const link = headers.get("link");
+    if (link) headers.set("link", link.replace("/repos/team/repo/", "/repositories/1514421382/"));
+    const text = await response.text();
+    // Only deliveries have a guid.
+    return new Response(text && text.replace(/"id":(\d+)(?=,"guid")/g, (_, id: string) => `"id":38623321014${id.padStart(8, "0")}`), { status: response.status, headers });
+  },
+};
+
 async function fixture(root: string, workspace = false) {
   let source: number | undefined = 5;
   let editor: typeof bob | null = null;
@@ -45,7 +63,7 @@ async function fixture(root: string, workspace = false) {
       await hold;
       authSeen.push(request.headers.has("authorization"));
       const path = new URL(request.url).pathname;
-      if (path.startsWith("/api/v3/repos/team/repo/hooks") && recoveryApi) return recoveryApi(request);
+      if (recoveryApi && realForm.asked(path).startsWith("/api/v3/repos/team/repo/hooks")) return realForm.answer(await recoveryApi(realForm.request(request)));
       if (path === "/api/v3/user") return userUnavailable ? new Response(null, { status: 502 }) : Response.json(tokenUser);
       if (path === "/api/v3/repos/team/repo") {
         if (repoFailure) {

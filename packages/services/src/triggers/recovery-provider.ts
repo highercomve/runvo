@@ -1,7 +1,7 @@
 import type { EventProvider } from "@runvo/core";
 import type { WebhookHistory } from "@runvo/ports";
 import { githubApi } from "./github-provider";
-import { numericId, record } from "./provider";
+import { record } from "./provider";
 
 export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
@@ -22,6 +22,11 @@ export function timeOf(value: unknown) {
   return Number.isFinite(time) ? time : undefined;
 }
 
+/** GitHub numbers its deliveries with 19 digits, more than a number can hold: those stay the digits they are. */
+function exactJson(text: string): unknown {
+  return JSON.parse(text, (_key, value, context?: { source?: string }) => (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? context?.source : value));
+}
+
 function header(headers: unknown, key: string) {
   return Object.entries(record(headers)).find(([name]) => name.toLowerCase() === key)?.[1];
 }
@@ -35,7 +40,7 @@ export function deliveryOf(kind: EventProvider, value: unknown) {
   const body = record(item.request_data);
   return {
     at,
-    id: numericId(item.id) ? item.id : undefined,
+    id: /^[1-9]\d{0,24}$/.test(String(item.id)) ? String(item.id) : undefined,
     key: typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? key : undefined,
     failed: !(status >= 200 && status < 300),
     oversized: status === 413,
@@ -89,7 +94,7 @@ export function recoveryProvider(send: WebhookHistory, kind: EventProvider, toke
         if (status >= 500) throw new CheckStopped("unavailable");
         return { status, headers: response.headers, data: undefined };
       }
-      const data: unknown = await response.json();
+      const data = exactJson(await response.text());
       return { status, headers: response.headers, data };
     } catch (error) {
       if (error instanceof CheckStopped) throw error;
@@ -115,7 +120,11 @@ export function recoveryProvider(send: WebhookHistory, kind: EventProvider, toke
         url.searchParams.set("page", page);
       } else if (next) {
         const found: URL | null = URL.parse(next, url);
-        if (!found || found.origin !== first.origin || found.pathname !== first.pathname || found.username || found.password) throw new CheckStopped("unavailable");
+        // GitHub names the repository by its number there: /repositories/1/hooks/… for /repos/owner/name/hooks/….
+        const tail = first.pathname.slice(first.pathname.lastIndexOf("/hooks"));
+        const same =
+          found && (found.pathname === first.pathname || (kind === "github" && /^(?:\/api\/v3)?\/repositories\/\d+$/.test(found.pathname.slice(0, -tail.length)) && found.pathname.endsWith(tail)));
+        if (!found || found.origin !== first.origin || !same || found.username || found.password) throw new CheckStopped("unavailable");
         url = found;
       } else {
         url = undefined;

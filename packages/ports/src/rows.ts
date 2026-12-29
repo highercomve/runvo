@@ -526,7 +526,7 @@ export interface Tables {
       hook?: { scope: number; id: number };
       lastAt?: Time;
       fetched?: number;
-      pending?: Record<string, { at: Time; id: number; retryAt: Time; attempts?: number; oversized?: boolean; destination: string; hold?: true; restore?: true }>;
+      pending?: Record<string, { at: Time; id: string; retryAt: Time; attempts?: number; oversized?: boolean; destination: string; hold?: true; restore?: true }>;
       testFrom?: Time;
       testUntil?: Time;
       refused?: { connection: string; until: Time };
