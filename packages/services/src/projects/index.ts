@@ -6,6 +6,7 @@ import { allowsPipeline, allowsProject } from "../people";
 import { savedInputsKey } from "../pipelines";
 import { changed } from "../system";
 import { removeSchedulesForProject } from "../triggers";
+import { projectSetup } from "./setup";
 import { trustedRepositories } from "./trusted-repos";
 
 export const unfinished = (state: RunState): boolean => state === "queued" || state === "running" || state === "waiting";
@@ -135,5 +136,6 @@ export const makeProjects: Make<Projects> = (ports, all) => {
       });
     },
     ...trustedRepositories(ports, all),
+    ...projectSetup(ports, all),
   };
 };

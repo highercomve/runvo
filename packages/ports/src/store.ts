@@ -64,6 +64,7 @@ export type Job = {
     | { do: "delete_check_file"; file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }
     | { do: "http_dispatch" | "http_expire" | "github_dispatch" | "github_expire" | "run_dispatch"; start: string }
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
+    | { do: "setup_webhook"; trigger: TriggerId }
     | { do: "push"; batch: string }
     | { do: "telegram_message"; message: string; expire?: true }
     | { do: "telegram_update"; update: import("@runvo/core").RequestId }

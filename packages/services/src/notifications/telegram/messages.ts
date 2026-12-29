@@ -4,6 +4,7 @@ import type { Clock, Ports, ReadTx, Row, TelegramAction, TelegramButton, Telegra
 import { explainerMask, maskRunText } from "../../connections";
 import { titleOf } from "../../runs/view";
 import type { PushTask } from "../index";
+import { projectNotices } from "../project";
 import { activeBot, requeueMessage, saveMessage, telegramPause } from "./poll";
 import { botOf, DAY, MINUTE, openBot, standby, wake } from "./settings";
 
@@ -65,13 +66,14 @@ function sameDelivery(bot: Row<"telegram_bot">, row: Message) {
 
 function target(tx: ReadTx, run: Run) {
   const bot = botOf(tx);
-  return bot?.on && bot.account && !standby(tx) && (bot.projects === "all" || bot.projects.includes(run.project)) ? bot : undefined;
+  const chosen = projectNotices(tx, run.project, "telegram");
+  return bot?.on && bot.account && !standby(tx) && (chosen ? chosen.length > 0 : bot.projects === "all" || bot.projects.includes(run.project)) ? bot : undefined;
 }
 
 export function telegramEnding(tx: Tx, clock: Clock, run: Run, state: RunTriggerEnding, before?: Run) {
-  if (state === "stopped") return;
   const bot = target(tx, run);
-  if (!bot?.notices.includes(state)) return;
+  const chosen = projectNotices(tx, run.project, "telegram");
+  if (!bot || !(chosen ? chosen.includes(state) : state !== "stopped" && bot.notices.includes(state))) return;
   const wanted = state === "unclear" ? "lost" : state;
   const previous = new Map(before?.facts.attempts.map((attempt) => [attempt.id, attempt.state]));
   const current = [...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt])).values()];
@@ -85,7 +87,7 @@ export function telegramAsk(tx: Tx, clock: Clock, ask: Ask, run: Run) {
   const bot = target(tx, run);
   const step = run.facts.compiled.steps.find(({ step }) => step.id === ask.step)?.step;
   const explicit = step?.type === "agent" || step?.type === "approval" ? step.interaction?.notify : undefined;
-  if (bot?.account && ask.mayAnswer.includes(bot.account.user) && (explicit ? explicit.includes("telegram") : bot.notices.includes("waiting")))
+  if (bot?.account && ask.mayAnswer.includes(bot.account.user) && (explicit ? explicit.includes("telegram") : (projectNotices(tx, run.project, "telegram") ?? bot.notices).includes("waiting")))
     queue(tx, clock, bot, { ask: ask.id, basis: ask.basis });
 }
 
@@ -139,7 +141,7 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
     ? ask.state === "answered"
       ? "This was already answered."
       : "This request is closed."
-    : { waiting: "Waiting for you", failed: "Run failed", unclear: "Run stopped as unclear", succeeded: "Run succeeded" }[state];
+    : { waiting: "Waiting for you", failed: "Run failed", unclear: "Run stopped as unclear", succeeded: "Run succeeded", stopped: "Run stopped" }[state];
   const link = telegramLink(ports, ask && !closed ? `/inbox?ask=${ask.id}` : `/runs/${run.id}`);
   const opened = link ? `\n${link}` : "";
   if (privateRun(tx, run)) return { text: label + opened };

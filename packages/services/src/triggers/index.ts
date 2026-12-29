@@ -327,6 +327,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
   };
 
   return {
+    saveRepositoryIn: (tx, who, input) => (repositoryHook(input.kind) ? repository.saveIn(tx, input.kind, who, input) : refuse("invalid", "Choose a repository trigger.")),
     checkRepositoryHooks: recovery.tick,
     hasHttp: (id) => store.read((tx) => ["http", "github", "gitlab"].includes(tx.table("triggers").get(id)?.kind ?? "")),
     repositoryHook: (id) =>
@@ -381,7 +382,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
         return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
       }
       if (repositoryHook(kind)) {
-        const saved = repository.save(kind, who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
+        const saved = store.change((tx) => repository.saveIn(tx, kind, who, { id, pipeline: pipelineId, kind, on, settings: rawSettings }));
         return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
       }
       if (kind === "run")

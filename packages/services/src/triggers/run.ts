@@ -1,5 +1,5 @@
 import type { Operations, RunStart } from "@runvo/api";
-import { type Caller, id, ok, pipelineText, type RunTriggerEnding, reached, readJsonObject, readPath, readRunTrigger, refuse, runInputRef, type Value, value } from "@runvo/core";
+import { type Caller, type InputRule, id, ok, pipelineText, type RunTriggerEnding, reached, readJsonObject, readPath, readRunTrigger, refuse, runInputRef, type Value, value } from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { projectOf } from "../projects";
@@ -9,6 +9,27 @@ import { changed, pausedIn } from "../system";
 type Run = Row<"runs">;
 type Request = Row<"start_requests">;
 type Settings = Extract<ReturnType<typeof readRunTrigger>, { ok: true }>["value"];
+
+export function missingTriggerInput(rules: Record<string, InputRule>, mappings: Record<string, unknown>) {
+  const missing = Object.entries(rules).find(([name, rule]) => rule.required && rule.default === undefined && !Object.hasOwn(mappings, name));
+  if (missing) return `Choose a value or source field for input "${missing[0]}".`;
+}
+
+export function runTriggerLoops(tx: ReadTx, project: Row<"pipelines">["project"], pipeline: Run["pipeline"], source: Run["pipeline"], before?: Row<"triggers">["id"]) {
+  const edges = tx
+    .table("triggers")
+    .find({ project, kind: "run" })
+    .filter((row) => row.removedAt === undefined && row.id !== before);
+  const visited = new Set<string>();
+  const next = [pipeline];
+  for (const downstream of next) {
+    if (downstream === source) return true;
+    if (visited.has(downstream)) continue;
+    visited.add(downstream);
+    for (const edge of edges) if (edge.runSource === downstream) next.push(edge.pipeline);
+  }
+  return false;
+}
 
 export function saveRunTrigger(tx: Tx, clock: Clock, who: Caller, input: Operations["trigger.save"]["in"]) {
   const parsed = readRunTrigger(input.settings);
@@ -21,22 +42,10 @@ export function saveRunTrigger(tx: Tx, clock: Clock, who: Caller, input: Operati
   if (input.id && (!before || before.removedAt !== undefined || before.kind !== "run" || before.pipeline !== pipeline.id)) return refuse("not_found", "There is no such run trigger.");
 
   const rules = tx.table("pipeline_versions").get(`${pipeline.id}/${pipeline.version}`)?.compiled.pipeline.inputs ?? {};
-  for (const [name, rule] of Object.entries(rules)) {
-    if (rule.required && rule.default === undefined && !Object.hasOwn(parsed.value.inputs, name)) return refuse("invalid", `Choose a value or source field for input "${name}".`);
-  }
+  const missing = missingTriggerInput(rules, parsed.value.inputs);
+  if (missing) return refuse("invalid", missing);
 
-  const edges = tx
-    .table("triggers")
-    .find({ project: pipeline.project, kind: "run" })
-    .filter((row) => row.removedAt === undefined && row.id !== before?.id);
-  const visited = new Set<string>();
-  const next = [pipeline.id];
-  for (const downstream of next) {
-    if (downstream === source.id) return refuse("invalid", "This trigger would make a loop between pipelines.");
-    if (visited.has(downstream)) continue;
-    visited.add(downstream);
-    for (const edge of edges) if (edge.runSource === downstream) next.push(edge.pipeline);
-  }
+  if (runTriggerLoops(tx, pipeline.project, pipeline.id, source.id, before?.id)) return refuse("invalid", "This trigger would make a loop between pipelines.");
 
   const row: Row<"triggers"> = {
     id: before?.id ?? id<"trigger">().parse(clock.newId()),

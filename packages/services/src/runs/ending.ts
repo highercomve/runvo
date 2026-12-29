@@ -1,5 +1,6 @@
 import type { RunTriggerEnding } from "@runvo/core";
 import type { Clock, Row, Tx } from "@runvo/ports";
+import { projectBrowserEnding } from "../notifications";
 import { telegramEnding } from "../notifications/telegram/messages";
 import { runWebhook } from "../notifications/webhooks";
 import { followRun } from "../triggers/run";
@@ -33,6 +34,7 @@ export function saveRun(tx: Tx, clock: Clock, before: Row<"runs"> | undefined, r
   if (transition) {
     runWebhook(tx, clock, saved, state);
     telegramEnding(tx, clock, saved, state, before);
+    projectBrowserEnding(tx, clock, saved, state);
   }
   if (first) followRun(tx, clock, saved, state, past);
 }

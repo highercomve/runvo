@@ -9,6 +9,9 @@ export type Write = { input: unknown; request: string };
 /** Actions that change nothing. All others are writes and need a request id and, with a cookie, the CSRF header. */
 export const READS: readonly Action[] = [
   "project.list",
+  "project.setup",
+  "project.setup_look",
+  "project.setup_preview",
   "project.trusted_repos.get",
   "pipeline.list",
   "pipeline.get",
@@ -63,7 +66,7 @@ export const READS: readonly Action[] = [
   "system.audit",
 ];
 /** YAML can be larger than an HTTP request line. This read also accepts a JSON body. */
-export const BODY_READS: readonly Action[] = ["pipeline.check"];
+export const BODY_READS: readonly Action[] = ["pipeline.check", "project.setup_preview"];
 export const CSRF_HEADER = "x-runvo-csrf";
 /** Who asks: a browser by its cookie, the CLI by `Authorization: Bearer <key>`, on every path below too.
  *  `?topics=<JSON array of Topic>`. Server-sent events: `id` is the event's number, `data` a `LiveEvent`. A client that was away sends `after=<number>`. Without `after` only new events come. The headers are sent at once. A comment line every 15 seconds shows that the line is alive. */
