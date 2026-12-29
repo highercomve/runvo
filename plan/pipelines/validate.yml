@@ -33,7 +33,7 @@ steps:
     run: |
       set -eu
       cat > /tmp/facts.js <<'SCRIPT'
-      const { PR, GIVEN, RUNVO_OUTPUT } = process.env;
+      const { PR, GIVEN, COMMIT, RUNVO_OUTPUT } = process.env;
       const fs = require("fs");
       (async () => {
         if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
@@ -41,6 +41,8 @@ steps:
         if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
         const { body, base, head, state } = await answer.json();
         if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are checked.");
+        // A message can arrive hours late. By hand a closed one can still be checked.
+        if (COMMIT && state !== "open") throw Error("The pull request is closed already. There is nothing to check.");
         const definition = (GIVEN || (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0]).trim();
         if (!definition) throw Error("The pull request has no definition. Start again with one in the input.");
         fs.writeFileSync("/tmp/base", base.sha);
