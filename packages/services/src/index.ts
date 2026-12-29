@@ -11,6 +11,7 @@ export * from "./projects";
 export * from "./runs";
 export * from "./starts";
 export * from "./system";
+export type { BackupFolder } from "./system/scheduled-backups";
 export * from "./triggers";
 
 import type { Ports } from "@runvo/ports";

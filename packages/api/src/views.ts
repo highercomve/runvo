@@ -366,6 +366,8 @@ export interface Outputs {
   "person.make_key": { key: string; view: KeyView };
   "person.revoke_key": null;
   "system.status": {
+    backupProblem?: string;
+    backupTimeZoneNeeded?: boolean;
     version: string;
     api: number;
     needsSetUp: boolean;
@@ -384,6 +386,9 @@ export interface Outputs {
   "system.free_up_space": { runs: number };
   "system.settings": Record<string, unknown>;
   "system.save_settings": null;
+  "system.backups": BackupView;
+  "system.backup_settings": null;
+  "system.backup_now": null;
   "system.backup": { file: c.FileId; path: string; size: number; sealed: boolean };
   "system.standby": StandbyView;
   "system.go_live": { originals: string[]; claimed: string };
@@ -403,3 +408,25 @@ export type LiveEvent = { number: number } & (
   | { is: "changed"; what: "projects" | "pipelines" | "agents" | "tools" | "skills" | "triggers" | "connections" | "knowledge" | "system" }
   | { is: "start_over" }
 );
+
+export type BackupSettings = { frequency: "off" | "daily" | "weekly"; hour: number; timeZone: string; limitBytes: number };
+export type BackupFile = {
+  name: string;
+  at: number;
+  size: number;
+  source: "automatic" | "manual" | "update" | "other";
+  sealed?: boolean;
+  missing?: number;
+};
+export type BackupView = {
+  settings: BackupSettings;
+  files: BackupFile[];
+  totalBytes: number;
+  automaticBytes: number;
+  freeBytes?: number;
+  last?: { at: number; text: string };
+  problem?: string;
+  recoveryRequired: boolean;
+  standby: boolean;
+  running: boolean;
+};

@@ -19,7 +19,7 @@ export { openFiles } from "./files";
 export { openLogs } from "./logs";
 export { makeMask } from "./mask";
 export { newRecoveryKey, type Recovery, readRecoveryKey, type SealedMaster, sealMaster } from "./recovery";
-export { appVersion, migrateApp, storeProblem } from "./store";
+export { appVersion, migrateApp, snapshotStoppedStore, storeProblem } from "./store";
 export { openVault } from "./vault";
 
 import { createStore as create, openStore as open } from "./store";

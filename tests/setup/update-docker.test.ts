@@ -213,7 +213,12 @@ test.skipIf(!enabled)(
       expect(readFileSync(folder(".runvo.env"), "utf8").split("\n")).toContain("RUNVO_LAST_LINE=kept");
       expect(await docker("exec", await docker(...compose, "ps", "-q", "server"), "ls", "packages/db/src/migrations")).toContain("100.sql");
       expect(existsSync(state)).toBe(false);
-      expect(readdirSync(folder("backups")).some((name) => name.endsWith(".rvb"))).toBe(true);
+      const updateArchive = readdirSync(folder("backups")).find((name) => /^runvo-backup-update-.*\.rvb$/.test(name));
+      expect(updateArchive).toBeDefined();
+      expect(await call("system.backups", {})).toMatchObject({
+        ok: true,
+        value: { files: expect.arrayContaining([expect.objectContaining({ name: updateArchive, source: "update", sealed: false })]) },
+      });
       await finished(await startRun(quick));
       const tags = (await docker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", "--filter", `label=${label}`)).split("\n").filter((name) => name.startsWith(`runvo-${id.slice(0, 12)}-`));
       const version = envValue("RUNVO_SERVER_IMAGE").split(":")[1];
@@ -230,7 +235,12 @@ test.skipIf(!enabled)(
       await docker("exec", await docker(...compose, "ps", "-q", "server"), "test", "-S", "/run/runvo/runner.sock");
       await docker(...compose, "up", "-d", "--wait", "runner");
       const backups = readdirSync(folder("backups"));
+      const file = folder(".runvo.env");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/^RUNVO_BACKUP_(?:FOLDER|TIME_ZONE)=.*\n/gm, ""));
       expect(await run(["./update"])).not.toContain("Making a backup");
+      expect(envValue("RUNVO_BACKUP_FOLDER")).toBe(`'${folder("backups")}'`);
+      const backupBind = await docker("inspect", "-f", '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source .Destination}}{{end}}{{end}}', await docker(...compose, "ps", "-q", "server"));
+      expect(backupBind).toBe(`${folder("backups")} /backups`);
       expect(readdirSync(folder("backups"))).toEqual(backups);
       await finished(await startRun(quick));
 

@@ -5,6 +5,7 @@ import { type Device, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { AgentsPage } from "./AgentsPage";
+import { BackupsPage } from "./BackupsPage";
 import { BrandLogo, browserTimers, PauseContext } from "./components";
 import { EditorPage } from "./EditorPage";
 import { GoLivePage } from "./GoLivePage";
@@ -86,6 +87,15 @@ function buildRouter(client: Client, device: Device) {
     component: function RecoveryRoute() {
       const navigate = useNavigate();
       return <RecoveryPage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+
+  const backupsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/backups",
+    component: function BackupsRoute() {
+      const navigate = useNavigate();
+      return <BackupsPage client={client} onHome={() => void navigate({ to: "/" })} />;
     },
   });
 
@@ -404,6 +414,7 @@ function buildRouter(client: Client, device: Device) {
       keysRoute,
       secretsRoute,
       recoveryRoute,
+      backupsRoute,
       goLiveRoute,
       inboxRoute,
       agentsRoute,
@@ -433,6 +444,10 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
   const openAsks = inbox.is === "ready" ? inbox.value.items.length : 0;
+  const needsBackupZone = status.is === "ready" && status.value.backupTimeZoneNeeded === true;
+  useEffect(() => {
+    if (needsBackupZone) void client.call("system.backup_settings", { browserTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  }, [client, needsBackupZone]);
   const rawPaused = status.is === "ready" ? status.value.paused : undefined;
   const pausedUntil = rawPaused?.until;
   const expired = pausedUntil !== undefined && Date.now() >= pausedUntil;

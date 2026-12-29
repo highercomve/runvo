@@ -33,7 +33,7 @@ export function SignInPage({ client, needsSetUp = false }: { client: Client; nee
     setBusy(true);
     setProblems([]);
     try {
-      const result = await client.call("person.set_up", { code: code.trim(), name: name.trim(), password });
+      const result = await client.call("person.set_up", { code: code.trim(), name: name.trim(), password, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
       if (!result.ok) {
         setProblems(result.problems);
         return;

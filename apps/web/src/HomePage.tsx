@@ -1,6 +1,7 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Device, describeLive, endedRuns, liveRuns, openHome, showHiddenChars } from "@runvo/screens";
+import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { browserTimers, LiveSign, PageShell, ProblemsList, useStartChecking } from "./components";
 import { FreeUpSpace } from "./FreeUpSpace";
@@ -222,6 +223,9 @@ export function HomePage({
         <button type="button" className="btn text-sm min-h-11" onClick={onOpenRecovery}>
           Recovery key
         </button>
+        <Link className="btn text-sm min-h-11 inline-flex items-center" to="/backups">
+          Backups
+        </Link>
         <button type="button" className="btn text-sm min-h-11" onClick={onOpenKeys}>
           Keys for programs
         </button>
@@ -241,6 +245,14 @@ export function HomePage({
   return (
     <PageShell wide onHome={() => {}} offline={Boolean(state) && isOffline}>
       <div className="space-y-6">
+        {state?.backupProblem && (
+          <p role="alert">
+            {state.backupProblem}{" "}
+            <Link className="underline" to="/backups">
+              Open Backups
+            </Link>
+          </p>
+        )}
         {state?.updating && <p role="status">Runvo is being updated.</p>}
         {showGettingStarted && gettingStarted ? (
           <section className="card p-4 sm:p-5 space-y-4" aria-labelledby="getting-started-title">

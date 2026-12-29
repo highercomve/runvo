@@ -1,5 +1,5 @@
-import { inputs } from "@runvo/api";
-import { type Actor, type Caller, ok, type Result, refuse, type UserId } from "@runvo/core";
+import { inputs, type Operations } from "@runvo/api";
+import { type Actor, type Caller, checkTimeZone, ok, type Result, refuse, type UserId } from "@runvo/core";
 import type { Listener, ReadTx, Tx } from "@runvo/ports";
 import type { Make, People } from "../interfaces";
 
@@ -54,7 +54,8 @@ export const makePeople: Make<People> = ({ store, clock }) => {
     return saved.hash === hash(code.trim()) ? ok(null) : refuse("not_allowed", "That setup code is wrong.");
   }
 
-  async function setUp({ code, name, password }: { code: string; name: string; password: string }, listener: Listener, address: string) {
+  async function setUp({ code, name, password, timeZone }: Operations["person.set_up"]["in"], listener: Listener, address: string) {
+    const zone = timeZone && checkTimeZone(timeZone);
     const checked = store.change((tx) => {
       const used = useCode(tx, code);
       if (!used.ok) audit(tx, "person.set_up", listener, address);
@@ -67,6 +68,7 @@ export const makePeople: Make<People> = ({ store, clock }) => {
       const id = clock.newId() as UserId;
       tx.table("users").add({ id, name, secret: stored, createdAt: clock.now() });
       tx.table("settings").add({ id: "owner_set_up", value: true });
+      if (zone && zone.ok) tx.table("settings").add({ id: "owner_time_zone", value: zone.value });
       tx.table("settings").remove("setup_code");
       audit(tx, "person.set_up", listener, address, { user: id });
       return session(tx, id, listener);

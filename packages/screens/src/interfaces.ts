@@ -53,6 +53,7 @@ export interface HomeScreen
     standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
     gettingStarted?: GettingStarted;
     runningExample: boolean;
+    backupProblem?: string;
     statusProblems: c.Problem[];
     connection: "connected" | "connecting" | "offline";
     problems: c.Problem[];
