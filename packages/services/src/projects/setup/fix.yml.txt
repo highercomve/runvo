@@ -256,7 +256,7 @@ __CHECKS__
       test -f "$patch" && test ! -L "$patch"
       agreed=false
       case "$AGREED" in *'"answer":"approved"'*) agreed=true ;; esac
-      case "$CHECKS" in *failed*|*lost*) echo "The checks still fail: $CHECKS. Nothing was pushed." >&2; exit 1 ;; esac
+      case "$CHECKS, " in *" failed, "*|*" lost, "*) echo "The checks still fail: $CHECKS. Nothing was pushed." >&2; exit 1 ;; esac
       if [ "$PATCH_STATUS" != succeeded ]; then
         echo "The patch step did not succeed. Nothing was pushed." >&2
         exit 1

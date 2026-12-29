@@ -315,7 +315,7 @@ __CHECKS__
           docker = await dockerTests(hopeful);
           const rows = judge();
           const pull = await ask(`pulls/${PR}`);
-          if (pull.state !== STATE || pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
+          if (pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
             throw Error("The pull request changed during validation.");
           }
           const of = (verdict) => rows.filter((row) => row.verdict === verdict);
@@ -336,7 +336,7 @@ __CHECKS__
           await ask(`issues/${PR}/comments`, "POST", { body: report });
           if (!rows.length) throw Error("The definition gave no requirement to check.");
           if (bad) throw Error(head);
-          if (of("unclear").length || (STATUS_CONTEXT && docker !== "passed") || MERGE_ENABLED !== "true" || MERGE !== "true" || STATE !== "open") return console.log("Not merged.");
+          if (of("unclear").length || (STATUS_CONTEXT && docker !== "passed") || MERGE_ENABLED !== "true" || MERGE !== "true" || STATE !== "open" || pull.state !== "open") return console.log("Not merged.");
           // Only what was tested goes in: this commit, on this main.
           if (await mainMoved()) throw Error("The target branch moved during the validation. Start it again.");
           if (!(await ask(`pulls/${PR}/merge`, "PUT", { sha: HEAD, merge_method: "merge" })).merged) throw Error("GitHub did not merge the pull request.");

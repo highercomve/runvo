@@ -49,12 +49,19 @@ export const defaults = {
   fixTrigger: true,
   notifications: { telegram: [], browser: ["failed"] },
 } satisfies SetupChoices;
-export type Recipe = Omit<Required<SetupChoices>, "repository" | "connection" | "validationChecks" | "buildReviewers" | "validationReviewers" | "ownerAccountId"> &
-  Pick<SetupChoices, "repository" | "connection" | "validationChecks" | "buildReviewers" | "validationReviewers" | "ownerAccountId">;
+export type Recipe = Omit<Required<SetupChoices>, "notifications" | "repository" | "connection" | "validationChecks" | "buildReviewers" | "validationReviewers" | "ownerAccountId"> &
+  Pick<SetupChoices, "repository" | "connection" | "validationChecks" | "buildReviewers" | "validationReviewers" | "ownerAccountId"> & {
+    notifications: Required<NonNullable<SetupChoices["notifications"]>>;
+  };
 
 export function recipeOf(input: SetupChoices): Recipe {
   const combined = { ...defaults, ...input };
-  return { ...combined, protectedPaths: [...new Set([...laws, ...combined.protectedPaths])], pipelines: [...new Set(combined.pipelines)] };
+  return {
+    ...combined,
+    notifications: { ...defaults.notifications, ...input.notifications },
+    protectedPaths: [...new Set([...laws, ...combined.protectedPaths])],
+    pipelines: [...new Set(combined.pipelines)],
+  };
 }
 
 export function checkRecipe(recipe: Recipe) {

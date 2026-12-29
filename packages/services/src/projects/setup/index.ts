@@ -344,18 +344,23 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         };
       const makers = makerNeeds[role];
       const requirements = [!writing && ownerCredential, makers, !ready && "Verify a GitHub repository.", choices.connection && !connection && "Choose an active GitHub connection."].filter(Boolean);
+      // A saved pipeline can't start either once what it works with is gone.
+      const lost = !writing || !ready || (!!choices.connection && !connection);
       const detail = current
         ? !current.row.on
           ? "Turn on this pipeline."
-          : edited
-            ? "This pipeline has its own edits."
-            : pipelineNames[role]
+          : lost
+            ? requirements.join(" ")
+            : edited
+              ? "This pipeline has its own edits."
+              : pipelineNames[role]
         : requirements.join(" ") || "Save this pipeline from project setup.";
-      const where = current
-        ? "Project → Pipelines"
-        : [!writing && credentialSettings, makers && modelSettings, !ready && trustedRepositories, choices.connection && !connection && connectionSettings].filter(Boolean).join(". ") ||
-          "Project → Pipelines";
-      need(role, current?.row.on === true, detail, where);
+      const where =
+        current && (!current.row.on || !lost)
+          ? "Project → Pipelines"
+          : [!writing && credentialSettings, makers && modelSettings, !ready && trustedRepositories, choices.connection && !connection && connectionSettings].filter(Boolean).join(". ") ||
+            "Project → Pipelines";
+      need(role, current?.row.on === true && !lost, detail, where);
     }
     const validationProblem = validationTriggerNeed(data);
     const fixProblem = fixTriggerNeed(data);
@@ -634,7 +639,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     report("idea", usable.has("build") ? "unchanged" : "skipped", usable.has("build") ? "Start the build from a saved idea." : "Set up the builder first.");
     for (const channel of ["telegram", "browser"] as const) {
       const before = projectNotices(tx, project, channel);
-      if (!input.notifications) {
+      if (!input.notifications?.[channel]) {
         report(channel, "unchanged", before ? undefined : "Follows notification defaults.");
         continue;
       }
@@ -709,7 +714,13 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           ?.replace(/\.git\/?$/i, "")
           .replace(/\/$/, "")
           .toLowerCase() !== current.defaults.repository?.toLowerCase();
-      const recipe = recipeOf({ ...current.defaults, ...input, connection: connectionName, ownerAccountId: input.ownerAccountId ?? (repoChanged ? undefined : current.defaults.ownerAccountId) });
+      const recipe = recipeOf({
+        ...current.defaults,
+        ...input,
+        notifications: { ...current.defaults.notifications, ...input.notifications },
+        connection: connectionName,
+        ownerAccountId: input.ownerAccountId ?? (repoChanged ? undefined : current.defaults.ownerAccountId),
+      });
       const checked = checkRecipe(recipe);
       if (!checked.ok) return checked;
       const { repo, connection: connected } = getRepo(tx, recipe);

@@ -73,6 +73,15 @@ test("inspection suggestions come from the root markers and declared scripts", (
     install: "composer install",
     checks: [{ name: "test", command: "vendor/bin/phpunit" }],
   });
+  for (const [names, test] of [
+    [["requirements.txt", "pytest.ini"], /python -m pytest$/],
+    [["go.mod"], /go test \.\/\.\.\.$/],
+    [["Cargo.toml"], /cargo test$/],
+    [["build.zig"], /python -m ziglang build test$/],
+    [["Gemfile", ".rspec"], /bundle exec rspec$/],
+  ] as const) {
+    expect(suggestSetup([...names], undefined).checks).toEqual([{ name: "test", command: expect.stringMatching(test) }]);
+  }
   expect(suggestSetup(["deno.json"], undefined)).toMatchObject({ install: "deno install", checks: [{ name: "test", command: "deno test" }] });
   expect(suggestSetup(["Makefile"], undefined).checks).toEqual([{ name: "build", command: "make" }]);
   expect(suggestSetup(["pom.xml"], undefined)).toEqual({
@@ -724,6 +733,39 @@ test("setup inherits omitted notification defaults and keeps explicitly saved de
   expect(take(await projects["project.setup"](who, { project }, request("new default"))).choices.notifications).toEqual({ telegram: ["succeeded"], browser: ["failed", "waiting"] });
   const repeated = take(await projects["project.setup_save"](who, notices, request("repeat explicit notices")));
   expect(repeated.changes.filter(({ part }) => part === "telegram" || part === "browser").map(({ status }) => status)).toEqual(["unchanged", "unchanged"]);
+});
+
+test("a change to one channel leaves the other following its default", async () => {
+  const {
+    ports: { store },
+    services: { projects },
+    project,
+  } = await projectFixture();
+  const user = "user" in who.actor ? who.actor.user : undefined;
+  if (!user) throw Error("The owner is missing.");
+  store.change((tx) => tx.table("telegram_bot").add({ id: "telegram", generation: "bot", on: true, account: { id: "owner", name: "Owner", user }, projects: "all", notices: ["succeeded"] }));
+  const saved = take(await projects["project.setup_save"](who, { project, choices: { pipelines: [], notifications: { browser: ["stopped"] } } }, request("browser")));
+  expect(saved.changes).toContainEqual(expect.objectContaining({ part: "browser", status: "made" }));
+  expect(saved.changes).toContainEqual(expect.objectContaining({ part: "telegram", status: "unchanged" }));
+  store.change((tx) => {
+    const bot = tx.table("telegram_bot").get("telegram");
+    if (bot) tx.table("telegram_bot").replace(bot, { ...bot, notices: ["failed"] });
+  });
+  expect(take(await projects["project.setup"](who, { project }, request("read"))).choices.notifications).toEqual({ telegram: ["failed"], browser: ["stopped"] });
+});
+
+test("saved pipelines aren't ready once their writing credential is switched off", async () => {
+  const { ports, services, project, choices } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await services.projects["project.setup_save"](who, { project, choices }, request("save")));
+  const pipelines = async () => take(await services.projects["project.setup"](who, { project }, request("read"))).needs.filter(({ part }) => part === "build" || part === "validate" || part === "fix");
+  expect((await pipelines()).map(({ ready }) => ready)).toEqual([true, true, true]);
+  ports.store.change((tx) => {
+    const secret = tx.table("secrets").find({ name: "GITHUB_TOKEN" })[0];
+    if (!secret) throw Error("The secret is missing.");
+    tx.table("secrets").replace(secret, { ...secret, on: false });
+  });
+  for (const need of await pipelines()) expect(need).toMatchObject({ ready: false, detail: expect.stringContaining("writing credential"), where: expect.stringContaining("Connections and secrets") });
 });
 
 test("builder edits leave the other pipelines on the selected base and accepting a proposal resumes setup updates", async () => {
