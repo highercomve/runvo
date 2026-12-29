@@ -389,6 +389,7 @@ function buildRouter(client: Client, device: Device) {
           step={runRoute.useSearch().step}
           onHome={() => void navigate({ to: "/" })}
           onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
+          onOpenPipeline={(projectId, pipelineId) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
           onOpenAgents={() => void navigate({ to: "/agents" })}
           onOpenTools={() => void navigate({ to: "/agents/tools" })}

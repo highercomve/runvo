@@ -119,6 +119,9 @@ export type RunView = RunLine & {
   groups?: Record<c.StepName, { state: StepView["state"]; reason?: string }>;
   diskBytes?: number;
   filesDeleted?: boolean;
+  canFreeSpace?: true;
+  spaceCleanupPending?: true;
+  spaceFreedAt?: c.Time;
   buttons: c.Button[];
   basis: string;
 };
@@ -377,6 +380,8 @@ export interface Outputs {
   };
   "system.pause": null;
   "system.stop_everything": null;
+  "system.space_to_free": { runs: number; bytes?: number; basis: string };
+  "system.free_up_space": { runs: number };
   "system.settings": Record<string, unknown>;
   "system.save_settings": null;
   "system.backup": { file: c.FileId; path: string; size: number; sealed: boolean };

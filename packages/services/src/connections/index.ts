@@ -2,6 +2,7 @@ import type { ConnectionView, SecretView } from "@runvo/api";
 import { maskToolTokens, ok, type ProjectId, type RunId, refuse, type SecretId, toolTokenStream } from "@runvo/core";
 import type { Mask, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import type { Connections, Make } from "../interfaces";
+import { textRetentionEnded } from "../retention/age";
 
 type SecretRef = { id: SecretId; version: number; as: string };
 
@@ -157,7 +158,7 @@ function blockInUse(tx: Tx, id: SecretId): void {
 }
 
 /** Forgets the values that nothing needs any more. A step that may still be started again, or whose log isn't saved, needs its own to hide them. */
-export function pruneOldSecrets(tx: Tx): void {
+export function pruneOldSecrets(tx: Tx, now: number): void {
   const secrets = tx
     .table("secrets")
     .find()
@@ -172,7 +173,10 @@ export function pruneOldSecrets(tx: Tx): void {
     const kept = new Map<RunId, boolean>();
     for (const { run, logOver, secretRefs = [] } of tx.table("executions").find()) {
       if (!secretRefs.length) continue;
-      if (!kept.has(run)) kept.set(run, !tx.table("runs").get(run)?.facts.restartsExpired);
+      if (!kept.has(run)) {
+        const saved = tx.table("runs").get(run);
+        kept.set(run, !saved?.facts.restartsExpired || !textRetentionEnded(saved, now));
+      }
       if (kept.get(run) || !logOver) for (const ref of secretRefs) needed.add(`${ref.id}/${ref.version}`);
     }
   }
@@ -267,7 +271,7 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
         : { id, kind, name: input.name, address, version, sealed, old: [], on: true, createdAt: clock.now(), createdBy: who.actor };
       if (before) tx.table("connections").replace(before, row);
       else tx.table("connections").add(row);
-      pruneOldSecrets(tx);
+      pruneOldSecrets(tx, clock.now());
       tx.events.add({ at: clock.now(), about: {}, is: "connections", data: null });
       return ok(connectionView(tx, row));
     });
@@ -328,7 +332,7 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
       if (!row || row.removedAt) return refuse("not_found", "There is no such connection.");
       tx.table("connections").replace(row, { ...row, on: false, sealed: "", old: [...row.old, { version: row.version, sealed: row.sealed }], removedAt: clock.now() });
       blockInUse(tx, row.id);
-      pruneOldSecrets(tx);
+      pruneOldSecrets(tx, clock.now());
       tx.events.add({ at: clock.now(), about: {}, is: "connections", data: null });
       return ok(null);
     });
@@ -350,7 +354,7 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
       if (row.on !== input.on) {
         tx.table("connections").replace(row, next);
         if (!input.on) blockInUse(tx, row.id);
-        else pruneOldSecrets(tx);
+        else pruneOldSecrets(tx, clock.now());
       }
       tx.events.add({ at: clock.now(), about: {}, is: "connections", data: null });
       return ok(connectionView(tx, next));
@@ -386,7 +390,7 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
         : { id, ...(input.project && { project: input.project }), name: input.name, version, sealed, old: [], on: true, createdAt: clock.now(), createdBy: who.actor };
       if (before) tx.table("secrets").replace(before, row);
       else tx.table("secrets").add(row);
-      pruneOldSecrets(tx);
+      pruneOldSecrets(tx, clock.now());
       tx.events.add({ at: clock.now(), about: { ...(input.project && { project: input.project }) }, is: "connections", data: null });
       return ok(view(tx, row));
     });
@@ -408,7 +412,7 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
       if (row.on !== input.on) {
         tx.table("secrets").replace(row, next);
         if (!input.on) blockInUse(tx, row.id);
-        else pruneOldSecrets(tx);
+        else pruneOldSecrets(tx, clock.now());
       }
       tx.events.add({ at: clock.now(), about: { ...(row.project && { project: row.project }) }, is: "connections", data: null });
       return ok(view(tx, next));
@@ -420,7 +424,7 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
       if (!row || row.removedAt) return refuse("not_found", "There is no such secret.");
       tx.table("secrets").replace(row, { ...row, on: false, sealed: "", old: [...row.old, { version: row.version, sealed: row.sealed }], removedAt: clock.now() });
       blockInUse(tx, row.id);
-      pruneOldSecrets(tx);
+      pruneOldSecrets(tx, clock.now());
       tx.events.add({ at: clock.now(), about: { ...(row.project && { project: row.project }) }, is: "connections", data: null });
       return ok(null);
     });

@@ -165,13 +165,14 @@ ${template}`,
   value(await finishing["run.press"](who, { id: run, button: "stop_run", basis: ending.basis }, request("stop again")));
   world.boot(restarted);
   expect(await world.pass(400, () => world.facts(run).state === "stopped")).toBe(true);
-  // Restoring a run takes away its restart files and buttons, even while its text is still kept.
-  world.store.change((tx) => {
-    const row = tx.table("runs").get(run);
-    if (!row) throw new Error("No run");
-    tx.table("runs").replace(row, { ...row, facts: { ...row.facts, restartsExpired: true } });
+  const owner = { ...visitor, session: "owner-session" };
+  const preview = value(await restarted.services.door.handle(owner, "system.space_to_free", { id: run }));
+  expect(value(await restarted.services.door.handle(owner, "system.free_up_space", { id: run, basis: preview.basis }, request("free"))).runs).toBe(1);
+  await tidyUp({ ...world, backend: world.runner });
+  expect(await readAfter()).toMatchObject({
+    ok: true,
+    value: { text: { state: "recorded", prompt, messages: expect.arrayContaining([expect.objectContaining({ kind: "answer", text: `Yes: ${hidden}` })]) } },
   });
-  expect(await readAfter()).toMatchObject({ ok: true, value: { text: { state: "recorded", prompt } } });
   restarted.dead = true;
   world.clock.pass(14 * DAY_MS);
   const after = () => world.live().services.door.handle(visitor, "run.given", { id: run, attempt: first });

@@ -425,3 +425,216 @@ test.each(["low", "emergency"] as const)("reuse frees unpinned layers at %s and 
   expect((await tidy()).generationsRemoved).toBe(2);
   expect(row(FILE_1)?.state).toBe("removed");
 });
+
+const OTHER_RUN = "01890000-0000-7000-8000-000000000005" as RunId;
+const ACTIVE_RUN = "01890000-0000-7000-8000-000000000006" as RunId;
+const UNCLEAR_RUN = "01890000-0000-7000-8000-000000000007" as RunId;
+
+function spaceStory() {
+  const ports = makePorts();
+  const { store, clock } = ports;
+  const services = makeServices(ports);
+  const visitor = { caller: who, session: "owner-session", listener: "local" as const, address: "127.0.0.1" };
+  const at = clock.now();
+  const step = script("build").id;
+  const attempt: Attempt = { id: "01890000-0000-7000-8000-000000000101" as AttemptId, step, epoch: 1, tries: 0, state: "failed", quiet: true, held: false, mayHaveRun: true, resumeUntil: at + DAY_MS };
+  store.change((tx) => {
+    tx.table("users").add({ id: USER, name: "Owner", secret: "", createdAt: at });
+    for (const [id, file, state, attemptState] of [
+      [RUN, FILE_1, "failed", "failed"],
+      [OTHER_RUN, FILE_2, "succeeded", "succeeded"],
+      [ACTIVE_RUN, FILE_1, "running", "running"],
+      [UNCLEAR_RUN, FILE_2, "failed", "lost"],
+    ] as const) {
+      const run = twoStepRun([{ ...attempt, id: clock.newId() as AttemptId, state: attemptState, quiet: state !== "running", files: file }], state, id);
+      tx.table("runs").add({ ...run, end: state === "running" ? undefined : at, facts: { ...run.facts, endedAt: at } });
+    }
+    tx.table("generations").add({ id: FILE_1, run: RUN, step, execution: EXEC_1, state: "published", at });
+    tx.table("generations").add({
+      id: FILE_2,
+      run: OTHER_RUN,
+      step,
+      execution: EXEC_2,
+      state: "published",
+      at,
+      reuse: { project: PROJECT, pipeline: PIPELINE, key: "retired", bytes: 2048, savedAt: at, lastUsed: at, usedBy: [OTHER_RUN], retired: true },
+    });
+    tx.table("generations").add({
+      id: FILE_3,
+      run: RUN,
+      step,
+      execution: EXEC_1,
+      state: "published",
+      at,
+      reuse: { project: PROJECT, pipeline: PIPELINE, key: "saved", bytes: 4096, savedAt: at, lastUsed: at, usedBy: [RUN] },
+    });
+    tx.table("artifacts").add({ id: ARTIFACT, run: RUN, step, execution: EXEC_1, name: "result.txt", size: 10, at });
+  });
+  const preview = (id?: RunId) => services.door.handle(visitor, "system.space_to_free", { id });
+  const free = async (id?: RunId, basis?: string, request = "free") => {
+    const shown = await preview(id);
+    return services.door.handle(visitor, "system.free_up_space", { id, basis: basis ?? (shown.ok ? shown.value.basis : "unavailable") }, request as RequestId);
+  };
+  const show = (id: RunId) => services.runs["run.get"](who, { id }, req);
+  const row = (id: FileId) => store.read((tx) => tx.table("generations").get(id));
+  return { ...ports, services, visitor, preview, free, show, row, at, step };
+}
+
+test("freeing one run takes Resume and Restart away immediately, and a repeat is harmless", async () => {
+  const s = spaceStory();
+  const before = await s.show(RUN);
+  expect(before).toMatchObject({ ok: true, value: { buttons: expect.arrayContaining([expect.objectContaining({ name: "resume_step" })]) } });
+  expect(await s.preview(RUN)).toMatchObject({ ok: true, value: { runs: 1 } });
+  const shown = await s.preview(RUN);
+  if (!shown.ok || !before.ok) throw new Error("No preview or run");
+  expect(shown.value.bytes).toBeUndefined();
+  const live = s.services.live.follow(who, [{ run: RUN }])[Symbol.asyncIterator]();
+  expect(await s.free(RUN, shown.value.basis)).toMatchObject({ ok: true, value: { runs: 1 } });
+  expect(await live.next()).toMatchObject({ value: { is: "run", run: { id: RUN, buttons: [] } } });
+  await live.return?.();
+  expect(await s.show(RUN)).toMatchObject({ ok: true, value: { buttons: [], spaceCleanupPending: true } });
+  expect(await s.show(OTHER_RUN)).toMatchObject({ ok: true, value: { buttons: expect.arrayContaining([expect.objectContaining({ name: "restart_step" })]) } });
+  for (const button of ["resume_step", "restart_step", "restart_run"] as const) {
+    expect(await s.services.runs["run.press"](who, { id: RUN, button, step: button === "restart_run" ? undefined : s.step, basis: before.value.basis }, req)).toMatchObject({
+      ok: false,
+      problems: [{ text: expect.stringContaining("free up space") }],
+    });
+  }
+  expect(await s.free(RUN, shown.value.basis, "twice")).toMatchObject({ ok: true, value: { runs: 0 } });
+  expect(s.store.everything().jobs.filter(({ job }) => job.do === "tidy_up")).toHaveLength(1);
+  expect(await s.services.system["system.audit"](who, {}, req)).toMatchObject({ ok: true, value: { items: [{ action: "system.free_up_space", who: "Owner", about: RUN }] } });
+
+  const racing = spaceStory();
+  expect(await racing.services.runs["run.press"](who, { id: RUN, button: "resume_step", step: s.step, basis: before.value.basis }, req)).toMatchObject({ ok: true, value: { state: "running" } });
+  expect(await racing.free(RUN, shown.value.basis)).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("active or unclear") }] });
+  expect(racing.row(FILE_1)?.state).toBe("published");
+});
+
+test("freeing all finished runs skips active and unclear runs and omits a partial size", async () => {
+  const s = spaceStory();
+  const shown = await s.preview();
+  expect(shown).toMatchObject({ ok: true, value: { runs: 2 } });
+  expect(shown.ok && shown.value.bytes).toBeUndefined();
+  expect(await s.preview(OTHER_RUN)).toMatchObject({ ok: true, value: { runs: 1, bytes: 2048 } });
+  expect(await s.free()).toMatchObject({ ok: true, value: { runs: 2 } });
+  for (const id of [RUN, OTHER_RUN]) expect(await s.show(id)).toMatchObject({ ok: true, value: { buttons: [] } });
+  for (const id of [ACTIVE_RUN, UNCLEAR_RUN]) {
+    const run = await s.show(id);
+    expect(run.ok && run.value.spaceCleanupPending).toBeUndefined();
+    expect(await s.free(id, undefined, id)).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("active or unclear") }] });
+  }
+});
+
+test("a finished run with no files to delete is not selected", async () => {
+  const s = spaceStory();
+  s.store.change((tx) => tx.table("generations").remove(FILE_1));
+  expect(await s.preview(RUN)).toMatchObject({ ok: true, value: { runs: 0 } });
+  expect(await s.show(RUN)).not.toMatchObject({ value: { canFreeSpace: true } });
+  expect(await s.free()).toMatchObject({ ok: true, value: { runs: 1 } });
+  expect(await s.show(RUN)).toMatchObject({ ok: true, value: { buttons: expect.arrayContaining([expect.objectContaining({ name: "restart_run" })]) } });
+});
+
+test("bulk release commits each batch with its own cleanup job", async () => {
+  const s = spaceStory();
+  s.store.change((tx) => {
+    for (let i = 0; i < 25; i++) {
+      const run = s.clock.newId() as RunId;
+      tx.table("runs").add(twoStepRun([], "succeeded", run));
+      tx.table("generations").add({ id: s.clock.newId() as FileId, run, step: s.step, execution: EXEC_1, state: "published", at: s.at });
+    }
+  });
+  expect(await s.free()).toMatchObject({ ok: true, value: { runs: 27 } });
+  const jobs = s.store.everything().jobs.filter(({ job }) => job.do === "tidy_up");
+  expect(jobs.length).toBeGreaterThan(1);
+  expect(await s.preview()).toMatchObject({ ok: true, value: { runs: 0 } });
+  expect(await s.services.system["system.audit"](who, {}, req)).toMatchObject({ ok: true, value: { items: [{ action: "system.free_up_space" }] } });
+});
+
+test("a fresh worker finishes saved cleanup after a crash, preserving another run's files and reusable packages", async () => {
+  const s = spaceStory();
+  await s.logs.create(EXEC_1);
+  await s.logs.append(EXEC_1, [{ at: s.at, position: 0, stream: "out", text: "Kept log" }]);
+  s.store.change((tx) => {
+    tx.table("pins").add({ id: "shared", run: ACTIVE_RUN, file: FILE_1, by: "active-step", reason: "checkpoint" });
+    const attempt = tx.table("runs").get(RUN)?.facts.attempts[0];
+    if (!attempt) throw new Error("No attempt");
+    tx.table("executions").add({
+      id: EXEC_1,
+      run: RUN,
+      step: s.step,
+      attempt: attempt.id,
+      epoch: 1,
+      generation: 1,
+      position: 1,
+      logOver: true,
+      cleaned: true,
+      disposition: "saved",
+      begin: s.at,
+      end: s.at,
+      facts: { execution: EXEC_1, state: "over", ending: { known: true, success: false, endedBeforeSignal: true }, log: "lost", result: "lost", spool: "lost", cleaned: true },
+    });
+    tx.table("settings").add({ id: "app", value: { artifactsDays: 0, logsDays: 0 } });
+  });
+  expect(await s.free()).toMatchObject({ ok: true, value: { runs: 2 } });
+  expect(s.row(FILE_2)?.state).toBe("published");
+  // The old process never started a worker. Defer its usual morning cleanup in the replacement process.
+  s.store.change((tx) => tx.jobs.add({ key: "tidy_up", notBefore: s.at + DAY_MS, job: { do: "tidy_up" } }));
+  const deleteFiles = s.backend.delete_files;
+  let deletions = 0;
+  s.backend.delete_files = async (files) => {
+    if (++deletions === 1) throw new Error("Runner unavailable");
+    return deleteFiles(files);
+  };
+  const clean = s.backend.cleanup;
+  const waiting = Promise.withResolvers<void>();
+  s.backend.cleanup = async (...args) => {
+    await waiting.promise;
+    return clean(...args);
+  };
+  const fresh = makeServices(s);
+  const worker = fresh.runs.work();
+  const done = () => s.store.read((tx) => tx.table("runs").get(RUN)?.spaceFreedAt !== undefined);
+  try {
+    for (let i = 0; i < 3; i++) {
+      s.clock.pass(500);
+      await Bun.sleep(0);
+    }
+    expect(deletions).toBe(0);
+    waiting.resolve();
+    for (let i = 0; i < 20 && !done(); i++) {
+      s.clock.pass(500);
+      await Bun.sleep(0);
+    }
+    expect(s.row(FILE_2)?.state).toBe("removed");
+    expect(s.row(FILE_1)?.state).toBe("published");
+    expect(s.row(FILE_3)?.state).toBe("published");
+    expect(deletions).toBe(2);
+    expect(await s.show(RUN)).toMatchObject({ ok: true, value: { spaceFreedAt: expect.any(Number) } });
+    expect(s.backend.asked).toContainEqual({ request: "cleanup", what: [EXEC_1, "saved", "nothing"] });
+    expect(await s.services.runs["run.log"](who, { execution: EXEC_1, from: 0 }, req)).toMatchObject({ ok: true, value: { lines: [{ text: "Kept log" }] } });
+    expect(await s.services.runs["run.files"](who, { id: RUN }, req)).toMatchObject({ ok: true, value: [{ id: ARTIFACT }] });
+  } finally {
+    waiting.resolve();
+    await worker.stop();
+  }
+});
+
+test("only the owner with a session may preview and free files", async () => {
+  const s = spaceStory();
+  const shown = await s.preview(RUN);
+  if (!shown.ok) throw new Error("Owner cannot preview");
+  for (const visitor of [
+    { ...s.visitor, caller: undefined },
+    { ...s.visitor, session: undefined },
+    { ...s.visitor, caller: { ...who, actor: { user: "01890000-0000-7000-8000-000000000008" as UserId } } },
+    { ...s.visitor, caller: { ...who, key: { id: "automation", name: "Automation", may: "read_and_run" as const, projects: "all" as const } } },
+    { ...s.visitor, caller: { actor: { service: "main_agent" as const, id: "agent", setUpBy: USER }, entry: "main_agent" as const } },
+  ]) {
+    expect(await s.services.door.handle(visitor, "system.space_to_free", { id: RUN })).toMatchObject({ ok: false, problems: [{ code: expect.stringMatching(/signed_out|not_allowed/) }] });
+    expect(await s.services.door.handle(visitor, "system.free_up_space", { id: RUN, basis: shown.value.basis }, req)).toMatchObject({
+      ok: false,
+      problems: [{ code: expect.stringMatching(/signed_out|not_allowed/) }],
+    });
+  }
+  expect(await s.free(RUN)).toMatchObject({ ok: true, value: { runs: 1 } });
+});

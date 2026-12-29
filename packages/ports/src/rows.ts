@@ -199,6 +199,8 @@ export interface Tables {
     checkoutFile?: FileId;
     queueState?: "holder" | "waiting" | "replaced";
     queueSeq?: number;
+    spaceFreedAt?: Time;
+    spaceCleanupEnded?: true;
     facts: RunFacts;
     state: RunState;
     begin: Time;

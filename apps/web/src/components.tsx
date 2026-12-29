@@ -2,7 +2,7 @@ import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Drawing, scheduleAt, showHiddenChars, summarizeGroup, type TimerApi, words } from "@runvo/screens";
-import { createContext, Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { useWatch } from "./useScreen";
 
 export const browserTimers: TimerApi = {
@@ -694,6 +694,66 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
           </div>
         );
       })}
+    </div>
+  );
+}
+
+export function ConfirmBox({
+  text,
+  label,
+  disabled,
+  sendAgainChoice,
+  onConfirm,
+  onCancel,
+}: {
+  text: string;
+  label: string;
+  disabled?: boolean;
+  sendAgainChoice?: boolean;
+  onConfirm: (sendAgain?: boolean) => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const descId = useId();
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest" });
+    ref.current?.focus();
+  }, []);
+  return (
+    <div
+      ref={ref}
+      tabIndex={-1}
+      role="alertdialog"
+      aria-label="Confirm action"
+      aria-describedby={descId}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !disabled) onCancel();
+      }}
+      className="rounded-lg border p-4 space-y-3"
+      style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+    >
+      <p id={descId} className="text-sm font-semibold break-words">
+        {showHiddenChars(text)}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {sendAgainChoice ? (
+          <>
+            <button type="button" className="btn btn-primary min-h-[44px]" disabled={disabled} onClick={() => onConfirm(true)}>
+              Send my answer again
+            </button>
+            <button type="button" className="btn min-h-[44px]" disabled={disabled} onClick={() => onConfirm(false)}>
+              Go on without it
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn btn-primary max-w-full break-words min-h-[44px]" disabled={disabled} onClick={() => onConfirm()}>
+            <span className="min-w-0 break-words">Confirm: {breakableName(label)}</span>
+          </button>
+        )}
+        <button type="button" className="btn min-h-[44px]" disabled={disabled} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

@@ -33,6 +33,16 @@ async function start(yaml: string, play?: Play, change?: (backend: Backend, cloc
 }
 const execution = (world: World, step: string) => world.rows().find((row) => row.step === step)?.id as ExecutionId;
 
+test("a run can free its files after restarting an unclear step", async () => {
+  const { world, services, run, until, press, view } = await start(pipeline(script("one")), (_step, count) => (count === 1 ? "unknown" : { success: true }));
+  await until("failed");
+  expect((await view()).steps[0]?.state).toBe("lost");
+  expect(await press("restart_step", "one")).toMatchObject({ ok: true });
+  await until("succeeded");
+  expect(world.facts(run).attempts[0]?.state).toBe("lost");
+  expect(await services.system["system.space_to_free"](who, { id: run }, request("preview"))).toMatchObject({ ok: true, value: { runs: 1 } });
+});
+
 test("each step gets its values, and the files of the step before it", async () => {
   const env = (name: string, value: string) => `    env:\n      ${name}: \${{ ${value} }}\n`;
   const one = script("one", `${env("WHO", "inputs.who")}    timeout: 5m\n`);

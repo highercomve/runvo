@@ -26,6 +26,7 @@ export interface Table<R extends { id: string }> extends ReadTable<R> {
   replace(was: R, row: R): boolean;
   remove(id: R["id"]): void;
 }
+export type SpaceCleanup = { run: RunId; generations: FileId[]; executions: ExecutionId[] };
 export type Job = {
   key: string;
   run?: RunId;
@@ -42,7 +43,7 @@ export type Job = {
     | { do: "schedule_due"; trigger?: TriggerId; at?: Time }
     | { do: "push"; batch: string }
     | { do: "webhook"; project: ProjectId; address: string; revision: number; message: WebhookMessage; failures: number }
-    | { do: "tidy_up" }
+    | { do: "tidy_up"; spaceCleanup?: SpaceCleanup[] }
     | { do: "lock_runner" }
     | { do: "sign_in"; login: LoginId }
     | { do: "end_tool_check"; execution: ExecutionId; stopped?: string }

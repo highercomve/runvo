@@ -24,9 +24,10 @@ import { ageKnowledge, fittingKnowledge } from "../knowledge/tools";
 import { sendPush } from "../notifications";
 import { sendWebhook } from "../notifications/webhooks";
 import { sendAllowedImages } from "../pipelines";
-import { DAY_MS, syncPins, tidyUp } from "../retention";
+import { DAY_MS, isPinned, syncPins, tidyUp } from "../retention";
 import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
 import { signInEnded } from "../system";
+import { beginRetentionHold, isBackupHoldActive } from "../system/backup";
 import { endToolCheck } from "../tools";
 import { toolForStep, toolStillAllowed } from "../tools/step";
 import { dispatchRun } from "../triggers/run";
@@ -533,8 +534,20 @@ export function makeWork(ports: Ports, all: () => Services) {
   /** Container and network go at once, the step's own files only when Resume can't need them any more. `release_files` comes back here. */
   async function cleanUp({ run, attempt, execution }: Step, task: Task) {
     const wanted = !attempt.filesReleased && (attempt.resumeUntil !== undefined || run.facts.attempts.some((entry) => entry.resumeFrom === attempt.id));
+    if (run.facts.spaceReleasedAt === undefined || wanted) return cleanExecution({ run, attempt, execution }, task, wanted);
+    if (isBackupHoldActive()) return task.again(SOON);
+    const release = beginRetentionHold();
+    try {
+      await cleanExecution({ run, attempt, execution }, task, wanted);
+    } finally {
+      release();
+    }
+  }
+
+  async function cleanExecution({ run, attempt, execution }: Step, task: Task, wanted: boolean) {
     if (attempt.agent) return cleanUpAgent({ run, attempt, execution }, task, wanted);
     if (!execution || execution.filesGone || (execution.cleaned && wanted)) return task.done();
+    if (!wanted && run.facts.spaceReleasedAt !== undefined && store.read((tx) => isPinned(tx, execution.id))) return task.again(RECONCILE);
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     if (execution.facts || execution.stopReason) {
       if (!execution.logOver) return task.again(SOON);
@@ -548,20 +561,31 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   /** An agent step has an execution for each time it went on. The newest has the files and the conversation, the ones before are used up. */
-  async function cleanUpAgent({ attempt }: Step, task: Task, wanted: boolean) {
+  async function cleanUpAgent({ run, attempt }: Step, task: Task, wanted: boolean) {
     const goesOn = ["pending", "starting", "running", "waiting_input", "collecting"].includes(attempt.state);
     const { rows, newest } = store.read((tx) => ({ rows: tx.table("executions").find({ attempt: attempt.id, logOver: true }), newest: lastThatRan(tx, attempt.id)?.id }));
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     const done: { id: ExecutionId; keep: boolean }[] = [];
+    let pinned = false;
     for (const row of rows.sort((a, b) => b.generation - a.generation)) {
       const keep = row.id === newest && (wanted || goesOn);
       if (row.filesGone || (row.cleaned && keep)) continue;
+      if (!keep && run.facts.spaceReleasedAt !== undefined && store.read((tx) => isPinned(tx, row.id))) {
+        pinned = true;
+        continue;
+      }
       if (row.facts || row.stopReason) await backend.cleanup(row.id, disposition, keep ? "files" : "nothing");
       done.push({ id: row.id, keep });
     }
-    task.done((tx) => {
+    const save = (tx: Tx) => {
       for (const { id, keep } of done) mark(tx, id, { cleaned: true, filesGone: !keep, disposition });
-    });
+      if (run.facts.spaceReleasedAt !== undefined) {
+        const updated = tx.table("runs").get(run.id);
+        if (updated) syncPins(tx, updated);
+      }
+    };
+    if (pinned) task.again(RECONCILE, save);
+    else task.done(save);
   }
 
   const checkOutput = (run: Row<"runs">, attempt: Attempt, text: string) => {
@@ -746,13 +770,40 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
         all().triggers.due(clock.now(), job.trigger);
         return task.done();
-      case "tidy_up":
+      case "tidy_up": {
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
+        const cleanup = job.spaceCleanup;
+        if (cleanup) {
+          if (isBackupHoldActive()) return task.again(SOON);
+          const pending = store.read((tx) =>
+            cleanup.some(({ executions }) =>
+              executions.some((id) => {
+                const row = tx.table("executions").get(id);
+                return row && !row.filesGone && !isPinned(tx, id);
+              }),
+            ),
+          );
+          if (pending) return task.again(SOON);
+          const files = new Set(cleanup.flatMap(({ generations }) => generations));
+          if (files.size) await tidyUp(ports, files);
+          return task.done((tx) => {
+            const table = tx.table("runs");
+            const at = clock.now();
+            for (const { run: id, generations, executions } of cleanup) {
+              const run = table.get(id);
+              if (!run || run.spaceFreedAt !== undefined || run.spaceCleanupEnded) continue;
+              const deleted = generations.some((file) => tx.table("generations").get(file)?.state === "removed") || executions.some((execution) => tx.table("executions").get(execution)?.filesGone);
+              table.replace(run, deleted ? { ...run, spaceFreedAt: at } : { ...run, spaceCleanupEnded: true });
+              tx.events.add({ at, about: { run: id, project: run.project }, is: "run", data: null });
+            }
+          });
+        }
         await tidyUp(ports);
         return task.done((tx) => {
           ageKnowledge(tx, clock);
           tx.jobs.add({ key: "tidy_up", notBefore: clock.now() + DAY_MS, job: { do: "tidy_up" } });
         });
+      }
       default: {
         const step = run && find(run, job.attempt);
         return step ? steps[job.do](step, task, "launchVersion" in job ? job.launchVersion : undefined) : task.done();
