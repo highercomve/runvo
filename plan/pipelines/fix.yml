@@ -131,6 +131,7 @@ steps:
       - A validation names one place, not every place. Look for the same fault in the rest of the change and fix it there too. Then follow what you repaired from start to end as it really runs, not only as its tests run it, and fix what would stop it there.
       - If it isn't a fault, because the definition, plan/PLAN.md or plan/CONTRACTS.md decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
       - If a real fault or a failed check remains unresolved, say why in "unresolved". Only "open" goes to the owner for a no-fault decision.
+      - A point under "Unclear" that only waits for a Docker test which can't run here is neither: read that test, and if it proves the point, say under "unresolved" which test it waits for. The owner is never asked about it.
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
       Never make a test weaker, and never change the definition, LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Do nothing beyond the points and their like. Don't commit.
       Docker isn't available here: name the tests that you couldn't run.
