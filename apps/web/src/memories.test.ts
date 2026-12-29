@@ -62,6 +62,8 @@ test("Inbox review and the Memories page show text, versions and scope", async (
           return out([{ id: project, name: "Site", running: 0, asks: 0, paused: false }]);
         case "/api/inbox.list":
           return out({ items: [] });
+        case "/api/pipeline.proposals":
+          return out({ items: [], openCount: 0 });
         case "/api/notification.status":
           return out({ enabled: false, standby: false });
         case "/api/knowledge.search": {

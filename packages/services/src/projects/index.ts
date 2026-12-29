@@ -1,7 +1,7 @@
 import { footerProblem, ok, type ProjectId, type RunState, refuse, validFooter } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import type { Make, Projects } from "../interfaces";
-import { allowsProject } from "../people";
+import { allowsPipeline, allowsProject } from "../people";
 import { savedInputsKey } from "../pipelines";
 import { changed } from "../system";
 import { removeSchedulesForProject } from "../triggers";
@@ -22,7 +22,7 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
         .find()
         .flatMap((login) => (login.enabled && login.folder ? login.projects : [])),
     );
-  const view = (tx: ReadTx, { id, name, footer, footerHint }: Row<"projects">, withTool = false) => {
+  const view = (tx: ReadTx, { id, name, footer, footerHint }: Row<"projects">, withTool = false, pipelines?: readonly string[]) => {
     const now = clock.now();
     const raw = tx.table("settings").get(`pause:${id}`)?.value as { since?: number; until?: number; note?: string } | undefined;
     const pause = raw && (raw.since === undefined || now >= raw.since) && (raw.until === undefined || now < raw.until) ? raw : undefined;
@@ -33,8 +33,17 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
       ...((footerHint === "pending" || (footerHint === undefined && withTool)) && { footerHint: true as const }),
       paused: all().system.pausedAt(id, now),
       ...(pause && { pause }),
-      running: tx.table("runs").find({ project: id, state: "running" }).length,
-      asks: tx.table("asks").find({ project: id, state: "open" }).length,
+      running: tx
+        .table("runs")
+        .find({ project: id, state: "running" })
+        .filter(({ pipeline }) => !pipelines || pipelines.includes(pipeline)).length,
+      asks: tx
+        .table("asks")
+        .find({ project: id, state: "open" })
+        .filter(({ run }) => {
+          const found = run && tx.table("runs").get(run);
+          return !pipelines || (found && pipelines.includes(found.pipeline));
+        }).length,
     };
   };
 
@@ -42,12 +51,21 @@ export const makeProjects: Make<Projects> = ({ store, clock }, all) => {
     async "project.list"(who) {
       return ok(
         store.read((tx) => {
+          const chosen =
+            who.key?.pipelines &&
+            new Set(
+              tx
+                .table("pipelines")
+                .find()
+                .filter((row) => row.removedAt === undefined && allowsPipeline(who, row.id))
+                .map(({ project }) => project),
+            );
           const rows = tx
             .table("projects")
             .find()
-            .filter((row) => row.removedAt === undefined && allowsProject(who, row.id));
+            .filter((row) => row.removedAt === undefined && allowsProject(who, row.id) && (!chosen || chosen.has(row.id)));
           const withTool = rows.some((row) => row.footerHint === undefined) ? readyToolProjects(tx) : undefined;
-          return rows.map((row) => view(tx, row, withTool?.has(row.id)));
+          return rows.map((row) => view(tx, row, withTool?.has(row.id), who.key?.pipelines));
         }),
       );
     },

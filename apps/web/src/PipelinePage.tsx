@@ -5,6 +5,7 @@ import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, useStartChecking } from "./components";
 import { GitHubSection } from "./GitHubSection";
+import { PipelineProposals } from "./PipelineProposals";
 import { RunTriggersSection } from "./RunTriggersSection";
 import { SchedulesSection } from "./SchedulesSection";
 import { useScreen, useWatched } from "./useScreen";
@@ -223,6 +224,8 @@ export function PipelinePage({
             ) : null}
           </div>
         </div>
+
+        <PipelineProposals client={client} pipeline={pipelineId} />
 
         {shownSavedNote ? (
           <div role="status" className="rounded-lg border px-3 py-2 text-sm font-medium" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>

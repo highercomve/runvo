@@ -1,13 +1,13 @@
 import type * as api from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { modelChoiceKey, modelLevels, ok, pipelineEdit, pipelineText, refuse, savedAgentFields, withSavedAgent } from "@runvo/core";
+import { modelChoiceKey, modelLevels, ok, pipelineEdit, pipelineText, refuse, savedAgentFields, WORKSPACE_LOGIN_WARNING, withSavedAgent } from "@runvo/core";
 import { refreshStaleUsage } from "./agents";
 import { box } from "./box";
 import { agentFields, approvalFields, common, fixedChoices, fixFields, groupFields, pipelineFields, scriptFields } from "./editorFields";
 import type { Device, Drawing, EditorScreen, Field } from "./interfaces";
 
-export type EditorInput = { project: c.ProjectId; pipeline?: c.PipelineId; copy?: c.PipelineId; yaml?: string; proposal?: boolean };
+export type EditorInput = { project: c.ProjectId; pipeline?: c.PipelineId; copy?: c.PipelineId; yaml?: string; proposal?: boolean; proposalId?: c.ProposalId };
 
 function selected(pipeline: c.Pipeline, picked?: c.StepName): c.Step | c.Group | c.Pipeline {
   if (!picked) return pipeline;
@@ -79,7 +79,8 @@ function conditionChoices(pipeline: c.Pipeline, picked?: c.StepName): api.Choice
 }
 
 const initialYaml = `version: 1\nname: New pipeline\nsteps:\n  - id: first\n    type: script\n    image: alpine:3\n    run: echo Hello\n`;
-const draftKey = (input: EditorInput, id?: c.PipelineId) => `runvo:editor:${input.project}:${id ?? input.pipeline ?? (input.copy ? `copy:${input.copy}` : "new")}`;
+const draftKey = (input: EditorInput, id?: c.PipelineId) =>
+  `runvo:editor:${input.project}:${input.proposalId ? `proposal:${input.proposalId}` : (id ?? input.pipeline ?? (input.copy ? `copy:${input.copy}` : "new"))}`;
 type Draft = { yaml: string; basedOn?: number };
 function readDraft(raw: string | undefined): Draft | undefined {
   if (!raw) return undefined;
@@ -220,7 +221,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         const value =
           d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : d.name === "fix" ? Boolean(fix) : d.name === "fix.rounds" ? (fix?.rounds ?? 2) : atPath(target, d.name);
         const inherits = d.name === "tools" && Array.isArray(value) && value.length > 0 && atPath(target, "workspace") !== "none";
-        const help = inherits ? "Files inherited from another step can run commands with this login. Choose Works without files to keep those files out." : d.help;
+        const help = inherits ? WORKSPACE_LOGIN_WARNING : d.help;
         const base = { name: d.name, label: d.label, help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
         if (d.kind === "model-pick") {
           const choices = lists.now();
@@ -276,9 +277,10 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       ...(yamlBroken && { yamlBroken }),
       canUndo: history.length > 0,
       canRedo: future.length > 0,
-      canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && !blocked() && (yaml !== savedYaml || usesNamedList(found)),
+      canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && !blocked() && (yaml !== savedYaml || usesNamedList(found) || input.proposalId !== undefined),
       saving,
       changedMeanwhile,
+      ...(input.proposalId && version !== undefined && { reviewBase: { yaml: savedYaml, version } }),
       problems: problems(),
       lostComments,
       commentsAtRisk,
@@ -518,7 +520,14 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     const sentYaml = yaml;
     update();
     try {
-      const result = await client.call("pipeline.save", { project: input.project, ...(id && { id }), ...(version !== undefined && { basedOn: version }), yaml: sentYaml });
+      const basedOn = version;
+      const result = input.proposalId
+        ? await client.call("pipeline.decide_proposal", { id: input.proposalId, decision: "save", yaml: sentYaml, basedOn }).then((answer) => {
+            if (!answer.ok) return answer;
+            const { savedPipeline, savedVersion } = answer.value;
+            return savedPipeline && savedVersion ? ok({ id: savedPipeline, version: savedVersion }) : refuse("unavailable", "The proposal could not be saved.");
+          })
+        : await client.call("pipeline.save", { project: input.project, ...(id && { id }), ...(basedOn !== undefined && { basedOn }), yaml: sentYaml });
       if (!result.ok) {
         actionProblems = result.problems;
         changedMeanwhile = result.problems.some((p) => p.code === "changed_meanwhile");
@@ -782,7 +791,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       if (!draft) return;
       const remembered = draft;
       draft = undefined;
-      if (id && version !== undefined && remembered.basedOn !== undefined) {
+      if (!input.proposalId && id && version !== undefined && remembered.basedOn !== undefined) {
         changedMeanwhile = version > remembered.basedOn;
         version = remembered.basedOn;
       }
@@ -822,7 +831,32 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       update();
       return ok(null);
     },
+    async reviewNewerVersion() {
+      if (!input.proposalId || !id || saving) return refuse("invalid", "There is no pipeline version to review.");
+      saving = true;
+      update();
+      try {
+        const latest = await client.call("pipeline.get", { id });
+        if (!latest.ok) {
+          actionProblems = latest.problems;
+          return latest;
+        }
+        savedYaml = latest.value.yaml;
+        version = latest.value.version;
+        const current = pipelineText.read(savedYaml);
+        proposalBase = current.ok ? current.value : undefined;
+        inspect();
+        changedMeanwhile = false;
+        actionProblems = [];
+        rememberDraft();
+        return ok(null);
+      } finally {
+        saving = false;
+        update();
+      }
+    },
     async saveAnyway() {
+      if (input.proposalId) return refuse("invalid", "Review the newer pipeline version before saving.");
       if (!changedMeanwhile || !id) return refuse("invalid", "There is no newer version to save over.");
       if (saving) return refuse("invalid", "A save is already in progress.");
       saving = true;

@@ -124,6 +124,8 @@ describe("safe markdown, diff, and terminal links", () => {
   });
 
   test("simpleDiff marks added, removed, and unchanged lines", () => {
+    expect(simpleDiff("", "name: New", 400, true)).toEqual([{ kind: "add", text: "name: New" }]);
+    expect(simpleDiff("a\n\nb", "a\nx\nb", 400, true)).toContainEqual({ kind: "remove", text: "" });
     const diff = simpleDiff("a\nb\nc", "a\nB\nc\nd");
     expect(diff).toEqual([
       { kind: "same", text: "a" },

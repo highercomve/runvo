@@ -18,6 +18,11 @@ const table: AccessTable = {
   "pipeline.list": { ...read, ...bots },
   "pipeline.get": { ...read, ...bots },
   "pipeline.check": read,
+  "pipeline.catalog": { ...owner, cli: "yes" },
+  "pipeline.propose": { cli: "yes" },
+  "pipeline.proposal": { ...owner, cli: "yes" },
+  "pipeline.proposals": owner,
+  "pipeline.decide_proposal": owner,
   "pipeline.save": inApp,
   "pipeline.delete": inApp,
   "pipeline.examples": read,
@@ -32,6 +37,8 @@ const table: AccessTable = {
   "run.press": { ...button, ...bots, cli: "yes" },
   "run.log": read,
   "run.activity": read,
+  "run.page": read,
+  "run.inspect": read,
   "run.given": read,
   "run.files": read,
   "inbox.list": { ...read, ...bots },
@@ -151,8 +158,10 @@ function can(caller: Caller, action: Action, on: Subject): Verdict {
     return !caller.key && "user" in caller.actor && (entry === "app" || entry === "public_app") ? "yes" : "no";
   // "Continue anyway" is an approval: never for a program.
   if (action === "run.press" && on.fields?.includes("continue_anyway") && (entry === "cli" || entry === "main_agent")) return "no";
+  if (action === "pipeline.propose" && !caller.key?.propose) return "no";
   if (entry === "cli" && caller.key) {
     if (caller.key.may === "read" && (action === "start.now" || action === "run.press")) return "no";
+    if (caller.key.pipelines && !(on.pipeline ? caller.key.pipelines.includes(on.pipeline) : FOR_ANY_KEY.includes(action))) return "no";
     if (caller.key.projects !== "all" && !(on.project ? caller.key.projects.includes(on.project) : FOR_ANY_KEY.includes(action))) return "no";
   }
   const onlySmall = on.fields?.length && on.fields.every((field) => small[action]?.includes(field));

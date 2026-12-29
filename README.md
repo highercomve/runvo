@@ -142,6 +142,17 @@ Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` 
 
 The exit code is 0 only if the command worked, and with `watch` or `--watch` only if the run succeeded. While Runvo or the project is paused, a key can stop runs, but not start, resume or restart them. Without `https://`, only `http://localhost` is accepted, so that nobody can read your key on the way.
 
+### Use Runvo from an agent
+
+After `runvo connect`, register the local MCP server in your agent.
+
+```sh
+claude mcp add --transport stdio --scope user runvo -- runvo mcp
+codex mcp add runvo -- runvo mcp
+```
+
+The server uses the address and key saved by `runvo connect`. For a pipeline proposal, tick **Propose pipelines** when making the key. Review proposals in the **Inbox** or on the pipeline page. To start a new run through MCP, choose a new UUID request ID and reuse that ID when the reply is missing or Runvo is paused. After any other explicit refusal, use a new ID only when you are ready to try a new start.
+
 ## Run on a cloud machine
 
 To run Runvo on a single cloud VM (private through Tailscale), or to move your installation there from your computer, follow [docs/cloud.md](docs/cloud.md).

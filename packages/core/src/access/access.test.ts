@@ -21,8 +21,8 @@ test("a second user, and their services, may do nothing from anywhere", () => {
   expect(accessRules.can(me("app"), "run.get", {})).toBe("no");
 });
 
-test("the owner may do everything in the app", () => {
-  for (const action of actions) expect(can(me("app"), action)).toBe("yes");
+test("the owner may use app actions and proposals require a key", () => {
+  for (const action of actions) expect(can(me("app"), action)).toBe(action === "pipeline.propose" ? "no" : "yes");
 });
 
 test("a trigger can do nothing through the Door: it asks for its own pipeline only", () => {
