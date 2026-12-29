@@ -68,6 +68,8 @@ const table: AccessTable = {
   "skill.save": owner,
   "skill.switch": owner,
   "skill.delete": owner,
+  "trigger.text_review": owner,
+  "trigger.decide_text": owner,
   "trigger.list": read,
   "trigger.save": inApp,
   "trigger.delete": inApp,

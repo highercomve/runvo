@@ -80,6 +80,7 @@ export type RepositoryDelivery = {
   headKey?: string;
   objectKey?: string;
   verifiedCommit?: string;
+  textEdit?: true;
   subjectNode?: string;
   commentNode?: string;
   subjectVersion?: number;
@@ -93,6 +94,10 @@ export type RepositoryFacts = {
   resolvedCommit?: string;
   authors: c.AuthorAnswer[];
   lastEditors: c.LastEditors;
+  textRevisions: Partial<Record<c.EventTextName, number | null>>;
+  names: Map<number, string>;
+  subjectRevision?: number;
+  commentRevision?: number;
   texts: c.EventText[];
   identity?: number;
   sender?: c.WebhookEvent["sender"];
@@ -115,9 +120,10 @@ export interface Triggers extends Handles<"trigger"> {
   repositoryHook(id: c.TriggerId): c.EventProvider | undefined;
   http(id: c.TriggerId, key: string | undefined, body: Uint8Array, verify: (mode: "bearer" | "hmac", secret: string) => boolean, proof: string[]): string | undefined;
   dispatchHttp(start: string): void;
-  repository(kind: c.EventProvider, id: c.TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean): Promise<string | undefined>;
+  repository(kind: c.EventProvider, id: c.TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean, recovered?: true): Promise<string | undefined>;
   /** Both repository providers use the existing dispatch and expiry jobs. */
   dispatchGitHub(start: string): Promise<void>;
+  recheckTextStart(start: string): Promise<c.Result<null>>;
   expireGitHub(start: string): void;
   expireHttp(start: string): void;
 }

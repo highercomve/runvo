@@ -1,4 +1,5 @@
 const HIDDEN_CHAR = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+const REVIEW_HIDDEN = /[\p{White_Space}\u2800]/u;
 const EMOJI_BASE = /\p{Extended_Pictographic}/u;
 
 function stripAnsiColors(text: string): string {
@@ -49,12 +50,19 @@ function isShownAsHidden(ch: string, prev: string | undefined): boolean {
  * Keeps tab and newline, omits ANSI colour sequences (`CSI ...m`), and allows variation selectors right after emojis.
  */
 export function showHiddenChars(text: string): string {
-  const withoutAnsi = stripAnsiColors(text);
+  return markHidden(stripAnsiColors(text), false);
+}
+
+export function showReviewText(text: string): string {
+  return markHidden(text, true);
+}
+
+function markHidden(text: string, whole: boolean): string {
   let out = "";
   let prev: string | undefined;
-  for (const ch of withoutAnsi) {
+  for (const ch of text) {
     const code = ch.codePointAt(0);
-    if (code !== undefined && isShownAsHidden(ch, prev)) {
+    if (code !== undefined && (whole ? code !== 0x0a && code !== 0x20 && (HIDDEN_CHAR.test(ch) || REVIEW_HIDDEN.test(ch)) : isShownAsHidden(ch, prev))) {
       out += formatCode(code);
     } else {
       out += ch;

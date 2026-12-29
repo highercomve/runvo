@@ -171,6 +171,8 @@ function marked(value: string, templates: PostingAccounts["footers"]) {
   return templates?.some(({ template }) => validFooter(template) && matchParts(line, footerLine(template, { pipeline: marker, step: marker, run: marker }).split(marker)));
 }
 
+export const confirmPostingText = "I wrote this, or have read it. Start it?";
+
 export function postingRules(event: WebhookEvent, accounts: PostingAccounts, confirmed?: ConfirmedTexts): PostingDecision {
   const { ignored, shared = [], footers, mappedTexts, startsInLastHour, lastEditors } = accounts;
   const wait = (because: string, texts: EventText[]): PostingDecision => ({ is: "wait", because, texts });
@@ -187,10 +189,14 @@ export function postingRules(event: WebhookEvent, accounts: PostingAccounts, con
       (shared.includes(item.authorId) || (typeof editedBy === "number" ? shared.includes(editedBy) : editedBy === undefined && shared.length > 0)) && !confirmations.some((old) => sameText(item, old))
     );
   });
-  const ask = "I wrote this, or have read it. Start it?";
+  const ask = confirmPostingText;
   const opening = event.kind === "pr" && ["opened", "reopened", "updated"].includes(event.action);
   const unmapped = opening && mappedTexts !== undefined && !mappedTexts.some((item) => item.name === "title" || item.name === "body");
-  if (event.kind === "label" && shared.includes(event.sender.id)) return wait(ask, unconfirmed);
+  if (event.kind === "label" && shared.includes(event.sender.id) && !accounts.confirmedLabel)
+    return wait(
+      ask,
+      event.texts.filter((item) => item.name !== "comment"),
+    );
   const canWithhold = event.kind === "push" || unmapped;
   const withheld = canWithhold
     ? unconfirmed.filter((item) => {
