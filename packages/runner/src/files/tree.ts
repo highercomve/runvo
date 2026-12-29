@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { chmod, lchown, lstat, open } from "node:fs/promises";
+import { chmod, lchown, lstat, open, unlink } from "node:fs/promises";
 import { walkFiles } from "./walk";
 
 const noFollow = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -18,7 +18,7 @@ export async function statIfPresent(path: Path) {
   }
 }
 
-export async function syncDirectory(path: string): Promise<void> {
+export async function syncDirectory(path: Path): Promise<void> {
   const dir = await open(path, noFollow | constants.O_DIRECTORY);
   try {
     await dir.sync();
@@ -28,14 +28,24 @@ export async function syncDirectory(path: string): Promise<void> {
 }
 
 export async function syncTree(path: string): Promise<void> {
-  // The caller passes a trusted directory on the files volume.
-  const sync = Bun.spawn(["sync", "-f", "--", path], { stdout: "ignore", stderr: "ignore" });
-  if ((await sync.exited) !== 0) throw Object.assign(new Error("The files volume could not be synced."), { code: "EIO" });
+  await walkFiles(
+    path,
+    async (entry, _, info) => {
+      if (!info.isFile()) return;
+      await using file = await open(entry, noFollow);
+      await file.sync();
+    },
+    syncDirectory,
+  );
 }
 
 // Only call while the execution is quiet. Repair access without following links.
 export async function repairAccess(path: string, workspace: boolean): Promise<void> {
   await walkFiles(path, async (entry, _, info) => {
+    if (workspace && (info.isFIFO() || info.isSocket())) {
+      await unlink(entry);
+      return;
+    }
     const directory = info.isDirectory();
     if (!directory && (!info.isFile() || (!workspace && info.nlink !== 1n))) return;
     if (process.getuid?.() === 0 && (info.uid !== 1000n || info.gid !== 1000n)) await lchown(entry, 1000, 1000);

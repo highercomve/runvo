@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { RunnerSettings } from "../interfaces";
 import { isGone, labelsOf, openDocker, Refused } from "../start/docker";
+
 import { errorCode } from "./tree";
 
 type Volume = { Name: string; Driver: string; Mountpoint: string; Labels: Record<string, string> | null; Options: Record<string, string> | null };
@@ -9,19 +10,12 @@ type Volume = { Name: string; Driver: string; Mountpoint: string; Labels: Record
 export const workspaceLimit = 20_000_000_000;
 
 export async function overlayInput(attempt: string) {
-  let text: string;
   try {
-    text = await readFile(join(attempt, "overlay", "lower"), "utf8");
+    const text = await readFile(join(attempt, "copy", "lower"), "utf8");
+    return { limit: Number(text.split(" ")[2]) };
   } catch (error) {
-    if (errorCode(error) === "ENOENT") return undefined;
-    throw error;
+    if (errorCode(error) !== "ENOENT") throw error;
   }
-  const [kind, id, bytes] = text.split(" ");
-  const limit = Number(bytes);
-  if ((kind !== "generation" && kind !== "attempt") || !id || !Number.isSafeInteger(limit) || limit <= 0 || limit > workspaceLimit) {
-    throw new Error("Invalid workspace input.");
-  }
-  return { kind, id, limit };
 }
 
 export function overlayVolumes(settings: RunnerSettings) {
@@ -30,18 +24,37 @@ export function overlayVolumes(settings: RunnerSettings) {
   const inspect = (name: string) => docker.ask<Volume>("GET", `/volumes/${encodeURIComponent(name)}`);
   const nameOf = (execution: string) => `runvo-${settings.installation}-workspace-${execution}`;
   const ours = (volume: Volume) => volume.Driver === "local" && Object.entries(labels).every(([key, value]) => volume.Labels?.[key] === value);
+  const optionsFor = async (lowers: string[], writable?: { upper: string; work: string }) => {
+    const files = await inspect(settings.filesVolume);
+    const root = files.Options?.type === "none" && files.Options.o === "bind" ? (files.Options.device ?? "") : files.Mountpoint;
+    // The paths are interpreted in the daemon's mount namespace.
+    if (files.Driver !== "local" || !isAbsolute(root) || /[:,\\\n]/.test(root)) return undefined;
+    if (files.Options && Object.keys(files.Options).length && !(files.Options.type === "none" && files.Options.o === "bind")) return undefined;
+    const path = (part: string) => {
+      if (!/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(part)) throw new Error("Invalid workspace path.");
+      return join(root, part);
+    };
+    return {
+      type: "overlay",
+      device: "overlay",
+      o: [
+        `lowerdir=${lowers.map(path).join(":")}`,
+        ...(writable ? [`upperdir=${path(writable.upper)}`, `workdir=${path(writable.work)}`] : ["ro"]),
+        "index=off",
+        "redirect_dir=off",
+        "metacopy=off",
+      ].join(","),
+    };
+  };
+  const fits = (options: Awaited<ReturnType<typeof optionsFor>>) => options && Buffer.byteLength(options.o) < 4000;
   return {
-    async make(execution: string, lower: string, storage: string) {
-      const files = await inspect(settings.filesVolume);
-      const root = files.Options?.type === "none" && files.Options.o === "bind" ? (files.Options.device ?? "") : files.Mountpoint;
-      // The paths are interpreted in the daemon's mount namespace.
-      if (files.Driver !== "local" || !isAbsolute(root) || /[:,\\\n]/.test(root)) return undefined;
+    async fits(lowers: string[], storage: string, work: string) {
+      return fits(await optionsFor(lowers, { upper: join(storage, "upper"), work }));
+    },
+    async make(execution: string, lowers: string[], writable?: { upper: string; work: string }) {
       const name = nameOf(execution);
-      const options = {
-        type: "overlay",
-        device: "overlay",
-        o: [`lowerdir=${join(root, lower)}`, `upperdir=${join(root, storage, "upper")}`, `workdir=${join(root, storage, "work")}`, "index=on", "redirect_dir=on", "metacopy=off"].join(","),
-      };
+      const options = await optionsFor(lowers, writable);
+      if (!options || !fits(options)) return undefined;
       const volume = await docker.ask<Volume>("POST", "/volumes/create", { Name: name, Driver: "local", DriverOpts: options, Labels: labels });
       if (volume.Name !== name || !ours(volume) || !Object.entries(options).every(([key, value]) => volume.Options?.[key] === value)) {
         throw new Error("The workspace volume belongs to different files.");

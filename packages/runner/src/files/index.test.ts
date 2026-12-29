@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { access, chmod, link, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, link, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id, onPoint } from "@runvo/core";
@@ -15,18 +15,19 @@ const fileId = () => id<"file">().parse(Bun.randomUUIDv7());
 let root: string;
 let settings: RunnerSettings;
 const hash = "a".repeat(64);
+const testLabel = "layers-implementation";
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "runvo-r6-"));
   settings = {
-    installation: "R6",
+    installation: `layers-${Bun.randomUUIDv7()}`,
     dockerSocket: "",
     database: "",
     filesFolder: root,
     filesVolume: `runvo-r6-${Bun.randomUUIDv7()}`,
     proxySocket: "",
     proxyContainer: "",
-    labels: { "runvo-test": "R6" },
+    labels: { "runvo-test": testLabel },
     graceSeconds: 1,
   };
 });
@@ -157,7 +158,7 @@ test("an explicit read-only workspace mounts the published input without copying
   spec.files = { from: input, siblings: {}, readOnly: true };
   const files = makeStepFiles(settings, async ({ command }) => {
     expect(command[3]).toBe("scan");
-    return { code: 0, output: "RUNVO_FILES_DONE" };
+    return { code: 0, output: "9 2\nRUNVO_FILES_DONE" };
   });
   expect(await files.prepare(spec, [])).toMatchObject({
     ok: true,
@@ -172,10 +173,8 @@ test.each(["limit", "mount"] as const)("a %s failure while checking an overlay d
     const spec = launch();
     spec.files.from = await publishedInput();
     const files = makeStepFiles(configured, async ({ command }) => {
-      if (command[3] === "scan") {
-        if (failure === "mount") throw new Refused(500, "mount failed");
-        return { code: 3, output: "" };
-      }
+      if (command[3] === "scan") return { code: 0, output: `${failure === "limit" ? 1_000_001 : 9} 2\nRUNVO_FILES_DONE` };
+      if (command[3] === "probe") throw new Refused(500, "mount failed");
       expect(command[3]).toBe("copy");
       return { code: 0, output: "RUNVO_FILES_DONE" };
     });
@@ -192,82 +191,15 @@ test.each(["limit", "mount"] as const)("a %s failure while checking an overlay d
   }
 });
 
-test("a generation with an external hard link uses a private copy", async () => {
-  const { server, volumes, configured } = volumeServer();
-  try {
-    const spec = launch();
-    const input = await publishedInput();
-    spec.files.from = input;
-    await link(join(root, "generations", input, "workspace", "data"), join(root, "another-reference"));
-    const files = makeStepFiles(configured, async ({ command }) => {
-      expect(command[3]).toBe("copy");
-      return { code: 0, output: "RUNVO_FILES_DONE" };
-    });
-    expect((await files.prepare(spec, [])).ok).toBe(true);
-    expect(volumes.size).toBe(0);
-  } finally {
-    server.stop(true);
-  }
-});
-
-test("a snapshot that keeps failing leaves safe work and a pinned input across runner restarts", async () => {
-  const { server, volumes, configured } = volumeServer();
-  try {
-    const spec = launch();
-    const input = await publishedInput();
-    spec.files.from = input;
-    const target = fileId();
-    let saves = 0;
-    let full = true;
-    const upper = join(root, "attempts", spec.execution, "overlay", "upper", "data");
-    const helper: StartHelper = async ({ command, mounts }) => {
-      if (command[3] === "snapshot") {
-        expect(command[4]).toBe("1000000");
-        saves++;
-        if (full) return { code: 2, output: "" };
-        const destination = mounts.find(({ at }) => at === "/destination");
-        if (!destination) throw new Error("No snapshot destination.");
-        await writeFile(join(root, destination.subpath, "data"), await readFile(upper));
-      }
-      if (command[3] === "hash") return { code: 0, output: `${hash}\nRUNVO_FILES_DONE` };
-      return { code: 0, output: "RUNVO_FILES_DONE" };
-    };
-    const files = makeStepFiles(configured, helper);
-    expect((await files.prepare(spec, [])).ok).toBe(true);
-    await writeFile(upper, "step's work");
-    await files.sync(spec.execution);
-    expect(saves).toBe(0);
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const restarted = makeStepFiles(configured, helper);
-      expect(await restarted.publish(spec.execution, target)).toMatchObject({ ok: false, problems: [{ text: "The disk is full." }] });
-      await restarted.remove({ execution: spec.execution, privateOnly: true });
-      await expect(restarted.remove({ files: [input] })).rejects.toThrow("still in use");
-      expect(await readFile(upper, "utf8")).toBe("step's work");
-      expect(await restarted.hasWorkspace(target)).toBe(false);
-    }
-    expect(saves).toBe(3);
-    full = false;
-    const restarted = makeStepFiles(configured, helper);
-    expect(await restarted.publish(spec.execution, target)).toMatchObject({ ok: true });
-    expect(await readFile(join(root, "generations", target, "workspace", "data"), "utf8")).toBe("step's work");
-    expect(volumes.size).toBe(0);
-    await expect(access(upper)).rejects.toMatchObject({ code: "ENOENT" });
-    await files.remove({ files: [input] });
-    expect(await files.hasWorkspace(input)).toBe(false);
-  } finally {
-    server.stop(true);
-  }
-});
-
 async function docker(...args: string[]) {
   const command = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe" });
   const [output, error, code] = await Promise.all([new Response(command.stdout).text(), new Response(command.stderr).text(), command.exited]);
   return { code, output, error };
 }
 
-async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureMounts: string[] = [], fullDestination = false) {
+async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureMounts: string[] = [], fullDestination = false, device = root) {
   const { filesVolume } = settings;
-  const created = await docker("volume", "create", "--label", "runvo-test=R6", "--driver", "local", "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${root}`, filesVolume);
+  const created = await docker("volume", "create", "--label", `runvo-test=${testLabel}`, "--driver", "local", "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${device}`, filesVolume);
   if (created.code) throw new Error(created.error);
   const helper: StartHelper = async ({ command, mounts, seconds }) => {
     expect(seconds).toBe(1_800);
@@ -285,7 +217,7 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
         "--pull",
         "never",
         "--label",
-        "runvo-test=R6",
+        `runvo-test=${testLabel}`,
         "--network",
         "none",
         "--user",
@@ -308,12 +240,12 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
     const stop = setTimeout(() => running.kill(), Math.min(seconds, 30) * 1_000);
     try {
       const [output, error, code] = await Promise.all([new Response(running.stdout).text(), new Response(running.stderr).text(), running.exited]);
-      if (code && !output) throw new Error(error);
+      if (code && !output && error.trim()) throw new Error(error);
       return { code, output };
     } finally {
       clearTimeout(stop);
       const label = await docker("inspect", "--format", '{{index .Config.Labels "runvo-test"}}', container);
-      if (label.code === 0 && label.output.trim() === "R6") {
+      if (label.code === 0 && label.output.trim() === testLabel) {
         const removed = await docker("rm", "-f", container);
         expect(removed).toMatchObject({ code: 0 });
       }
@@ -322,113 +254,273 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
   try {
     await work(helper);
   } finally {
+    const names = await docker("volume", "ls", "-q", "--filter", `label=runvo-test=${testLabel}`, "--filter", `label=runvo.installation=${settings.installation}`);
+    for (const name of names.output.trim().split("\n").filter(Boolean)) {
+      expect(await docker("volume", "rm", name)).toMatchObject({ code: 0 });
+    }
     const removed = await docker("volume", "rm", filesVolume);
     expect(removed).toMatchObject({ code: 0 });
+    const wiped = await docker(
+      "run",
+      "--rm",
+      "--pull=never",
+      "--network",
+      "none",
+      "--label",
+      `runvo-test=${testLabel}`,
+      "--mount",
+      `type=bind,src=${root},dst=/test-files`,
+      "debian:stable-slim",
+      "sh",
+      "-ec",
+      "rm -rf /test-files/attempts /test-files/generations",
+    );
+    expect(wiped).toMatchObject({ code: 0 });
   }
 }
 
 const dockerTest = process.env.RUNVO_DOCKER === "1" ? test : test.skip;
 
 dockerTest(
-  "Docker overlay isolates siblings and publishes a durable workspace that can be taken back and resumed",
+  "Docker layers preserve edits through siblings, interrupted publication, take back and Resume",
   async () => {
     await withDocker(async () => {
       const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
-      const { helper } = makeContainers(configured, "harnessnitor-m0");
-      let interrupted = true;
-      const files = makeStepFiles(configured, async (request) => {
-        const answer = await helper(request);
-        if (interrupted && request.command[3] === "snapshot" && answer.code === 0) {
-          interrupted = false;
-          throw new Error("snapshot interrupted");
-        }
-        return answer;
-      });
+      const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+      let files = makeStepFiles(configured, helper);
       const checkout = launch();
       const input = fileId();
-      const workspace = (execution: string) => join(root, "attempts", execution, "copy", "workspace");
-      const published = (file: string) => join(root, "generations", file, "workspace");
+      const workspace = join(root, "attempts", checkout.execution, "copy", "workspace");
       expect((await files.prepare(checkout, [])).ok).toBe(true);
-      await writeFile(join(workspace(checkout.execution), "large"), Buffer.alloc(512 * 1024, 1));
-      await writeFile(join(workspace(checkout.execution), "data"), "old");
-      await link(join(workspace(checkout.execution), "data"), join(workspace(checkout.execution), "alias"));
-      await mkdir(join(workspace(checkout.execution), "recreated"));
-      await writeFile(join(workspace(checkout.execution), "recreated", "hidden"), "old");
-      await mkdir(join(workspace(checkout.execution), "directory"));
-      await writeFile(join(workspace(checkout.execution), "directory", "entry"), "moved");
+      await mkdir(join(workspace, "directory"));
+      await mkdir(join(workspace, "opaque"));
+      await writeFile(join(workspace, "directory", "entry"), "moved");
+      await writeFile(join(workspace, "opaque", "hidden"), "old");
+      await writeFile(join(workspace, "data"), "old");
+      await link(join(workspace, "data"), join(workspace, "alias"));
+      await writeFile(join(workspace, "file-to-dir"), "old");
+      await writeFile(join(workspace, "pipe"), "old");
       expect((await files.publish(checkout.execution, input)).ok).toBe(true);
+      await unlink(join(root, "generations", input, "usage"));
+      await link(join(root, "generations", input, "workspace", "data"), join(root, "external-link"));
+
+      const run = async (spec: ReturnType<typeof launch>, command: string) => {
+        const prepared = await files.prepare(spec, []);
+        if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
+        expect(prepared.value.mounts.find(({ at }) => at === "/workspace")?.volume).not.toBe(settings.filesVolume);
+        const answer = await helper({ mounts: prepared.value.mounts, command: ["/bin/sh", "-ec", command], seconds: 20 });
+        expect(answer).toMatchObject({ code: 0 });
+        await files.sync(spec.execution);
+      };
 
       const first = launch();
-      const sibling = launch();
-      const result = fileId();
       first.files = { from: input, siblings: { original: input } };
-      sibling.files.from = input;
-      try {
-        const left = await files.prepare(first, []);
-        const right = await files.prepare(sibling, []);
-        if (!left.ok || !right.ok) throw new Error("The attempts were not prepared.");
-        const leftMount = left.value.mounts.find(({ at }) => at === "/workspace");
-        const rightMount = right.value.mounts.find(({ at }) => at === "/workspace");
-        expect(leftMount?.volume).not.toBe(configured.filesVolume);
-        expect(rightMount?.volume).not.toBe(leftMount?.volume);
-        await expect(access(workspace(first.execution))).rejects.toMatchObject({ code: "ENOENT" });
+      await run(
+        first,
+        [
+          'test "$(cat /siblings/original/data)" = old',
+          "if touch /siblings/original/extra; then exit 1; fi",
+          "cd /workspace",
+          "printf new > data",
+          'test "$(cat alias)" = old',
+          "rm alias",
+          "rm -rf opaque; mkdir opaque; printf kept > opaque/visible",
+          "mv directory renamed",
+          "rm file-to-dir; mkdir file-to-dir",
+          "chmod 751 data; ln data new-link; ln -s data symlink",
+          "printf odd > 'one,: two'",
+          String.raw`printf raw > "$(printf '\377\376')"`,
+          "rm pipe; mkfifo pipe",
+        ].join("\n"),
+      );
+      const result = fileId();
+      const upper = join(root, "attempts", first.execution, "copy", "upper");
+      const original = await stat(join(upper, "data"));
+      let beforeRename = true;
+      files = makeStepFiles(configured, async (request) => {
+        if (request.command[3] === "delta" && beforeRename) throw new Error("interrupted before rename");
+        return helper(request);
+      });
+      await expect(files.publish(first.execution, result)).rejects.toThrow("interrupted before rename");
+      beforeRename = false;
+      onPoint((point) => {
+        if (point === "runner.renamed") throw new Error("interrupted after rename");
+      });
+      await expect(files.publish(first.execution, result)).rejects.toThrow("interrupted after rename");
+      onPoint(() => {});
+      files = makeStepFiles(configured, helper);
+      expect((await files.publish(first.execution, result)).ok).toBe(true);
+      expect((await stat(join(root, "generations", result, "upper", "data"))).ino).toBe(original.ino);
 
-        const script = (mounts: Parameters<StartHelper>[0]["mounts"], code: string) => helper({ mounts, command: ["/bin/sh", "-ec", code], seconds: 20 });
-        expect(
-          await script(
-            left.value.mounts,
-            [
-              "printf new > /workspace/data",
-              'test "$(cat /workspace/alias)" = new',
-              'test "$(cat /siblings/original/data)" = old',
-              "if touch /siblings/original/extra; then exit 1; fi",
-              "rm /workspace/data",
-              "rm -rf /workspace/recreated",
-              "mkdir /workspace/recreated",
-              "printf kept > /workspace/recreated/visible",
-              'bun -e \'await (await import("node:fs/promises")).rename("/workspace/directory", "/workspace/renamed")\'',
-            ].join("\n"),
-          ),
-        ).toMatchObject({ code: 0 });
-        expect(await script(right.value.mounts, 'test "$(cat /workspace/data)" = old && test -e /workspace/recreated/hidden')).toMatchObject({ code: 0 });
-        expect(await readFile(join(published(input), "alias"), "utf8")).toBe("old");
-        await files.sync(first.execution);
-        await expect(files.publish(first.execution, result)).rejects.toThrow("snapshot interrupted");
-        await expect(access(workspace(first.execution))).rejects.toMatchObject({ code: "ENOENT" });
-        const original = await stat(join(published(input), "large"), { bigint: true });
+      const second = launch();
+      second.files = { from: result, siblings: { first: result } };
+      await run(
+        second,
+        [
+          "cd /workspace",
+          'test "$(cat data)" = new; test "$(cat symlink)" = new; test "$(stat -c %a data)" = 751',
+          'test "$(stat -c %i new-link)" = "$(stat -c %i data)"',
+          "test ! -e alias; test ! -e directory; test ! -e pipe; test ! -e opaque/hidden",
+          'test "$(cat renamed/entry)" = moved; test "$(cat opaque/visible)" = kept',
+          'test "$(cat /siblings/first/opaque/visible)" = kept',
+          "test -d file-to-dir; rm -r file-to-dir; printf again > file-to-dir",
+          `test "$(cat 'one,: two')" = odd`,
+          String.raw`test "$(cat "$(printf '\377\376')")" = raw`,
+        ].join("\n"),
+      );
+      const secondResult = fileId();
+      expect((await files.publish(second.execution, secondResult)).ok).toBe(true);
+      expect((await files.takeBack(secondResult, second.execution)).ok).toBe(true);
+      expect((await files.takeBack(secondResult, second.execution)).ok).toBe(true);
 
-        onPoint((point) => {
-          if (point === "runner.renamed") throw new Error("interrupted");
-        });
-        await expect(files.publish(first.execution, result)).rejects.toThrow("interrupted");
-        onPoint(() => {});
-        const restarted = makeStepFiles(configured, helper);
-        expect((await restarted.publish(first.execution, result)).ok).toBe(true);
-        expect((await stat(join(published(input), "large"), { bigint: true })).ctimeNs).toBe(original.ctimeNs);
-        await expect(access(join(published(result), "recreated", "hidden"))).rejects.toMatchObject({ code: "ENOENT" });
-        expect(await readFile(join(published(result), "alias"), "utf8")).toBe("new");
-        expect(await readFile(join(published(result), "renamed", "entry"), "utf8")).toBe("moved");
-        await expect(access(join(published(result), "data"))).rejects.toMatchObject({ code: "ENOENT" });
-        expect((await restarted.takeBack(result, first.execution)).ok).toBe(true);
-        await expect(access(published(result))).rejects.toMatchObject({ code: "ENOENT" });
-        await restarted.remove({ execution: sibling.execution, privateOnly: false });
-        await restarted.remove({ files: [input] });
-        const resume = launch();
-        resume.files = { from: "empty", goOnWith: first.execution, siblings: {} };
-        try {
-          const prepared = await restarted.prepare(resume, []);
-          if (!prepared.ok) throw new Error("Resume was not prepared.");
-          expect(prepared.value.mounts.find(({ at }) => at === "/workspace")?.volume).not.toBe(configured.filesVolume);
-          expect(await script(prepared.value.mounts, 'test "$(cat /workspace/recreated/visible)" = kept')).toMatchObject({ code: 0 });
-          await expect(restarted.remove({ execution: first.execution, privateOnly: false })).rejects.toThrow("still in use");
-        } finally {
-          await restarted.remove({ execution: resume.execution, privateOnly: false });
-        }
-      } finally {
-        await files.remove({ execution: first.execution, privateOnly: false });
-        await files.remove({ execution: sibling.execution, privateOnly: false });
+      const resumed = launch();
+      resumed.files.goOnWith = second.execution;
+      await run(resumed, 'test "$(cat /workspace/file-to-dir)" = again; test ! -e /workspace/opaque/hidden');
+      const final = fileId();
+      expect((await files.publish(resumed.execution, final)).ok).toBe(true);
+
+      await files.remove({ files: [input, result] });
+      expect(await files.hasWorkspace(input)).toBe(true);
+      await files.remove({ execution: second.execution, privateOnly: false });
+      expect(await files.hasWorkspace(result)).toBe(true);
+      await files.remove({ execution: first.execution, privateOnly: false });
+      await files.remove({ execution: resumed.execution, privateOnly: false });
+      await makeStepFiles(configured, helper).remove({ files: [final] });
+      expect(await files.hasWorkspace(result)).toBe(false);
+      expect(await files.hasWorkspace(input)).toBe(false);
+    });
+  },
+  60_000,
+);
+
+dockerTest(
+  "a no-op and a one-file edit each add at most 1 MB to a 100 MB workspace",
+  async () => {
+    await withDocker(async () => {
+      const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
+      const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+      const files = makeStepFiles(configured, helper);
+      const checkout = launch();
+      const data = join(root, "attempts", checkout.execution, "copy", "workspace", "large");
+      const allocated = () => Number(Bun.spawnSync(["du", "-sx", "-B1", root]).stdout.toString().split(/\s/)[0]);
+      expect((await files.prepare(checkout, [])).ok).toBe(true);
+      const written = Bun.spawnSync(["dd", "if=/dev/zero", `of=${data}`, "bs=1000000", "count=98", "status=none"]);
+      expect(written.exitCode).toBe(0);
+      await truncate(data, 100_000_000);
+      let input = fileId();
+      expect((await files.publish(checkout.execution, input)).ok).toBe(true);
+      let before = allocated();
+      expect(before).toBeGreaterThanOrEqual(98_000_000);
+      for (const [command, description] of [
+        ["true", "no-op"],
+        ["printf x > /workspace/small", "one-file edit"],
+      ]) {
+        const step = launch();
+        step.limits.diskMb = 102;
+        step.files.from = input;
+        const prepared = await files.prepare(step, []);
+        if (!prepared.ok || !command) throw new Error("Could not prepare overlay.");
+        expect(prepared.value.mounts.find(({ at }) => at === "/workspace")?.volume).not.toBe(settings.filesVolume);
+        expect(await helper({ mounts: prepared.value.mounts, command: ["sh", "-ec", command], seconds: 20 })).toMatchObject({ code: 0 });
+        await files.sync(step.execution);
+        input = fileId();
+        expect((await files.publish(step.execution, input)).ok).toBe(true);
+        const after = allocated();
+        console.log(`${description} added ${after - before} bytes`);
+        expect(after - before).toBeLessThanOrEqual(1_000_000);
+        const entries = await readdir(join(root, "generations", input, "upper"));
+        expect(entries).toEqual(command === "true" ? [] : ["small"]);
+        before = after;
       }
     });
+  },
+  60_000,
+);
+
+dockerTest(
+  "compacts more than twenty Docker layers by linking files and keeping deletions",
+  async () => {
+    await withDocker(async () => {
+      const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
+      const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+      const files = makeStepFiles(configured, helper);
+      const checkout = launch();
+      const workspace = join(root, "attempts", checkout.execution, "copy", "workspace");
+      expect((await files.prepare(checkout, [])).ok).toBe(true);
+      await mkdir(join(workspace, "directory"));
+      await writeFile(join(workspace, "directory", "gone"), "old");
+      await writeFile(join(workspace, "removed"), "old");
+      let input = fileId();
+      expect((await files.publish(checkout.execution, input)).ok).toBe(true);
+      let inode = 0;
+      let compacted = false;
+      for (let index = 0; index < 22; index++) {
+        const step = launch();
+        step.files.from = input;
+        const prepared = await files.prepare(step, []);
+        if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
+        expect(prepared.value.mounts.find(({ at }) => at === "/workspace")?.volume).not.toBe(settings.filesVolume);
+        const command =
+          index === 0
+            ? "rm -rf /workspace/directory; mkdir /workspace/directory; rm /workspace/removed; printf keep > /workspace/linked"
+            : 'test ! -e /workspace/directory/gone; test ! -e /workspace/removed; test "$(cat /workspace/linked)" = keep';
+        expect(await helper({ mounts: prepared.value.mounts, command: ["sh", "-ec", command], seconds: 20 })).toMatchObject({ code: 0 });
+        await files.sync(step.execution);
+        const previous = input;
+        input = fileId();
+        expect((await files.publish(step.execution, input)).ok).toBe(true);
+        const folder = join(root, "generations", input);
+        if (index === 0) inode = (await stat(join(folder, "upper", "linked"))).ino;
+        const joined = await stat(join(folder, "squashed", "linked")).catch(() => undefined);
+        if (joined) {
+          expect(joined.ino).toBe(inode);
+          compacted = true;
+        }
+        await files.remove({ execution: step.execution, privateOnly: false });
+        await files.remove({ files: [previous] });
+      }
+      expect(compacted).toBe(true);
+    });
+  },
+  120_000,
+);
+
+dockerTest(
+  "Docker falls back to a private copy when the source path cannot be used in overlay options",
+  async () => {
+    const device = `${root},old-volume`;
+    await symlink(root, device);
+    try {
+      await withDocker(
+        async () => {
+          const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
+          const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+          const files = makeStepFiles(configured, helper);
+          const checkout = launch();
+          const input = fileId();
+          const preparedCheckout = await files.prepare(checkout, []);
+          if (!preparedCheckout.ok) throw new Error(preparedCheckout.problems[0]?.text);
+          expect(await helper({ mounts: preparedCheckout.value.mounts, command: ["sh", "-ec", "printf 'old content' > /workspace/data"], seconds: 20 })).toMatchObject({ code: 0 });
+          expect((await files.publish(checkout.execution, input)).ok).toBe(true);
+          const step = launch();
+          step.files.from = input;
+          const prepared = await files.prepare(step, []);
+          expect(prepared).toMatchObject({ ok: true, value: { mounts: expect.arrayContaining([expect.objectContaining({ volume: settings.filesVolume, at: "/workspace" })]) } });
+          const copied = join(root, "attempts", step.execution, "copy", "workspace", "data");
+          expect(await readFile(copied, "utf8")).toBe("old content");
+          const original = join(root, "generations", input, "workspace", "data");
+          expect((await stat(copied)).ino).not.toBe((await stat(original)).ino);
+          const output = fileId();
+          expect((await files.publish(step.execution, output)).ok).toBe(true);
+          expect((await stat(join(root, "generations", output, "workspace", "data"))).ino).toBe((await stat(original)).ino);
+        },
+        [],
+        false,
+        device,
+      );
+    } finally {
+      await unlink(device);
+    }
   },
   60_000,
 );
@@ -688,11 +780,11 @@ test("publish syncs the tree before rename and both parent folders after", async
   const syncDirectory = tree.syncDirectory;
   const watchTree = spyOn(tree, "syncTree").mockImplementation(async (path) => {
     await syncTree(path);
-    events.push(path);
+    events.push(path.toString());
   });
   const watchDirectory = spyOn(tree, "syncDirectory").mockImplementation(async (path) => {
     await syncDirectory(path);
-    events.push(path);
+    events.push(path.toString());
   });
   onPoint((point) => {
     if (point === "runner.renamed") events.push("rename");
@@ -700,7 +792,9 @@ test("publish syncs the tree before rename and both parent folders after", async
   const published = fileId();
   try {
     expect((await files.publish(spec.execution, published)).ok).toBe(true);
-    expect(events).toEqual([root, join(base, "copy"), "rename", base, join(root, "generations")]);
+    const rename = events.indexOf("rename");
+    expect(events.slice(0, rename)).toContain(locked);
+    expect(events.slice(rename - 1)).toEqual([join(base, "copy"), "rename", base, join(root, "generations")]);
     expect(await readFile(join(root, "generations", published, "workspace", "locked", "data"), "utf8")).toBe("safe");
   } finally {
     watchTree.mockRestore();
@@ -820,7 +914,7 @@ dockerTest(
           "run",
           "--rm",
           "--label",
-          "runvo-test=R6",
+          `runvo-test=${testLabel}`,
           "--network",
           "none",
           "--user",

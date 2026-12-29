@@ -102,6 +102,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journal.noted("update") && (spec.kind !== "account_check" || spec.toolCheck)) return no("update", true);
     if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
+    if (spec.files.goOnWith && spec.files.from !== "none" && journal.open().some(({ execution }) => execution === spec.files.goOnWith)) return no("blocked", true);
     for (const { tool, id, folder, host } of spec.tools) {
       if (folderBlocked(id, folder)) return no("blocked");
       const current = journal.noted(`login/${id}`) === folder;

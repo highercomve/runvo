@@ -205,6 +205,7 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
       // The lower tree already occupies disk space outside this attempt.
       // Publication checks the size of the complete merged tree separately.
       const overlay = !explainer && (await overlayInput(attempt));
+      if (overlay) roots.splice(0, 1, join(attempt, "copy", "upper"), join(attempt, "private"), join(attempt, "results"));
       const limit = Math.min(maxStepBytes, explainer?.bytes ?? (overlay ? overlay.limit : maxStepBytes));
       const total: AttemptUsage = { bytes: 0, files: 0, overLimit: false };
       for (const root of roots) {

@@ -1,5 +1,5 @@
 // Used by the runner and sent with the Bun helper. Keep paths in bytes.
-export async function walkFiles(root: string, visit: (path: Buffer, name: Buffer, info: import("node:fs").BigIntStats) => Promise<void>) {
+export async function walkFiles(root: string, visit: (path: Buffer, name: Buffer, info: import("node:fs").BigIntStats) => Promise<void>, leave?: (path: Buffer) => Promise<void>) {
   const fs = await import("node:fs/promises");
   const { constants } = await import("node:fs");
   const slash = Buffer.from("/");
@@ -17,6 +17,7 @@ export async function walkFiles(root: string, visit: (path: Buffer, name: Buffer
       for (const child of children) {
         await walk(Buffer.concat([base, slash, child]), name.length ? Buffer.concat([name, slash, child]) : Buffer.from(child));
       }
+      await leave?.(path);
     } finally {
       await dir?.close();
     }

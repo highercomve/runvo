@@ -93,6 +93,53 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
       fail();
     }
   };
+  const delta = async () => {
+    let linked = false;
+    const child = (parent: Buffer, name: Buffer) => Buffer.concat([parent, Buffer.from("/"), name]);
+    const item = async (path: Buffer) =>
+      fs.lstat(path, { bigint: true }).catch((error: unknown) => {
+        if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
+        return undefined;
+      });
+    const count = (info: import("node:fs").BigIntStats, sign: number) => {
+      entries += sign;
+      if (info.isFile() && info.nlink > 1n) linked = true;
+      if (info.isFile() || info.isSymbolicLink()) bytes += sign * Number(info.size);
+    };
+    const tree = async (path: Buffer, info: import("node:fs").BigIntStats | undefined, sign: number) => {
+      if (!info) return;
+      count(info, sign);
+      if (!info.isDirectory()) return;
+      for (const name of await fs.readdir(path, { encoding: "buffer" })) {
+        const member = child(path, name);
+        await tree(member, await item(member), sign);
+      }
+    };
+    const compare = async (upper: Buffer, before: Buffer, after: Buffer) => {
+      const prev = await item(before);
+      const next = await item(after);
+      if (!prev?.isDirectory() || !next?.isDirectory()) {
+        await tree(before, prev, -1);
+        await tree(after, next, 1);
+        return;
+      }
+      const changes = new Map((await fs.readdir(upper, { encoding: "buffer" })).map((name) => [name.toString("base64"), name]));
+      const visible = new Set((await fs.readdir(after, { encoding: "buffer" })).map((name) => name.toString("base64")));
+      // An opaque directory can hide names without a whiteout for each one.
+      for (const name of await fs.readdir(before, { encoding: "buffer" })) {
+        const key = name.toString("base64");
+        if (!visible.has(key) && !changes.has(key)) {
+          const gone = child(before, name);
+          await tree(gone, await item(gone), -1);
+        }
+      }
+      for (const name of changes.values()) {
+        await compare(child(upper, name), child(before, name), child(after, name));
+      }
+    };
+    await compare(Buffer.from("/upper"), Buffer.from("/before"), Buffer.from("/source"));
+    console.log(linked ? "full" : `${bytes} ${entries}`);
+  };
   try {
     if (mode === "collect") {
       current = "output";
@@ -111,10 +158,16 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
         if (current !== "output" || typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
       }
       await fs.writeFile("/destination/manifest", JSON.stringify(artifacts), { flag: "wx" });
-    } else {
+    } else if (mode === "sanitize") {
+      await walk("/upper", async (_, name, info) => {
+        if (info.isFIFO() || info.isSocket()) await fs.unlink(Buffer.concat([Buffer.from("/source/"), name]));
+      });
+    } else if (mode === "delta") {
+      await delta();
+    } else if (mode !== "probe") {
       await walk("/source", scanned(false));
       current = "";
-      if (mode === "copy" || mode === "snapshot") {
+      if (mode === "copy") {
         const target = "/destination";
         const copy = Bun.spawnSync(["cp", "-a", "--reflink=auto", "--no-preserve=ownership", "--", "/source/.", target], {
           env: { ...process.env, LC_ALL: "C" },
@@ -129,7 +182,9 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
           if (info.isFIFO() || info.isSocket()) await fs.unlink(path);
         });
       } else if (mode === "hash") {
-        console.log(hash.digest("hex"));
+        console.log(`${hash.digest("hex")}\n${bytes} ${entries}`);
+      } else if (mode === "scan") {
+        console.log(`${bytes} ${entries}`);
       }
     }
     console.log(done);
@@ -140,6 +195,6 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
   }
 }
 
-export function helperCommand(mode: "copy" | "collect" | "hash" | "scan" | "snapshot", limit: number): string[] {
+export function helperCommand(mode: "copy" | "collect" | "hash" | "scan" | "probe" | "delta" | "sanitize", limit: number): string[] {
   return ["bun", "-e", `await (${stepFilesHelper.toString()})(${walkFiles.toString()}, ${JSON.stringify(helperDone)}, ${artifactCount});`, mode, String(limit)];
 }

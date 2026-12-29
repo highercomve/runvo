@@ -302,13 +302,25 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
       const alive = facts.flatMap((one) => (one.state === "running" && one.startedAt ? [`${one.id}@${one.startedAt}`] : [])).sort();
       return alive.length ? `${boot.trim()} ${alive.join(",")}` : undefined;
     },
-    helper: async ({ command, mounts, seconds }) => {
+    helper: async ({ command, mounts, seconds, overlayMaintenance }) => {
       if (!helperImage) throw new Error("No image for helper containers is set.");
+      const caps = {
+        compact: ["SYS_ADMIN", "DAC_OVERRIDE", "FOWNER", "CHOWN"],
+        clean: ["DAC_OVERRIDE", "FOWNER"],
+        read: ["DAC_OVERRIDE"],
+      };
       const body = {
         ...locked(command),
         Image: helperImage,
+        ...(overlayMaintenance && { User: "0:0" }),
         Labels: labels,
-        HostConfig: { ...closed, NetworkMode: "none", Mounts: mountsFor(mounts), LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "1" } } },
+        HostConfig: {
+          ...closed,
+          ...(overlayMaintenance && { CapAdd: caps[overlayMaintenance] }),
+          NetworkMode: "none",
+          Mounts: mountsFor(mounts),
+          LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "1" } },
+        },
       };
       return withContainer(docker, body, async (id) => {
         await docker.ask("POST", `/containers/${id}/start`);
