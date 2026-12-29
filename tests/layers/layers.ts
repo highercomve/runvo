@@ -28,6 +28,8 @@ export function problems(root: string, list: Record<string, Package>): string[] 
     const folder = join(root, folderOf(name), "src");
     if (!existsSync(folder)) continue;
     const files = readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx?$/.test(file));
+    const about = join(root, folderOf(name), "package.json");
+    const named: Record<string, string> | undefined = existsSync(about) ? (JSON.parse(readFileSync(about, "utf8")).dependencies ?? {}) : undefined;
     let all = "";
     for (const file of files) {
       const text = readFileSync(join(folder, file), "utf8");
@@ -38,6 +40,9 @@ export function problems(root: string, list: Record<string, Package>): string[] 
         const depth = file.split("/").length - 1;
         if (from.startsWith(".") && (from.match(/\.\.(\/|$)/g)?.length ?? 0) > depth) wrong.push(`${name}/${file} leaves its package with ${from}`);
         if (!from.startsWith("@runvo/")) continue;
+        // Without its name there, the package is missing in the finished images, although everything works here.
+        const needed = from.split("/", 2).join("/");
+        if (!isTest && named && !named[needed] && needed !== `@runvo/${name}`) wrong.push(`${name}/${file} uses ${needed}, which its package.json doesn't name`);
         const target = from.slice(7).split("/")[0]?.replace(/^app-/, "apps/") ?? "";
         if (target === "fakes" ? !isTest : target !== name && !entry.may.includes(target)) wrong.push(`${name}/${file} imports ${from}`);
       }

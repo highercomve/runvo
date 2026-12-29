@@ -157,6 +157,7 @@
     "packages/connectors": {
       "name": "@runvo/connectors",
       "dependencies": {
+        "@runvo/core": "workspace:*",
         "@runvo/ports": "workspace:*",
       },
     },

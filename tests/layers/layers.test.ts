@@ -34,3 +34,8 @@ test("a client that reaches the server side, a loop, an unknown package and a mi
   expect(problems(small({ core: "" }), { core: entry(["api"]), api: entry(["core"]) })).toContain("loop: core > api > core");
   expect(problems(small({ core: "", more: "" }), { core: entry([], [["Rules", "M1a", ""]]) })).toEqual(["packages/more is in no layer", "core has no interface Rules"]);
 });
+test("a package that is used without being named as a dependency is found", () => {
+  const root = small({ core: "", db: 'import "@runvo/core";' });
+  writeFileSync(join(root, "packages/db/package.json"), JSON.stringify({ dependencies: { "@runvo/api": "workspace:*" } }));
+  expect(problems(root, { core: entry([]), db: entry(["core"]) })).toEqual(["db/index.ts uses @runvo/core, which its package.json doesn't name"]);
+});
