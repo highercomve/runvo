@@ -44,7 +44,7 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
     if (!picked) return;
     const replacement = token.trim();
     void act(
-      () => client.call("notification.telegram_save", { projects: picked.projects, notices: picked.notices, ...(replacement && { token: replacement }) }),
+      () => client.call("notification.telegram_save", { projects: picked.projects, notices: picked.notices, protect: picked.protect, ...(replacement && { token: replacement }) }),
       () => {
         setDraft(undefined);
         setToken("");
@@ -54,9 +54,13 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
     );
   }
 
+  function change(patch: Partial<TelegramPreferences>) {
+    if (picked) setDraft({ projects: picked.projects, notices: picked.notices, protect: picked.protect, ...patch });
+  }
+
   function projectChanged(id: ProjectId, on: boolean) {
     if (!picked || picked.projects === "all") return;
-    setDraft({ notices: picked.notices, projects: on ? [...picked.projects, id] : picked.projects.filter((item) => item !== id) });
+    change({ projects: on ? [...picked.projects, id] : picked.projects.filter((item) => item !== id) });
   }
 
   return (
@@ -100,7 +104,7 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                       <input
                         type="checkbox"
                         checked={picked.notices.includes(kind)}
-                        onChange={(event) => setDraft({ projects: picked.projects, notices: event.target.checked ? [...picked.notices, kind] : picked.notices.filter((notice) => notice !== kind) })}
+                        onChange={(event) => change({ notices: event.target.checked ? [...picked.notices, kind] : picked.notices.filter((notice) => notice !== kind) })}
                       />
                       {labels[kind]}
                     </label>
@@ -109,7 +113,7 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                 <fieldset className="space-y-1" disabled={busy}>
                   <legend className="font-medium">Projects</legend>
                   <label className="flex min-h-8 items-center gap-2">
-                    <input type="checkbox" checked={picked.projects === "all"} onChange={(event) => setDraft({ notices: picked.notices, projects: event.target.checked ? "all" : [] })} />
+                    <input type="checkbox" checked={picked.projects === "all"} onChange={(event) => change({ projects: event.target.checked ? "all" : [] })} />
                     All projects
                   </label>
                   {picked.projects !== "all" &&
@@ -121,6 +125,15 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                       </label>
                     ))}
                 </fieldset>
+                <div>
+                  <label className="flex min-h-8 items-center gap-2">
+                    <input type="checkbox" disabled={busy} checked={picked.protect !== false} onChange={(event) => change({ protect: event.target.checked })} />
+                    Protect messages
+                  </label>
+                  <p className="text-sm" style={{ color: "var(--muted)" }}>
+                    Telegram then blocks screenshots, copying and forwarding. A change applies to new messages.
+                  </p>
+                </div>
                 <button className="btn btn-primary min-h-11" type="submit" disabled={busy || (!token.trim() && !draft)}>
                   Save Telegram settings
                 </button>

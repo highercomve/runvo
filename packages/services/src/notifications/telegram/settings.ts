@@ -82,6 +82,7 @@ export function telegramSettings(ports: Ports): TelegramSettingsActions {
         return ok({
           projects: availableProjects(tx, row?.projects ?? defaults.projects),
           notices: row?.notices ?? defaults.notices,
+          protect: row?.protect !== false,
           saved: Boolean(row?.sealed),
           on: row?.on ?? false,
           standby: standby(tx),
@@ -104,7 +105,7 @@ export function telegramSettings(ports: Ports): TelegramSettingsActions {
       }
       return store.change((tx) => {
         const old = botOf(tx);
-        const preferences = { projects: availableProjects(tx, chosen.projects), notices: [...new Set(chosen.notices)] };
+        const preferences = { projects: availableProjects(tx, chosen.projects), notices: [...new Set(chosen.notices)], protect: chosen.protect ?? old?.protect };
         const fresh = { id: BOT, generation: clock.newId(), on: false };
         const row = sealed ? { ...fresh, ...preferences, sealed, on: !standby(tx) && !telegram?.development && (!old?.sealed || old.on) } : { ...(old ?? fresh), ...preferences };
         if (old) tx.table("telegram_bot").replace(old, row);
@@ -129,7 +130,7 @@ export function telegramSettings(ports: Ports): TelegramSettingsActions {
       });
     },
     async "notification.telegram_remove"() {
-      return change((row) => ({ id: BOT, generation: clock.newId(), on: false, projects: row.projects, notices: row.notices }));
+      return change((row) => ({ id: BOT, generation: clock.newId(), on: false, projects: row.projects, notices: row.notices, protect: row.protect }));
     },
     async "notification.telegram_unlink"() {
       return change((row) => ({ ...row, generation: clock.newId(), deliveryGeneration: undefined, account: undefined, pairing: undefined }));

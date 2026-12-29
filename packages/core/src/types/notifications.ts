@@ -37,7 +37,12 @@ export type WebhookMessage = {
 
 export const telegramNotices = ["failed", "unclear", "waiting", "succeeded"] as const;
 export type TelegramNotice = (typeof telegramNotices)[number];
-export type TelegramPreferences = { projects: "all" | ProjectId[]; notices: TelegramNotice[] };
+export type TelegramPreferences = {
+  projects: "all" | ProjectId[];
+  notices: TelegramNotice[];
+  /** Telegram blocks screenshots, copying and forwarding of these messages. Missing means yes. */
+  protect?: boolean;
+};
 export type TelegramSettings = TelegramPreferences & {
   saved: boolean;
   on: boolean;

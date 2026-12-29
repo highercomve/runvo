@@ -345,7 +345,7 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
     const remotes = new Set([...(row.copies ?? []), ...(row.remote === undefined ? [] : [row.remote])]);
     let reply: TelegramResult<number | true> | undefined;
     if (row.callback) reply = await bot.channel.acknowledge(row.callback, shorten(text, 180));
-    else if (!remotes.size) reply = await bot.channel.send(saved.account.id, text, buttons);
+    else if (!remotes.size) reply = await bot.channel.send(saved.account.id, text, buttons, saved.protect !== false);
     else {
       for (const remote of remotes) {
         reply = await bot.channel.update(saved.account.id, remote, text, buttons);

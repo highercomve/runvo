@@ -23,6 +23,7 @@ function appServer() {
     on: false,
     standby: false,
     development: false,
+    protect: true,
     notices: ["failed", "unclear", "waiting"],
     projects: "all" as "all" | string[],
     account: undefined as { id: string; name: string } | undefined,
@@ -74,7 +75,7 @@ function appServer() {
           return ok(bot);
         case "/api/notification.telegram_save": {
           const { input } = await request.json();
-          bot = { ...bot, saved: true, on: true, notices: input.notices, projects: input.projects };
+          bot = { ...bot, saved: true, on: true, notices: input.notices, projects: input.projects, protect: input.protect };
           changed();
           return ok(null);
         }
@@ -315,8 +316,12 @@ for (const width of [360, 1400]) {
       await panel.getByRole("checkbox", { name: "Run succeeded" }).press("Space");
       await panel.getByRole("checkbox", { name: "All projects" }).press("Space");
       await panel.getByRole("checkbox", { name: "Build project" }).press("Space");
+      const protect = panel.getByRole("checkbox", { name: "Protect messages" });
+      expect(await protect.isChecked()).toBe(true);
+      await protect.press("Space");
       await panel.getByRole("button", { name: "Save Telegram settings" }).press("Enter");
       await panel.getByText("Telegram is on.").waitFor();
+      expect(await protect.isChecked()).toBe(false);
       expect(await panel.getByLabel("Replace bot token").inputValue()).toBe("");
       expect(await panel.getByRole("checkbox", { name: "Build project" }).isChecked()).toBe(true);
       await panel.getByRole("button", { name: "Test", exact: true }).press("Enter");

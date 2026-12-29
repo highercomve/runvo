@@ -265,6 +265,27 @@ test("Telegram pairing expires, locks after five wrong attempts, uses the code o
   expect(f.store.read((tx) => tx.table("telegram_updates").find())).toHaveLength(2);
 });
 
+test("messages are protected until the owner says otherwise, and the choice survives other settings and a new bot", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const protectedNow = async () => {
+    const count = f.remote.sent.length;
+    f.remote.text("/help");
+    await f.until(() => f.remote.sent.length > count, "help");
+    return f.remote.sent.at(-1)?.protect_content;
+  };
+  expect(use(await f.call("notification.telegram_status", {})).protect).toBe(true);
+  expect(await protectedNow()).toBe(true);
+  use(await f.call("notification.telegram_save", { projects: "all", notices: ["failed"], protect: false }));
+  expect(await protectedNow()).toBe(false);
+  use(await f.call("notification.telegram_save", { projects: "all", notices: ["waiting"] }));
+  expect(await protectedNow()).toBe(false);
+  use(await f.call("notification.telegram_remove", {}));
+  use(await f.call("notification.telegram_save", { token: f.token, projects: "all", notices: [] }));
+  expect(use(await f.call("notification.telegram_status", {})).protect).toBe(false);
+});
+
 test("Telegram batches waits and endings, honors selected projects and step notify, and excludes text from untrusted runs and strangers", async () => {
   const f = await fixture();
   f.start();

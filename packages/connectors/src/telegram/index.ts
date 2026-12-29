@@ -35,7 +35,6 @@ const contents = (to: string, text: string, buttons: TelegramButton[]) => ({
   text,
   link_preview_options: { is_disabled: true },
   reply_markup: keyboard(buttons),
-  protect_content: true,
 });
 const truth = (value: unknown) => (value === true ? true : undefined);
 
@@ -76,7 +75,7 @@ export function telegramConnect(fetchApi: (url: string, init: RequestInit) => Pr
       deleteWebhook: () => call("deleteWebhook", {}, truth),
       updates: (offset) =>
         call("getUpdates", { offset, timeout: 25, allowed_updates: ["message", "callback_query"] }, (value) => (Array.isArray(value) ? value.flatMap(readUpdate) : undefined), 32_000),
-      send: (to, text, buttons) => call("sendMessage", contents(to, text, buttons), (value) => integer(record(value).message_id)),
+      send: (to, text, buttons, protect) => call("sendMessage", { ...contents(to, text, buttons), protect_content: protect }, (value) => integer(record(value).message_id)),
       update: (to, message, text, buttons) =>
         call("editMessageText", { ...contents(to, text, buttons), message_id: message }, (value) => (value === true || integer(record(value).message_id) !== undefined ? true : undefined)),
       acknowledge: (id, text) => call("answerCallbackQuery", { callback_query_id: id, text }, truth),
