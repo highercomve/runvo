@@ -21,8 +21,9 @@ test("only the owner starts an approved idea, and its run and answer stay with i
   if (!project) throw new Error("Missing project");
   const entry = { title: "Cache packages", appliesWhen: "When building", body: "Keep the package cache." };
   const idea = take(await knowledge["knowledge.save"](who, { project, kind: "idea", entry }, request("save")));
+  take(await knowledge["knowledge.save"](who, { project, kind: "lesson", entry: { ...entry, title: "Not an idea" } }, request("lesson")));
   const board = async () => take(await knowledge["knowledge.ideas"](who, { project }, request("board")));
-  expect((await board()).map(({ column }) => column)).toEqual(["approved"]);
+  expect((await board()).map(({ column, title }) => [column, title])).toEqual([["approved", "Cache packages"]]);
   expect(take(await knowledge["knowledge.ideas"](who, { project: null }, request("global")))).toEqual([]);
   const start = { id: idea.id, pipeline: target, version: 1, inputs: { title: "A changed title" } };
   expect(await services.door.handle({ caller: who, listener: "local", address: "local" }, "knowledge.idea_start", start, request("unsigned"))).toMatchObject({ ok: false });
@@ -36,7 +37,14 @@ test("only the owner starts an approved idea, and its run and answer stay with i
   expect(await board()).toMatchObject([{ column: "building", runs: [{ id: run, removed: false }] }]);
   const pull = "https://github.com/runvo/runvo/pull/40";
   const link = (change: string) => knowledge["knowledge.idea_link"](who, { id: idea.id, run, change }, request(change));
-  expect(await link("javascript:alert(1)")).toMatchObject({ ok: false });
+  for (const address of [
+    "javascript:alert(1)",
+    "https://github.com.example.org/runvo/runvo/pull/40",
+    "https://example.org/runvo/runvo/pull/40",
+    "https://user@github.com/runvo/runvo/pull/40",
+    `${pull}?next=x`,
+  ])
+    expect(await link(address)).toMatchObject({ ok: false });
   take(await link(pull));
   expect(await board()).toMatchObject([{ runs: [{ changes: [{ url: pull, merged: false }] }] }]);
   const mark = (done: boolean) => knowledge["knowledge.idea_done"](who, { id: idea.id, done }, request(String(done)));
@@ -49,7 +57,9 @@ test("only the owner starts an approved idea, and its run and answer stay with i
   expect(await board()).toMatchObject([{ column: "building", runs: [{ id: run, removed: true, changes: [{ url: pull }] }] }]);
   const detail = take(await knowledge["knowledge.get"](who, { id: idea.id }, request("detail")));
   expect(detail.ideaAnswers).toMatchObject([{ verdict: "yes", sentence: "The cache made builds faster." }]);
-  expect(world.store.read((tx) => tx.table("audit").find({ about: idea.id })).map(({ action }) => action)).toContain("knowledge.idea_answer");
+  expect(world.store.read((tx) => tx.table("audit").find({ about: idea.id })).map(({ action }) => action)).toEqual(
+    expect.arrayContaining(["knowledge.idea_start", "knowledge.idea_link", "knowledge.idea_done", "knowledge.idea_answer"]),
+  );
 });
 
 test("publishing any step's output and a split artifact connects both requests and keeps them when files are deleted", async () => {
@@ -98,6 +108,15 @@ test("publishing any step's output and a split artifact connects both requests a
   take(await edit(corrected));
   expect((await board())[0]?.runs[0]?.changes.map(({ url }) => url)).toEqual([corrected, merge, manual]);
   take(await edit(""));
+  const freed = (spaceFreedAt?: number) =>
+    world.store.change((tx) => {
+      const row = tx.table("runs").get(run);
+      if (row) tx.table("runs").replace(row, { ...row, spaceFreedAt });
+    });
+  freed(world.clock.now());
+  expect((await board())[0]?.runs[0]?.removed).toBe(true);
+  freed();
+  expect((await board())[0]?.runs[0]?.removed).toBe(false);
   world.store.change((tx) => {
     const artifact = tx.table("artifacts").get(file);
     if (!artifact) throw new Error("Missing saved file");
