@@ -598,6 +598,31 @@ async function runningLearner(lab: Awaited<ReturnType<typeof setup>>) {
   return { execution, answer };
 }
 
+test("the logs of the last 30 sessions are kept, older sessions keep only their result", async () => {
+  const lab = await setup();
+  await lab.run();
+  take(await lab.config(settings));
+  const now = lab.clock.now();
+  const old = Array.from({ length: 30 }, () => id<"execution">().parse(lab.clock.newId()));
+  lab.store.change((tx) => {
+    for (const [age, session] of old.entries()) {
+      const at = now - (age + 1) * 86_400_000;
+      const log = [{ at, stream: "out" as const, text: "Agent ready.", position: 0 }];
+      tx.table("learning_sessions").add({ id: session, project: lab.site, at, settings, result: { id: session, at, state: "done", runs: 1, suggestions: [] }, active: false, execution: session, log });
+    }
+  });
+  take(await lab.start());
+  const kept = lab.store.read((tx) => old.map((session) => tx.table("learning_sessions").get(session)?.log.length));
+  expect(kept).toEqual([...Array(29).fill(1), 0]);
+  const oldest = old.at(-1);
+  if (!oldest) throw new Error("No session.");
+  expect(take(await lab.services().knowledge["knowledge.learning_log"](who, { project: lab.site, execution: oldest }, lab.next()))).toMatchObject({
+    result: { state: "done", runs: 1 },
+    log: [],
+    note: "Only the last 30 logs are kept.",
+  });
+});
+
 test("project pause leaves a running learner to finish", async () => {
   const lab = await setup({ holds: true });
   const { answer } = await runningLearner(lab);

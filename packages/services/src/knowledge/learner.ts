@@ -38,6 +38,8 @@ type Actions = Pick<Knowledge, "knowledge.learning" | "knowledge.learning_save" 
 const defaults: LearningSettings = { on: false, time: "09:00", zone: "UTC", choice: { kind: "default" } };
 const WAIT = 1000;
 const TEN_MINUTES = 600_000;
+/** A log has up to 60 KB, and there is one a day. */
+const LOGS_KEPT = 30;
 const missing = () => refuse("not_found", "There is no such project.");
 const badAnswer = "The learner gave an answer that could not be used.";
 const full = "This project already has 20 suggestions waiting in the Inbox.";
@@ -154,6 +156,9 @@ function enqueue(tx: Tx, ports: Ports, learner: Learner, reason?: string) {
   const skip = reason ?? (learningInboxFull(tx, learner.id) ? full : undefined);
   const result: LearningResult = { at: now, state: skip ? "skipped" : "running", runs: 0, suggestions: [], ...(skip && { reason: skip }) };
   if (!skip) {
+    const sessions = tx.table("learning_sessions");
+    const ended = sessions.find({ project: learner.id }).sort((a, b) => b.at - a.at);
+    for (const old of ended.slice(LOGS_KEPT - 1)) if (old.log.length) sessions.replace(old, { ...old, log: [], note: `Only the last ${LOGS_KEPT} logs are kept.` });
     const id = executionId(clock);
     result.id = id;
     tx.table("learning_sessions").add({ id, project: learner.id, at: now, settings: learner.settings, result, active: true, execution: id, log: [] });
