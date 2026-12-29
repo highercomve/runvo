@@ -15,6 +15,8 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const helloExample = {
   name: "Hello",
+  group: "Start small",
+  needs: [],
   about: "One script step that prints a line.",
   yaml: "version: 1\nname: Hello\nsteps:\n  - id: greet\n    type: script\n    image: alpine:3.22\n    run: echo hi\n",
 };

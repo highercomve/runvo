@@ -231,6 +231,15 @@ export type WebCall = {
   canStart?: boolean;
 };
 export type RunStart = Omit<WebCall, "inputs"> & { follows: c.RunId };
+export type ExampleNeed = { kind: "agent" | "connection" | "secret" | "tool" | "repository"; name: string; missing: boolean };
+export type PipelineExample = {
+  name: string;
+  about: string;
+  yaml: string;
+  group: string;
+  needs: ExampleNeed[];
+  offer?: "weekly" | "pull_request";
+};
 export type TriggerView = {
   id: c.TriggerId;
   pipeline: c.PipelineId;
@@ -311,7 +320,7 @@ export interface Outputs {
   "pipeline.decide_proposal": PipelineProposalStatus;
   "pipeline.save": PipelineView;
   "pipeline.delete": null;
-  "pipeline.examples": { name: string; about: string; yaml: string }[];
+  "pipeline.examples": PipelineExample[];
   "pipeline.save_inputs": PipelineView;
   "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
   "start.get": StartCheck;

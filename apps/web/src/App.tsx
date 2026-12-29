@@ -1,3 +1,4 @@
+import type { PipelineExample } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
@@ -13,6 +14,7 @@ import { HomePage } from "./HomePage";
 import { InboxPage } from "./InboxPage";
 import { KeysPage } from "./KeysPage";
 import { MemoriesPage } from "./MemoriesPage";
+import { NewPipelinePage } from "./NewPipelinePage";
 import { NotificationsPage } from "./NotificationsPage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
@@ -345,23 +347,37 @@ function buildRouter(client: Client, device: Device) {
   const newPipelineRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/projects/$projectId/pipelines/new",
-    validateSearch: proposalSearch,
+    validateSearch: (search: Record<string, unknown>) => ({ ...proposalSearch(search), example: typeof search.example === "string" ? search.example : undefined }),
     component: function NewPipelineRoute() {
       const navigate = useNavigate();
       const { projectId } = newPipelineRoute.useParams();
+      const { proposal, example } = newPipelineRoute.useSearch();
+      const onHome = () => void navigate({ to: "/" });
+      const onBack = () => void navigate({ to: "/projects/$projectId", params: { projectId } });
+      const onSaved = (id: c.PipelineId, offer?: PipelineExample["offer"]) => {
+        savedNotes.set(id, "Saved.");
+        void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id }, search: { offer } });
+      };
+      const props = { client, device, projectId: projectId as c.ProjectId, onHome, onBackToProject: onBack, onOpenAgents: () => void navigate({ to: "/agents" }) };
+      if (proposal || example === "empty") return <ProposalEditor {...props} proposalId={proposal} onSaved={onSaved} />;
       return (
-        <ProposalEditor
-          proposalId={newPipelineRoute.useSearch().proposal}
+        <NewPipelinePage
+          key={projectId}
           client={client}
-          device={device}
-          projectId={projectId as c.ProjectId}
-          onHome={() => void navigate({ to: "/" })}
-          onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
-          onSaved={(id) => {
-            savedNotes.set(id, "Saved.");
-            void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
-          }}
-          onOpenAgents={() => void navigate({ to: "/agents" })}
+          project={props.projectId}
+          {...(example && { selected: example })}
+          onHome={onHome}
+          onBack={onBack}
+          onChoose={(name) => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId }, search: { proposal: undefined, example: name } })}
+          editor={(copy) => (
+            <EditorPage
+              key={copy.name}
+              {...props}
+              example={copy}
+              onSaved={(id) => onSaved(id, copy.offer)}
+              onBack={() => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId }, search: { proposal: undefined, example: undefined } })}
+            />
+          )}
         />
       );
     },
@@ -420,6 +436,7 @@ function buildRouter(client: Client, device: Device) {
   const pipelineRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/projects/$projectId/pipelines/$pipelineId",
+    validateSearch: (search: Record<string, unknown>): { offer?: PipelineExample["offer"] } => (search.offer === "weekly" || search.offer === "pull_request" ? { offer: search.offer } : {}),
     component: function PipelineRoute() {
       const navigate = useNavigate();
       const { projectId, pipelineId } = pipelineRoute.useParams();
@@ -436,6 +453,7 @@ function buildRouter(client: Client, device: Device) {
           projectId={projectId as c.ProjectId}
           pipelineId={pid}
           initialSavedNote={initialSavedNote}
+          exampleOffer={pipelineRoute.useSearch().offer}
           onHome={() => void navigate({ to: "/" })}
           onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onEdit={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId/edit", params: { projectId, pipelineId } })}

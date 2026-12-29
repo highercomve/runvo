@@ -7,7 +7,7 @@ import { box } from "./box";
 import { agentFields, approvalFields, common, fixedChoices, fixFields, groupFields, pipelineFields, scriptFields } from "./editorFields";
 import type { Device, Drawing, EditorScreen, Field } from "./interfaces";
 
-export type EditorInput = { project: c.ProjectId; pipeline?: c.PipelineId; copy?: c.PipelineId; yaml?: string; proposal?: boolean; proposalId?: c.ProposalId };
+export type EditorInput = { project: c.ProjectId; pipeline?: c.PipelineId; copy?: c.PipelineId; example?: string; yaml?: string; proposal?: boolean; proposalId?: c.ProposalId };
 
 function selected(pipeline: c.Pipeline, picked?: c.StepName): c.Step | c.Group | c.Pipeline {
   if (!picked) return pipeline;
@@ -80,7 +80,7 @@ function conditionChoices(pipeline: c.Pipeline, picked?: c.StepName): api.Choice
 
 const initialYaml = `version: 1\nname: New pipeline\nsteps:\n  - id: first\n    type: script\n    image: alpine:3\n    run: echo Hello\n`;
 const draftKey = (input: EditorInput, id?: c.PipelineId) =>
-  `runvo:editor:${input.project}:${input.proposalId ? `proposal:${input.proposalId}` : (id ?? input.pipeline ?? (input.copy ? `copy:${input.copy}` : "new"))}`;
+  `runvo:editor:${input.project}:${input.proposalId ? `proposal:${input.proposalId}` : (id ?? input.pipeline ?? (input.copy ? `copy:${input.copy}` : input.example ? `example:${input.example}` : "new"))}`;
 type Draft = { yaml: string; basedOn?: number };
 function readDraft(raw: string | undefined): Draft | undefined {
   if (!raw) return undefined;
@@ -358,7 +358,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
   };
 
   const inspect = (keepLast = true) => {
-    const read = pipelineText.read(yaml);
+    const read = pipelineText.read(yaml, input.example ? { draft: true } : undefined);
     if (!read.ok) {
       yamlBroken = read.problems[0];
       localProblems = read.problems;

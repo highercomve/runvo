@@ -124,11 +124,15 @@ steps:
         run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens tests/models
       - id: services
         type: script
-        image: "oven/bun:1.5.0"
+        image: "node:24"
         continue_on_error: true
         retry: 1
         resources: { memory: 3g }
-        run: TMPDIR=/dev/shm bun test --timeout 120000 packages/services
+        run: |
+          set -e
+          npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+          export PATH="/tmp/bun/node_modules/.bin:$PATH"
+          TMPDIR=/dev/shm bun test --timeout 120000 packages/services
       - id: programs
         type: script
         image: "oven/bun:1.5.0"

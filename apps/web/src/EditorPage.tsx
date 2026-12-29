@@ -1,4 +1,4 @@
-import type { PipelineProposal } from "@runvo/api";
+import type { PipelineExample, PipelineProposal } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Device, openEditor, showHiddenChars } from "@runvo/screens";
@@ -38,22 +38,39 @@ export type EditorPageProps = {
   pipelineId?: c.PipelineId;
   copyId?: c.PipelineId;
   proposal?: PipelineProposal;
+  example?: PipelineExample;
   onHome: () => void;
   onBackToProject: () => void;
+  onBack?: () => void;
   onSaved: (id: c.PipelineId) => void;
   onOpenAgents?: () => void;
 };
 
-export function EditorPage({ client, device, projectId, pipelineId, copyId, proposal, onHome, onBackToProject, onSaved, onOpenAgents }: EditorPageProps) {
+export function EditorPage({
+  client,
+  device,
+  projectId,
+  pipelineId,
+  copyId,
+  proposal,
+  example: initialExample,
+  onHome,
+  onBackToProject,
+  onBack = onBackToProject,
+  onSaved,
+  onOpenAgents,
+}: EditorPageProps) {
+  const [example] = useState(initialExample);
   const { screen, state } = useScreen(
     () =>
       openEditor(client, device, {
         project: projectId,
         ...(pipelineId && { pipeline: pipelineId }),
         ...(copyId && { copy: copyId }),
+        ...(example && { example: example.name, yaml: example.yaml }),
         ...(proposal && { proposal: true, proposalId: proposal.id, yaml: proposal.yaml }),
       }),
-    [client, device, projectId, pipelineId, copyId, proposal?.id, proposal?.yaml],
+    [client, device, projectId, pipelineId, copyId, proposal?.id, proposal?.yaml, example?.name, example?.yaml],
   );
   const liveState = useWatched(client.live.state);
   const offline = liveState !== "connected";
@@ -153,7 +170,7 @@ export function EditorPage({ client, device, projectId, pipelineId, copyId, prop
           </>
         }
         right={
-          <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBackToProject)}>
+          <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBack)}>
             Back
           </button>
         }
@@ -262,7 +279,7 @@ export function EditorPage({ client, device, projectId, pipelineId, copyId, prop
         </>
       }
       right={
-        <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBackToProject)}>
+        <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBack)}>
           Back
         </button>
       }

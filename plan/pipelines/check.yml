@@ -26,9 +26,13 @@ steps:
         run: bun test packages/core packages/db packages/screens
       - id: services
         type: script
-        image: "oven/bun:1.5.0"
+        image: "node:24"
         resources: { memory: 2g }
-        run: bun test packages/services
+        run: |
+          set -e
+          npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+          export PATH="/tmp/bun/node_modules/.bin:$PATH"
+          TMPDIR=/dev/shm bun test packages/services
       - id: programs
         type: script
         image: "oven/bun:1.5.0"
