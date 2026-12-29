@@ -214,6 +214,19 @@ test("Telegram tests a sealed token, reports plain errors and switches, replaces
   expect(await f.status()).toMatchObject({ saved: false, on: false });
 });
 
+test("a new token ends every use of the old one", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  expect(new Set(f.remote.tokens)).toEqual(new Set([f.token]));
+  const next = `20000:${"b".repeat(35)}`;
+  use(await f.call("notification.telegram_save", { token: next, projects: "all", notices: ["waiting"] }));
+  const before = f.remote.tokens.length;
+  await f.until(() => f.remote.tokens.length > before + 1, "polls with the new token");
+  expect(new Set(f.remote.tokens.slice(before))).toEqual(new Set([next]));
+  expect((await f.status()).account).toBeUndefined();
+});
+
 test("Telegram pairing expires, locks after five wrong attempts, uses the code once and only serves the numeric account in DMs", async () => {
   const f = await fixture();
   f.start();
@@ -264,13 +277,21 @@ test("Telegram batches waits and endings, honors selected projects and step noti
   const script = lastStep.replace("ship", "build");
   const unclear = await f.launch(script);
   const failed = await f.launch(script);
+  use(await f.call("secret.save", { project: f.project, name: "DEPLOY", value: "a-secret-of-the-owner" }));
   const bad = await f.launch(script, { trust: "untrusted", name: "Untrusted title" });
   const stranger = await f.launch(script, { stranger: true, name: "Stranger title" });
   f.store.change((tx) => {
     use(f.services.runs.apply(tx, unclear.run, { is: "admitted", attempt: unclear.attempt }));
     use(f.services.runs.apply(tx, unclear.run, { is: "ended", attempt: unclear.attempt, ending: { known: false } }));
     for (const item of [failed, bad, stranger])
-      use(f.services.runs.apply(tx, item.run, { is: "refused", attempt: item.attempt, again: false, reason: `problem **plain** ${f.token}\u202e ${Buffer.from(f.token).toString("base64")}` }));
+      use(
+        f.services.runs.apply(tx, item.run, {
+          is: "refused",
+          attempt: item.attempt,
+          again: false,
+          reason: `problem a-secret-of-the-owner **plain** ${f.token}\u202e ${Buffer.from(f.token).toString("base64")}`,
+        }),
+      );
   });
   await f.until(() => f.remote.sent.length === 2, "batched Telegram notice");
   const notice = f.remote.sent[1]?.text ?? "";
@@ -278,13 +299,60 @@ test("Telegram batches waits and endings, honors selected projects and step noti
   expect(notice).toContain("The step\x27s result is unclear.");
   expect(notice).toContain("Run stopped as unclear");
   expect(notice).toContain("Run failed");
-  expect(notice).toContain("problem **plain** ***[U+202E]");
+  expect(notice).toMatch(/problem \*+ \*\*plain\*\* \*\*\*\[U\+202E\]/);
   expect(notice.match(/problem/g)).toHaveLength(1);
   expect(notice).toContain(`https://runvo.example/runs/${stranger.run}`);
-  for (const excluded of ["Waiting skipped", "Other project", "Untrusted title", "Stranger title", f.token, Buffer.from(f.token).toString("base64")]) expect(notice.includes(excluded)).toBe(false);
+  for (const excluded of ["Waiting skipped", "Other project", "Untrusted title", "Stranger title", "a-secret-of-the-owner", f.token, Buffer.from(f.token).toString("base64")])
+    expect(notice.includes(excluded)).toBe(false);
   expect(f.remote.sent[1]).toMatchObject({ link_preview_options: { is_disabled: true } });
   await f.tick(5000);
   expect(f.remote.sent).toHaveLength(2);
+});
+
+test("a step sends at most one Telegram message a minute, and none about what is answered before", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const waiting = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Ask something" }');
+  const ask = (text: string) =>
+    f.store.change((tx) => {
+      const user = tx.table("users").find()[0]?.id;
+      if (!user) throw new Error("No owner");
+      return f.services.inbox.ask(tx, { run: waiting.run, attempt: waiting.attempt, kind: "question", text, mayAnswer: [user] });
+    });
+  ask("First question?");
+  await f.until(() => f.remote.sent.length === 2, "first question");
+  const second = ask("Second question?");
+  await f.tick(10_000);
+  ask("Third question?");
+  await f.tick(10_000);
+  expect(f.remote.sent).toHaveLength(2);
+  f.store.change((tx) => f.services.inbox.close(tx, second, "cancelled"));
+  await f.tick(50_000);
+  await f.until(() => f.remote.sent.length === 3, "the others a minute later");
+  expect(f.remote.sent[2]?.text).toContain("Third question?");
+  const alone = ask("Fourth question?");
+  f.store.change((tx) => f.services.inbox.close(tx, alone, "cancelled"));
+  await f.tick(70_000);
+  await f.tick();
+  expect(f.remote.sent).toHaveLength(3);
+});
+
+test("an approval says when its message quotes earlier steps", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  await f.launch(waitStep);
+  await f.until(() => f.remote.sent.length === 2, "plain approval");
+  expect(f.remote.sent[1]?.text).toContain("\nApproval: Ship this?");
+  const quoting = await f.launch(waitStep);
+  f.store.change((tx) => {
+    const run = tx.table("runs").get(quoting.run);
+    const steps = run?.facts.compiled.steps.map((entry) => (entry.step.type === "approval" ? { ...entry, step: { ...entry.step, message: "Review says: ${{ steps.review.output }}" } } : entry));
+    if (run && steps) tx.table("runs").replace(run, { ...run, facts: { ...run.facts, compiled: { ...run.facts.compiled, steps } } });
+  });
+  await f.until(() => f.remote.sent.length === 3, "quoting approval");
+  expect(f.remote.sent[2]?.text).toContain("\nApproval, with text that earlier steps wrote: ");
 });
 
 test("Telegram uses full approval results, only links for long approvals, and edits buttons away when a request closes", async () => {
@@ -404,8 +472,9 @@ test("Telegram doesn't poll in development or standby, stays quiet on idle polls
   expect(f.remote.polled).toEqual([]);
   f.store.change((tx) => tx.table("settings").add({ id: "standby", value: { originals: [] } }));
   f.start();
-  await f.tick(3000);
-  expect(f.remote.polled).toEqual([]);
+  // Each tick lets the loop go on by one answer: a poll would show within a few.
+  for (let i = 0; i < 12; i++) await f.tick(3000);
+  expect(f.remote.methods).toEqual([]);
   f.store.change((tx) => tx.table("settings").remove("standby"));
   await f.until(() => f.remote.polled.length === 1, "live poll");
   f.remote.idle();

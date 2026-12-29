@@ -1,21 +1,23 @@
-import { type Activity, ok, type RunId, reached, refuse, runRules } from "@runvo/core";
+import { type Activity, accessRules, type ModelPick, modelChoiceKey, notificationRules, ok, id as parseId, type RunId, reached, refuse, runRules } from "@runvo/core";
 import { given } from "@runvo/ports";
 import { activityId } from "../agents/line";
 import { modelOffered } from "../agents/steps";
-import { explainerMask } from "../connections";
+import { explainerMask, maskRunText } from "../connections";
 import type { Make, Runs } from "../interfaces";
 import { telegramChange } from "../notifications/telegram/decisions";
-import { ownerOf } from "../people";
+import { allowsPipeline, ownerOf } from "../people";
 import { unfinished } from "../projects";
 import { queueKeyOf } from "../queue";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
-import { addJobs, apply, readyLogin, unfinishedRuns } from "./change";
+import { addJobs, apply, lastThatRan, readyLogin, unfinishedRuns } from "./change";
 import { runEnding, saveRun } from "./ending";
 import { pressExplanation, stopExplanation } from "./explainer";
 import { stepGiven } from "./given";
-import { advanceQueue, arriveQueue } from "./queue";
+import { pickAfterQuota, refreshQuotaChoice } from "./modelPick";
+import { readRunPage } from "./page";
+import { advanceQueue, arriveQueue, queueAgain } from "./queue";
 import { previewOf, runLine, runView } from "./view";
 import { makeWork } from "./work";
 
@@ -29,6 +31,33 @@ export const makeRuns: Make<Runs> = (ports, all) => {
 
   return {
     ...makeWork(ports, all),
+    workspace(who, runId, attemptId) {
+      const run = parseId<"run">().safeParse(runId);
+      const attempt = parseId<"attempt">().safeParse(attemptId);
+      if (!run.success || !attempt.success || who.key || all().system.locked()) return missing();
+      return store.read((tx) => {
+        const row = tx.table("runs").get(run.data);
+        const owner = ownerOf(tx)?.id;
+        if (!row || !owner || accessRules.can(who, "run.files", { owner, project: row.project }) !== "yes") return missing();
+        const old = row.facts.attempts.find(({ id }) => id === attempt.data);
+        const step = row.facts.compiled.steps.find(({ step }) => step.id === old?.step)?.step;
+        if (
+          !old ||
+          old.state !== "replaced" ||
+          !old.quiet ||
+          old.filesReleased ||
+          (old.resumeUntil ?? 0) <= clock.now() ||
+          step?.type !== "agent" ||
+          step.workspace === "none" ||
+          step.workspace === "read_only" ||
+          !row.facts.attempts.some(({ quotaFrom }) => quotaFrom === old.id)
+        )
+          return missing();
+        const execution = lastThatRan(tx, old.id);
+        if (!execution || execution.filesGone || execution.facts?.filesUnsafe) return missing();
+        return ok(ports.backend.read_workspace(execution.id));
+      });
+    },
     apply: (tx, run, event) => apply(tx, clock, run, event),
     create(tx, { pipeline, inputs, by, startKey }, compiled, trust, approvedAgentLogins, approvedHosts) {
       const id = clock.newId() as RunId;
@@ -105,7 +134,12 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       return ok(
         store.read((tx) => {
           const chosen = !project && who.key && who.key.projects !== "all" ? who.key.projects : [project];
-          const rows = chosen.flatMap((one) => tx.table("runs").find({ project: one, pipeline, state }, { limit: PAGE + 1, ...(next && { next }) })).sort((a, b) => (a.id < b.id ? 1 : -1));
+          const rows = chosen
+            .flatMap((one) => {
+              const selected = pipeline ? [pipeline].filter((id) => allowsPipeline(who, id)) : (who.key?.pipelines ?? [undefined]);
+              return selected.flatMap((id) => tx.table("runs").find({ project: one, pipeline: id, state }, { limit: PAGE + 1, ...(next && { next }) }));
+            })
+            .sort((a, b) => (a.id < b.id ? 1 : -1));
           const holders = new Map<string, { id: RunId; name: string }>();
           const items = rows.slice(0, PAGE).map((row) => runLine(tx, row, ports.vault, holders));
           const last = rows.length > PAGE ? items.at(-1)?.id : undefined;
@@ -119,7 +153,49 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         return row ? ok(runView(tx, row, ports)) : missing();
       });
     },
-    async "run.press"(who, { id, button, step, basis, sendAgain, failedAttempt, explanation, repair }, request) {
+    async "run.inspect"(_who, { id }) {
+      return store.read((tx) => {
+        const row = tx.table("runs").get(id);
+        if (!row) return missing();
+        const open = tx
+          .table("asks")
+          .find({ run: id, state: "open" })
+          .filter((ask) => notificationRules.waits(ask.state, ask.until, clock.now()));
+        const needsOwner = open.length > 0;
+        if (row.trust !== "trusted") {
+          const { project, pipeline, state, begin, end, trust } = row;
+          const { name } = row.facts.compiled.pipeline;
+          const steps = row.facts.attempts.map(({ step, state }) => ({ name: step, state }));
+          return ok({ run: { id, project, pipeline, state, begin, end, trust, name, steps }, questions: [], needsOwner, hidden: true });
+        }
+        const mask = maskRunText(tx, ports.vault, id);
+        const questions = open.map(({ id, step, kind, title, text, choices, until }) => ({ id, step, kind, title: mask(title), text: mask(text), choices: choices?.map(mask), until }));
+        const { waitingFor: _holder, startedRuns: _runs, follows: _follows, ...view } = runView(tx, row, ports);
+        return ok({ run: view, questions, needsOwner });
+      });
+    },
+    "run.page": (_who, input) => readRunPage(ports, input),
+    async "run.press"(who, { id, button, step, basis, sendAgain, failedAttempt, explanation, repair, nextModel }, request) {
+      if (button === "next_model" && nextModel && !who.key && "user" in who.actor && (who.entry === "app" || who.entry === "public_app")) {
+        const user = who.actor.user;
+        const wanted = () =>
+          store.read((tx) => {
+            const row = tx.table("runs").get(id);
+            const attempt = row?.facts.attempts.findLast((entry) => entry.step === step);
+            if (
+              !row ||
+              !attempt ||
+              basis !== String(row.facts.basis) ||
+              ownerOf(tx)?.id !== user ||
+              !runRules.buttons(row.facts).some((item) => item.name === "next_model" && item.step === step && item.models?.some((model) => modelChoiceKey(model) === modelChoiceKey(nextModel)))
+            )
+              return;
+            return { row, attempt };
+          });
+        const current = wanted();
+        if (current && !all().system.locked() && !all().system.standby())
+          await refreshQuotaChoice(ports, current.row, current.attempt, () => !!wanted() && !all().system.locked() && !all().system.standby());
+      }
       const pressed = telegramChange(store, clock, who, request, "run.press", id, (tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
@@ -134,6 +210,17 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         }
         if (button !== "stop_run" && button !== "stop_step" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
         if (who.key && button !== "stop_run" && button !== "stop_step" && all().system.pausedAt(row.project, clock.now())) return refuse("paused", "Runvo is paused.");
+        let nextPick: ModelPick | undefined;
+        if (button === "next_model") {
+          if (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app"))
+            return refuse("not_allowed", "Only a person in the app can do this.");
+          const locked = all().system.locked();
+          if (locked) return refuse("locked", `The app is locked: ${locked}`);
+          const attempt = row.facts.attempts.findLast((entry) => entry.step === step);
+          if (!nextModel || !attempt) return refuse("invalid", "Choose another model.");
+          const { choices: _, nextReset: _reset, ...pick } = pickAfterQuota(tx, row, attempt, ports.agents, clock.now(), nextModel);
+          nextPick = pick;
+        }
         if (button === "fix_failure") {
           if (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app"))
             return refuse("not_allowed", "Only a person in the app can do this.");
@@ -163,6 +250,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           repair = { ...repair, note: repair.note && explainerMask(tx, ports.vault)(repair.note) };
         }
         if (row.trust === "run_as_trusted" && (button === "restart_run" || button === "restart_step")) return refuse("not_allowed", "Starting again needs a new Run as trusted approval.");
+        if (who.key && row.trust === "untrusted" && button === "restart_run") return refuse("not_allowed", "The owner must review this untrusted run before starting it again.");
         let shown: RunId | undefined = id;
         let checking: string | undefined;
         if (button === "restart_run") {
@@ -171,6 +259,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           const endedStates = [...new Set([...(row.endedStates ?? []), ...(ending ? [ending] : [])])];
           const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: startKeyOf("again", who, request), endedStates, ...byOwner(who) }, row.version);
           if (!started.ok) return started;
+          if (who.key) tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, key: who.key.name, action: "run.press", about: id, allowed: true });
           if (started.value.checking) checking = started.value.checking;
           else shown = started.value.run;
         } else {
@@ -182,40 +271,13 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             ...(step && { step }),
             ...(sendAgain !== undefined && { sendAgain }),
             ...(button === "fix_failure" && { repair }),
+            ...(nextPick && { nextModel: nextPick }),
           };
           // Every button that lets steps begin needs the key. Who already stands in line keeps the place.
           const begins = button === "resume_run" || button === "resume_step" || button === "restart_step" || button === "continue_anyway" || button === "fix_failure";
-          const takesKey = begins && row.queueState !== "holder" && row.queueState !== "waiting";
-          if (takesKey && row.queueKey !== undefined) {
-            const done = apply(tx, clock, id, event);
-            if (!done.ok) return done;
-            const updated = tx.table("runs").get(id);
-            // A tap that already finished the run has no work to queue.
-            if (updated && unfinished(updated.state)) {
-              const arrived = arriveQueue(
-                tx,
-                clock,
-                row.queueKey,
-                "queue",
-                id,
-                () => {},
-                () => {},
-              );
-              tx.table("runs").replace(updated, {
-                ...updated,
-                queueState: arrived.hold ? "holder" : "waiting",
-                queueSeq: arrived.seq,
-                state: arrived.hold ? updated.facts.state : "queued",
-              });
-              if (arrived.hold) {
-                const now = clock.now();
-                tx.jobs.add({ key: `look_again:${id}:${now}`, run: id, notBefore: now, job: { do: "look_again", at: now } });
-              }
-            }
-          } else {
-            const done = apply(tx, clock, id, event);
-            if (!done.ok) return done;
-          }
+          const done = apply(tx, clock, id, event);
+          if (!done.ok) return done;
+          if (begins || button === "next_model") queueAgain(tx, clock, row);
         }
         if (button === "stop_run" || button === "stop_step") {
           for (const execution of tx.table("executions").find({ run: id, logOver: false })) {
@@ -227,7 +289,15 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         return now ? ok({ ...runView(tx, now, ports), ...(checking && { checking }) }) : missing();
       });
       if (pressed.ok && button !== "explain_failure")
-        reached(button === "restart_run" ? "server.start_saved" : button === "stop_run" || button === "stop_step" || button === "stop_explanation" ? "server.stop_saved" : "server.restart_saved");
+        reached(
+          button === "next_model"
+            ? "server.quota_switch_saved"
+            : button === "restart_run"
+              ? "server.start_saved"
+              : button === "stop_run" || button === "stop_step" || button === "stop_explanation"
+                ? "server.stop_saved"
+                : "server.restart_saved",
+        );
       return pressed;
     },
     async "run.log"(_who, { execution, from }) {

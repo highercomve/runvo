@@ -35,6 +35,7 @@ export type Job = {
     | RunJob
     | { do: "explain_failure"; execution: ExecutionId }
     | { do: "stop_explanation"; execution: ExecutionId }
+    | { do: "allow_tool_images" }
     | { do: "prepare_image"; version: string; image: string }
     | { do: "check_start"; start: string }
     | { do: "cleanup_check"; execution: ExecutionId; disposition: "saved" | "dropped" }

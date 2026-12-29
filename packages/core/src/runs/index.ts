@@ -9,6 +9,8 @@ import {
   type Given,
   id,
   type Known,
+  type ModelPick,
+  modelChoiceKey,
   ok,
   type RunEvent,
   type RunFacts,
@@ -75,6 +77,136 @@ const needsSendAgain = (attempt: Attempt) => attempt.agent?.messages.some((item)
 const hasReadyPending = (facts: RunFacts, steps: Attempt[]) => !facts.wantStop && steps.some((entry) => entry.state === "pending" && !entry.held && ready(facts, steps, entry));
 const quotaWaits = (attempt: Attempt) => (attempt.state === "waiting_input" ? (attempt.agent?.waits.filter((wait) => wait.for === "quota" && !wait.ask) ?? []) : []);
 
+const quotaChangeLimit = 3;
+const askId = id<"ask">();
+
+export function canChangeModel(facts: RunFacts, attempt: Attempt) {
+  return (
+    attempt.quiet &&
+    !!attempt.quotaReached &&
+    attempt.quotaReached.launchVersion === attempt.launchVersion &&
+    !facts.wantStop &&
+    !willBeReplaced(facts, attempt) &&
+    (!facts.restarting || !affected(facts, current(facts), restartingRoots(facts)).some(({ id }) => id === attempt.id)) &&
+    !attempt.held &&
+    !attempt.stopRequested &&
+    !attempt.toleratedBy &&
+    !facts.restartsExpired &&
+    (attempt.state === "lost" || (attempt.state === "waiting_input" && attempt.agent?.waits.some((wait) => wait.for === "quota"))) &&
+    facts.attempts.findLast(({ step }) => step === attempt.step)?.id === attempt.id &&
+    facts.attempts.filter(({ step, quotaFrom }) => step === attempt.step && quotaFrom).length < quotaChangeLimit
+  );
+}
+
+function hasPendingAnswer(attempt: Attempt) {
+  return attempt.agent?.waits.some(({ for: kind }) => kind === "question" || kind === "finish") || attempt.agent?.messages.some(({ kind, state }) => kind === "answer" && state === "due");
+}
+
+export function automaticQuotaPick(facts: RunFacts, attempt: Attempt, now: number) {
+  const quota = attempt.quotaReached;
+  const step = entryOf(facts, attempt.step)?.step;
+  return (
+    !!quota &&
+    !quota.declined &&
+    !quota.offer &&
+    quota.until > now &&
+    canChangeModel(facts, attempt) &&
+    step?.type === "agent" &&
+    step.on_limit === "next" &&
+    (quota.resetAt === undefined || quota.resetAt - now > 30 * 60_000) &&
+    !hasPendingAnswer(attempt)
+  );
+}
+
+function modelIsOffered(attempt: Attempt, pick: ModelPick | undefined) {
+  const choice = pick?.choice;
+  return choice && attempt.quotaReached?.choices?.some((item) => modelChoiceKey(item) === modelChoiceKey(choice));
+}
+
+function closeQuotaOffer(attempt: Attempt, outcome: "answered" | "expired" | "cancelled", jobs: RunJob[]) {
+  const quota = attempt.quotaReached;
+  if (!quota?.offer) return;
+  jobs.push({ do: "agent_close", attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0, ask: quota.offer.ask, outcome });
+  attempt.quotaReached = { ...quota, offer: undefined };
+}
+
+function changeModel(facts: RunFacts, attempt: Attempt, pick: ModelPick, given: Given, jobs: RunJob[]) {
+  const reason = "Replaced after the model reached its usage limit.";
+  const next = fresh(attempt.step, given, attempt.epoch, attempt.tries);
+  next.when = attempt.when;
+  next.modelPick = pick;
+  next.quotaFrom = attempt.id;
+  closeQuotaOffer(attempt, "cancelled", jobs);
+  updateAgent(facts, attempt, { is: "end", ending: { state: "replaced", reason } }, given, jobs);
+  if (attempt.quotaReached) attempt.quotaReached = { ...attempt.quotaReached, groupPending: undefined };
+  attempt.reason = reason;
+  keep(attempt, given.now, jobs);
+  facts.attempts.push(next);
+}
+
+function quotaChoices(facts: RunFacts, event: Extract<RunEvent, { is: "quota_choices" }>, given: Given, jobs: RunJob[]) {
+  const attempt = facts.attempts.find(({ id }) => id === event.attempt);
+  const quota = attempt?.quotaReached;
+  if (!attempt || !quota || quota.offer || !canChangeModel(facts, attempt) || quota.until <= given.now) return;
+  const step = entryOf(facts, attempt.step)?.step;
+  if (step?.type !== "agent") return;
+  const { choice } = event.pick;
+  const automatic = automaticQuotaPick(facts, attempt, given.now);
+  const reset = event.nextReset ?? event.pick.retryAt;
+  const retryAt = attempt.state !== "lost" && reset !== undefined && reset > given.now && reset < quota.until ? reset : undefined;
+  attempt.quotaReached = { ...quota, retryAt, choices: hasPendingAnswer(attempt) ? [] : event.choices };
+  if (retryAt !== undefined) jobs.push({ do: "quota_pick", attempt: attempt.id, launchVersion: quota.launchVersion, at: retryAt });
+  if (!automatic || !choice) {
+    failQuotaGroup(facts, attempt, given, jobs);
+    return;
+  }
+  const agent = attempt.agent;
+  if (
+    !step.secrets?.length &&
+    !step.tools?.length &&
+    !step.network?.length &&
+    !agent?.inDoubt.length &&
+    !agent?.doubtBefore?.length &&
+    !agent?.messages.some(({ state }) => state === "in_doubt") &&
+    attempt.state !== "lost"
+  ) {
+    changeModel(facts, attempt, event.pick, given, jobs);
+    return;
+  }
+  const ask = askId.parse(given.newId());
+  const until = Math.min(quota.until, quota.resetAt ?? quota.until);
+  const summary = quota.summary?.replace(/\s+/g, " ").trim().slice(0, 200);
+  const calls = `It made ${quota.calls} tool ${quota.calls === 1 ? "call" : "calls"} before the limit.`;
+  const work = summary ? ` Its last recorded work was ${summary}.` : "";
+  const wait = attempt.state === "lost" ? " If you wait, the step stays unclear and still needs your decision after the reset." : "";
+  const text = `The first agent reached its usage limit. ${calls}${work} Another agent may repeat that work.${wait}`;
+  attempt.quotaReached = { ...attempt.quotaReached, offer: { ask, until, choice } };
+  jobs.push(
+    {
+      do: "agent_open",
+      attempt: attempt.id,
+      launchVersion: quota.launchVersion,
+      wait: { for: "quota_switch", ask, until, text, choices: [`Go on with ${choice.model} on clean files`, "Wait"] },
+    },
+    { do: "agent_time", attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0, at: until },
+  );
+}
+
+function answerQuota(facts: RunFacts, event: Extract<RunEvent, { is: "quota_answer" }>, given: Given, jobs: RunJob[]) {
+  const attempt = facts.attempts.find(({ id }) => id === event.attempt);
+  const offer = attempt?.quotaReached?.offer;
+  if (!attempt || !offer || offer.ask !== event.ask || offer.until <= given.now || !canChangeModel(facts, attempt) || hasPendingAnswer(attempt))
+    return refuse("changed_meanwhile", "The quota wait has changed or ended.");
+  if (event.pick && (!event.pick.choice || modelChoiceKey(event.pick.choice) !== modelChoiceKey(offer.choice))) return refuse("changed_meanwhile", "That model is no longer available.");
+  closeQuotaOffer(attempt, "answered", jobs);
+  if (event.pick) changeModel(facts, attempt, event.pick, given, jobs);
+  else {
+    if (attempt.quotaReached) attempt.quotaReached = { ...attempt.quotaReached, declined: true };
+    failQuotaGroup(facts, attempt, given, jobs);
+  }
+  return ok(null);
+}
+
 function buttons(facts: RunFacts): Button[] {
   const steps = current(facts);
   const result: Button[] = [];
@@ -85,7 +217,11 @@ function buttons(facts: RunFacts): Button[] {
   const restartingList = restartingRoots(facts);
   const restartingSteps = affected(facts, steps, [...restartList, ...restartingList]);
   const stoppable = (attempt: Attempt) =>
-    active(attempt) || restartingList.includes(attempt.step) || restartList.includes(attempt.step) || (attempt.state === "pending" && !facts.wantStop && ready(facts, steps, attempt));
+    active(attempt) ||
+    !!attempt.quotaReached?.offer ||
+    restartingList.includes(attempt.step) ||
+    restartList.includes(attempt.step) ||
+    (attempt.state === "pending" && !facts.wantStop && ready(facts, steps, attempt));
   if (!facts.wantStop && (facts.restart || steps.some(stoppable))) add("stop_run", undefined);
 
   const blockers = resumeTargets(facts, steps);
@@ -114,6 +250,8 @@ function buttons(facts: RunFacts): Button[] {
     );
   }
   for (const attempt of steps) {
+    if (attempt.state === "waiting_input" && canChangeModel(facts, attempt) && !hasPendingAnswer(attempt) && attempt.quotaReached?.choices?.length)
+      result.push({ name: "next_model", step: attempt.step, runsAgain: [], models: attempt.quotaReached.choices });
     if ((!attempt.held || restartList.includes(attempt.step)) && stoppable(attempt)) add("stop_step", attempt);
     if (!facts.wantStop && !attempt.held && !restartingSteps.includes(attempt) && (quotaWaits(attempt).length || (attempt.state === "waiting_input" && attempt.modelPick && !attempt.modelPick.choice)))
       add("try_now", attempt);
@@ -238,6 +376,14 @@ function stopSiblings(facts: RunFacts, attempt: Attempt, groupId: string, given:
   }
 }
 
+function failQuotaGroup(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
+  const quota = attempt.quotaReached;
+  if (!quota?.groupPending) return;
+  attempt.quotaReached = { ...quota, groupPending: undefined };
+  const group = entryOf(facts, attempt.step)?.group;
+  if (group && attempt.state === "lost" && !good(attempt) && !facts.wantStop && !willBeReplaced(facts, attempt)) stopSiblings(facts, attempt, group, given, jobs);
+}
+
 function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | "stopped", reason: string, given: Given, jobs: RunJob[], filesUnsafe = false) {
   attempt.state = outcome;
   attempt.reason = attempt.failedAfterPublish ?? reason;
@@ -268,7 +414,11 @@ function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | 
     else if (attempt.mayHaveRun || attempt.resumeFrom) keep(attempt, given.now, jobs);
     const mayFail = outcome === "failed" && step !== undefined && step.type !== "approval" && Boolean(step.continue_on_error);
     if (entry?.group && !good(attempt) && !mayFail && (outcome === "failed" || outcome === "lost")) {
-      stopSiblings(facts, attempt, entry.group, given, jobs);
+      const quota = attempt.quotaReached;
+      if (outcome === "lost" && quota && groupOf(facts, entry.group)?.fail_fast && automaticQuotaPick(facts, attempt, given.now)) {
+        attempt.quotaReached = { ...quota, groupPending: true };
+        jobs.push({ do: "agent_time", attempt: attempt.id, launchVersion: quota.launchVersion, at: quota.until });
+      } else stopSiblings(facts, attempt, entry.group, given, jobs);
     }
   }
   if (attempt.mayHaveRun) jobs.push({ do: "cleanup", attempt: attempt.id });
@@ -299,7 +449,7 @@ function requestStop(facts: RunFacts, steps: Attempt[], target: Attempt | undefi
     const following = affected(facts, steps, target.step).filter((entry) => entry.step !== target?.step);
     if (following.length > 0 && following.every((entry) => entry.state === "pending")) target.held = true;
   }
-  if (target && (active(target) || target.state === "pending")) target.held = true;
+  if (target && (active(target) || target.state === "pending" || target.quotaReached?.offer)) target.held = true;
   for (const attempt of target ? [target] : steps) {
     delete attempt.modelPickAt;
     if (attempt.agent && (active(attempt) || (attempt.state === "pending" && ready(facts, steps, attempt) && !facts.restarting)) && attempt.state !== "collecting") {
@@ -333,6 +483,11 @@ function tap(facts: RunFacts, event: Extract<RunEvent, { is: "tap" }>, given: Gi
   }
   const button = buttons(facts).find((button) => button.name === event.button && button.step === event.step);
   if (!button) return refuse("not_allowed", tryNow ? quotaChanged : "That action is no longer available.");
+  if (event.button === "next_model" && target) {
+    if (!event.nextModel || !modelIsOffered(target, event.nextModel) || (target.quotaReached?.until ?? 0) <= given.now) return refuse("changed_meanwhile", quotaChanged);
+    changeModel(facts, target, event.nextModel, given, jobs);
+    return ok(null);
+  }
   if (tryNow && target) {
     if (target.modelPick && !target.modelPick.choice) {
       if (expireModelWait(facts, target, given, jobs)) return ok(null);
@@ -770,13 +925,50 @@ function updateAgent(facts: RunFacts, attempt: Attempt, event: AgentEvent, given
   if (attempt.state === "replaced" && event.is === "gone") jobs.push({ do: "cleanup", attempt: attempt.id });
 }
 
-function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" | "model_picked" | "expire_restart" | "release_copy" }>, given: Given, jobs: RunJob[]) {
+function observe(
+  facts: RunFacts,
+  event: Exclude<RunEvent, { is: "tap" | "time" | "model_picked" | "expire_restart" | "release_copy" | "quota_choices" | "quota_answer" }>,
+  given: Given,
+  jobs: RunJob[],
+) {
   const attempt = facts.attempts.find((entry) => entry.id === event.attempt);
   if (!attempt) return;
   if (event.is === "agent") {
     if ("launchVersion" in event && event.launchVersion !== attempt.launchVersion) return;
     if (!("launchVersion" in event) && !current(facts).some((item) => item.id === attempt.id)) return;
+    const agent = attempt.agent;
+    const wasQuiet = attempt.quiet;
+    const turn = event.event.is === "spool" ? event.event.event : undefined;
+    const login = "quotaLogin" in event ? event.quotaLogin : undefined;
+    const step = entryOf(facts, attempt.step)?.step;
+    if (
+      login &&
+      step?.type === "agent" &&
+      Array.isArray(step.pick_from) &&
+      agent?.active &&
+      !agent.ending &&
+      turn?.is === "turn_ended" &&
+      turn.how === "quota" &&
+      turn.turn === agent.turn &&
+      turn.number > agent.spool
+    ) {
+      const until = Math.min(turn.until ?? given.now + quotaDelay(agent.quota?.count ?? 0), given.now + agentSettings(step).waitMs);
+      attempt.quotaReached = {
+        login,
+        until,
+        launchVersion: attempt.launchVersion ?? 0,
+        resetAt: turn.until,
+        calls: turn.used ? (agent.usedBefore?.calls ?? 0) + turn.used.calls : turn.calls.total,
+        summary: agent.lastWork ?? turn.calls.open[0],
+      };
+    }
     updateAgent(facts, attempt, event.event, given, jobs);
+    if (turn?.is === "turn_ended" && turn.how === "quota" && attempt.quotaReached?.launchVersion === attempt.launchVersion) {
+      const wait = attempt.agent?.waits.find(({ for: kind }) => kind === "quota");
+      if (wait && attempt.quotaReached) attempt.quotaReached = { ...attempt.quotaReached, until: Math.min(wait.until, attempt.agent?.quota?.deadline ?? Infinity) };
+    }
+    if (!wasQuiet && attempt.quiet && canChangeModel(facts, attempt) && (attempt.quotaReached?.until ?? 0) > given.now)
+      jobs.push({ do: "quota_pick", attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0, at: given.now });
     return;
   }
   if (attempt.agent && attempt.state !== "collecting") {
@@ -962,7 +1154,11 @@ export const runRules: RunRules = {
         if (!result.ok) return result;
       }
     } else if (event.is === "time") tick(next, given, jobs);
-    else if (event.is === "model_login_ready") modelLoginReady(next, event.attempt, given, jobs);
+    else if (event.is === "quota_choices") quotaChoices(next, event, given, jobs);
+    else if (event.is === "quota_answer") {
+      const result = answerQuota(next, event, given, jobs);
+      if (!result.ok) return result;
+    } else if (event.is === "model_login_ready") modelLoginReady(next, event.attempt, given, jobs);
     else if (event.is === "model_picked") modelPicked(next, event, given, jobs);
     else if (event.is === "expire_restart") expireRestart(next, given.now, jobs, event.freeSpace);
     else if (event.is === "release_copy")
@@ -972,6 +1168,14 @@ export const runRules: RunRules = {
         jobs,
       );
     else observe(next, event, given, jobs);
+    for (const attempt of next.attempts) {
+      const offer = attempt.quotaReached?.offer;
+      if (offer && (offer.until <= given.now || !canChangeModel(next, attempt) || hasPendingAnswer(attempt))) {
+        closeQuotaOffer(attempt, offer.until <= given.now ? "expired" : "cancelled", jobs);
+        failQuotaGroup(next, attempt, given, jobs);
+      }
+      if (attempt.quotaReached?.groupPending && (attempt.quotaReached.until <= given.now || !canChangeModel(next, attempt))) failQuotaGroup(next, attempt, given, jobs);
+    }
     if (
       next.wantStop === facts.wantStop &&
       next.restart === facts.restart &&

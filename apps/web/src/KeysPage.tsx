@@ -1,4 +1,4 @@
-import type { KeyView } from "@runvo/api";
+import type { KeyView, PipelineView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
@@ -16,6 +16,10 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
   const [name, setName] = useState("");
   const [may, setMay] = useState<"read" | "read_and_run">("read");
+  const [propose, setPropose] = useState(false);
+  const [limitPipelines, setLimitPipelines] = useState(false);
+  const [pipelines, setPipelines] = useState<PipelineView[]>([]);
+  const [pipelineIds, setPipelineIds] = useState<c.PipelineId[]>([]);
   const [scope, setScope] = useState<"all" | "chosen">("all");
   const [chosen, setChosen] = useState<c.ProjectId[]>([]);
   const [creating, setCreating] = useState(false);
@@ -35,6 +39,30 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
     void loadKeys();
   }, [loadKeys]);
 
+  useEffect(() => {
+    if (!limitPipelines) return;
+    let active = true;
+    async function loadPipelines() {
+      const all: PipelineView[] = [];
+      let next: string | undefined;
+      do {
+        const result = await client.call("pipeline.list", { next });
+        if (!active) return;
+        if (!result.ok) {
+          setProblems(result.problems);
+          return;
+        }
+        all.push(...result.value.items);
+        next = result.value.next;
+      } while (next);
+      setPipelines(all);
+    }
+    void loadPipelines();
+    return () => {
+      active = false;
+    };
+  }, [client, limitPipelines]);
+
   const projectList = projects.is === "ready" ? projects.value : [];
   const projectName = (id: c.ProjectId) => {
     const found = projectList.find((p) => p.id === id);
@@ -45,12 +73,19 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
     setChosen((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
+  const available = pipelines.filter((pipeline) => scope === "all" || chosen.includes(pipeline.project));
+  const selected = available.filter((pipeline) => pipelineIds.includes(pipeline.id)).map(({ id }) => id);
+
   const makeKey = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed || creating) return;
     if (scope === "chosen" && chosen.length === 0) {
       setProblems([{ code: "invalid", text: "Choose at least one project or all projects." }]);
+      return;
+    }
+    if (limitPipelines && !selected.length) {
+      setProblems([{ code: "invalid", text: "Choose at least one pipeline." }]);
       return;
     }
     setCreating(true);
@@ -62,10 +97,15 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
         name: trimmed,
         may,
         projects: scope === "all" ? "all" : chosen,
+        ...(propose && { propose }),
+        ...(limitPipelines && { pipelines: selected }),
       });
       if (result.ok) {
         setCreatedKey({ key: result.value.key, name: result.value.view.name });
         setName("");
+        setPropose(false);
+        setLimitPipelines(false);
+        setPipelineIds([]);
         setChosen([]);
         await loadKeys();
       } else {
@@ -122,7 +162,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Keys</h1>
           <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-            Create limited keys for the command line. A key can never approve, permit, answer, change settings, or read a secret.
+            Create limited keys for the command line and agents. A key can never approve, permit, answer, change settings, or read a secret.
           </p>
         </div>
 
@@ -212,6 +252,33 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
             ) : null}
           </fieldset>
 
+          <fieldset className="space-y-2 border-0 p-0">
+            <legend className="text-sm font-medium">Pipelines</legend>
+            <label className="flex items-center gap-2 text-sm min-h-[44px]">
+              <input type="checkbox" checked={limitPipelines} onChange={(event) => setLimitPipelines(event.target.checked)} disabled={creating} />
+              Limit to chosen pipelines
+            </label>
+            {limitPipelines ? (
+              <div className="flex flex-wrap gap-2">
+                {available.map(({ id, project, name }) => (
+                  <label key={id} className="inline-flex items-center gap-2 text-sm border rounded-lg px-3 min-h-[44px]">
+                    <input
+                      type="checkbox"
+                      checked={pipelineIds.includes(id)}
+                      onChange={() => setPipelineIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))}
+                      disabled={creating}
+                    />
+                    {projectName(project)} / {showHiddenChars(name)}
+                  </label>
+                ))}
+                {!available.length ? <p className="text-sm">No pipelines to choose from.</p> : null}
+              </div>
+            ) : null}
+          </fieldset>
+          <label className="flex items-center gap-2 text-sm min-h-[44px]">
+            <input type="checkbox" checked={propose} onChange={(event) => setPropose(event.target.checked)} disabled={creating} />
+            Propose pipelines
+          </label>
           <div>
             <button type="submit" className="btn btn-primary min-h-[44px]" disabled={creating || !name.trim()}>
               {creating ? "Making key..." : "Make key"}
@@ -243,6 +310,12 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: "var(--muted)" }}>
                       <span>{key.may === "read_and_run" ? "Read and run" : "Read only"}</span>
                       <span>{key.projects === "all" ? "All projects" : key.projects.map(projectName).join(", ")}</span>
+                      {key.pipelines ? (
+                        <span>
+                          {key.pipelines.length} chosen {key.pipelines.length === 1 ? "pipeline" : "pipelines"}
+                        </span>
+                      ) : null}
+                      {key.propose ? <span>Can propose pipelines</span> : null}
                       <span>{formatLastUsed(key.lastUsed)}</span>
                     </div>
                   </div>

@@ -41,9 +41,9 @@ export const makeClient: MakeClient = (address, platform) => {
     void check();
   };
 
-  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"]) => {
+  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string) => {
     await check();
-    return state.now() === "update_needed" ? updateNeeded() : calls.call(action, input);
+    return state.now() === "update_needed" ? updateNeeded() : calls.call(action, input, request);
   };
 
   const live = makeLiveLine(server, platform, {

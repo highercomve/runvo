@@ -4,6 +4,8 @@ import {
   type AgentJob,
   type Attempt,
   type AttemptId,
+  automaticQuotaPick,
+  canChangeModel,
   type ExecutionId,
   type FileId,
   FOOTER_RUNNER_UPDATE,
@@ -31,13 +33,14 @@ import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILL
 import { signInEnded } from "../system";
 import { beginRetentionHold, isBackupHoldActive } from "../system/backup";
 import { endToolCheck } from "../tools";
-import { toolForStep, toolStillAllowed } from "../tools/step";
+import { toolImageCheckPrefix } from "../tools/definitions";
+import { checkRenewedTools, toolForStep, toolStillAllowed, waitForTool } from "../tools/step";
 import { dispatchRun } from "../triggers/run";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec, reuseCandidates } from "./launch";
-import { allowsAgentLogin, approvalLoginChanged, pickForAttempt, refreshPickUsage } from "./modelPick";
+import { allowsAgentLogin, approvalLoginChanged, pickAfterQuota, pickForAttempt, quotaLogins, refreshPickUsage } from "./modelPick";
 
 const TICK = 500;
 const LEASE_SECONDS = 10;
@@ -80,12 +83,15 @@ const REFUSED = {
   locked: "The app is locked.",
   other_run: "The runner knows this start as another run.",
   footer_unavailable: FOOTER_RUNNER_UPDATE,
+  tool_busy: "Waiting for another step to finish using this tool login.",
+  tool_disabled: "A tool used by this step was switched off.",
+  tool_image_pending: "The runner is receiving approval for this tool image.",
   tool_unavailable: "Update the Runvo runner to use the GitLab CLI.",
 };
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
-type StepJob = Exclude<RunJob["do"], "look_again" | "pick_model" | "expire_resume" | "expire_approval" | "publish" | AgentJob["do"]>;
+type StepJob = Exclude<RunJob["do"], "look_again" | "pick_model" | "quota_pick" | "expire_resume" | "expire_approval" | "publish" | AgentJob["do"]>;
 type AgentWork = Extract<RunJob, { do: AgentJob["do"] }>;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
@@ -224,7 +230,9 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (skills && skills.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) {
         tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
       }
-      const footer = selected?.length ? stepFooter(tx.table("projects").get(run.project)?.footer, { pipeline: run.facts.compiled.pipeline.name, step: attempt.step, run: run.id }) : undefined;
+      const footer = selected?.some(({ definition }) => !definition)
+        ? stepFooter(tx.table("projects").get(run.project)?.footer, { pipeline: run.facts.compiled.pipeline.name, step: attempt.step, run: run.id })
+        : undefined;
       mark(tx, current.id, {
         footer,
         slotAt: clock.now(),
@@ -292,7 +300,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         notes: row?.knowledgeNotes,
       };
     });
-    if (selected) spec.value.tools = selected.flatMap(({ tool, id, folder, host }) => (folder ? [{ tool, id, folder, ...(host && { host }) }] : []));
+    if (selected)
+      spec.value.tools = selected.flatMap(({ tool, id, folder, host, definition }) =>
+        folder || definition ? [{ tool, ...(id && { id }), ...(folder && { folder }), ...(host && { host }), ...(definition && { definition }) }] : [],
+      );
     if (saved.footer && spec.value.tools.length) spec.value.footer = saved.footer;
     if (saved.login) spec.value.login = saved.login;
     if (saved.skills) spec.value.skills = saved.skills;
@@ -309,8 +320,9 @@ export function makeWork(ports: Ports, all: () => Services) {
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
-      if (answer.why === "update") {
-        return task.again(SOON, (tx) =>
+      if (answer.why === "update" || answer.why === "tool_busy" || answer.why === "tool_image_pending") {
+        return task.again(SOON, (tx) => {
+          if (answer.why === "tool_busy") waitForTool(tx, clock, execution.id, answer.holder);
           mark(tx, execution.id, {
             slotAt: undefined,
             secretRefs: undefined,
@@ -323,9 +335,10 @@ export function makeWork(ports: Ports, all: () => Services) {
             fittingKnowledge: undefined,
             reuseCandidates: undefined,
             ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }),
-            waitReason: REFUSED.update,
-          }),
-        );
+            waitReason: answer.why === "tool_busy" ? undefined : REFUSED[answer.why],
+          });
+          startWaiting(tx);
+        });
       }
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
       if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
@@ -555,6 +568,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     if (execution.facts || execution.stopReason) {
       if (!execution.logOver) return task.again(SOON);
+      if (!(await checkRenewedTools(ports, execution))) return task.again(SOON);
       await backend.cleanup(execution.id, disposition, wanted ? "files" : "nothing");
     }
     task.done((tx) => {
@@ -578,7 +592,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         pinned = true;
         continue;
       }
-      if (row.facts || row.stopReason) await backend.cleanup(row.id, disposition, keep ? "files" : "nothing");
+      if (row.facts || row.stopReason) {
+        if (!(await checkRenewedTools(ports, row))) return task.again(SOON);
+        await backend.cleanup(row.id, disposition, keep ? "files" : "nothing");
+      }
       done.push({ id: row.id, keep });
     }
     const save = (tx: Tx) => {
@@ -660,7 +677,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!current) return task.done();
     const allowed = () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
     if (!allowed() || current.run.facts.restart || current.run.facts.restarting) return task.again(SOON);
-    await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending));
+    await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending), quotaLogins(current.run, current.step.id, clock.now()));
     if (!allowed()) return task.again(SOON);
     task.done((tx) => {
       const fresh = pending(tx);
@@ -673,6 +690,38 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   const telegramSending = new Set<string>();
+  async function selectAfterQuota(runId: Row<"runs">["id"], job: Extract<RunJob, { do: "quota_pick" }>, task: Task) {
+    const pending = (tx: ReadTx) => {
+      const run = tx.table("runs").get(runId);
+      if (!run || run.facts.wantStop || run.queueState === "waiting") return;
+      const attempt = run.facts.attempts.find(({ id }) => id === job.attempt);
+      if (!attempt?.quotaReached || attempt.quotaReached.offer || !canChangeModel(run.facts, attempt) || attempt.launchVersion !== job.launchVersion || attempt.quotaReached.until <= clock.now())
+        return;
+      const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
+      if (step?.type === "agent" && run.facts.attempts.findLast(({ step: id }) => id === step.id)?.id === attempt.id) return { run, attempt, step };
+    };
+    const current = store.read(pending);
+    if (!current) return task.done();
+    const allowed = () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
+    if (!allowed()) return task.again(SOON);
+    if (automaticQuotaPick(current.run.facts, current.attempt, clock.now()))
+      await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending), quotaLogins(current.run, current.step.id, clock.now(), current.attempt));
+    if (!allowed()) return task.again(SOON);
+    let switched = false;
+    task.done((tx) => {
+      const fresh = pending(tx);
+      if (!fresh) return;
+      const { run, attempt } = fresh;
+      const { choices = [], nextReset, ...pick } = pickAfterQuota(tx, run, attempt, ports.agents, clock.now());
+      apply(tx, clock, run.id, { is: "quota_choices", attempt: attempt.id, pick, choices, nextReset });
+      switched = !!tx
+        .table("runs")
+        .get(run.id)
+        ?.facts.attempts.some(({ quotaFrom }) => quotaFrom === attempt.id);
+    });
+    if (switched) reached("server.quota_switch_saved");
+  }
+
   async function perform({ run, job, key, tries }: Taken, task: Task): Promise<void> {
     switch (job.do) {
       case "explain_failure":
@@ -698,6 +747,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       }
       case "push":
         return sendPush(ports, job.batch, task);
+      case "quota_pick":
+        return run ? selectAfterQuota(run, job, task) : task.done();
       case "pick_model":
         return run ? selectModel(run, job, key, task) : task.done();
       case "look_again":
@@ -727,6 +778,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (facts?.state === "running" || facts?.state === "possibly_started") return task.again(SOON);
         await backend.cleanup(job.execution, "dropped", "nothing");
         return task.done((tx) => {
+          tx.table("settings").remove(toolImageCheckPrefix + job.execution);
           if (job.stopped) signInEnded(tx, clock.now(), job.stopped);
         });
       }
@@ -744,6 +796,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         return wait === undefined ? task.done() : task.again(wait);
       }
       // Jobs of other modules. Each may be repeated, and throws if it must be tried again.
+      case "allow_tool_images":
       case "prepare_image":
       case "lock_runner":
       case "cleanup_check":

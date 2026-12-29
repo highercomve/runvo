@@ -217,3 +217,42 @@ for (const sendAgain of [false, true]) {
     expect(r.attempt().resumeFrom).toBeUndefined();
   });
 }
+
+test.each([
+  ["secret", { secrets: ["NEEDED"] }],
+  ["tool login", { tools: [{ use: "github", login: "work" }] }],
+] satisfies [string, Partial<AgentStep>][])("a step with a %s asks before starting on clean files", (_name, risk) => {
+  let number = 10;
+  const given = { now: 0, newId: () => uuid(++number) };
+  const selected = { agent: "claude", model: "opus" };
+  const nextModel = { agent: "codex", model: "gpt" };
+  const step: AgentStep = { id: "review", type: "agent", prompt: "Review", pick_from: [[selected, nextModel]], on_limit: "next", ...risk };
+  const compiled: Compiled = { pipeline: { name: "Review", version: 1, steps: [step] }, steps: [{ step, after: [] }] };
+  let { facts } = runRules.begin(id<"run">().parse(given.newId()), compiled, {}, given);
+  const attempt = facts.attempts[0]?.id;
+  if (!attempt) throw new Error("No attempt");
+  function apply(event: RunEvent) {
+    const result = runRules.next(facts, event, given);
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    facts = result.value.facts;
+    return result.value.jobs;
+  }
+  const pick = apply({ is: "time" }).find(({ do: job }) => job === "pick_model");
+  if (pick?.do !== "pick_model") throw new Error("No pick requested");
+  apply({ is: "model_picked", attempt, at: pick.at, pick: { choice: selected, reasons: [] } });
+  apply({ is: "time" });
+  const login = id<"login">().parse(given.newId());
+  const spool = (event: Extract<AgentEvent, { is: "spool" }>["event"]) => apply({ is: "agent", attempt, launchVersion: 1, quotaLogin: login, event: { is: "spool", event } });
+  const prompt = sent(spool({ is: "ready", number: 1, at: given.now }));
+  spool({ is: "turn_began", number: 2, at: given.now, turn: 1, message: prompt.id });
+  const quota = spool({ is: "turn_ended", number: 3, at: given.now, turn: 1, how: "quota", until: 3_600_000, calls: { total: 1, open: [], failed: [] } });
+  expect(quota.some(({ do: job }) => job === "quota_pick")).toBe(false);
+  expect(apply({ is: "agent", attempt, launchVersion: 1, event: { is: "gone", spool: "read" } })).toContainEqual({ do: "quota_pick", attempt, launchVersion: 1, at: given.now });
+  expect(apply({ is: "quota_choices", attempt, choices: [nextModel], pick: { choice: nextModel, reasons: [] } })).toContainEqual(
+    expect.objectContaining({
+      do: "agent_open",
+      wait: expect.objectContaining({ text: expect.stringContaining("1 tool call"), choices: ["Go on with gpt on clean files", "Wait"] }),
+    }),
+  );
+  expect(facts.attempts).toHaveLength(1);
+});

@@ -10,6 +10,20 @@ STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
 EXTRA_LABEL="${RUNVO_BUILD_LABEL:-}"
 . "$ROOT/docker/agent-home.sh"
 
+if [ "${1:-}" = backup-folder ]; then
+  . "$ROOT/docker/backup-folder.sh"
+  [ "$#" -eq 2 ] || { echo "Usage: ./setup backup-folder /path/to/backups" >&2; exit 1; }
+  [ -f "$ENV_FILE" ] && [ -f "$STATE_DIR/installation.json" ] || { echo "Run ./setup first." >&2; exit 1; }
+  [ -z "$(backup_env RUNVO_HOME)" ] || [ "$(backup_env RUNVO_HOME)" = "$ROOT" ] || { echo "Run this command from the installation folder." >&2; exit 1; }
+  exec 9>"$STATE_DIR/update.lock"
+  flock -n 9 || { echo "Another start or update is running." >&2; exit 1; }
+  [ ! -f "$STATE_DIR/update" ] || { echo "Run ./update to finish the update first." >&2; exit 1; }
+  set_backup_folder "$2" "$(backup_env RUNVO_SERVER_IMAGE)" custom
+  echo "Backup folder: $(backup_folder)"
+  echo "Run ./start to use this folder."
+  exit 0
+fi
+
 # `./setup stop <id>`: fence runner for launches, wait until quiet, release live claim, stop services.
 if [ "${1:-}" = "stop" ]; then
   STOP_ID="${2:-}"
@@ -491,6 +505,8 @@ set_env_var RUNVO_SETUP_IMAGE "$RUNVO_SETUP_IMAGE"
 set_env_var RUNVO_RUNNER_IMAGE "$RUNVO_RUNNER_IMAGE"
 set_env_var RUNVO_PROXY_IMAGE "$RUNVO_PROXY_IMAGE"
 set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
+. "$ROOT/docker/backup-folder.sh"
+ensure_backup_folder "$RUNVO_SERVER_IMAGE"
 
 # Create the installation's labeled external volumes (idempotent).
 # Port and Tailscale name are stored as labels on the app volume so stopped installations are seen.

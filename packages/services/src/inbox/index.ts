@@ -1,9 +1,11 @@
-import { type Action, type AgentEvent, type AskId, accessRules, type Caller, id, notificationRules, ok, type RequestId, type Result, reached, refuse } from "@runvo/core";
+import { type Action, type AgentEvent, type AskId, accessRules, type Caller, canChangeModel, id, notificationRules, ok, type RequestId, type Result, reached, refuse } from "@runvo/core";
 import type { Row } from "@runvo/ports";
 import type { Inbox, Make } from "../interfaces";
 import { askNotification } from "../notifications";
 import { telegramChange } from "../notifications/telegram/decisions";
 import { telegramClosed } from "../notifications/telegram/messages";
+import { pickAfterQuota, refreshQuotaChoice } from "../runs/modelPick";
+import { queueAgain } from "../runs/queue";
 
 const PAGE = 50;
 /** Characters of a question in a list. */
@@ -12,10 +14,12 @@ const LISTED = 500;
 type Kind = Row<"asks">["kind"];
 type Answer = Extract<AgentEvent, { ask: unknown }>;
 
-export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
+export const makeInbox: Make<Inbox> = (ports, all) => {
+  const { store, clock, agents } = ports;
   /** The first valid answer counts. It becomes a message for the agent in the same transaction. */
   function answer(who: Caller, action: Action, ask: AskId, kinds: Kind[], request: RequestId, event: Exclude<Answer, { is: "decision_taken" }>, basis?: string): Result<null> {
     if (who.entry === "telegram") reached("server.telegram_before_answer");
+    let switched = false;
     const result = telegramChange(store, clock, who, request, action, ask, (tx) => {
       const row = tx.table("asks").get(ask);
       const owner = tx.table("users").find()[0]?.id;
@@ -25,7 +29,20 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
       if (row.state === "answered") return refuse("changed_meanwhile", "This was already answered.");
       if (row.state === "expired") return refuse("changed_meanwhile", "This expired before your answer.");
       if (row.state !== "open" || !row.run || !row.attempt) return refuse("changed_meanwhile", "This is closed. The step no longer waits for it.");
-      const done = all().runs.apply(tx, row.run, { is: "agent", attempt: row.attempt, event });
+      let done: Result<null>;
+      if (row.kind === "quota_switch" && event.is === "work") {
+        const run = tx.table("runs").get(row.run);
+        const attempt = run?.facts.attempts.find(({ id }) => id === row.attempt);
+        const offer = attempt?.quotaReached?.offer;
+        if (!run || !attempt || !offer) return refuse("changed_meanwhile", "The quota wait has changed or ended.");
+        if (event.goOn && (all().system.locked() || all().system.standby())) return refuse("paused", "The app is paused.");
+        const { choices: _, nextReset: _reset, ...pick } = event.goOn ? pickAfterQuota(tx, run, attempt, agents, clock.now(), offer.choice) : { reasons: [] };
+        done = all().runs.apply(tx, row.run, { is: "quota_answer", attempt: attempt.id, ask, ...(event.goOn && { pick }) });
+        if (done.ok && event.goOn) {
+          queueAgain(tx, clock, run);
+          switched = true;
+        }
+      } else done = all().runs.apply(tx, row.run, { is: "agent", attempt: row.attempt, event });
       if (!done.ok) return done;
       const now = tx.table("asks").get(ask);
       if (now?.state !== "answered")
@@ -34,6 +51,7 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
       return ok(null);
     });
     if (result.ok && who.entry === "telegram") reached("server.telegram_answer_saved");
+    if (result.ok && switched) reached("server.quota_switch_saved");
     return result;
   }
 
@@ -96,11 +114,17 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
                 : [];
           const first = new Set(prioritized.map((row) => row.id));
           const shown = [...prioritized, ...page.filter((row) => !first.has(row.id))];
-          const items = shown.map(({ id, run, step, kind, title, text, choices, until, basis, tool }) => ({
+          const items = shown.map(({ id, run, attempt, step, kind, title, text, choices, until, basis, tool }) => ({
             id,
             ...(run && { run }),
             ...(step && { step }),
             kind,
+            ...(kind === "quota_switch" &&
+              run &&
+              tx
+                .table("runs")
+                .get(run)
+                ?.facts.attempts.some((item) => item.id === attempt && item.state === "lost") && { waitLeavesUnclear: true as const }),
             ...(tool && { tool }),
             title,
             text: text.length > LISTED ? `${text.slice(0, LISTED)}…` : text,
@@ -150,7 +174,30 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
       return answer(who, "inbox.permit", ask, ["permission"], request, { is: "permission", ask, allow }, basis);
     },
     async "inbox.allow_more_work"(who, { id: ask, goOn }, request) {
-      return answer(who, "inbox.allow_more_work", ask, ["work_limit"], request, { is: "work", ask, goOn });
+      if (goOn && !all().system.locked() && !all().system.standby()) {
+        const wanted = () =>
+          store.read((tx) => {
+            const row = tx.table("asks").get(ask);
+            const owner = tx.table("users").find()[0]?.id;
+            if (
+              !owner ||
+              row?.kind !== "quota_switch" ||
+              row.state !== "open" ||
+              !row.run ||
+              !("user" in who.actor) ||
+              !row.mayAnswer.includes(who.actor.user) ||
+              accessRules.can(who, "inbox.allow_more_work", { owner }) !== "yes"
+            )
+              return;
+            const run = tx.table("runs").get(row.run);
+            const attempt = run?.facts.attempts.find(({ id }) => id === row.attempt);
+            const offer = attempt?.quotaReached?.offer;
+            if (run && attempt && offer?.ask === ask && offer.until > clock.now() && canChangeModel(run.facts, attempt)) return { run, attempt };
+          });
+        const current = wanted();
+        if (current) await refreshQuotaChoice(ports, current.run, current.attempt, () => !!wanted() && !all().system.locked() && !all().system.standby());
+      }
+      return answer(who, "inbox.allow_more_work", ask, ["work_limit", "quota_switch"], request, { is: "work", ask, goOn });
     },
     async "inbox.finish"(who, { id: ask }, request) {
       return answer(who, "inbox.finish", ask, ["finish"], request, { is: "finish", ask });

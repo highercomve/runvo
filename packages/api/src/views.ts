@@ -21,6 +21,33 @@ export type PipelineView = {
   images: { name: string; state: "fetching" | "ready" | "failed"; problem?: string }[];
   savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
 };
+export type PipelineProposalStatus = {
+  id: c.ProposalId;
+  project: c.ProjectId;
+  pipeline?: c.PipelineId;
+  state: "open" | "saved" | "rejected" | "replaced";
+  reason?: string;
+  savedPipeline?: c.PipelineId;
+  savedVersion?: number;
+  problems: c.Problem[];
+  warnings?: { step: c.StepName; text: string }[];
+};
+export type PipelineProposal = PipelineProposalStatus & {
+  keyName: string;
+  why: string;
+  yaml: string;
+  baseYaml: string;
+  basedOn?: number;
+  changed: boolean;
+};
+export type PipelineCatalog = {
+  agents: { login: c.LoginId; agent: c.AgentName; models: Choice[] }[];
+  modelLists: c.ModelList[];
+  savedAgents: Pick<SavedAgentView, "name" | "archived" | "versions">[];
+  tools: { tool: c.ToolName /** Of the login. A tool without a login has none. */; name?: string; ready: boolean }[];
+  secrets: string[];
+  connections: string[];
+};
 export type RunLine = {
   id: c.RunId;
   project: c.ProjectId;
@@ -63,11 +90,12 @@ export type StepView = {
   reason?: string;
   begin?: c.Time;
   end?: c.Time;
-  tool?: { name: c.ToolName; login: string };
-  tools?: { name: c.ToolName; login: string }[];
+  tool?: { name: c.ToolName; login?: string };
+  tools?: { name: c.ToolName; login?: string }[];
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   modelPick?: Pick<c.ModelPick, "choice" | "reasons">;
+  quotaChanges?: { attempt: c.AttemptId; execution?: c.ExecutionId; from: string; to: string; started: boolean; files?: true }[];
   calls?: number;
   callLimit?: number;
   quotaUntil?: c.Time;
@@ -147,6 +175,7 @@ export type Ask = {
   run?: c.RunId;
   step?: c.StepName;
   kind: c.AskKind;
+  waitLeavesUnclear?: true;
   tool?: c.ToolName;
   title: string;
   text: string;
@@ -248,10 +277,10 @@ export type MessagePart =
 export type Message = { id: string; from: "person" | "agent"; via: c.Entry; at: c.Time; parts: MessagePart[] };
 export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
-export type KeyView = { id: string; name: string; may: "read" | "read_and_run"; projects: c.ProjectId[] | "all"; lastUsed?: c.Time };
+export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
 
-export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId };
+export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId; target?: { project: c.ProjectId; pipeline: c.PipelineId } };
 
 export type StandbyView = {
   standby: boolean;
@@ -274,7 +303,12 @@ export interface Outputs {
   "project.trusted_repos.set": { repos: string[] };
   "pipeline.list": Page<PipelineView>;
   "pipeline.get": PipelineView & { yaml: string };
-  "pipeline.check": { problems: c.Problem[] };
+  "pipeline.check": { problems: c.Problem[]; warnings?: PipelineProposalStatus["warnings"] };
+  "pipeline.catalog": PipelineCatalog;
+  "pipeline.propose": PipelineProposalStatus;
+  "pipeline.proposal": PipelineProposalStatus | PipelineProposal;
+  "pipeline.proposals": Page<PipelineProposal> & { openCount: number };
+  "pipeline.decide_proposal": PipelineProposalStatus;
   "pipeline.save": PipelineView;
   "pipeline.delete": null;
   "pipeline.examples": { name: string; about: string; yaml: string }[];
@@ -287,6 +321,13 @@ export interface Outputs {
   "run.get": RunView;
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
+  "run.inspect": {
+    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { steps: Pick<StepView, "name" | "state">[] });
+    questions: Pick<Ask, "id" | "step" | "kind" | "title" | "text" | "choices" | "until">[];
+    needsOwner: boolean;
+    hidden?: true;
+  };
+  "run.page": { text?: string; next?: string; hidden?: true; missing?: string };
   "run.activity": Page<c.Activity>;
   "run.given": StepGiven;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
@@ -332,6 +373,12 @@ export interface Outputs {
   "secret.switch": SecretView;
   "secret.delete": null;
   "tool.list": ToolLoginView[];
+  "tool.names": c.ToolName[];
+  "tool.definitions": c.SavedTool[];
+  "tool.prepare": { ticket: c.ExecutionId; previous?: string; digest: string };
+  "tool.install": null;
+  "tool.enable": null;
+  "tool.remove": null;
   "tool.save": c.LoginId;
   "tool.sign_in": { terminal: string };
   "tool.accept": null;
@@ -372,6 +419,8 @@ export interface Outputs {
   "person.make_key": { key: string; view: KeyView };
   "person.revoke_key": null;
   "system.status": {
+    backupProblem?: string;
+    backupTimeZoneNeeded?: boolean;
     version: string;
     api: number;
     needsSetUp: boolean;
@@ -390,6 +439,9 @@ export interface Outputs {
   "system.free_up_space": { runs: number };
   "system.settings": Record<string, unknown>;
   "system.save_settings": null;
+  "system.backups": BackupView;
+  "system.backup_settings": null;
+  "system.backup_now": null;
   "system.backup": { file: c.FileId; path: string; size: number; sealed: boolean };
   "system.standby": StandbyView;
   "system.go_live": { originals: string[]; claimed: string };
@@ -409,3 +461,25 @@ export type LiveEvent = { number: number } & (
   | { is: "changed"; what: "projects" | "pipelines" | "agents" | "tools" | "skills" | "triggers" | "connections" | "knowledge" | "system" }
   | { is: "start_over" }
 );
+
+export type BackupSettings = { frequency: "off" | "daily" | "weekly"; hour: number; timeZone: string; limitBytes: number };
+export type BackupFile = {
+  name: string;
+  at: number;
+  size: number;
+  source: "automatic" | "manual" | "update" | "other";
+  sealed?: boolean;
+  missing?: number;
+};
+export type BackupView = {
+  settings: BackupSettings;
+  files: BackupFile[];
+  totalBytes: number;
+  automaticBytes: number;
+  freeBytes?: number;
+  last?: { at: number; text: string };
+  problem?: string;
+  recoveryRequired: boolean;
+  standby: boolean;
+  running: boolean;
+};

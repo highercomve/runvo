@@ -15,19 +15,30 @@ type Run = Row<"runs">;
 type Ask = Row<"asks">;
 type Section = { text: string; actions?: { label: string; action: TelegramAction }[]; reply?: { ask: AskId; basis: string } };
 
+/** The step that a message is about, as one word. */
+function stepOf(tx: ReadTx, item: TelegramItem) {
+  const { run, step } = "ask" in item ? (tx.table("asks").get(item.ask) ?? {}) : item;
+  return run && step && `${run}/${step}`;
+}
+
+/** What comes within a few seconds is one message. A step gets at most one a minute. */
 function queue(tx: Tx, clock: Clock, bot: Row<"telegram_bot">, item: TelegramItem) {
   const table = tx.table("telegram_messages");
-  const pending = table.find({ generation: bot.generation, pending: true }, { limit: 1 })[0];
-  if (pending?.items && pending.items.length < BATCH && clock.now() < pending.at + COLLECT) {
-    if (pending.items.some((other) => Bun.deepEquals(other, item))) return;
-    table.replace(pending, { ...pending, items: [...pending.items, item], ...("ask" in item && { question: true }) });
-    indexQuestion(tx, item, pending.id);
-  } else {
-    const at = clock.now();
-    const id = clock.newId();
-    saveMessage(tx, { id, at, generation: bot.generation, deliveryGeneration: bot.deliveryGeneration, pending: true, items: [item], ...("ask" in item && { question: true }) }, at + COLLECT);
-    indexQuestion(tx, item, id);
+  const now = clock.now();
+  const recent = table.find({ generation: bot.generation }, { limit: 100 });
+  if (recent.some(({ pending, items }) => pending && items?.some((other) => Bun.deepEquals(other, item)))) return;
+  const about = stepOf(tx, item);
+  const quiet = Math.max(0, ...recent.flatMap(({ pending, sendAt, items }) => (!pending && sendAt && about && items?.some((other) => stepOf(tx, other) === about) ? [sendAt + MINUTE] : [])));
+  const open = recent.find(({ pending, items, sendAt }) => pending && items && items.length < BATCH && sendAt && now < sendAt && sendAt >= quiet);
+  if (open?.items) {
+    table.replace(open, { ...open, items: [...open.items, item], ...("ask" in item && { question: true }) });
+    indexQuestion(tx, item, open.id);
+    return;
   }
+  const id = clock.newId();
+  const sendAt = Math.max(now + COLLECT, quiet);
+  saveMessage(tx, { id, at: now, sendAt, generation: bot.generation, deliveryGeneration: bot.deliveryGeneration, pending: true, items: [item], ...("ask" in item && { question: true }) }, sendAt);
+  indexQuestion(tx, item, id);
 }
 
 function indexQuestion(tx: Tx, item: TelegramItem, message: string) {
@@ -151,7 +162,10 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
     }
     const full = [ask.parts.message, ...ask.parts.results.map(({ name, value }) => `${name}\n${value}`), ...facts].join("\n");
     const detail = visibleTelegramText(safe(full), true);
-    const source = ask.kind === "approval" ? "Approval" : "Agent";
+    const asked = run.facts.compiled.steps.find(({ step }) => step.id === ask.step)?.step;
+    // The owner must be able to tell the pipeline's own words from those of an agent.
+    const quotes = asked?.type === "approval" && /\$\{\{\s*steps\./.test(asked.message);
+    const source = ask.kind !== "approval" ? "Agent" : quotes ? "Approval, with text that earlier steps wrote" : "Approval";
     const text = `${header}\n${source}: ${detail}${opened}`;
     if (text.length > room || detail !== visibleTelegramText(full, true)) return { text: `Open in the app${opened}` };
     const actions =
@@ -254,6 +268,9 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
       retire(tx, row, clock.now());
     });
   }
+  // Answered before it was even sent.
+  const over = (item: TelegramItem) => "ask" in item && store.read((tx) => tx.table("asks").get(item.ask)?.state !== "open");
+  if (row.pending && row.items?.length && row.items.every(over)) return remove();
   const now = clock.now();
   const retryFrom = row.retryFrom ?? (edits ? now : row.at);
   const failed = () =>

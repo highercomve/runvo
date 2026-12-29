@@ -31,6 +31,7 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
   syncModelWait(tx, clock, next);
   syncUnclear(tx, clock, next);
   syncSignIn(tx, clock, next);
+  syncToolWait(tx, clock, next);
   syncPins(tx, next);
   if (!quiet) tx.events.add({ at: now, about: { run: was.id, project: was.project }, is: "run", data: null, ...(event?.is === "tap" && { by: event.by }) });
   if (!quiet && tx.table("settings").get("stop_all")) {
@@ -120,6 +121,21 @@ function syncModelWait(tx: Tx, clock: Clock, run: Row<"runs">) {
       const until = attempt.modelPickDeadline;
       if (before?.kind !== "model_pick" || before.state !== "open" || before.text !== text || before.until !== until) putAsk(tx, clock, run, attempt, { id: ask, kind: "model_pick", text, until });
     } else if (before?.kind === "model_pick") closeAsk(tx, clock, ask, attempt.modelPick.choice ? "answered" : attempt.reason === "The usage limit wait expired." ? "expired" : "cancelled");
+  }
+}
+
+export function syncToolWait(tx: Tx, clock: Clock, run: Row<"runs">) {
+  const open = tx.table("asks").find({ run: run.id, kind: "tool_busy", state: "open" });
+  const waiting = currentOf(run).flatMap((attempt) => {
+    if (attempt.state !== "starting" || attempt.stopRequested) return [];
+    const execution = executionOf(tx, attempt.id);
+    const text = execution?.toolWait?.notice;
+    if (!execution || !text || execution.stopReason || execution.logOver) return [];
+    return [{ id: id<"ask">().parse(execution.id), text, attempt }];
+  });
+  for (const ask of open) if (!waiting.some(({ id }) => id === ask.id)) closeAsk(tx, clock, ask.id, "cancelled");
+  for (const { id, text, attempt } of waiting) {
+    if (open.find((ask) => ask.id === id)?.text !== text) putAsk(tx, clock, run, attempt, { id, kind: "tool_busy", text });
   }
 }
 
@@ -254,6 +270,7 @@ export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {
 function keyOf(job: RunJob, about: string): string {
   const version = "launchVersion" in job ? job.launchVersion : undefined;
   if (job.do === "agent_command") return [job.do, about, job.command.id].join(":");
+  if (job.do === "quota_pick") return [job.do, about, version, job.at].join(":");
   if (job.do === "agent_check_output") return [job.do, about, version, job.turn].join(":");
   return [job.do, about, "at" in job ? job.at : version].join(":");
 }
@@ -313,10 +330,10 @@ export const workingWith = (tx: ReadTx, agent: AgentName) =>
     .filter((row) => placeOf(row) === "running");
 
 /** Checkouts and source checks are no executions, so they never take a slot. */
-function placeOf({ logOver, slotAt, facts, waitReason, tools }: Row<"executions">): "running" | "waiting" | undefined {
+function placeOf({ logOver, slotAt, facts, waitReason, tools, toolWait }: Row<"executions">): "running" | "waiting" | undefined {
   if (logOver || facts?.state === "over" || facts?.state === "never_started") return undefined;
   if (facts || slotAt !== undefined) return "running";
-  return waitReason === undefined || tools?.some(({ waiting }) => waiting) ? undefined : "waiting";
+  return toolWait || waitReason === undefined || tools?.some(({ waiting }) => waiting) ? undefined : "waiting";
 }
 
 /** The free slots, and who waits for one, the oldest first. Scripts have theirs, and so has the login of each CLI. */

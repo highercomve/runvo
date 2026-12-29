@@ -47,3 +47,14 @@ test("renaming the maker and writing other changes preserves the model selection
   const { yaml } = pipelineText.write(changed.value);
   expect(pipelineText.read(yaml)).toMatchObject({ ok: true, value: { steps: [{ id: "produce" }, { pick_from: "building", other_maker_than: "produce" }] } });
 });
+
+test("only inline model levels can set what happens at the subscription limit", () => {
+  for (const policy of ["wait", "next"]) {
+    expect(read(review(`[[${choice}]]`, `    on_limit: ${policy}\n`))).toMatchObject({
+      ok: true,
+      value: { steps: [{ on_limit: policy }] },
+    });
+  }
+  expect(read(review("building", "    on_limit: next\n")).ok).toBe(false);
+  expect(read(review(`[[${choice}]]`, "    on_limit: skip\n")).ok).toBe(false);
+});

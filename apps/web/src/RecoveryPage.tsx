@@ -1,5 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
+import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 
@@ -67,6 +68,9 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
       <div className="flex flex-col gap-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Recovery key</h1>
+          <Link className="underline text-sm self-start" to="/backups">
+            Backups
+          </Link>
           <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
             Keep this key somewhere safe. It is shown once and opens your secrets after a restore.
           </p>

@@ -15,6 +15,7 @@ import {
   openRunView,
   showHiddenChars,
   words,
+  workspaceUrl,
 } from "@runvo/screens";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityPanel } from "./ActivityPanel";
@@ -557,6 +558,8 @@ export function RunPage({
     if (decided) decidedRef.current?.focus();
   }, [decided]);
   const lastTargetRef = useRef<"run" | "step">("run");
+  const [earlierAttempt, setEarlierAttempt] = useState<c.AttemptId>();
+  const [modelMenu, setModelMenu] = useState<c.AttemptId>();
 
   const hasProblems = (state?.problems.length ?? 0) > 0;
   useEffect(() => {
@@ -597,9 +600,13 @@ export function RunPage({
   const pickedName = state.picked;
   const pickedStep = run.steps.find((s) => s.name === pickedName);
   const pickedAttempt = pickedStep?.attempt;
+  const modelMenuOpen = pickedAttempt !== undefined && modelMenu === pickedAttempt;
   const quotaTime = pickedStep?.quotaExpiresAt ?? pickedStep?.quotaUntil;
   const quotaReset = quotaTime === undefined ? undefined : localTime(quotaTime, ["en-GB"]);
-  const executionId = pickedStep?.currentExecution;
+  const earlier = pickedStep?.quotaChanges?.find(({ attempt }) => attempt === earlierAttempt);
+  const shownAttempt = earlier?.attempt ?? pickedAttempt;
+  const executionId = earlier ? earlier.execution : pickedStep?.currentExecution;
+  const shownStep: api.StepView | undefined = pickedStep && earlier ? { ...pickedStep, attempt: earlier.attempt, state: "replaced", model: earlier.from } : pickedStep;
   const stepEnded = pickedStep ? FINAL_STATES.has(pickedStep.state) : false;
   const pickedCompiled = pickedStep ? run.compiled.steps.find((s) => s.step.id === pickedStep.name) : undefined;
   const stepKind = pickedCompiled?.step.type;
@@ -626,6 +633,8 @@ export function RunPage({
     if (pickedName !== undefined) screen?.pick(pickedName);
   };
   const pickStep = (name: c.StepName) => {
+    setEarlierAttempt(undefined);
+    setModelMenu(undefined);
     screen?.pick(name);
     const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     requestAnimationFrame(() => {
@@ -800,16 +809,50 @@ export function RunPage({
               </div>
               {stepButtons.length > 0 ? (
                 <div className="flex flex-wrap gap-2 max-w-full">
-                  {stepButtons.map((button) => (
-                    <ActionButton
-                      key={`${button.name}-${button.step ?? ""}`}
-                      button={button}
-                      compiled={run.compiled}
-                      {...(button.name === "try_now" && pickedStep?.modelPick && !pickedStep.modelPick.choice && { label: "Try again" })}
-                      disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
-                      onPress={pressButton}
-                    />
-                  ))}
+                  {stepButtons.map((button) =>
+                    button.name === "next_model" ? (
+                      <div key={button.name} className="max-w-full">
+                        <button
+                          type="button"
+                          className="btn min-h-[44px]"
+                          aria-expanded={modelMenuOpen}
+                          disabled={offline || busy || stopping}
+                          onClick={() => setModelMenu(modelMenuOpen ? undefined : pickedAttempt)}
+                        >
+                          Go on with another model
+                        </button>
+                        {modelMenuOpen ? (
+                          <div className="space-y-2 py-2">
+                            <p className="text-sm">The step starts again on clean files and may repeat earlier work.</p>
+                            {button.models?.map((model) => (
+                              <button
+                                key={JSON.stringify(model)}
+                                type="button"
+                                className="btn block min-h-[44px] max-w-full whitespace-normal break-words"
+                                disabled={busy || stopping || offline}
+                                onClick={(event) => {
+                                  lastTargetRef.current = "step";
+                                  lastButtonRef.current = event.currentTarget;
+                                  screen?.press(button, run.basis, undefined, model);
+                                }}
+                              >
+                                Go on with {showHiddenChars([model.model, model.effort, model.agent].filter(Boolean).join(" · "))} on clean files
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <ActionButton
+                        key={`${button.name}-${button.step ?? ""}`}
+                        button={button}
+                        compiled={run.compiled}
+                        {...(button.name === "try_now" && ((pickedStep?.modelPick && !pickedStep.modelPick.choice) || stepButtons.some(({ name }) => name === "next_model")) && { label: "Try again" })}
+                        disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
+                        onPress={pressButton}
+                      />
+                    ),
+                  )}
                 </div>
               ) : null}
             </div>
@@ -896,6 +939,11 @@ export function RunPage({
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}
+            {pickedStep?.quotaChanges?.map(({ attempt, from, to, started }) => (
+              <p key={attempt} className="text-sm break-words" role="status">
+                {showHiddenChars(from)} reached its usage limit. {showHiddenChars(to)} {started ? "went on in a new attempt on clean files." : "was selected for a new attempt on clean files."}
+              </p>
+            ))}
             {pickedStep?.fix?.why ? <p className="text-sm break-words">{showHiddenChars(pickedStep.fix.why)}</p> : null}
             {pickedStep && pickedAttempt && screen && (pickedStep.explain || repairButton) ? (
               <FailureRepair
@@ -955,38 +1003,61 @@ export function RunPage({
             ) : null}
 
             {pickedStep?.approval && pickedStep.state !== "waiting_input" ? <ApprovalPanel key={pickedStep.approval.id} client={client} step={pickedStep} /> : null}
-            {pickedStep && (stepKind === "agent" || stepKind === "script") ? (
+            {shownStep && (stepKind === "agent" || stepKind === "script") ? (
               <div className="space-y-3 min-w-0">
-                {pickedStep.memories?.length ? (
+                {pickedStep?.memories?.length ? (
                   <p className="text-sm break-words">
                     <strong>Memories</strong> {pickedStep.memories.map(showHiddenChars).join(", ")}
                   </p>
                 ) : null}
-                {stepKind === "agent" &&
-                  (pickedStep.tools ?? (pickedStep.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
+                {(stepKind === "agent" || stepKind === "script") &&
+                  (pickedStep?.tools ?? (pickedStep?.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
                     <div key={name} className="text-sm">
-                      <strong>Tool</strong> {name} · {showHiddenChars(login)}
+                      <strong>Tool</strong> {name}
+                      {login && ` · ${showHiddenChars(login)}`}
                     </div>
                   ))}
-                {pickedStep.skills?.length ? (
+                {pickedStep?.skills?.length ? (
                   <p className="text-sm break-words">
                     <strong>Skills</strong> {pickedStep.skills.join(", ")}
                   </p>
                 ) : null}
+                {pickedStep?.quotaChanges?.length ? (
+                  <label className="block text-sm space-y-1">
+                    <span>Read an attempt</span>
+                    <select
+                      className="input w-full"
+                      value={earlier?.attempt ?? ""}
+                      onChange={(event) => setEarlierAttempt(pickedStep.quotaChanges?.find(({ attempt }) => attempt === event.target.value)?.attempt)}
+                    >
+                      <option value="">Current attempt</option>
+                      {pickedStep.quotaChanges.map(({ attempt, from }) => (
+                        <option key={attempt} value={attempt}>
+                          {showHiddenChars(from)} reached its usage limit
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {earlier?.files ? (
+                  <a className="btn inline-flex min-h-[44px] items-center" href={workspaceUrl(runId, earlier.attempt)} download>
+                    Download this attempt’s workspace
+                  </a>
+                ) : null}
                 <StepTabs
-                  key={pickedStep.name}
+                  key={shownStep.name}
                   kind={stepKind}
-                  activity={<ActivityPanel client={client} device={device} step={pickedStep} />}
+                  activity={<ActivityPanel client={client} device={device} step={shownStep} />}
                   log={
                     executionId ? (
-                      <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={pickedStep} ended={stepEnded} />
-                    ) : pickedStep.state === "skipped" ? null : (
+                      <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={shownStep} ended={stepEnded || earlier !== undefined} />
+                    ) : shownStep.state === "skipped" ? null : (
                       <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
                         {stepEnded ? "This step ended without output." : "This step has not started yet."}
                       </div>
                     )
                   }
-                  given={<GivenPanel key={pickedAttempt} client={client} device={device} run={runId} step={pickedStep.name} attempt={pickedAttempt} />}
+                  given={<GivenPanel key={shownAttempt} client={client} device={device} run={runId} step={shownStep.name} attempt={shownAttempt} />}
                 />
               </div>
             ) : pickedStep?.state === "skipped" || pickedStep?.approval ? null : (

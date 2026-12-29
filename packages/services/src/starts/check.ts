@@ -4,6 +4,7 @@ import type { Services } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
 import { syncPins } from "../retention";
 import { changed } from "../system";
+import { checkTools } from "../tools";
 import { recordScheduleStartResult } from "../triggers";
 import { providerName, providerOfStart } from "../triggers/provider";
 import { runStartChanged } from "../triggers/run";
@@ -570,6 +571,8 @@ function finishRun(ports: Ports, services: Services, startId: string, repoUrl: s
       if (!schedule || schedule.removedAt !== undefined) return refuseIt("The schedule was deleted.");
       if (!schedule.on) return refuseIt("The schedule was switched off.");
     }
+    const tools = checkTools(tx, compiled, pipeline.project);
+    if (!tools.ok) return refuseIt(tools.problems[0]?.text ?? "A tool is unavailable.");
     recordTriggerTrust(tx, ports.clock, current, true);
     const queueKey = queueKeyOf(current.pipeline, compiled, current.inputs);
     if (!queueKey.ok) return refuseIt(queueKey.problems[0]?.text ?? "Invalid concurrency key.", "failed");

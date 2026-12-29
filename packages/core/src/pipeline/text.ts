@@ -245,9 +245,12 @@ function checkEnv(ctx: CheckContext, env: Record<string, string> | undefined, ba
   }
 }
 
-function checkPick(ctx: CheckContext, step: Pick<AgentStep, "other_maker_than" | "pick_from" | "agent" | "model" | "effort" | "use">, path: (string | number)[]) {
+function checkPick(ctx: CheckContext, step: Pick<AgentStep, "other_maker_than" | "pick_from" | "on_limit" | "agent" | "model" | "effort" | "use">, path: (string | number)[]) {
   if (step.pick_from !== undefined && (step.agent !== undefined || step.model !== undefined || step.effort !== undefined || step.use !== undefined)) {
     ctx.problems.push({ code: "invalid", text: "Use pick_from by itself, or choose an agent or saved agent.", at: ctx.locate([...path, "pick_from"]) });
+  }
+  if (step.on_limit !== undefined && !Array.isArray(step.pick_from)) {
+    ctx.problems.push({ code: "invalid", text: "Use on_limit with this step’s own model levels.", at: ctx.locate([...path, "on_limit"]) });
   }
   if (step.other_maker_than && !ctx.earlierSteps.has(step.other_maker_than)) {
     ctx.problems.push({ code: "invalid", text: `"${step.other_maker_than}" must be an earlier step.`, at: ctx.locate([...path, "other_maker_than"]) });

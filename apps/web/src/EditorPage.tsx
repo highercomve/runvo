@@ -1,11 +1,13 @@
+import type { PipelineProposal } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, findHiddenChars, openEditor, showHiddenChars } from "@runvo/screens";
+import { type Device, openEditor, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList, ProjectName } from "./components";
 import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep, uniqueStepId } from "./EditorCanvas";
 import { EditorFields } from "./EditorFields";
+import { HiddenYamlChars, ProposalDifference } from "./PipelineProposals";
 import { AgentDefinition } from "./SavedAgentsPage";
 import { useScreen, useWatched } from "./useScreen";
 
@@ -29,30 +31,29 @@ function findEarlierSteps(drawing: { rows: { steps: { name: c.StepName }[] }[] }
   return drawing.rows.slice(0, rowIndex).flatMap((r) => r.steps.map((s) => s.name));
 }
 
-export function EditorPage({
-  client,
-  device,
-  projectId,
-  pipelineId,
-  copyId,
-  onHome,
-  onBackToProject,
-  onSaved,
-  onOpenAgents,
-}: {
+export type EditorPageProps = {
   client: Client;
   device: Device;
   projectId: c.ProjectId;
   pipelineId?: c.PipelineId;
   copyId?: c.PipelineId;
+  proposal?: PipelineProposal;
   onHome: () => void;
   onBackToProject: () => void;
   onSaved: (id: c.PipelineId) => void;
   onOpenAgents?: () => void;
-}) {
+};
+
+export function EditorPage({ client, device, projectId, pipelineId, copyId, proposal, onHome, onBackToProject, onSaved, onOpenAgents }: EditorPageProps) {
   const { screen, state } = useScreen(
-    () => openEditor(client, device, { project: projectId, ...(pipelineId && { pipeline: pipelineId }), ...(copyId && { copy: copyId }) }),
-    [client, device, projectId, pipelineId, copyId],
+    () =>
+      openEditor(client, device, {
+        project: projectId,
+        ...(pipelineId && { pipeline: pipelineId }),
+        ...(copyId && { copy: copyId }),
+        ...(proposal && { proposal: true, proposalId: proposal.id, yaml: proposal.yaml }),
+      }),
+    [client, device, projectId, pipelineId, copyId, proposal?.id, proposal?.yaml],
   );
   const liveState = useWatched(client.live.state);
   const offline = liveState !== "connected";
@@ -64,17 +65,19 @@ export function EditorPage({
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [secretChoices, setSecretChoices] = useState<string[]>([]);
   const [agentChoices, setAgentChoices] = useState<{ id: string; name: string }[]>([]);
+  const [definitions, setDefinitions] = useState<c.SavedTool[]>([]);
   const [toolChoices, setToolChoices] = useState<{ tool: c.ToolName; name: string }[]>([]);
   const [connectionChoices, setConnectionChoices] = useState<string[]>([]);
   const allowNextNavigateRef = useRef(false);
   const justDraggedRef = useRef(false);
   useEffect(() => {
     let active = true;
-    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {}), client.call("agent.list", {})]).then(
-      ([secrets, connections, tools, agents]) => {
+    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {}), client.call("agent.list", {}), client.call("tool.definitions", {})]).then(
+      ([secrets, connections, tools, agents, definitions]) => {
         if (!active) return;
         if (agents.ok) setAgentChoices(agents.value.filter((row) => row.state === "ready").map((row) => ({ id: row.agent, name: row.name })));
         if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
+        if (definitions.ok) setDefinitions(definitions.value);
         if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)));
         if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
       },
@@ -135,8 +138,6 @@ export function EditorPage({
     next();
   };
 
-  const hiddenYamlLines = useMemo(() => findHiddenChars(state?.yaml ?? ""), [state?.yaml]);
-
   if (!state || !screen || state.loading) {
     return (
       <PageShell
@@ -192,7 +193,9 @@ export function EditorPage({
               ? "No changes"
               : undefined;
 
+  const proposalClosed = proposal !== undefined && proposal.state !== "open";
   const handleSave = async () => {
+    if (proposalClosed) return;
     setSaveError(undefined);
     const sentYaml = screen.now().yaml;
     const result = await screen.save();
@@ -221,6 +224,11 @@ export function EditorPage({
 
   const handleSaveAnyway = async () => {
     setSaveError(undefined);
+    if (proposal) {
+      const reviewed = await screen.reviewNewerVersion();
+      if (!reviewed.ok) setSaveError(reviewed.problems[0]?.text ?? "Could not load the newer version.");
+      return;
+    }
     const sentYaml = screen.now().yaml;
     const result = await screen.saveAnyway();
     if (result.ok) {
@@ -318,7 +326,7 @@ export function EditorPage({
                 Take the newer version
               </button>
               <button type="button" className="btn ed-btn-sm btn-primary" onClick={() => void handleSaveAnyway()}>
-                Save mine anyway
+                {proposal ? "Review the newer version" : "Save mine anyway"}
               </button>
             </div>
           </div>
@@ -330,6 +338,17 @@ export function EditorPage({
           </div>
         ) : null}
 
+        {proposalClosed ? (
+          <p className="text-sm" role="status">
+            This proposal is {proposal.state}. Your draft is still available here.
+          </p>
+        ) : null}
+        {state.reviewBase ? (
+          <section className="space-y-2" aria-label="Proposal review">
+            <h2 className="text-sm font-semibold">Pipeline version {state.reviewBase.version} and your proposed YAML</h2>
+            <ProposalDifference before={state.reviewBase.yaml} after={state.yaml} />
+          </section>
+        ) : null}
         {!state.changedMeanwhile && state.problems.length > 0 && view === "drawing" ? <ProblemsList problems={state.problems} title="Problems" /> : null}
 
         <div className="ed">
@@ -453,7 +472,7 @@ export function EditorPage({
                   YAML
                 </button>
               </fieldset>
-              <button type="button" className="btn btn-primary ed-btn-sm" disabled={!state.canSave} title={saveReason} onClick={() => void handleSave()}>
+              <button type="button" className="btn btn-primary ed-btn-sm" disabled={!state.canSave || proposalClosed} title={saveReason} onClick={() => void handleSave()}>
                 {state.saving ? "Saving…" : "Save"}
               </button>
               {!state.canSave && saveReason ? (
@@ -507,11 +526,7 @@ export function EditorPage({
                       screen.typeYaml(e.target.value);
                     }}
                   />
-                  {hiddenYamlLines.length > 0 ? (
-                    <div role="alert" className="ed-banner ed-banner-asks text-xs">
-                      Hidden or direction-changing characters found on {hiddenYamlLines.map((h) => `line ${h.line} (${h.codes.join(", ")})`).join("; ")}.
-                    </div>
-                  ) : null}
+                  <HiddenYamlChars yaml={state.yaml} />
                   {state.yamlBroken ? (
                     <div role="alert" className="ed-banner ed-banner-bad text-xs">
                       <span>
@@ -538,6 +553,7 @@ export function EditorPage({
                   onMutate={() => setRemovedNotice(undefined)}
                   secretChoices={secretChoices}
                   toolChoices={toolChoices}
+                  toolDefinitions={definitions}
                   connectionChoices={connectionChoices}
                   {...(onOpenAgents && { onOpenAgents })}
                 >

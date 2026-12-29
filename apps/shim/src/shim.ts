@@ -31,7 +31,7 @@ export type Surroundings = {
   folder: string;
   workspace: string;
   drivers: Record<string, AgentDriver>;
-  spawn(command: string[], options: { cwd: string; env: Record<string, string>; helper?: true }): ShimProcess;
+  spawn(command: string[], options: { cwd: string; env: Record<string, string>; helper?: true; path?: string }): ShimProcess;
   /** Every process of the agent's user. */
   processes(): Running[];
   /** The command of `ask_human`, and the name of the socket (without a file) that it finds us at. */
@@ -455,7 +455,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       ...(start.knowledgeNotes && { knowledgeNotes: start.knowledgeNotes }),
       spawn(command, options) {
         if (cut) throw new Error("The shim has stopped.");
-        const started = around.spawn(command, { ...options, env: { ...start.env, ...options.env } });
+        const started = around.spawn(command, { ...options, env: { ...start.env, ...options.env }, path: start.toolPath });
         if (options.helper || cli) return started;
         cli = started;
         // What it leaves behind could hold its output open.

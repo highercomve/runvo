@@ -132,9 +132,9 @@ export function connectRunner(socket: string): Backend {
     return terminal;
   };
   const usage: RunnerRequests["usage"] = async () => answer(await ask("usage", "[]"));
-  const prepare_image: RunnerRequests["prepare_image"] = async (name, kind) => {
+  const prepare_image: RunnerRequests["prepare_image"] = async (name, kind, execution) => {
     if (kind === "tool" && name === "glab" && !(await usage()).gitlabTools) return refuse("unavailable", GITLAB_RUNNER_UPDATE);
-    return answer(await ask("prepare_image", JSON.stringify(kind ? [name, kind] : [name])));
+    return answer(await ask("prepare_image", JSON.stringify(execution ? [name, kind, execution] : kind ? [name, kind] : [name])));
   };
   const launch: RunnerRequests["launch"] = async ({ skills, ...spec }) => {
     const gitlab = spec.tools.some(({ tool }) => tool === "glab");

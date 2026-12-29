@@ -413,12 +413,14 @@ export function ToolField({
   id,
   value,
   names,
+  definitions = [],
   onSet,
   invalid,
 }: {
   id: string;
   value: unknown[] | undefined;
   names: { tool: c.ToolName; name: string }[];
+  definitions?: c.SavedTool[];
   onSet: (value: unknown) => void;
   invalid: boolean;
 }) {
@@ -426,9 +428,11 @@ export function ToolField({
     const ref = c.toolReference.safeParse(entry).data;
     return typeof ref === "object" ? ref.use : ref;
   };
+  const tools = [...c.builtInTool.options, ...definitions.map(({ id }) => id)];
   return (
     <div className="flex flex-wrap gap-2">
-      {c.toolName.options.map((tool) => {
+      {tools.map((tool) => {
+        const definition = definitions.find(({ id }) => id === tool);
         const ref = c.toolReference.safeParse(value?.find((entry) => selectedTool(entry) === tool)).data;
         const named = typeof ref === "object" ? ref.login : undefined;
         const current = named ? `login:${named}` : ref ? "default" : "";
@@ -450,26 +454,28 @@ export function ToolField({
             }}
           >
             <option value="">No {tool}</option>
-            <option value="default">{tool} · project default</option>
+            <option value="default" disabled={definition?.enabled === false}>
+              {definition?.enabled === false ? `${tool} · switched off` : definition && !definition.login ? tool : `${tool} · project default`}
+            </option>
             {named && !choices.includes(named) ? (
               <option value={current} disabled>
                 {showHiddenChars(named)} (unavailable)
               </option>
             ) : null}
             {choices.map((login) => (
-              <option key={login} value={`login:${login}`}>
+              <option key={login} value={`login:${login}`} disabled={definition?.enabled === false}>
                 {tool} · {showHiddenChars(login)}
               </option>
             ))}
           </select>
         );
       })}
-      {value?.some((entry) => !c.toolName.safeParse(selectedTool(entry)).success) ? (
+      {value?.some((entry) => !tools.includes(selectedTool(entry) ?? "")) ? (
         <button
           type="button"
           className="btn ed-btn-sm"
           onClick={() => {
-            const known = value.filter((entry) => c.toolName.safeParse(selectedTool(entry)).success);
+            const known = value.filter((entry) => tools.includes(selectedTool(entry) ?? ""));
             onSet(known.length ? known : undefined);
           }}
         >
@@ -489,6 +495,7 @@ function FieldRow({
   secretChoices,
   connectionChoices,
   toolChoices = [],
+  toolDefinitions = [],
   onOpenAgents,
 }: {
   client: Client;
@@ -499,6 +506,7 @@ function FieldRow({
   secretChoices: string[];
   connectionChoices: string[];
   toolChoices?: { tool: c.ToolName; name: string }[];
+  toolDefinitions?: c.SavedTool[];
   onOpenAgents?: () => void;
 }) {
   const id = `ed-field-${field.name.replace(/\./g, "-")}`;
@@ -513,6 +521,10 @@ function FieldRow({
         client={client}
         field={field}
         onChange={set}
+        onLimit={(value) => {
+          onMutate();
+          screen.set(field.name.replace(/pick_from$/, "on_limit"), value);
+        }}
         onDraft={(draft) => {
           onMutate();
           screen.set(field.name.replace(/pick_from$/, "model_levels"), draft);
@@ -555,7 +567,7 @@ function FieldRow({
         {field.label}
       </label>
       {field.name === "tools" && field.kind === "list" ? (
-        <ToolField id={id} value={field.value} onSet={set} names={toolChoices} invalid={!!field.problem} />
+        <ToolField id={id} value={field.value} onSet={set} names={toolChoices} definitions={toolDefinitions} invalid={!!field.problem} />
       ) : field.name === "workspace.connection" ? (
         <select id={id} className="input ed-input" value={field.value === undefined || field.value === null ? "" : String(field.value)} onChange={(event) => set(event.target.value)}>
           <option value="">None</option>
@@ -656,6 +668,7 @@ export function EditorFields({
   secretChoices,
   connectionChoices,
   toolChoices = [],
+  toolDefinitions = [],
   onOpenAgents,
 }: {
   client: Client;
@@ -670,6 +683,7 @@ export function EditorFields({
   secretChoices: string[];
   connectionChoices: string[];
   toolChoices?: { tool: c.ToolName; name: string }[];
+  toolDefinitions?: c.SavedTool[];
   onOpenAgents?: () => void;
   children?: React.ReactNode;
 }) {
@@ -725,6 +739,7 @@ export function EditorFields({
                   onMutate={onMutate}
                   secretChoices={secretChoices}
                   toolChoices={toolChoices}
+                  toolDefinitions={toolDefinitions}
                   connectionChoices={connectionChoices}
                   {...(onOpenAgents && { onOpenAgents })}
                 />

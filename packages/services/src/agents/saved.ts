@@ -1,5 +1,5 @@
 import type { SavedAgentView } from "@runvo/api";
-import { type AgentStep, type Caller, ok, type Pipeline, parseDuration, pipelineText, refuse, type Step, stepName, toolName, withSavedAgent } from "@runvo/core";
+import { type AgentStep, type Caller, isBuiltInTool, ok, type Pipeline, parseDuration, pipelineText, refuse, type Step, stepName, withSavedAgent } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Agents, Make } from "../interfaces";
 import { changed } from "../system";
@@ -170,9 +170,9 @@ export const makeSavedAgents: Make<SavedAgents> = ({ store, clock, agents }, all
       if (!allowed.ok) return allowed;
       if (fields.timeout !== undefined && parseDuration(fields.timeout) === undefined) return refuse("invalid", 'Use a timeout like "30s" or "5m".');
       const tools = (fields.tools ?? []).map((ref) => (typeof ref === "string" ? ref : ref.use));
-      for (const tool of tools) if (!toolName.safeParse(tool).success) return refuse("invalid", `There is no tool named "${tool}".`);
       if (new Set(tools).size !== tools.length) return refuse("invalid", "Name each command-line tool once.");
       return store.change((tx) => {
+        for (const tool of tools) if (!isBuiltInTool(tool) && !tx.table("tool_definitions").get(tool)?.enabled) return refuse("invalid", `There is no enabled tool named "${tool}".`);
         const table = tx.table("saved_agents");
         const before = table.get(name);
         if (basedOn === undefined && before && !before.deleted) return refuse("invalid", `A saved agent named "${name}" already exists. Choose another name.`);

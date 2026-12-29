@@ -156,6 +156,7 @@ export function fakeBackend(): Backend & {
       if (find(id).facts.cleaned) return;
       yield* shims.get(id)?.events.slice(from) ?? [];
     },
+    async *read_workspace() {},
     async *read_log(id, from) {
       const e = find(id);
       if (e.facts.cleaned) throw new Error("log unavailable after cleanup");

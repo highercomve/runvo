@@ -14,12 +14,17 @@ export const READS: readonly Action[] = [
   "pipeline.get",
   "pipeline.check",
   "pipeline.examples",
+  "pipeline.catalog",
+  "pipeline.proposal",
+  "pipeline.proposals",
   "start.get",
   "start.held",
   "run.list",
   "run.get",
   "run.log",
   "run.activity",
+  "run.page",
+  "run.inspect",
   "run.given",
   "run.files",
   "inbox.list",
@@ -28,6 +33,8 @@ export const READS: readonly Action[] = [
   "agent.model_lists",
   "agent.saved",
   "tool.list",
+  "tool.names",
+  "tool.definitions",
   "agent.usage",
   "agent.choices",
   "skill.list",
@@ -44,11 +51,14 @@ export const READS: readonly Action[] = [
   "person.me",
   "person.keys",
   "system.status",
+  "system.backups",
   "system.space_to_free",
   "system.settings",
   "system.standby",
   "system.audit",
 ];
+/** YAML can be larger than an HTTP request line. This read also accepts a JSON body. */
+export const BODY_READS: readonly Action[] = ["pipeline.check"];
 export const CSRF_HEADER = "x-runvo-csrf";
 /** Who asks: a browser by its cookie, the CLI by `Authorization: Bearer <key>`, on every path below too.
  *  `?topics=<JSON array of Topic>`. Server-sent events: `id` is the event's number, `data` a `LiveEvent`. A client that was away sends `after=<number>`. Without `after` only new events come. The headers are sent at once. A comment line every 15 seconds shows that the line is alive. */

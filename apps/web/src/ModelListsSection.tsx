@@ -3,7 +3,7 @@ import type { ModelList } from "@runvo/core";
 import { type AgentsScreen, showHiddenChars } from "@runvo/screens";
 import { useLayoutEffect, useRef } from "react";
 import { ProblemsList } from "./components";
-import { ModelLevels } from "./ModelLevels";
+import { ModelLevels, ModelLimit } from "./ModelLevels";
 
 type State = ReturnType<AgentsScreen["now"]>;
 type Props = { client: Client; screen: AgentsScreen; state: State };
@@ -57,6 +57,7 @@ function ListCard({ client, screen, state, list, afterDelete }: Props & { list?:
             )}
             <p className="text-sm">Choices in the same level are equally good.</p>
             <ModelLevels client={client} catalog={state} levels={edit.levels} agents={agents} onChange={(levels) => screen.changeList(name, { levels })} />
+            <ModelLimit value={edit.onLimit} onChange={(onLimit) => screen.changeList(name, { onLimit })} />
           </fieldset>
           <div className="flex flex-wrap gap-2">
             <button className="btn btn-primary min-h-[44px]" type="submit" aria-disabled={busy} disabled={!edit.levels.length || !edit.name.trim()}>
@@ -70,6 +71,7 @@ function ListCard({ client, screen, state, list, afterDelete }: Props & { list?:
       ) : list ? (
         <>
           <ModelLevels client={client} levels={list.levels.filter((level) => level.length)} agents={agents} />
+          <p className="text-sm">{list.onLimit === "next" ? "Start the step again with the next model when the limit is reached." : "Wait for the reset when the limit is reached."}</p>
           {card?.confirming ? <p role="status">Delete {title}?</p> : null}
           <div className="flex flex-wrap gap-2">
             {card?.confirming ? (

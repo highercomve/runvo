@@ -5,11 +5,12 @@ import { dirname, join } from "node:path";
 import { agentCatalog } from "@runvo/agents";
 import { connectRunner } from "@runvo/backend";
 import { gitlabCodeHost, telegramConnect } from "@runvo/connectors";
-import { cleanupBackupTemps, createBackup, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
+import { cleanupBackupTemps, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
 import { changed, makeServices, pollTelegram } from "@runvo/services";
 import { serveBackupSocket } from "./backup-socket";
+import { backupWorker } from "./backups";
 import { realClock } from "./clock";
 import { funnel } from "./funnel";
 import { serveHooks } from "./hooks";
@@ -125,22 +126,29 @@ if (typeof sealHash === "string") {
   if (!existsSync(sealFile) || createHash("sha256").update(readFileSync(sealFile)).digest("hex") !== sealHash)
     services.system.problem("seal", "Backups cannot be sealed. Confirm a recovery key again.");
 }
-const filesDir = join(data, "files");
-const logsDir = join(data, "logs");
+const hostStaging = env("RUNVO_BACKUPS", join(data, "backups"));
+const backupFolder = process.env.RUNVO_BACKUP_DIR;
+const backups = backupWorker(
+  {
+    folder: backupFolder ?? hostStaging,
+    filesDir: join(data, "files"),
+    logsDir: join(data, "logs"),
+    keysDir: keys,
+    ...(installationId && { installation: installationId }),
+  },
+  store.snapshotForBackup,
+);
 services.system.configureBackup({
-  backupsDir: env("RUNVO_BACKUPS", join(data, "backups")),
-  ...(installationId ? { installation: installationId } : {}),
-  createBackup: ({ to, now, hooksEnabled }) =>
-    createBackup({
-      to,
-      snapshot: (snapTo) => store.snapshot(snapTo),
-      filesDir,
-      logsDir,
-      keysDir: keys,
-      ...(installationId ? { installation: installationId } : {}),
-      now,
-      hooksEnabled: hooksEnabled ?? Boolean(publicHooks.address()),
-    }),
+  backupsDir: hostStaging,
+  ...(installationId && { installation: installationId }),
+  createBackup: ({ to, now, hooksEnabled }) => backups.run({ kind: "host", to, at: now, hooksEnabled: hooksEnabled ?? Boolean(publicHooks.address()) }),
+  ...(backupFolder && {
+    scheduled: {
+      timeZone: env("RUNVO_BACKUP_TIME_ZONE", "UTC"),
+      inspect: (settings, pruneAt, checkWrite) => backups.run({ kind: "inspect", settings, pruneAt, checkWrite }),
+      make: (input) => backups.run({ kind: "make", ...input, hooksEnabled: Boolean(publicHooks.address()) }),
+    },
+  }),
 });
 const backupSocket = serveBackupSocket(env("RUNVO_BACKUP_SOCKET", join(dirname(socket), "backup.sock")), services, (action) => updateStatus({ store, clock: realClock, backend }, services, action));
 
@@ -155,9 +163,14 @@ for (const at of listeners) console.log(`Listening for ${at.address}`);
 await services.runs.reconcile();
 const work = services.runs.work();
 const telegram = pollTelegram(ports, () => services.system.locked() !== undefined);
+const tickBackups = () => void services.system.tickBackups().catch((error) => console.error("Could not save backup status:", error));
+tickBackups();
+const backupTimer = setInterval(tickBackups, 30_000);
 
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, async () => {
+    clearInterval(backupTimer);
+    backups.stop();
     backupSocket.stop();
     for (const server of servers) server.stop();
     await telegram.stop();

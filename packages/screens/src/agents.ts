@@ -7,7 +7,7 @@ import type { Screen } from "./interfaces";
 
 export type AgentChoicesState = Loaded<{ models: api.Choice[]; at: c.Time }>;
 
-type ListEdit = { name: string; levels: c.ModelLevels; basedOn?: number };
+type ListEdit = { name: string; levels: c.ModelLevels; onLimit?: c.OnModelLimit; basedOn?: number };
 type ListCard = { edit?: ListEdit; confirming?: boolean; busy?: boolean; problems?: c.Problem[] };
 
 export function refreshStaleUsage(client: Client, login: c.LoginId) {
@@ -25,7 +25,7 @@ export interface AgentsScreen
     problems: c.Problem[];
   }> {
   editList(list?: c.ModelList): void;
-  changeList(key: string | undefined, changes: Partial<Pick<ListEdit, "name" | "levels">>): void;
+  changeList(key: string | undefined, changes: Partial<Pick<ListEdit, "name" | "levels" | "onLimit">>): void;
   confirmListDelete(name: string): void;
   closeList(key: string | undefined): void;
   saveList(key?: string): Promise<void>;
@@ -131,7 +131,7 @@ export function openAgents(client: Client): AgentsScreen {
     changed: state.changed,
     loadModels,
     editList(list) {
-      setCard(list?.name, { edit: { name: list?.name ?? "", levels: list?.levels.filter((level) => level.length) ?? [], basedOn: list?.version } });
+      setCard(list?.name, { edit: { name: list?.name ?? "", levels: list?.levels.filter((level) => level.length) ?? [], basedOn: list?.version, ...(list?.onLimit && { onLimit: list.onLimit }) } });
     },
     changeList(key, changes) {
       const card = listCards.get(key);

@@ -5,12 +5,15 @@ import {
   knowledgeKind,
   memoryState,
   memoryText,
+  modelChoice,
   modelLevels,
+  onModelLimit,
   runState,
   savedAgentDefinition,
   skillFile,
   stepName,
   telegramNotices,
+  toolDefinition,
   toolName,
   values,
   webhookEndings,
@@ -20,6 +23,8 @@ import type { Outputs } from "./views";
 
 const project = id<"project">() satisfies z.ZodType<ProjectId>;
 const pipeline = id<"pipeline">() satisfies z.ZodType<PipelineId>;
+const proposal = id<"proposal">();
+const yaml = z.string().max(1_000_000);
 const run = id<"run">() satisfies z.ZodType<RunId>;
 const ask = id<"ask">() satisfies z.ZodType<AskId>;
 const trigger = id<"trigger">() satisfies z.ZodType<TriggerId>;
@@ -27,6 +32,8 @@ const login = id<"login">() satisfies z.ZodType<LoginId>;
 const conversation = id<"conversation">() satisfies z.ZodType<ConversationId>;
 const knowledge = id<"knowledge">() satisfies z.ZodType<KnowledgeId>;
 const execution = id<"execution">() satisfies z.ZodType<ExecutionId>;
+export const runPageFields = z.strictObject({ id: run, execution: execution.optional(), attempt: id<"attempt">().optional(), before: z.string().max(100).optional() });
+export const artifactLookup = z.strictObject({ id: run, name: z.string().min(1).optional(), artifactId: id<"file">().optional(), offset: z.number().int().nonnegative().optional() });
 const none = z.strictObject({});
 const page = { next: z.string().optional() };
 const perProject = { project: project.optional(), ...page };
@@ -46,6 +53,25 @@ export const inputs = {
   "pipeline.list": z.strictObject(perProject),
   "pipeline.get": z.strictObject({ id: pipeline, version: z.int().positive().optional() }),
   "pipeline.check": z.strictObject({ project, id: pipeline.optional(), yaml: z.string().max(1_000_000) }),
+  "pipeline.catalog": z.strictObject({ project, id: pipeline.optional() }),
+  "pipeline.propose": z.strictObject({
+    project,
+    id: pipeline.optional(),
+    basedOn: z.int().positive().optional(),
+    yaml,
+    why: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\r\n]+$/),
+  }),
+  "pipeline.proposal": z.strictObject({ id: proposal }),
+  "pipeline.proposals": z.strictObject({ pipeline: pipeline.optional(), ...page }),
+  "pipeline.decide_proposal": z.discriminatedUnion("decision", [
+    z.strictObject({ id: proposal, decision: z.literal("save"), yaml: yaml.optional(), basedOn: z.int().positive().optional() }),
+    z.strictObject({ id: proposal, decision: z.literal("reject"), reason: z.string().trim().min(1).max(500) }),
+  ]),
   "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
   "pipeline.delete": z.strictObject({ id: pipeline }),
   "pipeline.examples": none,
@@ -56,10 +82,12 @@ export const inputs = {
   "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
+  "run.inspect": z.strictObject({ id: run }),
   "run.press": z.strictObject({
     id: run,
     button: z.union([buttonName, z.enum(["explain_failure", "stop_explanation"])]),
     repair: z.strictObject({ agent: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional(), note: z.string().max(16_000).optional() }).optional(),
+    nextModel: modelChoice.optional(),
     failedAttempt: id<"attempt">().optional(),
     explanation: execution.optional(),
     step: stepName.optional(),
@@ -68,6 +96,7 @@ export const inputs = {
   }),
   // Below zero: that many lines before the end, so a long log opens at its end.
   "run.log": z.strictObject({ execution, from: z.int().min(-1000) }),
+  "run.page": z.union([runPageFields.omit({ attempt: true }).required({ execution: true }), runPageFields.omit({ execution: true }).required({ attempt: true })]),
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
   "run.given": z.union([z.strictObject({ attempt: id<"attempt">(), id: run }), z.strictObject({ id: run, step: stepName })]),
   "run.files": z.strictObject({ id: run }),
@@ -87,7 +116,7 @@ export const inputs = {
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.model_lists": none,
-  "agent.save_model_list": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), levels: modelLevels }),
+  "agent.save_model_list": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), levels: modelLevels, onLimit: onModelLimit.optional() }),
   "agent.delete_model_list": z.strictObject({ name: stepName }),
   "agent.saved": none,
   "agent.save": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), purpose: name.regex(/^[^\r\n]+$/), definition: savedAgentDefinition }),
@@ -123,6 +152,12 @@ export const inputs = {
   "secret.switch": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId>, on: z.boolean() }),
   "secret.delete": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId> }),
   "tool.list": none,
+  "tool.names": none,
+  "tool.definitions": none,
+  "tool.prepare": toolDefinition,
+  "tool.install": z.strictObject({ tool: toolName, ticket: id<"execution">() }),
+  "tool.enable": z.strictObject({ tool: toolName, enabled: z.boolean() }),
+  "tool.remove": z.strictObject({ tool: toolName }),
   "tool.save": z.strictObject({
     login: login.optional(),
     tool: toolName.optional(),
@@ -217,13 +252,19 @@ export const inputs = {
   }),
   "notification.disable": z.strictObject({ device: z.uuid() }),
   "notification.test": z.strictObject({ device: z.uuid() }),
-  "person.set_up": z.strictObject({ code: z.string(), name, password: z.string().min(12).max(1000) }),
+  "person.set_up": z.strictObject({ code: z.string(), name, password: z.string().min(12).max(1000), timeZone: z.string().max(100).optional() }),
   "person.me": none,
   "person.sign_in": z.union([z.strictObject({ password: z.string().max(1000) }), z.strictObject({ passkey: z.unknown() })]),
   "person.sign_out": z.strictObject({ everywhere: z.boolean().optional(), device: z.uuid().optional() }),
   "person.pair": z.strictObject({ with: z.enum(["telegram", "slack"]) }),
   "person.keys": none,
-  "person.make_key": z.strictObject({ name, may: z.enum(["read", "read_and_run"]), projects: z.union([z.array(project), z.literal("all")]) }),
+  "person.make_key": z.strictObject({
+    name,
+    may: z.enum(["read", "read_and_run"]),
+    projects: z.union([z.array(project), z.literal("all")]),
+    pipelines: z.array(pipeline).min(1).optional(),
+    propose: z.boolean().optional(),
+  }),
   "person.revoke_key": z.strictObject({ id: z.string() }),
   "system.status": none,
   "system.pause": z.strictObject({ project: project.optional(), on: z.boolean(), until: z.number().optional(), note: z.string().optional() }),
@@ -232,6 +273,17 @@ export const inputs = {
   "system.free_up_space": z.strictObject({ id: run.optional(), basis: z.string().max(64) }),
   "system.settings": none,
   "system.save_settings": settings,
+  "system.backups": none,
+  "system.backup_settings": z.union([
+    z.strictObject({
+      frequency: z.enum(["off", "daily", "weekly"]),
+      hour: z.number().int().min(0).max(23),
+      timeZone: z.string().min(1).max(100),
+      limitBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    }),
+    z.strictObject({ browserTimeZone: z.string().min(1).max(100) }),
+  ]),
+  "system.backup_now": none,
   "system.backup": none,
   "system.standby": none,
   "system.go_live": z.strictObject({ confirmOriginalOff: z.boolean() }),

@@ -1,4 +1,4 @@
-import type { ProjectId, Result, UserId } from "./base";
+import type { PipelineId, ProjectId, Result, UserId } from "./base";
 import type { Compiled } from "./pipeline";
 import type { Actor } from "./runs";
 
@@ -14,6 +14,11 @@ export type Action =
   | "pipeline.list"
   | "pipeline.get"
   | "pipeline.check"
+  | "pipeline.catalog"
+  | "pipeline.propose"
+  | "pipeline.proposal"
+  | "pipeline.proposals"
+  | "pipeline.decide_proposal"
   | "pipeline.save"
   | "pipeline.delete"
   | "pipeline.examples"
@@ -26,6 +31,8 @@ export type Action =
   | "run.get"
   | "run.press"
   | "run.log"
+  | "run.page"
+  | "run.inspect"
   | "run.activity"
   | "run.given"
   | "run.files"
@@ -70,6 +77,12 @@ export type Action =
   | "secret.switch"
   | "secret.delete"
   | "tool.list"
+  | "tool.names"
+  | "tool.definitions"
+  | "tool.prepare"
+  | "tool.install"
+  | "tool.enable"
+  | "tool.remove"
   | "tool.save"
   | "tool.sign_in"
   | "tool.accept"
@@ -117,6 +130,9 @@ export type Action =
   | "system.free_up_space"
   | "system.settings"
   | "system.save_settings"
+  | "system.backups"
+  | "system.backup_settings"
+  | "system.backup_now"
   | "system.backup"
   | "system.standby"
   | "system.go_live"
@@ -124,14 +140,14 @@ export type Action =
   | "system.recovery_confirm"
   | "system.audit";
 /** What the audit log names: also what is only done at the computer itself, never through the `Door`. */
-export type AuditAction = Action | "person.reset_password" | "knowledge.suggest" | "run.explain_failure" | "run.fix_failure" | "trigger.trust";
+export type AuditAction = Action | "person.reset_password" | "knowledge.suggest" | "run.explain_failure" | "run.fix_failure" | "trigger.trust" | "system.backup_scheduled";
 /** Where a request came in. The same person may do less from some places. */
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
 /** The scope of a CLI key, carried on the caller when authenticated by `Authorization: Bearer`. */
-export type KeyScope = { id: string; name: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all" };
+export type KeyScope = { id: string; name: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; pipelines?: PipelineId[]; propose?: boolean };
 export type Caller = { actor: Actor; entry: Entry; key?: KeyScope };
 export type Verdict = "yes" | "needs_button" | "needs_button_in_app" | "no";
-export type Subject = { project?: ProjectId; owner?: UserId; fields?: string[]; trust?: Trust };
+export type Subject = { pipeline?: PipelineId; project?: ProjectId; owner?: UserId; fields?: string[]; trust?: Trust };
 /** Every action needs a line. An entry that isn't named in it gets "no". */
 export type AccessTable = Record<Action, Partial<Record<Entry, Verdict>>>;
 export interface AccessRules {

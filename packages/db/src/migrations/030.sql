@@ -1,0 +1,1 @@
+CREATE TABLE tool_definitions (id TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID;

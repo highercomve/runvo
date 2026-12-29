@@ -1,21 +1,38 @@
-import type { PipelineView, RunLine } from "@runvo/api";
-import { type Actor, type Compiled, ok, type Pipeline, type PipelineId, type ProjectId, pipelineText, refuse, type Value } from "@runvo/core";
+import type { PipelineProposal, PipelineProposalStatus, PipelineView, RunLine } from "@runvo/api";
+import { type Actor, type Compiled, ok, type Pipeline, type PipelineId, type ProjectId, type ProposalId, pipelineText, refuse, type Value, WORKSPACE_LOGIN_WARNING } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import { copyModelLists } from "../agents/modelLists";
 import { checkAgentModel, mapSteps, resolveSavedAgents } from "../agents/saved";
 import type { Make, Pipelines } from "../interfaces";
-import { allowsProject } from "../people";
+import { allowsPipeline, allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
 import { runLine } from "../runs/view";
 import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
 import { checkTools } from "../tools";
 import { removeSchedulesForPipeline } from "../triggers";
+import { catalogOf } from "./catalog";
 import { examples } from "./examples";
 
 const PAGE = 50;
 type Images = Row<"pipeline_versions">["images"];
 const versionId = (pipeline: PipelineId, version: number): string => `${pipeline}/${version}`;
+type Proposal = Row<"pipeline_proposals">;
+function warningsOf(tx: ReadTx, compiled: Compiled) {
+  const hasLogin = (tool: string) => {
+    const own = tx.table("tool_definitions").get(tool);
+    return !own || own.login !== undefined;
+  };
+  return compiled.steps.flatMap(({ step }) =>
+    step.type !== "approval" && step.workspace !== "none" && step.tools?.some((ref) => hasLogin(typeof ref === "string" ? ref : ref.use)) ? [{ step: step.id, text: WORKSPACE_LOGIN_WARNING }] : [],
+  );
+}
+const proposalStatus = ({ key: _key, keyName: _keyName, yaml: _yaml, baseYaml: _baseYaml, why: _why, basedOn: _basedOn, ...status }: Proposal): PipelineProposalStatus => status;
+
+function proposalView(tx: ReadTx, { key: _key, ...row }: Proposal): PipelineProposal {
+  return { ...row, changed: !!row.pipeline && pipelineOf(tx, row.pipeline)?.version !== row.basedOn };
+}
+
 export const savedInputsKey = (pipeline: PipelineId): string => `saved_inputs:${pipeline}`;
 export type SavedInputEntry = { name: string; values: Record<string, Value> };
 
@@ -71,7 +88,7 @@ function imagesOf(tx: Tx, version: string, compiled: Compiled, before: Images): 
 
 /** Sends the full list of approved image digests with a version that only grows, saved in `settings`. */
 export async function sendAllowedImages({ store, backend }: Pick<Ports, "store" | "backend">): Promise<void> {
-  const { digests, version } = store.change((tx) => {
+  const { digests, version, tools } = store.change((tx) => {
     const current = Number((tx.table("settings").get("images_version")?.value as number | undefined) ?? 0);
     const next = current + 1;
     tx.table("settings").remove("images_version");
@@ -80,9 +97,14 @@ export async function sendAllowedImages({ store, backend }: Pick<Ports, "store" 
       .table("pipeline_versions")
       .find()
       .flatMap((row) => Object.values(row.images).flatMap(({ digest }) => digest ?? []));
-    return { digests: [...new Set(found)], version: next };
+    const tools = tx
+      .table("tool_definitions")
+      .find()
+      .map(({ id, digest, enabled }) => ({ name: id, digest, enabled }));
+    return { digests: [...new Set(found)], version: next, tools };
   });
-  await backend.set_allowed_images(digests, version);
+  if (tools.length) await backend.set_allowed_images(digests, version, tools);
+  else await backend.set_allowed_images(digests, version);
 }
 
 /** Works on the job `prepare_image`. Throws if the runner can't be reached, so that the job is tried again. */
@@ -213,7 +235,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
           const rows = tx
             .table("pipelines")
             .find({ ...(project && { project }) })
-            .filter((row) => row.removedAt === undefined && allowsProject(who, row.project) && (!next || row.id < next));
+            .filter((row) => row.removedAt === undefined && allowsProject(who, row.project) && allowsPipeline(who, row.id) && (!next || row.id < next));
           const items = rows.slice(0, PAGE).map((row) => view(tx, row, vault));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
@@ -234,7 +256,101 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         const before = id && pipelineOf(tx, id);
         if (id && (!before || before.project !== project)) return missing();
         const checked = parsed.ok ? check(tx, project, parsed.value, before) : parsed;
-        return ok({ problems: checked.ok ? [] : checked.problems });
+        const warnings = checked.ok ? warningsOf(tx, checked.value.compiled) : [];
+        return ok({ problems: checked.ok ? [] : checked.problems, ...(warnings.length && { warnings }) });
+      });
+    },
+    async "pipeline.catalog"(_who, { project, id }) {
+      return store.read((tx) => {
+        if (!projectOf(tx, project)) return noProject();
+        if (id && pipelineOf(tx, id)?.project !== project) return missing();
+        return ok(catalogOf(tx, project));
+      });
+    },
+    async "pipeline.propose"(who, { project, id, basedOn, yaml, why }) {
+      const key = who.key;
+      if (!key?.propose) return refuse("not_allowed", "The owner can allow proposals on the Keys page.");
+      const parsed = pipelineText.read(yaml);
+      return store.change((tx) => {
+        if (!projectOf(tx, project)) return noProject();
+        const before = id && pipelineOf(tx, id);
+        if (id && (!before || before.project !== project)) return missing();
+        const version = before && (basedOn ?? before.version);
+        const base = before && version !== undefined ? tx.table("pipeline_versions").get(versionId(before.id, version)) : undefined;
+        if (before && !base) return refuse("changed_meanwhile", "That version is unavailable. Read the pipeline and propose the change again.");
+        const checked = parsed.ok ? check(tx, project, parsed.value, before) : parsed;
+        const table = tx.table("pipeline_proposals");
+        const open = table.find({ key: key.id, state: "open" });
+        const same = open.find((row) => {
+          if (row.project !== project || row.pipeline !== id) return false;
+          if (id) return true;
+          const previous = pipelineText.read(row.yaml);
+          return parsed.ok && previous.ok && previous.value.name === parsed.value.name;
+        });
+        if (!same && open.length >= 20) return refuse("not_allowed", "This key has 20 open proposals. The owner can review them in the Inbox.");
+        if (same) table.replace(same, { ...same, state: "replaced" });
+        const warnings = checked.ok ? warningsOf(tx, checked.value.compiled) : [];
+        const row: Proposal = {
+          id: clock.newId() as ProposalId,
+          key: key.id,
+          keyName: key.name,
+          project,
+          pipeline: id,
+          basedOn: version,
+          baseYaml: base?.yaml ?? "",
+          yaml,
+          why,
+          problems: checked.ok ? [] : checked.problems,
+          ...(warnings.length && { warnings }),
+          state: "open",
+        };
+        table.add(row);
+        tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, key: key.name, action: "pipeline.propose", about: row.id, allowed: true });
+        changed(tx, clock.now(), "pipelines", who.actor);
+        return ok(proposalStatus(row));
+      });
+    },
+    async "pipeline.proposal"(who, { id }) {
+      return store.read((tx) => {
+        const row = tx.table("pipeline_proposals").get(id);
+        if (!row || (who.key && row.key !== who.key.id)) return refuse("not_found", "There is no such proposal.");
+        return ok(who.key ? proposalStatus(row) : proposalView(tx, row));
+      });
+    },
+    async "pipeline.proposals"(_who, { pipeline, next }) {
+      return store.read((tx) => {
+        const open = tx.table("pipeline_proposals").find({ state: "open", pipeline });
+        const rows = next ? open.filter(({ id }) => id < next) : open;
+        const items = rows.slice(0, 10).map((row) => proposalView(tx, row));
+        return ok({ items, openCount: open.length, ...(rows.length > 10 && { next: items.at(-1)?.id }) });
+      });
+    },
+    async "pipeline.decide_proposal"(who, input) {
+      const parsed = input.decision === "save" && input.yaml !== undefined ? pipelineText.read(input.yaml) : undefined;
+      return store.change((tx) => {
+        const table = tx.table("pipeline_proposals");
+        const row = table.get(input.id);
+        if (!row || row.state !== "open") return refuse("changed_meanwhile", "This proposal has already been decided or replaced.");
+        let decided: Proposal;
+        if (input.decision === "reject") decided = { ...row, state: "rejected", reason: input.reason };
+        else {
+          if (!projectOf(tx, row.project)) return noProject();
+          const before = row.pipeline && pipelineOf(tx, row.pipeline);
+          const edited = input.yaml !== undefined;
+          if (row.pipeline && (!before || before.version !== (edited ? input.basedOn : row.basedOn)))
+            return refuse("changed_meanwhile", "The pipeline changed meanwhile. Open the proposal in the editor and review it before saving.");
+          const read = parsed ?? pipelineText.read(row.yaml);
+          if (!read.ok) return read;
+          const checked = check(tx, row.project, read.value, before);
+          if (!checked.ok) return checked;
+          const { compiled, copies, modelLists } = checked.value;
+          const saved = save(tx, who.actor, row.project, input.yaml ?? row.yaml, compiled, copies, modelLists, before);
+          if (!saved.ok) return saved;
+          decided = { ...row, state: "saved", savedPipeline: saved.value.id, savedVersion: saved.value.version };
+        }
+        table.replace(row, decided);
+        changed(tx, clock.now(), "pipelines", who.actor);
+        return ok(proposalStatus(decided));
       });
     },
     async "pipeline.save"(who, { project, id, basedOn, yaml }) {

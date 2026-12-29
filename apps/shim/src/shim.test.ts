@@ -277,6 +277,21 @@ test("the step's variables reach the agent and nothing before it, and ours win",
   }
 });
 
+test("the runner's tool path reaches the agent after its privileges are dropped", async () => {
+  const toolPath = `${process.env.PATH}:/opt/runvo/tools/probe`;
+  const at = lab({ toolPath, env: { PATH: "/elsewhere", PROBE_CONFIG_DIR: "/opt/runvo/tool-logins/probe" } });
+  const shim = at.start();
+  await (await line(at.folder)).ask({ do: "message", text: "run env -0 > all" });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  const child = readFileSync(at.file("all"), "utf8").split("\0");
+  expect(child).toContain(`PATH=${toolPath}`);
+  expect(child).toContain("PROBE_CONFIG_DIR=/opt/runvo/tool-logins/probe");
+  for (const before of [readFileSync(`/proc/${shim.pid}/environ`, "utf8"), readFileSync(join(at.folder, "changer"), "utf8")]) {
+    expect(before).not.toContain("/opt/runvo/tools/probe");
+    expect(before).not.toContain("PROBE_CONFIG_DIR=");
+  }
+});
+
 test("a conversation that is missing: no turn is claimed, the reason is shown, and the program ends", async () => {
   const at = lab({ session: crypto.randomUUID(), sessionCheck: { turns: [] } });
   const shim = at.start();

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -388,6 +388,8 @@ describe("backup format, verification and restore", () => {
       raw.close(true);
 
       const reopen = openStore(src.dbPath, 1024 * 1024, src.installation);
+      const backupSettings = { frequency: "weekly", hour: 7, timeZone: "America/New_York", limitBytes: 300_000_000 };
+      reopen.change((tx) => tx.table("settings").add({ id: "backup_settings", value: backupSettings }));
       const backupFile = join(base, "full.rvb");
       await createBackup({
         to: backupFile,
@@ -440,6 +442,7 @@ describe("backup format, verification and restore", () => {
       expect(readFileSync(join(keys1, "master.1"))).toEqual(src.masterKey);
 
       const checkDb1 = new Database(join(extract1, "app", "app.db"), { readonly: true });
+      expect(checkDb1.query("SELECT json_extract(body, '$.value') AS value FROM settings WHERE id = 'backup_settings'").get()).toEqual({ value: JSON.stringify(backupSettings) });
       expect(checkDb1.query("SELECT json_extract(body, '$.webhooks[0]') AS address FROM projects").get()).toEqual({ address: JSON.stringify({ ...hook, on: false }) });
       const runRow1 = JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-active'").get()?.body ?? "{}");
       expect(runRow1.state).toBe("interrupted");
@@ -683,7 +686,7 @@ for (const count of migrations.keys()) {
   });
 }
 
-test("a portable backup keeps project footer approval and the GitLab host and account and requires sign-in after restore", async () => {
+test("a portable backup keeps project footer approval and the GitLab host, account and custom tool definitions and requires sign-in after restore", async () => {
   const base = makeTemp();
   const src = setupSource(base);
   try {
@@ -693,10 +696,14 @@ test("a portable backup keeps project footer approval and the GitLab host and ac
     const host = "gitlab.example.org:8443";
     const account = { id: `glab/${host}/42`, host, account: "team.bot" };
     const row = { id: login, tool: "glab" as const, host, account: account.account, accountId: "42", name: "work", revision: 0, projects: [project], defaults: [project] };
+    const custom = { id: "probe", image: "example.org/probe:1", digest: `example.org/probe@sha256:${"a".repeat(64)}`, commands: ["probe"], hosts: [], enabled: true };
+    const customLogin = { ...row, id: id<"login">().parse(Bun.randomUUIDv7()), tool: custom.id, host: undefined };
     src.store.change((tx) => {
       tx.table("projects").add({ id: project, name: "Site", footer, footerHint: "seen", createdBy: { service: "app", id: "test" }, createdAt: 500 });
       tx.table("tool_logins").add({ ...row, folder: "login-folder", enabled: true });
       tx.table("tool_accounts").add(account);
+      tx.table("tool_definitions").add(custom);
+      tx.table("tool_logins").add({ ...customLogin, folder: "custom-folder", enabled: true });
     });
     const file = join(base, "gitlab.rvb");
     await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
@@ -711,6 +718,8 @@ test("a portable backup keeps project footer approval and the GitLab host and ac
       expect(store.read((tx) => tx.table("projects").get(project))).toMatchObject({ footer, footerHint: "seen" });
       expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual({ ...row, enabled: false });
       expect(store.read((tx) => tx.table("tool_accounts").get(account.id))).toEqual(account);
+      expect(store.read((tx) => tx.table("tool_definitions").get(custom.id))).toEqual(custom);
+      expect(store.read((tx) => tx.table("tool_logins").get(customLogin.id))).toEqual({ ...customLogin, enabled: false });
     } finally {
       store.close();
     }
@@ -832,6 +841,123 @@ test("backup retains run triggers and their history, and restore switches them o
     } finally {
       store.close();
     }
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("automatic backups compress data and skip unchanged contents without opening an archive", async () => {
+  const base = makeTemp();
+  const src = setupSource(base, { withRecovery: true });
+  try {
+    const artifact = "repeated" as FileId;
+    const content = Buffer.from("This is a line of agent output.\n".repeat(8192));
+    writeFileSync(join(src.filesDir, artifact), content);
+    src.store.change((tx) =>
+      tx.table("artifacts").add({ id: artifact, run: "run-1" as RunId, step: "build" as never, execution: "ex" as ExecutionId, name: "out.txt", size: content.length, at: 1000 }),
+    );
+    const options = { ...src, snapshot: (to: string) => src.store.snapshot(to), now: 1000 };
+    const first = await createBackup({ ...options, to: join(base, "first.rvb"), automatic: { maxBytes: 1_000_000 } });
+    expect(first?.size).toBeLessThan(content.length / 5);
+    expect(first?.fingerprint).toBeDefined();
+    const next = await createBackup({
+      ...options,
+      to: join(base, "next.rvb"),
+      automatic: { maxBytes: 1_000_000, previous: first?.fingerprint },
+      onPhase: (phase) => {
+        if (phase === "manifest") throw new Error("An unchanged backup wrote an archive.");
+      },
+    });
+    expect(next).toBeUndefined();
+    expect(existsSync(join(base, "next.rvb"))).toBe(false);
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("legacy archives still extract, and an oversized zstd block is refused before writing its bytes", async () => {
+  const base = makeTemp();
+  const src = setupSource(base);
+  try {
+    const legacyDb = readFileSync(src.dbPath);
+    const header = (data: object) => {
+      const text = Buffer.from(JSON.stringify(data));
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(text.length);
+      return Buffer.concat([size, text]);
+    };
+    const legacy = join(base, "legacy.rvb");
+    const entry = { kind: "db", name: "app.db", size: legacyDb.length };
+    const manifest = { kind: "manifest", version: 2, createdAt: 1, originals: [], files: [{ ...entry, sha256: createHash("sha256").update(legacyDb).digest("hex") }], sealed: false };
+    writeFileSync(legacy, Buffer.concat([Buffer.from(BACKUP_MAGIC), header(entry), legacyDb, header(manifest), Buffer.alloc(4), createHash("sha256").update(JSON.stringify(manifest)).digest()]));
+    const restored = join(base, "legacy-extract");
+    expect(verifyBackup(legacy, { allowUnsealed: true, extractTo: restored }).ok).toBe(true);
+    expect(readFileSync(join(restored, "app", "app.db"))).toEqual(legacyDb);
+
+    const compressed = join(base, "compressed.rvb");
+    await createBackup({ to: compressed, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
+    const original = readFileSync(compressed);
+    const firstHeader = BACKUP_MAGIC.length;
+    const block = firstHeader + 4 + original.readUInt32BE(firstHeader);
+    const oldLength = original.readUInt32BE(block);
+    const packed = Bun.zstdCompressSync(Buffer.alloc(64 * 1024 + 1));
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(packed.length);
+    const body = Buffer.concat([original.subarray(0, block), length, packed, original.subarray(block + 4 + oldLength)]);
+    body.writeBigUInt64BE(original.readBigUInt64BE(original.length - 8) + BigInt(packed.length - oldLength), body.length - 8);
+    writeFileSync(compressed, body);
+    const extracted = join(base, "oversized-extract");
+    expect(verifyBackup(compressed, { allowUnsealed: true, extractTo: extracted }).ok).toBe(false);
+    expect(readFileSync(join(extracted, "app", "app.db")).length).toBe(0);
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("failure after verification leaves the old final file intact and cleans the new attempt", async () => {
+  const base = makeTemp();
+  const src = setupSource(base, { withRecovery: true });
+  try {
+    const target = join(base, "safe.rvb");
+    const options = { to: target, snapshot: (to: string) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, keysDir: src.keysDir };
+    await createBackup(options);
+    const old = readFileSync(target);
+    await expect(
+      createBackup({
+        ...options,
+        now: 2,
+        beforePublish: () => {
+          throw new Error("ENOSPC");
+        },
+      }),
+    ).rejects.toThrow("ENOSPC");
+    expect(readFileSync(target)).toEqual(old);
+    expect(readdirSync(base).filter((name) => name.startsWith("."))).toEqual([]);
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("a stopped backup cannot enter while the server owns the database", async () => {
+  const base = makeTemp();
+  const src = setupSource(base);
+  try {
+    const result = Bun.spawnSync([
+      process.execPath,
+      "-e",
+      `
+      import { snapshotStoppedStore } from "./packages/db/src/index.ts";
+      await snapshotStoppedStore(Bun.argv[1], () => { throw new Error("Entered the backup"); });
+    `,
+      "--",
+      src.dbPath,
+    ]);
+    expect(result.stderr.toString()).toContain("The app database is already open.");
+    expect(result.stderr.toString()).not.toContain("Error: Entered the backup");
   } finally {
     src.store.close();
     rmSync(base, { recursive: true, force: true });

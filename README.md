@@ -42,11 +42,17 @@ You can run more than one Runvo installation on the same Docker host. Each gets 
 
 ## Back up and restore
 
-Run `./backup` to save this installation in `backups/`, or `./backup <folder>` to choose a folder. The command works while Runvo is running or stopped and reports whether the file is sealed. Keep the file and your recovery key somewhere safe.
+Open **Backups** from the overview to see the last attempt, disk space, and the command to restore each file. Runvo backs up daily at 04:00 in your time zone once you confirm a recovery key. Choose **Off**, **Daily**, or **Weekly on Monday**, or use **Back up now**. Runvo catches up once after downtime and skips writing another archive when the contents are the same.
 
-Backups include the skills saved in the app. They leave out agent logins and the runner’s `agent-shared` cache.
+Backups are compressed with zstd, checked and saved in `backups/` beside the installation. Runvo keeps the newest three automatic backups and one from each of the previous two weeks when available. The automatic limit is 2 GB by default and at most one tenth of the disk’s free space. If the newest automatic backup alone exceeds the limit, Runvo keeps it and pauses automatic backups. The overview links to a failed or overdue backup. Devices with notifications enabled get one alert while the problem persists.
 
-To restore, use a fresh copy of the project folder and run `./setup --from <backup-file>`. Enter the recovery key when asked. For a backup without a seal, read the warning before continuing. Then run `./start`. The restored copy starts in standby, so it cannot start steps or schedules yet. Turn off the original with `./setup stop <installation-id>`, then open **Go live** in the restored copy and confirm the original is off.
+To put the folder on another disk, create the directory and run `./setup backup-folder /path/to/backups`, then `./start` to use it. The server gets access to that directory. Existing backup files stay where they are. For an older shell backup already in the chosen folder, give Runvo read access with `sudo chgrp 2000 -- /path/to/backup.rvb && chmod g+r -- /path/to/backup.rvb` if the page shows “Seal unknown.”
+
+Run `./backup` to save to `backups/`, or `./backup <folder>` to choose a destination for that command. It works while Runvo is running or stopped and reports whether the file is sealed. After a successful update, `./update` keeps its newest three backups in the configured folder. Runvo keeps manual backups until you remove them.
+
+Backups include the skills saved in the app. They leave out agent logins and the runner’s `agent-shared` cache. Keep the backup file and your recovery key somewhere safe.
+
+To restore, copy the file to a fresh Runvo folder and run the command from **Backups**, or use `./setup --from <backup-file>`. Enter the recovery key when asked. For a backup without a seal, read the warning before continuing. Then run `./start`. The restored copy starts in standby, with schedules and automatic backups paused. Turn off the original with `./setup stop <installation-id>`, then open **Go live** in the restored copy and confirm the original is off.
 
 ## Steps and the internet
 
@@ -156,6 +162,17 @@ Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` 
 
 The exit code is 0 only if the command worked, and with `watch` or `--watch` only if the run succeeded. While Runvo or the project is paused, a key can stop runs, but not start, resume or restart them. Without `https://`, only `http://localhost` is accepted, so that nobody can read your key on the way.
 
+### Use Runvo from an agent
+
+After `runvo connect`, register the local MCP server in your agent.
+
+```sh
+claude mcp add --transport stdio --scope user runvo -- runvo mcp
+codex mcp add runvo -- runvo mcp
+```
+
+The server uses the address and key saved by `runvo connect`. For a pipeline proposal, tick **Propose pipelines** when making the key. Review proposals in the **Inbox** or on the pipeline page. To start a new run through MCP, choose a new UUID request ID and reuse that ID when the reply is missing or Runvo is paused. After any other explicit refusal, use a new ID only when you are ready to try a new start.
+
 ## Run on a cloud machine
 
 To run Runvo on a single cloud VM (private through Tailscale), or to move your installation there from your computer, follow [docs/cloud.md](docs/cloud.md).
@@ -192,6 +209,58 @@ Stop Runvo:
 ```sh
 ./start stop
 ```
+
+## Make an image for your tool
+
+Build and push a Linux image for the runner's architecture. Put the static programs directly in `/tools`. In **Agents → Tools → Add a tool**, enter the registry image and command names. Runvo checks the programs offline and shows the digest for approval. To update a tag, check it again and approve the new digest.
+
+This Dockerfile provides `jq` without a login. The checksums are from the [jq 1.8.1 release](https://github.com/jqlang/jq/releases/tag/jq-1.8.1).
+
+```dockerfile
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS download
+ARG TARGETARCH
+RUN apk add --no-cache curl && mkdir /tools && \
+    case "$TARGETARCH" in \
+      amd64) checksum=020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d ;; \
+      arm64) checksum=6bc62f25981328edd3cfcfe6fe51b073f2d7e7710d7ef7fcdac28d4e384fc3d4 ;; \
+      *) exit 1 ;; \
+    esac && \
+    curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-$TARGETARCH" -o /tools/jq && \
+    echo "$checksum  /tools/jq" | sha256sum -c - && chmod 755 /tools/jq
+FROM scratch
+COPY --from=download /tools /tools
+```
+
+Push it as, for example, `registry.example.com/tools/jq:1`. Add it as `jq` with **No login** and empty host lists, then use `tools: [jq]` in a step.
+
+To see how a tool with a login is packaged, this example uses the GitHub CLI under the separate name `github-user`. The CLI's `api user` command uses the [authenticated user endpoint](https://docs.github.com/en/rest/users/users#get-the-authenticated-user).
+
+```dockerfile
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS download
+ARG TARGETARCH
+RUN apk add --no-cache curl && mkdir /tools && \
+    case "$TARGETARCH" in \
+      amd64) checksum=5dcc4e282b9c22c0d31c217805976448c966cfc56c20157c78385a8a62c93cf0 ;; \
+      arm64) checksum=c554878f62506c88464ef94474322d899dfb30468bb234f23e2355e8e1613cb2 ;; \
+      *) exit 1 ;; \
+    esac && \
+    release="gh_2.85.0_linux_$TARGETARCH" && \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v2.85.0/$release.tar.gz" -o /tmp/gh.tgz && \
+    echo "$checksum  /tmp/gh.tgz" | sha256sum -c - && \
+    tar -xzf /tmp/gh.tgz -C /tools --strip-components=2 "$release/bin/gh" && \
+    mv /tools/gh /tools/github-user
+FROM scratch
+COPY --from=download /tools /tools
+```
+
+Use `github-user` for the name and command. Choose **Command in the terminal** and enter these two command lists.
+
+```json
+["github-user", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--skip-ssh-key", "--insecure-storage", "--with-token"]
+["github-user", "api", "user", "--jq", ".login"]
+```
+
+Use **Folder in the home** with `.config/gh`, leave **Login changes by itself** off, and enter `github.com api.github.com` in both host lists. After approving the image, add a named login. Paste the token, press Enter and Ctrl-D, then accept the displayed account. Use this example and the built-in `gh` in separate steps because both programs read GitHub CLI settings.
 
 ## License
 

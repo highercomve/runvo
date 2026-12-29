@@ -1,5 +1,6 @@
 import type { AgentView } from "@runvo/api";
 import type { Client } from "@runvo/client";
+import type { OnModelLimit } from "@runvo/core";
 import { type ModelLevels as Levels, type LoginId, type ModelChoice, modelChoiceKey, usageForModel } from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
@@ -168,5 +169,17 @@ export function ModelLevels({
         </fieldset>
       ) : null}
     </div>
+  );
+}
+
+export function ModelLimit({ value, onChange }: { value?: OnModelLimit; onChange: (value: OnModelLimit) => void }) {
+  return (
+    <label className="block space-y-1 min-w-0 text-sm">
+      <span>When the limit is reached in the middle of a step</span>
+      <select className="input w-full min-w-0" value={value ?? "wait"} onChange={(event) => onChange(event.target.value === "next" ? "next" : "wait")}>
+        <option value="wait">Wait for the reset</option>
+        <option value="next">Start the step again with the next model</option>
+      </select>
+    </label>
   );
 }

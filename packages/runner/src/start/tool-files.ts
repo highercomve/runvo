@@ -1,10 +1,10 @@
 import { constants } from "node:fs";
 import { chmod, open, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { id, TOOLS, type ToolName } from "@runvo/core";
+import { id, isBuiltInTool, type SavedTool, TOOLS, type ToolName, toolLabel } from "@runvo/core";
 import type { LaunchSpec } from "@runvo/protocol";
 import { ghDataHome, ghExtensions } from "../files";
-import { removeTree, statIfPresent, syncDirectory } from "../files/tree";
+import { removeTree, statIfPresent, syncDirectory, syncTree } from "../files/tree";
 import type { RunnerSettings } from "../interfaces";
 import { directory } from "./agent-files";
 import type { Mount } from "./containers";
@@ -13,8 +13,11 @@ import { Refused } from "./docker";
 export const toolPath = (tool: ToolName) => `/opt/runvo/tools/${tool}`;
 const config = (tool: ToolName) => `/opt/runvo/tool-logins/${tool}`;
 const binary = (tool: ToolName) => `${toolPath(tool)}/${tool}`;
-type Tool = Pick<LaunchSpec["tools"][number], "tool" | "host">;
-const hostOf = ({ tool, host }: Tool) => host ?? TOOLS[tool].host;
+export type Tool = Pick<LaunchSpec["tools"][number], "tool" | "host" | "definition">;
+type BuiltIn = { tool: keyof typeof TOOLS; host?: string };
+const hostOf = ({ tool, host }: BuiltIn) => host ?? TOOLS[tool].host;
+const builtIn = ({ tool, host }: Tool): BuiltIn[] => (isBuiltInTool(tool) ? [{ tool, host }] : []);
+export const CUSTOM_TOOL_PROMPT = "The tool sign-in terminal is ready.";
 export const TOKEN_PROMPT = "Paste your token, press Enter, then press Ctrl-D.";
 
 const gitLabAccount = String.raw`
@@ -122,21 +125,62 @@ const cli = {
     credentials: "config.yml",
   },
 };
-export const toolCheck = (tool: Tool, candidate: boolean) => cli[tool.tool].check(hostOf(tool), candidate);
+const accountCheck = `const child = Bun.spawn(process.argv.slice(1), { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+const reader = child.stdout.getReader();
+let text = "";
+try {
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (text.length + value.length > 256) process.exit(1);
+    text += Buffer.from(value).toString("utf8");
+  }
+  const account = text.trim();
+  if ((await child.exited) === 0 && /^[a-zA-Z0-9][a-zA-Z0-9_.@ +:-]{0,127}$/.test(account)) console.log(account);
+  else process.exitCode = 1;
+} finally { child.kill(); }`;
+const customCommand = (tool: ToolName, [command, ...args]: [string, ...string[]]) => [`${toolPath(tool)}/${command}`, ...args];
+export function toolCheck(input: Tool, candidate: boolean) {
+  if (input.definition?.login) return ["/usr/local/bin/bun", "-e", accountCheck, "--", ...customCommand(input.tool, input.definition.login.account)];
+  const { tool, host } = input;
+  if (!isBuiltInTool(tool)) throw new Refused(400, "This tool does not have an account command.");
+  return cli[tool].check(hostOf({ tool, host }), candidate);
+}
+export function customLoginPath(definition: SavedTool) {
+  const location = definition.login?.location;
+  return location && ("home" in location ? `/home/agent/${location.home}` : config(definition.id));
+}
 
-export function toolSignIn(tool: Tool, method: "device" | "token") {
-  const command = cli[tool.tool].login(hostOf(tool), method);
+export function toolSignIn(input: Tool, method: "device" | "token") {
+  if (input.definition?.login)
+    return [
+      "/bin/sh",
+      "-ec",
+      `${input.definition.login.echoInput ? "" : "/usr/bin/stty -echo; "}echo "${CUSTOM_TOOL_PROMPT}"; exec "$@"`,
+      "runvo",
+      ...customCommand(input.tool, input.definition.login.command),
+    ];
+  const { tool, host } = input;
+  if (!isBuiltInTool(tool)) throw new Refused(400, "This tool does not have a sign-in command.");
+  const command = cli[tool].login(hostOf({ tool, host }), method);
   if (method === "device") return command;
   // GitLab errors can include the response from the remote server.
-  const run = tool.tool === "glab" ? 'if "$@" >/dev/null 2>&1; then echo "GitLab sign-in finished."; else echo "GitLab sign-in failed. Check the host and token."; exit 1; fi' : 'exec "$@"';
+  const run = tool === "glab" ? 'if "$@" >/dev/null 2>&1; then echo "GitLab sign-in finished."; else echo "GitLab sign-in failed. Check the host and token."; exit 1; fi' : 'exec "$@"';
   return ["/bin/sh", "-ec", `stty -echo; echo "${TOKEN_PROMPT}"; ${run}`, "runvo", ...command];
 }
 
 export function toolEnvironment(tools: Tool[], imagePath: string | undefined, agent: boolean, footer?: LaunchSpec["footer"]) {
   const path = imagePath || "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-  const paths = tools.map(({ tool }) => toolPath(tool) + (footer ? "/footer" : ""));
-  const settings = tools.flatMap((tool) => Object.entries(cli[tool.tool].env(hostOf(tool))));
-  const helpers = tools.flatMap((tool) => {
+  const paths = [...tools.filter(({ tool }) => isBuiltInTool(tool)), ...tools.filter(({ tool }) => !isBuiltInTool(tool))].map(
+    ({ tool }) => toolPath(tool) + (footer && isBuiltInTool(tool) ? "/footer" : ""),
+  );
+  const builtIns = tools.flatMap(builtIn);
+  const settings = builtIns.flatMap((tool) => Object.entries(cli[tool.tool].env(hostOf(tool))));
+  const variables = tools.flatMap(({ definition }) => {
+    const location = definition?.login?.location;
+    return definition && location && "variable" in location ? [[location.variable, config(definition.id)]] : [];
+  });
+  const helpers = builtIns.flatMap((tool) => {
     const key = `credential.https://${hostOf(tool)}.helper`;
     return [
       [key, ""],
@@ -145,6 +189,7 @@ export function toolEnvironment(tools: Tool[], imagePath: string | undefined, ag
   });
   return Object.fromEntries([
     ...settings,
+    ...variables,
     ["PATH", (agent ? [path, ...paths] : [...paths, path]).join(":")],
     ...(footer
       ? [
@@ -153,7 +198,7 @@ export function toolEnvironment(tools: Tool[], imagePath: string | undefined, ag
           ["RUNVO_TOOL_FOOTER_DESCRIPTIONS", footer.descriptions ? "1" : ""],
         ]
       : []),
-    ["GIT_CONFIG_COUNT", String(helpers.length)],
+    ...(builtIns.length ? [["GIT_CONFIG_COUNT", String(helpers.length)]] : []),
     ...helpers.flatMap(([key, value], index) => [
       [`GIT_CONFIG_KEY_${index}`, key],
       [`GIT_CONFIG_VALUE_${index}`, value],
@@ -186,7 +231,7 @@ async function saveConfig(path: string, contents: string, mode: number) {
   await rename(fresh, join(path, "config.yml"));
 }
 
-async function keepCredentials(tool: Tool, path: string) {
+async function keepCredentials(tool: BuiltIn, path: string) {
   const file = cli[tool.tool].credentials;
   for (const name of await readdir(path)) if (name !== file) await removeTree(join(path, name));
   const saved = join(path, file);
@@ -227,11 +272,13 @@ async function keepCredentials(tool: Tool, path: string) {
 }
 
 export function toolFiles(settings: RunnerSettings) {
-  return (name: ToolName) => {
-    const files = settings[name];
-    if (!files) return undefined;
+  return (name: ToolName, definition?: SavedTool) => {
+    const builtin = isBuiltInTool(name);
+    const files = builtin ? settings[name] : undefined;
+    const root = files?.folder ?? (!builtin ? (settings.toolLoginsFolder ?? settings.gh?.folder ?? settings.glab?.folder) : undefined);
+    if (!root) return undefined;
     const volume = `${settings.installation}-tool-logins`;
-    const parentOf = (folder: string) => join(files.folder, loginId.parse(folder.split("/")[0]));
+    const parentOf = (folder: string) => join(root, loginId.parse(folder.split("/")[0]));
     async function pathOf(folder: string) {
       const parent = parentOf(folder);
       const path = join(parent, executionId.parse(toolLoginExecution(folder)));
@@ -239,25 +286,36 @@ export function toolFiles(settings: RunnerSettings) {
       return path;
     }
     return {
-      image: files.image,
+      image: definition?.digest ?? files?.image,
       async prepare(tool: Tool & { folder: string }, signIn: boolean, candidate: boolean): Promise<Mount[]> {
         const { folder } = tool;
         if (signIn) {
           await directory(parentOf(folder), 0o700);
-          await directory(join(files.folder, folder), 0o700, 1000, 1000);
+          await directory(join(root, folder), 0o700, 1000, 1000);
         }
         const path = await pathOf(folder);
-        if (!path) throw new Refused(400, `The ${TOOLS[name].provider} login folder is missing.`);
-        if (candidate) {
-          await keepCredentials(tool, path);
+        if (!path) throw new Refused(400, `The ${toolLabel(name)} login folder is missing.`);
+        if (candidate && isBuiltInTool(tool.tool)) {
+          await keepCredentials({ tool: tool.tool, host: tool.host }, path);
           await syncDirectory(path);
           await syncDirectory(parentOf(folder));
+        }
+        if (definition) {
+          const at = customLoginPath(definition);
+          if (!at) throw new Refused(400, "This tool does not use a login.");
+          return [{ volume, subpath: folder, at, readOnly: !signIn && !definition.login?.renews }];
         }
         // Only the sign-in and the GitLab check that saves its verified username can write.
         const login = { volume, subpath: folder, at: config(name), readOnly: !signIn && !(name === "glab" && candidate) };
         if (name === "glab") return [login];
-        await directory(join(files.folder, "empty"), 0o755);
+        await directory(join(root, "empty"), 0o755);
         return [login, { volume, subpath: "empty", at: ghExtensions, readOnly: true }];
+      },
+      async sync(folder: string) {
+        const path = await pathOf(folder);
+        if (!path) throw new Error("The tool login folder is missing.");
+        await syncTree(path);
+        await syncDirectory(parentOf(folder));
       },
       async remove(folder: string) {
         const path = await pathOf(folder);

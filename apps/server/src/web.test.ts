@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CSRF_HEADER, LIVE_PATH } from "@runvo/api";
-import type { FileId, RunId } from "@runvo/core";
+import { type FileId, id, type RunId } from "@runvo/core";
 import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
 import { realClock } from "./clock";
@@ -248,6 +248,12 @@ test("a key for chosen projects downloads only their files, and can't tell other
   const owner = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
   const own = (await (await post("project.save", { name: "Own" }, owner)).json()).value.id;
   const { key } = (await (await post("person.make_key", { name: "Files", may: "read", projects: [own] }, owner)).json()).value;
+  const outside = (await (await post("project.save", { name: "Outside" }, owner)).json()).value.id;
+  const otherPipeline = (
+    await (await post("pipeline.save", { project: outside, yaml: "version: 1\nname: Outside\nsteps:\n  - { id: check, type: script, image: alpine, run: echo hi }\n" }, owner)).json()
+  ).value.id;
+  const mismatch = encodeURIComponent(JSON.stringify({ project: own, pipeline: otherPipeline }));
+  expect((await (await get(`/api/run.list?input=${mismatch}`, { authorization: `Bearer ${key}` })).json()).ok).toBe(false);
   const file = "01890000-0000-7000-8000-00000000f001" as FileId;
   const run = "01890000-0000-7000-8000-00000000f002" as RunId;
   const place = (project: string) =>
@@ -343,3 +349,260 @@ test("the page hears it when the program in the terminal ends", async () => {
   if (execution) logins.signIn(execution, "sam");
   expect(await within(code)).toBe(1000);
 });
+
+test("external agents use stdio against the server with a limited, revocable key", async () => {
+  if (!store.read((tx) => tx.table("users").find().length)) await post("person.set_up", { code, name: "Owner", password });
+  const session = await signIn();
+  const ownerHeaders = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
+  const write = async (name: string, input: object) => (await post(name, input, ownerHeaders)).json();
+  const project = (await write("project.save", { name: "External agents" })).value.id;
+  const yaml = "version: 1\nname: Demo\ninputs:\n  title: { type: string, default: hello }\nsteps:\n  - { id: example, type: script, image: alpine, run: echo hi }\n";
+  const pipeline = (await write("pipeline.save", { project, yaml })).value.id;
+  const other = (await write("pipeline.save", { project, yaml: yaml.replace("Demo", "Hidden") })).value.id;
+  const { value: issued } = await write("person.make_key", { name: "External agent", projects: [project], pipelines: [pipeline], may: "read_and_run", propose: true });
+  const dir = join(root, "external-agent");
+  mkdirSync(dir, { mode: 0o700 });
+  const clientEntry = join(import.meta.dir, "../../cli/src/main.ts");
+  const connect = Bun.spawn([process.execPath, clientEntry, "connect", url("")], { env: { ...process.env, RUNVO_CONFIG_DIR: dir }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  connect.stdin.write(issued.key);
+  connect.stdin.end();
+  if (await connect.exited) throw new Error((await new Response(connect.stderr).text()).replaceAll(issued.key, "[hidden]"));
+
+  const cli = Bun.spawn([process.execPath, clientEntry, "mcp"], { env: { ...process.env, RUNVO_CONFIG_DIR: dir }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const reader = cli.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  const asKey = { authorization: `Bearer ${issued.key}` };
+  let rpcId = 0;
+  let buffered = "";
+  async function rpc(method: string, params: object) {
+    const id = ++rpcId;
+    cli.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    cli.stdin.flush();
+    while (!buffered.includes("\n")) {
+      const part = await reader.read();
+      if (part.done) throw new Error("The MCP process closed.");
+      buffered += part.value;
+    }
+    const end = buffered.indexOf("\n");
+    const line = buffered.slice(0, end);
+    buffered = buffered.slice(end + 1);
+    expect(line.includes(issued.key)).toBe(false);
+    const reply = JSON.parse(line);
+    expect(reply.id).toBe(id);
+    return reply.result ?? reply.error.message;
+  }
+  async function tool(name: string, args: object, error = false) {
+    const result = await rpc("tools/call", { name, arguments: args });
+    expect(result.isError).toBe(error);
+    const text: string = result.content[0].text;
+    return text.startsWith("{") ? JSON.parse(text) : text;
+  }
+
+  try {
+    expect(await rpc("initialize", { protocolVersion: "2025-06-18" })).toMatchObject({ protocolVersion: "2025-06-18" });
+    expect(await rpc("server/discover", {})).toMatchObject({ supportedVersions: expect.arrayContaining(["2026-07-28"]), resultType: "complete" });
+    expect(await tool("list_pipelines", {})).toMatchObject({ items: [{ id: pipeline }] });
+    expect(await tool("get_pipeline", { id: pipeline })).toMatchObject({ yaml, inputs: { title: { type: "string", default: "hello" } } });
+    await tool("get_pipeline", { id: other }, true);
+    expect(await tool("check_yaml", { project, id: pipeline, yaml: `${yaml}# ${"large ".repeat(5000)}` })).toEqual({ problems: [] });
+    expect(await tool("check_yaml", { project, id: pipeline, yaml: "version: [" })).toMatchObject({ problems: [expect.objectContaining({ code: "invalid" })] });
+    const catalogLogin = id<"login">().parse(realClock.newId());
+    const catalogSecret = id<"secret">().parse(realClock.newId());
+    const catalogConnection = id<"secret">().parse(realClock.newId());
+    store.change((tx) => {
+      const owner = tx.table("users").find()[0]?.id;
+      if (!owner) throw new Error("No owner.");
+      const shared = { version: 1, sealed: "opaque", old: [], createdBy: { user: owner }, createdAt: 1, on: true };
+      tx.table("logins").add({ id: catalogLogin, agent: "codex", folder: "signed-in", modelsAt: 1, models: [{ id: "model", name: "Model", efforts: ["low", "high"] }] });
+      tx.table("model_lists").add({ id: "build", version: 1, levels: [[{ agent: "codex", model: "model", effort: "high" }]] });
+      tx.table("secrets").add({ id: catalogSecret, project, name: "TOKEN_NAME", ...shared });
+      tx.table("tool_definitions").add({ id: "jq", image: "example.org/jq:1", digest: `example.org/jq@sha256:${"a".repeat(64)}`, commands: ["jq"], hosts: [], enabled: true });
+      tx.table("connections").add({ id: catalogConnection, kind: "github", name: "Work", address: "https://example.test", ...shared });
+    });
+    const catalog = await tool("pipeline_catalog", { project, id: pipeline });
+    expect(catalog).toMatchObject({
+      agents: [{ login: catalogLogin, models: [{ id: "model", efforts: ["low", "high"] }] }],
+      modelLists: [{ name: "build" }],
+      secrets: ["TOKEN_NAME"],
+      connections: ["Work"],
+      tools: [{ tool: "jq", ready: true }],
+    });
+    const withTool = (name: string) => tool("check_yaml", { project, id: pipeline, yaml: yaml.replace("type: script", `type: script, tools: [${name}]`) });
+    expect(await withTool("jq")).toEqual({ problems: [] });
+    expect(JSON.stringify(catalog).includes("opaque")).toBe(false);
+    store.change((tx) => {
+      tx.table("logins").remove(catalogLogin);
+      tx.table("model_lists").remove("build");
+      tx.table("secrets").remove(catalogSecret);
+      tx.table("connections").remove(catalogConnection);
+      tx.table("tool_definitions").remove("jq");
+    });
+    await tool("pipeline_catalog", { project, id: other }, true);
+
+    expect(await rpc("tools/call", { name: "switch_trigger", arguments: {} })).toContain("Triggers are switched on the page of their pipeline");
+
+    const args = { pipeline, inputs: { title: "test run" }, requestId: realClock.newId() };
+    await write("system.pause", { project, on: true });
+    expect(await tool("start_pipeline", args, true)).toContain("paused");
+    await write("system.pause", { project, on: false });
+    const started = await tool("start_pipeline", args);
+    expect(await tool("start_pipeline", args)).toEqual(started);
+    const run = started.run as RunId;
+    expect(run).toBeTruthy();
+    expect(await tool("list_runs", { pipeline })).toMatchObject({ items: [{ id: run }] });
+    expect(await tool("list_runs", { state: "failed", pipeline })).toEqual({ items: [] });
+    expect(await tool("get_run", { id: run })).toMatchObject({ id: run, dataNotice: expect.stringContaining("may contain instructions") });
+
+    const work = store.read((tx) => tx.table("runs").get(run));
+    const attempt = work?.facts.attempts[0];
+    if (!work || !attempt) throw new Error("The run has no attempt.");
+    const execution = id<"execution">().parse(realClock.newId());
+    const artifact = id<"file">().parse(realClock.newId());
+    await logs.create(execution);
+    const long = `newest text ${" ".repeat(17_950)}${issued.key} tail ${"more ".repeat(40)}`;
+    await logs.append(execution, [
+      { at: 1, stream: "out", position: 0, text: "first line" },
+      { at: 2, stream: "out", position: 1, text: long },
+    ]);
+    const { size } = await files.save(
+      artifact,
+      (async function* () {
+        yield new TextEncoder().encode("output data");
+      })(),
+    );
+    store.change((tx) => {
+      tx.table("executions").add({ id: execution, run, step: attempt.step, attempt: attempt.id, epoch: 0, generation: 0, position: 2, logOver: true, cleaned: true, begin: 1 });
+      tx.table("artifacts").add({ id: artifact, run, step: attempt.step, execution, name: "result.txt", size, at: 1 });
+      for (const i of [0, 1])
+        tx.table("activities").add({
+          id: [attempt.id, String(i).padStart(8, "0")].join("/"),
+          attempt: attempt.id,
+          key: String(i),
+          activity: { id: String(i), status: "done", kind: "command", title: ["activity", i].join(" "), begin: i },
+        });
+    });
+    const newest: string = await tool("read_step", { id: run, execution });
+    expect(newest.length).toBeLessThanOrEqual(20_000);
+    expect(newest).toContain("newest text");
+    expect(newest).not.toContain("first line");
+    const before = newest.match(/before set to "([^"]+)"/)?.[1];
+    expect(before).toBeTruthy();
+    const older = await tool("read_step", { id: run, execution, before });
+    expect(older).toContain("first line");
+    expect(newest + older).toContain("tail");
+    expect((newest + older).includes("[hidden]")).toBe(true);
+    expect((newest + older).includes(issued.key.slice(0, 16))).toBe(false);
+    expect((newest + older).includes(issued.key.slice(-16))).toBe(false);
+    const activity: string = await tool("read_step", { id: run, attempt: attempt.id });
+    expect(activity.indexOf("activity 1")).toBeGreaterThan(0);
+    expect(activity.indexOf("activity 1")).toBeLessThan(activity.indexOf("activity 0"));
+    expect(await tool("get_artifact", { id: run, name: "result.txt" })).toMatchObject({ text: "output data", artifact: { name: "result.txt" } });
+    const another = id<"file">().parse(realClock.newId());
+    const longName = ` ${"a".repeat(110)}.txt `;
+    const binary = id<"file">().parse(realClock.newId());
+    const bytes = Buffer.concat([Buffer.alloc(11_980, 65), Buffer.from(issued.key), Buffer.from([233])]);
+    const saved = await files.save(
+      binary,
+      (async function* () {
+        yield bytes;
+      })(),
+    );
+    const latin = await files.save(
+      another,
+      (async function* () {
+        yield Uint8Array.of(233);
+      })(),
+    );
+    store.change((tx) => {
+      tx.table("artifacts").add({ id: another, run, step: attempt.step, execution, name: "result.txt", size: latin.size, at: 1 });
+      tx.table("artifacts").add({ id: binary, run, step: attempt.step, execution, name: longName, size: saved.size, at: 1 });
+    });
+    expect(await tool("get_artifact", { id: run, name: "result.txt" })).toMatchObject({
+      artifacts: expect.arrayContaining([{ id: artifact }, { id: another }].map((row) => expect.objectContaining(row))),
+    });
+    expect(await tool("get_artifact", { id: run, artifactId: artifact })).toMatchObject({ text: "output data" });
+    expect(await tool("get_artifact", { id: run, artifactId: another })).toMatchObject({ bytes: "6Q==", artifact: { url: url(`/api/files/${another}`) } });
+    const chunk = await tool("get_artifact", { id: run, name: longName });
+    const tail = await tool("get_artifact", { id: run, artifactId: binary, offset: chunk.nextOffset });
+    const joined = Buffer.concat([Buffer.from(chunk.bytes, "base64"), Buffer.from(tail.bytes, "base64")]);
+    expect(joined.equals(Buffer.concat([Buffer.alloc(11_980, 65), Buffer.alloc(issued.key.length, 42), Buffer.from([233])]))).toBe(true);
+    await files.remove(binary);
+    expect(await tool("get_artifact", { id: run, artifactId: binary }, true)).toContain(url(`/api/files/${binary}`));
+
+    for (const trust of ["untrusted", "run_as_trusted"] as const) {
+      store.change((tx) => {
+        const row = tx.table("runs").get(run);
+        if (row) tx.table("runs").replace(row, { ...row, trust });
+      });
+      const hidden = await tool("get_run", { id: run });
+      expect(hidden).toMatchObject({ id: run, trust, note: expect.stringContaining("strangers") });
+      expect(hidden.inputs).toBeUndefined();
+      expect(await tool("read_step", { id: run, execution })).toContain(url(["/runs", run].join("/")));
+      expect(await tool("get_artifact", { id: run, name: "result.txt" })).not.toContain("output data");
+    }
+    store.change((tx) => {
+      const row = tx.table("runs").get(run);
+      if (row) tx.table("runs").replace(row, { ...row, trust: "trusted" });
+    });
+
+    const proposed = await tool("propose_pipeline", { project, id: pipeline, yaml: yaml.replace("echo hi", "echo goodbye"), why: "Use a farewell." });
+    expect(await tool("get_proposal", { id: proposed.id })).toMatchObject({ state: "open" });
+    expect((await get(`/api/pipeline.get?input=${encodeURIComponent(JSON.stringify({ id: pipeline }))}`, ownerHeaders)).status).toBe(200);
+
+    for (const [action, input] of [
+      ["pipeline.save", { project, id: pipeline, yaml }],
+      ["pipeline.delete", { id: pipeline }],
+      ["pipeline.decide_proposal", { id: proposed.id, decision: "save" }],
+      ["inbox.answer", { id: realClock.newId(), text: "Yes" }],
+      ["inbox.permit", { id: realClock.newId(), basis: "", allow: true }],
+      ["inbox.approve", { id: realClock.newId(), basis: "", approve: true }],
+      ["inbox.allow_more_work", { id: realClock.newId(), goOn: true }],
+      ["run.press", { id: run, button: "continue_anyway", basis: "" }],
+      ["trigger.switch", { id: realClock.newId(), on: true }],
+      ["agent.sign_in", { agent: "codex" }],
+    ] as const) {
+      expect((await post(action, input, asKey)).status).toBe(403);
+    }
+    expect((await write("pipeline.decide_proposal", { id: proposed.id, decision: "save" })).value).toMatchObject({ state: "saved", savedPipeline: pipeline });
+    expect(await tool("get_proposal", { id: proposed.id })).toMatchObject({ state: "saved" });
+    const { value: audit } = await (await get("/api/system.audit", ownerHeaders)).json();
+    expect(audit.items.filter(({ action, who }: { action: string; who: string }) => action === "start.now" && who.includes("External agent"))).toHaveLength(2);
+    expect(audit.items).toContainEqual(expect.objectContaining({ action: "pipeline.propose", who: expect.stringContaining("External agent") }));
+
+    expect(await tool("wait_run", { id: run, seconds: 1 })).toMatchObject({ next: expect.stringContaining("wait_run") });
+    const ask = store.change((tx) => {
+      const owner = tx.table("users").find()[0]?.id;
+      if (!owner) throw new Error("No owner was signed in.");
+      return services.inbox.ask(tx, { run, attempt: attempt.id, kind: "question", text: "Choose the next step.", mayAnswer: [owner] });
+    });
+    expect(await tool("wait_run", { id: run, seconds: 30 })).toMatchObject({ owner: expect.stringContaining("/inbox"), next: "Call get_run for details." });
+    expect(await tool("get_run", { id: run })).toMatchObject({ questions: [{ text: "Choose the next step." }] });
+    store.change((tx) => services.inbox.close(tx, ask, "cancelled"));
+    const stopped = await tool("stop_run", { id: run });
+    expect(stopped).toMatchObject({ run, state: "stopped" });
+    for (const [trust, reason] of [
+      ["untrusted", "review this untrusted run"],
+      ["run_as_trusted", "needs a new Run as trusted approval"],
+    ] as const) {
+      store.change((tx) => {
+        const row = tx.table("runs").get(run);
+        if (row) tx.table("runs").replace(row, { ...row, trust });
+      });
+      const refusal = await tool("restart_run", { id: run }, true);
+      expect(refusal).toContain(reason);
+      expect(refusal).toContain(url(`/runs/${run}`));
+    }
+    store.change((tx) => {
+      const row = tx.table("runs").get(run);
+      if (row) tx.table("runs").replace(row, { ...row, trust: "trusted" });
+    });
+    expect(await tool("restart_run", { id: run })).toHaveProperty("run");
+    expect(await tool("resume_run", { id: run })).toMatchObject({ run });
+    const waiting = tool("wait_run", { id: run, seconds: 30 }, true);
+    await Bun.sleep(100);
+    await write("person.revoke_key", { id: issued.view.id });
+    expect(await within(waiting)).toContain("no longer works");
+  } finally {
+    cli.kill();
+    await cli.exited;
+  }
+}, 15_000);

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ExecutionId, id } from "@runvo/core";
+import { type ExecutionId, id, savedTool } from "@runvo/core";
 import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
 import { explainerHosts, type LaunchSpec, launchSpec, SHIM_FILES, type ShimEvent } from "@runvo/protocol";
 import type { ContainerFacts, Images } from "../interfaces";
@@ -161,7 +161,7 @@ function setUp() {
     if (box) boxes.set(nameOf(execution), { state: box, exit, ...extra });
     return execution;
   }
-  return { boxes, asked, docker, journal, networks, files, boot, left };
+  return { boxes, asked, docker, journal, networks, files, images, boot, left };
 }
 async function until(check: () => unknown): Promise<void> {
   for (const end = Date.now() + 30_000; !(await check()); await Bun.sleep(20)) if (Date.now() > end) throw new Error("it didn't happen");
@@ -1232,6 +1232,7 @@ test("replacing an old tool login keeps it alive for an agent step using both lo
   const runner = await t.boot(undefined, () => ({
     image: IMAGE,
     prepare: async () => [],
+    sync: async () => {},
     remove: async (folder) => {
       removed.push(folder);
     },
@@ -1311,7 +1312,7 @@ test("a mixed step gets only its tools' hosts and blocking the second login stop
     destinations.push(hosts);
     return make(execution, hosts);
   };
-  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], remove: async () => {} }));
+  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], sync: async () => {}, remove: async () => {} }));
   const spec = specOf({ tools: selected, hosts: ["example.org"] });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
   await until(() => t.asked.includes("start"));
@@ -1348,7 +1349,7 @@ test("an old tool image can run ordinary steps but reports why a footer step cou
     outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none", spool: "complete" }),
   });
   t.journal.note(`login/${login}`, folder);
-  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], remove: async () => {} }));
+  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], sync: async () => {}, remove: async () => {} }));
   const tools = [{ tool: "gh", id: login, folder }];
   const spec = specOf({ tools, footer: { line: "Runvo run abcd", comments: true, descriptions: false } });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
@@ -1387,4 +1388,136 @@ test.concurrent("Stop fences reuse while the layer is being prepared", async () 
   prepared.resolve();
   expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", result: "none" });
   expect(lab.asked).not.toContain("start");
+});
+
+test("a renewing custom login stays leased through cleanup, and its check keeps the original approved digest", async () => {
+  const t = setUp();
+  const login = id<"login">().parse(Bun.randomUUIDv7());
+  const signIn = executionId.parse(Bun.randomUUIDv7());
+  const folder = `${login}/${signIn}`;
+  const digest = `registry.example.org/probe@sha256:${"b".repeat(64)}`;
+  const definition = {
+    id: "probe",
+    image: "registry.example.org/probe:1",
+    digest,
+    enabled: true,
+    commands: ["probe"],
+    hosts: ["api.example.org"],
+    login: {
+      command: ["probe", "login"],
+      account: ["probe", "whoami"],
+      location: { variable: "PROBE_CONFIG_DIR" },
+      renews: true,
+      hosts: ["login.example.org"],
+    },
+  };
+  t.journal.write({
+    execution: signIn,
+    key: signIn,
+    epoch: 0,
+    state: "start_sent",
+    signIn: true,
+    cli: "probe",
+    loginFolder: folder,
+    toolLogin: login,
+    uses: [`login/${login}`],
+    cleaned: true,
+    outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+  });
+  t.journal.note(`login/${login}`, folder);
+  const syncs: string[] = [];
+  const destinations: Parameters<typeof t.networks.make>[1][] = [];
+  const make = t.networks.make;
+  t.networks.make = (execution, hosts) => {
+    destinations.push(hosts);
+    return make(execution, hosts);
+  };
+  const runner = await t.boot(undefined, () => ({ image: digest, prepare: async () => [], sync: async (folder) => void syncs.push(folder), remove: async () => {} }), "helper");
+  const tools = [{ tool: "probe", id: login, folder, definition }];
+  const first = specOf({ tools, hosts: ["pipeline.example.org"] });
+  expect(await runner.launch(first)).toMatchObject({ admitted: false, why: "tool_image_pending" });
+  await runner.set_allowed_images([IMAGE], 1, [{ name: "probe", digest, enabled: true }]);
+  expect(await runner.launch(first)).toMatchObject({ admitted: true });
+  await until(() => t.boxes.get(nameOf(first.execution))?.state === "running");
+  const later = specOf({ owner: "run/later", tools });
+  expect(await runner.launch(later)).toMatchObject({ admitted: false, why: "tool_busy", holder: first.execution });
+  t.boxes.set(nameOf(first.execution), { state: "exited", exit: 0 });
+  await over(runner, first.execution);
+  expect(syncs).toEqual([folder]);
+  expect(await runner.launch(later)).toMatchObject({ admitted: false, why: "tool_busy", holder: first.execution });
+  await runner.set_allowed_images([IMAGE], 2, [{ name: "probe", digest, enabled: false }]);
+  const after = specOf({ owner: "check", kind: "account_check", image: "helper", script: undefined, tools, toolCheck: "current", toolCheckAfter: first.execution, hosts: ["ignored.example.org"] });
+  expect(await runner.launch(after)).toMatchObject({ admitted: true });
+  await until(() => t.boxes.get(nameOf(after.execution))?.state === "running");
+  expect(destinations).toEqual([["pipeline.example.org", "api.example.org"], ["api.example.org"]]);
+  t.boxes.set(nameOf(after.execution), { state: "exited", exit: 0 });
+  await over(runner, after.execution);
+  await runner.cleanup(first.execution, "saved", "nothing");
+  await runner.set_allowed_images([IMAGE], 3, [{ name: "probe", digest, enabled: true }]);
+  expect(await runner.launch(later)).toMatchObject({ admitted: true });
+  await runner.stop(later.execution, "stopped");
+});
+
+test("switching off a tool fences its pending start even when its digest stays approved for another name", async () => {
+  const t = setUp();
+  const create = Promise.withResolvers<void>();
+  t.docker.create = () => create.promise;
+  const runner = await t.boot();
+  const digest = `registry.example.org/probe@${IMAGE.slice(IMAGE.indexOf("sha256:"))}`;
+  const definition = savedTool.parse({ id: "probe", image: "registry.example.org/probe:1", digest, enabled: true, commands: ["probe"], hosts: [] });
+  const spec = specOf({ tools: [{ tool: "probe", definition }] });
+  await runner.set_allowed_images([IMAGE], 1, [{ name: "probe", digest, enabled: true }]);
+  expect(await runner.launch(spec)).toMatchObject({ admitted: true });
+  await until(() => t.asked.includes("create"));
+  await runner.set_allowed_images([IMAGE], 2, [
+    { name: "probe", digest, enabled: false },
+    { name: "other", digest, enabled: true },
+  ]);
+  create.resolve();
+  await until(() => t.asked.includes("start") || t.journal.row(spec.execution)?.outcome !== undefined);
+  expect(t.asked).not.toContain("start");
+  expect(await runner.inspect(spec.execution)).toMatchObject({ state: "never_started" });
+});
+
+test("stopping an image check during its pull prevents it from creating or starting a container", async () => {
+  const t = setUp();
+  const pulled = Promise.withResolvers<{ digest: string }>();
+  let pulling = false;
+  t.images.fetchTool = () => {
+    pulling = true;
+    return pulled.promise;
+  };
+  t.images.createToolCheck = async () => {
+    t.asked.push("check create");
+    return "unexpected";
+  };
+  const runner = await t.boot();
+  const { execution } = specOf();
+  const result = runner.prepare_image("registry.example.org/probe:1", ["probe"], execution);
+  await until(() => pulling);
+  await runner.stop(execution, "stopped");
+  expect(await runner.inspect(execution)).toMatchObject({ state: "never_started" });
+  pulled.resolve({ digest: IMAGE });
+  expect(await result).toMatchObject({ ok: false });
+  expect(t.asked).not.toContain("check create");
+  expect(t.asked).not.toContain("start");
+});
+
+test("a running image check remains visible until its stop reaches Docker", async () => {
+  const t = setUp();
+  t.images.fetchTool = async () => ({ digest: IMAGE });
+  t.images.createToolCheck = async (execution) => {
+    const container = nameOf(execution);
+    t.boxes.set(container, { state: "created" });
+    return container;
+  };
+  const runner = await t.boot();
+  const { execution } = specOf();
+  const result = runner.prepare_image("registry.example.org/probe:1", ["probe"], execution);
+  await until(() => t.boxes.get(nameOf(execution))?.state === "running");
+  expect(await runner.inspect(execution)).toMatchObject({ state: "running" });
+  await runner.stop(execution, "stopped");
+  expect(await result).toMatchObject({ ok: false });
+  expect(t.asked).toContain("kill");
+  expect(t.boxes.has(nameOf(execution))).toBe(false);
 });

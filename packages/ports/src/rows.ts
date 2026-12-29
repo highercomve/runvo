@@ -86,6 +86,8 @@ export interface Tables {
     at: Time;
     items?: TelegramItem[];
     pending?: true;
+    /** When a notice goes out. Until then more can join it. */
+    sendAt?: Time;
     actions?: Record<string, TelegramAction>;
     text?: string;
     buttons?: { label: string; action: TelegramAction }[];
@@ -170,7 +172,7 @@ export interface Tables {
   projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen"; webhooks?: SavedWebhook[] };
   /** Pipelines */
   pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
-  model_lists: { id: string; levels: import("@runvo/core").ModelLevels; version: number; deleted?: true };
+  model_lists: { id: string; levels: import("@runvo/core").ModelLevels; version: number; onLimit?: import("@runvo/core").OnModelLimit; deleted?: true };
   saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };
   saved_agent_versions: import("@runvo/core").SavedAgentVersion & { id: string; name: string };
   /** Pipelines. Never changed, except `images`, where a name gets its approved digest. `id` is `<pipeline>/<version>`. */
@@ -304,7 +306,17 @@ export interface Tables {
     remember?: true;
     /** The login it was started with. */
     login?: { id: LoginId; folder: string };
-    tools?: (import("@runvo/core").ToolLoginRef & { folder?: string; check?: ExecutionId; checked?: boolean; waiting?: boolean; failedFolder?: string })[];
+    tools?: (import("@runvo/core").ToolSelection & {
+      folder?: string;
+      check?: ExecutionId;
+      checked?: boolean;
+      waiting?: boolean;
+      failedFolder?: string;
+      /** Since when the account check of an own tool fails. */
+      failingSince?: Time;
+      renewed?: boolean;
+      renewalCheck?: ExecutionId;
+    })[];
     /** Which launch of the attempt this is, so that what it says can't be taken for another one's. */
     launchVersion?: number;
     /** The number of the last event of the shim that is saved. */
@@ -340,6 +352,7 @@ export interface Tables {
     slotAt?: Time;
     /** Shown while this execution waits for a free script slot. */
     waitReason?: string;
+    toolWait?: { since: Time; holder?: ExecutionId; notice?: string };
     /** Why this execution has not started, apart from a script slot. */
     notStarted?: string;
     begin: Time;
@@ -387,6 +400,7 @@ export interface Tables {
     /** The CLI is being asked for its models by this execution. */
     asking?: ExecutionId;
   };
+  tool_definitions: import("@runvo/core").SavedTool;
   tool_accounts: { id: string; account: string; host?: string };
   tool_logins: import("@runvo/core").ToolLoginRef & {
     projects: ProjectId[];
@@ -413,7 +427,35 @@ export interface Tables {
     pipeline?: string;
   };
   /** People. `hash` is SHA-256 of the CLI key, never the key itself. */
-  api_keys: { id: string; user: UserId; name: string; hash: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; createdAt: Time; lastUsed?: Time };
+  pipeline_proposals: {
+    id: import("@runvo/core").ProposalId;
+    key: string;
+    keyName: string;
+    project: ProjectId;
+    pipeline?: PipelineId;
+    basedOn?: number;
+    baseYaml: string;
+    yaml: string;
+    why: string;
+    state: "open" | "saved" | "rejected" | "replaced";
+    reason?: string;
+    savedPipeline?: PipelineId;
+    savedVersion?: number;
+    problems: import("@runvo/core").Problem[];
+    warnings?: { step: StepName; text: string }[];
+  };
+  api_keys: {
+    id: string;
+    user: UserId;
+    name: string;
+    hash: string;
+    may: "read" | "read_and_run";
+    projects: ProjectId[] | "all";
+    pipelines?: PipelineId[];
+    propose?: boolean;
+    createdAt: Time;
+    lastUsed?: Time;
+  };
   /** System. One row for each setting, also `locked` and the setup code. */
   settings: { id: string; value: unknown };
   secrets: {

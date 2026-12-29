@@ -3,7 +3,7 @@ import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time, typ
 import { AGENT_HOMES, AGENT_USER, LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
-import type { ContainerFacts, Containers, Mount, RunnerSettings, StartHelper } from "../interfaces";
+import type { ArchiveWorkspace, ContainerFacts, Containers, Mount, RunnerSettings, StartHelper } from "../interfaces";
 import { isGone, isLeftover, labelsOf, openDocker, Refused, removeOurs, withContainer } from "./docker";
 import { attachTerminal } from "./terminal";
 import { toolCheck, toolEnvironment, toolPath } from "./tool-files";
@@ -96,7 +96,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
   const first = spec.tools[0];
   const gitlab = spec.tools.some(({ tool }) => tool === "glab");
   const command = signIn?.command ?? spec.ask?.command ?? (spec.toolCheck && first ? toolCheck(first, spec.toolCheck === "candidate") : undefined);
-  const capped = command && ["timeout", "--foreground", "--kill-after=1s", `${Math.max(0.001, spec.limits.seconds - 1)}s`, ...command];
+  const capped = command && [first?.definition ? "/usr/bin/timeout" : "timeout", "--foreground", "--kill-after=1s", `${Math.max(0.001, spec.limits.seconds - 1)}s`, ...command];
   const entry = capped
     ? locked(signIn ? capped : ["/bin/sh", "-c", `${marker}; ${marker} >&2; exec "$@"`, "runvo", ...capped])
     : locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${spec.script ?? ""}`]);
@@ -117,7 +117,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
         ...(!home && stepEnvironment),
         ...home?.env,
         ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
-        ...(tools?.length && toolEnvironment(spec.tools, tools[0]?.path, agent, spec.footer)),
+        ...(tools?.length && toolEnvironment(agent ? spec.tools.filter(({ definition }) => !definition) : spec.tools, tools[0]?.path, agent, spec.footer)),
       })
         .filter(([name]) => !gitlab || name !== "NO_PROMPT")
         .map(([name, value]) => `${name}=${value}`),
@@ -145,7 +145,7 @@ type Listed = { Id: string; Names: string[]; Labels: Record<string, string> }[];
 const filter = (labels: string[]) => encodeURIComponent(JSON.stringify({ label: labels }));
 
 /** `helperImage`: what helper containers run, the runner's own image. */
-export function makeContainers(settings: RunnerSettings, helperImage?: string): RunnerContainers & { helper: StartHelper } {
+export function makeContainers(settings: RunnerSettings, helperImage?: string): RunnerContainers & { helper: StartHelper; archiveWorkspace: ArchiveWorkspace } {
   const docker = openDocker(settings.dockerSocket);
   const labels = labelsOf(settings);
   const inspect = (id: string) => docker.ask<Inspected>("GET", `/containers/${id}/json`);
@@ -301,6 +301,21 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
       const facts = await Promise.all(services.map((one) => look(one.Id)));
       const alive = facts.flatMap((one) => (one.state === "running" && one.startedAt ? [`${one.id}@${one.startedAt}`] : [])).sort();
       return alive.length ? `${boot.trim()} ${alive.join(",")}` : undefined;
+    },
+    async archiveWorkspace(mount, output) {
+      if (!helperImage) throw new Error("No image for helper containers is set.");
+      const body = {
+        ...locked(["sleep", "1800"]),
+        Image: helperImage,
+        Labels: labels,
+        HostConfig: { ...closed, NetworkMode: "none", Mounts: mountsFor([mount]), LogConfig: { Type: "none" } },
+      };
+      await withContainer(docker, body, async (id) => {
+        await docker.ask("POST", `/containers/${id}/start`);
+        const response = await docker.open("GET", `/containers/${id}/archive?path=${encodeURIComponent(mount.at)}`, undefined, AbortSignal.timeout(1_800_000));
+        if (!response.body) throw new Error("The workspace archive is empty.");
+        await response.body.pipeTo(output);
+      });
     },
     helper: async ({ command, mounts, seconds, overlayMaintenance }) => {
       if (!helperImage) throw new Error("No image for helper containers is set.");

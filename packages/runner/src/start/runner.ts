@@ -1,16 +1,17 @@
 import { freemem } from "node:os";
 import type { ExecutionId } from "@runvo/core";
-import { GITLAB_TOKEN_ONLY, id, maskToolTokens, ok, reached, refuse, TOOLS, toolHosts, toolImageUnavailable, toolName } from "@runvo/core";
+import { GITLAB_TOKEN_ONLY, id, isBuiltInTool, maskToolTokens, ok, reached, refuse, TOOLS, toolHosts, toolImageUnavailable, toolLabel, toolLoginConflict, toolName } from "@runvo/core";
 import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests, type SignInSpec } from "@runvo/protocol";
 import { chooseVictim } from "../disk";
-import type { AttemptUsage, DiskLevel, RunnerParts } from "../interfaces";
+import type { AttemptUsage, DiskLevel, Images, RunnerParts } from "../interfaces";
 import { type agentFiles, loginExecution, loginPath } from "./agent-files";
 import { type Mount, nameOf, type RunnerContainers, type SignIn } from "./containers";
 import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
 import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal, written } from "./journal";
 import type { SignInTerminal } from "./terminal";
-import { TOKEN_PROMPT, toolEnvironment, type toolFiles, toolLoginExecution, toolSignIn } from "./tool-files";
+import { CUSTOM_TOOL_PROMPT, TOKEN_PROMPT, toolEnvironment, type toolFiles, toolLoginExecution, toolSignIn } from "./tool-files";
+import { toolImageResult } from "./tool-image";
 
 export type StartParts = Omit<RunnerParts, "journal" | "containers"> & {
   journal: RunnerJournal;
@@ -52,7 +53,21 @@ export function factsOf(row: Entry): ExecutionFacts {
 
 /** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
 export function makeRunner({ journal, gate, containers, images, networks, files, disk, helperImage, agents, tools }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
-  const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents, removeScratch });
+  const follow = makeFollow({
+    journal,
+    containers,
+    files,
+    disk,
+    graceSeconds,
+    createdSeconds,
+    agents,
+    removeScratch,
+    async syncToolLogins(row) {
+      const { cli, loginFolder } = row;
+      if (row.signIn && cli && loginFolder && row.toolLogin && !isBuiltInTool(cli)) await tools?.(cli)?.sync(loginFolder);
+      else for (const { tool, folder } of row.renewingTools ?? []) await tools?.(tool)?.sync(folder);
+    },
+  });
   const diskLimits = (rows: Entry[]) => {
     const limits = new Map<ExecutionId, { bytes: number; explainerCli?: string }>();
     for (const row of rows) {
@@ -67,6 +82,16 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
   const terminals = new Map<ExecutionId, SignInTerminal>();
   const beginnings = new Map<ExecutionId, Promise<void>>();
   let journalBroken = false;
+  type ToolApproval = NonNullable<Parameters<RunnerRequests["set_allowed_images"]>[2]>[number];
+  let customImages = new Map<string, ToolApproval>();
+  const setToolImages = (definitions: ToolApproval[]) => {
+    customImages = new Map(definitions.map((entry) => [entry.name, entry]));
+  };
+  setToolImages(JSON.parse(journal.noted("named_tool_images") ?? "[]"));
+  const acceptsTool = (name: string, digest: string) => {
+    const approval = customImages.get(name);
+    return approval?.enabled === true && approval.digest === digest;
+  };
   let diskLevelNow: DiskLevel;
   let emergencySince: number | undefined;
   let emergencyVictim: ExecutionId | undefined;
@@ -108,10 +133,32 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (journalBroken || !journal.hasRoom() || diskLevelNow !== undefined) return no("disk_full", true);
     if (spec.epoch < journal.epoch(spec.owner)) return no("old_epoch");
     if (spec.files.goOnWith && spec.files.from !== "none" && journal.open().some(({ execution }) => execution === spec.files.goOnWith)) return no("blocked", true);
-    for (const { tool, id, folder, host } of spec.tools) {
+    for (const { tool, id, folder, host, definition } of spec.tools) {
+      const after = spec.toolCheckAfter && journal.row(spec.toolCheckAfter);
+      const closesLease =
+        definition &&
+        after &&
+        after.outcome !== undefined &&
+        !after.cleaned &&
+        after.renewingTools?.some((entry) => entry.tool === tool && entry.folder === folder && entry.digest === definition.digest);
+      if (spec.toolCheckAfter && !closesLease) return no("blocked");
+      if (definition && !acceptsTool(tool, definition.digest) && !closesLease) return customImages.get(tool)?.enabled === false ? no("tool_disabled") : no("tool_image_pending", true);
+      if (!id || !folder) continue;
+      const holder =
+        definition &&
+        journal
+          .agentRows?.()
+          .find(
+            (row) =>
+              !row.cleaned &&
+              (row.outcome === undefined || (!row.cliQuestion && !row.signIn && row.state !== "fenced_never")) &&
+              row.renewingTools?.some((entry) => entry.folder === folder) &&
+              !(row.execution === spec.toolCheckAfter && closesLease),
+          );
+      if (holder) return { ...no("tool_busy", true), holder: holder.execution };
       if (folderBlocked(id, folder)) return no("blocked");
       const current = journal.noted(`login/${id}`) === folder;
-      if (!tools?.(tool)) continue;
+      if (!tools?.(tool, definition)) continue;
       if (!loginBelongs(id, folder, tool, host) || current === (spec.toolCheck === "candidate")) return no("login_changed", true);
     }
     const cli = cliOf(spec);
@@ -173,8 +220,11 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         owner: spec.owner,
         epoch: spec.epoch,
         state: "unknown",
-        uses: [...usesOf(spec), ...spec.tools.map(({ id }) => `login/${id}`)],
-        ...(spec.tools.length && { toolFolders: spec.tools.map(({ id, folder }) => ({ id, folder })) }),
+        uses: [...usesOf(spec), ...spec.tools.flatMap(({ id }) => (id ? [`login/${id}`] : []))],
+        ...(spec.tools.length && { toolFolders: spec.tools.flatMap(({ id, folder }) => (id && folder ? [{ id, folder }] : [])) }),
+        ...(spec.tools.some(({ definition }) => definition?.login?.renews) && {
+          renewingTools: spec.tools.flatMap(({ tool, definition, folder }) => (definition?.login?.renews && folder ? [{ tool, folder, digest: definition.digest }] : [])),
+        }),
         ...(tool && { toolLogin: tool.id, toolHost: tool.host }),
         ...(cli && { cli }),
         ...(spec.skills && { skills: spec.skills.hash }),
@@ -212,16 +262,18 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const { volumes, path } = agentImage ? await images.look(agentImage) : isHelper ? { volumes: [], path: undefined } : await lookOrFetch(resolvedSpec.image);
     const toolFilesForStep = await Promise.all(
       spec.tools.map(async (tool) => {
-        const configured = tools?.(tool.tool);
-        if (!configured || !/^sha256:[0-9a-f]{64}$/.test(configured.image)) throw new Refused(400, toolImageUnavailable(tool.tool));
+        const configured = tools?.(tool.tool, tool.definition);
+        const digest = tool.definition?.digest ?? configured?.image;
+        if (!digest || (!tool.definition && !/^sha256:[0-9a-f]{64}$/.test(digest)) || (tool.folder && !configured)) throw new Refused(400, toolImageUnavailable(tool.tool));
         try {
-          const image = await images.look(configured.image);
-          if (spec.footer && !image.toolFooter) throw new Refused(400, "Update the Runvo tool images to use project footers.");
+          const image = await images.look(digest);
+          if (spec.footer && isBuiltInTool(tool.tool) && !image.toolFooter) throw new Refused(400, "Update the Runvo tool images to use project footers.");
         } catch (error) {
           if (!isGone(error)) throw error;
-          throw new Refused(400, toolImageUnavailable(tool.tool));
+          if (!tool.definition || !images.fetchTool) throw new Refused(400, toolImageUnavailable(tool.tool));
+          await images.fetchTool(digest);
         }
-        return { tool, configured };
+        return { tool, configured, digest };
       }),
     );
     const toolHostsForStep = toolHosts(spec.tools, !!signIn);
@@ -246,7 +298,21 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const row = journal.row(spec.execution);
     if (row?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     if (checkoutMissing) journal.write({ ...row, checkoutMissing: true });
-    const mountedTools = await Promise.all(toolFilesForStep.map(({ tool, configured }) => configured.prepare(tool, !!signIn, !signIn && spec.toolCheck === "candidate")));
+    const mountedTools = (
+      await Promise.all(
+        toolFilesForStep.map(({ tool, configured }) => (tool.folder ? configured?.prepare({ ...tool, folder: tool.folder }, !!signIn, !signIn && spec.toolCheck === "candidate") : undefined)),
+      )
+    ).flatMap((mounts) => mounts ?? []);
+    const conflict = toolLoginConflict(spec.tools);
+    if (conflict) throw new Refused(400, conflict);
+    const toolTargets = mountedTools.map(({ at }) => at);
+    if (toolTargets.some((at, i) => toolTargets.slice(i + 1).some((next) => next === at || next.startsWith(`${at}/`) || at.startsWith(`${next}/`))))
+      throw new Refused(400, "Two tool logins use the same folder. Choose separate login locations.");
+    const variables = spec.tools.flatMap(({ definition }) => {
+      const location = definition?.login?.location;
+      return location && "variable" in location ? [location.variable] : [];
+    });
+    if (new Set(variables).size !== variables.length) throw new Refused(400, "Two tool logins use the same variable. Choose separate login variables.");
     const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn, spec.tools.length ? toolEnvironment(spec.tools, path, true, spec.footer) : undefined) : undefined;
     if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
@@ -254,10 +320,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       containers.create(
         resolvedSpec,
         connected.name,
-        [...mounts, ...(extra ?? []), ...mountedTools.flat()],
+        [...mounts, ...(extra ?? []), ...mountedTools],
         connected.proxy,
         signIn,
-        toolFilesForStep.map(({ tool, configured }) => ({ tool: tool.tool, image: configured.image, path })),
+        toolFilesForStep.map(({ tool, digest }) => ({ tool: tool.tool, image: digest, path })),
       );
     const id = await create(prepared.value.mounts);
     reached("runner.created");
@@ -265,12 +331,16 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     return { id, scratch, create };
   }
   /** At most one `start` is ever sent for a container: the row says so before it is sent. */
-  const start = (spec: LaunchSpec, id: string, scratchVolumes: string[]): Promise<boolean> =>
+  const start = (execution: ExecutionId, id: string, scratchVolumes: string[], spec?: LaunchSpec): Promise<boolean> =>
     gate.through(async () => {
-      const row = journal.row(spec.execution);
+      const row = journal.row(execution);
       // A Stop that couldn't be written may be about this one.
       if (journalBroken) throw new Error("The runner couldn't write its journal.");
       if (row?.state !== "created") return false;
+      if (spec && !spec.toolCheckAfter && spec.tools.some(({ tool, definition }) => definition && !acceptsTool(tool, definition.digest))) {
+        journal.write(fenced(row, "The tool approval changed before this execution could start."));
+        return false;
+      }
       if (diskLevelNow !== undefined) {
         journal.write(fenced(row, "disk"));
         return false;
@@ -294,7 +364,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
           return true;
         }
         // Without a reply it may have started: `follow` finds out. After a refusal it looks once more too, before that counts.
-        if (error instanceof Refused && !isGone(error)) journal.write({ ...fenced(sent, sent.signIn ? "The sign-in could not start." : wordsOf(error, spec)), refused: true });
+        if (error instanceof Refused && !isGone(error))
+          journal.write({ ...fenced(sent, sent.signIn ? "The sign-in could not start." : spec ? wordsOf(error, spec) : "Docker could not start the image check."), refused: true });
       }
       return false;
     });
@@ -307,9 +378,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       journal.write({ ...row, state: "created", containerId: id, witness });
       if (signIn) {
         if (!containers.attach) throw new Error("The sign-in terminal is unavailable.");
-        terminals.set(execution, await containers.attach(id, signIn.method === "token" ? TOKEN_PROMPT : undefined));
+        terminals.set(execution, await containers.attach(id, spec.tools[0]?.definition ? CUSTOM_TOOL_PROMPT : signIn.method === "token" ? TOKEN_PROMPT : undefined));
       }
-      return start(spec, id, scratchVolumes);
+      return start(execution, id, scratchVolumes, spec);
     }
     try {
       const prepared = await prepare(spec, signIn);
@@ -355,7 +426,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       if (!row.signIn || !row.discardLogin || !row.loginFolder || beginnings.has(row.execution)) continue;
       if (journal.open().some((other) => usesFolder(other, row.loginFolder)) || [...beginnings.keys()].some((execution) => usesFolder(journal.row(execution), row.loginFolder))) continue;
       const cli = rowCli(row);
-      const tool = toolName.safeParse(cli).data;
+      const tool = toolLoginExecution(row.loginFolder) && toolName.safeParse(cli).data;
       const configured = tool && tools?.(tool);
       if (configured) await configured.remove(row.loginFolder);
       else if (agents?.image(cli)) await agents.removeLogin(cli, row.loginFolder);
@@ -386,7 +457,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
     for (const row of journal.uncleaned()) {
       if (row.state === "fenced_never" && !beginnings.has(row.execution)) await tidy(row).catch(() => {});
-      else if (row.signIn && row.outcome !== undefined) await cleanup(row.execution, "nothing").catch(() => {});
+      else if ((row.signIn || row.imageCheck) && row.outcome !== undefined) await cleanup(row.execution, "nothing").catch(() => {});
       else if (row.outcome !== undefined && !row.scratchCleared) await removeScratch(row.execution).catch(() => {});
     }
     await cleanLogins();
@@ -548,7 +619,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (!journal.row(execution)) return null;
     if (!isOver(execution)) throw new Error("It is still running, so it can't be cleaned up.");
     reached("runner.cleaning");
-    await beginnings.get(execution);
+    if (!known(execution).imageCheck) await beginnings.get(execution);
     const row = known(execution);
     await containers.remove(row.containerId ?? nameOf(execution), execution);
     await networks.remove(execution);
@@ -574,6 +645,53 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       }
     }
     return null;
+  }
+
+  async function checkImage(execution: ExecutionId, name: string, commands: string[], fetch: NonNullable<Images["fetchTool"]>, create: NonNullable<Images["createToolCheck"]>) {
+    const key = "tool-image/" + execution;
+    const admitted = await gate.through(async () => {
+      if (journalBroken || diskLevelNow !== undefined || !journal.hasRoom() || journal.noted("lock") || journal.noted("update") || journal.row(execution)) return false;
+      journal.write({ execution, owner: key, key, epoch: 1, state: "unknown", imageCheck: true, seconds: 15 });
+      return true;
+    });
+    if (!admitted) throw new Refused(400, "This image check cannot start. Check the runner and try again.");
+    let digest = "";
+    let status: number | undefined;
+    const work = (async () => {
+      try {
+        ({ digest } = await fetch(name));
+        if (journal.row(execution)?.state !== "unknown") return;
+        const id = await create(execution, digest, commands);
+        const witness = await containers.witness();
+        const row = journal.row(execution);
+        if (row?.state !== "unknown") {
+          await containers.remove(id, execution);
+          return;
+        }
+        journal.write({ ...row, state: "created", containerId: id, witness });
+        await start(execution, id, []);
+      } finally {
+        const row = known(execution);
+        if (isSent(row)) {
+          await follow(execution);
+          while (known(execution).outcome === undefined) await pause(250);
+          status = known(execution).imageCheckExit;
+        } else {
+          const latest = known(execution);
+          if (latest.state !== "fenced_never") journal.write(fenced(latest, "The image check did not start."));
+        }
+      }
+    })();
+    beginnings.set(execution, work);
+    try {
+      await work;
+    } finally {
+      beginnings.delete(execution);
+      await cleanup(execution, "nothing");
+    }
+    if (status === undefined) throw new Refused(400, "The image check stopped before it could finish.");
+    toolImageResult(status, commands);
+    return digest;
   }
 
   images.allow(JSON.parse(journal.noted("images") ?? "[]"));
@@ -709,6 +827,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       await files.remove({ files: which });
       return null;
     },
+    async *read_workspace(execution) {
+      if (journal.noted("lock") || !isOver(execution)) throw new Refused(404, "The workspace is unavailable.");
+      yield* files.workspace(execution);
+    },
     read_artifact: (file) => files.artifact(file),
     cleanup(execution, _disposition, keep) {
       const clean = (cleanups.get(execution) ?? Promise.resolve()).catch(() => {}).then(() => cleanup(execution, keep));
@@ -718,15 +840,20 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       });
     },
 
-    async prepare_image(name, kind) {
+    async prepare_image(name, kind, execution) {
       try {
         if (kind === "tool") {
-          const tool = toolName.safeParse(name).data;
+          const tool = isBuiltInTool(name) ? name : undefined;
           if (!tool) return refuse("unavailable", "This tool is unavailable.");
           const digest = tools?.(tool)?.image;
           if (!digest || !/^sha256:[0-9a-f]{64}$/.test(digest)) return refuse("unavailable", `${toolImageUnavailable(tool)} Run ./update to install it.`);
           if (images.supportsImageMounts && !(await images.supportsImageMounts())) return refuse("unavailable", `Enable Docker’s containerd image store to use the ${TOOLS[tool].provider} CLI.`);
           return ok({ digest, ...(await images.look(digest)) });
+        }
+        if (Array.isArray(kind)) {
+          if (!execution || !images.fetchTool || !images.createToolCheck) return refuse("unavailable", "This runner cannot check custom tool images.");
+          const digest = await checkImage(execution, name, kind, images.fetchTool, images.createToolCheck);
+          return ok({ digest, user: "", volumes: [] });
         }
         const { digest } = await images.fetch(name);
         return { ok: true, value: { digest, ...(await images.look(digest)) } };
@@ -736,20 +863,24 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         throw error;
       }
     },
-    async set_allowed_images(digests, version) {
-      const current = Number(journal.noted("images_version") ?? 0);
-      if (version < current) return null;
-      journal.together(() => {
-        journal.note("images", JSON.stringify(digests));
-        journal.note("images_version", String(version));
+    async set_allowed_images(digests, version, definitions = []) {
+      return gate.through(async () => {
+        const current = Number(journal.noted("images_version") ?? 0);
+        if (version < current) return null;
+        journal.together(() => {
+          journal.note("images", JSON.stringify(digests));
+          journal.note("images_version", String(version));
+          journal.note("named_tool_images", JSON.stringify(definitions));
+        });
+        images.allow(digests);
+        setToolImages(definitions);
+        return null;
       });
-      images.allow(digests);
-      return null;
     },
 
     read_log(execution, from) {
       const row = known(execution);
-      if (row.signIn || !row.containerId || row.cleaned || row.state === "fenced_never") return nothing();
+      if (row.signIn || row.imageCheck || !row.containerId || row.cleaned || row.state === "fenced_never") return nothing();
       return containers.log(row.containerId, from, (at) => {
         const whole = row.agent || isWhole(journal, execution, at);
         if (!whole) void forbid(() => [{ ...known(execution), logLost: true }], "log_limit").catch(() => {});
@@ -762,13 +893,16 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const tool = "tool" in input ? input.tool : undefined;
       const agent = "agent" in input ? input.agent : undefined;
       const method = "tool" in input ? input.method : undefined;
+      const definition = "tool" in input ? input.definition : undefined;
       const host = "host" in input ? input.host : undefined;
+      if (definition && method !== "device") return refuse("invalid", "Open the tool sign-in command.");
       if (tool === "glab" && method === "device") return refuse("invalid", GITLAB_TOKEN_ONLY);
-      if (tool && (!tools?.(tool) || !helperImage)) return refuse("unavailable", toolImageUnavailable(tool));
+      if (tool && (!tools?.(tool, definition) || !helperImage)) return refuse("unavailable", toolImageUnavailable(tool));
       if (!tool && (!agent || !agents?.image(agent))) return refuse("unavailable", "This CLI image isn't available.");
       const command = "agent" in input ? input.command : toolSignIn(input, input.method);
       const hosts = "hosts" in input ? input.hosts : toolHosts([input], true);
       const answer = await gate.through(async () => {
+        if (definition && !acceptsTool(definition.id, definition.digest)) return refuse("unavailable", "The runner is still receiving approval for this tool image. Try again in a moment.");
         const current = journal.noted(`login/${login}`);
         const previous = (journal.agentRows?.() ?? journal.open()).find(
           (row) =>
@@ -783,7 +917,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         );
         if (previous?.loginFolder) {
           if (tool && method && previous.signInMethod !== method && previous.outcome === undefined)
-            return refuse("changed_meanwhile", `A different ${TOOLS[tool].provider} sign-in terminal is already open. Finish it or press Ctrl-C to close it before switching methods.`);
+            return refuse("changed_meanwhile", `A different ${toolLabel(tool)} sign-in terminal is already open. Finish it or press Ctrl-C to close it before switching methods.`);
           return ok({ execution: previous.execution, folder: previous.loginFolder });
         }
         const execution = id<"execution">().parse(Bun.randomUUIDv7());
@@ -800,7 +934,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
           ...(tool && { toolCheck: "candidate" as const }),
           env: {},
           secrets: [],
-          tools: tool ? [{ tool, id: login, folder, ...(host && { host }) }] : [],
+          tools: tool ? [{ tool, id: login, folder, ...(host && { host }), ...(definition && { definition }) }] : [],
           files: { from: "none", siblings: {} },
           hosts,
           limits: { seconds: 900, cpu: 1, memoryMb: 1024, diskMb: 256, logMb: 1 },

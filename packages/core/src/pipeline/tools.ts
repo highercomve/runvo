@@ -1,5 +1,5 @@
 import { ok, type ProjectId, type Result, refuse } from "../types";
-import { type ToolLoginRef, type ToolName, type ToolReference, toolName } from "../types/tools";
+import { builtInTool, type SavedTool, type ToolLoginRef, type ToolName, type ToolReference, type ToolSelection } from "../types/tools";
 
 export const GH = {
   signInHosts: ["github.com", "api.github.com"],
@@ -25,46 +25,65 @@ export const GH = {
 export const TOOLS = {
   gh: { provider: "GitHub", host: "github.com", device: true },
   glab: { provider: "GitLab", host: "gitlab.com", device: false },
-} as const satisfies Record<ToolName, { provider: string; host: string; device: boolean }>;
+} as const satisfies Record<"gh" | "glab", { provider: string; host: string; device: boolean }>;
 
-export const httpsHostname = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
-export function gitLabHost(input: string): string | undefined {
-  if (input !== input.trim()) return;
-  const [name, port, ...extra] = input.toLowerCase().split(":");
-  if (!name || !httpsHostname.test(name) || !name.includes(".") || extra.length) return;
-  if (/\.(?:localhost|local|localdomain|internal|lan|home|test|invalid|onion|[0-9]+|0x[0-9a-f]+)$/.test(name) || name.endsWith(".home.arpa")) return;
-  if (port !== undefined && (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535)) return;
-  return port && port !== "443" ? `${name}:${port}` : name;
-}
+export { gitLabHost, httpsHostname } from "../types/hosts";
 
 export const GITLAB_TOKEN_ONLY = "Paste a token to sign in to GitLab.";
 export const GITLAB_RUNNER_UPDATE = "Update the Runvo runner to use the GitLab CLI.";
-export const toolImageUnavailable = (tool: ToolName) => `The ${TOOLS[tool].provider} CLI image is unavailable.`;
+export const isBuiltInTool = (tool: ToolName): tool is keyof typeof TOOLS => builtInTool.safeParse(tool).success;
+export const toolLabel = (tool: ToolName) => (isBuiltInTool(tool) ? TOOLS[tool].provider : tool);
+export const toolImageUnavailable = (tool: ToolName) => `The ${toolLabel(tool)} CLI image is unavailable.`;
 
 type Choice = ToolLoginRef & { projects: ProjectId[]; defaults: ProjectId[] };
 
-export function resolveTools(refs: ToolReference[], project: ProjectId, choices: Choice[], step: string): Result<ToolLoginRef[]> {
-  const found: ToolLoginRef[] = [];
+export function resolveTools(refs: ToolReference[], project: ProjectId, choices: Choice[], step: string, definitions: SavedTool[] = []): Result<ToolSelection[]> {
+  const found: ToolSelection[] = [];
   for (const ref of refs) {
     const { use, login } = typeof ref === "string" ? { use: ref, login: undefined } : ref;
     const at = { step, field: "tools" };
-    const tool = toolName.safeParse(use).data;
-    if (!tool) return refuse("invalid", `There is no tool named "${use}".`, at);
+    const tool = use;
+    const definition = definitions.find(({ id }) => id === tool);
+    if (!isBuiltInTool(tool) && !definition) return refuse("invalid", `There is no tool named "${use}".`, at);
     if (found.some((row) => row.tool === tool)) return refuse("invalid", `Name ${tool} only once in this step.`, at);
+    if (definition && !definition.enabled) return refuse("invalid", `The tool "${tool}" is switched off.`, at);
+    if (definition && !definition.login) {
+      if (login) return refuse("invalid", `The tool "${tool}" does not use a login.`, at);
+      found.push({ tool, name: "", definition });
+      continue;
+    }
     const row = choices.find((row) => row.tool === tool && (login ? row.name === login : row.defaults.includes(project)));
     if (!row) return refuse("invalid", login ? `There is no ${tool} login named "${login}".` : `Choose a default ${tool} login for this project on the Tools page.`, at);
     if (!row.projects.includes(project)) return refuse("not_allowed", `This project may not use the ${tool} login "${row.name}".`, at);
-    found.push({ tool, id: row.id, name: row.name, ...(row.host && { host: row.host }), account: row.account, accountId: row.accountId });
+    found.push({ tool, ...(definition && { definition }), id: row.id, name: row.name, ...(row.host && { host: row.host }), account: row.account, accountId: row.accountId });
   }
-  return ok(found);
+  const conflict = toolLoginConflict(found);
+  return conflict ? refuse("invalid", conflict, { step, field: "tools" }) : ok(found);
 }
 
-export function toolHosts(tools: { tool: ToolName; host?: string }[], signIn = false): string[] {
-  return tools.flatMap(({ tool, host }) => (tool === "gh" ? (signIn ? GH.signInHosts : GH.hosts) : [host ?? TOOLS.glab.host]));
+export function toolLoginConflict(tools: { tool: ToolName; definition?: SavedTool }[]): string | undefined {
+  for (const builtin of builtInTool.options) {
+    if (!tools.some(({ tool }) => tool === builtin)) continue;
+    const folder = ".config/" + builtin;
+    const other = tools.find(({ definition }) => {
+      const location = definition?.login?.location;
+      return location && "home" in location && (location.home === folder || location.home.startsWith(folder + "/"));
+    });
+    if (other) return "Use " + other.tool + " and " + builtin + " in separate steps because their login settings overlap.";
+  }
+}
+
+export function toolHosts(tools: { tool: ToolName; host?: string; definition?: SavedTool }[], signIn = false): string[] {
+  return tools.flatMap(({ tool, host, definition }) =>
+    definition ? (signIn ? (definition.login?.hosts ?? []) : definition.hosts) : tool === "gh" ? (signIn ? GH.signInHosts : GH.hosts) : tool === "glab" ? [host ?? TOOLS.glab.host] : [],
+  );
 }
 
 export function readToolAccount(out: string, err: string, success: boolean, tool: ToolName = "gh"): { account: string; accountId: string } | "signed_out" | "retry" {
+  if (!isBuiltInTool(tool)) {
+    const account = out.trim();
+    return success && /^[A-Za-z0-9][A-Za-z0-9_.@ +:-]{0,127}$/.test(account) ? { account, accountId: account } : "retry";
+  }
   const [, accountId, account] = /^(\d+)\t([a-zA-Z0-9_.-]+)$/.exec(out.trim()) ?? [];
   if (success && accountId && account) return { accountId, account };
   if (!success && (/HTTP 401\b/i.test(err) || (tool === "glab" && /^HTTP 403\s*$/m.test(err)) || (tool === "gh" && /^To get started with GitHub CLI, please run: +gh auth login/m.test(err))))

@@ -19,6 +19,8 @@ services:
       RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
       RUNVO_DATA: /data
       RUNVO_KEYS: /keys
+      RUNVO_BACKUP_DIR: /backups
+      RUNVO_BACKUP_TIME_ZONE: ${RUNVO_BACKUP_TIME_ZONE:-UTC}
       RUNVO_MAINTENANCE: ${RUNVO_MAINTENANCE:-0}
       RUNVO_BIND: "0.0.0.0"
       RUNVO_PORT: "8080"
@@ -38,6 +40,11 @@ services:
       - keys:/keys
       - hooks-address:/var/lib/runvo-hooks:ro
       - run:/run/runvo
+      - type: bind
+        source: ${RUNVO_BACKUP_FOLDER:-${RUNVO_HOME:-..}/backups}
+        target: /backups
+        bind:
+          create_host_path: false
     labels:
       runvo.installation: ${RUNVO_INSTALLATION}
       runvo.role: service

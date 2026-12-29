@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Operations } from "@runvo/api";
 import type { Action, Caller, ok as Ok, RequestId, UserId } from "@runvo/core";
-import { ok } from "@runvo/core";
+import { accessRules, ok } from "@runvo/core";
 import { fakeClock, fakeStore } from "@runvo/fakes";
 import type { Ports } from "@runvo/ports";
 import { makeServices } from "..";
@@ -20,6 +20,11 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "pipeline.list": {},
   "pipeline.get": { id },
   "pipeline.check": { project: id, yaml: "" },
+  "pipeline.catalog": { project: id },
+  "pipeline.propose": { project: id, yaml: "", why: "Improve the pipeline." },
+  "pipeline.proposal": { id },
+  "pipeline.proposals": {},
+  "pipeline.decide_proposal": { id, decision: "save" },
   "pipeline.save": { project: id, yaml: "" },
   "pipeline.delete": { id },
   "pipeline.examples": {},
@@ -30,6 +35,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "start.release": { ids: [], start: false },
   "run.list": {},
   "run.get": { id },
+  "run.inspect": { id },
+  "run.page": { id, execution: id },
   "run.press": { id, button: "stop_run", basis: "1" },
   "run.log": { execution: id, from: 0 },
   "run.activity": { attempt: id },
@@ -76,6 +83,12 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "secret.switch": { id, on: false },
   "secret.delete": { id },
   "tool.list": {},
+  "tool.names": {},
+  "tool.definitions": {},
+  "tool.prepare": { id: "probe", image: "probe:1", commands: ["probe"], hosts: [] },
+  "tool.install": { tool: "probe", ticket: id },
+  "tool.enable": { tool: "probe", enabled: false },
+  "tool.remove": { tool: "probe" },
   "tool.save": { name: "work", projects: [], defaults: [] },
   "tool.sign_in": { login: id, method: "device" },
   "tool.accept": { login: id, candidate: id, accept: true },
@@ -123,6 +136,9 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "system.free_up_space": { id, basis: "1" },
   "system.settings": {},
   "system.save_settings": {},
+  "system.backups": {},
+  "system.backup_settings": { frequency: "daily", hour: 4, timeZone: "UTC", limitBytes: 2000000000 },
+  "system.backup_now": {},
   "system.backup": {},
   "system.standby": {},
   "system.go_live": { confirmOriginalOff: true },
@@ -328,5 +344,60 @@ test("subscription usage is available in the app and refused for keys and servic
   ] satisfies Caller[]) {
     expect(code(await door.handle({ ...app, caller }, "agent.usage", { login: id }))).toBe("not_allowed");
     expect(code(await door.handle({ ...app, caller }, "agent.refresh_usage", { login: id, refresh: "now" }))).toBe("not_allowed");
+  }
+});
+
+test("backup actions require a signed-in owner and take no filenames", async () => {
+  const w = await start();
+  const visitor = w.visitor(w.owner);
+  const caller: Caller = { actor: { user: w.owner }, entry: "cli", key: { id: "key", name: "Program", projects: "all", may: "read" } };
+  for (const action of ["system.backups", "system.backup_settings", "system.backup_now"] as const) {
+    expect(accessRules.can({ actor: { service: "main_agent", id: "agent", setUpBy: w.owner }, entry: "main_agent" }, action, { owner: w.owner })).toBe("no");
+    expect(code(await w.door.handle({ ...visitor, caller }, action, good[action], request(1)))).toBe("not_allowed");
+    expect(code(await w.door.handle({ listener: "local", address: "1.1.1.1", caller: { actor: { service: "app", id: "agent" }, entry: "app" } }, action, good[action], request(1)))).toBe(
+      "not_allowed",
+    );
+    expect(code(await w.door.handle(visitor, action, { ...good[action], path: "../app.db" }, request(1)))).toBe("invalid");
+  }
+  expect(code(await w.door.handle(visitor, "system.backups", {}))).toBe("ok");
+  expect(code(await w.door.handle(visitor, "system.backup_settings", good["system.backup_settings"], request(2)))).toBe("ok");
+  expect(w.audit().some((row) => row.action === "system.backup_settings" && row.allowed)).toBe(true);
+});
+
+test("every completed Back up now request is audited once, including early refusals", async () => {
+  const w = await start();
+  const visitor = w.visitor(w.owner);
+  for (const id of [1, 1, 2]) {
+    expect(await w.door.handle(visitor, "system.backup_now", {}, request(id))).toMatchObject({ ok: false, problems: [{ text: "The backup folder is not configured." }] });
+  }
+  expect(w.audit().filter((row) => row.action === "system.backup_now")).toMatchObject([
+    { allowed: false, about: "The backup folder is not configured." },
+    { allowed: false, about: "The backup folder is not configured." },
+  ]);
+});
+
+test("a scoped API key and the main agent can see tool names only", async () => {
+  const { door, visitor, owner, store } = await start();
+  store.change((tx) =>
+    tx.table("tool_definitions").add({
+      id: "probe",
+      image: "example.org/probe:1",
+      digest: `example.org/probe@sha256:${"a".repeat(64)}`,
+      commands: ["probe"],
+      hosts: [],
+      enabled: true,
+    }),
+  );
+  const app = visitor(owner);
+  expect(await door.handle(app, "tool.definitions", {})).toMatchObject({ ok: true, value: [{ id: "probe", commands: ["probe"] }] });
+  for (const caller of [
+    { actor: { user: owner }, entry: "cli", key: { id, name: "CLI", may: "read", projects: [] } },
+    { actor: { service: "main_agent", id: "chat", setUpBy: owner }, entry: "main_agent" },
+  ] satisfies Caller[]) {
+    const program = { ...app, caller };
+    expect(await door.handle(program, "tool.names", {})).toEqual({ ok: true, value: ["gh", "glab", "probe"] });
+    for (const action of ["tool.definitions", "tool.list", "tool.prepare", "tool.install", "tool.enable", "tool.remove", "tool.sign_in"] as const) {
+      expect(code(await door.handle(program, action, good[action], request(1)))).toBe("not_allowed");
+    }
   }
 });

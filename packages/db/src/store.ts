@@ -1,3 +1,4 @@
+import { dlopen, FFIType } from "bun:ffi";
 import { constants, Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { link } from "node:fs/promises";
@@ -12,6 +13,21 @@ const migrations = readdirSync(migrationsDir)
   .sort();
 const appSchema = migrations.length;
 const versionOf = (db: Database) => queries(db)<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
+const proposalMigration = "028.sql";
+const hasTable = (db: Database, name: string) => !!queries(db)("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
+
+function appliedMigrations(db: Database, version: number): string[] {
+  if (hasTable(db, "app_migrations"))
+    return queries(db)<{ name: string }>("SELECT name FROM app_migrations")
+      .all()
+      .map(({ name }) => name);
+  // Older databases counted files. A build with 028 could have run before lower-numbered files arrived.
+  const proposals = hasTable(db, "pipeline_proposals");
+  const applied = migrations.filter((name) => name !== proposalMigration).slice(0, version - Number(proposals));
+  if (proposals) applied.push(proposalMigration);
+  return applied;
+}
+
 const mib = 1024 * 1024;
 type Query = <R = unknown>(sql: string) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
 
@@ -81,7 +97,13 @@ function migrate(db: Database, setup: boolean, installation?: string, beforeComm
       const version = versionOf(db);
       checkVersion(version, true);
       if (!version && (!setup || queries(db)("SELECT 1 FROM sqlite_schema LIMIT 1").get())) throw new Error("The database has not been set up.");
-      for (const file of migrations.slice(version)) db.run(readFileSync(join(migrationsDir, file), "utf8"));
+      const applied = new Set(appliedMigrations(db, version));
+      db.run("CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY)");
+      const record = queries(db)("INSERT OR IGNORE INTO app_migrations VALUES (?)");
+      for (const file of migrations) {
+        if (!applied.has(file)) db.run(readFileSync(join(migrationsDir, file), "utf8"));
+        record.run(file);
+      }
       db.run(`PRAGMA user_version = ${appSchema}`);
       if (!setup) reached("update.app_inside");
       beforeCommit?.();
@@ -110,16 +132,24 @@ export function migrateApp(file: string, installation?: string, beforeCommit?: (
     const problem = storeProblem(file, installation);
     if (problem) throw new Error(problem);
   }
-  const db = new Database(file, { readwrite: true, create: false });
+  const { release } = holdDatabase(file);
+  let db: Database | undefined;
   try {
+    db = new Database(file, { readwrite: true, create: false });
     db.run("PRAGMA synchronous = FULL");
-    if (versionOf(db) !== appSchema) {
+    const version = versionOf(db);
+    const applied = new Set(appliedMigrations(db, version));
+    if (version !== appSchema || migrations.some((name) => !applied.has(name))) {
       reached("update.app_before");
       migrate(db, false, undefined, beforeCommit);
       reached("update.app_after");
     }
   } finally {
-    db.close(true);
+    try {
+      db?.close(true);
+    } finally {
+      release();
+    }
   }
 }
 
@@ -167,11 +197,61 @@ function reserve(db: Database, file: string, target: number, startup: boolean, s
   }
 }
 
+let flock: ((descriptor: number, mode: number) => number) | undefined;
+
+/** One Runvo owner at a time. A snapshot helper inherits that owner’s lock until it exits. */
+function holdDatabase(file: string) {
+  const fd = openSync(file, "r+");
+  try {
+    flock ??= dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+      flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+    }).symbols.flock;
+    const exclusive = 2;
+    const nonblocking = 4;
+    if (flock(fd, exclusive | nonblocking) !== 0) throw Object.assign(new Error("The app database is already open."), { code: "SQLITE_BUSY" });
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+  let held = true;
+  return {
+    fd,
+    release() {
+      if (!held) return;
+      held = false;
+      closeSync(fd);
+    },
+  };
+}
+
+/** Hold ownership until the stopped archive and its files have been read. */
+export async function snapshotStoppedStore<T>(file: string, backup: (snapshot: (to: string) => Promise<void>) => Promise<T>): Promise<T> {
+  const { release } = holdDatabase(file);
+  try {
+    return await backup(async (to) => {
+      const db = new Database(file, { readwrite: true, create: false });
+      try {
+        closeSync(openSync(to, "wx", 0o600));
+        db.run("VACUUM INTO ?", [to]);
+      } finally {
+        db.close(true);
+      }
+    });
+  } finally {
+    release();
+  }
+}
+
 function connect(file: string, setup: boolean, target: number, installation?: string): Database {
   const db = new Database(file, { readwrite: true, create: false, strict: true });
   try {
-    if (!setup) checkVersion(versionOf(db), false);
-    db.run("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1; PRAGMA recursive_triggers = ON");
+    if (!setup) {
+      const version = versionOf(db);
+      checkVersion(version, false);
+      const applied = new Set(appliedMigrations(db, version));
+      if (migrations.some((name) => !applied.has(name))) throw new Error("Run ./update to update the app database.");
+    }
+    db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1; PRAGMA recursive_triggers = ON");
     // SQLite reads one number; newer versions of Bun refuse a buffer below 8 bytes.
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1, 0]));
     if (setup) migrate(db, true, installation);
@@ -514,13 +594,20 @@ function changeTx(query: Query, check: () => void): Tx {
   };
 }
 
-export function openStore(database: string, target = 256 * mib, installation?: string): Store {
+export function openStore(database: string, target = 256 * mib, installation?: string): Store & { snapshotForBackup(to: string, budget?: number): Promise<void> } {
   if (installation !== undefined) {
     const problem = storeProblem(database, installation);
     if (problem) throw new Error(problem);
   }
   const file = realpathSync(database);
-  const db = connect(file, false, target);
+  const { fd: ownerFd, release } = holdDatabase(file);
+  let db: Database;
+  try {
+    db = connect(file, false, target);
+  } catch (error) {
+    release();
+    throw error;
+  }
   const listeners = new Set<(upTo: number) => void>();
 
   let inside = false;
@@ -575,6 +662,30 @@ export function openStore(database: string, target = 256 * mib, installation?: s
       listeners.add(tell);
       return () => void listeners.delete(tell);
     },
+    async snapshotForBackup(to, budget) {
+      outside();
+      closeSync(openSync(to, "wx", 0o600));
+      const vacuum = `
+        import { Database } from "bun:sqlite";
+        const db = new Database(Bun.argv[1], { readonly: true, create: false });
+        try {
+          db.run("PRAGMA busy_timeout=3000");
+          db.run("VACUUM INTO ?", [Bun.argv[2]]);
+        } finally { db.close(true); }
+      `;
+      const bun = [process.execPath, "--smol", "-e", vacuum, "--", file, to];
+      // The limit applies to SQLite’s output even if committed app data grows during backup.
+      const command = 'ulimit -f "$1" && shift && exec "$@"';
+      const child = Bun.spawn(budget === undefined ? bun : ["bash", "-c", command, "snapshot", String(Math.floor(budget / 1024)), ...bun], {
+        stdin: ownerFd,
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      const [code, problem] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+      if (code === 0) return;
+      if (child.signalCode === "SIGXFSZ" || /disk is full|disk I[/]O error/i.test(problem)) throw new Error("The disk does not have enough free space for the database snapshot.");
+      throw new Error("Could not take a snapshot of the app database.");
+    },
     async snapshot(to) {
       outside();
       const target = join(realpathSync(dirname(to)), basename(to));
@@ -597,8 +708,12 @@ export function openStore(database: string, target = 256 * mib, installation?: s
     },
     close() {
       outside();
-      db.close(true);
-      listeners.clear();
+      try {
+        db.close(true);
+      } finally {
+        release();
+        listeners.clear();
+      }
     },
   };
 }

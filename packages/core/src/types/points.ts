@@ -1,6 +1,7 @@
 // Named places in the code where a crash test can kill the program (plan/TESTS.md). Outside such a test this does nothing.
 export type Point =
   | "server.event_saved"
+  | "server.quota_switch_saved"
   | "server.launch_saved"
   | "server.launch_sent"
   | "server.result_copied"

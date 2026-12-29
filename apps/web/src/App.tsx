@@ -5,8 +5,9 @@ import { type Device, type KnowledgeFilters, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { AgentsPage } from "./AgentsPage";
-import { BrandLogo, browserTimers, PauseContext } from "./components";
-import { EditorPage } from "./EditorPage";
+import { BackupsPage } from "./BackupsPage";
+import { BrandLogo, browserTimers, PageShell, PauseContext, ProblemsList } from "./components";
+import { EditorPage, type EditorPageProps } from "./EditorPage";
 import { GoLivePage } from "./GoLivePage";
 import { HomePage } from "./HomePage";
 import { InboxPage } from "./InboxPage";
@@ -53,6 +54,20 @@ function SavedAgentRoute({ client, name }: { client: Client; name?: string }) {
     />
   );
 }
+
+function ProposalEditor({ proposalId, ...props }: EditorPageProps & { proposalId?: c.ProposalId }) {
+  const { client, onHome, projectId, pipelineId } = props;
+  const proposal = useWatch(() => (proposalId ? client.watch("pipeline.proposal", { id: proposalId }) : undefined), [client, proposalId]);
+  if (!proposalId) return <EditorPage {...props} />;
+  if (proposal.is === "ready" && "yaml" in proposal.value && proposal.value.project === projectId && proposal.value.pipeline === pipelineId) return <EditorPage {...props} proposal={proposal.value} />;
+  return (
+    <PageShell onHome={onHome}>
+      {proposal.is === "loading" ? <p>Loading the proposal…</p> : proposal.is === "failed" ? <ProblemsList problems={proposal.problems} /> : <p>This proposal is unavailable here.</p>}
+    </PageShell>
+  );
+}
+
+const proposalSearch = (search: Record<string, unknown>) => ({ proposal: id<"proposal">().safeParse(search.proposal).data });
 
 function buildRouter(client: Client, device: Device) {
   const savedNotes = new Map<c.PipelineId, string>();
@@ -103,6 +118,15 @@ function buildRouter(client: Client, device: Device) {
     },
   });
 
+  const backupsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/backups",
+    component: function BackupsRoute() {
+      const navigate = useNavigate();
+      return <BackupsPage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+
   const goLiveRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/go-live",
@@ -124,10 +148,10 @@ function buildRouter(client: Client, device: Device) {
   const inboxRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/inbox",
-    validateSearch(search): { ask?: c.AskId; group?: c.AskId } {
+    validateSearch(search): { ask?: c.AskId; group?: c.AskId; proposal?: c.ProposalId } {
       const parsed = id<"ask">().safeParse(search.ask);
       const group = id<"ask">().safeParse(search.group);
-      return { ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
+      return { ...proposalSearch(search), ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
     },
     component: function InboxRoute() {
       const navigate = useNavigate();
@@ -141,6 +165,7 @@ function buildRouter(client: Client, device: Device) {
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
           focus={inboxRoute.useSearch().ask}
           group={inboxRoute.useSearch().group}
+          proposal={inboxRoute.useSearch().proposal}
         />
       );
     },
@@ -320,11 +345,13 @@ function buildRouter(client: Client, device: Device) {
   const newPipelineRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/projects/$projectId/pipelines/new",
+    validateSearch: proposalSearch,
     component: function NewPipelineRoute() {
       const navigate = useNavigate();
       const { projectId } = newPipelineRoute.useParams();
       return (
-        <EditorPage
+        <ProposalEditor
+          proposalId={newPipelineRoute.useSearch().proposal}
           client={client}
           device={device}
           projectId={projectId as c.ProjectId}
@@ -343,11 +370,13 @@ function buildRouter(client: Client, device: Device) {
   const editPipelineRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/projects/$projectId/pipelines/$pipelineId/edit",
+    validateSearch: proposalSearch,
     component: function EditPipelineRoute() {
       const navigate = useNavigate();
       const { projectId, pipelineId } = editPipelineRoute.useParams();
       return (
-        <EditorPage
+        <ProposalEditor
+          proposalId={editPipelineRoute.useSearch().proposal}
           client={client}
           device={device}
           projectId={projectId as c.ProjectId}
@@ -450,6 +479,7 @@ function buildRouter(client: Client, device: Device) {
       keysRoute,
       secretsRoute,
       recoveryRoute,
+      backupsRoute,
       goLiveRoute,
       inboxRoute,
       notificationsRoute,
@@ -482,6 +512,10 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
   const openAsks = inbox.is === "ready" ? inbox.value.items.length : 0;
+  const needsBackupZone = status.is === "ready" && status.value.backupTimeZoneNeeded === true;
+  useEffect(() => {
+    if (needsBackupZone) void client.call("system.backup_settings", { browserTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  }, [client, needsBackupZone]);
   const rawPaused = status.is === "ready" ? status.value.paused : undefined;
   const pausedUntil = rawPaused?.until;
   const expired = pausedUntil !== undefined && Date.now() >= pausedUntil;

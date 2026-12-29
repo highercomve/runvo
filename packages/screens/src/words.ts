@@ -37,6 +37,8 @@ function buttonLabel(button: c.Button): string {
       return button.step ? `Continue anyway without ${button.step}` : "Continue anyway";
     case "fix_failure":
       return "Fix this failure";
+    case "next_model":
+      return "Go on with another model";
     case "try_now":
       return "Try now";
   }

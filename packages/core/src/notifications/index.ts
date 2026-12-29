@@ -9,7 +9,9 @@ const wording: Record<AskKind | "quota", { action: string; one: string; many: st
   finish: { action: "is ready to finish", one: "finish request", many: "finish requests" },
   knowledge: { action: "has a knowledge suggestion", one: "knowledge suggestion", many: "knowledge suggestions" },
   start: { action: "needs a start decision", one: "start request", many: "start requests" },
+  quota_switch: { action: "reached its usage limit", one: "model change", many: "model changes" },
   model_pick: { action: "is waiting for a model", one: "model selection", many: "model selections" },
+  tool_busy: { action: "is waiting for a tool login", one: "tool login wait", many: "tool login waits" },
   sign_in: { action: "needs sign-in", one: "sign-in request", many: "sign-in requests" },
   unclear: { action: "is unclear", one: "unclear step", many: "unclear steps" },
 };
@@ -50,6 +52,7 @@ export const notificationRules = {
     if (!first) return undefined;
     const title = pipeline ? name(pipeline) : "Runvo";
     const { kind } = first;
+    if (kind === "backup") return { title, body: first.text, path: "/backups", tag };
     if (kind === "test") return { title, body: "Test notification", path: "/inbox", tag };
     if (kind === "failed") return { title, body: "Run failed", path: `/runs/${first.run}`, tag };
     if (items.length === 1) {
@@ -58,7 +61,7 @@ export const notificationRules = {
     }
     const counts = new Map<AskKind | "quota", number>();
     for (const { kind } of items) {
-      if (kind !== "failed" && kind !== "test") counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      if (kind !== "failed" && kind !== "test" && kind !== "backup") counts.set(kind, (counts.get(kind) ?? 0) + 1);
     }
     const list = Array.from(counts, ([type, count]) => `${count} ${count === 1 ? wording[type].one : wording[type].many}`).join(", ");
     return { title, body: step ? `${name(step)} · ${list}` : list, path: `/inbox?group=${first.ask}`, tag };

@@ -24,7 +24,7 @@ function savedKey(tx: ReadTx): Key | undefined {
 }
 const onDevice = (tx: ReadTx, user: UserId, device: string) => tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
 
-const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : item.test);
+const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : "backup" in item ? item.backup : item.test);
 
 function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushItem) {
   const batches = tx.table("push_batches");
@@ -58,6 +58,12 @@ export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, r
   const user = rules.failed(before.state, run.state, run.by);
   if (!user || standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
   enqueue(tx, clock, rules.failureGroup(user, run.id), { user, pipeline: run.facts.compiled.pipeline.name }, { failed: run.id });
+}
+
+export function backupNotification(tx: Tx, clock: Clock, user: UserId, text: string) {
+  if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return false;
+  enqueue(tx, clock, `${user}/backup`, { user }, { backup: text });
+  return true;
 }
 
 export function notificationHandlers(ports: Ports, session: string): Handles<"notification"> {
@@ -143,6 +149,7 @@ export function notificationHandlers(ports: Ports, session: string): Handles<"no
 
 function message(tx: ReadTx, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
   const items = active.items.flatMap<PushNotice>((item) => {
+    if ("backup" in item) return [{ kind: "backup", text: item.backup }];
     if ("test" in item) return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
     if ("failed" in item) return tx.table("runs").get(item.failed)?.state === "failed" ? [{ kind: "failed", run: item.failed }] : [];
     const row = tx.table("asks").get(item.ask);

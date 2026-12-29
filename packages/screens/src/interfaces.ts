@@ -53,6 +53,7 @@ export interface HomeScreen
     standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
     gettingStarted?: GettingStarted;
     runningExample: boolean;
+    backupProblem?: string;
     statusProblems: c.Problem[];
     connection: "connected" | "connecting" | "offline";
     problems: c.Problem[];
@@ -85,7 +86,14 @@ type FieldBase = {
  * incomplete entries may also be present. Pass the map back to set(). */
 export type Field = FieldBase &
   (
-    | { kind: "model-pick"; value: string | c.ModelLevels | undefined; choices: Loaded<c.ModelList[]>; canEnable: boolean; draft?: { levels: c.ModelLevels; unchecked: string[] } }
+    | {
+        kind: "model-pick";
+        value: string | c.ModelLevels | undefined;
+        choices: Loaded<c.ModelList[]>;
+        canEnable: boolean;
+        onLimit?: c.OnModelLimit;
+        draft?: { levels: c.ModelLevels; unchecked: string[] };
+      }
     | { kind: "condition"; value: c.Condition | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
     | { kind: "choice"; value: string | undefined; choices: Loaded<api.Choice[]> }
     | { kind: "inputs"; value: c.Pipeline["inputs"] | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
@@ -110,6 +118,7 @@ export interface EditorScreen
     canSave: boolean;
     saving: boolean;
     changedMeanwhile: boolean;
+    reviewBase?: { yaml: string; version: number };
     problems: c.Problem[];
     lostComments: string[];
     commentsAtRisk: string[];
@@ -132,12 +141,13 @@ export interface EditorScreen
   discardDraft(): void;
   confirmCommentLoss(yes: boolean): void;
   takeNewerVersion(): Promise<c.Result<null>>;
+  reviewNewerVersion(): Promise<c.Result<null>>;
   saveAnyway(): Promise<c.Result<c.PipelineId>>;
   save(): Promise<c.Result<c.PipelineId>>;
 }
 export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
   pick(step?: c.StepName): void;
-  press(button: c.Button, basis: string, sendAgain?: boolean): void;
+  press(button: c.Button, basis: string, sendAgain?: boolean, nextModel?: c.ModelChoice): void;
   repair(step: c.StepName, basis: string, choice: c.RepairChoice): Promise<c.Result<null>>;
   explain(step: c.StepName, attempt: c.AttemptId, stop?: c.ExecutionId): Promise<c.Result<null>>;
   confirm(yes: boolean, sendAgain?: boolean): Promise<c.Result<null>>;

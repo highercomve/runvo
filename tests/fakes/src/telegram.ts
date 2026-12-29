@@ -20,6 +20,8 @@ export function fakeTelegram() {
   const edited: TelegramSend[] = [];
   const feedback: { callback_query_id: string; text: string }[] = [];
   const methods: string[] = [];
+  /** Which bot each call was for. */
+  const tokens: string[] = [];
   const user = (account: number, username: string, firstName: string) => ({ id: account, username, first_name: firstName, is_bot: false });
   const ok = (result: unknown) => Response.json({ ok: true, result });
   const no = (status: number) => Response.json({ ok: false, error_code: status, ...(retryAfter > 0 && { parameters: { retry_after: retryAfter } }) }, { status });
@@ -35,6 +37,7 @@ export function fakeTelegram() {
     feedback,
     polled,
     methods,
+    tokens,
     sendTimes,
     holdSend: () => {
       holdSend = true;
@@ -65,8 +68,9 @@ export function fakeTelegram() {
       return add({ callback_query: { id: String(update), data, from: user(account, "sam", "Sam"), message: { message_id: source, chat: { id: account, type } } } });
     },
     async fetch(url: string, init: RequestInit, now = Date.now()): Promise<Response> {
-      const method = new URL(url).pathname.split("/").at(-1) ?? "";
+      const [method = "", bot = ""] = new URL(url).pathname.split("/").reverse();
       methods.push(method);
+      tokens.push(bot.replace(/^bot/, ""));
       const body = JSON.parse(String(init.body));
       switch (method) {
         case "getMe":

@@ -1,5 +1,5 @@
-import { inputs } from "@runvo/api";
-import { type Actor, type Caller, ok, type Result, refuse, type UserId } from "@runvo/core";
+import { inputs, type Operations } from "@runvo/api";
+import { type Actor, type Caller, checkTimeZone, ok, type Result, refuse, type UserId } from "@runvo/core";
 import type { Listener, ReadTx, Tx } from "@runvo/ports";
 import type { Make, People } from "../interfaces";
 import { pairTelegram } from "../notifications/telegram/settings";
@@ -16,6 +16,7 @@ const hash = (text: string): string => new Bun.CryptoHasher("sha256").update(tex
 /** The id of the session row that belongs to a cookie. */
 export const sessionId = (cookie: string): string => hash(cookie);
 /** Whether a CLI key allows seeing this project. */
+export const allowsPipeline = (who: Caller, pipeline: string): boolean => !who.key?.pipelines || who.key.pipelines.some((id) => id === pipeline);
 export const allowsProject = (who: Caller, project: string): boolean => !who.key || who.key.projects === "all" || who.key.projects.some((id) => id === project);
 /** For private actions and WebSockets: `Origin` must be exactly the address of the listener. */
 export const originAllowed = (origin: string | undefined, address: string): boolean => origin === new URL(address).origin;
@@ -56,7 +57,8 @@ export const makePeople: Make<People> = (ports) => {
     return saved.hash === hash(code.trim()) ? ok(null) : refuse("not_allowed", "That setup code is wrong.");
   }
 
-  async function setUp({ code, name, password }: { code: string; name: string; password: string }, listener: Listener, address: string) {
+  async function setUp({ code, name, password, timeZone }: Operations["person.set_up"]["in"], listener: Listener, address: string) {
+    const zone = timeZone && checkTimeZone(timeZone);
     const checked = store.change((tx) => {
       const used = useCode(tx, code);
       if (!used.ok) audit(tx, "person.set_up", listener, address);
@@ -69,6 +71,7 @@ export const makePeople: Make<People> = (ports) => {
       const id = clock.newId() as UserId;
       tx.table("users").add({ id, name, secret: stored, createdAt: clock.now() });
       tx.table("settings").add({ id: "owner_set_up", value: true });
+      if (zone && zone.ok) tx.table("settings").add({ id: "owner_time_zone", value: zone.value });
       tx.table("settings").remove("setup_code");
       audit(tx, "person.set_up", listener, address, { user: id });
       return session(tx, id, listener);
@@ -149,7 +152,11 @@ export const makePeople: Make<People> = (ports) => {
           if (current) tx.table("api_keys").replace(current, { ...current, lastUsed: now });
         });
       }
-      return ok({ actor: { user: found.user }, entry: "cli", key: { id: found.id, name: found.name, may: found.may, projects: found.projects } });
+      return ok({
+        actor: { user: found.user },
+        entry: "cli",
+        key: { id: found.id, name: found.name, may: found.may, projects: found.projects, ...(found.pipelines && { pipelines: found.pipelines }), ...(found.propose && { propose: found.propose }) },
+      });
     },
     async resetPassword(password) {
       const given = inputs["person.set_up"].shape.password.safeParse(password);
@@ -211,17 +218,25 @@ export const makePeople: Make<People> = (ports) => {
           tx
             .table("api_keys")
             .find({ user })
-            .map(({ id, name, may, projects, lastUsed }) => ({ id, name, may, projects, ...(lastUsed !== undefined && { lastUsed }) })),
+            .map(({ id, name, may, projects, pipelines, propose, lastUsed }) => ({
+              id,
+              name,
+              may,
+              projects,
+              ...(pipelines && { pipelines }),
+              ...(propose && { propose }),
+              ...(lastUsed !== undefined && { lastUsed }),
+            })),
         ),
       );
     },
-    async "person.make_key"(who, { name, may, projects }) {
+    async "person.make_key"(who, { name, may, projects, pipelines, propose }) {
       const user = userOf(who);
       if (!user) return refuse("signed_out", "Please sign in.");
       const key = `${KEY_PREFIX}${clock.secret()}`;
       const id = clock.newId();
       const createdAt = clock.now();
-      const chosen = projects === "all" ? "all" : [...new Set(projects)];
+      const chosen: "all" | import("@runvo/core").ProjectId[] = projects === "all" ? "all" : [...new Set(projects)];
       if (chosen !== "all" && chosen.length === 0) return refuse("invalid", "Choose at least one project or all projects.", { field: "projects" });
       return store.change((tx) => {
         if (chosen !== "all") {
@@ -230,8 +245,14 @@ export const makePeople: Make<People> = (ports) => {
             if (!row || row.removedAt !== undefined) return refuse("not_found", "There is no such project.");
           }
         }
-        tx.table("api_keys").add({ id, user, name, hash: hash(key), may, projects: chosen, createdAt });
-        return ok({ key, view: { id, name, may, projects: chosen } });
+        const selected = pipelines && [...new Set(pipelines)];
+        for (const pipeline of selected ?? []) {
+          const row = tx.table("pipelines").get(pipeline);
+          if (!row || row.removedAt !== undefined || (chosen !== "all" && !chosen.includes(row.project))) return refuse("not_found", "There is no such pipeline in the chosen projects.");
+        }
+        const view = { id, name, may, projects: chosen, ...(selected && { pipelines: selected }), ...(propose && { propose }) };
+        tx.table("api_keys").add({ ...view, user, hash: hash(key), createdAt });
+        return ok({ key, view });
       });
     },
     async "person.revoke_key"(who, { id }) {
