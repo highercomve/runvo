@@ -1,7 +1,7 @@
 import { freemem } from "node:os";
 import type { ExecutionId } from "@runvo/core";
 import { GITLAB_TOKEN_ONLY, id, isBuiltInTool, maskToolTokens, ok, reached, refuse, TOOLS, toolHosts, toolImageUnavailable, toolLabel, toolLoginConflict, toolName } from "@runvo/core";
-import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests, type SignInSpec } from "@runvo/protocol";
+import { type ExecutionFacts, isolatedHelper, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests, type SignInSpec } from "@runvo/protocol";
 import { chooseVictim } from "../disk";
 import type { AttemptUsage, DiskLevel, Images, RunnerParts } from "../interfaces";
 import { type agentFiles, loginExecution, loginPath } from "./agent-files";
@@ -33,7 +33,7 @@ const keyOf = (spec: LaunchSpec): string => `${spec.owner}/${spec.epoch}/${spec.
 const wordsOf = (error: unknown, spec: LaunchSpec): string =>
   spec.secrets.filter((secret) => secret.value).reduce((text, secret) => text.replaceAll(secret.value, "***"), maskToolTokens(error instanceof Error ? error.message : String(error)));
 /** For these the shim counts the time, since only turns count. */
-const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent", "learner"];
+const COUNTED_BY_SHIM: readonly LaunchSpec["kind"][] = ["agent", "main_agent"];
 const LOGIN_CANDIDATE_MS = 86_400_000;
 const SWEEP = 5000;
 const PROXY = 1000;
@@ -172,7 +172,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     }
     if (cli) {
       const folder = spec.login?.folder;
-      const using = spec.kind === "explainer" && journal.open().some((row) => row.cli === cli && usesFolder(row, folder));
+      const using = isolatedHelper(spec.kind) && journal.open().some((row) => row.cli === cli && usesFolder(row, folder));
       const renewing = journal.agentRows?.().some((row) => row.explainerDiskMb !== undefined && !row.cleaned && row.cli === cli && usesFolder(row, folder));
       if (using || renewing) return no("blocked", true);
       if (!spec.login || !loginBelongs(spec.login.id, spec.login.folder, cli)) return no("login_changed", true);
@@ -235,7 +235,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
         logMb: spec.limits.logMb,
         diskMb: spec.limits.diskMb,
-        ...(spec.kind === "explainer" && { explainerDiskMb: spec.limits.diskMb }),
+        ...(isolatedHelper(spec.kind) && { explainerDiskMb: spec.limits.diskMb }),
       });
     });
   }

@@ -1,6 +1,7 @@
 import { footerProblem, ok, type ProjectId, type RunState, refuse, validFooter } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import type { Make, Projects } from "../interfaces";
+import { stopLearning } from "../knowledge/learner";
 import { allowsPipeline, allowsProject } from "../people";
 import { savedInputsKey } from "../pipelines";
 import { changed } from "../system";
@@ -125,6 +126,8 @@ export const makeProjects: Make<Projects> = (ports, all) => {
         }
         for (const text of tx.table("confirmed_texts").find({ project: id })) tx.table("confirmed_texts").remove(text.id);
         removeSchedulesForProject(tx, id, now);
+        stopLearning(tx, clock, "The project was deleted.", { project: id });
+        tx.table("learners").remove(id);
         changed(tx, now, "projects", who.actor);
         changed(tx, now, "pipelines", who.actor);
         changed(tx, now, "triggers", who.actor);

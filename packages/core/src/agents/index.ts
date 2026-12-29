@@ -10,6 +10,7 @@ import {
   type AgentSettings,
   type AgentSpoolEvent,
   type AgentUse,
+  type AskId,
   type Given,
   id,
   type Wait,
@@ -78,8 +79,8 @@ const empty = (): AgentFacts => ({
 const due = (facts: AgentFacts) => facts.messages.filter((message) => message.state === "due");
 const message = (given: Given, kind: AgentMessage["kind"], text: string): AgentMessage => ({ id: given.newId(), kind, text, state: "due" });
 
-function add({ facts, given }: Change, kind: AgentMessage["kind"], text: string, about?: string) {
-  facts.messages.push({ ...message(given, kind, text), ...(about && { about }) });
+function add({ facts, given }: Change, kind: AgentMessage["kind"], text: string, about?: string, ask?: AskId) {
+  facts.messages.push({ ...message(given, kind, text), ...(about && { about }), ...(ask && { ask }) });
 }
 
 const humanWait = (wait: Wait) => wait.for === "question" || wait.for === "finish";
@@ -607,7 +608,7 @@ function owner(change: Change, event: Extract<AgentEvent, { ask: unknown }>) {
   if (event.is === "permission" && wait.for === "permission") decide(change, wait, event.ask, event.allow, "answered");
   if (event.is === "answer" && (wait.for === "question" || wait.for === "finish")) {
     close(change, wait, "answered");
-    add(change, "answer", event.text, wait.for === "question" ? wait.text : undefined);
+    add(change, "answer", event.text, wait.for === "question" ? wait.text : undefined, event.ask);
   }
   if (event.is === "finish" && wait.for === "finish") {
     close(change, wait, "answered");

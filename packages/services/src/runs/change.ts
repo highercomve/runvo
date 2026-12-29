@@ -344,8 +344,14 @@ function line(tx: ReadTx, agent: AgentName | undefined) {
     .filter((row) => row.agent === agent);
   const limit = agent === undefined ? scriptLimit(tx) : readyLogin(tx, agent) ? agentLimit(tx) : 0;
   const waiting = open.filter((row) => placeOf(row) === "waiting").sort((a, b) => (isOlder(a, b) ? -1 : 1));
-  return { free: limit - open.filter((row) => placeOf(row) === "running").length, waiting };
+  return { free: limit - open.filter((row) => placeOf(row) === "running").length - (agent === undefined ? 0 : learningSlots(tx, agent)), waiting };
 }
+
+export const learningSlots = (tx: ReadTx, agent: AgentName) =>
+  tx
+    .table("learning_sessions")
+    .find({ active: true })
+    .filter((row) => row.selection?.agent === agent && row.started !== undefined).length;
 
 const isOlder = (a: Row<"executions">, b: Row<"executions">) => a.begin < b.begin || (a.begin === b.begin && a.id < b.id);
 

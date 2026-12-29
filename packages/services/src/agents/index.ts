@@ -2,7 +2,8 @@ import type { AgentView } from "@runvo/api";
 import { type AgentName, type LoginId, ok, refuse } from "@runvo/core";
 import type { ReadTx, Row, Tx } from "@runvo/ports";
 import type { Agents, Make } from "../interfaces";
-import { agentLimit, apply, mark, readyLogin, workingWith } from "../runs/change";
+import { stopLearning } from "../knowledge/learner";
+import { agentLimit, apply, learningSlots, mark, readyLogin, workingWith } from "../runs/change";
 import { stopExplanation } from "../runs/explainer";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { makeLines } from "./line";
@@ -37,13 +38,14 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       ...(login.signIn?.step === "accept" && { newAccount: login.signIn.account ?? "an unknown account", candidate: login.signIn.execution }),
       ...(login.problem && { problem: login.problem }),
       slots: agentLimit(tx),
-      working: working.length,
+      working: working.length + learningSlots(tx, login.agent),
       workingOn: working.map(({ run, step: name }) => ({ run, name: tx.table("runs").get(run)?.facts.compiled.pipeline.name ?? "", step: name })),
     };
   }
 
   /** Steps that work with it stop. What waits, waits for the next sign-in. */
   function stopSteps(tx: Tx, login: Row<"logins">) {
+    stopLearning(tx, clock, `You signed out of ${nameOf(login.agent)}.`, { agent: login.agent });
     for (const row of workingOn(tx, login)) {
       if (row.explanation) {
         stopExplanation(tx, clock, row);

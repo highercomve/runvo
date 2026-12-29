@@ -232,3 +232,10 @@ test("a step on a restricted network disables Codex provider search on start and
   expect(second.params.config).toMatchObject({ web_search: "disabled" });
   await resumed.session.close();
 });
+
+test("the learner starts Codex with no command environment, file tools, MCP servers, or web search", async () => {
+  const { home, session } = await talk({ explainer: true, learner: true, tools: undefined });
+  const { params } = await Bun.file(join(home, "settings.json")).json();
+  expect(params).toMatchObject({ dynamicTools: [], environments: [], config: { mcp_servers: {}, web_search: "disabled" } });
+  await session.close();
+});
