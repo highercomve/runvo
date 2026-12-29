@@ -1210,13 +1210,14 @@ dockerTest(
       const newest = await save(useNew);
 
       await files.remove({ files: [old.layer, old.file] });
-      await expect(access(join(root, "generations", old.layer, "upper"))).resolves.toBeUndefined();
+      expect((await stat(join(root, "generations", old.layer, "upper"))).isDirectory()).toBe(true);
       for (const [file, value] of [
         [reader.file, "first"],
         [newest.file, "second"],
       ] as const) {
         const step = launch();
         step.files = { from: file, readOnly: true, siblings: {} };
+        step.limits.diskMb = 10;
         await run(step, `test "$(cat /workspace/dependency)" = ${value}`);
         await files.remove({ execution: step.execution, privateOnly: false });
       }

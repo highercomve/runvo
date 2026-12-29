@@ -53,13 +53,15 @@ steps:
         git -c user.name=Runvo -c user.email=runvo@localhost merge --quiet --no-edit "$main" || { echo "The pull request conflicts with main. Join them first." >&2; exit 1; }
       fi
       git diff --stat pr-base pr-head
+  # The same words as in feature.yml, so that both share one saved layer.
   - id: install
     type: script
     image: "node:24"
+    reuse: { files: [bun.lock, package.json, "packages/*/package.json", "apps/*/package.json", tests/fakes/package.json] }
     run: |
       set -eu
       npm install --loglevel error --prefix /tmp/bun bun@1.5.0
-      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile
+      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
   # Sees only the definition, never the code: requirements written after the code would describe the code.
   - id: requirements
     type: agent
@@ -153,7 +155,10 @@ steps:
         image: "oven/bun:1.5.0"
         continue_on_error: true
         resources: { memory: 4g }
-        run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens packages/services packages/agents tests/models apps/setup apps/cli apps/server apps/shim
+        run: |
+          set -e
+          TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens packages/services packages/agents tests/models apps/setup apps/cli apps/server apps/shim
+          bun test tests/setup/update.test.ts
       - id: laws
         type: script
         image: "node:24"
