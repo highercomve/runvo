@@ -78,7 +78,7 @@ export type SetupState = {
     endings: readonly SetupEnding[];
   };
   needs: SetupNeed[];
-  pipelines: Partial<Record<SetupPipeline, { id: PipelineId; edited: boolean; on: boolean; repository?: string; connection?: string; baseBranch?: string }>>;
+  pipelines: Partial<Record<SetupPipeline, { id: PipelineId; edited: boolean; on: boolean; repository?: string; connection?: string; baseBranch?: string; choices?: SetupChoices }>>;
   triggers: Partial<Record<SetupSave["triggers"][number]["part"], { id: TriggerId; on: boolean; settings: Record<string, unknown> }>>;
   webhook?: SetupWebhook;
   provider: string;

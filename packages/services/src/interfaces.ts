@@ -17,7 +17,15 @@ export interface Door {
 
 export interface Projects extends Handles<"project"> {}
 export interface Pipelines extends Handles<"pipeline"> {
-  prepareSave(tx: ReadTx, project: c.ProjectId, yaml: string, before?: Row<"pipelines">): c.Result<(tx: Tx, who: c.Caller) => c.Result<Operations["pipeline.save"]["out"]>>;
+  prepareSave(
+    tx: ReadTx,
+    project: c.ProjectId,
+    yaml: string,
+    before?: Row<"pipelines">,
+  ): c.Result<{
+    compiled: c.Compiled;
+    save(tx: Tx, who: c.Caller): c.Result<Operations["pipeline.save"]["out"]>;
+  }>;
   updateAgent(who: c.Caller, id: c.PipelineId, basedOn: number, name: string, version: number): c.Result<Operations["pipeline.save"]["out"]>;
   compiled(id: c.PipelineId, version?: number): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }

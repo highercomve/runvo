@@ -187,7 +187,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
     const checked = check(tx, project, parsed.value, before);
     if (!checked.ok) return checked;
     const { compiled, copies, modelLists } = checked.value;
-    return ok((write: Tx, who: Caller) => save(write, who, project, yaml, compiled, copies, modelLists, before));
+    return ok({ compiled, save: (write: Tx, who: Caller) => save(write, who, project, yaml, compiled, copies, modelLists, before) });
   }
 
   return {
@@ -372,7 +372,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         if (id && (!before || before.project !== project)) return missing();
         if (before && before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");
         const prepared = prepareSave(tx, project, yaml, before);
-        return prepared.ok ? prepared.value(tx, who) : prepared;
+        return prepared.ok ? prepared.value.save(tx, who) : prepared;
       });
     },
     async "pipeline.delete"(who, { id }) {

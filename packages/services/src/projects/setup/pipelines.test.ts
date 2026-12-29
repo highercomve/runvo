@@ -18,7 +18,14 @@ const github = `
   const load = () => JSON.parse(fs.readFileSync(statePath, "utf8"));
   const save = (state) => fs.writeFileSync(statePath, JSON.stringify(state));
   const delay = globalThis.setTimeout;
-  globalThis.setTimeout = (done, ms, ...args) => delay(done, ms === 20_000 ? 0 : ms, ...args);
+  const now = Date.now;
+  let elapsed = 0;
+  Date.now = () => now() + elapsed;
+  globalThis.setTimeout = (done, ms, ...args) => {
+    if (ms !== 20_000) return delay(done, ms, ...args);
+    elapsed += ms;
+    return delay(done, 0, ...args);
+  };
   const head = (branch) => command("rev-parse", "refs/heads/" + branch);
   const updatePullRef = (sha) => command("update-ref", "refs/pull/42/head", sha);
   globalThis.catchUp = () => {
@@ -63,7 +70,7 @@ const github = `
       return Response.json({ object: { sha: head(base) } });
     } else if (path.endsWith("/status")) {
       state.statusReads += 1;
-      result = { statuses: [{ context: process.env.TEST_STATUS, state: state.status }] };
+      result = { statuses: state.status === "missing" ? [] : [{ context: process.env.TEST_STATUS, state: state.status }] };
       if (state.status === "pending") state.status = "success";
     } else if (path === "pulls/42/merge" && method === "PUT") {
       if (state.pull.head.sha !== input.sha || head(state.pull.head.ref) !== input.sha) return new Response(null, { status: 409 });
@@ -92,7 +99,7 @@ function take<T>(result: Result<T>) {
   throw Error(result.problems.map(({ text }) => text).join("\n"));
 }
 
-function fixture(withStatus = true, merge = true, runvo?: "model" | "generated") {
+function fixture(withStatus = true, merge = true, runvo?: "model" | "generated", transientCheck = false) {
   const repository = runvo ? "highercomve/runvo" : "team/widget";
   const base = runvo ? "main" : "release";
   const status = runvo ? "docker-tests" : "site-ci";
@@ -110,6 +117,9 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
   mkdirSync(scratch);
   writeFileSync(join(root, "github.cjs"), github);
   writeFileSync(join(root, "node"), '#!/bin/sh\nexec "$TEST_BUN" --preload "$TEST_GITHUB_MOCK" "$@"\n', { mode: 0o700 });
+  if (transientCheck) {
+    writeFileSync(join(root, "bun"), '#!/bin/sh\n[ "$*" = "run check" ] || exit 2\necho check >> "$TEST_SCRATCH/checks"\n[ "$(wc -l < "$TEST_SCRATCH/checks")" -gt 1 ]\n', { mode: 0o700 });
+  }
   writeFileSync(join(root, "sleep"), '#!/bin/sh\nexec node -e "globalThis.catchUp()"\n', { mode: 0o700 });
   writeFileSync(join(root, "mktemp"), '#!/bin/sh\nexec /usr/bin/mktemp -p "$TEST_SCRATCH" "$@"\n', { mode: 0o700 });
   writeFileSync(
@@ -159,6 +169,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
     branchPrefix: runvo ? "runvo" : "features",
     install: "printf installed > /tmp/install",
     checks: [{ name: "unit", command: "! grep -q ^broken bug.txt" }],
+    ...(transientCheck && { validationChecks: [{ name: "types", command: "bun run check" }] }),
     protectedPaths: ["LOCKED"],
     ownerAccountId: 17,
     commitName: "Robot Builder",
@@ -174,7 +185,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
     if (role === "validate" && useWorkingValidator) {
       for (const item of source.steps) {
         if ("parallel" in item && item.id === "checks") {
-          for (const step of item.parallel) if (step.type === "script") step.run = ":";
+          for (const step of item.parallel) if (step.type === "script" && !(transientCheck && step.run === "bun run check")) step.run = ":";
         }
         if ("type" in item && item.type === "script" && item.id === "install") item.run = ":";
       }
@@ -205,10 +216,16 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
         const variables = Object.fromEntries(Object.entries(step.env ?? {}).map(([name, value]) => [name, take(pipelineText.fill(value, known))]));
         const cwd = step.workspace === "none" ? root : workspace;
         rmSync(output, { force: true });
-        const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], {
-          cwd,
-          env: { ...env, ...variables, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }) },
-        });
+        const launch = () =>
+          Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], {
+            cwd,
+            env: { ...env, ...variables, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }) },
+          });
+        let result = launch();
+        for (let retry = 0; result.exitCode !== 0 && retry < (step.retry ?? 0); retry++) {
+          rmSync(output, { force: true });
+          result = launch();
+        }
         const log = result.stdout.toString() + result.stderr.toString();
         const stepOutput = Bun.file(output).size > 0 ? readFileSync(output, "utf8") : "";
         known.steps[step.id] = { status: result.exitCode === 0 ? "succeeded" : "failed", output: stepOutput, tolerated: !!step.continue_on_error };
@@ -223,7 +240,8 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
     if (!pull) throw Error("The builder did not open a pull request.");
     return git(origin, "rev-parse", `refs/heads/${pull.head.ref}`);
   };
-  return { read, save, run, writeChange, pushHead, workspace, origin, git };
+  const checkAttempts = () => readFileSync(join(scratch, "checks"), "utf8").trim().split("\n").length;
+  return { read, save, run, writeChange, pushHead, workspace, origin, git, checkAttempts };
 }
 
 const buildInputs = { title: "Repair the widget", task: "R1: Make the widget work. R2: Keep a second mode.", branch: "widget" };
@@ -436,6 +454,7 @@ test("the Runvo choices retain its cache inputs, check commands, review makers a
       expect(generated?.image).toBe(original?.image);
       expect(generated?.resources?.memory).toBe(original?.resources?.memory);
       expect(generated?.workspace).toBe(original?.workspace);
+      expect(generated?.retry).toBe(original?.retry);
     }
     if (role === "build") {
       expect(reviewers(draft, ["correctness", "security", "simplicity"])).toEqual(reviewers(feature, ["correctness", "security", "simplicity"]));
@@ -525,6 +544,28 @@ test("both Runvo validators report and merge the checked commit after a descript
     expect(f.read().comments.at(-1)?.body).toContain(`<!-- validated ${commit} -->`);
     expect(f.read().merged).toBe(commit);
   }
+});
+
+test("both Runvo validators report a transient check failure and hold the pull request", () => {
+  for (const working of ["model", "generated"] as const) {
+    const f = fixture(true, true, working, true);
+    expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+    const validation = f.run("validate", { pull_request: 42 }, evaluator("met", "met"));
+    expect(f.checkAttempts()).toBe(1);
+    expect(validation.failed).toBe("verdict");
+    expect(f.read().comments.at(-1)?.body).toMatch(/Checks: .*types failed/);
+    expect(f.read().merged).toBeUndefined();
+  }
+});
+
+test("validation holds the pull request when its configured commit status never arrives", () => {
+  const f = fixture();
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  f.save({ ...f.read(), status: "missing" });
+  expect(f.run("validate", { pull_request: 42 }, evaluator("met", "met")).failed).toBeUndefined();
+  expect(f.read().statusReads).toBeGreaterThan(1);
+  expect(f.read().comments.at(-1)?.body).toContain("Commit status: not run.");
+  expect(f.read().merged).toBeUndefined();
 });
 
 test("validation uses the settler's answer and waits for a pending commit status", () => {
