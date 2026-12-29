@@ -137,7 +137,7 @@ export class AgentLab extends WebLab {
     const shim = join(this.root, "shim.sh");
     writeFileSync(
       shim,
-      '#!/bin/sh\nif ! grep -q \'"FAKE_HEARD":"quota-switch-crash"\' /run/runvo-shim/start.json; then exec /usr/local/bin/bun /opt/runvo/index.js "$@"; fi\n/usr/local/bin/bun /opt/runvo/index.js "$@"\nstatus=$?\nif [ -e /workspace/quota-old ]; then touch /workspace/c1-checkpoint-exited; while [ ! -e /workspace/c1-release ]; do sleep 0.1; done; fi\nexit "$status"\n',
+      '#!/bin/sh\nif ! grep -q \'"FAKE_HEARD":"quota-switch-crash"\' /run/runvo-shim/start.json; then exec /usr/local/bin/bun /opt/runvo/index.js "$@"; fi\n/usr/local/bin/bun /opt/runvo/index.js "$@"\nstatus=$?\nif [ -e /workspace/quota-old ]; then touch /run/runvo-shim/c1-checkpoint-exited; while [ ! -e /workspace/c1-release ]; do sleep 0.1; done; fi\nexit "$status"\n',
       { mode: 0o755 },
     );
     const codex = join(this.root, "codex.sh");

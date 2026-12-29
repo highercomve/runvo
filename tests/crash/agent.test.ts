@@ -290,7 +290,7 @@ quota`,
   if (!first) throw new Error("The first agent did not start.");
   const container = await lab.container(first);
   await until("the shim to finish checkpointing", () =>
-    docker("exec", container, "test", "-f", "/workspace/c1-checkpoint-exited").then(
+    docker("exec", container, "test", "-f", "/run/runvo-shim/c1-checkpoint-exited").then(
       () => true,
       () => undefined,
     ),
