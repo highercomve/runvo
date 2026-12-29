@@ -383,7 +383,7 @@ steps:
         type: script
         image: alpine:3.22
         timeout: 1m
-        run: df -h
+        run: df -h .
   - id: done
     type: script
     image: alpine:3.22
