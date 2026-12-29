@@ -16,15 +16,15 @@ export function FailureExplanation({
   busy: boolean;
   repair?: ReactNode;
   dialog?: ReactNode;
-  onPress(stop?: ExecutionId): Promise<Result<null>>;
+  onPress(stop?: ExecutionId, accept?: ExecutionId): Promise<Result<null>>;
 }) {
   const [notice, setNotice] = useState("");
   const { latest } = view;
   const answer = latest?.state === "done" ? latest.answer : undefined;
   const diff = answer?.suggestion?.diff;
-  const press = async (stop?: ExecutionId) => {
+  const press = async (stop?: ExecutionId, accept?: ExecutionId) => {
     setNotice("");
-    const result = await onPress(stop);
+    const result = await onPress(stop, accept);
     if (!result.ok) setNotice(result.problems[0]?.text ?? "The request failed. Try again.");
   };
   const transfer = async (text: string, download: boolean) => {
@@ -60,6 +60,15 @@ export function FailureExplanation({
         <>
           <h3 className="font-semibold">AI explanation · may be wrong</h3>
           <p className="whitespace-pre-wrap">{showHiddenChars(answer.cause)}</p>
+          {latest.accepted ? (
+            <p>Accepted for learning</p>
+          ) : (
+            latest.id && (
+              <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void press(undefined, latest.id)}>
+                Accept explanation
+              </button>
+            )
+          )}
           <p>Confidence: {answer.sure}</p>
           {latest.checkoutNote && <p>{showHiddenChars(latest.checkoutNote)}</p>}
           {answer.lines.length > 0 && (

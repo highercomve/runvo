@@ -7,27 +7,28 @@ import { explainerHosts, launchSpec } from "@runvo/protocol";
 import { agentFiles, loginPath } from "./agent-files";
 import { template } from "./containers";
 
-test("the helper launch admits only isolated Claude or Codex with provider egress", () => {
+test.each(["explainer", "learner"] as const)("the %s launch admits only isolated Claude or Codex with provider egress", (kind) => {
   const candidate = {
     execution: Bun.randomUUIDv7(),
     owner: "explainer",
     epoch: 0,
     startKey: "start",
     generation: 1,
-    kind: "explainer",
+    kind,
     image: "agent",
     login: { id: Bun.randomUUIDv7(), folder: "login" },
-    agent: { agent: "claude", explainer: true, permissions: "allow", callLimit: 50 },
+    agent: { agent: "claude", explainer: true, ...(kind === "learner" && { learner: true }), permissions: "allow", callLimit: 50 },
     env: {},
     tools: [],
     hosts: explainerHosts("claude"),
     secrets: [],
-    files: { from: "empty", siblings: {} },
+    files: { from: kind === "learner" ? "none" : "empty", siblings: {} },
     limits: { seconds: 600, cpu: 1, memoryMb: 2048, diskMb: 2000, logMb: 1 },
   };
   const spec = launchSpec.parse(candidate);
   expect(template(spec, "provider", [], {})).toMatchObject({ User: "0:0", Entrypoint: null, HostConfig: { NetworkMode: "provider", ReadonlyRootfs: true } });
   for (const bad of [
+    ...(kind === "learner" ? [{ files: { from: "empty", siblings: {} } }, { files: { from: Bun.randomUUIDv7(), siblings: {} } }] : []),
     { hosts: "any_public" },
     { hosts: ["api.anthropic.com", "example.org"] },
     { agent: { ...candidate.agent, agent: "agy" } },

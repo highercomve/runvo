@@ -57,7 +57,7 @@ function conversation(options: StartOptions): AgentSession {
         "--disallowedTools",
         [...OFF, ...(options.explainer || options.noProviderWebSearch ? ["WebSearch", "WebFetch"] : []), ...(options.explainer ? ["mcp__*"] : [])].join(","),
       ],
-      ...(options.explainer ? ["--disable-slash-commands", "--permission-mode", "default", "--tools", "Read,Grep,Glob"] : []),
+      ...(options.explainer ? ["--disable-slash-commands", "--permission-mode", "default", "--tools", options.learner ? "" : "Read,Grep,Glob"] : []),
       ...(notes ? ["--append-system-prompt", notes] : []),
       ...(options.model ? ["--model", options.model] : []),
       ...(options.effort ? ["--effort", options.effort] : []),

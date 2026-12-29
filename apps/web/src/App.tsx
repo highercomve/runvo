@@ -14,6 +14,7 @@ import { HomePage } from "./HomePage";
 import { IdeasPage } from "./IdeasPage";
 import { InboxPage } from "./InboxPage";
 import { KeysPage } from "./KeysPage";
+import { LearningPage } from "./Learning";
 import { MemoriesPage } from "./MemoriesPage";
 import { NewPipelinePage } from "./NewPipelinePage";
 import { NotificationsPage } from "./NotificationsPage";
@@ -291,11 +292,30 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           project={id<"project">().parse(projectId)}
           filters={projectKnowledgeRoute.useSearch()}
+          onLearningLog={(execution) => void navigate({ to: "/projects/$projectId/knowledge/learning/$execution", params: { projectId, execution } })}
           onIdeas={() => void navigate({ to: "/projects/$projectId/ideas", params: { projectId } })}
           onFilters={(search) => void navigate({ search })}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
+        />
+      );
+    },
+  });
+
+  const learningRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/projects/$projectId/knowledge/learning/$execution",
+    component: function LearningRoute() {
+      const navigate = learningRoute.useNavigate();
+      const { projectId, execution } = learningRoute.useParams();
+      return (
+        <LearningPage
+          client={client}
+          project={id<"project">().parse(projectId)}
+          execution={id<"execution">().parse(execution)}
+          onBack={() => void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })}
+          onHome={() => void navigate({ to: "/" })}
         />
       );
     },
@@ -563,6 +583,7 @@ function buildRouter(client: Client, device: Device) {
       projectMemoriesRoute,
       globalKnowledgeRoute,
       projectKnowledgeRoute,
+      learningRoute,
       globalIdeasRoute,
       projectIdeasRoute,
       terminalSignInRoute,

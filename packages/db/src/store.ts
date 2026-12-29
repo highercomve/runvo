@@ -324,7 +324,7 @@ const knowledgeColumns: Partial<Record<keyof Tables, readonly string[]>> = {
   idea_runs: ["id", "item_id", "run_id", "change_ref", "published_refs", "change_edits"],
   idea_answers: ["id", "item_id", "version", "verdict", "sentence", "at"],
   idea_merges: ["id", "at"],
-  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "done_at", "attempt_id", "topic", "from_internet", "always_given"],
+  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "done_at", "attempt_id", "topic", "from_internet", "always_given", "learning_id"],
   knowledge_versions: ["item_id", "version", "title", "applies_when", "body", "actor", "run_id", "step_id", "created_at", "reason"],
   knowledge_sources: ["id", "item_id", "version", "kind", "ref", "web_ref", "at_commit", "quote", "seen_at"],
   knowledge_links: ["id", "from_id", "to_id", "relation"],
@@ -446,6 +446,30 @@ function readTx(query: Query, check: () => void): ReadTx {
         return item;
       });
   return {
+    learningRuns(project, after, through, pipeline) {
+      return query<Body>(`SELECT body FROM runs INDEXED BY ${pipeline === undefined ? "learning_runs_end" : "learning_pipeline_end"} WHERE json_extract(body, '$.project') = ?
+        AND json_extract(body, '$.end') > ? AND json_extract(body, '$.end') <= ?
+        ${pipeline === undefined ? "" : "AND json_extract(body, '$.pipeline') = ? AND json_extract(body, '$.trust') = 'trusted'"}`)
+        .all(project, after, through, ...(pipeline === undefined ? [] : [pipeline]))
+        .map(({ body }) => decode<Row<"runs">>(body));
+    },
+    learningReviews(project, after, through) {
+      const asks = query<Body>(`SELECT body FROM asks WHERE json_extract(body, '$.project') = ?
+        AND json_extract(body, '$.state') = 'answered' AND json_extract(body, '$.at') > ? AND json_extract(body, '$.at') <= ?`)
+        .all(project, after, through)
+        .map(({ body }) => decode<Row<"asks">>(body));
+      const explanations = query<Body>(`SELECT e.body FROM executions e CROSS JOIN runs r ON r.id = json_extract(e.body, '$.run')
+        WHERE json_extract(e.body, '$.explanation.acceptedAt') > ? AND json_extract(e.body, '$.explanation.acceptedAt') <= ?
+        AND json_extract(r.body, '$.project') = ?`)
+        .all(after, through, project)
+        .map(({ body }) => decode<Row<"executions">>(body));
+      const decisionTable = table(query, "knowledge_decisions", check);
+      const decisions = query<{ id: string }>(`SELECT d.id FROM knowledge_decisions d CROSS JOIN knowledge_items i ON i.id = d.item_id
+        WHERE d.at > ? AND d.at <= ? AND i.project_id = ? AND d.decision IN ('approve', 'reject', 'edit')`)
+        .all(after, through, project)
+        .flatMap(({ id }) => decisionTable.get(id) ?? []);
+      return { asks, explanations, decisions };
+    },
     searchKnowledge({ words, project, kind, topic, rejected, limit, exclude, owner }) {
       const terms = [...new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
       const matches = exclude === undefined ? terms : terms.filter((term) => term.length > 2 && !commonWords.has(term));

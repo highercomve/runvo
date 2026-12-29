@@ -977,7 +977,7 @@ export function RunPage({
                       busy={busy || stopping}
                       repair={repair}
                       dialog={dialog}
-                      onPress={(stop) => screen.explain(pickedStep.name, pickedAttempt, stop)}
+                      onPress={(stop, accept) => screen.explain(pickedStep.name, pickedAttempt, stop, accept)}
                     />
                   ) : (
                     <>

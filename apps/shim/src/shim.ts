@@ -450,7 +450,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       sessionCheck,
       noProviderWebSearch: start.noProviderWebSearch,
       folder: start.explainer ? "/tmp" : around.workspace,
-      ...(start.explainer ? { explainer: true, explainerWorkspace: around.workspace } : { tools: { name: "runvo", command: askCommand } }),
+      ...(start.explainer ? { explainer: true, ...(start.learner ? { learner: true } : { explainerWorkspace: around.workspace }) } : { tools: { name: "runvo", command: askCommand } }),
       ...(start.memoryIndex && { memoryIndex: start.memoryIndex }),
       ...(start.knowledgeNotes && { knowledgeNotes: start.knowledgeNotes }),
       spawn(command, options) {

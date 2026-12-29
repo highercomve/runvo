@@ -17,6 +17,9 @@ import type {
   KnowledgeId,
   KnowledgeKind,
   KnowledgeState,
+  LearningLog,
+  LearningResult,
+  LearningSettings,
   LoginId,
   MemorySnapshot,
   Origin,
@@ -111,6 +114,32 @@ export interface Tables {
     shownButtons?: number[];
     consumed?: RequestId;
   };
+  learners: {
+    id: ProjectId;
+    settings: LearningSettings;
+    nextAt?: Time;
+    lastStart?: Time;
+    since?: Time;
+    last?: LearningResult;
+  };
+  learning_sessions: {
+    id: ExecutionId;
+    project: ProjectId;
+    at: Time;
+    active: boolean;
+    settings: LearningSettings;
+    result: LearningResult;
+    execution: ExecutionId;
+    started?: Time;
+    retryAt?: Time;
+    retried?: true;
+    stop?: string;
+    input?: { text: string; runs: RunId[]; lessons: { id: KnowledgeId; version: number }[]; through: Time };
+    selection?: { agent: string; model?: string; effort?: string; instructions?: string };
+    log: LearningLog["log"];
+    currentLog?: LearningLog["log"];
+    note?: string;
+  };
   knowledge_items: {
     id: KnowledgeId;
     project_id: ProjectId | null;
@@ -119,6 +148,7 @@ export interface Tables {
     topic?: string;
     from_internet?: number;
     always_given?: number;
+    learning_id?: ExecutionId;
     version: number;
     created_at: Time;
     confirmed_at?: Time;
@@ -344,6 +374,7 @@ export interface Tables {
     observedRunning?: true;
     stopReason?: string;
     explanation?: {
+      acceptedAt?: Time;
       source: AttemptId;
       model?: string;
       effort?: string;

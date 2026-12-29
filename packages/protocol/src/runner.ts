@@ -54,6 +54,8 @@ const toolMount = z
   .refine(({ tool, id, folder, host, definition }) =>
     definition ? definition.id === tool && definition.enabled && host === undefined && (definition.login ? !!id && !!folder : !id && !folder) : builtInTool.safeParse(tool).success && !!id && !!folder,
   );
+export const isolatedHelper = (kind: string) => kind === "explainer" || kind === "learner";
+
 const toolImageCheck = toolDefinition.shape.commands;
 export const launchSpec = z
   .strictObject({
@@ -127,7 +129,7 @@ export const launchSpec = z
   })
   .refine(
     (spec) =>
-      (spec.kind === "agent" || spec.kind === "explainer") === (spec.agent !== undefined) &&
+      (spec.kind === "agent" || isolatedHelper(spec.kind)) === (spec.agent !== undefined) &&
       (spec.kind === "ask_cli" || (spec.kind === "account_check" && !spec.toolCheck)) === (spec.ask !== undefined),
     {
       message: "`agent` belongs to an agent step, `ask` to a question to a CLI.",
@@ -135,9 +137,11 @@ export const launchSpec = z
   )
   .refine(
     (spec) =>
-      spec.kind === "explainer"
+      isolatedHelper(spec.kind)
         ? !!spec.agent &&
           spec.agent.explainer === true &&
+          (spec.kind === "learner" ? spec.agent.learner === true && spec.files.from === "none" : !spec.agent.learner) &&
+          !spec.agent.toolPath &&
           !!explainerHosts(spec.agent.agent) &&
           Array.isArray(spec.hosts) &&
           spec.hosts.every((host) => explainerHosts(spec.agent?.agent)?.includes(host)) &&
@@ -158,7 +162,7 @@ export const launchSpec = z
           spec.limits.memoryMb <= 2048 &&
           spec.limits.diskMb <= 2000 &&
           spec.agent.callLimit <= 50
-        : !spec.agent?.explainer,
+        : !spec.agent?.explainer && !spec.agent?.learner,
     { message: "The explainer may only use its input and a supported provider." },
   )
   .refine((spec) => (spec.agent === undefined && spec.ask === undefined) || (spec.login !== undefined && spec.image !== "helper"), { message: "A CLI needs its login and its image." });

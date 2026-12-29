@@ -103,9 +103,13 @@ export function pickForAttempt(
     const made = run.facts.compiled.steps.find(({ step }) => step.id === maker.step)?.step;
     if (made?.type === "agent") other = maker.modelPick?.choice?.agent ?? made.agent;
   }
+  return pickModel(Array.isArray(step.pick_from) ? step.pick_from : [], status, now, modelPickLimit(tx), other, switching);
+}
+
+export function modelPickLimit(tx: ReadTx) {
   const value = tx.table("settings").get("app")?.value;
   const limit = value && typeof value === "object" && "modelPickUsageLimit" in value ? value.modelPickUsageLimit : undefined;
-  return pickModel(Array.isArray(step.pick_from) ? step.pick_from : [], status, now, typeof limit === "number" && limit > 0 && limit <= 100 ? limit : 90, other, switching);
+  return typeof limit === "number" && limit > 0 && limit <= 100 ? limit : 90;
 }
 
 export async function refreshQuotaChoice(ports: Ports, run: Row<"runs">, attempt: Attempt, wanted: () => boolean) {

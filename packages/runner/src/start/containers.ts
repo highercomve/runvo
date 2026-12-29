@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time, type ToolName } from "@runvo/core";
-import { AGENT_HOMES, AGENT_USER, LABEL, type LaunchSpec } from "@runvo/protocol";
+import { AGENT_HOMES, AGENT_USER, isolatedHelper, LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import type { ArchiveWorkspace, ContainerFacts, Containers, Mount, RunnerSettings, StartHelper } from "../interfaces";
@@ -89,7 +89,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
   if (spec.kind === "checkout" || spec.kind === "source_check") return checkoutTemplate(spec, network, mounts, labels, proxy);
   const cli = spec.agent?.agent ?? spec.ask?.agent;
   const home = cli && Object.hasOwn(AGENT_HOMES, cli) ? AGENT_HOMES[cli] : undefined;
-  const agent = (spec.kind === "agent" || spec.kind === "explainer") && home !== undefined;
+  const agent = (spec.kind === "agent" || isolatedHelper(spec.kind)) && home !== undefined;
   if (!home && !tools?.length && (spec.kind !== "script" || spec.script === undefined)) throw new Refused(501, "This kind of step isn't supported.");
   if (spec.tools.length !== (tools?.length ?? 0) || (!home && spec.login)) throw new Refused(501, "This step can't use these tools or logins.");
   const marker = `echo '${markerOf(spec.execution)}'`;

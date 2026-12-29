@@ -1,5 +1,5 @@
 import type { Client } from "@runvo/client";
-import type { KnowledgeId, Memory, MemoryBasis, MemoryText, ProjectId, RunId } from "@runvo/core";
+import { id, type KnowledgeId, type Memory, type MemoryBasis, type MemoryText, type ProjectId, type RunId } from "@runvo/core";
 import { canSelectSuggestion, memoryBasis, openMemoryReview, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { ProblemsList } from "./components";
@@ -18,15 +18,16 @@ const proposalLabels: Record<string, string> = {
   feedback: "Marked wrong by two agents",
 };
 
-export function KnowledgeSuggestionText({ memory }: { memory: Memory }) {
+export function KnowledgeSuggestionText({ memory, onRun }: { memory: Memory; onRun?: (run: RunId) => void }) {
   const proposal = memory.proposal;
   return (
     <>
       {proposal ? (
         <div className="[overflow-wrap:anywhere]">
-          <h3 className="font-semibold">{proposalLabels[proposal.action]}</h3>
+          <h3 className="font-semibold">{memory.learning && proposal.action === "double" ? "Possible duplicate lessons" : proposalLabels[proposal.action]}</h3>
           {proposal.targetProject === null && memory.project ? <p>Global entry</p> : null}
           {proposal.reason ? <p>{showHiddenChars(proposal.reason)}</p> : null}
+          {memory.learning && proposal.action === "double" && proposal.targetProject === memory.project && <p>Approval retires {showHiddenChars(proposal.before.title)}.</p>}
           {proposal.action === "replaces" ? (
             <>
               <p>Retire {showHiddenChars(proposal.before.title)}</p>
@@ -61,7 +62,15 @@ export function KnowledgeSuggestionText({ memory }: { memory: Memory }) {
         <ul className="list-disc pl-5" aria-label="Sources">
           {[...new Map(memory.sources.map((source) => [JSON.stringify(source), source]))].map(([key, { kind, ref, atCommit, quote }]) => (
             <li key={key}>
-              {kind} {showHiddenChars(ref)}
+              {kind === "run" && onRun && id<"run">().safeParse(ref).success ? (
+                <button type="button" className="btn text-left break-all" onClick={() => onRun(id<"run">().parse(ref))}>
+                  Open run {ref}
+                </button>
+              ) : (
+                <>
+                  {kind} {showHiddenChars(ref)}
+                </>
+              )}
               {atCommit ? ` at ${showHiddenChars(atCommit)}` : ""}
               {quote ? <blockquote>{showHiddenChars(quote)}</blockquote> : null}
             </li>
@@ -103,8 +112,15 @@ export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (i
   const selectable = eligible.filter(({ project }) => project === active);
   const currentSelection = selected.filter(({ id }) => selectable.some((memory) => memory.id === id));
   const disabled = busy || !!rejecting || !!editing;
-  return (
-    <section className="space-y-3" aria-label="Memory suggestions">
+  const groups = new Map<string, Memory[]>();
+  for (const memory of suggestions.value.items) {
+    const key = memory.learning?.id ?? memory.id;
+    const group = groups.get(key);
+    if (group) group.push(memory);
+    else groups.set(key, [memory]);
+  }
+  const heading = (
+    <>
       <h2 className="text-lg font-bold">Memory suggestions</h2>
       {problems.length ? <ProblemsList problems={problems} /> : null}
       <p>Open internet suggestions, changes, and replacements one at a time.</p>
@@ -176,95 +192,115 @@ export function MemorySuggestions({ client, onRun }: { client: Client; onRun: (i
           </button>
         </form>
       ) : null}
-      {suggestions.value.items.map((memory) => {
-        const checked = currentSelection.some(({ id }) => id === memory.id);
-        const feedback = memory.proposal?.action === "feedback";
-        const individual = !canSelectSuggestion(memory);
-        const expanded = !individual || opened === memory.id;
-        return (
-          <article className="card p-4 space-y-3" key={memory.id}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-sm font-semibold">{projectName(memory.project)}</div>
-              {individual && (
-                <button type="button" className="btn text-left [overflow-wrap:anywhere]" aria-expanded={expanded} disabled={disabled} onClick={() => setOpened(expanded ? undefined : memory.id)}>
-                  {expanded ? "Close" : "Open"} {showHiddenChars(memory.title)}
-                </button>
-              )}
-            </div>
-            {!expanded ? (
-              <div className="text-sm">
-                {memory.fromInternet && <p>From the internet</p>}
-                {memory.proposal && <p>{proposalLabels[memory.proposal.action]}</p>}
-              </div>
-            ) : (
-              <>
-                <MemoryOrigin memory={memory} onRun={onRun} />
-                <KnowledgeSuggestionText memory={memory} />
-                {memory.wrongReports && (
-                  <ul className="list-disc pl-5 space-y-2" aria-label="Wrong reports">
-                    {memory.wrongReports.map(({ id, run, sentence }) => (
-                      <li className="break-words" key={id}>
-                        <p>{showHiddenChars(sentence)}</p>
-                        <button type="button" className="btn" onClick={() => onRun(run)}>
-                          Open run
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {editing?.basis.id === memory.id ? (
-                  <form
-                    className="space-y-3"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void decide([editing.basis], feedback ? "keep" : "approve", editing.text);
-                    }}
-                  >
-                    <MemoryFields text={editing.text} onChange={(text) => review.type(text)} />
-                    <button type="submit" className="btn btn-primary" disabled={busy}>
-                      {feedback ? "Save edit" : "Approve edited memory"}
-                    </button>{" "}
-                    <button type="button" className="btn" disabled={busy} onClick={() => review.edit()}>
-                      Cancel
+    </>
+  );
+  const showSuggestion = (memory: Memory) => {
+    const checked = currentSelection.some(({ id }) => id === memory.id);
+    const feedback = memory.proposal?.action === "feedback";
+    const individual = !canSelectSuggestion(memory);
+    const expanded = !individual || opened === memory.id;
+    return (
+      <article className="card p-4 space-y-3" key={memory.id}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-semibold">{projectName(memory.project)}</div>
+          {individual && (
+            <button type="button" className="btn text-left [overflow-wrap:anywhere]" aria-expanded={expanded} disabled={disabled} onClick={() => setOpened(expanded ? undefined : memory.id)}>
+              {expanded ? "Close" : "Open"} {showHiddenChars(memory.title)}
+            </button>
+          )}
+        </div>
+        {!expanded ? (
+          <div className="text-sm">
+            {memory.fromInternet && <p>From the internet</p>}
+            {memory.proposal && <p>{proposalLabels[memory.proposal.action]}</p>}
+          </div>
+        ) : (
+          <>
+            <MemoryOrigin memory={memory} onRun={onRun} />
+            <KnowledgeSuggestionText memory={memory} onRun={onRun} />
+            {memory.wrongReports && (
+              <ul className="list-disc pl-5 space-y-2" aria-label="Wrong reports">
+                {memory.wrongReports.map(({ id, run, sentence }) => (
+                  <li className="break-words" key={id}>
+                    <p>{showHiddenChars(sentence)}</p>
+                    <button type="button" className="btn" onClick={() => onRun(run)}>
+                      Open run
                     </button>
-                  </form>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canSelectSuggestion(memory) && memory.project === active && (
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={disabled}
-                          onChange={(event) => {
-                            if (event.target.checked) setSelectionProject(memory.project);
-                            review.select(memory, event.target.checked);
-                          }}
-                        />{" "}
-                        Select
-                      </label>
-                    )}
-                    <button type="button" className="btn btn-primary" disabled={busy || !!rejecting || !!editing} onClick={() => void decide([memoryBasis(memory)], feedback ? "keep" : "approve")}>
-                      {feedback ? "Keep" : memory.proposal?.action === "confirm" ? "Still true" : "Approve"}
-                    </button>
-                    {!memory.proposal || feedback ? (
-                      <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.edit(memory)}>
-                        {feedback ? "Edit" : "Edit and approve"}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn"
-                      disabled={busy || !!rejecting || !!editing}
-                      onClick={() => (feedback ? void decide([memoryBasis(memory)], "retire") : review.reject([memoryBasis(memory)]))}
-                    >
-                      {feedback ? "Retire" : memory.proposal?.action === "confirm" ? "No longer true" : "Reject"}
-                    </button>
-                  </div>
-                )}
-              </>
+                  </li>
+                ))}
+              </ul>
             )}
-          </article>
+            {editing?.basis.id === memory.id ? (
+              <form
+                className="space-y-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void decide([editing.basis], feedback ? "keep" : "approve", editing.text);
+                }}
+              >
+                <MemoryFields text={editing.text} onChange={(text) => review.type(text)} />
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  {feedback ? "Save edit" : "Approve edited memory"}
+                </button>{" "}
+                <button type="button" className="btn" disabled={busy} onClick={() => review.edit()}>
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                {canSelectSuggestion(memory) && memory.project === active && (
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled}
+                      onChange={(event) => {
+                        if (event.target.checked) setSelectionProject(memory.project);
+                        review.select(memory, event.target.checked);
+                      }}
+                    />{" "}
+                    Select
+                  </label>
+                )}
+                <button type="button" className="btn btn-primary" disabled={busy || !!rejecting || !!editing} onClick={() => void decide([memoryBasis(memory)], feedback ? "keep" : "approve")}>
+                  {feedback ? "Keep" : memory.proposal?.action === "confirm" ? "Still true" : memory.learning && memory.proposal?.targetProject === null ? "Mark reviewed" : "Approve"}
+                </button>
+                {!memory.proposal || feedback ? (
+                  <button type="button" className="btn" disabled={busy || !!rejecting || !!editing} onClick={() => review.edit(memory)}>
+                    {feedback ? "Edit" : "Edit and approve"}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy || !!rejecting || !!editing}
+                  onClick={() => (feedback ? void decide([memoryBasis(memory)], "retire") : review.reject([memoryBasis(memory)]))}
+                >
+                  {feedback ? "Retire" : memory.proposal?.action === "confirm" ? "No longer true" : "Reject"}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </article>
+    );
+  };
+  return (
+    <section className="space-y-3" aria-label="Memory suggestions">
+      {heading}
+      {[...groups.entries()].map(([key, entries]) => {
+        const learning = entries[0]?.learning;
+        if (!learning) return entries.map(showSuggestion);
+        return (
+          <section className="card p-3 space-y-3 min-w-0" aria-label="From learning" key={key}>
+            <div>
+              <h3 className="font-semibold">From learning</h3>
+              <p>
+                Read {learning.runs} {learning.runs === 1 ? "run" : "runs"} in {projectName(entries[0]?.project ?? null)}.
+              </p>
+            </div>
+            {entries.map(showSuggestion)}
+          </section>
         );
       })}
       {next ? (
