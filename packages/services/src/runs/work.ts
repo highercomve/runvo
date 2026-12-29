@@ -29,7 +29,8 @@ import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILL
 import { signInEnded } from "../system";
 import { beginRetentionHold, isBackupHoldActive } from "../system/backup";
 import { endToolCheck } from "../tools";
-import { toolForStep, toolStillAllowed } from "../tools/step";
+import { toolImageCheckPrefix } from "../tools/definitions";
+import { checkRenewedTools, toolForStep, toolStillAllowed, waitForTool } from "../tools/step";
 import { dispatchRun } from "../triggers/run";
 import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
@@ -76,6 +77,9 @@ const REFUSED = {
   locked: "The app is locked.",
   other_run: "The runner knows this start as another run.",
   footer_unavailable: FOOTER_RUNNER_UPDATE,
+  tool_busy: "Waiting for another step to finish using this tool login.",
+  tool_disabled: "A tool used by this step was switched off.",
+  tool_image_pending: "The runner is receiving approval for this tool image.",
   tool_unavailable: "Update the Runvo runner to use the GitLab CLI.",
 };
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
@@ -220,7 +224,9 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (skills && skills.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) {
         tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
       }
-      const footer = selected?.length ? stepFooter(tx.table("projects").get(run.project)?.footer, { pipeline: run.facts.compiled.pipeline.name, step: attempt.step, run: run.id }) : undefined;
+      const footer = selected?.some(({ definition }) => !definition)
+        ? stepFooter(tx.table("projects").get(run.project)?.footer, { pipeline: run.facts.compiled.pipeline.name, step: attempt.step, run: run.id })
+        : undefined;
       mark(tx, current.id, {
         footer,
         slotAt: clock.now(),
@@ -288,7 +294,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         notes: row?.knowledgeNotes,
       };
     });
-    if (selected) spec.value.tools = selected.flatMap(({ tool, id, folder, host }) => (folder ? [{ tool, id, folder, ...(host && { host }) }] : []));
+    if (selected)
+      spec.value.tools = selected.flatMap(({ tool, id, folder, host, definition }) =>
+        folder || definition ? [{ tool, ...(id && { id }), ...(folder && { folder }), ...(host && { host }), ...(definition && { definition }) }] : [],
+      );
     if (saved.footer && spec.value.tools.length) spec.value.footer = saved.footer;
     if (saved.login) spec.value.login = saved.login;
     if (saved.skills) spec.value.skills = saved.skills;
@@ -305,8 +314,9 @@ export function makeWork(ports: Ports, all: () => Services) {
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
-      if (answer.why === "update") {
-        return task.again(SOON, (tx) =>
+      if (answer.why === "update" || answer.why === "tool_busy" || answer.why === "tool_image_pending") {
+        return task.again(SOON, (tx) => {
+          if (answer.why === "tool_busy") waitForTool(tx, clock, execution.id, answer.holder);
           mark(tx, execution.id, {
             slotAt: undefined,
             secretRefs: undefined,
@@ -319,9 +329,10 @@ export function makeWork(ports: Ports, all: () => Services) {
             fittingKnowledge: undefined,
             reuseCandidates: undefined,
             ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }),
-            waitReason: REFUSED.update,
-          }),
-        );
+            waitReason: answer.why === "tool_busy" ? undefined : REFUSED[answer.why],
+          });
+          startWaiting(tx);
+        });
       }
       if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
       if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
@@ -551,6 +562,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     if (execution.facts || execution.stopReason) {
       if (!execution.logOver) return task.again(SOON);
+      if (!(await checkRenewedTools(ports, execution))) return task.again(SOON);
       await backend.cleanup(execution.id, disposition, wanted ? "files" : "nothing");
     }
     task.done((tx) => {
@@ -574,7 +586,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         pinned = true;
         continue;
       }
-      if (row.facts || row.stopReason) await backend.cleanup(row.id, disposition, keep ? "files" : "nothing");
+      if (row.facts || row.stopReason) {
+        if (!(await checkRenewedTools(ports, row))) return task.again(SOON);
+        await backend.cleanup(row.id, disposition, keep ? "files" : "nothing");
+      }
       done.push({ id: row.id, keep });
     }
     const save = (tx: Tx) => {
@@ -711,6 +726,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (facts?.state === "running" || facts?.state === "possibly_started") return task.again(SOON);
         await backend.cleanup(job.execution, "dropped", "nothing");
         return task.done((tx) => {
+          tx.table("settings").remove(toolImageCheckPrefix + job.execution);
           if (job.stopped) signInEnded(tx, clock.now(), job.stopped);
         });
       }
@@ -728,6 +744,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         return wait === undefined ? task.done() : task.again(wait);
       }
       // Jobs of other modules. Each may be repeated, and throws if it must be tried again.
+      case "allow_tool_images":
       case "prepare_image":
       case "lock_runner":
       case "cleanup_check":

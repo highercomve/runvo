@@ -15,6 +15,7 @@ const KIND_LABELS: Record<api.Ask["kind"], string> = {
   knowledge: "Knowledge",
   start: "Start",
   model_pick: "Waiting for a model",
+  tool_busy: "Waiting for a tool login",
   sign_in: "Sign in",
   unclear: "Unclear",
 };

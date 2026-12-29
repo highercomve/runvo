@@ -220,7 +220,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
     return released;
   };
 
-  const preparePrivate = async (execution: ExecutionId, paths: string[], tools: boolean, mounts: Mount[]) => {
+  const preparePrivate = async (execution: ExecutionId, paths: string[], tools: LaunchSpec["tools"], mounts: Mount[]) => {
     const base = attempt(execution);
     const scratch = privateWork(execution);
     const folder = join(base, "private");
@@ -247,9 +247,17 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
       for (const [index, path] of paths.entries()) {
         const upper = join(folder, String(index));
         await directory(upper, true);
-        if (path === "/home/agent" && tools) {
+        if (path === "/home/agent" && tools.length) {
           // The read-only extensions mount must have user-owned parent directories.
-          for (const part of [".local", ".local/share", ".local/share/gh"]) await directory(join(upper, part), true);
+          const parents = new Set<string>();
+          if (tools.some(({ tool }) => tool === "gh")) for (const part of [".local", ".local/share", ".local/share/gh"]) parents.add(part);
+          for (const { definition } of tools) {
+            const location = definition?.login?.location;
+            if (!location || !("home" in location)) continue;
+            const parts = location.home.split("/");
+            for (let i = 1; i < parts.length; i++) parents.add(parts.slice(0, i).join("/"));
+          }
+          for (const part of parents) await directory(join(upper, part), true);
         }
         const useOverlay = supported && index < privateTargets.length;
         if (useOverlay && path === "/tmp") await chmod(upper, 0o1777);
@@ -909,7 +917,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           });
           if (!prepared.ok) return prepared;
           if ("reused" in prepared.value) return ok(prepared.value);
-          return ok(await preparePrivate(spec.execution, prepared.value.paths, spec.tools.length > 0, prepared.value.mounts));
+          return ok(await preparePrivate(spec.execution, prepared.value.paths, spec.tools, prepared.value.mounts));
         } catch (error) {
           return failed(error, "The step's folders could not be prepared.");
         } finally {

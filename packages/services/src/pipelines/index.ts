@@ -71,7 +71,7 @@ function imagesOf(tx: Tx, version: string, compiled: Compiled, before: Images): 
 
 /** Sends the full list of approved image digests with a version that only grows, saved in `settings`. */
 export async function sendAllowedImages({ store, backend }: Pick<Ports, "store" | "backend">): Promise<void> {
-  const { digests, version } = store.change((tx) => {
+  const { digests, version, tools } = store.change((tx) => {
     const current = Number((tx.table("settings").get("images_version")?.value as number | undefined) ?? 0);
     const next = current + 1;
     tx.table("settings").remove("images_version");
@@ -80,9 +80,14 @@ export async function sendAllowedImages({ store, backend }: Pick<Ports, "store" 
       .table("pipeline_versions")
       .find()
       .flatMap((row) => Object.values(row.images).flatMap(({ digest }) => digest ?? []));
-    return { digests: [...new Set(found)], version: next };
+    const tools = tx
+      .table("tool_definitions")
+      .find()
+      .map(({ id, digest, enabled }) => ({ name: id, digest, enabled }));
+    return { digests: [...new Set(found)], version: next, tools };
   });
-  await backend.set_allowed_images(digests, version);
+  if (tools.length) await backend.set_allowed_images(digests, version, tools);
+  else await backend.set_allowed_images(digests, version);
 }
 
 /** Works on the job `prepare_image`. Throws if the runner can't be reached, so that the job is tried again. */

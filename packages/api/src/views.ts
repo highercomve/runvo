@@ -63,8 +63,8 @@ export type StepView = {
   reason?: string;
   begin?: c.Time;
   end?: c.Time;
-  tool?: { name: c.ToolName; login: string };
-  tools?: { name: c.ToolName; login: string }[];
+  tool?: { name: c.ToolName; login?: string };
+  tools?: { name: c.ToolName; login?: string }[];
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   modelPick?: Pick<c.ModelPick, "choice" | "reasons">;
@@ -332,6 +332,12 @@ export interface Outputs {
   "secret.switch": SecretView;
   "secret.delete": null;
   "tool.list": ToolLoginView[];
+  "tool.names": c.ToolName[];
+  "tool.definitions": c.SavedTool[];
+  "tool.prepare": { ticket: c.ExecutionId; previous?: string; digest: string };
+  "tool.install": null;
+  "tool.enable": null;
+  "tool.remove": null;
   "tool.save": c.LoginId;
   "tool.sign_in": { terminal: string };
   "tool.accept": null;

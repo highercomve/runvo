@@ -962,12 +962,12 @@ export function RunPage({
                     <strong>Memories</strong> {pickedStep.memories.map(showHiddenChars).join(", ")}
                   </p>
                 ) : null}
-                {stepKind === "agent" &&
-                  (pickedStep.tools ?? (pickedStep.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
-                    <div key={name} className="text-sm">
-                      <strong>Tool</strong> {name} · {showHiddenChars(login)}
-                    </div>
-                  ))}
+                {(pickedStep.tools ?? (pickedStep.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
+                  <div key={name} className="text-sm">
+                    <strong>Tool</strong> {name}
+                    {login && ` · ${showHiddenChars(login)}`}
+                  </div>
+                ))}
                 {pickedStep.skills?.length ? (
                   <p className="text-sm break-words">
                     <strong>Skills</strong> {pickedStep.skills.join(", ")}

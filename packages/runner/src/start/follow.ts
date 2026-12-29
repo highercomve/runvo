@@ -34,6 +34,7 @@ export type FollowParts = {
   journal: RunnerJournal;
   containers: RunnerContainers;
   files: StepFiles;
+  syncToolLogins?(row: Entry): Promise<void>;
   removeScratch(execution: ExecutionId): Promise<void>;
   disk: Pick<Disk, "free">;
   graceSeconds: number;
@@ -41,7 +42,7 @@ export type FollowParts = {
   agents?: ReturnType<typeof agentFiles>;
 };
 /** Goes with an execution whose `start` was sent until it is over: the table "Journal, Docker, Action" of CONTRACTS 1. While Docker can't be reached nothing is decided. */
-export function makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents, removeScratch }: FollowParts): (execution: ExecutionId) => Promise<void> {
+export function makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents, removeScratch, syncToolLogins }: FollowParts): (execution: ExecutionId) => Promise<void> {
   const following = new Set<ExecutionId>();
 
   async function finish(row: Entry, outcome: Outcome, signInEndedAt?: number): Promise<void> {
@@ -51,6 +52,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     for (let tries = 1; ; tries++) {
       try {
         await files.sync(row.execution);
+        await syncToolLogins?.(row);
         break;
       } catch {
         if (tries < 3) await pause(1000);
@@ -157,6 +159,12 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
 
   async function ended(row: Entry, { id, exit, endedAt, oom }: ContainerFacts, witness: string | undefined, seen: Seen): Promise<void> {
     if (row.agent) return agentEnded(row, oom ? "It ran out of memory." : (row.reason ?? (exit === 137 ? "It was killed." : `Its container ended with exit code ${exit}.`)), witness);
+    if (row.imageCheck) {
+      const success = exit === 0 && row.state === "start_sent";
+      const completed = { ...row, ...(row.state === "start_sent" && { imageCheckExit: exit }) };
+      journal.write({ ...completed, outcome: written({ ending: { known: true, success, endedBeforeSignal: !row.signalled }, log: "complete", result: "none" }) });
+      return;
+    }
     if (row.signIn) {
       const timedOut = exit === 124 || (endedAt !== undefined && endedAt > (row.sentAt ?? 0) + 900_000);
       const finishedBeforeRestart = row.signInRestartedAt === undefined || (endedAt !== undefined && endedAt <= row.signInRestartedAt);
@@ -196,7 +204,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     if (before !== witness && !sameWitness(before, witness)) return false;
     let whole = true;
     const current = journal.row(execution);
-    if (!current?.agent && !current?.signIn && facts.state === "running" && performance.now() > (seen.beginningAt ?? 0)) {
+    if (!current?.agent && !current?.signIn && !current?.imageCheck && facts.state === "running" && performance.now() > (seen.beginningAt ?? 0)) {
       whole = await hasBeginning(execution, id);
       seen.beginningAt = performance.now() + BEGINNING;
       const { mb, inodesPercent } = await disk.free();
@@ -232,7 +240,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
             if (row.state !== "fenced_started") throw new Error("The journal can't be written.");
           }
         }
-        if (!row.signIn) void measure(row, id, seen).catch(() => {});
+        if (!row.signIn && !row.imageCheck) void measure(row, id, seen).catch(() => {});
         if (row.agent && agents) {
           const now = performance.now();
           seen.heartbeatAt ??= now;
@@ -273,7 +281,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
         // The fence is already saved: send the signal anyway on a full disk.
       }
     }
-    if (row.reason === "disk" || row.signIn || row.cliQuestion) {
+    if (row.reason === "disk" || row.signIn || row.cliQuestion || row.imageCheck) {
       if (await containers.signal(id, "kill")) seen.signalled = true;
       reached("runner.signal_sent");
       return;

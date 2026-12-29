@@ -21,7 +21,7 @@ export async function openLoginTerminal(
 ) {
   const stopped = (tx: ReadTx) => (tx.table("settings").get("stop_all")?.value as { at: number } | undefined)?.at;
   const stoppedBefore = store.read(stopped);
-  if ("tool" in spec) {
+  if ("tool" in spec && !spec.definition) {
     const image = await backend.prepare_image(spec.tool, "tool");
     if (!image.ok) return image;
     if (store.read(stopped) !== stoppedBefore) return refuse("paused", "Everything was stopped. Open the sign-in again.");

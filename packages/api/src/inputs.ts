@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { buttonName, id, memoryState, memoryText, modelLevels, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
+import { buttonName, id, memoryState, memoryText, modelLevels, runState, savedAgentDefinition, skillFile, stepName, toolDefinition, toolName, values, webhookEndings } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -108,6 +108,12 @@ export const inputs = {
   "secret.switch": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId>, on: z.boolean() }),
   "secret.delete": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId> }),
   "tool.list": none,
+  "tool.names": none,
+  "tool.definitions": none,
+  "tool.prepare": toolDefinition,
+  "tool.install": z.strictObject({ tool: toolName, ticket: id<"execution">() }),
+  "tool.enable": z.strictObject({ tool: toolName, enabled: z.boolean() }),
+  "tool.remove": z.strictObject({ tool: toolName }),
   "tool.save": z.strictObject({
     login: login.optional(),
     tool: toolName.optional(),

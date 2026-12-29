@@ -1,16 +1,18 @@
 import { API, type Operations } from "@runvo/api";
-import { type Actor, type ExecutionId, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
+import { type Actor, type ExecutionId, id, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
 import { freeUpSpace, spaceToFree } from "../retention";
 import { stopCheckingStarts } from "../starts/check";
 import { endToolCheck } from "../tools";
+import { toolImageCheckPrefix } from "../tools/definitions";
 import { type BackupRuntimeOptions, beginBackupHold, isBackupHoldActive, type StandbyInfo, waitForRetention } from "./backup";
 
 const VERSION = "0.1.0";
 const PAGE = 50;
 const MAX_PAUSE_HISTORY = 200;
+
 const STOP_ALL_KEY = "stop_all";
 type Pause = { since?: Time; until?: Time; note?: string };
 type PauseEntry = Pause & { endedAt?: Time };
@@ -295,13 +297,20 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         stopCheckingStarts(tx, clock);
         const earlier = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
         const signIns = new Set([...(earlier?.signIns ?? []), ...all().agents.stopSignIns(tx), ...all().tools.stopSignIns(tx)]);
+        for (const setting of tx.table("settings").find()) {
+          if (!setting.id.startsWith(toolImageCheckPrefix)) continue;
+          const execution = id<"execution">().parse(setting.value);
+          endToolCheck(tx, execution, setting.id);
+          tx.table("settings").remove(setting.id);
+          signIns.add(setting.id);
+        }
         for (const tool of tx
           .table("executions")
-          .find({ logOver: false })
-          .flatMap(({ tools }) => tools ?? [])) {
-          if (!tool?.check) continue;
-          const key = `tool-check/${tool.check}`;
-          endToolCheck(tx, tool.check, key);
+          .find({ cleaned: false })
+          .flatMap(({ logOver, tools }) => (tools ?? []).flatMap(({ check, renewalCheck }) => [!logOver ? check : undefined, renewalCheck]))) {
+          if (!tool) continue;
+          const key = `tool-check/${tool}`;
+          endToolCheck(tx, tool, key);
           signIns.add(key);
         }
         const explainers = tx

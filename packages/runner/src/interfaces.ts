@@ -36,6 +36,8 @@ export interface Containers {
 export interface Images {
   supportsImageMounts?(): Promise<boolean>;
   look(digest: string): Promise<{ user: string; volumes: string[]; path?: string; toolFooter?: boolean }>;
+  fetchTool?(name: string): Promise<{ digest: string }>;
+  createToolCheck?(execution: c.ExecutionId, digest: string, commands: string[]): Promise<string>;
   fetch(name: string): Promise<{ digest: string }>;
   allow(digests: string[]): void;
   allowed(digest: string): boolean;
@@ -96,6 +98,7 @@ export type RunnerSettings = {
   graceSeconds: number;
   helperImage?: string;
   sharedFolder?: string;
+  toolLoginsFolder?: string;
   gh?: { image: string; folder: string };
   glab?: { image: string; folder: string };
   agent?: { homes: Record<string, { image: string; homeFolder: string }>; runFolder: string; serverGroup: number };

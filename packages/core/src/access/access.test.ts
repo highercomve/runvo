@@ -65,7 +65,15 @@ test("a CLI key honours its read/run permission and chosen projects", () => {
   const runner: Caller = { actor: { user: owner }, entry: "cli", key: { id: "k2", name: "Two", may: "read_and_run", projects: [p1] } };
 
   // Without a known project, only what answers with the key's own projects. A new action is refused until somebody decides.
-  expect(actions.filter((action) => accessRules.can(runner, action, { owner }) !== "no")).toEqual(["project.list", "pipeline.list", "pipeline.examples", "run.list", "person.me", "system.status"]);
+  expect(actions.filter((action) => accessRules.can(runner, action, { owner }) !== "no")).toEqual([
+    "project.list",
+    "pipeline.list",
+    "pipeline.examples",
+    "run.list",
+    "tool.names",
+    "person.me",
+    "system.status",
+  ]);
 
   expect(accessRules.can(readOnly, "start.now", { owner, project: p1 })).toBe("no");
   expect(accessRules.can(readOnly, "run.press", { owner, project: p1, fields: ["stop_run"] })).toBe("no");

@@ -161,8 +161,9 @@ function stepView(
   const own = executions.filter((entry) => !entry.explanation && entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
   const used = own.findLast((entry) => entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started");
-  const configured = !current?.tools && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id) : undefined;
-  const tools = (current?.tools ?? (configured?.ok ? configured.value : [])).map(({ tool, name }) => ({ name: tool, login: name }));
+  const configured =
+    !current?.tools && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id, tx.table("tool_definitions").find()) : undefined;
+  const tools = (current?.tools ?? (configured?.ok ? configured.value : [])).map(({ tool, name }) => ({ name: tool, ...(name && { login: name }) }));
   const state = stateOf(attempt);
   const fix = entry.repair ? fixAnswer(attempt?.output) : undefined;
   const signIn = state === "starting" && asks.find((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
