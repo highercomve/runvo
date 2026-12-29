@@ -1,5 +1,5 @@
 import { githubSettings, type SetupChange, type SetupChoices, type SetupNeed, type SetupPipeline, type SetupSave, type SetupState, setupChoices, setupEndings, setupPipelines } from "@runvo/api";
-import { accessRules, type Caller, type InputRule, id, ok, type ProjectId, type Result, readRunTrigger, refuse } from "@runvo/core";
+import { accessRules, type Caller, type InputRule, id, ok, type ProjectId, type Result, readRunTrigger, refuse, resolveTools } from "@runvo/core";
 import { type Ports, type ReadTx, type Row, responseObject, type Tx } from "@runvo/ports";
 import { modelListOf } from "../../agents/modelLists";
 import { knownSecretIn, openSecrets } from "../../connections";
@@ -28,6 +28,7 @@ const fixInputs = { pull_request: { from: "inputs.pull_request" }, commit: { fro
 const modelSettings = "Agents → Model lists";
 const connectionSettings = "Settings → Connections and secrets";
 const credentialSettings = connectionSettings + " → Secrets or Agents → Tools";
+const toolSettings = "Agents → Tools";
 const notificationSettings = "Settings → Notifications";
 const trustedRepositories = "Project → Repositories Runvo may use";
 const validationTriggerSettings = "Project → Validate a pull request → GitHub";
@@ -300,6 +301,57 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     return { proof, token: open ? openSecrets(tx, vault, [{ id: secret.id, as: secret.name, version: secret.version }])?.[0]?.value : undefined };
   }
 
+  function savedPipelineNeeds(tx: ReadTx, project: ProjectId, current: NonNullable<ReturnType<typeof pipelineFor>>, settings: SetupChoices | undefined, verifiedRepository?: string) {
+    const missing: { detail: string; where: string }[] = [];
+    const add = (detail: string, where: string) => missing.push({ detail, where });
+    const compiled = current.definition.compiled;
+    const services = all();
+    if (!current.row.on) add("Turn on this pipeline.", "Project → Pipelines");
+    const workspace = current.workspace;
+    const url = workspace && URL.parse(workspace.repo);
+    if (workspace) {
+      const { repo, connection } = workspace;
+      const repository = repositoryOf(repo, configuredOrigin(tx, connection));
+      if (!repository.ok || (repository.value.url !== verifiedRepository && !repoEntry(tx, project, repository.value.url))) add(`Verify the repository ${repo}.`, trustedRepositories);
+      if (connection && connection !== "public") {
+        const checkout = services.connections.forCheckout(tx, connection, url?.origin ?? "");
+        if (!checkout.ok || !connections(tx).some(({ name }) => name === connection)) add(`Choose an active GitHub connection named "${connection}" for this repository.`, connectionSettings);
+      }
+    }
+    const steps = compiled.steps.flatMap(({ step }) => (step.type === "approval" ? [] : [step]));
+    const secrets = new Set(steps.flatMap((step) => step.secrets ?? []));
+    for (const name of secrets) {
+      const secret = writingSecret(tx, project, name);
+      const where = connectionSettings + " → Secrets";
+      const purpose = settings?.credentials?.kind === "secret" && settings.credentials.name === name ? " for this pipeline's writing credential" : "";
+      if (!secret) add(`Add or enable secret "${name}"${purpose}.`, where);
+      else if (!openSecrets(tx, vault, [{ id: secret.id, version: secret.version, as: name }])) add(`Secret "${name}" could not be opened. Check the master key or save the secret again.`, where);
+    }
+    const logins = tx.table("tool_logins").find();
+    const tools = tx.table("tool_definitions").find();
+    for (const step of steps) {
+      for (const tool of step.tools ?? []) {
+        const found = resolveTools([tool], project, logins, step.id, tools);
+        if (!found.ok) {
+          for (const problem of found.problems) add(problem.text, toolSettings);
+          continue;
+        }
+        for (const ref of found.value) {
+          if (!ref.id) continue;
+          const login = logins.find(({ id }) => id === ref.id);
+          if (!login?.enabled || !login.folder) add(`Sign in to the ${ref.tool} login "${ref.name}".`, toolSettings);
+          else if (ref.tool === "gh" && settings?.credentials?.kind === "login" && (login.name === settings.credentials.name || !settings.credentials.name)) {
+            if (url && (login.host ?? "github.com") !== url.hostname) add(`Choose a GitHub writing login for ${url.hostname}.`, toolSettings);
+            if (settings.ownerAccountId && login.accountId !== String(settings.ownerAccountId)) add(`Sign in to "${ref.name}" as GitHub account ${settings.ownerAccountId}.`, toolSettings);
+          }
+        }
+      }
+    }
+    const makers = services.agents.check(compiled);
+    if (!makers.ok) for (const problem of makers.problems) add(problem.text, modelSettings);
+    return missing;
+  }
+
   function state(tx: ReadTx, project: ProjectId): SetupState {
     const hasSecret = knownSecretIn(tx, vault);
     const data = inventory(tx, project, hasSecret);
@@ -342,25 +394,20 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           baseBranch: current.workspace?.ref,
           choices: data.pipelineSettings[role],
         };
+      if (current) {
+        const missing = savedPipelineNeeds(tx, project, current, data.pipelineSettings[role]);
+        need(
+          role,
+          !missing.length,
+          [...new Set(missing.map(({ detail }) => detail))].join(" ") || (edited ? "This pipeline has its own edits." : pipelineNames[role]),
+          [...new Set(missing.map(({ where }) => where))].join(". ") || "Project → Pipelines",
+        );
+        continue;
+      }
       const makers = makerNeeds[role];
       const requirements = [!writing && ownerCredential, makers, !ready && "Verify a GitHub repository.", choices.connection && !connection && "Choose an active GitHub connection."].filter(Boolean);
-      // A saved pipeline can't start either once what it works with is gone.
-      const lost = !writing || !ready || (!!choices.connection && !connection);
-      const detail = current
-        ? !current.row.on
-          ? "Turn on this pipeline."
-          : lost
-            ? requirements.join(" ")
-            : edited
-              ? "This pipeline has its own edits."
-              : pipelineNames[role]
-        : requirements.join(" ") || "Save this pipeline from project setup.";
-      const where =
-        current && (!current.row.on || !lost)
-          ? "Project → Pipelines"
-          : [!writing && credentialSettings, makers && modelSettings, !ready && trustedRepositories, choices.connection && !connection && connectionSettings].filter(Boolean).join(". ") ||
-            "Project → Pipelines";
-      need(role, current?.row.on === true && !lost, detail, where);
+      const destinations = [!writing && credentialSettings, makers && modelSettings, !ready && trustedRepositories, choices.connection && !connection && connectionSettings].filter(Boolean);
+      need(role, false, requirements.join(" ") || "Save this pipeline from project setup.", destinations.join(". ") || "Project → Pipelines");
     }
     const validationProblem = validationTriggerNeed(data);
     const fixProblem = fixTriggerNeed(data);
@@ -378,9 +425,11 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       "Project → Ideas",
     );
     const bot = tx.table("telegram_bot").get("telegram");
-    need("telegram", !!(bot?.on && bot.account), "Turn on Telegram and link an account to receive project notifications.", notificationSettings);
+    const telegram = !!(bot?.on && bot.account);
+    need("telegram", telegram, telegram ? "Telegram is linked." : "Turn on Telegram and link an account to receive project notifications.", notificationSettings);
     const user = ownerOf(tx)?.id;
-    need("browser", !!(user && tx.table("push_subscriptions").find({ user }, { limit: 1 }).length), "Enable notifications on the browser that should receive them.", notificationSettings);
+    const browser = !!(user && tx.table("push_subscriptions").find({ user }, { limit: 1 }).length);
+    need("browser", browser, browser ? "Browser notifications are enabled." : "Enable notifications on the browser that should receive them.", notificationSettings);
     const webhook = data.validationTrigger && hookView(ports, tx, data.validationTrigger);
     need(
       "webhook",
@@ -458,6 +507,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const differs = (name: keyof SetupChoices) => !Bun.deepEquals(recipe[name], data.defaults[name]);
     const pipelines = { build: data.build?.row, validate: data.validate?.row, fix: data.fix?.row };
     const usable = new Map<SetupPipeline, Record<string, InputRule>>();
+    const unmet = new Map<SetupPipeline, string>();
     const markers = { ...data.markers };
     for (const role of setupPipelines) {
       const saved = data[role];
@@ -497,9 +547,10 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           const marker = record(markers[role]);
           markers[role] = { id: saved.row.id, version: marker.id === saved.row.id ? marker.version : undefined, proposal: proposalDigest(draft.yaml) };
         }
+        const missing = savedPipelineNeeds(tx, project, saved, data.pipelineSettings[role], repoReady ? repository?.url : undefined);
+        if (missing.length) unmet.set(role, [...new Set(missing.map(({ detail }) => detail))].join(" "));
         if (
-          writing &&
-          saved.row.on &&
+          !missing.length &&
           saved.workspace?.repo === repository?.url &&
           saved.workspace?.ref === recipe.baseBranch &&
           (saved.workspace?.connection ?? "public") === (recipe.connection ?? "public") &&
@@ -580,7 +631,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           answer.webhook = hookView(ports, tx, prior);
           if (apply) queueHook(ports, apply, prior);
         }
-        return report(part, "skipped", "Set up the enabled pipelines and their connection first.", prior?.id);
+        return report(part, "skipped", unmet.get(role) ?? (!validation ? unmet.get("validate") : undefined) ?? "Set up the enabled pipelines and their connection first.", prior?.id);
       }
       if (on && !validation && data.fix && source && runTriggerLoops(tx, project, data.fix.row.id, source, prior?.id))
         return report(part, "skipped", "This trigger would make a loop between pipelines.", prior?.id);

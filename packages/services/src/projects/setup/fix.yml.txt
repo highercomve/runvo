@@ -52,6 +52,7 @@ steps:
           const owner = process.env.OWNER_ACCOUNT;
           if (!owner) throw Error("Set the GitHub owner account ID before fixing a pull request.");
           const rounds = new Set();
+          const validated = `<!-- validated ${head.sha} -->`;
           let latest;
           for (let page = 1; ; page++) {
             const more = await ask(`${path}?per_page=100&page=${page}`);
@@ -60,13 +61,13 @@ steps:
               if (String(user?.id) !== owner || typeof text !== "string") continue;
               const round = /^## (?:Started a fix|Fixed) after a validation \(round ([12])\)(?:\r?\n|$)/.exec(text);
               if (round) rounds.add(Number(round[1]));
-              if (text.startsWith("## Validation: ")) latest = text;
+              if (text.startsWith("## Validation: ") && text.split(/\r?\n/)[2] === validated) latest = text;
             }
             if (more.length < 100) break;
           }
           const round = Math.max(0, ...rounds) + 1;
           if (round > 2) throw Error("This pull request already started two fix rounds. A person should look at it.");
-          if (latest?.split(/\r?\n/)[2] !== `<!-- validated ${head.sha} -->`) throw Error("There is no finished validation of the newest commit. Validate it first.");
+          if (!latest) throw Error("There is no finished validation of the newest commit. Validate it first.");
           if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
           const report = latest.split("<details>")[0].trim();
           const findings = [...report.matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
