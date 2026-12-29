@@ -171,7 +171,24 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
           else agents.push({ name: saved.name, archived: false, versions: [next], pipelines: [] });
           return ok({ name: saved.name, version });
         }
-        if (action === "tool.list") return ok([{ id: pipeNew, tool: "gh", name: "work", projects: [p1], defaults: [p1], ready: true, enabled: true, checking: false }]);
+        if (action === "tool.list")
+          return ok([
+            { id: pipeNew, tool: "gh", name: "work", projects: [p1], defaults: [p1], ready: true, enabled: true, checking: false },
+            { id: pipeNew, tool: "forge", name: "team", projects: [p1], defaults: [p1], ready: true, enabled: true, checking: false },
+          ]);
+        if (action === "tool.definitions")
+          return ok([
+            { id: "probe", image: "example.org/probe:1", digest: `example.org/probe@sha256:${"a".repeat(64)}`, commands: ["probe"], hosts: [], enabled: true },
+            {
+              id: "forge",
+              image: "example.org/forge:1",
+              digest: `example.org/forge@sha256:${"b".repeat(64)}`,
+              commands: ["forge"],
+              hosts: [],
+              enabled: true,
+              login: { command: ["forge", "login"], account: ["forge", "whoami"], location: { home: ".forge" }, renews: false, hosts: [] },
+            },
+          ]);
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "pipeline.save") {
           savedInputs.push(input);
@@ -488,6 +505,10 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     await page.getByLabel("Try again").fill("");
     await page.getByLabel("Go on if this fails").check();
     await page.getByText("Tools and secrets").click();
+    await page.getByLabel("Command-line tools · probe").selectOption("default");
+    await page.getByText(/Files inherited from another step/).waitFor({ state: "hidden" });
+    await page.getByLabel("Command-line tools · forge").selectOption("login:team");
+    await page.getByText(/Files inherited from another step/).waitFor();
     await page.getByLabel("Command-line tools · gh").selectOption("default");
     await page.getByLabel("Command-line tools · gh").selectOption("login:work");
     await page.getByLabel("Command-line tools · glab").selectOption("default");
@@ -516,6 +537,9 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     expect(sentYaml).toContain("use: gh");
     expect(sentYaml).toContain("login: work");
     expect(sentYaml).toContain("- glab");
+    expect(sentYaml).toContain("- probe");
+    expect(sentYaml).toContain("use: forge");
+    expect(sentYaml).toContain("login: team");
     expect(sentYaml).toContain("FOO: bar");
     expect(sentYaml).not.toContain("retry:");
 

@@ -83,6 +83,12 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "secret.switch": { id, on: false },
   "secret.delete": { id },
   "tool.list": {},
+  "tool.names": {},
+  "tool.definitions": {},
+  "tool.prepare": { id: "probe", image: "probe:1", commands: ["probe"], hosts: [] },
+  "tool.install": { tool: "probe", ticket: id },
+  "tool.enable": { tool: "probe", enabled: false },
+  "tool.remove": { tool: "probe" },
   "tool.save": { name: "work", projects: [], defaults: [] },
   "tool.sign_in": { login: id, method: "device" },
   "tool.accept": { login: id, candidate: id, accept: true },
@@ -362,4 +368,30 @@ test("every completed Back up now request is audited once, including early refus
     { allowed: false, about: "The backup folder is not configured." },
     { allowed: false, about: "The backup folder is not configured." },
   ]);
+});
+
+test("a scoped API key and the main agent can see tool names only", async () => {
+  const { door, visitor, owner, store } = await start();
+  store.change((tx) =>
+    tx.table("tool_definitions").add({
+      id: "probe",
+      image: "example.org/probe:1",
+      digest: `example.org/probe@sha256:${"a".repeat(64)}`,
+      commands: ["probe"],
+      hosts: [],
+      enabled: true,
+    }),
+  );
+  const app = visitor(owner);
+  expect(await door.handle(app, "tool.definitions", {})).toMatchObject({ ok: true, value: [{ id: "probe", commands: ["probe"] }] });
+  for (const caller of [
+    { actor: { user: owner }, entry: "cli", key: { id, name: "CLI", may: "read", projects: [] } },
+    { actor: { service: "main_agent", id: "chat", setUpBy: owner }, entry: "main_agent" },
+  ] satisfies Caller[]) {
+    const program = { ...app, caller };
+    expect(await door.handle(program, "tool.names", {})).toEqual({ ok: true, value: ["gh", "glab", "probe"] });
+    for (const action of ["tool.definitions", "tool.list", "tool.prepare", "tool.install", "tool.enable", "tool.remove", "tool.sign_in"] as const) {
+      expect(code(await door.handle(program, action, good[action], request(1)))).toBe("not_allowed");
+    }
+  }
 });

@@ -7,25 +7,30 @@ import {
   GITLAB_TOKEN_ONLY,
   gitLabHost,
   id,
+  isBuiltInTool,
   type LoginId,
   ok,
   type ProjectId,
   readToolAccount,
   refuse,
   resolveTools,
+  type SavedTool,
   TOOLS,
   toolHosts,
+  toolLabel,
 } from "@runvo/core";
 import type { Backend, Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import { openLoginTerminal, removeFolder, useLogin } from "../agents/logins";
 import type { Make, Tools } from "../interfaces";
 import { apply } from "../runs/change";
 import { changed } from "../system";
+import { toolDefinitions } from "./definitions";
 
 type Login = Row<"tool_logins">;
 type SignIn = NonNullable<Login["signIn"]>;
 
 export function rememberToolAccount(tx: Tx, { tool, host }: Pick<Login, "tool" | "host">, { accountId, account }: { accountId: string; account: string }) {
+  if (!isBuiltInTool(tool)) return;
   const accounts = tx.table("tool_accounts");
   const id = tool === "glab" ? `${tool}/${host ?? TOOLS.glab.host}/${accountId}` : `${tool}/${accountId}`;
   const row = { id, account, ...(host && { host }) };
@@ -35,13 +40,13 @@ export function rememberToolAccount(tx: Tx, { tool, host }: Pick<Login, "tool" |
 }
 type Launch = Parameters<Backend["launch"]>[0];
 const retry = 3000;
-const checkUnavailable = (tool: Login["tool"]) => `Runvo could not start the ${TOOLS[tool].provider} account check. Check the runner and ${TOOLS[tool].provider} CLI image.`;
+const checkUnavailable = (tool: Login["tool"]) => `Runvo could not start the ${toolLabel(tool)} account check. Check the runner and ${toolLabel(tool)} CLI image.`;
 const missing = () => refuse("not_found", "There is no such tool login.");
 
 export function checkTools(tx: ReadTx, compiled: Compiled, project: ProjectId) {
   for (const { step } of compiled.steps) {
     if (step.type === "approval" || !step.tools?.length) continue;
-    const found = resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id);
+    const found = resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id, tx.table("tool_definitions").find());
     if (!found.ok) return found;
   }
   return ok(null);
@@ -51,7 +56,14 @@ export const endToolCheck = (tx: Tx, execution: ExecutionId, stopped?: string) =
   tx.jobs.add({ key: `end_tool_check:${execution}:${stopped ?? ""}`, job: { do: "end_tool_check", execution, stopped } });
 
 /** The runner supplies the command, tool image, and allowed hosts. Raw CLI errors never leave this check. */
-export async function checkToolAccount(backend: Backend, execution: ExecutionId, { tool, id, host, folder }: Pick<Login, "tool" | "id" | "host"> & { folder: string }, mode: "candidate" | "current") {
+export async function checkToolAccount(
+  backend: Backend,
+  execution: ExecutionId,
+  { tool, id, host, folder, definition }: Pick<Login, "tool" | "host"> & { id?: LoginId; folder: string; definition?: SavedTool },
+  mode: "candidate" | "current",
+  after?: ExecutionId,
+) {
+  if (!id) return "changed";
   const spec: Launch = {
     owner: `tool-check/${execution}`,
     epoch: 1,
@@ -61,15 +73,18 @@ export async function checkToolAccount(backend: Backend, execution: ExecutionId,
     kind: "account_check",
     image: "helper",
     toolCheck: mode,
-    tools: [{ tool, id, folder, ...(host && { host }) }],
+    ...(after && { toolCheckAfter: after }),
+    tools: [{ tool, id, folder, ...(host && { host }), ...(definition && { definition }) }],
     env: {},
     secrets: [],
     files: { from: "none", siblings: {} },
-    hosts: toolHosts([{ tool, host }]),
+    hosts: toolHosts([{ tool, host, definition }]),
     limits: { seconds: 120, cpu: 1, memoryMb: 256, diskMb: 64, logMb: 1 },
   };
   const answer = await backend.launch(spec);
-  if (!answer.admitted && answer.why === "tool_unavailable") return { unavailable: GITLAB_RUNNER_UPDATE };
+  if (!answer.admitted && answer.why === "tool_busy") return { busy: answer.holder };
+  if (!answer.admitted && (answer.why === "tool_image_pending" || answer.why === "update")) return "pending";
+  if (!answer.admitted && answer.why === "tool_unavailable") return { unavailable: definition ? checkUnavailable(tool) : GITLAB_RUNNER_UPDATE };
   if (!answer.admitted) return answer.why === "login_changed" || answer.why === "blocked" ? "changed" : "retry";
   const facts = answer.facts ?? (await backend.inspect(execution));
   if (!facts || facts.state === "running" || facts.state === "possibly_started") return "pending";
@@ -78,6 +93,7 @@ export async function checkToolAccount(backend: Backend, execution: ExecutionId,
   let out = "";
   let err = "";
   for await (const line of backend.read_log(execution, 0)) {
+    if (definition && line.stream === "err") continue;
     if (line.stream === "out") out += `${line.text}\n`;
     else err += `${line.text}\n`;
   }
@@ -97,7 +113,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
     changed(tx, clock.now(), "tools", who.actor);
   }
   function offerFooter(tx: Tx, login: Login) {
-    if (!login.enabled || !login.folder) return;
+    if (!isBuiltInTool(login.tool) || !login.enabled || !login.folder) return;
     const projects = tx.table("projects");
     for (const id of login.projects) {
       const project = projects.get(id);
@@ -117,32 +133,33 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
     tx.jobs.add({ key: `${kind}:${execution}`, job: { do: kind, login } });
   }
   function revoke(who: Caller, login: LoginId, remove: boolean) {
-    return store.change((tx) => {
-      const row = tx.table("tool_logins").get(login);
-      if (!row) return missing();
-      if (row.test) endToolCheck(tx, row.test);
-      if (row.signIn) removeFolder(tx, row.id, row.signIn.folder, [row.signIn.execution, row.signIn.check], true);
-      if (row.folder) removeFolder(tx, row.id, row.folder, [row.madeBy, row.test], true);
-      for (const execution of tx.table("executions").find({ logOver: false })) {
-        const selected = execution.tools?.find(({ id }) => id === login);
-        if (!selected) continue;
-        if (selected.check) endToolCheck(tx, selected.check);
-        if (execution.slotAt === undefined) continue;
-        const run = tx.table("runs").get(execution.run);
-        if (run) apply(tx, clock, run.id, { is: "tap", button: "stop_step", step: execution.step, basis: run.facts.basis, by: who.actor });
-        if (selected.folder && selected.folder !== row.folder) removeFolder(tx, row.id, selected.folder, [], true);
-      }
-      if (remove) tx.table("tool_logins").remove(login);
-      else change(tx, row, { enabled: false, revision: row.revision + 1, folder: undefined, madeBy: undefined, test: undefined, signIn: undefined, problem: undefined });
-      audit(tx, who, remove ? "tool.delete" : "tool.switch_off", login);
-      return ok(null);
-    });
+    return store.change((tx) => revokeIn(tx, who, login, remove));
+  }
+  function revokeIn(tx: Tx, who: Caller, login: LoginId, remove: boolean) {
+    const row = tx.table("tool_logins").get(login);
+    if (!row) return missing();
+    if (row.test) endToolCheck(tx, row.test);
+    if (row.signIn) removeFolder(tx, row.id, row.signIn.folder, [row.signIn.execution, row.signIn.check], true);
+    if (row.folder) removeFolder(tx, row.id, row.folder, [row.madeBy, row.test], true);
+    for (const execution of tx.table("executions").find({ logOver: false })) {
+      const selected = execution.tools?.find(({ id }) => id === login);
+      if (!selected) continue;
+      if (selected.check) endToolCheck(tx, selected.check);
+      if (execution.slotAt === undefined) continue;
+      const run = tx.table("runs").get(execution.run);
+      if (run) apply(tx, clock, run.id, { is: "tap", button: "stop_step", step: execution.step, basis: run.facts.basis, by: who.actor });
+      if (selected.folder && selected.folder !== row.folder) removeFolder(tx, row.id, selected.folder, [], true);
+    }
+    if (remove) tx.table("tool_logins").remove(login);
+    else change(tx, row, { enabled: false, revision: row.revision + 1, folder: undefined, madeBy: undefined, test: undefined, signIn: undefined, problem: undefined });
+    audit(tx, who, remove ? "tool.delete" : "tool.switch_off", login);
+    return ok(null);
   }
 
-  async function open(who: Caller, row: Login, method: "device" | "token") {
-    return openLoginTerminal({ store, backend }, row.id, { login: row.id, tool: row.tool, ...(row.host && { host: row.host }), method }, (tx, signIn) => {
+  async function open(who: Caller, row: Login, method: "device" | "token", definition?: SavedTool) {
+    return openLoginTerminal({ store, backend }, row.id, { login: row.id, tool: row.tool, ...(row.host && { host: row.host }), ...(definition && { definition }), method }, (tx, signIn) => {
       const current = tx.table("tool_logins").get(row.id);
-      if (!current || current.revision !== row.revision) {
+      if (!current || current.revision !== row.revision || (definition && tx.table("tool_definitions").get(row.tool)?.digest !== definition.digest)) {
         removeFolder(tx, row.id, signIn.folder, [signIn.execution], true);
         return refuse("changed_meanwhile", "This login changed meanwhile. Open the sign-in again.");
       }
@@ -174,8 +191,9 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
       return 0;
     }
     if (candidate.step === "asking" && candidate.check) {
-      const answer = await checkToolAccount(backend, candidate.check, { ...row, folder: candidate.folder }, "candidate");
-      if (answer === "pending") return 1000;
+      const definition = toolDetails(row.tool);
+      const answer = definition?.enabled === false ? "signed_out" : await checkToolAccount(backend, candidate.check, { ...row, folder: candidate.folder, definition }, "candidate");
+      if (answer === "pending" || (typeof answer === "object" && "busy" in answer)) return 1000;
       const check = candidate.check;
       const unavailable = typeof answer === "object" && "unavailable" in answer ? answer.unavailable : undefined;
       const again = answer === "retry" || unavailable !== undefined;
@@ -184,13 +202,13 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
         if (again) {
           change(tx, current, {
             signIn: { ...candidate, check: id<"execution">().parse(clock.newId()) },
-            problem: unavailable ?? `${TOOLS[row.tool].provider} could not be reached. Runvo will try again.`,
+            problem: unavailable ?? `${toolLabel(row.tool)} could not be reached. Runvo will try again.`,
           });
         } else if (typeof answer === "string" || "unavailable" in answer) {
           drop(tx, current, candidate);
-          change(tx, current, { signIn: undefined, problem: `${TOOLS[row.tool].provider} did not confirm this sign-in. Open it again.` });
+          change(tx, current, { signIn: undefined, problem: `${toolLabel(row.tool)} did not confirm this sign-in. Open it again.` });
         } else {
-          const other = current.accountId !== undefined && current.accountId !== answer.accountId;
+          const other = !isBuiltInTool(current.tool) || (current.accountId !== undefined && current.accountId !== answer.accountId);
           change(tx, current, { signIn: { ...candidate, step: other ? "accept" : "use", account: answer.account, accountId: answer.accountId }, problem: undefined });
         }
       });
@@ -221,29 +239,49 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
   }
 
   async function test(row: Login, check: ExecutionId, folder: string) {
-    const answer = await checkToolAccount(backend, check, { ...row, folder }, "current");
+    const definition = toolDetails(row.tool);
+    const answer = definition?.enabled === false ? "signed_out" : await checkToolAccount(backend, check, { ...row, folder, definition }, "current");
     if (answer === "pending") return 1000;
     store.change((tx) => {
       endToolCheck(tx, check);
       const current = tx.table("tool_logins").get(row.id);
       if (current?.test !== check) return;
       const problem =
-        typeof answer === "object" && "unavailable" in answer
-          ? answer.unavailable
-          : answer === "retry"
-            ? `${TOOLS[row.tool].provider} could not be reached. Try again.`
-            : typeof answer === "string"
-              ? "Sign in again to use this login."
-              : answer.accountId !== row.accountId
-                ? `${TOOLS[row.tool].provider} reported a different account. Sign in again.`
-                : `${TOOLS[row.tool].provider} confirmed this login.`;
-      if (typeof answer !== "string" && !("unavailable" in answer)) rememberToolAccount(tx, current, answer);
+        typeof answer === "object" && "busy" in answer
+          ? "This login is in use. Test it again when the other execution finishes."
+          : typeof answer === "object" && "unavailable" in answer
+            ? answer.unavailable
+            : answer === "retry"
+              ? `${toolLabel(row.tool)} could not be reached. Try again.`
+              : typeof answer === "string"
+                ? "Sign in again to use this login."
+                : answer.accountId !== row.accountId
+                  ? `${toolLabel(row.tool)} reported a different account. Sign in again.`
+                  : `${toolLabel(row.tool)} confirmed this login.`;
+      if (typeof answer === "object" && "accountId" in answer) rememberToolAccount(tx, current, answer);
+      if (typeof answer === "object" && "accountId" in answer && answer.accountId === current.accountId) {
+        for (const execution of tx.table("executions").find({ logOver: false })) {
+          if (!execution.tools?.some((entry) => entry.id === row.id && entry.failedFolder === folder)) continue;
+          tx.table("executions").replace(execution, {
+            ...execution,
+            tools: execution.tools.map((entry) => (entry.id === row.id ? { ...entry, failedFolder: undefined } : entry)),
+          });
+        }
+      }
       change(tx, current, { test: undefined, problem });
     });
     return undefined;
   }
 
+  const toolDetails = (tool: string) => store.read((tx) => tx.table("tool_definitions").get(tool));
   return {
+    ...toolDefinitions(
+      { store, backend, clock },
+      () => !!paused(),
+      (tx, who, tool) => {
+        for (const { id } of tx.table("tool_logins").find({ tool })) revokeIn(tx, who, id, true);
+      },
+    ),
     async "tool.list"() {
       return ok(
         store.read((tx) =>
@@ -273,9 +311,12 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
         const previous = login && rows.get(login);
         if (login && !previous) return missing();
         const use = previous?.tool ?? tool ?? "gh";
+        const definition = tx.table("tool_definitions").get(use);
+        if (!isBuiltInTool(use) && !definition?.login) return refuse("invalid", "Choose a tool that uses a login.", { field: "tool" });
         if (previous && tool && tool !== previous.tool) return refuse("invalid", "You can't change the tool for a login.");
         const server = use === "glab" ? gitLabHost(host ?? previous?.host ?? TOOLS.glab.host) : undefined;
-        if (use === "gh" && host !== undefined) return refuse("invalid", "GitHub logins do not accept a host.", { field: "host" });
+        if (use !== "glab" && host !== undefined)
+          return refuse("invalid", use === "gh" ? "GitHub logins do not accept a host." : "Custom tool logins use the hosts in the tool definition.", { field: "host" });
         if (use === "glab" && !server) return refuse("invalid", "Enter a public GitLab host name with an optional port.", { field: "host" });
         if (previous && server !== previous.host) return refuse("invalid", "You can't change the host for a login.", { field: "host" });
         if (rows.find({ name, tool: use }).some((row) => row.id !== login)) return refuse("invalid", "That login name is already used.", { field: "name" });
@@ -303,14 +344,16 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
       if (paused()) return refuse("paused", "Sign-in is unavailable while Runvo is paused for maintenance.");
       const row = get(login);
       if (!row) return missing();
-      if (method === "device" && !TOOLS[row.tool].device) return refuse("invalid", GITLAB_TOKEN_ONLY);
-      const differentMethod = () =>
-        refuse("changed_meanwhile", `A different ${TOOLS[row.tool].provider} sign-in terminal is already open. Finish it or press Ctrl-C to close it before switching methods.`);
+      const definition = toolDetails(row.tool);
+      if (!isBuiltInTool(row.tool) && !definition?.enabled) return refuse("unavailable", "This tool is missing or switched off.");
+      if (method === "device" && row.tool === "glab") return refuse("invalid", GITLAB_TOKEN_ONLY);
+      if (definition && method !== "device") return refuse("invalid", "Open the sign-in command for this tool.");
+      const differentMethod = () => refuse("changed_meanwhile", `A different ${toolLabel(row.tool)} sign-in terminal is already open. Finish it or press Ctrl-C to close it before switching methods.`);
       if (row.signIn?.step === "terminal") return row.signIn.method === method ? ok({ terminal: row.signIn.execution }) : differentMethod();
       if (row.signIn && row.signIn.step !== "accept") return refuse("changed_meanwhile", "Runvo is checking this sign-in. Wait a moment.");
       const pending = opening.get(login);
       if (pending) return pending.method === method ? pending.answer : differentMethod();
-      const answer = open(who, row, method).finally(() => opening.delete(login));
+      const answer = open(who, row, method, definition).finally(() => opening.delete(login));
       opening.set(login, { method, answer });
       return answer;
     },
@@ -335,6 +378,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
       return store.change((tx) => {
         const row = tx.table("tool_logins").get(login);
         if (!row) return missing();
+        if (!isBuiltInTool(row.tool) && !tx.table("tool_definitions").get(row.tool)?.enabled) return refuse("unavailable", "This tool is missing or switched off.");
         if (!row.folder || !row.enabled) return refuse("unavailable", "Sign in before testing this login.");
         if (row.test) return ok(null);
         const execution = id<"execution">().parse(clock.newId());

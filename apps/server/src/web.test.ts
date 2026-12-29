@@ -415,6 +415,7 @@ test("external agents use stdio against the server with a limited, revocable key
       tx.table("logins").add({ id: catalogLogin, agent: "codex", folder: "signed-in", modelsAt: 1, models: [{ id: "model", name: "Model", efforts: ["low", "high"] }] });
       tx.table("model_lists").add({ id: "build", version: 1, levels: [[{ agent: "codex", model: "model", effort: "high" }]] });
       tx.table("secrets").add({ id: catalogSecret, project, name: "TOKEN_NAME", ...shared });
+      tx.table("tool_definitions").add({ id: "jq", image: "example.org/jq:1", digest: `example.org/jq@sha256:${"a".repeat(64)}`, commands: ["jq"], hosts: [], enabled: true });
       tx.table("connections").add({ id: catalogConnection, kind: "github", name: "Work", address: "https://example.test", ...shared });
     });
     const catalog = await tool("pipeline_catalog", { project, id: pipeline });
@@ -423,13 +424,17 @@ test("external agents use stdio against the server with a limited, revocable key
       modelLists: [{ name: "build" }],
       secrets: ["TOKEN_NAME"],
       connections: ["Work"],
+      tools: [{ tool: "jq", ready: true }],
     });
+    const withTool = (name: string) => tool("check_yaml", { project, id: pipeline, yaml: yaml.replace("type: script", `type: script, tools: [${name}]`) });
+    expect(await withTool("jq")).toEqual({ problems: [] });
     expect(JSON.stringify(catalog).includes("opaque")).toBe(false);
     store.change((tx) => {
       tx.table("logins").remove(catalogLogin);
       tx.table("model_lists").remove("build");
       tx.table("secrets").remove(catalogSecret);
       tx.table("connections").remove(catalogConnection);
+      tx.table("tool_definitions").remove("jq");
     });
     await tool("pipeline_catalog", { project, id: other }, true);
 

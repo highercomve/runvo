@@ -65,17 +65,19 @@ export function EditorPage({ client, device, projectId, pipelineId, copyId, prop
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
   const [secretChoices, setSecretChoices] = useState<string[]>([]);
   const [agentChoices, setAgentChoices] = useState<{ id: string; name: string }[]>([]);
+  const [definitions, setDefinitions] = useState<c.SavedTool[]>([]);
   const [toolChoices, setToolChoices] = useState<{ tool: c.ToolName; name: string }[]>([]);
   const [connectionChoices, setConnectionChoices] = useState<string[]>([]);
   const allowNextNavigateRef = useRef(false);
   const justDraggedRef = useRef(false);
   useEffect(() => {
     let active = true;
-    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {}), client.call("agent.list", {})]).then(
-      ([secrets, connections, tools, agents]) => {
+    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {}), client.call("agent.list", {}), client.call("tool.definitions", {})]).then(
+      ([secrets, connections, tools, agents, definitions]) => {
         if (!active) return;
         if (agents.ok) setAgentChoices(agents.value.filter((row) => row.state === "ready").map((row) => ({ id: row.agent, name: row.name })));
         if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
+        if (definitions.ok) setDefinitions(definitions.value);
         if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)));
         if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
       },
@@ -557,6 +559,7 @@ export function EditorPage({ client, device, projectId, pipelineId, copyId, prop
                   onMutate={() => setRemovedNotice(undefined)}
                   secretChoices={secretChoices}
                   toolChoices={toolChoices}
+                  toolDefinitions={definitions}
                   connectionChoices={connectionChoices}
                   {...(onOpenAgents && { onOpenAgents })}
                 >

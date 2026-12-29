@@ -44,7 +44,7 @@ export type PipelineCatalog = {
   agents: { login: c.LoginId; agent: c.AgentName; models: Choice[] }[];
   modelLists: c.ModelList[];
   savedAgents: Pick<SavedAgentView, "name" | "archived" | "versions">[];
-  tools: { tool: c.ToolName; name: string; ready: boolean }[];
+  tools: { tool: c.ToolName /** Of the login. A tool without a login has none. */; name?: string; ready: boolean }[];
   secrets: string[];
   connections: string[];
 };
@@ -90,8 +90,8 @@ export type StepView = {
   reason?: string;
   begin?: c.Time;
   end?: c.Time;
-  tool?: { name: c.ToolName; login: string };
-  tools?: { name: c.ToolName; login: string }[];
+  tool?: { name: c.ToolName; login?: string };
+  tools?: { name: c.ToolName; login?: string }[];
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   modelPick?: Pick<c.ModelPick, "choice" | "reasons">;
@@ -373,6 +373,12 @@ export interface Outputs {
   "secret.switch": SecretView;
   "secret.delete": null;
   "tool.list": ToolLoginView[];
+  "tool.names": c.ToolName[];
+  "tool.definitions": c.SavedTool[];
+  "tool.prepare": { ticket: c.ExecutionId; previous?: string; digest: string };
+  "tool.install": null;
+  "tool.enable": null;
+  "tool.remove": null;
   "tool.save": c.LoginId;
   "tool.sign_in": { terminal: string };
   "tool.accept": null;

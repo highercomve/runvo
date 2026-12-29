@@ -33,6 +33,8 @@ export const READS: readonly Action[] = [
   "agent.model_lists",
   "agent.saved",
   "tool.list",
+  "tool.names",
+  "tool.definitions",
   "agent.usage",
   "agent.choices",
   "skill.list",

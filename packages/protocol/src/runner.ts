@@ -1,6 +1,22 @@
 // What the server asks of the runner.
 import type * as c from "@runvo/core";
-import { gitLabHost, id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, reuseFiles, SKILL_NAME, skillFile, toolName } from "@runvo/core";
+import {
+  builtInTool,
+  gitLabHost,
+  id,
+  MAX_SKILL_FILE_BYTES,
+  MAX_SKILL_FILES,
+  MAX_SKILL_PATH_BYTES,
+  MAX_SKILLS,
+  MEMORY_FILE_PATH,
+  MEMORY_LIMIT,
+  reuseFiles,
+  SKILL_NAME,
+  savedTool,
+  skillFile,
+  toolDefinition,
+  toolName,
+} from "@runvo/core";
 import { z } from "zod";
 import { explainerHosts } from "./agents";
 import type { ShimEvent, ShimLine } from "./shim";
@@ -33,7 +49,12 @@ export const SKILL_LAUNCH_TYPE = "application/x-ndjson";
 export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
 export type Epoch = z.infer<typeof epoch>;
 const toolHost = z.string().refine((host) => gitLabHost(host) === host);
-const toolMount = z.strictObject({ tool: toolName, id: login, folder: z.string(), host: toolHost.optional() });
+const toolMount = z
+  .strictObject({ tool: toolName, id: login.optional(), folder: z.string().optional(), host: toolHost.optional(), definition: savedTool.optional() })
+  .refine(({ tool, id, folder, host, definition }) =>
+    definition ? definition.id === tool && definition.enabled && host === undefined && (definition.login ? !!id && !!folder : !id && !folder) : builtInTool.safeParse(tool).success && !!id && !!folder,
+  );
+const toolImageCheck = toolDefinition.shape.commands;
 export const launchSpec = z
   .strictObject({
     ...epoch.shape,
@@ -82,6 +103,7 @@ export const launchSpec = z
       })
       .optional(),
     toolCheck: z.enum(["current", "candidate"]).optional(),
+    toolCheckAfter: id<"execution">().optional(),
     files: z.strictObject({
       from: z.union([file, z.literal("empty"), z.literal("none")]),
       readOnly: z.boolean().optional(),
@@ -94,6 +116,7 @@ export const launchSpec = z
   .refine((spec) =>
     spec.toolCheck ? spec.kind === "account_check" && spec.image === "helper" && spec.tools.length === 1 && !spec.login : !spec.tools.length || spec.kind === "agent" || spec.kind === "script",
   )
+  .refine((spec) => !spec.toolCheckAfter || spec.toolCheck === "current")
   .refine((spec) => !spec.footer || (!spec.toolCheck && spec.tools.length > 0 && (spec.kind === "agent" || spec.kind === "script")), { message: "A project footer needs a step with tools." })
   .refine((spec) => !spec.reuse || (spec.kind === "script" && !spec.secrets.length && !spec.tools.length && !spec.files.readOnly && !spec.files.goOnWith && spec.files.from !== "none"), {
     message: "Reuse needs a writable script step without secrets or tool logins.",
@@ -163,7 +186,9 @@ export type ExecutionFacts = {
 /** A CLI with a terminal and its sign-in hosts, in a new empty login folder. It ends by itself after 15 minutes. */
 export const signInSpec = z.union([
   z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()) }),
-  z.strictObject({ login, tool: toolName, host: toolHost.optional(), method: z.enum(["device", "token"]) }),
+  z
+    .strictObject({ login, tool: toolName, host: toolHost.optional(), method: z.enum(["device", "token"]), definition: savedTool.optional() })
+    .refine(({ tool, host, definition }) => (definition ? definition.id === tool && definition.enabled && !!definition.login && !host : builtInTool.safeParse(tool).success)),
 ]);
 export type SignInSpec = z.infer<typeof signInSpec>;
 
@@ -175,8 +200,22 @@ export interface RunnerRequests {
     | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
     | {
         admitted: false;
-        why: "checkout_missing" | "old_epoch" | "blocked" | "update" | "login_changed" | "disk_full" | "locked" | "tool_unavailable" | "footer_unavailable" | "other_run" /** False: this is final. */;
+        why:
+          | "checkout_missing"
+          | "old_epoch"
+          | "blocked"
+          | "update"
+          | "login_changed"
+          | "disk_full"
+          | "locked"
+          | "tool_unavailable"
+          | "tool_busy"
+          | "tool_disabled"
+          | "tool_image_pending"
+          | "footer_unavailable"
+          | "other_run" /** False: this is final. */;
         again: boolean;
+        holder?: c.ExecutionId;
       }
   >;
   /** A fence: confirmed means that it can never start any more. */
@@ -200,8 +239,8 @@ export interface RunnerRequests {
   delete_files(files: c.FileId[]): Promise<null>;
   /** Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
-  prepare_image(name: string, kind?: "tool"): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
-  set_allowed_images(digests: string[], version: number): Promise<null>;
+  prepare_image(name: string, kind?: "tool" | string[], execution?: c.ExecutionId): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
+  set_allowed_images(digests: string[], version: number, tools?: { name: string; digest: string; enabled: boolean }[]): Promise<null>;
   /** Keep these sets for unfinished steps, as well as those that containers still use. */
   tidy_skills(keep: string[]): Promise<null>;
   /** The execution ends like any other: `inspect` tells, `stop` and `cleanup` work. The terminal goes on when nobody looks. */
@@ -244,8 +283,8 @@ export const runnerInputs = {
   copy: z.tuple([file, execution]),
   delete_files: z.tuple([z.array(file)]),
   cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
-  prepare_image: z.tuple([z.string(), z.literal("tool").optional()]),
-  set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0)]),
+  prepare_image: z.tuple([z.string(), z.union([z.literal("tool"), toolImageCheck]).optional(), execution.optional()]),
+  set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0), z.array(z.strictObject({ name: toolName, digest: z.string(), enabled: z.boolean() })).optional()]),
   tidy_skills: z.tuple([z.array(hash)]),
   auth_session: z.tuple([signInSpec]),
   clean_login: z.tuple([login, z.string()]),

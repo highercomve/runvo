@@ -16,6 +16,7 @@ export type Entry = JournalRow & {
   toolLogin?: string;
   toolFolders?: { id: string; folder: string }[];
   toolHost?: string;
+  renewingTools?: { tool: string; folder: string; digest: string }[];
   agent?: true;
   checkoutMissing?: true;
   diskMb?: number;
@@ -28,6 +29,8 @@ export type Entry = JournalRow & {
   signedInAt?: Time;
   signInRestartedAt?: Time;
   cliQuestion?: true;
+  imageCheck?: true;
+  imageCheckExit?: number;
   discardLogin?: true;
   session?: ExecutionId;
   /** After this the runner ends it. Not set where the shim counts. */
@@ -203,7 +206,7 @@ export function makeJournal(settings: Pick<RunnerSettings, "database" | "install
     withKey: (key) => one("key", key),
     open: () => all("outcome is null"),
     uncleaned: () => all("cleaned = 0"),
-    agentRows: () => all("json_extract(more, '$.signIn') = 1 OR json_extract(more, '$.session') IS NOT NULL"),
+    agentRows: () => all("json_extract(more, '$.signIn') = 1 OR json_extract(more, '$.session') IS NOT NULL OR (cleaned = 0 AND json_extract(more, '$.renewingTools') IS NOT NULL)"),
     write({ execution, key, epoch, state, containerId, outcome, cleaned, ...more }) {
       db.query(
         "insert into executions (execution, key, epoch, state, container, outcome, cleaned, more) values (?, ?, ?, ?, ?, ?, ?, ?) on conflict(execution) do update set key = excluded.key, epoch = excluded.epoch, state = excluded.state, container = excluded.container, outcome = excluded.outcome, cleaned = excluded.cleaned, more = excluded.more",

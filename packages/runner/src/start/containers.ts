@@ -96,7 +96,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
   const first = spec.tools[0];
   const gitlab = spec.tools.some(({ tool }) => tool === "glab");
   const command = signIn?.command ?? spec.ask?.command ?? (spec.toolCheck && first ? toolCheck(first, spec.toolCheck === "candidate") : undefined);
-  const capped = command && ["timeout", "--foreground", "--kill-after=1s", `${Math.max(0.001, spec.limits.seconds - 1)}s`, ...command];
+  const capped = command && [first?.definition ? "/usr/bin/timeout" : "timeout", "--foreground", "--kill-after=1s", `${Math.max(0.001, spec.limits.seconds - 1)}s`, ...command];
   const entry = capped
     ? locked(signIn ? capped : ["/bin/sh", "-c", `${marker}; ${marker} >&2; exec "$@"`, "runvo", ...capped])
     : locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${spec.script ?? ""}`]);
@@ -117,7 +117,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
         ...(!home && stepEnvironment),
         ...home?.env,
         ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),
-        ...(tools?.length && toolEnvironment(spec.tools, tools[0]?.path, agent, spec.footer)),
+        ...(tools?.length && toolEnvironment(agent ? spec.tools.filter(({ definition }) => !definition) : spec.tools, tools[0]?.path, agent, spec.footer)),
       })
         .filter(([name]) => !gitlab || name !== "NO_PROMPT")
         .map(([name, value]) => `${name}=${value}`),

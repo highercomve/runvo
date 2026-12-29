@@ -216,7 +216,8 @@ export function agentFiles(settings: RunnerSettings) {
       await directory(root, 0o2750, 0, serverGroup);
       const env: Record<string, string> = { ...spec.env, ...stepEnvironment, ...Object.fromEntries(spec.secrets.map(({ as, value }) => [as, value])), ...toolEnv };
       if (spec.tools.some(({ tool }) => tool === "glab")) delete env.NO_PROMPT;
-      await save(join(root, SHIM_FILES.start), JSON.stringify({ ...spec.agent, execution: spec.execution, seconds: spec.limits.seconds, env }), serverGroup);
+      const toolPath = spec.tools.some(({ definition }) => definition) ? toolEnv?.PATH : undefined;
+      await save(join(root, SHIM_FILES.start), JSON.stringify({ ...spec.agent, execution: spec.execution, seconds: spec.limits.seconds, env, toolPath }), serverGroup);
       await save(join(root, SHIM_FILES.token), randomBytes(32).toString("hex"), serverGroup);
       await syncDirectory(root);
       await syncDirectory(steps);

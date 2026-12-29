@@ -161,3 +161,72 @@ test("the phone Tools page saves access and opens GitHub and GitLab sign-in in t
     server.stop(true);
   }
 }, 30_000);
+
+test("the owner can check, approve and update a custom tool at 360 and 1400 pixels with the keyboard", async () => {
+  const digest = (c: string) => `registry.example.org/probe@sha256:${c.repeat(64)}`;
+  const initial = { id: "probe", image: "registry.example.org/probe:1", commands: ["probe"], hosts: ["api.example.org"], enabled: true };
+  let active: (typeof initial & { digest: string }) | undefined;
+  let checking = initial;
+  let next = digest("a");
+  const ok = (value: unknown) => Response.json({ ok: true, value });
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    async fetch(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/live") return new Response(": connected\n\n", { headers: { "content-type": "text/event-stream" } });
+      if (pathname === "/api/system.status") return ok({ signedIn: true, api: 1, problems: [] });
+      if (pathname === "/api/person.me") return ok({ name: "Owner", csrf: "test" });
+      if (pathname === "/api/inbox.list" || pathname === "/api/pipeline.list" || pathname === "/api/run.list") return ok({ items: [] });
+      if (pathname === "/api/tool.definitions") return ok(active ? [active] : []);
+      if (pathname === "/api/tool.prepare") {
+        const { input } = await request.json();
+        checking = input;
+        return ok({ ticket: login, previous: active?.digest, digest: next });
+      }
+      if (pathname === "/api/tool.install") {
+        active = { ...checking, enabled: true, digest: next };
+        return ok(null);
+      }
+      if (pathname.startsWith("/api/")) return ok([]);
+      return new Response(Bun.file(join(dist, pathname.startsWith("/assets/") ? pathname : "/index.html")));
+    },
+  });
+  const browser = await chromium.launch({ args: ["--no-sandbox"] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+    page.setDefaultTimeout(5000);
+    await page.goto(new URL("/agents/tools", server.url).href);
+    await page.getByText(/can't recognise what a custom tool writes/).waitFor();
+    expect(await page.getByRole("link", { name: "secret", exact: true }).getAttribute("href")).toBe("/connections-and-secrets");
+    await page.getByRole("button", { name: "Add a tool", exact: true }).press("Enter");
+    await page.getByLabel(/^Name/).fill("Bad Name");
+    await page.getByLabel(/^Image/).fill(initial.image);
+    await page.getByLabel(/^Commands/).fill("probe");
+    await page.getByLabel(/^Hosts for use/).fill("api.example.org");
+    await page.getByRole("button", { name: "Check image" }).press("Enter");
+    await page.getByText(/Use up to 32 lowercase letters/).waitFor();
+    await page.getByLabel(/^Name/).fill(initial.id);
+    await page.getByRole("button", { name: "Check image" }).press("Enter");
+    await page.getByText(digest("a"), { exact: true }).waitFor();
+    expect(active).toBeUndefined();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByRole("button", { name: "Add checked tool" }).press("Enter");
+    await page.getByRole("region", { name: "probe", exact: true }).waitFor();
+    expect(active).toMatchObject({ ...initial, digest: digest("a") });
+
+    await page.setViewportSize({ width: 1400, height: 800 });
+    next = digest("b");
+    await page.getByRole("button", { name: "Edit or check for a new image" }).press("Enter");
+    await page.getByLabel(/^Image/).fill("registry.example.org/probe:2");
+    await page.getByRole("button", { name: "Check image" }).press("Enter");
+    await page.getByRole("status").getByText(digest("a"), { exact: true }).waitFor();
+    await page.getByRole("status").getByText(digest("b"), { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Use checked image" }).press("Enter");
+    expect(active).toMatchObject({ image: "registry.example.org/probe:2", digest: digest("b") });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 30_000);

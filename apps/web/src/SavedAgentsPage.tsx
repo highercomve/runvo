@@ -126,6 +126,7 @@ export function SavedAgentsPage({ client, onNew, onOpen, ...navigation }: Naviga
 function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: string; latest?: SavedAgentVersion; onSaved: (name: string) => void }) {
   const agents = useWatch(() => client.watch("agent.list", {}), [client]);
   const tools = useWatch(() => client.watch("tool.list", {}), [client]);
+  const definitions = useWatch(() => client.watch("tool.definitions", {}), [client]);
   const [basis, setBasis] = useState(latest?.version);
   const [agentName, setName] = useState(name ?? "");
   const [purpose, setPurpose] = useState(latest?.purpose ?? "");
@@ -232,6 +233,7 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
           id="saved-agent-tools"
           value={definition.tools}
           names={tools.is === "ready" ? tools.value : []}
+          definitions={definitions.is === "ready" ? definitions.value : []}
           invalid={false}
           onSet={(value) => set("tools", savedAgentDefinition.shape.tools.safeParse(value).data)}
         />

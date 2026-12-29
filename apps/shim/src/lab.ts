@@ -42,10 +42,10 @@ const shim = startShim({
         },
       }
     : drivers,
-  spawn(command, { cwd, env, helper }) {
+  spawn(command, { cwd, env, helper, path }) {
     const argv = process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [...slow, process.execPath, fake, ...command.slice(1)] : command;
     const hold = helper && process.env.LAB_HOLD_READER ? ["sh", "-c", 'while [ ! -f "$LAB/read-now" ]; do sleep 0.01; done; exec "$@"', "sh"] : [];
-    return spawnWith(changeUser)([...hold, ...argv], { cwd, env: { ...env, CLAUDE_CONFIG_DIR: home, LAB_AGENT: folder } });
+    return spawnWith(changeUser)([...hold, ...argv], { cwd, path, env: { ...env, CLAUDE_CONFIG_DIR: home, LAB_AGENT: folder } });
   },
   processes: () =>
     processesOf(process.getuid?.() ?? -1).filter(({ pid }) => {
