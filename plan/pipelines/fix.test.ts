@@ -9,6 +9,8 @@ if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
 const compiled = pipelineText.compile(parsed.value);
 if (!compiled.ok) throw new Error(JSON.stringify(compiled.problems));
 const steps = compiled.value.steps;
+const validate = pipelineText.read(await Bun.file(join(import.meta.dir, "validate.yml")).text());
+if (!validate.ok) throw new Error(JSON.stringify(validate.problems));
 
 const folders: string[] = [];
 afterEach(() => {
@@ -93,8 +95,8 @@ function fixture() {
   };
   const save = (next = state) => writeFileSync(stateFile, JSON.stringify(next));
   const read = (): typeof state => JSON.parse(readFileSync(stateFile, "utf8"));
-  const run = (id: string, vars: Record<string, string> = {}, cwd = workspace) => {
-    const step = steps.find(({ step }) => step.id === id)?.step;
+  const run = (id: string, vars: Record<string, string> = {}, cwd = workspace, from = steps.map(({ step }) => step)) => {
+    const step = from.find((step) => step.id === id);
     if (step?.type !== "script") throw new Error(`Expected script ${id}`);
     rmSync(output, { force: true });
     rmSync(scratch, { recursive: true, force: true });
@@ -102,9 +104,16 @@ function fixture() {
     const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], { cwd, env: { ...env, PR: "42", ...vars } });
     return { code: result.exitCode, log: result.stdout.toString() + result.stderr.toString() };
   };
-  const fetchReport = () => {
+  const fetchReport = (vars: Record<string, string> = {}) => {
     git(checkout, "checkout", "main");
-    return run("fetch", {}, checkout);
+    return run("fetch", vars, checkout);
+  };
+  /** The first steps of the validation. `onSleep` is what happens at GitHub while it waits. */
+  const beginValidation = (commit: string, onSleep = "") => {
+    writeFileSync(join(root, "sleep"), `#!/bin/sh\n${onSleep}\n`, { mode: 0o700 });
+    git(checkout, "checkout", "main");
+    const scripts = validate.value.steps.flatMap((item) => ("type" in item ? [item] : []));
+    return run("fetch", { COMMIT: commit, GIVEN: "" }, checkout, scripts);
   };
   const fetched = () => JSON.parse(readFileSync(output, "utf8"));
   const patch = () => {
@@ -151,8 +160,40 @@ function fixture() {
     }));
     return run("update", vars);
   };
-  return { origin, base, head, git, state, save, read, fetchReport, fetched, patch, update };
+  return { root, origin, base, head, beginValidation, git, state, save, read, fetchReport, fetched, patch, update };
 }
+
+test("a validation waits until GitHub shows the commit that started it", () => {
+  const f = fixture();
+  f.git(f.origin, "checkout", "topic");
+  f.git(f.origin, "commit", "--allow-empty", "-m", "Newer");
+  const newer = f.git(f.origin, "rev-parse", "HEAD");
+  f.git(f.origin, "checkout", "main");
+  f.save();
+  const later = join(f.root, "later.json");
+  writeFileSync(later, JSON.stringify({ ...f.state, pr: { ...f.state.pr, head: { ...f.state.pr.head, sha: newer } } }));
+  const arrives = `cp ${later} "$GITHUB_FAKE_STATE"; git -C ${f.origin} update-ref refs/pull/42/head ${newer}`;
+  expect(f.beginValidation(newer, arrives)).toMatchObject({ code: 0 });
+  expect(f.fetched().head).toBe(newer);
+});
+
+test("a validation checks the newest commit when the message was about an older one, and gives up if GitHub never agrees", () => {
+  const f = fixture();
+  f.save();
+  expect(f.beginValidation(f.base)).toMatchObject({ code: 0 });
+  expect(f.fetched().head).toBe(f.head);
+  f.git(f.origin, "update-ref", "refs/pull/42/head", f.base);
+  expect(f.beginValidation(f.head)).toMatchObject({ code: 1, log: expect.stringContaining("keeps changing") });
+});
+
+test("a fix for an older commit reserves no round", () => {
+  const f = fixture();
+  f.state.comments = [report(f.head)];
+  f.save();
+  expect(f.fetchReport({ COMMIT: f.base })).toMatchObject({ code: 1, log: expect.stringContaining("newer commit") });
+  expect(f.read().comments).toHaveLength(1);
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
+});
 
 test("R7 selects the newest owner validation even after page 19", () => {
   const f = fixture();

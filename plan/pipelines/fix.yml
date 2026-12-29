@@ -7,6 +7,8 @@ version: 1
 name: Fix a pull request
 inputs:
   pull_request: { type: number, required: true }
+  # The commit that was validated. A validation that stopped before it had one starts nothing here.
+  commit: { type: string, default: "" }
 concurrency: { key: "fix-${{ inputs.pull_request }}", on_conflict: skip }
 workspace:
   connection: public
@@ -23,10 +25,11 @@ steps:
     env:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
+      COMMIT: "${{ inputs.commit }}"
     run: |
       set -eu
       node -e '
-        const { PR, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+        const { PR, COMMIT, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
         const fs = require("fs");
         const ask = async (path, method = "GET", body) => {
           const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/${path}`, {
@@ -40,6 +43,7 @@ steps:
           if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
           const { body, base, head, state } = await ask(`pulls/${PR}`);
           if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main" || state !== "open") throw Error("Only open pull requests from a branch of this repository into main are fixed.");
+          if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
           const path = `issues/${PR}/comments`;
           const rounds = new Set();
           let latest;
