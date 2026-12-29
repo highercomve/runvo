@@ -12,8 +12,8 @@ inputs:
   # Only if the text of the pull request isn't the definition.
   definition: { type: string, default: "" }
   merge: { type: boolean, default: true }
-# Different pull requests side by side. The last step refuses to merge if main moved meanwhile.
-concurrency: { key: "validate-${{ inputs.pull_request }}", on_conflict: queue }
+# Different pull requests side by side. A newer commit of the same one makes the older validation useless. The last step refuses to merge if main moved meanwhile.
+concurrency: { key: "validate-${{ inputs.pull_request }}", on_conflict: cancel_previous }
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
@@ -280,6 +280,8 @@ steps:
           const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
           const report = [
             `## Validation: ${head}`,
+            // plan/pipelines/fix.yml takes only a report about the commit that the pull request has now.
+            `<!-- validated ${HEAD} -->`,
             `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}. Docker tests: ${docker}.`,
             of("not_met").length && `### Not met\n${detail(of("not_met"))}`,
             of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,

@@ -1,0 +1,236 @@
+# Takes what the last validation of a pull request found, fixes what is right, and updates the pull request. The push starts the validation again.
+# Started by itself when "Validate a pull request" fails (a trigger "After another pipeline"), or by hand with the number.
+# An agent may find that a point isn't a fault. Then the owner is asked, and only with a yes that decision becomes part of the definition: otherwise an agent could make its work pass by asking for less.
+# At most two rounds for each pull request. After that a person looks.
+# Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
+version: 1
+name: Fix a pull request
+inputs:
+  pull_request: { type: number, required: true }
+concurrency: { key: "fix-${{ inputs.pull_request }}", on_conflict: skip }
+workspace:
+  connection: public
+  repo: "https://github.com/highercomve/runvo"
+  ref: main
+steps:
+  # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its own change.
+  - id: fetch
+    type: script
+    image: "node:24"
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      PR: "${{ inputs.pull_request }}"
+    run: |
+      set -eu
+      node -e '
+        const { PR, RUNVO_OUTPUT } = process.env;
+        const fs = require("fs");
+        const get = async (path) => {
+          const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/${path}`, { headers: { accept: "application/vnd.github+json" } });
+          if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${path}.`);
+          return answer.json();
+        };
+        (async () => {
+          if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
+          const { body, base, head, state } = await get(`pulls/${PR}`);
+          if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main" || state !== "open") throw Error("Only open pull requests from a branch of this repository into main are fixed.");
+          const comments = [];
+          for (let page = 1; page < 20; page++) {
+            const more = await get(`issues/${PR}/comments?per_page=100&page=${page}`);
+            comments.push(...more);
+            if (more.length < 100) break;
+          }
+          // The repository is public: only what the owner account wrote counts.
+          const ours = comments.filter((one) => one.author_association === "OWNER").map((one) => one.body);
+          const round = ours.filter((text) => text.startsWith("## Fixed after a validation")).length + 1;
+          if (round > 2) throw Error("This pull request was already fixed twice. A person should look at it.");
+          const report = ours.filter((text) => text.startsWith("## Validation: ")).at(-1);
+          if (!report?.includes(`<!-- validated ${head.sha} -->`)) throw Error("There is no finished validation of the newest commit. Validate it first.");
+          if (!report.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
+          fs.writeFileSync("/tmp/base", base.sha);
+          fs.writeFileSync("/tmp/head", head.sha);
+          fs.writeFileSync("/tmp/facts", JSON.stringify({
+            definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
+            report: report.split("<details>")[0].trim(),
+            branch: head.ref, head: head.sha, main: process.argv[1], round,
+          }));
+          fs.copyFileSync("/tmp/facts", RUNVO_OUTPUT);
+        })().catch((error) => { console.error(error.message); process.exit(1); });
+      ' "$(git rev-parse HEAD)"
+      url=https://github.com/highercomve/runvo
+      [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow "$url" main
+      git fetch --quiet "$url" "$(cat /tmp/base)" "+refs/pull/$PR/head:refs/tags/pr-head"
+      [ "$(git rev-parse pr-head)" = "$(cat /tmp/head)" ] || { echo "The pull request changed just now. Start again." >&2; exit 1; }
+      git tag --force pr-base "$(git merge-base "$(cat /tmp/base)" pr-head)" > /dev/null
+      main=$(git rev-parse HEAD)
+      git checkout --quiet --detach pr-head
+      if ! git merge-base --is-ancestor "$main" pr-head; then
+        git -c user.name=Runvo -c user.email=runvo@localhost merge --quiet --no-edit "$main" || { echo "The pull request conflicts with main. Join them first." >&2; exit 1; }
+      fi
+      git tag --force joined > /dev/null
+  # The same words as in feature.yml, so that both share one saved layer.
+  - id: install
+    type: script
+    image: "node:24"
+    reuse: { files: [bun.lock, package.json, "packages/*/package.json", "apps/*/package.json", tests/fakes/package.json] }
+    run: |
+      set -eu
+      npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
+  - id: repair
+    type: agent
+    pick_from: building
+    timeout: 2h
+    prompt: |
+      A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with today's main. Read CLAUDE.md and LAWS.md first.
+      Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
+      - If it is right, fix the cause, with a test that fails without the fix. If only a test was missing, add it and see it fail once with the protection removed.
+      - If it isn't a fault, because the definition, plan/PLAN.md or plan/CONTRACTS.md decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
+      Never make a test weaker, and never change the definition, LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Do nothing beyond the points. Don't commit.
+      Docker isn't available here: name the tests that you couldn't run.
+      Run `bun run fix`, `bun run check` and the tests of the folders you changed, with TMPDIR=/dev/shm. Never write gigabytes to the disk.
+
+      The validation:
+      ${{ steps.fetch.output.report }}
+
+      The definition:
+      ${{ steps.fetch.output.definition }}
+    output_schema:
+      type: object
+      required: [fixed, disputed, open]
+      additionalProperties: false
+      properties:
+        fixed: { type: string, description: "One line for each point that you fixed: its number, what was wrong, which test shows it. Empty if none." }
+        disputed: { type: boolean, description: "true if there is a point that you think is no fault" }
+        open: { type: string, description: "One line for each such point: its number, and why it is no fault, in plain words for the owner. Empty if none." }
+  - id: agree
+    type: approval
+    when: { steps.repair.output.disputed: true }
+    message: "Pull request ${{ inputs.pull_request }}: the agent says that these points of the validation are no faults. Do you agree?"
+    show: [steps.repair.output.open]
+    on_reject: continue
+    interaction: { timeout: 24h, notify: [telegram] }
+  - id: checks
+    fix: { pick_from: building, rounds: 2, prompt: "Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit. Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk, also not to measure something." }
+    parallel:
+      - id: types
+        type: script
+        workspace: read_only
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        retry: 1
+        resources: { memory: 2g }
+        run: bun run check
+      - id: rules
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        retry: 1
+        resources: { memory: 3g }
+        run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens tests/models
+      - id: services
+        type: script
+        image: "node:24"
+        continue_on_error: true
+        retry: 1
+        resources: { memory: 3g }
+        run: |
+          set -e
+          npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+          export PATH="/tmp/bun/node_modules/.bin:$PATH"
+          TMPDIR=/dev/shm bun test --timeout 120000 packages/services
+      - id: programs
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        retry: 1
+        resources: { memory: 4g }
+        run: |
+          set -e
+          TMPDIR=/dev/shm bun test --timeout 120000 packages/agents apps/setup apps/cli apps/server apps/shim
+          bun test tests/setup/update.test.ts
+  # The change leaves the agents' folder as a patch. The step with the token never runs git in a folder that an agent could change.
+  - id: patch
+    type: script
+    image: "node:24"
+    run: |
+      set -eu
+      git add --all
+      if ! git diff --cached --quiet joined -- LAWS.md LAWS.lock lawgate.json tests/laws plan/model; then
+        echo "The change touches the laws. Only the owner may do that." >&2
+        exit 1
+      fi
+      git diff --cached --binary --no-ext-diff --no-textconv joined > /tmp/change.patch
+      find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      mv /tmp/change.patch change.patch
+  - id: update
+    type: script
+    workspace: read_only
+    image: "node:24"
+    secrets: [GITHUB_TOKEN]
+    network: [github.com, api.github.com]
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      PR: "${{ inputs.pull_request }}"
+      BRANCH: "${{ steps.fetch.output.branch }}"
+      HEAD: "${{ steps.fetch.output.head }}"
+      MAIN: "${{ steps.fetch.output.main }}"
+      ROUND: "${{ steps.fetch.output.round }}"
+      FIXED: "${{ steps.repair.output.fixed }}"
+      OPEN: "${{ steps.repair.output.open }}"
+      AGREED: "${{ steps.agree.output }}"
+      CHECKS: "types ${{ steps.types.status }}, rules ${{ steps.rules.status }}, services ${{ steps.services.status }}, programs ${{ steps.programs.status }}"
+    run: |
+      set -eu
+      git check-ref-format "refs/heads/$BRANCH"
+      patch="$PWD/change.patch"
+      agreed=false
+      case "$AGREED" in *'"answer":"approved"'*) agreed=true ;; esac
+      case "$CHECKS" in *failed*|*lost*) echo "The checks still fail: $CHECKS. Nothing was pushed." >&2; exit 1 ;; esac
+      if [ ! -s "$patch" ] && [ "$agreed" = false ]; then
+        echo "Nothing was changed and nothing was decided. A person should look at it." >&2
+        exit 1
+      fi
+      git clone --quiet https://github.com/highercomve/runvo /tmp/repo
+      cd /tmp/repo
+      git config user.name "Sergio Marin"
+      git config user.email "highercomve@users.noreply.github.com"
+      git checkout --quiet -B "$BRANCH" "$HEAD"
+      git merge-base --is-ancestor "$MAIN" HEAD || git merge --quiet --no-edit "$MAIN"
+      [ ! -s "$patch" ] || git apply --index --binary "$patch"
+      # Also without a change: only a new commit starts the validation with what was decided.
+      git commit --quiet --allow-empty -m "Fix what the validation found (round $ROUND)"
+      printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
+      chmod 700 /tmp/askpass
+      cat > /tmp/say.js <<'SCRIPT'
+      const { PR, ROUND, FIXED, OPEN, CHECKS, GITHUB_TOKEN } = process.env;
+      const [what, agreed] = process.argv.slice(2);
+      // Agents wrote these texts: they may neither call a person nor hide something.
+      const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#").slice(0, 20000);
+      const ask = async (path, method, body) => {
+        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/${path}`, {
+          method, headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json" }, ...(body && { body: JSON.stringify(body) }),
+        });
+        if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${method} ${path}.`);
+        return answer.json();
+      };
+      (async () => {
+        if (what === "decision") {
+          const title = `## Decided after a validation (round ${ROUND})`;
+          const { body } = await ask(`pulls/${PR}`, "GET");
+          const text = (body ?? "").replace(/\r/g, "");
+          if (text.includes(title)) return;
+          const at = text.search(/^## Report$/m);
+          const note = `${title}\n\nThe owner agreed that these points are no faults:\n${clean(OPEN)}\n\n`;
+          await ask(`pulls/${PR}`, "PATCH", { body: at < 0 ? `${text}\n\n${note}` : text.slice(0, at) + note + text.slice(at) });
+        } else {
+          const open = !OPEN ? "" : `\n\n${agreed === "true" ? "No faults, the owner agreed" : "The agent calls these no faults, the owner didn\u2019t agree"}:\n${clean(OPEN)}`;
+          await ask(`issues/${PR}/comments`, "POST", { body: `## Fixed after a validation (round ${ROUND})\n\n${clean(FIXED) || "No change."}${open}\n\nChecks: ${CHECKS}` });
+        }
+      })().catch((error) => { console.error(error.message); process.exit(1); });
+      SCRIPT
+      # First the text, then the push: the push starts the validation, which reads the text.
+      [ "$agreed" = false ] || node /tmp/say.js decision
+      GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0 git push --quiet --force-with-lease="refs/heads/$BRANCH:$HEAD" origin "HEAD:refs/heads/$BRANCH" || { echo "The branch changed meanwhile. Nothing was pushed." >&2; exit 1; }
+      node /tmp/say.js comment "$agreed"
+      echo "https://github.com/highercomve/runvo/pull/$PR" | tee "$RUNVO_OUTPUT"
