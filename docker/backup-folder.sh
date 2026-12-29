@@ -12,6 +12,7 @@ backup_folder() {
 backup_folder_error() {
   printf 'Runvo cannot write to the backup folder %s.\n' "$1" >&2
   printf 'Create or mount it, then run: mkdir -p -- %q && ./setup backup-folder %q\n' "$1" "$1" >&2
+  printf 'If the folder is yours but closed for writing, run: chmod u+rwx -- %q && ./setup backup-folder %q\n' "$1" "$1" >&2
   printf 'For a dedicated folder owned by another user, run: sudo chown "$(id -u):$(id -g)" -- %q && ./setup backup-folder %q\n' "$1" "$1" >&2
   printf 'If it is on a read-only disk, mount it read-write or choose a writable folder with ./setup backup-folder /path/to/backups.\n' >&2
   return 1

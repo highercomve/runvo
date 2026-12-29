@@ -140,6 +140,31 @@ test("a new filename is published before the prior backup is removed under a one
   }
 });
 
+test("after a new recovery key the earlier automatic backups are still listed, counted and removed", async () => {
+  const w = fixture();
+  const disk = localBackups(w.location, w.store.snapshotForBackup, () => 10_000_000);
+  try {
+    for (const day of [0, 1, 2]) {
+      w.change(day);
+      await disk.make(input(start + day * 86_400_000));
+    }
+    const other = readRecoveryKey(newRecoveryKey());
+    if (!other.ok) throw new Error("Could not make the second key");
+    writeFileSync(join(w.location.keysDir, "seal"), other.value.seal);
+    const before = disk.inspect(settings);
+    expect(before.files.map(({ source, sealed }) => [source, sealed])).toEqual(Array.from({ length: 3 }, () => ["automatic", true]));
+    expect(before.automaticBytes).toBe(before.totalBytes);
+    // Nothing changed, but no file has the new seal yet.
+    expect(await disk.make(input(start + 3 * 86_400_000))).toMatchObject({ sealed: true });
+    expect(disk.inspect(settings).files).toHaveLength(3);
+    const size = before.files[0]?.size ?? 0;
+    const small = disk.inspect({ ...settings, limitBytes: size * 1.5 }, start + 3 * 86_400_000);
+    expect(small.files.map(({ at }) => at)).toEqual([start + 3 * 86_400_000]);
+  } finally {
+    w.close();
+  }
+});
+
 test("keeps the first oversized backup, pauses automatic backups, and lets the owner back up by hand", async () => {
   const w = fixture();
   let free = 1_000_000;
