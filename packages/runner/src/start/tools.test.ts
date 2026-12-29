@@ -10,7 +10,7 @@ import { makeStepFiles } from "../files";
 import type { RunnerSettings } from "../interfaces";
 import { agentFiles, loginPath } from "./agent-files";
 import { makeContainers, nameOf, type ToolImage, template } from "./containers";
-import { openDocker } from "./docker";
+import { labelsOf, openDocker } from "./docker";
 import { makeGate } from "./gate";
 import { makeImages } from "./images";
 import { createJournal, makeJournal, written } from "./journal";
@@ -620,6 +620,7 @@ COPY --from=build --chmod=644 /probe /tools/no-exec
       await docker(["build", "--label", label, "--target", "clean", "-t", tag + "-clean", folder]);
       await docker(["build", "--label", label, "-t", tag, folder]);
       await docker(["pull", helper]);
+      const step = await docker(["image", "inspect", "--format", "{{index .RepoDigests 0}}", base]);
       const image = await docker(["image", "inspect", "--format", "{{.Id}}", tag]);
       const config = { ...settings(installation, folder), helperImage: helper };
       const api = openDocker(config.dockerSocket);
@@ -642,7 +643,7 @@ COPY --from=build --chmod=644 /probe /tools/no-exec
       await expect(checkToolImage(image, ["no-exec"])).rejects.toThrow("could not run");
       await expect(checkToolImage(base, ["probe"])).rejects.toThrow("/tools");
       const definition = savedTool.parse({ id: "probe", image: "example.org/probe:1", digest: `example.org/probe@${clean}`, commands: ["probe"], hosts: [], enabled: true });
-      const specWithTool = { ...spec({ tools: [{ tool: "probe", definition }], script: "probe && ! touch /opt/runvo/tools/probe/cannot-write" }), image: base };
+      const specWithTool = { ...spec({ tools: [{ tool: "probe", definition }], script: "probe && ! touch /opt/runvo/tools/probe/cannot-write" }), image: step };
       const containers = makeContainers(config, helper);
       const container = await containers.create(specWithTool, "none", [], undefined, undefined, [{ tool: "probe", image: clean }]);
       await containers.start(container);
@@ -716,6 +717,23 @@ COPY --from=build --chmod=644 /probe /tools/no-exec
 const {exitCode} = Bun.spawnSync(["/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "/bin/sh", "-ec", start.env.TEST_TOOL_COMMAND], {env:{...process.env, ...start.env, PATH:start.toolPath ?? process.env.PATH}, stdout:"inherit", stderr:"inherit"});
 if (exitCode) process.exit(exitCode);
 await Bun.write(${JSON.stringify(`${SHIM_FOLDER}/${SHIM_FILES.spool}`)}, '{"number":1,"at":1,"is":"finished","output":"done"}\\n');`;
+        // The real runner is root, and so is the shim that reads its files.
+        const give = (owner: number) =>
+          docker([
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--label",
+            label,
+            "--mount",
+            `type=bind,src=${run},dst=/run-folder`,
+            base,
+            "chown",
+            "-R",
+            `${owner}:${runtime.agent.serverGroup}`,
+            "/run-folder",
+          ]);
         const runner = makeRunner({
           journal,
           gate,
@@ -725,7 +743,8 @@ await Bun.write(${JSON.stringify(`${SHIM_FOLDER}/${SHIM_FILES.spool}`)}, '{"numb
             async create(launch, network, mounts, proxy, signIn, tools) {
               const mounted = tools?.map((tool) => ({ ...tool, image: clean }));
               if (launch.kind !== "agent") return containers.create(launch, network, mounts, proxy, signIn, mounted);
-              const body = template(launch, network, mounts, config.labels, proxy, signIn, mounted);
+              await give(0);
+              const body = template(launch, network, mounts, labelsOf(config), proxy, signIn, mounted);
               const { Id } = await api.ask<{ Id: string }>("POST", "/containers/create?name=" + nameOf(launch.execution), { ...body, Entrypoint: ["bun", "-e", shim] });
               return Id;
             },
@@ -760,25 +779,36 @@ await Bun.write(${JSON.stringify(`${SHIM_FOLDER}/${SHIM_FILES.spool}`)}, '{"numb
         const agentLogin = { id: loginId(), folder: loginPath(agentExecution) };
         await mkdir(join(home, agentLogin.folder), { recursive: true });
         await accept(agentExecution, agentLogin.id, "claude", agentLogin.folder);
-        await runner.set_allowed_images([base], 1, [{ name: "probe", digest: definition.digest, enabled: true }]);
+        await runner.set_allowed_images([step], 1, [{ name: "probe", digest: definition.digest, enabled: true }]);
         const useLogin = 'test "$(probe whoami)" = probe-user && mkdir "$HOME/.config/other" && ! touch "$HOME/.config/probe/unexpected"';
         const noLogin = '! command -v probe && test ! -e "$HOME/.config/probe"';
         for (const agent of [false, true]) {
           for (const selected of [false, true]) {
             const script = selected ? useLogin : noLogin;
             const tools = selected ? [selection] : [];
+            const owner = `run/${agent}-${selected}`;
             const launch = spec(
               agent
-                ? { kind: "agent", image: "agent", script: undefined, agent: { agent: "claude", permissions: "allow", callLimit: 5 }, login: agentLogin, env: { TEST_TOOL_COMMAND: script }, tools }
-                : { script, image: base, tools },
+                ? {
+                    owner,
+                    kind: "agent",
+                    image: "agent",
+                    script: undefined,
+                    agent: { agent: "claude", permissions: "allow", callLimit: 5 },
+                    login: agentLogin,
+                    env: { TEST_TOOL_COMMAND: script },
+                    tools,
+                  }
+                : { owner, script, image: step, tools },
             );
-            expect(await runner.launch(launch)).toMatchObject({ admitted: true });
+            expect(await runner.launch(launch)).toEqual({ admitted: true });
             let facts = await runner.inspect(launch.execution);
             for (const until = Date.now() + 10_000; Date.now() < until && facts?.state !== "over" && facts?.state !== "never_started"; ) {
               await Bun.sleep(30);
               facts = await runner.inspect(launch.execution);
             }
             expect(facts).toMatchObject({ state: "over", ending: { success: true } });
+            await give(process.getuid?.() ?? 0);
             await runner.cleanup(launch.execution, "saved", "nothing");
           }
         }
@@ -792,6 +822,8 @@ await Bun.write(${JSON.stringify(`${SHIM_FOLDER}/${SHIM_FILES.spool}`)}, '{"numb
       if (containers) await docker(["rm", "-fv", ...containers.split(/\s+/)], true);
       await docker(["rmi", tag, tag + "-clean"], true);
       await docker(["volume", "rm", volume], true);
+      // Docker leaves folders there that only root can open.
+      await docker(["run", "--rm", "--network", "none", "--label", label, "--mount", `type=bind,src=${folder},dst=/clean`, base, "find", "/clean", "-mindepth", "1", "-delete"], true);
       await rm(folder, { recursive: true, force: true });
     }
   },
