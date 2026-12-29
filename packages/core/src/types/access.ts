@@ -5,6 +5,10 @@ import type { Actor } from "./runs";
 /** Every action of the app by name. `api.ts` must describe each one, and `AccessTable` must decide on each one, or it doesn't compile. */
 export type Action =
   | "project.list"
+  | "project.setup"
+  | "project.setup_look"
+  | "project.setup_preview"
+  | "project.setup_save"
   | "project.save"
   | "project.delete"
   | "project.footer.save"

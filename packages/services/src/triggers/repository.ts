@@ -6,6 +6,7 @@ import {
   confirmPostingText,
   type EventProvider,
   exactJson,
+  type InputRule,
   id,
   inputsOf,
   isCommitSha,
@@ -70,6 +71,20 @@ export function configured(tx: ReadTx, kind: EventProvider, name: string) {
     .find((row) => row.removedAt === undefined);
 }
 
+export function repositoryTriggerSettings(tx: ReadTx, kind: EventProvider, raw: Record<string, unknown>, rules: Record<string, InputRule>, previousPaths?: unknown) {
+  const { rotate = false, ...value } = raw;
+  const { name, settings: schema } = providers[kind];
+  const parsed = schema.safeParse(value);
+  if (!parsed.success || typeof rotate !== "boolean") return refuse("invalid", `Check the ${kind === "github" ? "repository" : "project path"}, ${name} connection, filters and input mappings.`);
+  const settings = parsed.data;
+  if (!configured(tx, kind, settings.connection)) return refuse("invalid", `Choose a saved ${name} connection.`);
+  const previous = record(previousPaths);
+  if (Object.entries(settings.paths).some(([name, source]) => !Object.hasOwn(rules, name) && !(rotate && previous[name] === source))) {
+    return refuse("invalid", "Map only inputs that belong to this pipeline.");
+  }
+  return ok({ settings, rotate });
+}
+
 export function active(tx: ReadTx, triggerId: TriggerId) {
   const trigger = tx.table("triggers").get(triggerId);
   if (!trigger || !repositoryHook(trigger.kind) || !trigger.on || trigger.removedAt !== undefined) return undefined;
@@ -94,10 +109,13 @@ function compareSettings(tx: ReadTx, kind: EventProvider, trigger: Row<"triggers
     url.password
   )
     return undefined;
-  return { credentials, repository, filter, paths, saved, delivery };
+  const sameRepository = "sameRepository" in filter && filter.sameRepository === true;
+  const baseBranch = "baseBranch" in filter && typeof filter.baseBranch === "string" ? filter.baseBranch : undefined;
+  const event = sameRepository ? { ...delivery.event, repository: { ...delivery.event.repository, url: `${url.origin}/${repository}` } } : delivery.event;
+  return { credentials, repository, filter, paths, saved, delivery: { ...delivery, event }, sameRepository, baseBranch };
 }
 
-export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, publicHooksAddress }: Ports, all: () => Services) {
+export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, publicHooksAddress, hooksAddress }: Ports, all: () => Services) {
   const isOwner = (tx: ReadTx, who: Caller, action: "trigger.text_review" | "trigger.decide_text") =>
     !who.key && (who.entry === "app" || who.entry === "public_app") && accessRules.can(who, action, { owner: ownerOf(tx)?.id }) === "yes";
 
@@ -122,48 +140,41 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
   }
 
   const hooks = {
-    save(kind: EventProvider, who: Caller, { id: existing, pipeline: pipelineId, on, settings: raw }: Operations["trigger.save"]["in"]) {
-      const { rotate = false, ...value } = raw;
-      const { name, settings: schema } = providers[kind];
-      const parsed = schema.safeParse(value);
-      if (!parsed.success || typeof rotate !== "boolean") return refuse("invalid", `Check the ${kind === "github" ? "repository" : "project path"}, ${name} connection, filters and input mappings.`);
+    saveIn(tx: Tx, kind: EventProvider, who: Caller, { id: existing, pipeline: pipelineId, on, settings: raw }: Operations["trigger.save"]["in"]) {
+      const { name } = providers[kind];
       if (!vault) return refuse("unavailable", "The master key is unavailable.");
-      const settings = parsed.data;
-      return store.change((tx) => {
-        const pipeline = tx.table("pipelines").get(pipelineId);
-        if (!pipeline || pipeline.removedAt !== undefined || !projectOf(tx, pipeline.project)) return refuse("not_found", "There is no such pipeline.");
-        const before = existing ? tx.table("triggers").get(existing) : undefined;
-        if (existing && (!before || before.kind !== kind || before.pipeline !== pipelineId || before.removedAt !== undefined)) return refuse("not_found", `There is no such ${name} trigger.`);
-        if (!configured(tx, kind, settings.connection)) return refuse("invalid", `Choose a saved ${name} connection.`);
-        const rules = tx.table("pipeline_versions").get(`${pipelineId}/${pipeline.version}`)?.compiled.pipeline.inputs ?? {};
-        const previous = record(before?.settings.paths);
-        if (Object.entries(settings.paths).some(([name, source]) => !Object.hasOwn(rules, name) && !(rotate && previous[name] === source))) {
-          return refuse("invalid", "Map only inputs that belong to this pipeline.");
-        }
-        const triggerId = before?.id ?? id<"trigger">().parse(clock.newId());
-        const credential = rotate || !before?.httpProof ? clock.secret() : undefined;
-        const version = (before?.httpProof?.version ?? 0) + 1;
-        const row: Row<"triggers"> = {
-          id: triggerId,
-          pipeline: pipelineId,
-          project: pipeline.project,
-          kind,
-          on: on ?? before?.on ?? true,
-          settings,
-          by: before?.by ?? who.actor,
-          httpProof: credential ? { sealed: vault.seal(credential, triggerId, version), version } : before?.httpProof,
-          recovery:
-            before?.settings.repository === settings.repository && before.settings.connection === settings.connection
-              ? ((on === true ? recoveryAfterEnable(before, clock.now()) : before.recovery) ?? { since: clock.now() })
-              : { since: clock.now(), gap: before?.recovery?.gap },
-          githubConnected: !credential && before?.settings.repository === settings.repository && before.settings.connection === settings.connection ? before.githubConnected : undefined,
-          githubRevision: (before?.githubRevision ?? 0) + 1,
-        };
-        if (before) tx.table("triggers").replace(before, row);
-        else tx.table("triggers").add(row);
-        changed(tx, clock.now(), "triggers", who.actor);
-        return ok({ row, credential });
-      });
+      const pipeline = tx.table("pipelines").get(pipelineId);
+      if (!pipeline || pipeline.removedAt !== undefined || !projectOf(tx, pipeline.project)) return refuse("not_found", "There is no such pipeline.");
+      const before = existing ? tx.table("triggers").get(existing) : undefined;
+      if (existing && (!before || before.kind !== kind || before.pipeline !== pipelineId || before.removedAt !== undefined)) return refuse("not_found", `There is no such ${name} trigger.`);
+      const rules = tx.table("pipeline_versions").get(`${pipelineId}/${pipeline.version}`)?.compiled.pipeline.inputs ?? {};
+      const checked = repositoryTriggerSettings(tx, kind, raw, rules, before?.settings.paths);
+      if (!checked.ok) return checked;
+      const { settings, rotate } = checked.value;
+      const triggerId = before?.id ?? id<"trigger">().parse(clock.newId());
+      const credential = rotate || !before?.httpProof ? clock.secret() : undefined;
+      const version = (before?.httpProof?.version ?? 0) + 1;
+      const row: Row<"triggers"> = {
+        id: triggerId,
+        pipeline: pipelineId,
+        project: pipeline.project,
+        kind,
+        on: on ?? before?.on ?? true,
+        settings,
+        by: before?.by ?? who.actor,
+        httpProof: credential ? { sealed: vault.seal(credential, triggerId, version), version } : before?.httpProof,
+        recovery:
+          before?.settings.repository === settings.repository && before.settings.connection === settings.connection
+            ? ((on === true ? recoveryAfterEnable(before, clock.now()) : before.recovery) ?? { since: clock.now() })
+            : { since: clock.now(), gap: before?.recovery?.gap },
+        githubConnected: !credential && before?.settings.repository === settings.repository && before.settings.connection === settings.connection ? before.githubConnected : undefined,
+        githubDelivery: !credential && before?.settings.repository === settings.repository && before.settings.connection === settings.connection ? before.githubDelivery : undefined,
+        githubRevision: (before?.githubRevision ?? 0) + 1,
+      };
+      if (before) tx.table("triggers").replace(before, row);
+      else tx.table("triggers").add(row);
+      changed(tx, clock.now(), "triggers", who.actor);
+      return ok({ row, credential });
     },
 
     async accept(
@@ -190,6 +201,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         return authentic && secret && found ? { ...found, secret } : undefined;
       });
       if (!accepted || !vault) return undefined;
+      const origin = (publicHooksAddress ? publicHooksAddress() : hooksAddress)?.replace(/\/$/, "");
       const json = readBody();
       const provider = providers[kind];
       const parsed = readEvent(kind, headers, json);
@@ -244,9 +256,13 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         const throughPublicAddress = !fetched && connected && (ping || parsed.ok) && (!previous || recovery?.fetchedOnly);
         const hadNotice = recovery?.fetchedOnly !== undefined;
         if (throughPublicAddress && recovery) recovery = { ...recovery, publicAt: at, fetchedOnly: undefined, fastChecks };
-        if (connected && (!trigger.githubConnected || recovery !== trigger.recovery)) {
-          tx.table("triggers").replace(trigger, { ...trigger, githubConnected: true, recovery });
-          if (!trigger.githubConnected || hadNotice) changed(tx, at, "triggers");
+        const proofVersion = trigger.httpProof?.version;
+        const provesAddress = kind === "github" && !fetched && origin && proofVersion !== undefined && (ping || event);
+        const githubDelivery = provesAddress ? { origin, proofVersion } : trigger.githubDelivery;
+        const newDelivery = !Bun.deepEquals(githubDelivery, trigger.githubDelivery);
+        if (connected && (!trigger.githubConnected || newDelivery || recovery !== trigger.recovery)) {
+          tx.table("triggers").replace(trigger, { ...trigger, githubConnected: true, githubDelivery, recovery });
+          if (!trigger.githubConnected || newDelivery || hadNotice) changed(tx, at, "triggers");
         }
         const recovered = recovery?.pending?.[receipt];
         if (fetched && !recovered) return undefined;
@@ -487,7 +503,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       });
       if (!loaded || !vault) return undefined;
       if ("ok" in loaded) return loaded;
-      const { row, kind, provider, credentials, repository, delivery, filter, paths, revision } = loaded;
+      const { row, kind, provider, credentials, repository, delivery, filter, paths, revision, sameRepository, baseBranch } = loaded;
       const event = delivery.event;
       const push = event.kind === "pr" && event.action === "updated" && !delivery.textEdit;
       const prComment = event.kind === "comment" && event.subject?.kind === "pr";
@@ -608,6 +624,11 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           if (savedEvent && !delivery.verifiedCommit) tx.table("trigger_events").replace(savedEvent, { ...savedEvent, payload: JSON.stringify({ ...delivery, verifiedCommit: commit }) });
         }
         if (facts.identity === undefined) return retry(`${provider.name} did not identify the connected account.`);
+        if (kind === "github" && mergeRequest && (sameRepository || baseBranch)) {
+          if (!facts.sourceRepositoryId || (baseBranch && !facts.baseBranch)) return retry("GitHub did not verify the pull request repository and target branch.");
+          if (sameRepository && facts.sourceRepositoryId !== event.repository.id) return finish({ state: "refused", problem: "Pull requests from forks are not supported by this trigger." });
+          if (baseBranch && facts.baseBranch !== baseBranch) return finish({ state: "skipped", problem: "The pull request targets another branch." });
+        }
         if (!review && unavailable) return retry(`Runvo could not reach ${provider.name}. Try again.`);
         if (gitlab && mergeRequest && !branch && !(review && current.outside)) return retry("GitLab did not verify the merge request’s branch.");
         if (

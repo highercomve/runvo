@@ -35,18 +35,22 @@ export function githubApi(address: string) {
   return address === "https://github.com" ? "https://api.github.com" : `${address}/api/v3`;
 }
 
-export async function githubRepositoryId(address: string, path: string, token?: string) {
+export async function githubRepository(address: string, path: string, token?: string) {
   try {
     const response = await fetch(`${githubApi(address)}/repos${path}`, {
       headers: { Accept: "application/vnd.github+json", ...(token && { Authorization: `Bearer ${token}` }) },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    const repo = await responseObject(response, exactJson);
-    return providerId(repo.id) ? repo.id : undefined;
+    return await responseObject(response, exactJson);
   } catch {
     return undefined;
   }
+}
+
+export async function githubRepositoryId(address: string, path: string, token?: string) {
+  const repo = await githubRepository(address, path, token);
+  return providerId(repo?.id) ? repo.id : undefined;
 }
 
 const loginFields = "login __typename ... on User { databaseId } ... on Bot { databaseId }";
@@ -109,6 +113,7 @@ export async function githubFacts(address: string, token: string, repository: st
   ]);
   if (repo.id !== event.repository.id) return undefined;
   const head = record(record(pull).head);
+  const base = record(record(pull).base);
   const source = record(head.repo).id;
   const sourceRepositoryId = providerId(source) ? source : undefined;
   const branch = typeof head.ref === "string" && isValidGitRef(head.ref) ? head.ref : undefined;
@@ -169,6 +174,7 @@ export async function githubFacts(address: string, token: string, repository: st
   );
   return {
     sourceRepositoryId,
+    baseBranch: typeof base.ref === "string" ? base.ref : undefined,
     branch,
     resolvedCommit,
     authors,

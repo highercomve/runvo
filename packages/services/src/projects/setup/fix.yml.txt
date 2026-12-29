@@ -1,0 +1,297 @@
+version: 1
+name: Fix a pull request
+inputs:
+  pull_request: { type: number, required: true }
+  # The commit that was validated. A validation that stopped before it had one starts nothing here.
+  validated: { type: boolean, default: false }
+  validation_body: { type: string, default: "" }
+  commit: { type: string, default: "" }
+concurrency: { key: "fix-${{ inputs.pull_request }}", on_conflict: skip }
+workspace:
+  connection: __CONNECTION__
+  repo: "__REPO_URL__"
+  ref: __BASE_YAML__
+steps:
+  # Reserve a round before starting any repair. The concurrency key serializes these reservations.
+  - id: fetch
+    type: script
+    image: __SCRIPT_IMAGE__
+    workspace: none
+    __CREDENTIAL__
+    network: __API_NETWORK__
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      PR: "${{ inputs.pull_request }}"
+      BASE_BRANCH: __BASE_YAML__
+      OWNER_ACCOUNT: __OWNER_ACCOUNT__
+      VALIDATED: "${{ inputs.validated }}"
+      VALIDATION_BODY: "${{ inputs.validation_body }}"
+      COMMIT: "${{ inputs.commit }}"
+    run: |
+      set -eu
+      __LOGIN__
+      node -e '
+        const { PR, COMMIT, VALIDATED, VALIDATION_BODY, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+        const fs = require("fs");
+        const ask = async (path, method = "GET", body) => {
+          const answer = await fetch(`__API__/${path}`, {
+            method, redirect: "error", headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+            ...(body && { body: JSON.stringify(body) }),
+          });
+          if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${path}.`);
+          return answer.json();
+        };
+        (async () => {
+          if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
+          const { body, base, head, state } = await ask(`pulls/${PR}`);
+          if (head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || base.ref !== process.env.BASE_BRANCH || state !== "open") throw Error("Only open pull requests from a branch of this repository into the chosen target branch are fixed.");
+          if (!/^[a-f0-9]{40}$/.test(head.sha)) throw Error("GitHub did not verify the commits.");
+          if (VALIDATED === "true" && (body ?? "") !== VALIDATION_BODY) throw Error("The pull request text changed. Its own validation comes first.");
+          if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
+          const path = `issues/${PR}/comments`;
+          const owner = process.env.OWNER_ACCOUNT;
+          if (!owner) throw Error("Set the GitHub owner account ID before fixing a pull request.");
+          const rounds = new Set();
+          const validated = `<!-- validated ${head.sha} -->`;
+          let latest;
+          for (let page = 1; ; page++) {
+            const more = await ask(`${path}?per_page=100&page=${page}`);
+            // GitHub returns comments in ascending ID order.
+            for (const { user, body: text } of more) {
+              if (String(user?.id) !== owner || typeof text !== "string") continue;
+              const round = /^## (?:Started a fix|Fixed) after a validation \(round ([12])\)(?:\r?\n|$)/.exec(text);
+              if (round) rounds.add(Number(round[1]));
+              if (text.startsWith("## Validation: ") && text.split(/\r?\n/)[2] === validated) latest = text;
+            }
+            if (more.length < 100) break;
+          }
+          const round = Math.max(0, ...rounds) + 1;
+          if (round > 2) throw Error("This pull request already started two fix rounds. A person should look at it.");
+          if (!latest) throw Error("There is no finished validation of the newest commit. Validate it first.");
+          if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
+          const report = latest.split("<details>")[0].trim();
+          const findings = [...report.matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
+          const checks = /^\d+ of \d+ requirements met, .*? Checks: (.*?)\. (?:Commit status|Docker tests): (.*?)\./m.exec(report);
+          for (const check of checks?.[1].split(", ") ?? []) {
+            const problem = /^(.*?) (failed|lost|skipped)$/.exec(check);
+            if (problem) findings.push([problem[1], check]);
+          }
+          if (checks?.[2] === "failed") findings.push(["Commit status", "Commit status failed"]);
+          await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
+          if (round === 2) console.log("This is the last fix round. A person should look at anything still unresolved.");
+          fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
+            definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
+            body: body ?? "", report, findings, branch: head.ref, head: head.sha, round,
+          }));
+        })().catch((error) => { console.error(error.message); process.exit(1); });
+      '
+  # Leaves the pull request joined with the target branch, and the tags pr-base and pr-head for its own change.
+  - id: checkout
+    type: script
+    image: __SCRIPT_IMAGE__
+    __CREDENTIAL__
+    network: __GIT_NETWORK__
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      PR: "${{ inputs.pull_request }}"
+      BASE_BRANCH: __BASE_YAML__
+      HEAD: "${{ steps.fetch.output.head }}"
+    run: |
+      set -eu
+      __LOGIN__
+      printf '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
+      chmod 700 /tmp/askpass
+      export GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0
+      url=__REPO_URL__
+      destination="$PWD"
+      cd "$(mktemp -d)"
+      git -c core.hooksPath=/dev/null -c http.followRedirects=false clone --quiet --no-checkout "$url" repo
+      cd repo
+      for wait in 5 10 15 30 0; do
+        git -c http.followRedirects=false fetch --quiet "$url" "+refs/heads/$BASE_BRANCH:refs/tags/pr-target" "+refs/pull/$PR/head:refs/tags/pr-head"
+        [ "$(git rev-parse pr-head)" = "$HEAD" ] && break
+        [ "$wait" != 0 ] || { echo "The pull request changed. Start again." >&2; exit 1; }
+        sleep "$wait"
+      done
+      unset GITHUB_TOKEN GIT_ASKPASS
+      git tag --force pr-base "$(git merge-base pr-target pr-head)" > /dev/null
+      main=$(git rev-parse pr-target)
+      git -c core.hooksPath=/dev/null checkout --quiet --detach pr-head
+      if ! git merge-base --is-ancestor "$main" pr-head; then
+        git -c core.hooksPath=/dev/null -c user.name=__NAME_SHELL__ -c user.email=__EMAIL_SHELL__ merge --quiet --no-edit "$main" || { echo "The pull request conflicts with the target branch. Join them first." >&2; exit 1; }
+      fi
+      git tag --force joined > /dev/null
+      printf '%s' "$main" > "$RUNVO_OUTPUT"
+      find "$destination" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      find . -mindepth 1 -maxdepth 1 -exec mv -- {} "$destination/" \;
+__INSTALL__
+  - id: repair
+    type: agent
+    pick_from: __MODELS__
+    timeout: 2h
+    prompt: |
+      A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with the target branch. Read the repository instructions.
+      Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
+      - If it is right, fix the cause, with a test that fails without the fix. If only a test was missing, add it and see it fail once with the protection removed.
+      - If it isn't a fault, because the definition or the project documentation decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
+      - If a real fault or a failed check remains unresolved, say why in "unresolved". Only "open" goes to the owner for a no-fault decision.
+      Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
+      Keep these paths untouched: __PROTECTED_PROMPT__. Keep the definition and tests intact. Leave changes uncommitted.
+      Run the relevant project tests and name any checks you could not run.
+      Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
+
+      The validation:
+      ${{ steps.fetch.output.report }}
+
+      The definition:
+      ${{ steps.fetch.output.definition }}
+    output_schema:
+      type: object
+      required: [fixed, disputed, open, unresolved]
+      additionalProperties: false
+      properties:
+        fixed: { type: string, description: "One line for each point that you fixed: its number, what was wrong, which test shows it. Empty if none." }
+        disputed: { type: boolean, description: "true if there is a point that you think is no fault" }
+        open: { type: string, description: "One line for each such point: its number, and why it is no fault, in plain words for the owner. Empty if none." }
+        unresolved: { type: string, description: "One line for each real fault or failed check left unresolved, with its number or name and why. Empty if none." }
+  - id: agree
+    type: approval
+    when: { steps.repair.output.disputed: true }
+    message: "Pull request ${{ inputs.pull_request }}: the agent says that these points of the validation are no faults. Do you agree?"
+    show: [steps.repair.output.open]
+    on_reject: continue
+    interaction: { timeout: 24h }
+  - id: decision
+    type: script
+    when: { steps.agree.output.answer: approved }
+    workspace: none
+    image: __SCRIPT_IMAGE__
+    __CREDENTIAL__
+    network: __API_NETWORK__
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      PR: "${{ inputs.pull_request }}"
+      ROUND: "${{ steps.fetch.output.round }}"
+      HEAD: "${{ steps.fetch.output.head }}"
+      BASE_BRANCH: __BASE_YAML__
+      BODY: "${{ steps.fetch.output.body }}"
+      OPEN: "${{ steps.repair.output.open }}"
+    run: |
+      set -eu
+      __LOGIN__
+      node -e '
+        const { PR, ROUND, HEAD, BODY, OPEN, GITHUB_TOKEN } = process.env;
+        const ask = async (method, body) => {
+          const answer = await fetch(`__API__/pulls/${PR}`, {
+            method, redirect: "error", headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+            ...(body && { body: JSON.stringify(body) }),
+          });
+          if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${method} pulls/${PR}.`);
+          return answer.json();
+        };
+        (async () => {
+          const { body, head, base, state } = await ask("GET");
+          if (state !== "open" || head.sha !== HEAD || head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || base.ref !== process.env.BASE_BRANCH) throw Error("The pull request changed before the decision could be saved.");
+          const text = (body ?? "").replace(/\r/g, "");
+          const at = text.search(/^## Report$/m);
+          const open = OPEN.replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#").slice(0, 20000);
+          const note = `## Decided after a validation (round ${ROUND})\n\nThe owner agreed that these points are no faults:\n${open}\n\n`;
+          if ((at < 0 ? text : text.slice(0, at)).includes(note)) return;
+          if ((body ?? "") !== BODY) throw Error("The pull request text changed before the decision could be saved.");
+          await ask("PATCH", { body: at < 0 ? `${text}\n\n${note}` : text.slice(0, at) + note + text.slice(at) });
+        })().catch((error) => { console.error(error.message); process.exit(1); });
+      '
+__CHECKS__
+  - id: patch
+    type: script
+    image: __SCRIPT_IMAGE__
+    run: |
+      set -eu
+      git add --all
+      if ! git --literal-pathspecs diff --cached --quiet joined -- __PROTECTED_SHELL__; then
+        echo "The change touches protected paths. Only the owner may change them." >&2
+        exit 1
+      fi
+      git diff --cached --binary --no-ext-diff --no-textconv joined > /tmp/change.patch
+      find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      mv /tmp/change.patch change.patch
+  - id: update
+    type: script
+    workspace: read_only
+    image: __SCRIPT_IMAGE__
+    __CREDENTIAL__
+    network: __GIT_NETWORK__
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      PR: "${{ inputs.pull_request }}"
+      BRANCH: "${{ steps.fetch.output.branch }}"
+      HEAD: "${{ steps.fetch.output.head }}"
+      MAIN: "${{ steps.checkout.output }}"
+      ROUND: "${{ steps.fetch.output.round }}"
+      FIXED: "${{ steps.repair.output.fixed }}"
+      OPEN: "${{ steps.repair.output.open }}"
+      UNRESOLVED: "${{ steps.repair.output.unresolved }}"
+      FINDINGS: "${{ steps.fetch.output.findings }}"
+      CHECK_REPAIR_1: "${{ steps.checks-fix-1.output }}"
+      CHECK_REPAIR_2: "${{ steps.checks-fix-2.output }}"
+      AGREED: "${{ steps.agree.output }}"
+      CHECKS: __CHECK_STATUS__
+      PATCH_STATUS: "${{ steps.patch.status }}"
+    run: |
+      set -eu
+      __LOGIN__
+      patch="$PWD/change.patch"
+      test -f "$patch" && test ! -L "$patch"
+      agreed=false
+      case "$AGREED" in *'"answer":"approved"'*) agreed=true ;; esac
+      case "$CHECKS, " in *" failed, "*|*" lost, "*) echo "The checks still fail: $CHECKS. Nothing was pushed." >&2; exit 1 ;; esac
+      if [ "$PATCH_STATUS" != succeeded ]; then
+        echo "The patch step did not succeed. Nothing was pushed." >&2
+        exit 1
+      fi
+      if [ ! -s "$patch" ] && [ "$agreed" = false ]; then
+        echo "Nothing was changed and nothing was decided. A person should look at it." >&2
+        exit 1
+      fi
+      work=$(mktemp -d)
+      cd "$work"
+      git check-ref-format "refs/heads/$BRANCH"
+      printf '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
+      chmod 700 /tmp/askpass
+      export GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0
+      git -c core.hooksPath=/dev/null -c http.followRedirects=false clone --quiet --no-checkout __REPO_URL__ repo
+      cd repo
+      git config user.name __NAME_SHELL__
+      git config user.email __EMAIL_SHELL__
+      git -c core.hooksPath=/dev/null checkout --quiet -B "$BRANCH" "$HEAD"
+      # Keep the tested merge and the repair together in one commit on the PR branch.
+      git merge-base --is-ancestor "$MAIN" HEAD || git -c core.hooksPath=/dev/null merge --quiet --no-ff --no-commit "$MAIN"
+      baseline=$(git write-tree)
+      [ ! -s "$patch" ] || git apply --index --binary "$patch"
+      git --literal-pathspecs diff --cached --quiet "$baseline" -- __PROTECTED_SHELL__ || { echo "The patch changes protected paths." >&2; exit 1; }
+      # Also without a change: only a new commit starts the validation with what was decided.
+      git -c core.hooksPath=/dev/null commit --quiet --allow-empty -m "Fix what the validation found (round $ROUND)"
+      cat > /tmp/say.js <<'SCRIPT'
+      const { PR, ROUND, FIXED, OPEN, UNRESOLVED, FINDINGS, CHECK_REPAIR_1, CHECK_REPAIR_2, CHECKS, GITHUB_TOKEN } = process.env;
+      const agreed = process.argv[2];
+      // Agents wrote these texts: they may neither call a person nor hide something.
+      const clean = (text, limit = 20000) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#").slice(0, limit);
+      (async () => {
+        const open = !OPEN ? "" : `\n\n${agreed === "true" ? "No faults, the owner agreed" : "The agent calls these no faults, the owner didn\u2019t agree"}:\n${clean(OPEN)}`;
+        const repairs = [CHECK_REPAIR_1, CHECK_REPAIR_2].filter(Boolean).map((text) => JSON.parse(text))
+          .filter(({ fixed, why }) => fixed && why).map(({ why }) => why);
+        const covered = new Set([FIXED, OPEN, UNRESOLVED].flatMap((text) => text.split("\n")).map((line) => line.split(":", 1)[0].trim().toLowerCase()));
+        const missing = JSON.parse(FINDINGS).filter(([id]) => !covered.has(id.toLowerCase())).map(([id, title]) => `${id}: ${title} (no resolution reported)`);
+        const unresolved = [UNRESOLVED, ...missing].filter(Boolean).join("\n");
+        const fixed = [clean(FIXED), ...repairs.map((why) => `Check repair: ${clean(why, 1000)}`)].filter(Boolean).join("\n");
+        const left = unresolved ? `\n\nUnresolved:\n${clean(unresolved)}` : "";
+        const answer = await fetch(`__API__/issues/${PR}/comments`, {
+          method: "POST", redirect: "error", headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+          body: JSON.stringify({ body: `## Fixed after a validation (round ${ROUND})\n\n${fixed || "No change."}${open}${left}\n\nChecks: ${CHECKS}` }),
+        });
+        if (!answer.ok) throw Error(`GitHub answered ${answer.status} to POST issues/${PR}/comments.`);
+      })().catch((error) => { console.error(error.message); process.exit(1); });
+      SCRIPT
+      GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null -c http.followRedirects=false push --quiet --force-with-lease="refs/heads/$BRANCH:$HEAD" origin "HEAD:refs/heads/$BRANCH" || { echo "The branch changed meanwhile. Nothing was pushed." >&2; exit 1; }
+      node /tmp/say.js "$agreed"
+      echo "__REPO_URL__/pull/$PR" | tee "$RUNVO_OUTPUT"

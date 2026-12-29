@@ -1375,10 +1375,13 @@ test.each(["valid", "record", "guid", "event", "other guid", "other event", "hoo
       fetched: 1,
       fetchedOnly: { since: Date.parse(delivery.delivered_at), count: 1, rejected: false },
     });
+    const proof = () => f.store.read((tx) => tx.table("triggers").get(trigger.id)?.githubDelivery);
+    expect(proof()).toBeUndefined(); // Fetching says nothing about the public address.
     expect(await f.accept(trigger.id, trigger.credential, body, "pull_request", delivery.guid)).toBe(first.id);
     await f.dispatch(first.id);
     expect(f.runs()).toHaveLength(1);
     expect((await f.list()).items[0]?.recovery?.fetchedOnly).toBeUndefined();
+    expect(proof()).toEqual({ origin: "https://runvo-hooks.example.ts.net", proofVersion: 1 });
   }),
 );
 

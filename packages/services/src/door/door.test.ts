@@ -12,6 +12,10 @@ const id = "01890000-0000-7000-8000-000000000001" as never;
 const good: { [A in Action]: Operations[A]["in"] } = {
   "project.list": {},
   "project.save": { name: "p" },
+  "project.setup": { project: id },
+  "project.setup_look": { project: id, repository: "https://github.com/a/b" },
+  "project.setup_preview": { project: id, choices: {} },
+  "project.setup_save": { project: id, choices: {} },
   "project.footer.save": { project: id, template: "Runvo {run}", comments: true, descriptions: false },
   "project.footer.dismiss": { project: id },
   "project.delete": { id },

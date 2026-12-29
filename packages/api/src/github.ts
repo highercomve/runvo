@@ -22,6 +22,14 @@ export const githubInputs = [
 const list = <T extends z.ZodType>(item: T) => z.array(item).min(1).max(100).optional();
 const number = z.number().int().positive();
 const text = z.string().trim().min(1).max(250);
+const repositoryFilter = z.strictObject({
+  kinds: z.array(z.enum(githubKinds)).min(1).max(githubKinds.length),
+  actions: list(z.enum(githubActions)),
+  branches: list(text),
+  labels: list(text),
+  authors: list(number),
+  commentBeginsWith: z.string().max(250).regex(/^\S+$/u).optional(),
+});
 export const githubSettings = z.strictObject({
   name: z.string().trim().min(1).max(100),
   repository: z
@@ -30,19 +38,13 @@ export const githubSettings = z.strictObject({
     .regex(/^[\w-]{1,100}\/(?!\.{1,2}$)[\w.-]{1,100}$/)
     .transform((value) => value.toLowerCase()),
   connection: text,
-  filter: z.strictObject({
-    kinds: z.array(z.enum(githubKinds)).min(1).max(githubKinds.length),
-    actions: list(z.enum(githubActions)),
-    branches: list(text),
-    labels: list(text),
-    authors: list(number),
-    commentBeginsWith: z.string().max(250).regex(/^\S+$/u).optional(),
-  }),
+  filter: repositoryFilter.extend({ sameRepository: z.literal(true).optional(), baseBranch: text.optional() }),
   holdAfterMinutes: z.number().int().positive().max(10080).or(z.literal("never")).optional(),
   paths: z.record(text, z.enum(githubInputs)),
 });
 
 export const gitlabSettings = githubSettings.extend({
+  filter: repositoryFilter,
   repository: z
     .string()
     .trim()

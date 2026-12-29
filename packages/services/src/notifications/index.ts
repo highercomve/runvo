@@ -1,7 +1,10 @@
-import { ok, type PushItem, type PushNotice, refuse, notificationRules as rules, type UserId } from "@runvo/core";
+import { ok, type PushItem, type PushNotice, type RunTriggerEnding, refuse, notificationRules as rules, type UserId } from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Handles } from "../interfaces";
+import { ownerOf } from "../people";
 import { unfinished } from "../projects";
+import { runEnding } from "../runs/ending";
+import { projectNotices } from "./project";
 import { telegramAsk } from "./telegram/messages";
 import { telegramSettings } from "./telegram/settings";
 import { runWebhook, webhookHandlers } from "./webhooks";
@@ -24,7 +27,7 @@ function savedKey(tx: ReadTx): Key | undefined {
 }
 const onDevice = (tx: ReadTx, user: UserId, device: string) => tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
 
-const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : "backup" in item ? item.backup : item.test);
+const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : "ended" in item ? item.ended : "backup" in item ? item.backup : item.test);
 
 function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushItem) {
   const batches = tx.table("push_batches");
@@ -48,6 +51,8 @@ export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Ro
   }
   const step = ask.step ?? run?.facts.attempts.find((attempt) => attempt.id === ask.attempt)?.step;
   const pipeline = run?.facts.compiled.pipeline.name;
+  const preference = run && projectNotices(tx, run.project, "browser");
+  if (preference && !preference.includes("waiting")) return;
   for (const user of ask.mayAnswer) {
     if (!tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) continue;
     enqueue(tx, clock, rules.askGroup(user, ask.id, run?.id, step), { user, step, pipeline }, { ask: ask.id });
@@ -55,9 +60,18 @@ export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Ro
 }
 
 export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
+  if (projectNotices(tx, run.project, "browser")) return;
   const user = rules.failed(before.state, run.state, run.by);
   if (!user || standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
   enqueue(tx, clock, rules.failureGroup(user, run.id), { user, pipeline: run.facts.compiled.pipeline.name }, { failed: run.id });
+}
+
+export function projectBrowserEnding(tx: Tx, clock: Clock, run: Row<"runs">, ending: RunTriggerEnding) {
+  const chosen = projectNotices(tx, run.project, "browser");
+  if (!chosen?.includes(ending) || standby(tx)) return;
+  const user = ownerOf(tx)?.id;
+  if (!user || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
+  enqueue(tx, clock, `${user}/ending/${ending}/${run.id}`, { user, pipeline: run.facts.compiled.pipeline.name }, { ended: run.id, ending });
 }
 
 export function backupNotification(tx: Tx, clock: Clock, user: UserId, text: string) {
@@ -152,6 +166,10 @@ function message(tx: ReadTx, batch: Batch, active: NonNullable<Batch["active"]>,
     if ("backup" in item) return [{ kind: "backup", text: item.backup }];
     if ("test" in item) return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
     if ("failed" in item) return tx.table("runs").get(item.failed)?.state === "failed" ? [{ kind: "failed", run: item.failed }] : [];
+    if ("ended" in item) {
+      const run = tx.table("runs").get(item.ended);
+      return run && runEnding(run) === item.ending ? [{ kind: "ending", ending: item.ending, run: item.ended }] : [];
+    }
     const row = tx.table("asks").get(item.ask);
     if (!row || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user)) return [];
     return [{ kind: row.kind === "work_limit" && row.choices ? "quota" : row.kind, ask: row.id }];
