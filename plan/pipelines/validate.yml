@@ -12,8 +12,8 @@ inputs:
   # Only if the text of the pull request isn't the definition.
   definition: { type: string, default: "" }
   merge: { type: boolean, default: true }
-# One at a time: a merge changes the main that the next one is tested with.
-concurrency: { key: validate, on_conflict: queue }
+# Different pull requests side by side. The last step refuses to merge if main moved meanwhile.
+concurrency: { key: "validate-${{ inputs.pull_request }}", on_conflict: queue }
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
