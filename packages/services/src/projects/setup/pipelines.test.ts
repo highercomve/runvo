@@ -66,7 +66,7 @@ const github = `
       const start = (Number(parsed.searchParams.get("page") || "1") - 1) * 100;
       return Response.json(state.comments.slice(start, start + 100));
     } else if (path === "issues/42/comments" && method === "POST") {
-      state.comments.push({ body: input.body, author_association: "OWNER", user: { id: 17, ...(repository === "highercomve/runvo" && { login: "highercomve" }) } });
+      state.comments.push({ body: input.body, author_association: "OWNER", user: { id: 17 } });
     } else if (path === "git/ref/heads/" + base) {
       return Response.json({ object: { sha: head(base) } });
     } else if (path.endsWith("/status")) {
@@ -88,7 +88,7 @@ const github = `
 `;
 
 type Pull = { draft?: boolean; body: string | null; state: string; head: { sha: string; ref: string; repo: { full_name: string } }; base: { ref: string; sha: string } };
-type GitHub = { pull?: Pull; comments: { body: string; author_association: string; user?: { id: number; login?: string } }[]; lag: number; status: string; statusReads: number; merged?: string };
+type GitHub = { pull?: Pull; comments: { body: string; author_association: string; user?: { id: number } }[]; lag: number; status: string; statusReads: number; merged?: string };
 type Agent = (step: string, prompt: string) => unknown;
 const directories: string[] = [];
 afterEach(() => {
@@ -181,7 +181,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
     merge,
   });
   const repo = take(repositoryOf("https://github.com/" + repository));
-  const run = (role: SetupPipeline, inputs: Record<string, Value>, agent: Agent, agree = false, beforeScript?: (step: string) => void, automatic = Boolean(inputs.commit)) => {
+  const run = (role: SetupPipeline, inputs: Record<string, Value>, agent: Agent, agree = false, beforeScript?: (step: string) => void) => {
     const useWorkingValidator = role === "validate" && runvo === "model";
     const yaml = useWorkingValidator ? readFileSync("plan/pipelines/validate.yml", "utf8") : pipelineYaml(role, repo, workingRecipe);
     const source = take(pipelineText.read(yaml));
@@ -214,11 +214,9 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
       mkdirSync(generations);
       snapshot(checkout);
     }
-    const supplied: Record<string, string[]> = {};
     function prepare(step: ScriptStep | AgentStep) {
       if (role !== "validate") return;
-      const { from, siblings } = filesForStep(facts, step, checkout);
-      supplied[step.id] = Object.keys(siblings);
+      const { from } = filesForStep(facts, step, checkout);
       if (from === "none") return;
       rmSync(workspace, { recursive: true, force: true });
       cpSync(join(generations, from), workspace, { recursive: true, verbatimSymlinks: true });
@@ -252,7 +250,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
         const launch = () =>
           Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], {
             cwd,
-            env: { ...env, ...variables, RUNVO_AUTOMATIC_START: automatic ? "1" : "0", ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }) },
+            env: { ...env, ...variables, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }) },
           });
         let result = launch();
         for (let retry = 0; result.exitCode !== 0 && retry < (step.retry ?? 0); retry++) {
@@ -266,7 +264,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
         if (result.exitCode !== 0 && !step.continue_on_error) return { failed: step.id, log, order, known };
       }
     }
-    return { order, known, supplied };
+    return { order, known };
   };
   const writeChange = (text: string) => writeFileSync(join(workspace, "bug.txt"), text);
   const pushHead = () => {
@@ -395,11 +393,14 @@ test("the generated scripts build, validate, repair until all is met, honor the 
     if (step === "repair") f.writeChange("both modes\n");
     return { fixed: "R2: repaired", disputed: false, open: "", unresolved: "" };
   };
-  // A repeat on the same commit is not another round.
+  // Without progress in two rounds the owner is asked, and a no changes nothing.
   const progress = f.read();
-  const repeated = progress.comments.at(-1);
-  if (!repeated) throw Error("Expected a validation report.");
-  f.save({ ...progress, comments: [...progress.comments, repeated, repeated] });
+  const stuck = [1, 1].map(() => progress.comments.findLast(({ body }) => body.startsWith("## Validation:"))).flatMap((comment) => comment ?? []);
+  f.save({ ...progress, comments: [...progress.comments, ...stuck] });
+  const refused = f.run("fix", { pull_request: 42, commit: third }, repair);
+  expect(refused).toMatchObject({ failed: "go_on" });
+  expect(f.pushHead()).toBe(third);
+  f.save(progress);
   const again = f.run("fix", { pull_request: 42, commit: third }, repair);
   expect(again.failed ?? again.log).toBeUndefined();
   expect(again.known.steps.go_on?.status).toBe("skipped");
@@ -588,7 +589,7 @@ test("both Runvo validators report on a manual run for a closed pull request", (
     expect(f.read().comments).toEqual([]);
     const manual = f.run("validate", { pull_request: 42 }, evaluator("met", "met"));
     if ("failed" in manual) throw Error(manual.failed + ": " + manual.log);
-    expect(f.read().comments).toContainEqual({ body: expect.stringContaining("<!-- validated " + state.pull.head.sha + " -->"), author_association: "OWNER", user: { id: 17, login: "highercomve" } });
+    expect(f.read().comments).toContainEqual({ body: expect.stringContaining("<!-- validated " + state.pull.head.sha + " -->"), author_association: "OWNER", user: { id: 17 } });
     expect(f.read().merged).toBeUndefined();
   }
 });
@@ -843,172 +844,5 @@ test("generated agent prompts preserve the working models' disk safety rules", (
       expect(prompt).toContain("TMPDIR=/dev/shm");
       expect(prompt).toMatch(/Never (copy or )?write gigabytes to the disk/);
     }
-  }
-});
-
-test.each(["model", "generated"] as const)("the %s validator supplies no agent files to project checks", (working) => {
-  const f = fixture(false, false, working);
-  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
-  const run = f.run("validate", { pull_request: 42 }, evaluator("met", "met"));
-  for (const check of working === "model" ? ["types", "tests", "laws"] : ["protected", "check-unit"]) {
-    expect(run.supplied?.[check]).toEqual([]);
-  }
-});
-
-test.each(["model", "generated"] as const)("the %s validator carries all owner history with a manual definition", (working) => {
-  const f = fixture(false, false, working);
-  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
-  const sha = f.pushHead();
-  const notes = [
-    "### Not met\n**R1** Make the widget work.\n- First, **NO**: Oldest finding.",
-    "### Unclear\n**R1** Make the widget work.\n- First, unclear: Unclear finding.",
-    "### For later\n- **R1** Earlier rare case.",
-    "",
-  ];
-  const report = (note: string) => ({
-    author_association: "OWNER",
-    user: { id: 17, login: "highercomve" },
-    body: `## Validation: Does not do what was asked\n\n<!-- validated ${sha} -->\n\n2 of 2 requirements met, 0 not met, 0 unclear. Checks: unit failed. Commit status: not run.\n\n${note}\n\n<details><summary>Met (2)</summary>\n\n**R1** Make the widget work.\n\n**R2** Keep a second mode.\n\n</details>`,
-  });
-  const discussion = { ...report(""), body: "## Validation: Timing discussion\n\n**R8** Unrelated discussion." };
-  const stranger = { ...report("### Not met\n**R9** Stranger finding."), author_association: "OWNER", user: { id: 18, login: "somebody-else" } };
-  const empty = {
-    ...report(""),
-    body: report("")
-      .body.replace(/<details>[\s\S]*$/, "")
-      .replace("2 of 2", "0 of 0"),
-  };
-  f.save({ ...f.read(), comments: [...notes.map(report), empty, discussion, stranger] });
-  const seen: string[] = [];
-  const run = f.run("validate", { pull_request: 42, definition: "Manual definition", merge: false }, (step, prompt) => {
-    seen.push(step);
-    expect(prompt).not.toContain("Unrelated discussion");
-    expect(prompt).not.toContain("Stranger finding");
-    if (step === "requirements") {
-      expect(prompt).toContain("Manual definition");
-      expect(prompt).toContain("R1: Make the widget work.\nR2: Keep a second mode.");
-    } else {
-      expect(prompt).toContain("This is validation 6.");
-      for (const finding of ["Oldest finding.", "Unclear finding.", "Earlier rare case.", "unit failed"]) expect(prompt).toContain(finding);
-    }
-    return evaluator("met", "met")(step, prompt);
-  });
-  expect(run.failed).toBeUndefined();
-  expect(seen).toEqual(working === "model" ? ["requirements", "claude", "codex", "settle"] : ["requirements", "first", "second", "settle"]);
-});
-
-test.each([false, true])("a manual repair with commit supplied as %s makes no owner approval or decision", (withCommit) => {
-  const f = fixture(false, false);
-  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
-  expect(f.run("validate", { pull_request: 42 }, evaluator("not_met", "met")).failed).toBe("verdict");
-  const before = f.read().pull?.body;
-  const run = f.run(
-    "fix",
-    { pull_request: 42, ...(withCommit && { commit: f.pushHead() }) },
-    (step) => {
-      if (step === "repair") f.writeChange("repaired\n");
-      return { fixed: "R1: repaired", disputed: true, open: "R2: Disputed", unresolved: "" };
-    },
-    true,
-    undefined,
-    false,
-  );
-  expect(run.failed).toBeUndefined();
-  expect(run.known.steps).toMatchObject({ go_on: { status: "skipped" }, agree: { status: "skipped" }, decision: { status: "skipped" } });
-  expect(f.read().pull?.body).toBe(before);
-});
-
-test.each(["model", "generated"] as const)("a check-only failure makes the next %s review a later validation", (working) => {
-  const f = fixture(false, false, working, true);
-  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
-  expect(f.run("validate", { pull_request: 42 }, evaluator("met", "met")).failed).toBe("verdict");
-  const result = f.run("validate", { pull_request: 42 }, (step, prompt) => {
-    if (step === "requirements") return requirements;
-    expect(prompt).toContain("This is validation 2.");
-    return {
-      results: [
-        { id: "R1", verdict: "met", evidence: "Later: Rare mode." },
-        { id: "R2", verdict: "met", evidence: "Checked." },
-      ],
-    };
-  });
-  expect(result.failed).toBeUndefined();
-  expect(f.read().comments.at(-1)?.body).toContain("### For later\n- **R1** Rare mode.");
-});
-
-test.each(["model", "generated"] as const)("a large %s report preserves its final finding and the full carried list", (working) => {
-  const f = fixture(false, false, working);
-  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
-  const requirements = Array.from({ length: 60 }, (_, i) => ({ id: "R" + (i + 1), text: "Point " + (i + 1) + "." }));
-  const results = requirements.map(({ id }) => ({ id, verdict: "not_met", evidence: "Finding for " + id + ". " + "Evidence ".repeat(73) }));
-  const agent: Agent = (step) => (step === "requirements" ? { requirements } : { results });
-  expect(f.run("validate", { pull_request: 42 }, agent).failed).toBe("verdict");
-  const run = f.run("validate", { pull_request: 42, definition: "Manual definition" }, (step, prompt) => {
-    if (step === "requirements") expect(prompt).toContain("R60: Point 60.");
-    else expect(prompt).toContain("Finding for R60.");
-    return agent(step, prompt);
-  });
-  expect(run.failed).toBe("verdict");
-});
-
-test("the generated repair continues through pending external checks without asking about them", () => {
-  const f = fixture(false, false);
-  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
-  const status = f.read();
-  const counts = [3, 2, 1];
-  const list = [1, 2, 3].map((n) => ({ id: "R" + n, text: "Point " + n + "." }));
-  for (const count of counts) {
-    const commit = f.pushHead();
-    const state = f.read();
-    if (state.pull) state.pull.head.sha = commit;
-    f.git(f.origin, "update-ref", "refs/pull/42/head", commit);
-    f.save(state);
-    const review = (step: string) =>
-      step === "requirements"
-        ? { requirements: list }
-        : {
-            results: list.map(({ id }, i) => ({ id, verdict: i < count ? "not_met" : "external_check", evidence: "Evidence for " + id })),
-          };
-    expect(f.run("validate", { pull_request: 42 }, review).failed).toBe("verdict");
-    const fixed = f.run("fix", { pull_request: 42, commit }, () => {
-      f.writeChange("repair " + count + "\n");
-      return { fixed: "R1: repaired", disputed: true, open: count < 3 ? "R3: Waiting on a check." : "", unresolved: "" };
-    });
-    expect(fixed.failed).toBeUndefined();
-    expect(fixed.known.steps).toMatchObject({ go_on: { status: "skipped" }, agree: { status: "skipped" } });
-  }
-  expect(f.read().pull?.body).toBe(status.pull?.body);
-});
-
-test("the generated repair runs seven times, names every remaining point once, and continues after approval", () => {
-  const f = fixture(false, false);
-  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
-  const list = Array.from({ length: 38 }, (_, i) => ({ id: "R" + (i + 1), text: "A sufficiently long requirement ".repeat(5) + (i + 1) }));
-  for (let round = 1; round <= 9; round++) {
-    const commit = f.pushHead();
-    const state = f.read();
-    if (state.pull) state.pull.head.sha = commit;
-    f.git(f.origin, "update-ref", "refs/pull/42/head", commit);
-    f.save(state);
-    const review = (step: string) =>
-      step === "requirements"
-        ? { requirements: list }
-        : {
-            results: list.map(({ id }, i) => ({ id, verdict: i < round - 1 ? "met" : "not_met", evidence: "Evidence for " + id })),
-          };
-    expect(f.run("validate", { pull_request: 42 }, review).failed).toBe("verdict");
-    const fixed = f.run(
-      "fix",
-      { pull_request: 42, commit },
-      () => {
-        f.writeChange("repair " + round + "\n");
-        return { fixed: "", disputed: false, open: "", unresolved: "" };
-      },
-      round === 8,
-    );
-    expect(fixed.failed).toBeUndefined();
-    expect(fixed.known.steps.go_on?.status).toBe(round === 8 ? "succeeded" : "skipped");
-    if (round === 8) expect(JSON.parse(fixed.known.steps.fetch?.output ?? "{}").why).toContain("R38: A sufficiently long requirement");
-    expect(f.pushHead()).not.toBe(commit);
   }
 });

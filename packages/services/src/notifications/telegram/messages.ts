@@ -175,11 +175,7 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
     const quotes = asked?.type === "approval" && /\$\{\{\s*steps\./.test(asked.message);
     const source = ask.kind !== "approval" ? "Agent" : quotes ? "Approval, with text that earlier steps wrote" : "Approval";
     const text = `${header}\n${source}: ${detail}${opened}`;
-    if (detail !== visibleTelegramText(full, true)) return { text: `Open in the app${opened}` };
-    if (text.length > room) {
-      const message = `${header}\n${source}: ${visibleTelegramText(ask.parts.message, true)}\nOpen in the app${opened}`;
-      return { text: ask.kind === "approval" && message.length <= room ? message : `Open in the app${opened}` };
-    }
+    if (text.length > room || detail !== visibleTelegramText(full, true)) return { text: `Open in the app${opened}` };
     const actions =
       ask.kind === "approval"
         ? [make("Approve", true), make("Reject", false)]

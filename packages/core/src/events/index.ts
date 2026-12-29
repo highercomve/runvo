@@ -176,9 +176,6 @@ function marked(value: string, templates: PostingAccounts["footers"]) {
 
 export const confirmPostingText = "I wrote this, or have read it. Start it?";
 
-export const automaticBranchLimit = 6;
-export const branchLimitReason = "Six runs already started on this branch in the last hour.";
-
 export function postingRules(event: WebhookEvent, accounts: PostingAccounts, confirmed?: ConfirmedTexts): PostingDecision {
   const { ignored, shared = [], footers, mappedTexts, startsInLastHour, lastEditors } = accounts;
   const wait = (because: string, texts: EventText[]): PostingDecision => ({ is: "wait", because, texts });
@@ -220,7 +217,7 @@ export function postingRules(event: WebhookEvent, accounts: PostingAccounts, con
     if (!event.branch || startsInLastHour === undefined || !Number.isSafeInteger(startsInLastHour) || startsInLastHour < 0) {
       return wait("The number of starts on this branch couldn't be checked.", []);
     }
-    if (startsInLastHour >= automaticBranchLimit) return wait(branchLimitReason, []);
+    if (startsInLastHour >= 6) return wait("Six runs already started on this branch in the last hour.", []);
   }
   return { is: "continue", withheld };
 }

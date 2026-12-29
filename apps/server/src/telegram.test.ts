@@ -1089,25 +1089,3 @@ test("Telegram preserves the reason and step from the ending that queued the not
   await f.until(() => f.remote.sent.some(({ text }) => text.includes("I gave up.")), "a long reason");
   expect(f.remote.sent.find(({ text }) => text.includes("I gave up."))?.text.length).toBeLessThan(500);
 });
-
-test("Telegram names remaining points when the full approval details must open in the app", async () => {
-  const f = await fixture();
-  f.start();
-  await f.pair();
-  const gate = waitStep.replace("Ship this?", "Continue? Points left: R1, R30").replace(" }", ", show: [steps.ship.output] }");
-  const launched = await f.launch(lastStep + "\n" + gate);
-  const executing = () => [...f.backend.executions.values()].find(({ spec }) => spec.run === launched.run)?.spec.execution;
-  await f.until(executing, "first step");
-  const execution = executing();
-  if (!execution) throw new Error("No first execution");
-  const text = "R1: " + "Long titles ".repeat(450) + "\nR30: The final finding.";
-  f.backend.end(execution, { success: true, output: text });
-  await f.until(() => f.remote.sent.length === 2, "approval message");
-  expect(f.remote.sent[1]?.text).toContain("Points left: R1, R30");
-  expect(f.remote.sent[1]?.text).toContain("https://runvo.example/inbox?ask=");
-  expect(f.remote.sent[1]?.reply_markup.inline_keyboard).toEqual([]);
-  const ask = launched.ask();
-  if (!ask) throw new Error("No approval");
-  const detail = use(await f.call("inbox.get", { id: ask.id }));
-  expect(detail.shown).toContainEqual({ name: "steps.ship.output", value: text });
-});

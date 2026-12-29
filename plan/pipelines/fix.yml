@@ -9,7 +9,7 @@ inputs:
   pull_request: { type: number, required: true }
   # The commit that was validated. A validation that stopped before it had one starts nothing here.
   commit: { type: string, default: "" }
-concurrency: { key: "fix-${{ inputs.pull_request }}", on_conflict: queue }
+concurrency: { key: "fix-${{ inputs.pull_request }}", on_conflict: skip }
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
@@ -44,126 +44,49 @@ steps:
           const { body, base, head, state } = await ask(`pulls/${PR}`);
           if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main" || state !== "open") throw Error("Only open pull requests from a branch of this repository into main are fixed.");
           if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
-          const automatic = Boolean(COMMIT) && process.env.RUNVO_AUTOMATIC_START === "1";
           const path = `issues/${PR}/comments`;
-          const isOwner = (entry) => entry.author_association === "OWNER" && entry.user?.login?.toLowerCase() === "highercomve";
-          const externalName = "Docker tests";
-          const readValidation = (text, parts) => {
-            const piece = /^<!-- validation continuation ([a-f0-9-]+) (\d+) -->\n/.exec(text);
-            if (piece) {
-              const [, key, index] = piece;
-              if (!parts.has(key)) parts.set(key, []);
-              parts.get(key)[Number(index)] = text.slice(piece[0].length);
-              return;
-            }
-            if (!/^## Validation: (?:Does not do what was asked|Does what was asked|Nothing wrong found, but not everything could be proved)\n\n<!-- validated [a-f0-9]{40} -->\n/.test(text)) return;
-            const continuation = /\n\n<!-- validation parts ([a-f0-9-]+) (\d+) -->$/.exec(text);
-            if (!continuation) return text;
-            const [, key, count] = continuation;
-            const rest = parts.get(key) ?? [];
-            if (rest.filter((piece) => piece !== undefined).length !== Number(count)) throw Error("A validation report is missing part of its text.");
-            return text.slice(0, continuation.index) + "\n" + rest.join("\n");
-          };
-          const parts = new Map();
-          const validationCommit = (text) => /^## Validation: [^\n]+\n\n<!-- validated ([a-f0-9]{40}) -->\n/.exec(text)?.[1];
-          const clean = new Set();
-          let latest;
-          const first = new Map();
-          const prepared = new Map();
-          const reservations = new Map();
-          const published = new Set();
           const rounds = [0];
-          const escalations = [];
-          const readReport = (text) => {
-            const report = text.split(/\n\n<details><summary>Met \(/)[0].trim();
-            const [, unmet, checks, external] = /^\d+ of \d+ requirements met, (\d+) not met, \d+ unclear\. Checks: (.*?)\. (?:Commit status|Docker tests): (.*?)\.$/m.exec(report) ?? [];
-            const rows = (heading) => (report.split("\n### " + heading + "\n")[1]?.split(/\n### /)[0] ?? "")
-              .split(/\n(?=\*\*R[1-9]\d*\*\* )/).flatMap((row) => {
-                const point = /^\*\*(R[1-9]\d*)\*\* (.*)$/.exec(row.split("\n")[0]);
-                if (!point) return [];
-                const verdicts = [...row.matchAll(/^- (Claude|Codex|First maker|Second maker|Settled), ([^:]+):/gm)];
-                const settled = verdicts.find(([, maker]) => maker === "Settled");
-                const deciding = settled ? [settled] : verdicts;
-                const pending = heading === "Unclear" && deciding.some(([, , verdict]) => /\((?:not run|not configured)\)$/.test(verdict))
-                  && deciding.every(([, , verdict]) => verdict === "yes" || /^by (?:a Docker test|an external check) \((?:not run|not configured)\)$/.test(verdict));
-                return [{ point: point.slice(1), pending }];
-              });
-            const unclear = rows("Unclear");
-            const problems = (checks?.split(", ") ?? []).flatMap((check) => {
-              const status = /^(.*?) (failed|lost|skipped)$/.exec(check);
-              return status ? [[status[1], check]] : [];
-            });
-            if (external === "failed") problems.push([externalName, externalName + " failed"]);
-            const unmetRows = rows("Not met");
-            const faults = [...unmetRows.map(({ point }) => point), ...problems];
-            const actionable = [...faults, ...unclear.filter(({ pending }) => !pending).map(({ point }) => point)];
-            const findings = [...faults, ...unclear.map(({ point }) => point)];
-            const waiting = unclear.filter(({ pending }) => pending).map(({ point }) => point[0].toLowerCase());
-            return { report, findings, actionable, waiting, count: Number(unmet ?? 0) + actionable.length - unmetRows.length };
-          };
+          const left = [];
+          let latest;
           for (let page = 1; ; page++) {
             const more = await ask(`${path}?per_page=100&page=${page}`);
-            for (const entry of more) {
-              if (!isOwner(entry) || typeof entry.body !== "string") continue;
-              const text = entry.body.replace(/\r/g, "");
-              const reserved = /^## Started a fix after a validation \(round (\d+)\)\n\nCommit: ([a-f0-9]{40})(\nEscalation: requested)?$/m.exec(text);
-              const round = /^## (?:Started a fix|Fixed) after a validation \(round (\d+)\)(?:\n|$)/.exec(text);
-              if (round) {
-                rounds.push(Number(round[1]));
-                if (text.startsWith("## Fixed")) published.add(Number(round[1]));
-              }
-              if (reserved) {
-                reservations.set(Number(reserved[1]), reserved[2]);
-                if (reserved[3]) escalations.push(Number(reserved[1]));
-              }
-              const repair = /^## Prepared a fix after a validation \(round (\d+)\)\n\nFrom: ([a-f0-9]{40})\nCommit: ([a-f0-9]{40})(?:\nPoints before: (\d+))?$/.exec(text);
-              if (repair) prepared.set(repair[3], { round: Number(repair[1]), from: repair[2], to: repair[3], before: repair[4] === undefined ? undefined : Number(repair[4]) });
-              const full = readValidation(text, parts);
-              if (!full) continue;
-              const sha = validationCommit(full);
-              const result = readReport(full);
-              if (!first.has(sha)) first.set(sha, result.count);
-              if (result.count === 0 && !result.report.startsWith("## Validation: Does not do what was asked")) clean.add(sha);
-              if (sha === head.sha) latest = result;
+            // GitHub returns comments in ascending ID order.
+            for (const { author_association, body: text } of more) {
+              if (author_association !== "OWNER") continue;
+              const round = /^## (?:Started a fix|Fixed) after a validation \(round (\d+)\)(?:\r?\n|$)/.exec(text);
+              if (round) rounds.push(Number(round[1]));
+              if (!text.startsWith("## Validation: ")) continue;
+              latest = text;
+              const [, unmet, unclear, checks] = /^\d+ of \d+ requirements met, (\d+) not met, (\d+) unclear\.(.*)$/m.exec(text) ?? [];
+              if (unmet) left.push(Number(unmet) + Number(unclear) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
             }
             if (more.length < 100) break;
           }
           const round = Math.max(...rounds) + 1;
-          if (!latest) throw Error("There is no finished validation of the newest commit. Validate it first.");
-          const { report, findings, actionable, waiting } = latest;
-          if (!report.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
-          // A prepared commit counts only once a validation confirms it was published.
-          const preparedRounds = new Set([...prepared.values()].map(({ round }) => round));
-          const completed = [...prepared.values()].filter(({ from, to }) => first.has(from) && first.has(to));
-          // Older fixers recorded a successful push without its SHA. The next reservation records its validated input.
-          for (const round of published) {
-            if (preparedRounds.has(round)) continue;
-            const from = reservations.get(round);
-            const to = [...reservations].find(([later]) => later > round)?.[1] ?? head.sha;
-            if (from !== to && first.has(from) && first.has(to)) completed.push({ round, from, to });
+          if (!latest?.includes(`<!-- validated ${head.sha} -->`)) throw Error("There is no finished validation of the newest commit. Validate it first.");
+          if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
+          const report = latest.split("<details>")[0].trim();
+          const findings = [...report.matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
+          const checks = /^\d+ of \d+ requirements met, .*? Checks: (.*?)\. Docker tests: (.*?)\./m.exec(report);
+          for (const check of checks?.[1].split(", ") ?? []) {
+            const problem = /^(.*?) (failed|lost|skipped)$/.exec(check);
+            if (problem) findings.push([problem[1], check]);
           }
-          const ended = Math.max(0, ...completed.filter(({ to }) => to !== head.sha && clean.has(to)).map(({ round }) => round));
-          const active = completed.filter(({ round }) => round > ended).sort((a, b) => a.round - b.round);
-          const completedCount = new Set([...published, ...active.map(({ round }) => round)].filter((round) => round > ended)).size;
-          const asked = escalations.find((round) => round > ended);
-          const lastTwo = active.slice(-2);
-          const stuck = lastTwo.length === 2 && lastTwo.every(({ from, to, before }) => first.get(to) >= (before ?? first.get(from)));
-          if (automatic && asked && !active.some(({ round }) => round >= asked)) throw Error("The automatic repair is waiting for the owner.");
-          const question = automatic && !asked && (stuck || completedCount > 6);
-          const left = [...active.map(({ from, before }) => before ?? first.get(from)), latest.count];
-          const why = `Points left after each validation: ${left.join(", ")}.\n${actionable.map(([id, title]) => `${id}: ${title}`).join("\n")}`;
-          const names = actionable.map(([id]) => id).join(", ");
-          await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}${question ? "\nEscalation: requested" : ""}` });
+          if (checks?.[2] === "failed") findings.push(["Docker tests", "Docker tests failed"]);
+          // As long as fewer points are left, the next round starts by itself. A person who starts one needs no question.
+          const stuck = round > 2 && left.length > 2 && left.at(-1) >= left.at(-2) && left.at(-2) >= left.at(-3);
+          const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
+          await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
             definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
-            report, findings, branch: head.ref, head: head.sha, automatic, question, why, names, waiting, count: latest.count, base: base.sha, round,
+            report, findings, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, base: base.sha, round,
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
       '
   - id: go_on
     type: approval
     when: { steps.fetch.output.question: true }
-    message: "Pull request ${{ inputs.pull_request }}: continue after two rounds without progress or seven completed rounds? Points left: ${{ steps.fetch.output.names }}"
+    message: "Pull request ${{ inputs.pull_request }}: the last fixes brought no progress, or there were six rounds already. Try round ${{ steps.fetch.output.round }}?"
     show: [steps.fetch.output.why]
     interaction: { timeout: 24h, notify: [telegram] }
   # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its own change.
@@ -209,8 +132,6 @@ steps:
       - If it isn't a fault, because the definition, plan/PLAN.md or plan/CONTRACTS.md decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
       - If a real fault or a failed check remains unresolved, say why in "unresolved". Only "open" goes to the owner for a no-fault decision.
       - A point under "Unclear" that only waits for a Docker test which can't run here is neither: read that test, and if it proves the point, say under "unresolved" which test it waits for. The owner is never asked about it.
-      Keep any point waiting only for a check in unresolved. During a manually started round, keep any question for the owner in your report and continue with the repairs you can make.
-      Started automatically: ${{ steps.fetch.output.automatic }}
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
       Never make a test weaker, and never change the definition, LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Do nothing beyond the points and their like. Don't commit.
       Docker isn't available here: name the tests that you couldn't run.
@@ -230,25 +151,11 @@ steps:
         disputed: { type: boolean, description: "true if there is a point that you think is no fault" }
         open: { type: string, description: "One line for each such point: its number, and why it is no fault, in plain words for the owner. Empty if none." }
         unresolved: { type: string, description: "One line for each real fault or failed check left unresolved, with its number or name and why. Empty if none." }
-  - id: dispute
-    type: script
-    when: { steps.fetch.output.automatic: true, steps.repair.output.disputed: true }
-    workspace: none
-    image: "node:24"
-    env:
-      OPEN: "${{ steps.repair.output.open }}"
-      WAITING: "${{ steps.fetch.output.waiting }}"
-    run: |
-      node -e '
-        const waiting = new Set(JSON.parse(process.env.WAITING));
-        const open = process.env.OPEN.split("\n").filter((line) => line.trim() && !waiting.has(line.split(":", 1)[0].trim().toLowerCase())).join("\n");
-        require("fs").writeFileSync(process.env.RUNVO_OUTPUT, JSON.stringify({ open, question: Boolean(open) }));
-      '
   - id: agree
     type: approval
-    when: { steps.dispute.output.question: true }
+    when: { steps.repair.output.disputed: true }
     message: "Pull request ${{ inputs.pull_request }}: the agent says that these points of the validation are no faults. Do you agree?"
-    show: [steps.dispute.output.open]
+    show: [steps.repair.output.open]
     on_reject: continue
     interaction: { timeout: 24h, notify: [telegram] }
   - id: decision
@@ -262,7 +169,7 @@ steps:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
       ROUND: "${{ steps.fetch.output.round }}"
-      OPEN: "${{ steps.dispute.output.open }}"
+      OPEN: "${{ steps.repair.output.open }}"
     run: |
       set -eu
       node -e '
@@ -348,13 +255,11 @@ steps:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
       BRANCH: "${{ steps.fetch.output.branch }}"
-      COUNT: "${{ steps.fetch.output.count }}"
       HEAD: "${{ steps.fetch.output.head }}"
       MAIN: "${{ steps.checkout.output }}"
       ROUND: "${{ steps.fetch.output.round }}"
       FIXED: "${{ steps.repair.output.fixed }}"
       OPEN: "${{ steps.repair.output.open }}"
-      DECIDED_OPEN: "${{ steps.dispute.output.open }}"
       UNRESOLVED: "${{ steps.repair.output.unresolved }}"
       FINDINGS: "${{ steps.fetch.output.findings }}"
       CHECK_REPAIR_1: "${{ steps.checks-fix-1.output }}"
@@ -392,35 +297,26 @@ steps:
       printf '#!/bin/sh\ncase "$1" in Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
       chmod 700 /tmp/askpass
       cat > /tmp/say.js <<'SCRIPT'
-      const { PR, ROUND, HEAD, COUNT, FIXED, OPEN, DECIDED_OPEN, UNRESOLVED, FINDINGS, CHECK_REPAIR_1, CHECK_REPAIR_2, CHECKS, GITHUB_TOKEN } = process.env;
+      const { PR, ROUND, FIXED, OPEN, UNRESOLVED, FINDINGS, CHECK_REPAIR_1, CHECK_REPAIR_2, CHECKS, GITHUB_TOKEN } = process.env;
       const agreed = process.argv[2];
       // Agents wrote these texts: they may neither call a person nor hide something.
       const clean = (text, limit = 20000) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#").slice(0, limit);
-      const post = async (body) => {
-        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments`, {
-          method: "POST", headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
-          body: JSON.stringify({ body }),
-        });
-        if (!answer.ok) throw Error(`GitHub answered ${answer.status} when posting a repair comment.`);
-      };
       (async () => {
-        if (process.argv[3]) {
-          const body = `## Prepared a fix after a validation (round ${ROUND})\n\nFrom: ${HEAD}\nCommit: ${process.argv[3]}${COUNT ? `\nPoints before: ${COUNT}` : ""}`;
-          return post(body);
-        }
-        const disputed = agreed === "true" ? DECIDED_OPEN : OPEN;
-        const open = !disputed ? "" : `\n\n${agreed === "true" ? "No faults, the owner agreed" : "The agent calls these no faults, the owner didn\u2019t agree"}:\n${clean(disputed)}`;
+        const open = !OPEN ? "" : `\n\n${agreed === "true" ? "No faults, the owner agreed" : "The agent calls these no faults, the owner didn\u2019t agree"}:\n${clean(OPEN)}`;
         const repairs = [CHECK_REPAIR_1, CHECK_REPAIR_2].filter(Boolean).map((text) => JSON.parse(text))
           .filter(({ fixed, why }) => fixed && why).map(({ why }) => why);
-        const covered = new Set([FIXED, disputed, UNRESOLVED].flatMap((text) => text.split("\n")).map((line) => line.split(":", 1)[0].trim().toLowerCase()));
+        const covered = new Set([FIXED, OPEN, UNRESOLVED].flatMap((text) => text.split("\n")).map((line) => line.split(":", 1)[0].trim().toLowerCase()));
         const missing = JSON.parse(FINDINGS).filter(([id]) => !covered.has(id.toLowerCase())).map(([id, title]) => `${id}: ${title} (no resolution reported)`);
         const unresolved = [UNRESOLVED, ...missing].filter(Boolean).join("\n");
         const fixed = [clean(FIXED), ...repairs.map((why) => `Check repair: ${clean(why, 1000)}`)].filter(Boolean).join("\n");
         const left = unresolved ? `\n\nUnresolved:\n${clean(unresolved)}` : "";
-        await post(`## Fixed after a validation (round ${ROUND})\n\n${fixed || "No change."}${open}${left}\n\nChecks: ${CHECKS}`);
+        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments`, {
+          method: "POST", headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+          body: JSON.stringify({ body: `## Fixed after a validation (round ${ROUND})\n\n${fixed || "No change."}${open}${left}\n\nChecks: ${CHECKS}` }),
+        });
+        if (!answer.ok) throw Error(`GitHub answered ${answer.status} to POST issues/${PR}/comments.`);
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
-      node /tmp/say.js "$agreed" "$(git rev-parse HEAD)"
       GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0 git push --quiet --force-with-lease="refs/heads/$BRANCH:$HEAD" origin "HEAD:refs/heads/$BRANCH" || { echo "The branch changed meanwhile. Nothing was pushed." >&2; exit 1; }
       node /tmp/say.js "$agreed"
       echo "https://github.com/highercomve/runvo/pull/$PR" | tee "$RUNVO_OUTPUT"

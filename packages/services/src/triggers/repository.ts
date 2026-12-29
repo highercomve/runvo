@@ -1,8 +1,6 @@
 import { githubSettings, gitlabSettings, type Operations, type TextReview } from "@runvo/api";
 import {
   accessRules,
-  automaticBranchLimit,
-  branchLimitReason,
   type Caller,
   type ConfirmedTexts,
   confirmPostingText,
@@ -450,13 +448,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       if (review && !vault) return refuse("unavailable", "The master key is unavailable.");
       const now = clock.now();
       const loaded = store.change((tx) => {
-        const requests = tx.table("start_requests");
-        let row = requests.get(start);
-        if (!review && row?.state === "held" && row.githubBranch && row.reason === branchLimitReason) {
-          const pending = { ...row, state: "pending" as const, reason: undefined, githubPaused: undefined };
-          requests.replace(row, pending);
-          row = pending;
-        }
+        const row = tx.table("start_requests").get(start);
         if (!row?.httpTrigger || !row.githubEvent || (review ? !openTextReview(tx, row, now) : row.state !== "pending")) return undefined;
         const found = active(tx, row.httpTrigger);
         const event = tx.table("trigger_events").get(start);
@@ -672,21 +664,21 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         const shared = [...new Set([...toolIds, facts.identity])];
         const starts =
           row.githubTapped && !review
-            ? []
+            ? 0
             : branchKey
               ? tx
                   .table("start_requests")
                   .find({ githubBranch: branchKey })
                   .filter(
                     (item) => item.id !== start && !item.githubTapped && !isTextReview(item) && (item.state === "checking" || (item.state === "started" && (item.githubAdmittedAt ?? 0) > now - HOUR)),
-                  )
+                  ).length
               : undefined;
         const accounts = {
           shared: shared.filter((id) => !bots.has(id)),
           ignored: shared.filter((id) => bots.has(id)),
           footers: footer ? [footer] : [],
           mappedTexts: inputs.texts,
-          startsInLastHour: starts?.length,
+          startsInLastHour: starts,
         };
         const isShared = (item: WebhookEvent["texts"][number]) => {
           const editor = facts.lastEditors[item.name];
@@ -1026,12 +1018,6 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         if (!candidate && reason) {
           if (unavailable || reason === editorNotVerified || reason === "GitLab did not verify an author’s project access." || (mergeRequest && facts.sourceRepositoryId === undefined))
             return retry(reason);
-          if (push && reason === branchLimitReason && branchKey && starts) {
-            const roomAt = starts.map(({ state, githubAdmittedAt }) => (state === "checking" ? now + 60_000 : (githubAdmittedAt ?? now) + HOUR)).sort((a, b) => a - b);
-            const due = roomAt[roomAt.length - automaticBranchLimit] ?? now + HOUR;
-            tx.jobs.add({ key: `github_branch:${start}:${due}`, notBefore: due, job: { do: "github_dispatch", start } });
-            return finish({ state: "held", reason, githubPaused: true, githubBranch: branchKey });
-          }
           const release = reason === "Runvo was paused." || (posting.is === "wait" && postingRules({ ...verified, branch }, { ...postingAccounts, startsInLastHour: 0 }, confirmed).is === "continue");
           return finish({ state: "held", reason, ...(release && { githubPaused: true }) });
         }

@@ -3017,31 +3017,3 @@ test("a slow GitHub recovery check cannot schedule a faster check past the hour"
     await tick();
     expect(checks).toEqual([0, 58, 69]);
   }));
-
-test("a rate-limited pull request update starts automatically when its branch has room", () =>
-  use(async (f) => {
-    f.setTokenUser(alice);
-    const trigger = await f.save();
-    for (let n = 1; n <= 6; n++) {
-      const start = await f.accept(trigger.id, trigger.credential, f.pr(n, n === 1 ? "opened" : "synchronize"));
-      await f.dispatch(start);
-    }
-    const deferred = await f.accept(trigger.id, trigger.credential, f.pr(7, "synchronize"));
-    await f.dispatch(deferred);
-    expect(f.row(deferred)?.state).toBe("held");
-    const dueForUpdate = () =>
-      f.store.change((tx) => {
-        let due = false;
-        for (let item = tx.jobs.take(f.clock.now(), 60); item; item = tx.jobs.take(f.clock.now(), 60)) {
-          if (item.key.startsWith("github_branch:") && item.job.do === "github_dispatch" && item.job.start === deferred) due = true;
-          tx.jobs.done(item.id, item.lease);
-        }
-        return due;
-      });
-    expect(dueForUpdate()).toBe(false);
-    f.clock.pass(hour + 1);
-    expect(dueForUpdate()).toBe(true);
-    await f.dispatch(deferred);
-    expect(f.row(deferred)?.state).toBe("started");
-    expect(f.runs()).toHaveLength(7);
-  }));
