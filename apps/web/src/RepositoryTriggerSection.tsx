@@ -107,18 +107,23 @@ export function RepositoryTriggerSection({
   project,
   pipeline,
   inputRules,
+  reviewOrigin,
 }: {
   kind: EventProvider;
   client: Client;
   project: ProjectId;
   pipeline: PipelineId;
   inputRules: Record<string, InputRule>;
+  reviewOrigin?: string | undefined;
 }) {
   const provider = providers[kind];
   const { name } = provider;
   const { screen, state } = useScreen(() => openTriggerList(client, { project, pipeline }, kind), [client, project, pipeline, kind]);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [draft, setDraft] = useState<GitHubSettings>();
+  const review = !!reviewOrigin && Object.hasOwn(inputRules, "pr_url");
+  const reviewConnections = connections.filter(({ address, on, state }) => address === reviewOrigin && on && state !== "broken");
+  const [newOff, setNewOff] = useState(false);
   const [editing, setEditing] = useState<TriggerView>();
   const [credential, setCredential] = useState<{ item: TriggerView; value: string }>();
   const [authorProblem, setAuthorProblem] = useState(false);
@@ -137,8 +142,15 @@ export function RepositoryTriggerSection({
 
   function edit(item?: TriggerView) {
     const parsed = item && provider.settings.safeParse(item.settings);
-    const settings = parsed?.success ? parsed.data : { ...defaults, connection: connections[0]?.name ?? "" };
+    const settings = parsed?.success
+      ? parsed.data
+      : {
+          ...defaults,
+          connection: (review ? reviewConnections : connections)[0]?.name ?? "",
+          ...(review && { name: "Review a pull request", paths: { pr_url: "pr.url" as const } }),
+        };
     setAuthorProblem(false);
+    setNewOff(!item && review);
     setEditing(item);
     const actions = settings.filter.actions?.filter((action) => settings.filter.kinds.some((event) => gitlabActions[event].includes(action)));
     setDraft(kind === "gitlab" ? { ...settings, filter: { ...settings.filter, actions: actions?.length ? actions : undefined } } : settings);
@@ -146,7 +158,7 @@ export function RepositoryTriggerSection({
   }
 
   async function save(settings: GitHubSettings, item?: TriggerView, rotate = false) {
-    const result = await screen?.save({ id: item?.id, pipeline, kind, on: item?.on ?? true, settings: { ...settings, rotate } });
+    const result = await screen?.save({ id: item?.id, pipeline, kind, on: item?.on ?? !newOff, settings: { ...settings, rotate } });
     if (result?.ok) {
       const { credential, ...item } = result.value;
       if (credential) setCredential({ item, value: credential });
@@ -156,15 +168,20 @@ export function RepositoryTriggerSection({
 
   const saving = state?.saving ?? false;
   return (
-    <section aria-label={name} className="card p-5 flex flex-col gap-4 mt-6 min-w-0">
+    <section id={`pipeline-${kind}-trigger`} aria-label={name} className="card p-5 flex flex-col gap-4 mt-6 min-w-0" tabIndex={-1}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-bold">{name}</h2>
         {!draft ? (
-          <button type="button" className={button} onClick={() => edit()}>
-            Add {name} trigger
+          <button type="button" className={button} disabled={review && !reviewConnections.length} onClick={() => edit()}>
+            {review ? `Add ${name} review trigger (off)` : `Add ${name} trigger`}
           </button>
         ) : null}
       </div>
+      {review && !reviewConnections.length ? (
+        <p role="status" className="text-sm">
+          Add an active {name} connection for {reviewOrigin} to set up this review trigger.
+        </p>
+      ) : null}
       <ProblemsList problems={state?.problems ?? []} />
       {credential ? (
         <div className="rounded-lg border p-3.5" style={border} role="status">
@@ -201,7 +218,7 @@ export function RepositoryTriggerSection({
               {name} connection
               <select className="input text-sm" required value={draft.connection} onChange={(e) => setDraft({ ...draft, connection: e.target.value })}>
                 <option value="">Choose a connection</option>
-                {connections.map((item) => (
+                {(review ? reviewConnections : connections).map((item) => (
                   <option value={item.name} key={item.id}>
                     {item.name}
                   </option>

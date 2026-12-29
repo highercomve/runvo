@@ -39,10 +39,17 @@ const mime = (path: string) => {
 
 type SaveInput = { project?: string; id?: string; basedOn?: number; yaml?: string };
 
-function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, index: number) => Response | Promise<Response>; modelLists?: ModelList[] }) {
+function startServer(opts?: {
+  yaml?: string;
+  saveHandler?: (input: SaveInput, index: number) => Response | Promise<Response>;
+  modelLists?: ModelList[];
+  examples?: Operations["pipeline.examples"]["out"];
+  connections?: Operations["connection.list"]["out"];
+}) {
   let savedYaml = opts?.yaml ?? baseYaml;
   let version = 1;
   const savedInputs: SaveInput[] = [];
+  const triggerWrites: unknown[] = [];
   const agents: SavedAgentView[] = [];
   const agentWrites: Operations["agent.save"]["in"][] = [];
   const listWrites: Operations["agent.save_model_list"]["in"][] = [];
@@ -189,6 +196,13 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
               login: { command: ["forge", "login"], account: ["forge", "whoami"], location: { home: ".forge" }, renews: false, hosts: [] },
             },
           ]);
+        if (action === "pipeline.examples") return ok(opts?.examples ?? []);
+        if (action === "connection.list") return ok(opts?.connections ?? []);
+        if (action === "trigger.list") return ok({ items: [] });
+        if (action === "trigger.save") {
+          triggerWrites.push(parsed.input);
+          return ok({ ...input, id: pipeNew });
+        }
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "pipeline.save") {
           savedInputs.push(input);
@@ -208,7 +222,7 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
     },
   });
 
-  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs, agentWrites, agents, updates, listWrites, listDeletes, usageRefreshes };
+  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs, agentWrites, agents, updates, listWrites, listDeletes, usageRefreshes, triggerWrites };
 }
 
 async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -246,6 +260,7 @@ test("Approval can be added and dragged at desktop and phone sizes", async () =>
       const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: width === 390 ? "dark" : "light", hasTouch: width === 390 });
       const page = await context.newPage();
       await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Empty pipeline" }).click();
       await page.locator('[data-step-card="first"]').waitFor();
       await page.locator('[data-ed-palette="approval"]').click();
       await page.locator('[data-step-card="approval"]').waitFor();
@@ -275,6 +290,7 @@ test("1200 px mouse drag builds two steps and parallel group, checks saved YAML,
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Empty pipeline" }).click();
     await page.locator('[data-step-card="first"]').waitFor();
 
     // untouched new pipeline can be saved, and leaving does NOT ask
@@ -287,6 +303,7 @@ test("1200 px mouse drag builds two steps and parallel group, checks saved YAML,
     await page.getByRole("button", { name: "Back" }).click();
     expect(dialogs).toBe(0);
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Empty pipeline" }).click();
     await page.locator('[data-step-card="first"]').waitFor();
 
     // Drag Script palette to bottom gap (2nd step)
@@ -360,6 +377,7 @@ test("390 px real touch drag by handle, second finger ignored, no sideways scrol
     page.setDefaultTimeout(5000);
     const cdp = await ctx.newCDPSession(page);
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Empty pipeline" }).click();
     await page.locator('[data-step-card="first"]').waitFor();
 
     // Real touch drag Script palette to bottom gap
@@ -431,6 +449,7 @@ test("typing during in-flight save keeps user in editor and next save updates th
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Empty pipeline" }).click();
     await page.locator('[data-step-card="first"]').waitFor();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await firstSaveStarted;
@@ -577,6 +596,7 @@ test("at 390 px an owner creates a saved agent from a template and pins it in th
     agent.versions.unshift({ version: 2, purpose: "Code reviewer", definition: { cli: "claude", instructions: "Review the next changes." } });
 
     await page.goto(`${base}/projects/${p1}/pipelines/new`);
+    await page.getByRole("button", { name: "Empty pipeline" }).click();
     await page.getByLabel("Add agent step").selectOption("use/code-reviewer@1");
     await page.locator('[data-step-card="agent"]').waitFor();
     expect(await page.getByLabel("Saved agent", { exact: true }).inputValue()).toBe("code-reviewer@1");
@@ -908,5 +928,108 @@ test("automatic choices show quota, keep modes, and send step-only changes from 
   } finally {
     await browser.close();
     fixture.server.stop(true);
+  }
+});
+
+test("New pipeline offers keyboard-accessible copies and a disabled weekly schedule after Save", async () => {
+  const name = "Look for improvements every week";
+  const yaml = baseYaml.replace("Build the site", name);
+  const { server, base, savedInputs, triggerWrites } = startServer({
+    examples: [
+      { name, about: "Suggest improvements.", group: "Research and improve", yaml, needs: [{ kind: "agent", name: "an agent", missing: true }], offer: "weekly" },
+      {
+        name: "Review a pull request",
+        about: "Review a change.",
+        group: "Review and release",
+        yaml,
+        needs: [
+          { kind: "tool", name: "GitHub", missing: true },
+          { kind: "connection", name: "GitHub", missing: false },
+          { kind: "connection", name: "GitLab", missing: true },
+          { kind: "secret", name: "GITHUB_TOKEN", missing: true },
+          { kind: "repository", name: "trusted repository", missing: true },
+        ],
+      },
+    ],
+  });
+  const browser = await chromium.launch();
+  try {
+    for (const width of [360, 1400]) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      page.setDefaultTimeout(5000);
+      await page.goto(`${base}/projects/${p1}/pipelines/new`);
+      const empty = page.getByRole("button", { name: "Empty pipeline" });
+      await empty.waitFor();
+      await page.getByRole("heading", { name: "Research and improve" }).waitFor();
+      await empty.focus();
+      await page.keyboard.press("Tab");
+      const example = page.getByRole("button", { name, exact: true });
+      expect(await example.evaluate((el) => el === document.activeElement)).toBe(true);
+      expect(await page.getByRole("link", { name: "Sign in to one" }).getAttribute("href")).toBe("/agents");
+      expect(await page.getByRole("link", { name: "Set up a tool login" }).getAttribute("href")).toBe("/agents/tools");
+      expect(await page.getByRole("link", { name: "Add a connection" }).getAttribute("href")).toBe("/connections-and-secrets");
+      expect(await page.getByRole("link", { name: "Add the secret" }).getAttribute("href")).toBe("/connections-and-secrets");
+      expect(await page.getByRole("link", { name: "Add your repository" }).getAttribute("href")).toBe(`/projects/${p1}#trusted-repos`);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const before = savedInputs.length;
+      await page.keyboard.press("Enter");
+      await page.getByRole("button", { name: "YAML", exact: true }).click();
+      expect(await page.getByLabel("Pipeline YAML").inputValue()).toBe(yaml);
+      expect(savedInputs).toHaveLength(before);
+      expect(triggerWrites).toHaveLength(0);
+      expect(await page.getByRole("button", { name: "Add weekly schedule (off)" }).count()).toBe(0);
+      if (width === 1400) {
+        await page.getByRole("button", { name: /^(Website|Project)$/ }).click();
+        await page.waitForURL(`${base}/projects/${p1}`);
+        await page.goto(`${base}/projects/${p1}/pipelines/new`);
+        await page.getByRole("button", { name, exact: true }).click();
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await page.getByRole("link", { name: "Set up the weekly schedule" }).click();
+        await page.getByRole("button", { name: "Add weekly schedule (off)" }).click();
+        await page.getByRole("form", { name: "New schedule" }).getByRole("button", { name: "Save schedule" }).click();
+        expect(triggerWrites).toEqual([expect.objectContaining({ kind: "schedule", on: false, settings: expect.objectContaining({ cron: "0 9 * * 1" }) })]);
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+});
+
+test.each(["GitHub", "GitLab"] as const)("Review example offers an off %s trigger mapped to the address after Save", async (provider) => {
+  const name = "Review a pull request";
+  const kind = provider === "GitHub" ? "github" : "gitlab";
+  const host = provider === "GitHub" ? "github.com" : "gitlab.example.org:8443";
+  const yaml = baseYaml.replace("Build the site", name).replace("  branch:", "  pr_url:").replace("  - id: prepare", `  - id: address\n    env: { ${kind.toUpperCase()}_HOST: "${host}" }`);
+  const { server, base, triggerWrites } = startServer({
+    examples: [{ name, about: "Review a change.", group: "Review and release", yaml, needs: [], offer: "pull_request" }],
+    connections: [
+      { id: "other", name: "other", kind, address: "https://other.example.org", state: "works", on: true, usedBy: [] },
+      { id: "main", name: "main", kind, address: `https://${host}`, state: "works", on: true, usedBy: [] },
+    ],
+  });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/projects/${p1}/pipelines/new`);
+    await page.getByRole("button", { name, exact: true }).click();
+    expect(triggerWrites).toEqual([]);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("link", { name: `Set up a ${provider} trigger` }).click();
+    await page.getByRole("button", { name: `Add ${provider} review trigger (off)` }).click();
+    const form = page.getByRole("form", { name: `${provider} trigger settings` });
+    await form.getByLabel(provider === "GitHub" ? "Repository" : "Project path", { exact: true }).fill("team/repo");
+    const connection = form.getByLabel(`${provider} connection`);
+    expect(await connection.inputValue()).toBe("main");
+    expect(await connection.locator("option").allTextContents()).toEqual(["Choose a connection", "main"]);
+    await form.getByRole("button", { name: /save/i }).click();
+    expect(triggerWrites).toEqual([
+      expect.objectContaining({ kind, on: false, settings: expect.objectContaining({ paths: { pr_url: "pr.url" }, filter: expect.objectContaining({ kinds: ["pr"] }) }) }),
+    ]);
+  } finally {
+    await browser.close();
+    server.stop(true);
   }
 });

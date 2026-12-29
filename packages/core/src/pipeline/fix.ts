@@ -83,7 +83,7 @@ export function resultStep(id: string, checks: ScriptStep[], required: string[],
   };
 }
 
-export function expandFixes(compiled: Compiled): Result<Compiled> {
+export function expandFixes(compiled: Compiled, draft?: boolean): Result<Compiled> {
   const original = compiled.pipeline.steps;
   if (!original.some((item) => fixOf(item) || ("parallel" in item && item.parallel.some(fixOf)))) return ok(compiled);
 
@@ -104,7 +104,8 @@ export function expandFixes(compiled: Compiled): Result<Compiled> {
 
   const validate = (item: Item, fix: Fix, checks: ScriptStep[]) => {
     const fail = (text: string, step = item.id, field = "fix") => problems.push({ code: "invalid", text, at: { step, field } });
-    if ((!fix.agent && !fix.use && !fix.pick_from) || (fix.use && (fix.agent || fix.model !== undefined || fix.effort !== undefined))) fail('Choose an agent, a saved agent or pick_from for "fix".');
+    if ((!draft && !fix.agent && !fix.use && !fix.pick_from) || (fix.use && (fix.agent || fix.model !== undefined || fix.effort !== undefined)))
+      fail('Choose an agent, a saved agent or pick_from for "fix".');
     if (fix.timeout !== undefined && !parseDuration(fix.timeout)) fail('Use a timeout like "30s" or "5m".', item.id, "fix.timeout");
     if ("parallel" in item && (checks.length !== item.parallel.length || checks.some(fixOf))) fail("A parallel group with fix must contain only scripts and have one fix for the whole group.");
     for (const check of checks) {

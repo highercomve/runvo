@@ -6,6 +6,7 @@ import { checkAgentModel, mapSteps, resolveSavedAgents } from "../agents/saved";
 import type { Make, Pipelines } from "../interfaces";
 import { allowsPipeline, allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
+import { readyLogin } from "../runs/change";
 import { runLine } from "../runs/view";
 import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
@@ -386,8 +387,55 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         return ok(null);
       });
     },
-    async "pipeline.examples"() {
-      return ok(examples);
+    async "pipeline.examples"(who, { project }, request) {
+      if (!project || who.key || (who.entry !== "app" && who.entry !== "public_app")) return ok(examples({}, "public", () => true));
+      if (!store.read((tx) => projectOf(tx, project))) return noProject();
+      const services = all();
+      const ready = store.read((tx) => (agents?.list() ?? []).filter((agent) => readyLogin(tx, agent)));
+      const [lists, tools, connections, secrets, trusted] = await Promise.all([
+        services.agents["agent.model_lists"](who, {}, request),
+        services.tools["tool.list"](who, {}, request),
+        services.connections["connection.list"](who, {}, request),
+        services.connections["secret.list"](who, {}, request),
+        services.projects["project.trusted_repos.get"](who, { project }, request),
+      ]);
+      const first = lists.ok ? lists.value[0] : undefined;
+      const choice = first ? { pick_from: first.name } : ready[0] ? { agent: ready[0] } : {};
+      const active = connections.ok ? connections.value.filter(({ on, state }) => on && state !== "broken") : [];
+      const github = active.find(({ kind, address }) => kind === "github" && address === "https://github.com");
+      const defaults = tools.ok ? tools.value.filter((tool) => tool.defaults.includes(project) && tool.projects.includes(project)) : [];
+      const githubLogin = defaults.find(({ tool }) => tool === "gh");
+      const gitlab = defaults.find(({ tool }) => tool === "glab");
+      const providers: ("github" | "gitlab")[] = [];
+      if (githubLogin?.ready) providers.push("github");
+      if (gitlab?.ready) providers.push("gitlab");
+      if (!providers.length) providers.push(gitlab || (!github && active.some(({ kind }) => kind === "gitlab")) ? "gitlab" : "github");
+      const gitlabConnection = active.find(({ kind }) => kind === "gitlab");
+      const gitlabHost = (gitlab ? gitlab.host : gitlabConnection?.address?.slice("https://".length)) ?? "gitlab.com";
+      return ok(
+        examples(
+          choice,
+          github?.name ?? "public",
+          ({ kind, name }) => {
+            switch (kind) {
+              case "agent":
+                return !ready.some((agent) => !first || first.levels.some((level) => level.some((option) => option.agent === agent)));
+              case "connection":
+                return name === "GitHub" ? !github : !active.some(({ kind, address }) => kind === "gitlab" && address === `https://${gitlabHost}`);
+              case "repository":
+                return !(trusted.ok && trusted.value.repos.some((repo) => URL.parse(repo)?.origin === "https://github.com"));
+              case "secret": {
+                const available = secrets.ok ? secrets.value.filter((secret) => secret.name === name) : [];
+                return !(available.find((secret) => secret.project === project) ?? available.find((secret) => !secret.project))?.on;
+              }
+              case "tool":
+                return !(name === "GitHub" ? githubLogin : gitlab)?.ready;
+            }
+          },
+          providers,
+          gitlabHost,
+        ),
+      );
     },
     async "pipeline.save_inputs"(who, { id, name, values }) {
       return store.change((tx) => {

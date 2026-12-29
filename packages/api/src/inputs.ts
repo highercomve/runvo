@@ -81,7 +81,7 @@ export const inputs = {
   ]),
   "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
   "pipeline.delete": z.strictObject({ id: pipeline }),
-  "pipeline.examples": none,
+  "pipeline.examples": z.strictObject({ project: project.optional() }),
   "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable() }),
   "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional(), version: z.int().positive().optional() }),
   "start.get": z.strictObject({ id: z.string().min(1) }),

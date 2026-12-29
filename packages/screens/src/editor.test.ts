@@ -731,3 +731,61 @@ test("an inline model list edits and restores the quota policy in YAML", async (
     screen.close();
   }
 });
+
+test("an example with no agent opens as an editable drawing and needs an agent before Save", async () => {
+  const api = client();
+  const browser = device();
+  const seed = yaml.replace("    agent: codex\n", "");
+  const screen = openEditor(api, browser, { project, example: "Missing agent", yaml: seed });
+  expect(screen.now().drawing.rows.map(({ steps }) => steps[0]?.name)).toEqual(["build", "review", "gate"]);
+  expect(screen.now().canSave).toBe(false);
+  expect(screen.now().problems[0]?.text).toContain("Choose an agent");
+  screen.pick("review");
+  await flush();
+  screen.set("agent", "codex");
+  expect(screen.now().canSave).toBe(true);
+  expect(api.asked.some(({ action }) => action === "pipeline.save")).toBe(false);
+  screen.close();
+  const blank = openEditor(api, browser, { project });
+  expect(blank.now().draft).toBeUndefined();
+  blank.close();
+  const reopened = openEditor(api, browser, { project, example: "Missing agent", yaml: seed });
+  expect(reopened.now().draft).toContain("agent: codex");
+  reopened.close();
+});
+
+test("an example locks its drawing on invalid references, even with an agent choice still open", () => {
+  const screen = openEditor(client(), device(), { project, example: "Example", yaml });
+  try {
+    screen.typeYaml(yaml.replace("    agent: codex\n", "") + '\n  - { id: extra, type: script, image: alpine, run: echo, env: { TEXT: "${{ steps.missing.output }}" } }\n');
+    expect(screen.now().yamlBroken?.at?.line).toBeDefined();
+    expect(screen.now().canSave).toBe(false);
+  } finally {
+    screen.close();
+  }
+});
+
+test("an example permits an open repair-agent choice and locates other repair errors", () => {
+  const seed = `version: 1
+name: Fix a check
+steps:
+  - id: check
+    type: script
+    image: alpine
+    run: "false"
+    fix: { rounds: 2 }
+`;
+  const screen = openEditor(client(), device(), { project, example: "Fix a check", yaml: seed });
+  try {
+    expect(screen.now().yamlBroken).toBeUndefined();
+    expect(screen.now().canSave).toBe(false);
+    expect(screen.now().problems[0]?.text).toContain("Choose an agent");
+    screen.typeYaml(seed.replace("    fix:", "    network: [example.org]\n    fix:"));
+    expect(screen.now().yamlBroken?.at).toMatchObject({ line: 4, step: "check", field: "replay_safe" });
+    expect(screen.now().canSave).toBe(false);
+    screen.typeYaml(seed.replace("rounds: 2", "agent: codex, rounds: 2"));
+    expect(screen.now().canSave).toBe(true);
+  } finally {
+    screen.close();
+  }
+});

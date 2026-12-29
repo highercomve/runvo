@@ -1,5 +1,6 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
+import { pipelineText } from "@runvo/core";
 import { type Device, drawPipelineYaml, isRepoListedError, openPipelineView, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +18,7 @@ export function PipelinePage({
   projectId,
   pipelineId,
   initialSavedNote,
+  exampleOffer,
   onHome,
   onBackToProject,
   onEdit,
@@ -30,6 +32,7 @@ export function PipelinePage({
   projectId: c.ProjectId;
   pipelineId?: c.PipelineId;
   initialSavedNote?: string;
+  exampleOffer?: "weekly" | "pull_request" | undefined;
   onHome: () => void;
   onBackToProject: () => void;
   onEdit?: () => void;
@@ -93,6 +96,17 @@ export function PipelinePage({
   const yamlDrawing = useMemo(() => drawPipelineYaml(state?.yaml ?? ""), [state?.yaml]);
   if (yamlDrawing.drawing) lastValidDrawingRef.current = yamlDrawing.drawing;
   const shownDrawing = yamlDrawing.drawing ?? lastValidDrawingRef.current;
+  const reviewOrigins = useMemo(() => {
+    if (exampleOffer !== "pull_request" || !state?.yaml) return {};
+    const parsed = pipelineText.read(state.yaml);
+    const address = parsed.ok ? parsed.value.steps.find((step) => step.id === "address") : undefined;
+    if (!address || !("type" in address) || address.type !== "script") return {};
+    const { GITHUB_HOST, GITLAB_HOST } = address.env ?? {};
+    return {
+      github: GITHUB_HOST ? `https://${GITHUB_HOST}` : undefined,
+      gitlab: GITLAB_HOST ? `https://${GITLAB_HOST}` : undefined,
+    };
+  }, [exampleOffer, state?.yaml]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -230,6 +244,25 @@ export function PipelinePage({
         {shownSavedNote ? (
           <div role="status" className="rounded-lg border px-3 py-2 text-sm font-medium" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>
             {shownSavedNote}
+            {exampleOffer === "weekly" ? (
+              <a className="ml-2 underline" href="#pipeline-schedules">
+                Set up the weekly schedule
+              </a>
+            ) : null}
+            {reviewOrigins.github || reviewOrigins.gitlab ? (
+              <span className="ml-2 inline-flex flex-wrap gap-x-3">
+                {reviewOrigins.github ? (
+                  <a className="underline" href="#pipeline-github-trigger">
+                    Set up a GitHub trigger
+                  </a>
+                ) : null}
+                {reviewOrigins.gitlab ? (
+                  <a className="underline" href="#pipeline-gitlab-trigger">
+                    Set up a GitLab trigger
+                  </a>
+                ) : null}
+              </span>
+            ) : null}
           </div>
         ) : null}
 
@@ -476,8 +509,24 @@ export function PipelinePage({
         {state.pipelineId ? <WebCallsSection key={state.pipelineId} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
         {state.pipelineId ? (
           <>
-            <RepositoryTriggerSection kind="github" key={`github:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} />
-            <RepositoryTriggerSection kind="gitlab" key={`gitlab:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} />
+            <RepositoryTriggerSection
+              kind="github"
+              key={`github:${state.pipelineId}`}
+              client={client}
+              project={projectId}
+              pipeline={state.pipelineId}
+              inputRules={state.inputRules}
+              reviewOrigin={reviewOrigins.github}
+            />
+            <RepositoryTriggerSection
+              kind="gitlab"
+              key={`gitlab:${state.pipelineId}`}
+              client={client}
+              project={projectId}
+              pipeline={state.pipelineId}
+              inputRules={state.inputRules}
+              reviewOrigin={reviewOrigins.gitlab}
+            />
           </>
         ) : null}
         {state.pipelineId ? (
@@ -487,6 +536,7 @@ export function PipelinePage({
             pipelineId={state.pipelineId}
             inputRules={state.inputRules}
             savedInputs={state.savedInputs}
+            offerWeekly={exampleOffer === "weekly"}
             hasConcurrencyKey={/^concurrency:/m.test(state.yaml)}
           />
         ) : null}
