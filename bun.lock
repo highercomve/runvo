@@ -29,6 +29,9 @@
         "@runvo/core": "workspace:*",
       },
     },
+    "apps/desktop": {
+      "name": "@runvo/app-desktop",
+    },
     "apps/proxy": {
       "name": "@runvo/app-proxy",
       "dependencies": {
@@ -331,6 +334,8 @@
     "@runvo/agents": ["@runvo/agents@workspace:packages/agents"],
 
     "@runvo/api": ["@runvo/api@workspace:packages/api"],
+
+    "@runvo/app-desktop": ["@runvo/app-desktop@workspace:apps/desktop"],
 
     "@runvo/app-proxy": ["@runvo/app-proxy@workspace:apps/proxy"],
 
