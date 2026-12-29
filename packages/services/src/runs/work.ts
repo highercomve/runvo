@@ -29,6 +29,7 @@ import { sendTelegram } from "../notifications/telegram/messages";
 import { handleTelegramUpdate } from "../notifications/telegram/updates";
 import { sendWebhook } from "../notifications/webhooks";
 import { sendAllowedImages } from "../pipelines";
+import { syncHook } from "../projects/setup/webhook";
 import { DAY_MS, isPinned, syncPins, tidyUp } from "../retention";
 import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
 import { signInEnded } from "../system";
@@ -134,6 +135,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   let tidyingSkills = false;
   const { follow, openLog, follows } = makeFollow(ports, life, all);
   const reusePublications = new Map<string, Promise<void>>();
+  const installingHooks = new Set<string>();
 
   function pinReuse(tx: Tx, run: Row<"runs">, attempt: Attempt, execution: ExecutionId) {
     const candidates = reuseCandidates(tx, run, attempt);
@@ -878,6 +880,17 @@ export function makeWork(ports: Ports, all: () => Services) {
           void follow(id);
         }
         return task.done();
+      case "setup_webhook": {
+        if (all().system.locked() || all().system.standby()) return task.again(RECONCILE);
+        if (installingHooks.has(job.trigger)) return task.again(TICK);
+        installingHooks.add(job.trigger);
+        try {
+          await syncHook(ports, job.trigger, task, tries);
+        } finally {
+          installingHooks.delete(job.trigger);
+        }
+        return;
+      }
       case "github_dispatch":
         if (all().system.locked() !== undefined) return task.again(RECONCILE);
         try {

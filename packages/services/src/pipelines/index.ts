@@ -181,6 +181,15 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
     return ok(view(who, tx, row, vault));
   }
 
+  function prepareSave(tx: ReadTx, project: ProjectId, yaml: string, before?: Row<"pipelines">) {
+    const parsed = pipelineText.read(yaml);
+    if (!parsed.ok) return parsed;
+    const checked = check(tx, project, parsed.value, before);
+    if (!checked.ok) return checked;
+    const { compiled, copies, modelLists } = checked.value;
+    return ok((write: Tx, who: Caller) => save(write, who, project, yaml, compiled, copies, modelLists, before));
+  }
+
   return {
     updateAgent(who, id, basedOn, name, version) {
       return store.change((tx) => {
@@ -355,17 +364,15 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         return ok(proposalStatus(decided));
       });
     },
+    prepareSave,
     async "pipeline.save"(who, { project, id, basedOn, yaml }) {
-      const parsed = pipelineText.read(yaml);
-      if (!parsed.ok) return parsed;
       return store.change((tx) => {
         if (!projectOf(tx, project)) return noProject();
         const before = id && pipelineOf(tx, id);
         if (id && (!before || before.project !== project)) return missing();
         if (before && before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");
-        const checked = check(tx, project, parsed.value, before);
-        if (!checked.ok) return checked;
-        return save(tx, who, project, yaml, checked.value.compiled, checked.value.copies, checked.value.modelLists, before);
+        const prepared = prepareSave(tx, project, yaml, before);
+        return prepared.ok ? prepared.value(tx, who) : prepared;
       });
     },
     async "pipeline.delete"(who, { id }) {

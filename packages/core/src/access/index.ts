@@ -9,6 +9,10 @@ const bots: Line = { telegram: "yes", slack: "yes" };
 
 const table: AccessTable = {
   "project.list": read,
+  "project.setup": read,
+  "project.setup_look": read,
+  "project.setup_preview": read,
+  "project.setup_save": owner,
   "project.save": inApp,
   "project.footer.save": owner,
   "project.footer.dismiss": owner,
@@ -175,9 +179,13 @@ function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
   return entry === (actor.service === "main_agent" ? "main_agent" : "service");
 }
 
+const entryOfSetupDenied = ({ entry, key }: Caller) => entry === "main_agent" || (entry === "cli" && !key);
+
 /** For `run.press`, `fields` names the button. */
 function can(caller: Caller, action: Action, on: Subject): Verdict {
   if (!isOwners(caller, on.owner)) return "no";
+  if (action === "project.setup_save" && (caller.key || !("user" in caller.actor))) return "no";
+  if ((action === "project.setup" || action === "project.setup_look" || action === "project.setup_preview") && entryOfSetupDenied(caller)) return "no";
   const { entry } = caller;
   if (
     (action === "system.space_to_free" || action === "system.free_up_space" || action === "system.backups" || action === "system.backup_settings" || action === "system.backup_now") &&

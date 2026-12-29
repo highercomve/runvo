@@ -10,6 +10,22 @@ type Run = Row<"runs">;
 type Request = Row<"start_requests">;
 type Settings = Extract<ReturnType<typeof readRunTrigger>, { ok: true }>["value"];
 
+export function runTriggerLoops(tx: ReadTx, project: Row<"pipelines">["project"], pipeline: Run["pipeline"], source: Run["pipeline"], before?: Row<"triggers">["id"]) {
+  const edges = tx
+    .table("triggers")
+    .find({ project, kind: "run" })
+    .filter((row) => row.removedAt === undefined && row.id !== before);
+  const visited = new Set<string>();
+  const next = [pipeline];
+  for (const downstream of next) {
+    if (downstream === source) return true;
+    if (visited.has(downstream)) continue;
+    visited.add(downstream);
+    for (const edge of edges) if (edge.runSource === downstream) next.push(edge.pipeline);
+  }
+  return false;
+}
+
 export function saveRunTrigger(tx: Tx, clock: Clock, who: Caller, input: Operations["trigger.save"]["in"]) {
   const parsed = readRunTrigger(input.settings);
   if (!parsed.ok) return parsed;
@@ -25,18 +41,7 @@ export function saveRunTrigger(tx: Tx, clock: Clock, who: Caller, input: Operati
     if (rule.required && rule.default === undefined && !Object.hasOwn(parsed.value.inputs, name)) return refuse("invalid", `Choose a value or source field for input "${name}".`);
   }
 
-  const edges = tx
-    .table("triggers")
-    .find({ project: pipeline.project, kind: "run" })
-    .filter((row) => row.removedAt === undefined && row.id !== before?.id);
-  const visited = new Set<string>();
-  const next = [pipeline.id];
-  for (const downstream of next) {
-    if (downstream === source.id) return refuse("invalid", "This trigger would make a loop between pipelines.");
-    if (visited.has(downstream)) continue;
-    visited.add(downstream);
-    for (const edge of edges) if (edge.runSource === downstream) next.push(edge.pipeline);
-  }
+  if (runTriggerLoops(tx, pipeline.project, pipeline.id, source.id, before?.id)) return refuse("invalid", "This trigger would make a loop between pipelines.");
 
   const row: Row<"triggers"> = {
     id: before?.id ?? id<"trigger">().parse(clock.newId()),

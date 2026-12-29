@@ -1,0 +1,579 @@
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { type Caller, pipelineText, type Result, refuse } from "@runvo/core";
+import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore, fakeVault } from "@runvo/fakes";
+import type { Tx } from "@runvo/ports";
+import { makeServices } from "../../index";
+import { saveRun } from "../../runs/ending";
+import { addOwner, request, who } from "../../runs/world.test";
+import { suggestSetup } from "./look";
+import { pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
+import { syncHook } from "./webhook";
+
+test("a project exposes setup and a preview without saving", async () => {
+  const ports = { store: fakeStore(), clock: fakeClock(), agents: fakeAgents, backend: fakeBackend(), files: fakeFiles(), logs: fakeLogs() };
+  addOwner(ports);
+  const { projects } = makeServices(ports);
+  const project = await projects["project.save"](who, { name: "Site" }, request("site"));
+  if (!project.ok) throw Error("Project could not be saved.");
+  expect(await projects["project.setup"](who, { project: project.value.id }, request("read"))).toMatchObject({ ok: true });
+  const before = ports.store.everything();
+  expect(await projects["project.setup_preview"](who, { project: project.value.id, choices: {} }, request("preview"))).toMatchObject({ ok: true });
+  expect(ports.store.everything()).toEqual(before);
+});
+
+test("pipeline drafts compile and use the chosen repository and protected paths", () => {
+  const repo = repositoryOf("https://github.com/Example/Site");
+  if (!repo.ok) throw Error("Repository could not be parsed.");
+  const recipe = recipeOf({ baseBranch: "release/current", protectedPaths: ["ops/release.yml"], checks: [{ name: "unit", command: "make test" }], image: "gcc:14" });
+  for (const role of ["build", "validate", "fix"] as const) {
+    const yaml = pipelineYaml(role, repo.value, recipe);
+    const parsed = pipelineText.read(yaml);
+    expect(parsed).toMatchObject({ ok: true, value: { workspace: { repo: "https://github.com/example/site", ref: "release/current" } } });
+    expect(yaml).toContain("ops/release.yml");
+    expect(yaml).toContain("LAWS.md");
+    expect(yaml).toContain("make test");
+  }
+});
+
+test("inspection suggestions come from the root markers and declared scripts", () => {
+  expect(suggestSetup(["package.json", "pnpm-lock.yaml"], { scripts: { test: "vitest" } })).toMatchObject({ image: "node:24", checks: [{ name: "test", command: "corepack pnpm test" }] });
+  expect(suggestSetup(["package.json", "yarn.lock", ".yarnrc.yml"], { scripts: { test: "vitest" } })).toMatchObject({
+    install: "corepack yarn install --immutable",
+    checks: [{ command: "corepack yarn test" }],
+  });
+  for (const { names, target } of [
+    { names: ["requirements.txt", "pytest.ini"], target: ".git/runvo-python" },
+    { names: ["go.mod"], target: ".git/runvo-go" },
+    { names: ["Cargo.toml"], target: ".git/runvo-cargo" },
+    { names: ["Gemfile", ".rspec"], target: ".git/runvo-bundle" },
+  ]) {
+    const suggestion = suggestSetup(names, undefined);
+    expect(suggestion.install).toContain(target);
+    expect(suggestion.checks?.[0]?.command).toContain(target);
+  }
+  expect(suggestSetup(["random"], undefined)).toEqual({});
+});
+
+async function projectFixture() {
+  const ports = {
+    store: fakeStore(),
+    clock: fakeClock(),
+    agents: fakeAgents,
+    backend: fakeBackend(),
+    files: fakeFiles(),
+    logs: fakeLogs(),
+    vault: fakeVault(),
+    publicHooksAddress: () => "https://hooks.example",
+  };
+  addOwner(ports);
+  const services = makeServices(ports);
+  const project = take(await services.projects["project.save"](who, { name: "Site" }, request("site"))).id;
+  const other = take(await services.projects["project.save"](who, { name: "Other site" }, request("other"))).id;
+  await services.connections["connection.save"](who, { kind: "github", name: "GitHub", settings: { address: "https://github.com", token: ports.clock.secret() } }, request("connection"));
+  await services.connections["secret.save"](who, { project, name: "GITHUB_TOKEN", value: ports.clock.secret() }, request("secret"));
+  take(
+    await services.agents["agent.save_model_list"](
+      who,
+      {
+        name: "building",
+        levels: [
+          [
+            { agent: "claude", model: "opus" },
+            { agent: "codex", model: "gpt" },
+          ],
+        ],
+      },
+      request("models"),
+    ),
+  );
+  const choices = { ownerAccountId: 17, repository: "https://github.com/Owner/Example", checks: [{ name: "unit", command: "npm test" }] };
+  return { ports, services, project, choices, other };
+}
+
+function take<T>(answer: Result<T>): T {
+  if (!answer.ok) throw Error(answer.problems.map(({ text }) => text).join("\n"));
+  return answer.value;
+}
+
+afterEach(() => mock.restore());
+function mockGithub(perform: (...args: Parameters<typeof fetch>) => Promise<Response>) {
+  return spyOn(globalThis, "fetch").mockImplementation(Object.assign(perform, { preconnect: fetch.preconnect }));
+}
+
+test("preview and save agree, and repeating save keeps the pipeline versions, trigger, job and proof", async () => {
+  const {
+    ports: { store },
+    services: { projects, pipelines },
+    project,
+    choices,
+  } = await projectFixture();
+  const get = mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const before = store.everything();
+  const proposed = take(await projects["project.setup_preview"](who, { project, choices }, request("preview")));
+  expect(store.everything()).toEqual(before);
+  expect(proposed.permissions).toContain("GitHub connection: Webhooks write to install the webhook");
+  expect(Object.keys(proposed.pipelines)).toEqual(["build", "validate", "fix"]);
+  expect(proposed.triggers).toHaveLength(2);
+  const parse = spyOn(pipelineText, "read");
+  const saved = take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  expect(parse).toHaveBeenCalledTimes(3);
+  parse.mockRestore();
+  const storedFix = store.read((tx) => tx.table("triggers").find({ kind: "run" })[0]);
+  expect(proposed.triggers.find(({ part }) => part === "fixTrigger")?.sourcePipeline).toBe("validate");
+  expect(saved.triggers.find(({ part }) => part === "fixTrigger")?.settings).toEqual(storedFix?.settings);
+  expect({ ...saved, triggers: proposed.triggers }).toEqual(proposed);
+  expect(saved.changes.filter(({ status }) => status === "made").map(({ part }) => part)).toEqual(
+    expect.arrayContaining(["repository", "build", "validate", "fix", "validationTrigger", "fixTrigger"]),
+  );
+  const current = take(await projects["project.setup"](who, { project }, request("read")));
+  expect(current.webhook).toMatchObject({ state: "pending", address: expect.stringContaining("https://hooks.example/hooks/"), events: ["pull_request"] });
+  const first = store.everything();
+  const repeated = take(await projects["project.setup_save"](who, { project, choices }, request("again")));
+  expect(repeated.changes.filter(({ part }) => part !== "webhook").every(({ status }) => status === "unchanged")).toBe(true);
+  expect(store.everything()).toEqual(first);
+  expect(get).toHaveBeenCalledTimes(4);
+  expect(
+    store.read((tx) =>
+      tx
+        .table("audit")
+        .find({ action: "project.setup_save" })
+        .map(({ about }) => about),
+    ),
+  ).toContain(`${project} build made`);
+
+  const build = current.pipelines.build;
+  if (!build) throw Error("The builder was not saved.");
+  const text = take(await pipelines["pipeline.get"](who, { id: build.id }, request("yaml")));
+  take(await pipelines["pipeline.save"](who, { project, id: build.id, basedOn: text.version, yaml: text.yaml.replace("name: Build a feature", "name: Edited by owner") }, request("edit")));
+  const revised = take(await projects["project.setup_save"](who, { project, choices: { ...choices, install: "npm ci" } }, request("updated")));
+  expect(revised.changes.find(({ part }) => part === "build")).toMatchObject({ status: "skipped", reason: expect.stringContaining("edited by hand") });
+  expect(revised.pipelines.build).toMatchObject({ yaml: expect.stringContaining("npm ci"), existingYaml: expect.stringContaining("Edited by owner") });
+  expect(take(await pipelines["pipeline.get"](who, { id: build.id }, request("yaml"))).name).toBe("Edited by owner");
+  expect(take(await projects["project.setup"](who, { project }, request("fresh"))).pipelines.build).toMatchObject({ edited: true });
+});
+
+test("inspection reads only an approved repository, on request, once for each file", async () => {
+  const {
+    project,
+    choices,
+    services: { projects },
+  } = await projectFixture();
+  const requests: string[] = [];
+  mockGithub(async (url) => {
+    const path = new URL(String(url)).pathname;
+    requests.push(path);
+    if (path.endsWith("/contents/package.json")) return Response.json({ scripts: { test: "vitest" } });
+    if (path.endsWith("/contents"))
+      return Response.json([
+        { type: "file", name: "package.json" },
+        { type: "file", name: "yarn.lock" },
+        { type: "dir", name: "src" },
+      ]);
+    return Response.json({ id: 17, type: "User" });
+  });
+  const input = { project, repository: choices.repository };
+  expect(await projects["project.setup_look"](who, input, request("unlisted"))).toMatchObject({ ok: false });
+  expect(requests).toEqual([]);
+  take(await projects["project.setup_save"](who, { project, choices: { ...choices, pipelines: [] } }, request("trust")));
+  expect(requests).toEqual(["/repos/owner/example"]);
+  expect(take(await projects["project.setup_look"](who, input, request("inspect")))).toMatchObject({
+    image: "node:24",
+    install: "yarn install --frozen-lockfile",
+    checks: [{ name: "test", command: "yarn test" }],
+  });
+  expect(requests).toEqual(["/repos/owner/example", "/repos/owner/example", "/repos/owner/example/contents", "/repos/owner/example/contents/package.json"]);
+});
+
+test("project-scoped read keys can read and preview, and only an owner session can save", async () => {
+  const {
+    services: { door },
+    project,
+    other,
+    choices,
+  } = await projectFixture();
+  const caller: Caller = { ...who, entry: "cli", key: { id: "reader", name: "reader", may: "read", projects: [project] } };
+  const key = { caller, listener: "local" as const, address: "local" };
+  const owner = { caller: who, listener: "local" as const, address: "local" };
+  const get = mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  expect(await door.handle(key, "project.setup", { project })).toMatchObject({ ok: true });
+  expect(await door.handle(key, "project.setup", { project: other })).toMatchObject({ ok: false });
+  expect(await door.handle(key, "project.setup_preview", { project, choices })).toMatchObject({ ok: true });
+  expect(get).not.toHaveBeenCalled();
+  expect(await door.handle(key, "project.setup_save", { project, choices }, request("key"))).toMatchObject({ ok: false });
+  expect(await door.handle(owner, "project.setup_save", { project, choices }, request("no session"))).toMatchObject({ ok: false });
+  expect(await door.handle({ ...owner, session: "app-session" }, "project.setup_save", { project, choices }, request("session"))).toMatchObject({ ok: true });
+});
+
+test("the job sets the GitHub hook secret, reconciles a retry, and reports missing permission without returning the secret", async () => {
+  const {
+    services: { projects, triggers },
+    ports,
+    project,
+    choices,
+  } = await projectFixture();
+  const hooks: { active: boolean; id: number; config: Record<string, unknown>; events: string[] }[] = [];
+  let canWrite = false;
+  mockGithub(async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (!path.includes("/hooks")) return Response.json({ id: 17, type: "User" });
+    if (!init?.method || init.method === "GET") return Response.json(hooks);
+    if (!canWrite) return new Response(null, { status: 403 });
+    const payload = JSON.parse(String(init.body));
+    if (init.method === "POST") hooks.push({ id: 1, active: true, config: payload.config, events: payload.events });
+    else if (init.method === "PATCH") {
+      const hook = hooks[0];
+      if (hook) hooks[0] = { id: hook.id, active: true, config: payload.config, events: payload.events };
+    }
+    return Response.json({ id: 1 });
+  });
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const trigger = ports.store.read((tx) => tx.table("triggers").find({ kind: "github" })[0]);
+  if (!trigger?.httpProof) throw Error("The validation hook was not saved.");
+  const proof = ports.vault.open(trigger.httpProof.sealed, trigger.id, trigger.httpProof.version);
+  const task = {
+    done: (work?: (tx: Tx) => void) => {
+      if (work) ports.store.change(work);
+    },
+    again: () => {
+      throw Error("Unexpected retry.");
+    },
+  };
+  await syncHook(ports, trigger.id, task, 1);
+  const manual = take(await projects["project.setup"](who, { project }, request("manual")));
+  expect(manual.webhook).toMatchObject({ state: "manual", reason: expect.stringContaining("Webhooks write"), events: ["pull_request"] });
+  expect(JSON.stringify(manual).includes(proof)).toBe(false);
+  expect(manual.webhook?.reason).toContain("Make new secret");
+  canWrite = true;
+  await syncHook(ports, trigger.id, task, 2);
+  await syncHook(ports, trigger.id, task, 3);
+  expect(hooks.length).toBe(1);
+  expect(hooks[0]?.config.secret === proof).toBe(true);
+  expect(hooks[0]?.events).toEqual(["pull_request"]);
+  expect(take(await projects["project.setup"](who, { project }, request("connected"))).webhook?.state).toBe("connected");
+  // Consume the completed job so the next save must enqueue a fresh reconciliation.
+  ports.store.change((tx) => {
+    for (;;) {
+      const job = tx.jobs.take(ports.clock.now(), 30);
+      if (!job) break;
+      tx.jobs.done(job.id, job.lease);
+    }
+  });
+  hooks.length = 0;
+  take(await projects["project.setup_save"](who, { project, choices: {} }, request("repair deleted hook")));
+  expect(ports.store.everything().jobs.some(({ job }) => job.do === "setup_webhook" && job.trigger === trigger.id)).toBe(true);
+  await syncHook(ports, trigger.id, task, 1);
+  expect(hooks).toHaveLength(1);
+
+  canWrite = false;
+  await syncHook(ports, trigger.id, task, 1);
+  const ping = async (delivery: string, secret: string) =>
+    triggers.repository(
+      "github",
+      trigger.id,
+      { "x-github-event": "ping", "x-github-delivery": delivery },
+      new TextEncoder().encode(JSON.stringify({ repository: { full_name: "Owner/Example" } })),
+      (value) => value === secret,
+    );
+  const rotated = take(
+    await triggers["trigger.save"](who, { id: trigger.id, pipeline: trigger.pipeline, kind: "github", on: true, settings: { ...trigger.settings, rotate: true } }, request("rotate")),
+  );
+  if (!rotated.credential) throw Error("Expected a new signing secret.");
+  expect(await ping("3862332101400000001", proof)).toBeUndefined();
+  expect(await ping("3862332101400000002", rotated.credential)).toBeDefined();
+  expect(take(await projects["project.setup"](who, { project }, request("manual connected"))).webhook?.state).toBe("connected");
+  take(await projects["project.setup_save"](who, { project, choices: {} }, request("manual reconcile")));
+  await syncHook(ports, trigger.id, task, 1);
+  expect(take(await projects["project.setup"](who, { project }, request("still connected"))).webhook?.state).toBe("connected");
+});
+
+test("the saved validation trigger accepts new commits and refuses forks before checkout", async () => {
+  const {
+    ports: { store, clock },
+    services: { pipelines, projects, runs, triggers },
+    project,
+    choices,
+  } = await projectFixture();
+  const author = { id: 1, login: "author", type: "User" };
+  const viewer = { id: 2, login: "viewer", type: "User" };
+  let githubHead = "1".repeat(40);
+  let source = 17;
+  mockGithub(async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith("/permission")) return Response.json({ user: author, permission: "write" });
+    if (path === "/user") return Response.json({ ...viewer, id: 17 });
+    if (path === "/graphql")
+      return Response.json({
+        data: {
+          subject: {
+            title: "The feature",
+            body: "",
+            author: { databaseId: author.id, login: author.login, __typename: "User" },
+            lastEditedAt: null,
+            editor: null,
+            timelineItems: { nodes: [] },
+          },
+        },
+      });
+    if (path.endsWith("/pulls/42")) return Response.json({ head: { ref: "feature", sha: githubHead, repo: { id: source } }, base: { ref: "main" } });
+    return Response.json({ id: 17, type: "User" });
+  });
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const hook = store.read((tx) => tx.table("triggers").find({ project, kind: "github" })[0]);
+  if (!hook) throw Error("No validation trigger was saved.");
+  const trigger = hook.id;
+
+  async function send(action: string, commit: string, delivery: string) {
+    const body = {
+      action,
+      sender: author,
+      repository: { id: 17, full_name: "Owner/Example", html_url: "https://github.com/Owner/Example" },
+      pull_request: {
+        id: 42,
+        number: 42,
+        node_id: "PR_42",
+        user: author,
+        title: "The feature",
+        body: null,
+        html_url: "https://github.com/Owner/Example/pull/42",
+        updated_at: new Date(clock.now()).toISOString(),
+        head: { ref: "feature", sha: commit, repo: { id: source } },
+      },
+    };
+    const receipt = await triggers.repository("github", trigger, { "x-github-event": "pull_request", "x-github-delivery": delivery }, new TextEncoder().encode(JSON.stringify(body)), () => true);
+    if (!receipt) throw Error("No receipt for the pull request.");
+    await triggers.dispatchGitHub(receipt);
+    return store.read((tx) => tx.table("start_requests").get(receipt));
+  }
+
+  const opened = await send("opened", githubHead, "3862332101400000001");
+  expect(opened).toMatchObject({ state: "checking", ref: githubHead, inputs: { pull_request: 42, commit: githubHead, event_body: "" } });
+  const next = "2".repeat(40);
+  const pushed = await send("synchronize", next, "3862332101400000002");
+  expect(pushed).toMatchObject({ state: "checking", ref: next, inputs: { commit: next } });
+  if (!pushed) throw Error("No validation start was saved.");
+  const { compiled } = take(pipelines.compiled(pushed.pipeline));
+  const failed = store.change((tx) => {
+    const run = runs.create(tx, { ...pushed, tapped: true }, compiled, "trusted");
+    const row = tx.table("runs").get(run);
+    if (!row || !row.facts.attempts.some(({ step }) => step === "fetch")) throw Error("No validation fetch was started.");
+    const attempts = row.facts.attempts.map((attempt) => (attempt.step === "fetch" ? { ...attempt, state: "succeeded" as const, output: JSON.stringify({ head: next, body: "" }) } : attempt));
+    saveRun(tx, clock, row, { ...row, state: "failed", facts: { ...row.facts, attempts } });
+    return run;
+  });
+  expect(store.read((tx) => tx.table("start_requests").find({ follows: failed }))).toEqual([
+    expect.objectContaining({ state: "pending", inputs: { pull_request: 42, commit: next, validated: true, validation_body: "" } }),
+  ]);
+  githubHead = next;
+  source = 71;
+  expect(await send("opened", next, "3862332101400000003")).toMatchObject({ state: "refused", problem: expect.stringContaining("forks") });
+});
+
+test("notification choices are used on real run endings for both channels", async () => {
+  const {
+    ports: { store, clock },
+    services,
+    project,
+  } = await projectFixture();
+  const user = "user" in who.actor ? who.actor.user : undefined;
+  if (!user) throw Error("The owner is missing.");
+  store.change((tx) => {
+    tx.table("push_subscriptions").add({ id: "browser", user, device: "browser", session: "session", endpoint: "https://push.example/device", p256dh: clock.secret(), auth: clock.secret() });
+    tx.table("telegram_bot").add({ id: "telegram", generation: "bot", on: true, account: { id: "owner", name: "Owner", user }, projects: "all", notices: [] });
+  });
+  take(
+    await services.projects["project.setup_save"](
+      who,
+      {
+        project,
+        choices: { pipelines: [], notifications: { telegram: ["succeeded"], browser: ["succeeded"] } },
+      },
+      request("notifications"),
+    ),
+  );
+  const target = take(
+    await services.pipelines["pipeline.save"](
+      who,
+      {
+        project,
+        yaml: "version: 1\nname: Test notifications\nsteps:\n  - { id: check, type: script, image: alpine:3, run: ':' }",
+      },
+      request("pipeline"),
+    ),
+  );
+  const start = async (name: string) => {
+    const run = take(await services.starts["start.now"](who, { pipeline: target.id, inputs: {} }, request(name))).run;
+    if (!run) throw Error("No run was started.");
+    return run;
+  };
+  const failed = await start("failed");
+  const success = await start("success");
+  store.change((tx) => {
+    for (const [run, state] of [
+      [failed, "failed"],
+      [success, "succeeded"],
+    ] as const) {
+      const row = tx.table("runs").get(run);
+      if (!row) throw Error("No run was saved.");
+      saveRun(tx, clock, row, { ...row, state });
+    }
+  });
+  const notices = store.read((tx) => ({ browser: tx.table("push_batches").find(), telegram: tx.table("telegram_messages").find() }));
+  expect(notices.browser).toEqual([expect.objectContaining({ pending: [{ ended: success, ending: "succeeded" }] })]);
+  expect(notices.telegram).toEqual([expect.objectContaining({ items: [expect.objectContaining({ run: success, state: "succeeded" })] })]);
+});
+
+test("an error saving a trigger rolls back the pipelines, trusted list, choices and audit", async () => {
+  const {
+    ports: { store },
+    services,
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const before = store.everything();
+  const original = services.triggers.saveRepositoryIn;
+  services.triggers.saveRepositoryIn = () => refuse("changed_meanwhile", "The GitHub trigger changed.");
+  try {
+    expect(await services.projects["project.setup_save"](who, { project, choices }, request("cannot save"))).toMatchObject({ ok: false });
+  } finally {
+    services.triggers.saveRepositoryIn = original;
+  }
+  expect(store.everything()).toEqual(before);
+});
+
+test("setup remembers declined triggers and keeps notification defaults live", async () => {
+  const {
+    ports: { store },
+    services: { projects },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices: { ...choices, validationTrigger: false, fixTrigger: false } }, request("decline")));
+  store.change((tx) =>
+    tx.table("telegram_bot").add({
+      id: "telegram",
+      generation: "bot",
+      on: true,
+      projects: "all",
+      notices: ["succeeded"],
+    }),
+  );
+  const current = take(await projects["project.setup"](who, { project }, request("current")));
+  expect(current.choices).toMatchObject({ validationTrigger: false, fixTrigger: false, notifications: { telegram: ["succeeded"] } });
+  expect(
+    store.read((tx) =>
+      tx
+        .table("settings")
+        .find()
+        .filter((row) => row.id.startsWith("project_notifications:")),
+    ),
+  ).toEqual([]);
+  take(await projects["project.setup_save"](who, { project, choices: {} }, request("repeat")));
+  expect(store.read((tx) => tx.table("triggers").find({ project }))).toEqual([]);
+});
+
+test("builder edits leave the other pipelines on the selected base and accepting a proposal resumes setup updates", async () => {
+  const {
+    services: { pipelines, projects },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const initial = take(await projects["project.setup"](who, { project }, request("initial")));
+  const builder = initial.pipelines.build;
+  if (!builder) throw Error("Expected the builder.");
+  const old = take(await pipelines["pipeline.get"](who, { id: builder.id }, request("old")));
+  const ownEdit = old.yaml.replace('ref: "main"', 'ref: "develop"');
+  const edited = take(await pipelines["pipeline.save"](who, { project, id: builder.id, basedOn: old.version, yaml: ownEdit }, request("edit")));
+  const current = take(await projects["project.setup"](who, { project }, request("current")));
+  expect(current.choices.baseBranch).toBe("main");
+  expect(current.pipelines.build).toMatchObject({ baseBranch: "develop", repository: "https://github.com/owner/example", connection: "GitHub" });
+  const saved = take(await projects["project.setup_save"](who, { project, choices: {} }, request("save again")));
+  expect(saved.changes.find(({ part }) => part === "validate")?.status).toBe("unchanged");
+  expect(saved.changes.find(({ part }) => part === "validationTrigger")?.status).toBe("unchanged");
+  const proposed = take(await projects["project.setup_save"](who, { project, choices: { install: "npm install" } }, request("propose install")));
+  const proposal = proposed.pipelines.build?.yaml;
+  expect(proposal).toContain("npm install");
+  if (!proposal) throw Error("Expected a proposal.");
+  take(await pipelines["pipeline.save"](who, { project, id: builder.id, basedOn: edited.version, yaml: proposal }, request("accept proposal")));
+  expect(take(await projects["project.setup"](who, { project }, request("accepted"))).pipelines.build?.edited).toBe(false);
+  const updated = take(await projects["project.setup_save"](who, { project, choices: { install: "npm ci" } }, request("install")));
+  expect(updated.changes.find(({ part }) => part === "build")?.status).toBe("changed");
+  const latest = take(await pipelines["pipeline.get"](who, { id: builder.id }, request("latest")));
+  take(await pipelines["pipeline.save"](who, { project, id: builder.id, basedOn: latest.version, yaml: "# Keep the builder here\n" + latest.yaml }, request("keep builder")));
+  const newRepository = "https://github.com/owner/replacement";
+  take(await projects["project.setup_save"](who, { project, choices: { repository: newRepository, ownerAccountId: 17 } }, request("move target")));
+  const moved = take(await projects["project.setup"](who, { project }, request("moved")));
+  expect(moved.choices.repository).toBe(newRepository);
+  expect(moved.pipelines.build?.repository).toBe("https://github.com/owner/example");
+  expect(moved.pipelines.validate?.repository).toBe(newRepository);
+  const repeated = take(await projects["project.setup_save"](who, { project, choices: {} }, request("repeat move")));
+  expect(repeated.changes.find(({ part }) => part === "validationTrigger")?.status).toBe("unchanged");
+});
+
+test("setup finds a hand-made trigger, preserves its filters, and reconciles the webhook after a YAML comment edit", async () => {
+  const {
+    ports: { store },
+    services: { pipelines, projects, triggers },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const initial = take(await projects["project.setup_save"](who, { project, choices: { ...choices, validationTrigger: false } }, request("save")));
+  const validator = take(await projects["project.setup"](who, { project }, request("current"))).pipelines.validate;
+  const draft = initial.triggers.find(({ part }) => part === "validationTrigger");
+  if (!validator || !draft) throw Error("Expected validation setup.");
+  const filter = { kinds: ["pr"], actions: ["opened", "reopened", "updated"], sameRepository: true, baseBranch: "main", labels: ["ready"] };
+  const custom = { ...draft.settings, name: "Check ready pull requests", filter, holdAfterMinutes: 5 };
+  const trigger = take(await triggers["trigger.save"](who, { pipeline: validator.id, kind: "github", on: true, settings: custom }, request("custom")));
+  const second = take(await triggers["trigger.save"](who, { pipeline: validator.id, kind: "github", on: true, settings: { ...custom, name: "Duplicate" } }, request("duplicate")));
+  const ambiguous = take(await projects["project.setup_save"](who, { project, choices: { validationTrigger: true } }, request("ambiguous")));
+  expect(ambiguous.changes.find(({ part }) => part === "validationTrigger")).toMatchObject({ status: "skipped", reason: expect.stringContaining("More than one") });
+  take(await triggers["trigger.delete"](who, { id: second.id }, request("remove duplicate")));
+  const yaml = take(await pipelines["pipeline.get"](who, { id: validator.id }, request("yaml")));
+  take(await pipelines["pipeline.save"](who, { project, id: validator.id, basedOn: yaml.version, yaml: "# Owner comment\n" + yaml.yaml }, request("edit")));
+  const saved = take(await projects["project.setup_save"](who, { project, choices: {} }, request("reconcile")));
+  expect(saved.changes.find(({ part }) => part === "validate")?.status).toBe("skipped");
+  expect(saved.changes.find(({ part }) => part === "validationTrigger")).toMatchObject({ id: trigger.id, status: "unchanged" });
+  expect(saved.webhook?.state).toBe("pending");
+  expect(store.read((tx) => tx.table("triggers").get(trigger.id)?.settings)).toEqual(custom);
+  expect(store.everything().jobs.some(({ job }) => job.do === "setup_webhook" && job.trigger === trigger.id)).toBe(true);
+});
+
+test("validation uses each maker's first level and setup checks the writing account for organisation repositories", async () => {
+  const {
+    services: { agents, projects },
+    project,
+    choices,
+  } = await projectFixture();
+  take(
+    await agents["agent.save_model_list"](
+      who,
+      {
+        name: "reviewers",
+        levels: [
+          [
+            { agent: "claude", model: "opus" },
+            { agent: "codex", model: "gpt" },
+          ],
+          [{ agent: "claude", model: "haiku" }],
+        ],
+      },
+      request("models"),
+    ),
+  );
+  let account = 18;
+  mockGithub(async (url) => (new URL(String(url)).pathname === "/user" ? Response.json({ id: account, type: "User" }) : Response.json({ id: 17, owner: { id: 40, type: "Organization" } })));
+  const pick = { ...choices, ownerAccountId: undefined, modelList: "reviewers" };
+  const unconfigured = take(await projects["project.setup_preview"](who, { project, choices: pick }, request("owner missing")));
+  expect(unconfigured.changes.find(({ part }) => part === "credentials")).toMatchObject({ status: "skipped", reason: expect.stringContaining("organisation") });
+  const mismatch = take(await projects["project.setup_save"](who, { project, choices: { ...pick, ownerAccountId: 17 } }, request("other account")));
+  expect(mismatch.changes.find(({ part }) => part === "fix")?.status).toBe("skipped");
+  account = 17;
+  const matched = take(await projects["project.setup_save"](who, { project, choices: {} }, request("correct account")));
+  expect(matched.changes.find(({ part }) => part === "fix")?.status).toBe("made");
+  expect(matched.pipelines.validate?.yaml).toContain('model: "opus"');
+  expect(matched.pipelines.validate?.yaml).not.toContain('model: "haiku"');
+});

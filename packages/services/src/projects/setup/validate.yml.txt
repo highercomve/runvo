@@ -1,0 +1,314 @@
+version: 1
+name: Validate a pull request
+inputs:
+  pull_request: { type: number, required: true }
+  # Only if the text of the pull request isn't the definition.
+  definition: { type: string, default: "" }
+  event_repository: { type: string, default: "" }
+  event_body: { type: string, default: "" }
+  merge: { type: boolean, default: true }
+  # The commit that GitHub told about, if its message started this.
+  commit: { type: string, default: "" }
+# Different pull requests side by side. A newer commit of the same one makes the older validation useless. The last step refuses to merge if the target branch moved meanwhile.
+concurrency: { key: "validate-${{ inputs.pull_request }}", on_conflict: cancel_previous }
+workspace:
+  connection: __CONNECTION__
+  repo: "__REPO_URL__"
+  ref: __BASE_YAML__
+steps:
+  # Leaves the pull request joined with the target branch, and the tags pr-base and pr-head for its own change.
+  - id: fetch
+    type: script
+    image: __SCRIPT_IMAGE__
+    __CREDENTIAL__
+    network: __GIT_NETWORK__
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      BASE_BRANCH: __BASE_YAML__
+      PR: "${{ inputs.pull_request }}"
+      GIVEN: "${{ inputs.definition }}"
+      EVENT_REPOSITORY: "${{ inputs.event_repository }}"
+      EVENT_BODY: "${{ inputs.event_body }}"
+      COMMIT: "${{ inputs.commit }}"
+    run: |
+      set -eu
+      __LOGIN__
+      printf '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
+      chmod 700 /tmp/askpass
+      export GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0
+      cat > /tmp/facts.js <<'SCRIPT'
+      const { PR, GIVEN, RUNVO_OUTPUT } = process.env;
+      const fs = require("fs");
+      (async () => {
+        if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
+        const answer = await fetch(`__API__/pulls/${PR}`, { redirect: "error", headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
+        if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
+        const { body, base, head, state } = await answer.json();
+        if (head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || base.ref !== process.env.BASE_BRANCH || state !== "open") throw Error("Only pull requests from a branch of this repository into the chosen target branch are checked.");
+        const definition = (GIVEN || (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0]).trim();
+        if (!/^[a-f0-9]{40}$/.test(head.sha)) throw Error("GitHub did not verify the commits.");
+        fs.writeFileSync("/tmp/branch", head.ref);
+        fs.writeFileSync("/tmp/head", head.sha);
+        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, body: body ?? "", head: head.sha, main: process.argv[2], state }));
+      })().catch((error) => { console.error(error.message); process.exit(1); });
+      SCRIPT
+      url=__REPO_URL__
+      destination="$PWD"
+      cd "$(mktemp -d)"
+      git -c core.hooksPath=/dev/null -c http.followRedirects=false clone --quiet --no-checkout "$url" repo
+      cd repo
+      for wait in 5 10 15 30 0; do
+        git -c http.followRedirects=false fetch --quiet "$url" "+refs/heads/$BASE_BRANCH:refs/tags/pr-target"
+        node /tmp/facts.js "$(git rev-parse pr-target)"
+        git -c http.followRedirects=false fetch --quiet "$url" "+refs/pull/$PR/head:refs/tags/pr-head"
+        head=$(cat /tmp/head)
+        if [ "$(git rev-parse pr-head)" = "$head" ]; then
+          branch=$(cat /tmp/branch)
+          git check-ref-format "refs/heads/$branch"
+          git -c http.followRedirects=false fetch --quiet "$url" "+refs/heads/$branch:refs/tags/pr-branch"
+          if [ "$(git rev-parse pr-branch)" = "$head" ]; then
+            [ -z "$COMMIT" ] || [ "$COMMIT" = "$head" ] || [ "$wait" = 0 ] && break
+          fi
+        fi
+        [ "$wait" != 0 ] || { echo "GitHub did not confirm the expected pull request commit. Start again." >&2; exit 1; }
+        sleep "$wait"
+      done
+      unset GITHUB_TOKEN GIT_ASKPASS
+      git tag --force pr-base "$(git merge-base pr-target pr-head)" > /dev/null
+      git -c core.hooksPath=/dev/null checkout --quiet --detach pr-head
+      if ! git merge-base --is-ancestor pr-target pr-head; then
+        git -c core.hooksPath=/dev/null -c user.name=__NAME_SHELL__ -c user.email=__EMAIL_SHELL__ merge --quiet --no-edit pr-target || { echo "The pull request conflicts with the target branch." >&2; exit 1; }
+      fi
+      protected=succeeded
+      if ! git --literal-pathspecs diff --exit-code --stat pr-base pr-head -- __PROTECTED_SHELL__; then protected=failed; fi
+      node -e '
+        const fs = require("fs");
+        const file = process.env.RUNVO_OUTPUT;
+        const facts = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (process.env.EVENT_REPOSITORY && facts.body !== process.env.EVENT_BODY) {
+          console.error("The pull request text changed. Review the new text before validating it."); process.exit(1);
+        }
+        if (!facts.definition) {
+          console.error("The pull request has no definition. Start again with one in the input."); process.exit(1);
+        }
+        fs.writeFileSync(file, JSON.stringify({ ...facts, protected: process.argv[1] }));
+      ' "$protected"
+      find "$destination" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      find . -mindepth 1 -maxdepth 1 -exec mv -- {} "$destination/" \;
+__INSTALL__
+  - id: requirements
+    type: agent
+    pick_from: __MODELS__
+    workspace: none
+    timeout: 20m
+    prompt: |
+      Turn this definition of a feature into a list of requirements that can be checked one by one.
+      One requirement says one thing that a person, another part of the program or a test can observe. Use the definition's own numbers and limits.
+      Apply any exceptions that the owner approved in a section called Decided after a validation.
+      Take the goal too, not only the single points: if it says why the feature exists, one requirement is that this is reached from beginning to end.
+      Include what must not happen, and the tests it asks for. Leave out advice on how to work and what to read: also where a test lies, that somebody saw it fail, and what a report should say. Add nothing that isn't asked for.
+      Never make up a name, a title or a number. How a dependency or operating system behaves by itself is a reason, not a requirement.
+      For each one say how to prove it, preferably by running something.
+
+      The definition:
+      ${{ steps.fetch.output.definition }}
+    output_schema:
+      type: object
+      required: [requirements]
+      additionalProperties: false
+      properties:
+        requirements:
+          type: array
+          items:
+            type: object
+            required: [id, text, proof]
+            additionalProperties: false
+            properties:
+              id: { type: string, description: "R1, R2, ..." }
+              text: { type: string }
+              proof: { type: string }
+  - id: validation
+    parallel:
+      - id: first
+        type: agent
+        __FIRST_REVIEW__
+        timeout: 2h
+        continue_on_error: true
+        prompt: &validate |
+          Check whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`; /workspace is that change joined with the target branch. Read the repository instructions.
+          Judge every requirement below on its own:
+          - met: you saw it work. Run the program, an existing test that would fail without it, or a small test of your own in /tmp.
+          - not_met: you saw it fail, or it is missing. Say what happens instead, and when.
+          - external_check: only the configured external check can show it, and a check in the repository does. Read that test: it must fail if this requirement didn't hold. Name its file and title.
+            It counts by what it checks, whatever its title. It may show one case, if you saw that the code treats the other cases in the same way.
+          - unclear: it can't be proved here and no test shows it. Say exactly what somebody must run.
+          What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in. Say so.
+          Follow decisions recorded in the project documentation.
+          Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it in the evidence.
+          A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is a remark in the evidence. Whether the detail itself works is judged where it was asked.
+          Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
+          Don't judge style, and don't report what wasn't asked. Don't fix anything.
+          Run the relevant project tests.
+          Evidence is short: file and line, or the command and what it printed.
+
+          The requirements:
+          ${{ steps.requirements.output }}
+
+          The definition they come from:
+          ${{ steps.fetch.output.definition }}
+        output_schema: &results
+          type: object
+          required: [results]
+          additionalProperties: false
+          properties:
+            results:
+              type: array
+              items:
+                type: object
+                required: [id, verdict, evidence]
+                additionalProperties: false
+                properties:
+                  id: { type: string }
+                  verdict: { enum: [met, not_met, external_check, unclear] }
+                  evidence: { type: string }
+      - id: second
+        type: agent
+        __SECOND_REVIEW__
+        timeout: 2h
+        continue_on_error: true
+        prompt: *validate
+        output_schema: *results
+  - id: settle
+    type: agent
+    pick_from: __MODELS__
+    timeout: 1h
+    continue_on_error: true
+    prompt: |
+      Two makers checked separately whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`. Read the repository instructions.
+      Look only at the requirements where their verdicts differ, and settle each one. Leave out the others. If they agree on all, answer with an empty list.
+      Don't count votes and don't trust either text: look at the code, and run what proves it. One maker may have seen a real fault that the other missed, or may ask for more than was asked.
+      - met: it does what the requirement says, read together with the definition and the project documentation.
+      - not_met: something that was asked is missing or wrong. Say what happens instead, and when.
+      - external_check: only the configured external check can show it, and a check in the repository does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
+      - unclear: it can't be settled here. Say exactly what somebody must run.
+      Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
+      A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
+      What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
+      Fix nothing. Run the relevant project tests.
+
+      The requirements:
+      ${{ steps.requirements.output }}
+
+      The first maker:
+      ${{ steps.first.output }}
+
+      The second maker:
+      ${{ steps.second.output }}
+
+      The definition:
+      ${{ steps.fetch.output.definition }}
+    output_schema: *results
+  # Again, because main may have moved since the pull request was built.
+__CHECKS__
+  - id: verdict
+    type: script
+    timeout: 35m
+    workspace: none
+    image: __SCRIPT_IMAGE__
+    __CREDENTIAL__
+    network: __API_NETWORK__
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      BASE_BRANCH: __BASE_YAML__
+      PR: "${{ inputs.pull_request }}"
+      STATUS_CONTEXT: __STATUS_CONTEXT__
+      MERGE: "${{ inputs.merge }}"
+      MERGE_ENABLED: "__MERGE__"
+      HEAD: "${{ steps.fetch.output.head }}"
+      MAIN: "${{ steps.fetch.output.main }}"
+      BODY: "${{ steps.fetch.output.body }}"
+      STATE: "${{ steps.fetch.output.state }}"
+      REQUIREMENTS: "${{ steps.requirements.output }}"
+      FIRST: "${{ steps.first.output }}"
+      SECOND: "${{ steps.second.output }}"
+      SETTLED: "${{ steps.settle.output }}"
+      CHECKS: __CHECK_STATUS__
+    run: |
+      set -eu
+      __LOGIN__
+      node -e '
+        const { PR, MERGE, MERGE_ENABLED, HEAD, MAIN, BODY, STATE, STATUS_CONTEXT, REQUIREMENTS, FIRST, SECOND, SETTLED, CHECKS, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+        const read = (text) => { try { return JSON.parse(text).results; } catch { return []; } };
+        const makers = { "First maker": read(FIRST), "Second maker": read(SECOND) };
+        const settled = read(SETTLED);
+        // Agents wrote these texts: they may neither call a person nor break the table.
+        const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 700);
+        let docker = "not run";
+        const words = () => ({ met: "yes", not_met: "**NO**", external_check: `by an external check (${docker})`, unclear: "unclear" });
+        const proved = ({ verdict }) => verdict === "met" || (verdict === "external_check" && docker === "passed");
+        const judge = () => JSON.parse(REQUIREMENTS).requirements.map(({ id, text }) => {
+          const found = Object.entries(makers).map(([maker, results]) => ({ maker, ...(results.find((one) => one.id === id) ?? { verdict: "unclear", evidence: "Gave no answer." }) }));
+          // Only a difference can be settled: what both saw stays as it is.
+          const last = new Set(found.map((one) => one.verdict)).size > 1 && settled.find((one) => one.id === id);
+          if (last) found.push({ maker: "Settled", ...last });
+          const deciding = last ? [last] : found;
+          const verdict = deciding.some((one) => one.verdict === "not_met") ? "not_met" : deciding.every(proved) ? "met" : "unclear";
+          return { id, text, found, verdict };
+        });
+        const ask = async (path, method = "GET", body) => {
+          const answer = await fetch(`__API__/${path}`, {
+            method, redirect: "error",
+            headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+            ...(body && { body: JSON.stringify(body) }),
+          });
+          if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${method} ${path}.`);
+          return answer.json();
+        };
+        // Whoever runs the Commit status may still be busy.
+        const dockerTests = async (wait) => {
+          if (!STATUS_CONTEXT) return "not configured";
+          for (const end = Date.now() + 30 * 60_000; ; ) {
+            const mark = (await ask(`commits/${HEAD}/status?per_page=100`)).statuses.find((one) => one.context === STATUS_CONTEXT);
+            if (mark?.state === "success") return "passed";
+            if (mark && mark.state !== "pending") return "failed";
+            if (!wait || Date.now() + 20_000 >= end) return "not run";
+            await new Promise((resolve) => setTimeout(resolve, 20_000));
+          }
+        };
+        (async () => {
+          const broken = CHECKS.split(", ").some((check) => !check.endsWith(" succeeded"));
+          // Waiting makes sense only if everything would be proved with them.
+          docker = "passed";
+          const mainMoved = async () => (await ask("git/ref/heads/" + encodeURIComponent(process.env.BASE_BRANCH))).object.sha !== MAIN;
+          const hopeful = !broken && STATE === "open" && MERGE_ENABLED === "true" && MERGE === "true" && judge().length > 0 && judge().every(({ verdict }) => verdict === "met") && !(await mainMoved());
+          docker = await dockerTests(hopeful);
+          const rows = judge();
+          const pull = await ask(`pulls/${PR}`);
+          if ((pull.body ?? "") !== BODY || pull.state !== "open" || pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
+            throw Error("The pull request changed during validation.");
+          }
+          const of = (verdict) => rows.filter((row) => row.verdict === verdict);
+          const bad = of("not_met").length > 0 || broken || docker === "failed";
+          const head = bad ? "Does not do what was asked" : of("unclear").length ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
+          const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
+          const report = [
+            `## Validation: ${head}`,
+            // The fixer only accepts a report about the current commit.
+            `<!-- validated ${HEAD} -->`,
+            `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}. Commit status: ${docker}.`,
+            of("not_met").length && `### Not met\n${detail(of("not_met"))}`,
+            of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,
+            of("met").length && `<details><summary>Met (${of("met").length})</summary>\n\n${detail(of("met"))}\n\n</details>`,
+          ].filter(Boolean).join("\n\n").slice(0, 60000);
+          console.log(report);
+          require("fs").writeFileSync(RUNVO_OUTPUT, report);
+          await ask(`issues/${PR}/comments`, "POST", { body: report });
+          if (!rows.length) throw Error("The definition gave no requirement to check.");
+          if (bad) throw Error(head);
+          if (of("unclear").length || (STATUS_CONTEXT && docker !== "passed") || MERGE_ENABLED !== "true" || MERGE !== "true" || STATE !== "open") return console.log("Not merged.");
+          // Only what was tested goes in: this commit, on this main.
+          if (await mainMoved()) throw Error("The target branch moved during the validation. Start it again.");
+          if (!(await ask(`pulls/${PR}/merge`, "PUT", { sha: HEAD, merge_method: "merge" })).merged) throw Error("GitHub did not merge the pull request.");
+          console.log("Merged.");
+        })().catch((error) => { console.error(error.message); process.exit(1); });
+      '

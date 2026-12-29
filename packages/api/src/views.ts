@@ -1,5 +1,6 @@
 // A contract: everything a client can ask of the server, and what the server tells by itself. Nothing here is ever a secret's value.
 import type * as c from "@runvo/core";
+import type { SetupSave, SetupState, SetupSuggestion } from "./project-setup";
 
 export type ProjectView = {
   id: c.ProjectId;
@@ -323,6 +324,10 @@ export type StandbyView = {
 /** The answer of every operation. The questions are in `inputs.ts`. */
 export interface Outputs {
   "project.list": ProjectView[];
+  "project.setup": SetupState;
+  "project.setup_look": SetupSuggestion;
+  "project.setup_preview": SetupSave;
+  "project.setup_save": SetupSave;
   "project.save": ProjectView;
   "project.footer.save": c.Footer;
   "project.footer.dismiss": null;

@@ -1,0 +1,443 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SetupPipeline } from "@runvo/api";
+import { pipelineText, type Result, type Value } from "@runvo/core";
+import { fakeClock } from "@runvo/fakes";
+import { pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
+
+const github = `
+  const fs = require("node:fs");
+  const git = require("node:child_process");
+  const statePath = process.env.TEST_GITHUB;
+  const origin = process.env.TEST_ORIGIN;
+  const command = (...args) => git.execFileSync(process.env.TEST_GIT, ["-C", origin, ...args], { encoding: "utf8" }).trim();
+  const load = () => JSON.parse(fs.readFileSync(statePath, "utf8"));
+  const save = (state) => fs.writeFileSync(statePath, JSON.stringify(state));
+  const head = (branch) => command("rev-parse", "refs/heads/" + branch);
+  const updatePullRef = (sha) => command("update-ref", "refs/pull/42/head", sha);
+  globalThis.catchUp = () => {
+    const state = load();
+    if (!state.pull || !state.lag) return;
+    const sha = head(state.pull.head.ref);
+    if (state.lag === 2) updatePullRef(sha);
+    else state.pull.head.sha = sha;
+    state.lag -= 1;
+    save(state);
+  };
+  globalThis.fetch = async (url, { method = "GET", body } = {}) => {
+    const parsed = new URL(url);
+    const path = parsed.pathname.replace("/repos/team/widget/", "");
+    const state = load();
+    const input = body ? JSON.parse(body) : {};
+    let result = {};
+    if (path === "/user") return Response.json({ id: 17, type: "User" });
+    if (path === "pulls" && method === "GET") {
+      return Response.json(state.pull?.state === "open" ? [{ number: 42 }] : []);
+    } else if (path === "pulls" && method === "POST") {
+      const sha = head(input.head);
+      state.pull = {
+        state: "open", body: input.body, head: { sha, ref: input.head, repo: { full_name: "Team/Widget" } },
+        base: { ref: input.base, sha: head(input.base) }, html_url: "https://github.com/team/widget/pull/42", number: 42,
+      };
+      updatePullRef(sha);
+      result = state.pull;
+    } else if (path === "pulls/42" && method === "GET") {
+      return Response.json(state.pull);
+    } else if (path === "pulls/42" && method === "PATCH") {
+      state.pull.body = input.body;
+      result = state.pull;
+    } else if (path === "issues/42/comments" && method === "GET") {
+      const start = (Number(parsed.searchParams.get("page") || "1") - 1) * 100;
+      return Response.json(state.comments.slice(start, start + 100));
+    } else if (path === "issues/42/comments" && method === "POST") {
+      state.comments.push({ body: input.body, author_association: "MEMBER", user: { id: 17 } });
+    } else if (path === "git/ref/heads/release") {
+      return Response.json({ object: { sha: head("release") } });
+    } else if (path.endsWith("/status")) {
+      state.statusReads += 1;
+      result = { statuses: [{ context: "site-ci", state: state.status }] };
+    } else if (path === "pulls/42/merge" && method === "PUT") {
+      if (state.pull.head.sha !== input.sha || head(state.pull.head.ref) !== input.sha) return new Response(null, { status: 409 });
+      command("merge", "--quiet", "--no-ff", "-m", "Merge feature", input.sha);
+      state.merged = input.sha;
+      state.pull.state = "closed";
+      result = { merged: true };
+    } else {
+      throw Error("Unexpected GitHub request " + method + " " + path);
+    }
+    save(state);
+    return Response.json(result);
+  };
+`;
+
+type Pull = { body: string | null; state: string; head: { sha: string; ref: string; repo: { full_name: string } }; base: { ref: string; sha: string } };
+type GitHub = { pull?: Pull; comments: { body: string; author_association: string; user?: { id: number } }[]; lag: number; status: string; statusReads: number; merged?: string };
+type Agent = (step: string) => unknown;
+const directories: string[] = [];
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { force: true, recursive: true });
+});
+
+function take<T>(result: Result<T>) {
+  if (result.ok) return result.value;
+  throw Error(result.problems.map(({ text }) => text).join("\n"));
+}
+
+function fixture(withStatus = true, merge = true) {
+  const root = mkdtempSync(join(tmpdir(), "setup-pipelines-"));
+  directories.push(root);
+  const workspace = join(root, "workspace");
+  const origin = join(root, "origin");
+  const scratch = join(root, "scratch");
+  const statePath = join(root, "github.json");
+  const output = join(root, "output");
+  const gitPath = Bun.which("git");
+  if (!gitPath) throw Error("Git is required.");
+  mkdirSync(origin);
+  mkdirSync(workspace);
+  mkdirSync(scratch);
+  writeFileSync(join(root, "github.cjs"), github);
+  writeFileSync(join(root, "node"), '#!/bin/sh\nexec "$TEST_BUN" --preload "$TEST_GITHUB_MOCK" "$@"\n', { mode: 0o700 });
+  writeFileSync(join(root, "sleep"), '#!/bin/sh\nexec node -e "globalThis.catchUp()"\n', { mode: 0o700 });
+  writeFileSync(join(root, "mktemp"), '#!/bin/sh\nexec /usr/bin/mktemp -p "$TEST_SCRATCH" "$@"\n', { mode: 0o700 });
+  writeFileSync(
+    join(root, "git"),
+    ["#!/bin/sh", 'if [ -n "${GITHUB_TOKEN:-}" ] && [ "$PWD" = "$TEST_WORKSPACE" ]; then echo "Git received a credential in the agent workspace." >&2; exit 1; fi', 'exec "$TEST_GIT" "$@"', ""].join(
+      "\n",
+    ),
+    { mode: 0o700 },
+  );
+  const env = {
+    PATH: `${root}:${process.env.PATH}`,
+    TEST_BUN: process.execPath,
+    TEST_GIT: gitPath,
+    TEST_GITHUB_MOCK: join(root, "github.cjs"),
+    TEST_GITHUB: statePath,
+    TEST_ORIGIN: origin,
+    TEST_WORKSPACE: workspace,
+    TEST_SCRATCH: scratch,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.file://${origin}.insteadOf`,
+    GIT_CONFIG_VALUE_0: "https://github.com/team/widget",
+    RUNVO_OUTPUT: output,
+  };
+  const githubToken = fakeClock().secret();
+  const git = (cwd: string, ...args: string[]) => {
+    const result = Bun.spawnSync(["git", ...args], { cwd, env });
+    if (result.exitCode !== 0) throw Error(result.stderr.toString());
+    return result.stdout.toString().trim();
+  };
+  git(origin, "init", "-b", "release");
+  git(origin, "config", "user.name", "GitHub");
+  git(origin, "config", "user.email", "github@example.com");
+  writeFileSync(join(origin, "bug.txt"), "base\n");
+  writeFileSync(join(origin, "LOCKED"), "original\n");
+  git(origin, "add", ".");
+  git(origin, "commit", "-m", "Base");
+  const save = (state: GitHub) => writeFileSync(statePath, JSON.stringify(state));
+  const read = (): GitHub => JSON.parse(readFileSync(statePath, "utf8"));
+  save({ comments: [], lag: 0, status: "success", statusReads: 0 });
+  const workingRecipe = recipeOf({
+    baseBranch: "release",
+    branchPrefix: "features",
+    install: "printf installed > /tmp/install",
+    checks: [{ name: "unit", command: "! grep -q ^broken bug.txt" }],
+    protectedPaths: ["LOCKED"],
+    ownerAccountId: 17,
+    commitName: "Robot Builder",
+    commitEmail: "robot@example.com",
+    statusContext: withStatus ? "site-ci" : "",
+    merge,
+  });
+  const repo = take(repositoryOf("https://github.com/team/widget"));
+  const run = (role: SetupPipeline, inputs: Record<string, Value>, agent: Agent, agree = false) => {
+    const source = take(pipelineText.read(pipelineYaml(role, repo, workingRecipe)));
+    const values = take(pipelineText.inputs(source, inputs));
+    const compiled = take(pipelineText.compile(source));
+    rmSync(workspace, { recursive: true, force: true });
+    git(root, "clone", "--branch", "release", origin, workspace);
+    const known: Parameters<typeof pipelineText.fill>[1] = {
+      inputs: values,
+      steps: {},
+    };
+    const order: string[] = [];
+    for (const group of compiled.pipeline.steps) {
+      for (const step of "parallel" in group ? group.parallel : [group]) {
+        order.push(step.id);
+        if (step.when && !take(pipelineText.matches(step.when, known))) {
+          known.steps[step.id] = { status: "skipped", output: "", tolerated: false };
+          continue;
+        }
+        if (step.type === "agent" || step.type === "approval") {
+          const answer = step.type === "agent" ? agent(step.id) : { answer: agree ? "approved" : "rejected" };
+          known.steps[step.id] = { status: "succeeded", output: typeof answer === "string" ? answer : JSON.stringify(answer ?? {}), tolerated: false };
+          continue;
+        }
+        if (step.type !== "script") throw Error("Expected a generated script.");
+        const variables = Object.fromEntries(Object.entries(step.env ?? {}).map(([name, value]) => [name, take(pipelineText.fill(value, known))]));
+        const cwd = step.workspace === "none" ? root : workspace;
+        rmSync(output, { force: true });
+        const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], {
+          cwd,
+          env: { ...env, ...variables, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }) },
+        });
+        const log = result.stdout.toString() + result.stderr.toString();
+        const stepOutput = Bun.file(output).size > 0 ? readFileSync(output, "utf8") : "";
+        known.steps[step.id] = { status: result.exitCode === 0 ? "succeeded" : "failed", output: stepOutput, tolerated: !!step.continue_on_error };
+        if (result.exitCode !== 0 && !step.continue_on_error) return { failed: step.id, log, order, known };
+      }
+    }
+    return { order, known };
+  };
+  const writeChange = (text: string) => writeFileSync(join(workspace, "bug.txt"), text);
+  const pushHead = () => {
+    const pull = read().pull;
+    if (!pull) throw Error("The builder did not open a pull request.");
+    return git(origin, "rev-parse", `refs/heads/${pull.head.ref}`);
+  };
+  return { read, save, run, writeChange, pushHead, workspace, origin, git };
+}
+
+const buildInputs = { title: "Repair the widget", task: "R1: Make the widget work. R2: Keep a second mode.", branch: "widget" };
+const requirements = {
+  requirements: [
+    { id: "R1", text: "Make the widget work." },
+    { id: "R2", text: "Keep a second mode." },
+  ],
+};
+function evaluator(first: string, second: string): Agent {
+  return (step) => {
+    if (step === "requirements") return requirements;
+    if (step === "settle") return { results: [] };
+    return {
+      results: [
+        { id: "R1", verdict: first, evidence: "Read and tested the widget." },
+        { id: "R2", verdict: second, evidence: "Tested the second mode." },
+      ],
+    };
+  };
+}
+
+test("the generated scripts build, validate, repair twice, honor the owner and merge the exact commit", () => {
+  const f = fixture();
+  const built = f.run("build", buildInputs, (step) => {
+    if (step === "build") f.writeChange("broken first attempt\n");
+    if (step === "checks-fix-1") {
+      f.writeChange("first attempt repaired\n");
+      return { fixed: true, why: "Repaired the failed check." };
+    }
+    return step === "build" ? "@reviewer has a note." : "Done.";
+  });
+  expect(built.failed ?? built.log).toBeUndefined();
+  expect(built.order).toEqual(expect.arrayContaining(["plan", "build", "correctness", "security", "simplicity", "check-unit", "pull_request"]));
+  expect(built.known.steps["check-unit"]?.status).toBe("failed");
+  expect(built.known.steps["check-unit-2"]?.status).toBe("succeeded");
+  expect(built.known.steps["checks-fix-2"]?.status).toBe("skipped");
+  const first = f.pushHead();
+  expect(f.git(f.origin, "show", first + ":bug.txt")).toBe("first attempt repaired");
+  expect(f.git(f.origin, "show", "-s", "--format=%an <%ae>", first)).toBe("Robot Builder <robot@example.com>");
+  expect(f.read().pull?.body).toContain("@\u200breviewer");
+  writeFileSync(join(f.origin, "new-base.txt"), "new base\n");
+  f.git(f.origin, "add", "new-base.txt");
+  f.git(f.origin, "commit", "-m", "Advance the target branch");
+  const check = (commit: string, r1: string, r2: string) => f.run("validate", { pull_request: 42, commit }, evaluator(r1, r2));
+  expect(check(first, "not_met", "not_met")).toMatchObject({ failed: "verdict", log: expect.stringContaining("Does not do what was asked") });
+  const after = f.read();
+  after.comments.push({ author_association: "OWNER", user: { id: 18 }, body: "## Started a fix after a validation (round 2)" });
+  after.comments.push({ author_association: "OWNER", user: { id: 18 }, body: `## Validation: Does what was asked\n<!-- validated ${first} -->` });
+  f.save(after);
+  const fixed = f.run("fix", { pull_request: 42, commit: first }, (step) => {
+    if (step === "repair") f.writeChange("repaired\n");
+    return { fixed: "R1: repaired", disputed: false, open: "", unresolved: "R2: still open" };
+  });
+  expect(fixed.failed ?? fixed.log).toBeUndefined();
+  expect(f.read().comments.at(-1)?.body).toContain("round 1");
+  const second = f.pushHead();
+  expect(f.git(f.origin, "show", second + ":new-base.txt")).toBe("new base");
+  f.save({ ...f.read(), lag: 2 });
+  expect(check(first, "met", "not_met")).toMatchObject({ failed: "verdict" });
+  expect(f.read().comments.at(-1)?.body).toContain(`<!-- validated ${second} -->`);
+  const decision = f.run(
+    "fix",
+    { pull_request: 42, commit: second },
+    () => ({
+      fixed: "",
+      disputed: true,
+      open: "R2: The owner asked for one mode.",
+      unresolved: "",
+    }),
+    true,
+  );
+  expect(decision.failed ?? decision.log).toBeUndefined();
+  expect(f.read().pull?.body).toContain("The owner agreed");
+  const third = f.pushHead();
+  expect(third).not.toBe(second);
+  f.save({ ...f.read(), lag: 2 });
+  expect(check(third, "met", "not_met")).toMatchObject({ failed: "verdict" });
+  expect(
+    f.run("fix", { pull_request: 42, commit: third }, () => {
+      throw Error("No third repair should run.");
+    }),
+  ).toMatchObject({ failed: "fetch", log: expect.stringContaining("two fix rounds") });
+  const validated = check(third, "met", "met");
+  expect(validated.failed ?? validated.log).toBeUndefined();
+  expect(f.read().merged).toBe(third);
+  expect(f.read().statusReads).toBeGreaterThan(0);
+  expect(f.git(f.origin, "show", "release:bug.txt")).toBe("repaired");
+});
+
+test("pull requests from forks, stale commits and protected updates cannot publish", () => {
+  const f = fixture(false);
+  const protectedChange = f.run("build", buildInputs, (step) => {
+    if (step === "build") writeFileSync(join(f.workspace, "LOCKED"), "changed\n");
+    return "";
+  });
+  expect(protectedChange).toMatchObject({ failed: "patch", log: expect.stringContaining("protected paths") });
+  expect(f.read().pull).toBeUndefined();
+
+  expect(
+    f.run("build", buildInputs, (step) => {
+      if (step === "build") f.writeChange("change\n");
+      return "";
+    }).failed,
+  ).toBeUndefined();
+  const head = f.pushHead();
+  const data = f.read();
+  if (!data.pull) throw Error("The builder did not publish a pull request.");
+  data.pull.head.repo.full_name = "somebody/widget";
+  f.save(data);
+  const buildAgent = () => {
+    throw Error("Forks must be refused before an agent starts.");
+  };
+  expect(f.run("validate", { pull_request: 42, commit: head }, buildAgent)).toMatchObject({ failed: "fetch" });
+  expect(f.run("fix", { pull_request: 42, commit: head }, buildAgent)).toMatchObject({ failed: "fetch" });
+  data.pull.head.repo.full_name = "Team/Widget";
+  f.save(data);
+  expect(f.run("validate", { pull_request: 42, commit: "1".repeat(40), merge: false }, evaluator("met", "met")).failed).toBeUndefined();
+  expect(f.read().comments.at(-1)?.body).toContain(head);
+  data.pull.body = null;
+  f.save(data);
+  expect(f.run("validate", { pull_request: 42, commit: head }, buildAgent)).toMatchObject({ failed: "fetch", log: expect.stringContaining("no definition") });
+  expect(f.read().statusReads).toBe(0);
+  expect(f.read().merged).toBeUndefined();
+});
+
+test("the Runvo choices retain its cache inputs, check commands, review makers and status gate", async () => {
+  const originals = await Promise.all(["feature", "validate", "fix"].map(async (file) => take(pipelineText.read(await Bun.file(`plan/pipelines/${file}.yml`).text()))));
+  const [feature, validation, fix] = originals;
+  const install = feature?.steps.find(({ id }) => id === "install");
+  if (!feature || !validation || !fix || !install || !("type" in install) || install.type !== "script") throw Error("The feature model has no install step.");
+
+  function checks(source: NonNullable<typeof feature>, names: string[]) {
+    const group = source.steps.find(({ id }) => id === "checks");
+    if (!group || !("parallel" in group)) throw Error("There is no checks group.");
+    return group.parallel.flatMap((item) =>
+      item.type === "script" && names.includes(item.id)
+        ? [
+            {
+              name: item.id,
+              command: item.run.trim(),
+              image: item.image,
+              memory: item.resources?.memory,
+              readOnly: item.workspace === "read_only",
+            },
+          ]
+        : [],
+    );
+  }
+  const executable = (source: typeof feature) => source.steps.flatMap((item) => ("parallel" in item ? item.parallel : [item]));
+  const reviewers = (source: typeof feature, ids: string[]) =>
+    ids.map((id) => {
+      const step = executable(source).find((item) => item.id === id);
+      if (step?.type !== "agent" || !step.agent) throw Error("The model has no review maker for " + id);
+      return { agent: step.agent, model: step.model, effort: step.effort };
+    });
+  const choice = (source: typeof feature, id: string) => {
+    const step = executable(source).find((item) => item.id === id);
+    return step?.type === "script" ? step : undefined;
+  };
+  const author = choice(feature, "pull_request")?.run.match(/user.name="([^"]+)" -c user.email="([^"]+)"/);
+  if (!author?.[1] || !author[2]) throw Error("The model has no commit author.");
+  const recipe = recipeOf({
+    branchPrefix: "runvo",
+    image: install.image,
+    install: install.run.replace(/^set -eu\n/, ""),
+    installFiles: install.reuse?.files,
+    checks: checks(feature, ["types", "rules", "services", "programs"]),
+    validationChecks: checks(validation, ["types", "tests"]),
+    statusContext: "docker-tests",
+    merge: true,
+    commitName: author[1],
+    commitEmail: author[2],
+    buildReviewers: [{ agent: "claude" }, { agent: "agy", model: "gemini-helium", effort: "medium" }, { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }],
+    validationReviewers: [
+      { agent: "claude", model: "opus", effort: "medium" },
+      { agent: "codex", model: "gpt-6.2-sol", effort: "medium" },
+    ],
+  });
+  const repo = take(repositoryOf("https://github.com/highercomve/runvo"));
+  for (const role of ["build", "validate", "fix"] as const) {
+    const draft = take(pipelineText.read(pipelineYaml(role, repo, recipe)));
+    const steps = executable(draft);
+    expect(steps.find(({ id }) => id === "install")).toMatchObject({ reuse: install.reuse, image: install.image });
+    const model = role === "build" ? feature : role === "validate" ? validation : fix;
+    for (const check of role === "validate" ? (recipe.validationChecks ?? []) : recipe.checks) {
+      const generated = choice(draft, "check-" + check.name);
+      const original = choice(model, check.name);
+      expect(generated?.run.trim()).toBe(original?.run.trim());
+      expect(generated?.image).toBe(original?.image);
+      expect(generated?.resources?.memory).toBe(original?.resources?.memory);
+      expect(generated?.workspace).toBe(original?.workspace);
+    }
+    if (role === "build") {
+      expect(reviewers(draft, ["correctness", "security", "simplicity"])).toEqual(reviewers(feature, ["correctness", "security", "simplicity"]));
+      expect(choice(draft, "pull_request")?.run).toContain("user.name=\x27" + author[1] + "\x27 -c user.email=\x27" + author[2] + "\x27");
+    }
+    if (role === "fix") {
+      const original = choice(fix, "update")?.run;
+      const generated = choice(draft, "update")?.run;
+      for (const setting of ["name", "email"]) {
+        const value = original?.match(new RegExp(`git config user\\.${setting} "([^"]+)"`))?.[1];
+        expect(value).toBeDefined();
+        expect(generated).toContain("git config user." + setting + " '" + value + "'");
+      }
+    }
+    if (role === "validate") {
+      expect(reviewers(draft, ["first", "second"])).toEqual(reviewers(validation, ["claude", "codex"]));
+      expect(draft.inputs?.merge).toEqual(validation.inputs?.merge);
+      expect(choice(draft, "verdict")?.env?.MERGE_ENABLED).toBe("true");
+    }
+    if (role === "validate") expect(steps.find(({ id }) => id === "verdict")).toMatchObject({ env: { STATUS_CONTEXT: "docker-tests" } });
+  }
+});
+
+test("a requirement marked for an external check stays unclear when no status context was chosen", () => {
+  const f = fixture(false);
+  expect(
+    f.run("build", buildInputs, (step) => {
+      if (step === "build") f.writeChange("change\n");
+      return "";
+    }).failed,
+  ).toBeUndefined();
+  const commit = f.pushHead();
+  expect(f.run("validate", { pull_request: 42, commit }, evaluator("met", "external_check")).failed).toBeUndefined();
+  expect(f.read().comments.at(-1)?.body).toContain("not everything could be proved");
+  expect(f.read().merged).toBeUndefined();
+  expect(f.read().statusReads).toBe(0);
+});
+
+test("a run cannot turn on merging when setup switched it off", () => {
+  const f = fixture(false, false);
+  expect(
+    f.run("build", buildInputs, (step) => {
+      if (step === "build") f.writeChange("change\n");
+      return "";
+    }).failed,
+  ).toBeUndefined();
+  expect(f.run("validate", { pull_request: 42, merge: true }, evaluator("met", "met")).failed).toBeUndefined();
+  expect(f.read().merged).toBeUndefined();
+});

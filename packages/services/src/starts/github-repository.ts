@@ -22,9 +22,20 @@ export function listedRepo(item: unknown): item is { url: string; origin: string
   );
 }
 
+function githubRepoPath(url: URL) {
+  return url.pathname.replace(/\.git$/i, "").toLowerCase();
+}
+
 function pinnedRepo(value: unknown, repoUrl: string) {
   const entries: unknown[] = Array.isArray(value) ? value : [];
-  return entries.find((item) => listedRepo(item) && item.url === repoUrl && item.origin === URL.parse(repoUrl)?.origin);
+  const wanted = URL.parse(repoUrl);
+  if (!wanted) return undefined;
+  return entries.find((item) => {
+    if (!listedRepo(item) || item.origin !== wanted.origin) return false;
+    if (item.url === repoUrl) return true;
+    const actual = URL.parse(item.url);
+    return !item.provider && actual?.origin === wanted.origin && githubRepoPath(actual) === githubRepoPath(wanted);
+  });
 }
 
 /** An event starts only from a repository whose id was approved. The owner's own starts also accept an approval by address, as saved before ids existed. */

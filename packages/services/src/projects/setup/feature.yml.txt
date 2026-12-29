@@ -1,0 +1,204 @@
+version: 1
+name: Build a feature
+inputs:
+  branch: { type: string, required: true }
+  title: { type: string, required: true }
+  task: { type: string, required: true }
+workspace:
+  connection: __CONNECTION__
+  repo: "__REPO_URL__"
+  ref: __BASE_YAML__
+steps:
+  - id: commit
+    type: script
+    workspace: read_only
+    image: __SCRIPT_IMAGE__
+    run: git rev-parse HEAD | tr -d "\n" > "$RUNVO_OUTPUT"
+__INSTALL__
+  - id: plan
+    type: agent
+    workspace: read_only
+    pick_from: __MODELS__
+    prompt: |
+      Read the repository instructions and plan the requested change. Include how to check the result. Change no files.
+      ${{ inputs.task }}
+  - id: build
+    type: agent
+    pick_from: __MODELS__
+    timeout: 3h
+    prompt: |
+      Read the repository instructions. Implement this task with tests:
+      ${{ inputs.task }}
+
+      Plan:
+      ${{ steps.plan.output }}
+
+      Keep these paths untouched: __PROTECTED_PROMPT__.
+      Leave the changes uncommitted and report what you tested.
+  # Without a change there is nothing to review, and "fix" would build it with nobody looking.
+  - id: changed
+    type: script
+    workspace: read_only
+    image: __SCRIPT_IMAGE__
+    env:
+      GIT_OPTIONAL_LOCKS: "0"
+      BASE: "${{ steps.commit.output }}"
+      REPORT: "${{ steps.build.output }}"
+    run: |
+      set -eu
+      if [ "$(git rev-parse HEAD)" = "$BASE" ] && [ -z "$(git status --porcelain)" ]; then
+        printf 'The agent changed nothing. It said:\n%s\n' "$REPORT" >&2
+        exit 1
+      fi
+  - id: council
+    parallel:
+      - id: correctness
+        type: agent
+        __BUILD_REVIEW_1__
+        continue_on_error: true
+        prompt: |
+          Review the uncommitted change in /workspace (`git status`, `git diff HEAD`). Read the repository instructions. Change no files.
+          The task was: ${{ inputs.task }}
+          Look for wrong behavior: missing cases, races, crashes at a bad moment, tests that can't fail.
+          Report only what you have checked in the code: file and line, what goes wrong and when. Say "Nothing found" if so.
+      - id: security
+        type: agent
+        __BUILD_REVIEW_2__
+        continue_on_error: true
+        prompt: |
+          Review the uncommitted change in /workspace (`git status`, `git diff HEAD`). Read the repository instructions. Change no files.
+          The task was: ${{ inputs.task }}
+          Look for security problems: secrets in logs or errors, missing checks of who may do something, input that is trusted too early.
+          Report only what you have checked in the code: file and line, what goes wrong and when. Say "Nothing found" if so.
+      - id: simplicity
+        type: agent
+        __SECOND_REVIEW__
+        continue_on_error: true
+        prompt: |
+          Review the uncommitted change in /workspace (`git status`, `git diff HEAD`). Read the repository instructions. Change no files.
+          The task was: ${{ inputs.task }}
+          Look for code that isn't needed, code that exists already elsewhere, broken layer rules and texts a person wouldn't understand.
+          Report only what you have checked in the code: file and line, what is wrong and what to do instead. Say "Nothing found" if so.
+  - id: fix
+    type: agent
+    pick_from: __MODELS__
+    timeout: 2h
+    prompt: |
+      The uncommitted change in /workspace was reviewed. Read the repository instructions. Check each finding and fix those that are right.
+      Keep these paths untouched: __PROTECTED_PROMPT__. Leave changes uncommitted.
+      End with one line for each finding: fixed, or why not.
+
+      The task was: ${{ inputs.task }}
+
+      Correctness (${{ steps.correctness.status }}): ${{ steps.correctness.output }}
+
+      Security (${{ steps.security.status }}): ${{ steps.security.output }}
+
+      Simplicity (${{ steps.simplicity.status }}): ${{ steps.simplicity.output }}
+__CHECKS__
+  - id: patch
+    type: script
+    image: __SCRIPT_IMAGE__
+    env: { BASE: "${{ steps.commit.output }}" }
+    run: |
+      set -eu
+      git rev-parse --verify --quiet "$BASE^{commit}"
+      git add --all
+      if ! git --literal-pathspecs diff --cached --quiet "$BASE" -- __PROTECTED_SHELL__; then
+        echo "The change touches protected paths. Only the owner may change them." >&2
+        exit 1
+      fi
+      git diff --cached --binary --no-ext-diff --no-textconv "$BASE" > /tmp/change.patch
+      test -s /tmp/change.patch || { echo "The agent changed nothing." >&2; exit 1; }
+      find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      mv /tmp/change.patch change.patch
+  - id: pull_request
+    type: script
+    workspace: read_only
+    image: __SCRIPT_IMAGE__
+    __CREDENTIAL__
+    network: __GIT_NETWORK__
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      BASE: "${{ steps.commit.output }}"
+      BRANCH: "${{ inputs.branch }}"
+      TITLE: "${{ inputs.title }}"
+      BASE_BRANCH: __BASE_YAML__
+      TASK: "${{ inputs.task }}"
+      REPORT: "${{ steps.build.output }}"
+      FIXES: "${{ steps.fix.output }}"
+      CHECKS: __CHECK_STATUS__
+    run: |
+      set -eu
+      __LOGIN__
+      patch="$PWD/change.patch"
+      test -f "$patch" && test ! -L "$patch"
+      cd "$(mktemp -d)"
+      git check-ref-format "refs/heads/__BRANCH_PREFIX__/$BRANCH"
+      printf '#!/bin/sh\ncase "$1" in *Username*) echo x-access-token;; *) echo "$GITHUB_TOKEN";; esac\n' > /tmp/askpass
+      chmod 700 /tmp/askpass
+      export GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0
+      git -c core.hooksPath=/dev/null -c http.followRedirects=false clone --quiet --no-checkout __REPO_URL__ repo
+      git -C repo -c core.hooksPath=/dev/null checkout --quiet -b "__BRANCH_PREFIX__/$BRANCH" "$BASE"
+      git -C repo apply --index --binary "$patch"
+      cd repo
+      git --literal-pathspecs diff --cached --quiet "$BASE" -- __PROTECTED_SHELL__ || { echo "The patch changes protected paths." >&2; exit 1; }
+      git -c core.hooksPath=/dev/null -c user.name=__NAME_SHELL__ -c user.email=__EMAIL_SHELL__ commit --quiet -m "$TITLE"
+      ref="refs/heads/__BRANCH_PREFIX__/$BRANCH"
+      previous=$(git rev-parse --verify --quiet "refs/remotes/origin/__BRANCH_PREFIX__/$BRANCH" || :)
+      # Update the branch and its record together, so a retry after a PR error can verify the push.
+      record="refs/tags/__BRANCH_PREFIX__-pushed/$BRANCH"
+      recorded=$(git -c http.followRedirects=false ls-remote --refs origin "$record")
+      recorded=${recorded%%[[:space:]]*}
+      if [ -n "$previous" ] && [ "$previous" != "$recorded" ]; then
+        printf 'Branch __BRANCH_PREFIX__/%s does not match the last pipeline push. Nothing was pushed.\n' "$BRANCH" >&2
+        exit 1
+      fi
+      if [ -n "$previous" ]; then
+        author=__AUTHOR_SHELL__
+        if [ "$(git show -s --format=%P "$previous")" != "$BASE" ] ||
+           [ "$(git show -s --format='%an <%ae>' "$previous")" != "$author" ] ||
+           [ "$(git show -s --format='%cn <%ce>' "$previous")" != "$author" ] ||
+           [ "$(git show -s --format=%B "$previous")" != "$(git show -s --format=%B HEAD)" ]; then
+          printf 'Branch __BRANCH_PREFIX__/%s has changes that this pipeline cannot replace. Nothing was pushed.\n' "$BRANCH" >&2
+          exit 1
+        fi
+      fi
+      cat > /tmp/pull.js <<'SCRIPT'
+      const { TITLE, TASK, REPORT, FIXES, CHECKS, BRANCH, BASE_BRANCH, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+      const endpoint = "__API__/pulls";
+      const request = async (url, method = "GET", body) => {
+        const answer = await fetch(url, {
+          method, redirect: "error",
+          headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+          ...(body && { body: JSON.stringify(body) }),
+        });
+        if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${method} for the pull request.`);
+        return answer.json();
+      };
+      (async () => {
+        const [action, pr] = process.argv.slice(2);
+        const head = "__BRANCH_PREFIX__/" + BRANCH;
+        if (action === "find") {
+          const filter = new URLSearchParams({ head: "__OWNER__:" + head, base: BASE_BRANCH, state: "open" });
+          const pulls = await request(endpoint + "?" + filter);
+          if (!Array.isArray(pulls) || pulls.length > 1 || (pulls.length && !Number.isSafeInteger(pulls[0].number))) throw Error("Could not identify the open pull request.");
+          if (pulls.length) console.log(pulls[0].number);
+          return;
+        }
+        const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#");
+        const body = `${TASK}\n\n## Report\n${clean(REPORT)}\n\n## After the review\n${clean(FIXES)}\n\nChecks: ${CHECKS}`.slice(0, 60000);
+        const { html_url, number } = pr
+          ? await request(endpoint + "/" + pr, "PATCH", { title: TITLE, body })
+          : await request(endpoint, "POST", { title: TITLE, head, base: BASE_BRANCH, draft: /failed|lost|skipped/.test(CHECKS), body });
+        if (typeof html_url !== "string" || !html_url || !Number.isSafeInteger(number) || number < 1) throw Error("GitHub did not return a pull request URL and number.");
+        require("fs").writeFileSync(RUNVO_OUTPUT, JSON.stringify({ url: html_url, number }));
+        console.log(html_url);
+      })().catch((error) => { console.error(error.message); process.exit(1); });
+      SCRIPT
+      pr=$(node /tmp/pull.js find)
+      if ! GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null -c http.followRedirects=false push --quiet --atomic --force-with-lease="$ref:$previous" --force-with-lease="$record:$recorded" origin "HEAD:$ref" "HEAD:$record"; then
+        printf 'Could not push __BRANCH_PREFIX__/%s. If the branch changed during the run, its changes are safe.\n' "$BRANCH" >&2
+        exit 1
+      fi
+      node /tmp/pull.js publish "$pr"

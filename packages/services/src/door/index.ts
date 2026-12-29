@@ -118,6 +118,10 @@ function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "pro
   const pipeline = fields.get("pipeline") as PipelineId | undefined;
   switch (action) {
     case "project.trusted_repos.get":
+    case "project.setup":
+    case "project.setup_look":
+    case "project.setup_preview":
+    case "project.setup_save":
     case "pipeline.list":
       return { project };
     case "run.list":
@@ -204,6 +208,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
       action.startsWith("notification.") ||
       action.startsWith("skill.") ||
       action.startsWith("knowledge.") ||
+      action === "project.setup_save" ||
       action === "trigger.text_review" ||
       action === "trigger.decide_text" ||
       action === "pipeline.proposals" ||
@@ -265,6 +270,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action.startsWith("tool.") ||
         action === "trigger.decide_text" ||
         action === "project.footer.save" ||
+        action === "project.setup_save" ||
         action === "pipeline.propose" ||
         action === "start.now" ||
         action === "agent.save_model_list" ||

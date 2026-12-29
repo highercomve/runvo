@@ -21,6 +21,7 @@ import {
   webhookEndings,
 } from "@runvo/core";
 import { z } from "zod";
+import { setupChoices, setupRepository } from "./project-setup";
 import type { Outputs } from "./views";
 
 const project = id<"project">() satisfies z.ZodType<ProjectId>;
@@ -51,6 +52,10 @@ const textReviewId = z
 /** The question of every operation. The server checks each request against it. */
 export const inputs = {
   "project.list": none,
+  "project.setup": z.strictObject({ project }),
+  "project.setup_look": z.strictObject({ project, repository: setupRepository, connection: name.optional(), branch: name.optional() }),
+  "project.setup_preview": z.strictObject({ project, choices: setupChoices }),
+  "project.setup_save": z.strictObject({ project, choices: setupChoices }),
   "project.save": z.strictObject({ id: project.optional(), name }),
   "project.footer.save": z.strictObject({ project, template: z.string().max(400), comments: z.boolean(), descriptions: z.boolean() }),
   "project.footer.dismiss": z.strictObject({ project }),
