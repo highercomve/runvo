@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PipelineId, ProjectId } from "@runvo/core";
-import { ok, pipelineText, refuse } from "@runvo/core";
+import { modelChoiceKey, ok, pipelineText, refuse } from "@runvo/core";
 import { fakeClient, sampleId } from "@runvo/fakes";
 import { type Device, openEditor } from "./index";
 
@@ -493,4 +493,216 @@ test("the editor saves other changes to steps with model lists without losing th
   });
   expect(pipelineText.read(screen.now().yaml)).toMatchObject({ ok: true, value: { steps: [{ fix: { pick_from: "building" } }, {}, {}] } });
   screen.close();
+});
+
+test("named model lists, local choices, and both model modes share the YAML that is saved", async () => {
+  const levels = [
+    [
+      { agent: "codex", model: "server-model", effort: "high" },
+      { agent: "claude", model: "other" },
+    ],
+  ];
+  const source = `version: 1
+name: Model picks
+steps:
+  - id: maker
+    type: agent
+    agent: claude
+    prompt: Make it
+  - id: prep
+    type: script
+    image: alpine
+    run: prep
+  - id: review
+    type: agent
+    agent: codex
+    model: server-model
+    effort: low
+    prompt: Review it
+  - id: check
+    type: script
+    image: alpine
+    run: check
+    fix: {agent: claude, rounds: 2}
+  - id: checks
+    parallel:
+      - {id: one, type: script, image: alpine, run: one}
+      - {id: two, type: script, image: alpine, run: two}
+    fix: {pick_from: building, rounds: 3}
+  - id: later
+    type: agent
+    agent: codex
+    prompt: Finish it
+`;
+  const api = fakeClient({
+    "agent.model_lists": () => ok([{ name: "building", version: 3, levels }]),
+    "pipeline.get": () => ok({ id, project, name: "Model picks", on: true, version: 4, yaml: source, images: [], savedInputs: [] }),
+    "pipeline.save": () => ok({ id, project, name: "Model picks", on: true, version: 5, images: [], savedInputs: [] }),
+  });
+  const screen = openEditor(api, device(), { project, pipeline: id });
+  try {
+    await flush();
+    expect(screen.now().problems).toEqual([]);
+    expect(screen.now().canSave).toBe(true);
+    screen.pick("review");
+    screen.set("model_mode", "automatic");
+    expect(screen.now().fields.find((field) => field.name === "pick_from")).toMatchObject({ value: "building" });
+    expect(screen.now().fields.find((field) => field.name === "other_maker_than")?.choices).toMatchObject({ value: [{ id: "maker" }] });
+    screen.set("other_maker_than", "maker");
+    screen.set("pick_from", []);
+    expect(screen.now().fields.find((field) => field.name === "pick_from")?.value).toBe("building");
+    const custom = [[{ agent: "claude", model: "other" }]];
+    screen.set("pick_from", custom);
+    screen.set("model_mode", "one");
+    expect(screen.now().fields.find((field) => field.name === "model")?.value).toBe("server-model");
+    expect(screen.now().fields.find((field) => field.name === "effort")?.value).toBe("low");
+    screen.set("model_mode", "automatic");
+    expect(screen.now().fields.find((field) => field.name === "pick_from")?.value).toEqual(custom);
+    expect(screen.now().fields.find((field) => field.name === "other_maker_than")?.value).toBe("maker");
+    screen.pick("check");
+    screen.set("fix.model_mode", "automatic");
+    screen.set("fix.other_maker_than", "review");
+    screen.pick("checks");
+    screen.set("fix.pick_from", custom);
+    screen.typeYaml(screen.now().yaml.replace("other_maker_than: maker", "other_maker_than: maker # Keep the earlier CLI out"));
+    expect(screen.now().fields.find((field) => field.name === "fix.pick_from")?.value).toEqual(custom);
+    expect((await screen.save()).ok).toBe(true);
+    const sent = api.asked.find(({ action }) => action === "pipeline.save")?.input;
+    expect(sent).toMatchObject({ id, project, basedOn: 4, yaml: screen.now().yaml });
+    expect(pipelineText.read(screen.now().yaml)).toMatchObject({
+      ok: true,
+      value: {
+        steps: [
+          { id: "maker" },
+          { id: "prep" },
+          { id: "review", pick_from: custom, other_maker_than: "maker" },
+          { id: "check", fix: { pick_from: "building", other_maker_than: "review", rounds: 2 } },
+          { id: "checks", fix: { pick_from: custom, rounds: 3 } },
+          { id: "later" },
+        ],
+      },
+    });
+  } finally {
+    screen.close();
+  }
+});
+
+const preferred = { agent: "codex", model: "server-model", effort: "low" };
+const alternate = { agent: "claude", model: "other" };
+const fallback = { agent: "codex", model: "server-model", effort: "high" };
+
+test.each([[[[preferred], [alternate], [fallback]]], [[[preferred, alternate], [fallback]]]])(
+  "unchecked choices keep their places and ties while the YAML only holds checked choices (%j)",
+  (levels) => {
+    const api = client();
+    const screen = openEditor(api, device(), { project, yaml: yaml.replace("agent: codex", `pick_from: ${JSON.stringify(levels)}`) });
+    const pick = () => screen.now().fields.find((field) => field.kind === "model-pick");
+    const toggle = (choice: typeof preferred | typeof alternate) => {
+      const draft = pick()?.draft;
+      if (!draft) throw new Error("Missing choices");
+      const key = modelChoiceKey(choice);
+      screen.set("model_levels", { ...draft, unchecked: draft.unchecked.includes(key) ? draft.unchecked.filter((item) => item !== key) : [...draft.unchecked, key] });
+    };
+    try {
+      screen.pick("review");
+      toggle(preferred);
+      toggle(alternate);
+      expect(pick()?.value).toEqual([[fallback]]);
+      screen.pick("build");
+      screen.typeYaml(screen.now().yaml.replace("# keep me", "# changed comment"));
+      screen.pick("review");
+      toggle(preferred);
+      toggle(alternate);
+      expect(pick()?.value).toEqual(levels);
+      toggle(preferred);
+      const edited = screen.now().yaml.replace("other", "new-model");
+      expect(edited).not.toBe(screen.now().yaml);
+      screen.typeYaml(edited);
+      expect(pick()?.draft).toMatchObject({ unchecked: [] });
+    } finally {
+      screen.close();
+    }
+  },
+);
+
+test("renames and undo keep both model modes and reload direct model choices", async () => {
+  const api = fakeClient({
+    "agent.model_lists": () => ok([{ name: "building", version: 1, levels: [[alternate]] }]),
+    "agent.list": () => ok([{ login: sampleId<"login">(3), agent: "codex", name: "Codex", state: "ready", slots: 1, working: 0 }]),
+    "agent.choices": () => ok({ models: [{ id: "server-model", name: "Server model", efforts: ["low", "high"] }], at: 1 }),
+  });
+  const source = yaml
+    .replace("  - id: review", "  - {id: maker, type: agent, agent: claude, prompt: Make it}\n  - id: review")
+    .replace("agent: codex", "agent: codex\n    model: server-model\n    effort: low");
+  const screen = openEditor(api, device(), { project, yaml: source });
+  const field = (name: string) => screen.now().fields.find((field) => field.name === name);
+  try {
+    screen.pick("review");
+    await flush();
+    screen.set("model_mode", "automatic");
+    screen.undo();
+    await flush();
+    expect(field("model")).toMatchObject({ value: "server-model", choices: { value: [{ id: "server-model" }] } });
+    expect(field("effort")).toMatchObject({ value: "low", choices: { value: [{ id: "low" }, { id: "high" }] } });
+    screen.set("model_mode", "automatic");
+    screen.set("other_maker_than", "maker");
+    screen.typeYaml(screen.now().yaml.replace("id: review", "id: review # its name"));
+    screen.set("id", "audit");
+    expect(screen.now().commentsAtRisk).toContain("its name");
+    expect(screen.now().picked).toBe("review");
+    screen.confirmCommentLoss(false);
+    screen.set("id", "audit");
+    screen.confirmCommentLoss(true);
+    screen.set("model_mode", "one");
+    expect(screen.now().picked).toBe("audit");
+    expect(field("effort")?.value).toBe("low");
+    screen.pick("maker");
+    screen.set("id", "builder");
+    if (screen.now().commentsAtRisk.length) screen.confirmCommentLoss(true);
+    screen.pick("audit");
+    screen.set("model_mode", "automatic");
+    expect(field("other_maker_than")?.value).toBe("builder");
+    expect(screen.now().canSave).toBe(true);
+  } finally {
+    screen.close();
+  }
+});
+
+test("a pipeline can refresh the list used by a saved agent and retry when the list reappears", async () => {
+  const source = yaml.replace("agent: codex", "use: reviewer@1");
+  let lists: { name: string; levels: (typeof preferred)[][]; version: number }[] = [];
+  const api = fakeClient({
+    "agent.saved": () =>
+      ok([
+        {
+          name: "reviewer",
+          archived: true,
+          pipelines: [],
+          versions: [{ version: 1, purpose: "Review", definition: { pick_from: "building" } }],
+        },
+      ]),
+    "agent.model_lists": () => ok(lists),
+    "pipeline.get": () => ok({ id, project, name: "Example", on: true, version: 4, yaml: source, images: [], savedInputs: [] }),
+    "pipeline.save": () =>
+      lists.length
+        ? ok({ id, project, name: "Example", on: true, version: 5, images: [], savedInputs: [] })
+        : refuse("invalid", 'There is no model list named "building".', { step: "review", field: "pick_from" }),
+  });
+  const screen = openEditor(api, device(), { project, pipeline: id });
+  try {
+    await flush();
+    expect(screen.now().canSave).toBe(true);
+    expect((await screen.save()).ok).toBe(false);
+    expect(screen.now().problems[0]?.text).toContain("There is no model list");
+    lists = [{ name: "building", version: 2, levels: [[preferred]] }];
+    api.tell({ number: 1, is: "changed", what: "agents" });
+    expect(screen.now().canSave).toBe(true);
+    expect((await screen.save()).ok).toBe(true);
+    expect(api.asked.filter(({ action }) => action === "pipeline.save").map(({ input }) => input)).toEqual([
+      { project, id, basedOn: 4, yaml: source },
+      { project, id, basedOn: 4, yaml: source },
+    ]);
+  } finally {
+    screen.close();
+  }
 });

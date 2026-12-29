@@ -18,7 +18,7 @@ test("picks the best level before comparing usage within it", () => {
   const levels = [[claude, codex], [agy]];
   const status = show({ windows: [usage(66), usage(80)] }, { windows: [usage(74)] }, { windows: [usage(2)] });
   const picked = choose(levels, status);
-  expect(picked).toEqual({
+  expect(picked).toMatchObject({
     choice: codex,
     reasons: ["Claude (claude-opus-4, medium): 80% used", "Codex (gpt, medium): 74% used", "Antigravity (gemini, medium): 2% used"],
   });
@@ -50,13 +50,13 @@ test("the limit is inclusive, skips full choices across levels, and finds the ea
   expect(waiting.choice).toBeUndefined();
   expect(waiting.reasons[1]).toContain("90% used, left out");
   expect(pickModel([[codex]], status, 100, 91).choice).toEqual(codex);
-  expect(choose([[claude]], show({ windows: [usage(90)] }))).toEqual({ quota: true, reasons: ["Claude (claude-opus-4, medium): 90% used, left out"] });
+  expect(choose([[claude]], show({ windows: [usage(90)] }))).toMatchObject({ quota: true, reasons: ["Claude (claude-opus-4, medium): 90% used, left out"] });
 });
 
 test("lists every unavailable choice, including the earlier maker, and only checks known catalogs", () => {
   const status = show({ models: [{ id: claude.model, efforts: ["high"] }] }, { models: [] }, { unavailable: "sign in first" });
   const out = choose([[claude, codex, agy, { agent: "missing", model: "x" }]], status);
-  expect(out).toEqual({
+  expect(out).toMatchObject({
     reasons: [
       "Claude (claude-opus-4, medium): effort unavailable, left out",
       "Codex (gpt, medium): model unavailable, left out",
@@ -66,5 +66,5 @@ test("lists every unavailable choice, including the earlier maker, and only chec
   });
   expect(choose([[claude]], show({})).choice).toEqual(claude);
   expect(choose([[claude]], show({ models: [{ id: claude.model, efforts: ["medium"] }] })).choice).toEqual(claude);
-  expect(choose([[claude]], show({}), "claude")).toEqual({ reasons: ["Claude (claude-opus-4, medium): made the earlier step, left out"] });
+  expect(choose([[claude]], show({}), "claude")).toMatchObject({ reasons: ["Claude (claude-opus-4, medium): made the earlier step, left out"] });
 });

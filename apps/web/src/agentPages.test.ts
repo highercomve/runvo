@@ -463,8 +463,12 @@ Final answer line.`;
     await quotaPage.getByText("Goes on at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
 
     quotaWait = "model";
+    quotaPress = undefined;
     await quotaPage.reload();
     await quotaPage.getByText("Checks usage again at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
+    await quotaPage.getByRole("button", { name: "Try again", exact: true }).press("Enter");
+    await quotaPage.getByText("The run changed. Check it again before choosing an action.").waitFor();
+    expect(quotaPress).toEqual({ id: run1, step: "work", button: "try_now", basis: "quota-1" });
 
     quotaWait = "expire";
     await quotaPage.reload();

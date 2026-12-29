@@ -1,8 +1,10 @@
 import type * as api from "@runvo/api";
+import type { Client } from "@runvo/client";
 import * as c from "@runvo/core";
 import type { EditorScreen, Field } from "@runvo/screens";
 import { showHiddenChars } from "@runvo/screens";
 import { useState } from "react";
+import { AutomaticModel } from "./AutomaticModel";
 
 const RESULT_FIELDS = new Set(["prompt", "run", "message"]);
 
@@ -62,7 +64,7 @@ function ChoiceField({
       <div className="flex gap-1.5 items-center">
         <select id={id} className="input ed-input flex-1" value={current} aria-invalid={Boolean(field.problem)} onChange={(e) => onSet(e.target.value || undefined)}>
           <option value="" disabled={field.name === "use" && current !== "" && missing}>
-            {field.name === "use" ? "Set up this step directly" : "Default"}
+            {field.name === "use" ? "Set up this step directly" : field.name.endsWith("other_maker_than") ? "None" : "Default"}
           </option>
           {missing ? <option value={current}>{showHiddenChars(current)} (not in list)</option> : null}
           {options.map((opt) => (
@@ -479,6 +481,7 @@ export function ToolField({
 }
 
 function FieldRow({
+  client,
   field,
   earlierSteps,
   screen,
@@ -488,6 +491,7 @@ function FieldRow({
   toolChoices = [],
   onOpenAgents,
 }: {
+  client: Client;
   field: Field;
   earlierSteps: c.StepName[];
   screen: EditorScreen;
@@ -503,6 +507,25 @@ function FieldRow({
     screen.set(field.name, value);
   };
   const showInsert = earlierSteps.length > 0 && RESULT_FIELDS.has(field.name);
+  if (field.kind === "model-pick") {
+    return (
+      <AutomaticModel
+        client={client}
+        field={field}
+        onChange={set}
+        onDraft={(draft) => {
+          onMutate();
+          screen.set(field.name.replace(/pick_from$/, "model_levels"), draft);
+        }}
+        refreshUsage={screen.refreshUsage}
+        onMode={(mode) => {
+          onMutate();
+          screen.set(field.name.replace(/pick_from$/, "model_mode"), mode);
+        }}
+        {...(onOpenAgents && { onOpenAgents })}
+      />
+    );
+  }
 
   // Per PLAN 5.4: a model without effort levels shows no effort setting.
   if ((field.name === "effort" || field.name === "fix.effort") && field.kind === "choice" && field.choices.is === "ready" && field.choices.value.length === 0) {
@@ -620,6 +643,8 @@ function FieldRow({
 }
 
 export function EditorFields({
+  client,
+  picked,
   children,
   title,
   subtitle,
@@ -633,6 +658,8 @@ export function EditorFields({
   toolChoices = [],
   onOpenAgents,
 }: {
+  client: Client;
+  picked: c.StepName | undefined;
   title: string;
   subtitle?: string;
   fields: Field[];
@@ -690,7 +717,8 @@ export function EditorFields({
             <div className="ed-fields-list">
               {group.items.map((field) => (
                 <FieldRow
-                  key={field.name}
+                  key={field.kind === "model-pick" ? `${picked}/${field.name}` : field.name}
+                  client={client}
                   field={field}
                   earlierSteps={earlierSteps}
                   screen={screen}

@@ -7,14 +7,29 @@ import type { Screen } from "./interfaces";
 
 export type AgentChoicesState = Loaded<{ models: api.Choice[]; at: c.Time }>;
 
+type ListEdit = { name: string; levels: c.ModelLevels; basedOn?: number };
+type ListCard = { edit?: ListEdit; confirming?: boolean; busy?: boolean; problems?: c.Problem[] };
+
+export function refreshStaleUsage(client: Client, login: c.LoginId) {
+  void client.call("agent.refresh_usage", { login, refresh: "stale" });
+}
+
 export interface AgentsScreen
   extends Screen<{
     agents: Loaded<api.AgentView[]>;
     models: Record<string, AgentChoicesState>;
+    lists: Loaded<c.ModelList[]>;
+    listCards: ReadonlyMap<string | undefined, ListCard>;
     usage: Record<string, Loaded<api.AgentUsage>>;
     busyLogin?: c.LoginId;
     problems: c.Problem[];
   }> {
+  editList(list?: c.ModelList): void;
+  changeList(key: string | undefined, changes: Partial<Pick<ListEdit, "name" | "levels">>): void;
+  confirmListDelete(name: string): void;
+  closeList(key: string | undefined): void;
+  saveList(key?: string): Promise<void>;
+  deleteList(name: string): Promise<boolean>;
   askUsage(login: c.LoginId): Promise<void>;
   loadModels(login: c.LoginId, askAgain?: boolean): Promise<void>;
   signIn(agent: c.AgentName, login?: c.LoginId): Promise<c.Result<{ terminal: string }>>;
@@ -25,6 +40,8 @@ export interface AgentsScreen
 
 export function openAgents(client: Client): AgentsScreen {
   const watched = client.watch("agent.list", {});
+  const lists = client.watch("agent.model_lists", {});
+  const listCards = new Map<string | undefined, ListCard>();
   const models: Record<string, AgentChoicesState> = {};
   const usage = new Map<c.LoginId, { view: Watched<Loaded<api.AgentUsage>>; close: () => void }>();
   let busyLogin: c.LoginId | undefined;
@@ -34,6 +51,8 @@ export function openAgents(client: Client): AgentsScreen {
   const readState = () => ({
     agents: watched.now(),
     models: { ...models },
+    lists: lists.now(),
+    listCards: new Map(listCards),
     usage: Object.fromEntries([...usage].map(([login, { view }]) => [login, view.now()])),
     ...(busyLogin !== undefined && { busyLogin }),
     problems,
@@ -60,12 +79,12 @@ export function openAgents(client: Client): AgentsScreen {
               view.close();
             },
           });
-          void client.call("agent.refresh_usage", { login: agent.login, refresh: "stale" });
+          refreshStaleUsage(client, agent.login);
         } else if (!signedIn && current) {
           current.close();
           usage.delete(agent.login);
         }
-        if (agent.state === "ready" && !(agent.login in models)) {
+        if (signedIn && !(agent.login in models)) {
           void loadModels(agent.login, false);
         }
       }
@@ -82,12 +101,52 @@ export function openAgents(client: Client): AgentsScreen {
     update();
   };
 
+  const setCard = (key: string | undefined, card?: ListCard) => {
+    if (card) listCards.set(key, card);
+    else listCards.delete(key);
+    update();
+  };
+  const writeList = async (key: string | undefined, send: () => Promise<c.Result<unknown>>) => {
+    const card = listCards.get(key);
+    if (!card || card.busy) return false;
+    setCard(key, { ...card, busy: true, problems: undefined });
+    try {
+      const result = await send();
+      if (result.ok) {
+        setCard(key);
+        return true;
+      }
+      setCard(key, { ...card, problems: result.problems });
+      return false;
+    } finally {
+      const pending = listCards.get(key);
+      if (pending?.busy) setCard(key, card);
+    }
+  };
   const stopWatch = watched.changed(readAgents);
+  const stopLists = lists.changed(update);
   readAgents();
   return {
     now: state.now,
     changed: state.changed,
     loadModels,
+    editList(list) {
+      setCard(list?.name, { edit: { name: list?.name ?? "", levels: list?.levels.filter((level) => level.length) ?? [], basedOn: list?.version } });
+    },
+    changeList(key, changes) {
+      const card = listCards.get(key);
+      if (card?.edit && !card.busy) setCard(key, { ...card, edit: { ...card.edit, ...changes } });
+    },
+    confirmListDelete(name) {
+      setCard(name, { confirming: true });
+    },
+    closeList: (key) => setCard(key),
+    async saveList(key) {
+      const edit = listCards.get(key)?.edit;
+      if (!edit || !edit.levels.length || !edit.name.trim()) return;
+      await writeList(key, () => client.call("agent.save_model_list", { ...edit, name: edit.name.trim() }));
+    },
+    deleteList: (name) => writeList(name, () => client.call("agent.delete_model_list", { name })),
     async askUsage(login) {
       problems = [];
       const result = await client.call("agent.refresh_usage", { login, refresh: "now" });
@@ -147,6 +206,8 @@ export function openAgents(client: Client): AgentsScreen {
       for (const item of usage.values()) item.close();
       stopWatch();
       watched.close();
+      stopLists();
+      lists.close();
     },
   };
 }

@@ -60,7 +60,7 @@ export function stepGiven(tx: ReadTx, vault: Vault | undefined, input: Input) {
     ...(settings.agent && { agent: mask(settings.agent) }),
     ...(settings.model && { model: mask(settings.model) }),
     ...(settings.effort && { effort: mask(settings.effort) }),
-    ...(attempt?.modelPick && { pickReasons: attempt.modelPick.reasons.map(mask) }),
+    ...(attempt?.modelPick && { pickReasons: (attempt.modelPick.explanations ?? attempt.modelPick.reasons).map(mask) }),
     ...(agent?.model && { actualModel: agent.model }),
     ...(saved && { saved: { name: saved.name, version: saved.version.version } }),
     timeout: step.timeout ?? STEP_TIMEOUT,

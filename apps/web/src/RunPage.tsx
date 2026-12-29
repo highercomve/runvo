@@ -291,11 +291,13 @@ function ActionButton({
   button,
   compiled,
   disabled,
+  label,
   onPress,
 }: {
   button: c.Button;
   compiled: api.RunView["compiled"];
   disabled?: boolean;
+  label?: string;
   onPress: (button: c.Button, el: HTMLButtonElement) => void;
 }) {
   const info = explainButton(button, compiled);
@@ -308,7 +310,7 @@ function ActionButton({
       disabled={disabled}
       onClick={(e) => onPress(button, e.currentTarget)}
     >
-      <span className="min-w-0 break-words">{breakableName(info.label)}</span>
+      <span className="min-w-0 break-words">{breakableName(label ?? info.label)}</span>
     </button>
   );
 }
@@ -855,6 +857,7 @@ export function RunPage({
                       key={`${button.name}-${button.step ?? ""}`}
                       button={button}
                       compiled={run.compiled}
+                      {...(button.name === "try_now" && pickedStep?.modelPick && !pickedStep.modelPick.choice && { label: "Try again" })}
                       disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
                       onPress={pressButton}
                     />
@@ -944,20 +947,6 @@ export function RunPage({
               <p className="text-sm" style={{ color: pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
                 {showHiddenChars(pickedStep.reason)}
               </p>
-            ) : null}
-            {pickedStep?.modelPick ? (
-              <section className="text-sm space-y-1" aria-label="Model selection">
-                {pickedStep.modelPick.choice ? (
-                  <p className="font-semibold">
-                    {showHiddenChars([pickedStep.modelPick.choice.agent, pickedStep.modelPick.choice.model, pickedStep.modelPick.choice.effort ?? "Default effort"].join(" · "))}
-                  </p>
-                ) : null}
-                <ul className="list-disc pl-5">
-                  {pickedStep.modelPick.reasons.map((reason) => (
-                    <li key={reason}>{showHiddenChars(reason)}</li>
-                  ))}
-                </ul>
-              </section>
             ) : null}
             {pickedStep?.fix?.why ? <p className="text-sm break-words">{showHiddenChars(pickedStep.fix.why)}</p> : null}
             {pickedStep && pickedAttempt && screen && (pickedStep.explain || repairButton) ? (

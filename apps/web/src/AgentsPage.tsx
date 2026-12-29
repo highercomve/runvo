@@ -3,6 +3,7 @@ import type { Client, Loaded } from "@runvo/client";
 import { openAgents, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
+import { ModelListsSection } from "./ModelListsSection";
 import { useScreen } from "./useScreen";
 
 const STATE_INFO: Record<api.AgentView["state"], { label: string; bg: string; color: string; border: string }> = {
@@ -169,6 +170,7 @@ export function AgentsPage({
         </div>
 
         {state?.problems && state.problems.length > 0 ? <ProblemsList problems={state.problems} /> : null}
+        {screen && state ? <ModelListsSection client={client} screen={screen} state={state} /> : null}
 
         {confirmSignOut ? (
           <div role="alertdialog" aria-label="Confirm sign out" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>

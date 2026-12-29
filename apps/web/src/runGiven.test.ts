@@ -18,6 +18,8 @@ for (const width of [360, 1400]) {
       { id: "build", type: "script", image: "alpine", run: "build" },
     ];
     let retried = false;
+    let waiting = false;
+    const presses: unknown[] = [];
     let live: ReadableStreamDefaultController<Uint8Array> | undefined;
     const given: unknown[] = [];
     const runView = () => ({
@@ -36,15 +38,17 @@ for (const width of [360, 1400]) {
       ref: "main",
       commit: "abcdef",
       basis: retried ? "8" : "7",
-      buttons: [],
+      buttons: waiting ? [{ name: "try_now", step: "review", runsAgain: [] }] : [],
       steps: [
         {
           name: "review",
           attempt: retried ? next : attempt,
-          state: retried ? "starting" : "running",
+          state: waiting ? "waiting_input" : retried ? "starting" : "running",
           continuedAnyway: false,
           executions: [execution],
-          modelPick: { choice: { agent: "claude", model: "sonnet", effort: "low" }, reasons: ["Claude (sonnet, low): 42% used"] },
+          ...(waiting
+            ? { modelPick: { reasons: ["Codex (gpt): 95% used, left out"] }, reason: "Waiting for the next usage reset.", quotaUntil: Date.now() + 3_600_000 }
+            : { modelPick: { choice: { agent: "claude", model: "sonnet", effort: "low" }, reasons: ["Claude (sonnet, low): 42% used"] } }),
           ...(!retried && { currentExecution: execution }),
         },
         { name: "build", state: "skipped", reason: "Build was skipped by its condition.", continuedAnyway: false, executions: [] },
@@ -55,7 +59,7 @@ for (const width of [360, 1400]) {
     const server = Bun.serve({
       port: 0,
       idleTimeout: 0,
-      fetch(request) {
+      async fetch(request) {
         const url = new URL(request.url);
         switch (url.pathname) {
           case "/api/live":
@@ -74,6 +78,12 @@ for (const width of [360, 1400]) {
             return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
           case "/api/run.get":
             return ok(runView());
+          case "/api/run.press": {
+            presses.push((await request.json()).input);
+            waiting = false;
+            live?.enqueue(new TextEncoder().encode(`id: 3\ndata: ${JSON.stringify({ number: 3, is: "run", run: runView() })}\n\n`));
+            return ok(runView());
+          }
           case "/api/run.given": {
             const input: unknown = JSON.parse(url.searchParams.get("input") ?? "{}");
             given.push(input);
@@ -85,7 +95,11 @@ for (const width of [360, 1400]) {
               model: "sonnet",
               effort: "low",
               actualModel: "sonnet-4",
-              pickReasons: ["Claude (sonnet, low): 42% used"],
+              pickReasons: [
+                "Claude (sonnet, low): 42% used. Picked because it was the only available choice in the best available level.",
+                "Codex (gpt): 95% used. Left out because it reached the 90% usage limit.",
+                "Gemini (flash): 2% used. Left out because a higher level had an available choice.",
+              ],
               saved: { name: "reviewer", version: 2 },
               timeout: "5m",
               callLimit: 20,
@@ -122,7 +136,7 @@ for (const width of [360, 1400]) {
       await card.getByText("Copied.").waitFor();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(task);
 
-      await page.getByRole("region", { name: "Model selection" }).getByText("claude · sonnet · low").waitFor();
+      expect(await page.getByText("Claude (sonnet, low): 42% used", { exact: true }).count()).toBe(0);
       await page.getByRole("tab", { name: "Raw log" }).click();
       await page.getByRole("tabpanel", { name: "Raw log" }).getByText("Output from the previous attempt").waitFor();
       const activity = page.getByRole("tab", { name: "Activity" });
@@ -132,7 +146,9 @@ for (const width of [360, 1400]) {
       await panel.getByText("sonnet-4", { exact: true }).waitFor();
       expect(given).toEqual([{ id: run, attempt }]);
       await panel.getByText("reviewer · version 2").waitFor();
-      await panel.getByText("Claude (sonnet, low): 42% used").waitFor();
+      await panel.getByText(/Picked because it was the only available choice/).waitFor();
+      await panel.getByText("Codex (gpt): 95% used. Left out because it reached the 90% usage limit.").waitFor();
+      await panel.getByText(/Left out because a higher level/).waitFor();
       await panel.getByText("Yes, go on.").waitFor();
       await panel.getByRole("button", { name: "Show all Prompt" }).click();
       expect(await panel.locator("pre").filter({ hasText: "Last prompt line" }).textContent()).toContain("[U+202E]");
@@ -146,6 +162,14 @@ for (const width of [360, 1400]) {
       expect(given.at(-1)).toEqual({ id: run, attempt: next });
       await page.getByRole("tab", { name: "Raw log" }).click();
       await page.getByRole("tabpanel", { name: "Raw log" }).getByText("This step has not started yet.").waitFor({ timeout: 3000 });
+      waiting = true;
+      live?.enqueue(new TextEncoder().encode(`id: 2\ndata: ${JSON.stringify({ number: 2, is: "run", run: runView() })}\n\n`));
+      await page.getByText(/Checks usage again at/).waitFor({ timeout: 3000 });
+      expect(await page.getByText("Codex (gpt): 95% used, left out", { exact: true }).count()).toBe(0);
+      const retry = page.getByRole("button", { name: "Try again", exact: true });
+      await retry.click();
+      await retry.waitFor({ state: "hidden", timeout: 3000 });
+      expect(presses).toEqual([{ id: run, button: "try_now", step: "review", basis: "8" }]);
       await page.goto(`http://127.0.0.1:${server.port}/runs/${run}?step=build`, { waitUntil: "domcontentloaded" });
       await page.getByText("Build was skipped by its condition.").waitFor();
       expect(await page.getByText("This step ended without output.").count()).toBe(0);

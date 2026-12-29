@@ -37,12 +37,13 @@ export const interaction = z.strictObject({
 });
 export type Interaction = z.infer<typeof interaction>;
 export const modelChoice = z.strictObject({ agent: z.string().trim().min(1), model: z.string().trim().min(1), effort: z.string().trim().min(1).optional() });
+export const modelChoiceKey = ({ agent, model, effort }: ModelChoice) => JSON.stringify([agent, model, effort]);
 export const modelLevels = z.array(z.array(modelChoice)).superRefine((levels, ctx) => {
   if (levels.every((level) => level.length === 0)) ctx.addIssue({ code: "custom", message: "Add at least one model choice." });
   const seen = new Set<string>();
   levels.forEach((level, i) => {
-    level.forEach(({ agent, model, effort }, j) => {
-      const key = JSON.stringify([agent, model, effort]);
+    level.forEach((choice, j) => {
+      const key = modelChoiceKey(choice);
       if (seen.has(key)) ctx.addIssue({ code: "custom", message: "List each model choice only once.", path: [i, j] });
       seen.add(key);
     });

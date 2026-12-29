@@ -165,6 +165,7 @@ export type ModelChoiceStatus = {
 export type ModelPick = {
   choice?: import("./pipeline").ModelChoice;
   reasons: string[];
+  explanations?: string[];
   quota?: true;
   retryAt?: Time;
 };

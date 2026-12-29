@@ -70,7 +70,16 @@ export function GivenPanel({ client, device, run, step, attempt }: { client: Cli
   return (
     <div className="card min-w-0 space-y-3 p-4 text-sm">
       <Facts rows={rows} />
-      {given.pickReasons?.length ? <RunText name="Model selection" text={given.pickReasons.join("\n")} device={device} /> : null}
+      {given.pickReasons?.length ? (
+        <section className="space-y-1 [overflow-wrap:anywhere]" aria-label="Model selection">
+          <h3 className="font-semibold">{given.model ? "How the model was picked" : "No model picked yet"}</h3>
+          <ul className="list-disc pl-5 space-y-1">
+            {given.pickReasons.map((reason) => (
+              <li key={reason}>{showHiddenChars(reason)}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {text.state === "removed" ? (
         <p>The text was removed after 14 days</p>
       ) : (
