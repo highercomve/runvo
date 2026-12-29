@@ -88,13 +88,13 @@ test("inspection suggestions come from the root markers and declared scripts", (
     checks: [{ name: "test", command: "vendor/bin/phpunit" }],
   });
   for (const [names, test] of [
-    [["requirements.txt", "pytest.ini"], /python -m pytest$/],
-    [["go.mod"], /go test \.\/\.\.\.$/],
-    [["Cargo.toml"], /cargo test$/],
-    [["build.zig"], /python -m ziglang build test$/],
-    [["Gemfile", ".rspec"], /bundle exec rspec$/],
+    [["requirements.txt", "pytest.ini"], 'PYTHONPATH="$PWD/.git/runvo-python${PYTHONPATH:+:$PYTHONPATH}" python -m pytest'],
+    [["go.mod"], 'GOPATH="$PWD/.git/runvo-go" go test ./...'],
+    [["Cargo.toml"], 'CARGO_HOME="$PWD/.git/runvo-cargo" cargo test'],
+    [["build.zig"], 'PYTHONPATH="$PWD/.git/runvo-python" python -m ziglang build test'],
+    [["Gemfile", ".rspec"], 'BUNDLE_PATH="$PWD/.git/runvo-bundle" bundle exec rspec'],
   ] as const) {
-    expect(suggestSetup([...names], undefined).checks).toEqual([{ name: "test", command: expect.stringMatching(test) }]);
+    expect(suggestSetup([...names], undefined).checks).toEqual([{ name: "test", command: test }]);
   }
   expect(suggestSetup(["deno.json"], undefined)).toMatchObject({ install: "deno install", checks: [{ name: "test", command: "deno test" }] });
   expect(suggestSetup(["Makefile"], undefined).checks).toEqual([{ name: "build", command: "make" }]);
