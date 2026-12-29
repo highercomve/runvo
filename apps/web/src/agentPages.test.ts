@@ -487,6 +487,27 @@ Final answer line.`;
     await usage.getByRole("button", { name: "Try again", exact: true }).click();
     await quotaPage.getByText("Retry scheduled.", { exact: true }).waitFor();
     expect(quotaAnswer).toEqual({ id: askW, goOn: true });
+    const change = {
+      id: askW,
+      run: run1,
+      step: "work",
+      kind: "quota_switch",
+      title: "work",
+      text: "It made 3 tool calls before the limit.",
+      choices: ["Go on with gpt on clean files", "Wait"],
+      basis: "b5",
+    };
+    for (const [button, said, goOn] of [
+      ["Wait", "Waiting for the reset.", false],
+      ["Go on with gpt on clean files", "Starting again on clean files.", true],
+    ] as const) {
+      asks = [...asks, change];
+      await quotaPage.reload();
+      await usage.getByText("It made 3 tool calls before the limit.").waitFor();
+      await usage.getByRole("button", { name: button, exact: true }).press("Enter");
+      await quotaPage.getByText(said, { exact: true }).waitFor();
+      expect(quotaAnswer).toEqual({ id: askW, goOn });
+    }
     await quotaContext.close();
     quotaWait = undefined;
 
