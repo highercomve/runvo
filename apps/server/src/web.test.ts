@@ -388,7 +388,7 @@ test("external agents use stdio against the server with a limited, revocable key
     expect(line.includes(issued.key)).toBe(false);
     const reply = JSON.parse(line);
     expect(reply.id).toBe(id);
-    return reply.result;
+    return reply.result ?? reply.error.message;
   }
   async function tool(name: string, args: object, error = false) {
     const result = await rpc("tools/call", { name, arguments: args });
@@ -432,6 +432,8 @@ test("external agents use stdio against the server with a limited, revocable key
       tx.table("connections").remove(catalogConnection);
     });
     await tool("pipeline_catalog", { project, id: other }, true);
+
+    expect(await rpc("tools/call", { name: "switch_trigger", arguments: {} })).toContain("Triggers are switched on the page of their pipeline");
 
     const args = { pipeline, inputs: { title: "test run" }, requestId: realClock.newId() };
     await write("system.pause", { project, on: true });
