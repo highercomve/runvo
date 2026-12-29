@@ -448,6 +448,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       // After a restart the conversation goes on where it was, if it had begun.
       session: resume,
       sessionCheck,
+      noProviderWebSearch: start.noProviderWebSearch,
       folder: start.explainer ? "/tmp" : around.workspace,
       ...(start.explainer ? { explainer: true, explainerWorkspace: around.workspace } : { tools: { name: "runvo", command: askCommand } }),
       ...(start.memoryIndex && { memoryIndex: start.memoryIndex }),

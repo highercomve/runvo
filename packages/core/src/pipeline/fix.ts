@@ -40,6 +40,7 @@ export function fixReferences(aliases: Map<string, string>) {
       ...step,
       ...when,
       ...(step.env && { env: Object.fromEntries(Object.entries(step.env).map(([key, value]) => [key, template(value)])) }),
+      ...(step.type === "agent" && step.other_maker_than && { other_maker_than: aliases.get(step.other_maker_than) ?? step.other_maker_than }),
       ...(step.type === "agent" && step.prompt && { prompt: template(step.prompt) }),
     };
   };
@@ -103,7 +104,7 @@ export function expandFixes(compiled: Compiled): Result<Compiled> {
 
   const validate = (item: Item, fix: Fix, checks: ScriptStep[]) => {
     const fail = (text: string, step = item.id, field = "fix") => problems.push({ code: "invalid", text, at: { step, field } });
-    if ((!fix.agent && !fix.use) || (fix.use && (fix.agent || fix.model !== undefined || fix.effort !== undefined))) fail('Choose either an agent or a saved agent for "fix".');
+    if ((!fix.agent && !fix.use && !fix.pick_from) || (fix.use && (fix.agent || fix.model !== undefined || fix.effort !== undefined))) fail('Choose an agent, a saved agent or pick_from for "fix".');
     if (fix.timeout !== undefined && !parseDuration(fix.timeout)) fail('Use a timeout like "30s" or "5m".', item.id, "fix.timeout");
     if ("parallel" in item && (checks.length !== item.parallel.length || checks.some(fixOf))) fail("A parallel group with fix must contain only scripts and have one fix for the whole group.");
     for (const check of checks) {

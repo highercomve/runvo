@@ -28,7 +28,8 @@ export interface Starts extends Handles<"start"> {
 }
 /** The engine. The only one that writes runs, attempts and executions; decides nothing itself but asks `RunRules`. */
 export interface Runs extends Handles<"run"> {
-  create(tx: Tx, start: StartRequest, compiled: c.Compiled, trust: c.Trust): c.RunId;
+  /** For a run as trusted, pass the exact login folders named in the approval. */
+  create(tx: Tx, start: StartRequest, compiled: c.Compiled, trust: c.Trust, approvedAgentLogins?: { id: c.LoginId; folder: string }[], approvedHosts?: string[]): c.RunId;
   apply(tx: Tx, run: c.RunId, event: c.RunEvent): c.Result<null> /** At boot, regularly, and after losing the runner. */;
   reconcile(): Promise<void> /** Takes jobs until stopped. */;
   work(): { stop(): Promise<void> };

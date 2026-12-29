@@ -1,6 +1,7 @@
 import type { PipelineView, RunLine } from "@runvo/api";
 import { type Actor, type Compiled, ok, type Pipeline, type PipelineId, type ProjectId, pipelineText, refuse, type Value } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
+import { copyModelLists } from "../agents/modelLists";
 import { checkAgentModel, mapSteps, resolveSavedAgents } from "../agents/saved";
 import type { Make, Pipelines } from "../interfaces";
 import { allowsProject } from "../people";
@@ -116,12 +117,23 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
       if (!model.ok) return model;
     }
     const tools = checkTools(tx, compiled, project);
-    return tools.ok ? expanded : tools;
+    if (!tools.ok) return tools;
+    const lists = copyModelLists(tx, compiled, agents);
+    return lists.ok ? ok({ ...expanded.value, modelLists: lists.value }) : lists;
   }
   const missing = () => refuse("not_found", "There is no such pipeline.");
   const noProject = () => refuse("not_found", "There is no such project.");
 
-  function save(tx: Tx, by: Actor, project: ProjectId, yaml: string, compiled: Compiled, copies: Row<"pipeline_versions">["savedAgents"], before?: Row<"pipelines">) {
+  function save(
+    tx: Tx,
+    by: Actor,
+    project: ProjectId,
+    yaml: string,
+    compiled: Compiled,
+    copies: Row<"pipeline_versions">["savedAgents"],
+    modelLists: NonNullable<Row<"pipeline_versions">["modelLists"]>,
+    before?: Row<"pipelines">,
+  ) {
     const id = before?.id ?? (clock.newId() as PipelineId);
     const version = (before?.version ?? 0) + 1;
     const row = { id, project, name: compiled.pipeline.name, on: before?.on ?? true, version };
@@ -134,6 +146,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
       yaml,
       compiled,
       ...(copies && Object.keys(copies).length && { savedAgents: copies }),
+      ...(modelLists.length && { modelLists }),
       images,
       by,
       at: clock.now(),
@@ -178,7 +191,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         if (!parsed.ok) return parsed;
         const checked = check(tx, before.project, parsed.value, before);
         if (!checked.ok) return checked;
-        const result = save(tx, who.actor, before.project, yaml, checked.value.compiled, checked.value.copies, before);
+        const result = save(tx, who.actor, before.project, yaml, checked.value.compiled, checked.value.copies, checked.value.modelLists, before);
         tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "pipeline.save", about: id, allowed: true });
         return result;
       });
@@ -234,7 +247,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         if (before && before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");
         const checked = check(tx, project, parsed.value, before);
         if (!checked.ok) return checked;
-        return save(tx, who.actor, project, yaml, checked.value.compiled, checked.value.copies, before);
+        return save(tx, who.actor, project, yaml, checked.value.compiled, checked.value.copies, checked.value.modelLists, before);
       });
     },
     async "pipeline.delete"(who, { id }) {

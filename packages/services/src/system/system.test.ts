@@ -306,3 +306,13 @@ test("pause history counts naturally expired entries as closed under the 200 cap
   expect(history?.length).toBeLessThanOrEqual(200);
   expect(services.system.pausedAt("any" as never, base)).toBe(false);
 });
+
+test("the model pick limit accepts only percentages above zero through 100", async () => {
+  const { services } = start();
+  const save = (modelPickUsageLimit: unknown) => services.system["system.save_settings"](who, { modelPickUsageLimit }, request);
+  expect(await save(100)).toEqual({ ok: true, value: null });
+  for (const invalid of [0, -1, 101, Infinity, NaN, "90"]) {
+    expect(await save(invalid)).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
+  }
+  expect(await services.system["system.settings"](who, {}, request)).toEqual({ ok: true, value: { modelPickUsageLimit: 100 } });
+});

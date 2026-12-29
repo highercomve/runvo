@@ -70,8 +70,18 @@ export function signedIn(tx: Tx, clock: Clock, agent: AgentName) {
   for (const run of unfinishedRuns(tx)) {
     for (const attempt of run.facts.attempts) {
       const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-      if (step?.type !== "agent" || step.agent !== agent || !attempt.agent?.waits.some((wait) => wait.for === "sign_in")) continue;
-      apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "signed_in" } });
+      if (step?.type !== "agent") continue;
+      if ((attempt.modelPick?.choice?.agent ?? step.agent) === agent && attempt.agent?.waits.some((wait) => wait.for === "sign_in"))
+        apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "signed_in" } });
+      if (
+        attempt.state === "waiting_input" &&
+        attempt.modelPick &&
+        !attempt.modelPick.choice &&
+        !attempt.modelPick.quota &&
+        Array.isArray(step.pick_from) &&
+        step.pick_from.some((level) => level.some((choice) => choice.agent === agent))
+      )
+        apply(tx, clock, run.id, { is: "model_login_ready", attempt: attempt.id });
     }
     const current = tx.table("runs").get(run.id);
     if (current) updateSignIn(tx, clock, current);
@@ -86,7 +96,8 @@ export function changeLogin(tx: Tx, clock: Clock, id: LoginId, fields: Partial<L
   tx.table("logins").replace(row, next);
   if (row.folder !== undefined && !row.expired && (next.folder === undefined || next.expired)) {
     for (const run of unfinishedRuns(tx)) {
-      if (run.facts.compiled.steps.some(({ step }) => step.type === "agent" && step.agent === row.agent)) updateSignIn(tx, clock, run);
+      if (run.facts.compiled.steps.some(({ step }) => step.type === "agent" && step.agent === row.agent) || run.facts.attempts.some((attempt) => attempt.modelPick?.choice?.agent === row.agent))
+        updateSignIn(tx, clock, run);
     }
   }
   changed(tx, clock.now(), "agents");

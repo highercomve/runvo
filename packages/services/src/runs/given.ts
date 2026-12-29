@@ -54,11 +54,13 @@ export function stepGiven(tx: ReadTx, vault: Vault | undefined, input: Input) {
         .find({ attempt: attempt.id, kind: "work_limit", state: "answered" })
         .filter(({ choices }) => !choices).length
     : 0;
+  const settings = attempt?.modelPick?.choice ?? step;
   return ok<StepGiven>({
     type: "agent",
-    ...(step.agent && { agent: step.agent }),
-    ...(step.model && { model: step.model }),
-    ...(step.effort && { effort: step.effort }),
+    ...(settings.agent && { agent: mask(settings.agent) }),
+    ...(settings.model && { model: mask(settings.model) }),
+    ...(settings.effort && { effort: mask(settings.effort) }),
+    ...(attempt?.modelPick && { pickReasons: attempt.modelPick.reasons.map(mask) }),
     ...(agent?.model && { actualModel: agent.model }),
     ...(saved && { saved: { name: saved.name, version: saved.version.version } }),
     timeout: step.timeout ?? STEP_TIMEOUT,

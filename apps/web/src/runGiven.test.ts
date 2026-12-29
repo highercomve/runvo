@@ -14,7 +14,7 @@ for (const width of [360, 1400]) {
     const task = `<img src="x">\u202e\n${"a".repeat(4090)}\nLast input line`;
     const prompt = `# Read this\n\n${task}\nLast prompt line`;
     const steps = [
-      { id: "review", type: "agent", agent: "claude" },
+      { id: "review", type: "agent", pick_from: "building" },
       { id: "build", type: "script", image: "alpine", run: "build" },
     ];
     let retried = false;
@@ -44,6 +44,7 @@ for (const width of [360, 1400]) {
           state: retried ? "starting" : "running",
           continuedAnyway: false,
           executions: [execution],
+          modelPick: { choice: { agent: "claude", model: "sonnet", effort: "low" }, reasons: ["Claude (sonnet, low): 42% used"] },
           ...(!retried && { currentExecution: execution }),
         },
         { name: "build", state: "skipped", reason: "Build was skipped by its condition.", continuedAnyway: false, executions: [] },
@@ -84,6 +85,7 @@ for (const width of [360, 1400]) {
               model: "sonnet",
               effort: "low",
               actualModel: "sonnet-4",
+              pickReasons: ["Claude (sonnet, low): 42% used"],
               saved: { name: "reviewer", version: 2 },
               timeout: "5m",
               callLimit: 20,
@@ -120,6 +122,7 @@ for (const width of [360, 1400]) {
       await card.getByText("Copied.").waitFor();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(task);
 
+      await page.getByRole("region", { name: "Model selection" }).getByText("claude · sonnet · low").waitFor();
       await page.getByRole("tab", { name: "Raw log" }).click();
       await page.getByRole("tabpanel", { name: "Raw log" }).getByText("Output from the previous attempt").waitFor();
       const activity = page.getByRole("tab", { name: "Activity" });
@@ -129,10 +132,11 @@ for (const width of [360, 1400]) {
       await panel.getByText("sonnet-4", { exact: true }).waitFor();
       expect(given).toEqual([{ id: run, attempt }]);
       await panel.getByText("reviewer · version 2").waitFor();
+      await panel.getByText("Claude (sonnet, low): 42% used").waitFor();
       await panel.getByText("Yes, go on.").waitFor();
       await panel.getByRole("button", { name: "Show all Prompt" }).click();
-      expect(await panel.locator("pre").first().textContent()).toContain("[U+202E]");
-      expect(await panel.locator("pre").first().textContent()).toContain("Last prompt line");
+      expect(await panel.locator("pre").filter({ hasText: "Last prompt line" }).textContent()).toContain("[U+202E]");
+      expect(await panel.locator("pre").filter({ hasText: "Last prompt line" }).textContent()).toContain("Last prompt line");
       expect(await panel.locator("a, img, h1").count()).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 

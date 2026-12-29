@@ -397,3 +397,13 @@ test("the explainer disables Claude web search and only allows local read tools"
   expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]));
   await session.close();
 });
+
+test("a step on a restricted network disables Claude provider search and retains its tools", async () => {
+  const { turn, home, session } = await talk({ noProviderWebSearch: true });
+  await turn("say Done");
+  const args: string[] = JSON.parse(readFileSync(join(home, "projects", "starts"), "utf8"));
+  const disallowed = args[args.indexOf("--disallowedTools") + 1]?.split(",");
+  expect(disallowed).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
+  expect(disallowed).not.toContain("mcp__*");
+  await session.close();
+});

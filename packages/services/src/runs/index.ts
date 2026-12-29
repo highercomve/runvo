@@ -28,7 +28,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
   return {
     ...makeWork(ports, all),
     apply: (tx, run, event) => apply(tx, clock, run, event),
-    create(tx, { pipeline, inputs, by, startKey }, compiled, trust) {
+    create(tx, { pipeline, inputs, by, startKey }, compiled, trust, approvedAgentLogins, approvedHosts) {
       const id = clock.newId() as RunId;
       const first = tx.claim(startKey, id);
       if (first !== id) return first;
@@ -74,6 +74,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         by,
         ...(scheduleId !== undefined && { scheduleId }),
         trust,
+        ...(trust === "run_as_trusted" && { approvedAgentLogins, approvedHosts }),
         ...(queueKey !== undefined && { queueKey }),
         ...(queueState && { queueState }),
         ...(queueSeq !== undefined && { queueSeq }),
@@ -152,12 +153,13 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           if (login) {
             const row = tx.table("logins").get(login.id);
             if (row) {
-              const offered = modelOffered({ ...repair, type: "agent", id: "fix" }, ports.agents.facts(repair.agent).name, row);
+              const offered = modelOffered(repair, ports.agents.facts(repair.agent).name, row);
               if (!offered.ok) return offered;
             }
           }
           repair = { ...repair, note: repair.note && explainerMask(tx, ports.vault)(repair.note) };
         }
+        if (row.trust === "run_as_trusted" && (button === "restart_run" || button === "restart_step")) return refuse("not_allowed", "Starting again needs a new Run as trusted approval.");
         let shown: RunId | undefined = id;
         let checking: string | undefined;
         if (button === "restart_run") {

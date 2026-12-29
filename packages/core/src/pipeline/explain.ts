@@ -26,6 +26,11 @@ export function explain(issues: readonly Issue[], above: PropertyKey[] = []): { 
       const [step = [], group = []] = issue.errors;
       return explain(group.some(({ path: [first, second] }) => first === "parallel" && second === undefined) ? step : group, path);
     }
+    if (issue.code === "invalid_union" && path.at(-1) === "pick_from") {
+      const messages = issue.errors.find((branch) => branch.some((detail) => detail.code !== "invalid_type" || detail.path.length > 0));
+      if (messages) return explain(messages, path);
+      return [{ text: "Use a model list name or a list of model levels.", path }];
+    }
     return [{ text: textOf(issue, String(path.findLast((part) => typeof part === "string") ?? "")), path }];
   });
 }

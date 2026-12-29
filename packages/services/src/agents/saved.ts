@@ -3,7 +3,8 @@ import { type AgentStep, type Caller, ok, type Pipeline, parseDuration, pipeline
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Agents, Make } from "../interfaces";
 import { changed } from "../system";
-import { agentStepsOf, CALL_LIMIT, modelOffered } from "./steps";
+import { modelListOf } from "./modelLists";
+import { agentStepsOf, CALL_LIMIT, checkModelChoices, modelOffered } from "./steps";
 
 type SavedAgents = Pick<Agents, "agent.saved" | "agent.save" | "agent.archive" | "agent.delete" | "agent.update_pipelines">;
 type Copies = NonNullable<Row<"pipeline_versions">["savedAgents"]>;
@@ -16,6 +17,12 @@ export function mapSteps(pipeline: Pipeline, map: (step: Step) => Step): Pipelin
 
 export function checkAgentModel(tx: ReadTx, agents: Ports["agents"], step: AgentStep, ref?: string) {
   const at = { step: step.id, field: ref ? "use" : "model" };
+  if (step.pick_from !== undefined) {
+    if (step.agent !== undefined || step.model !== undefined || step.effort !== undefined) return refuse("invalid", "Use pick_from by itself, or choose a CLI, model and effort.", at);
+    if (typeof step.pick_from === "string" && !modelListOf(tx, step.pick_from))
+      return refuse("invalid", `There is no model list named "${step.pick_from}".`, { ...at, field: ref ? "use" : "pick_from" });
+    return Array.isArray(step.pick_from) ? checkModelChoices(step.pick_from, agents, step.id, ref ? "use" : "pick_from", tx) : ok(null);
+  }
   if (step.effort && !step.model) {
     return refuse("invalid", ref ? `Choose a model for the effort set in "${ref}". Edit the saved agent or choose another version.` : "Choose a model before setting effort.", at);
   }

@@ -27,6 +27,7 @@ export function save(tx: Tx, clock: Clock, was: Row<"runs">, facts: RunFacts, jo
     if (job.do === "agent_close") closeAsk(tx, clock, job.ask, job.outcome);
   }
   syncApprovals(tx, clock, next);
+  syncModelWait(tx, clock, next);
   syncUnclear(tx, clock, next);
   syncSignIn(tx, clock, next);
   syncPins(tx, next);
@@ -94,7 +95,7 @@ function syncUnclear(tx: Tx, clock: Clock, run: Row<"runs">) {
   for (const attempt of currentOf(run)) {
     const undecided = attempt.state === "lost" && !attempt.toleratedBy && !run.facts.restartsExpired;
     const unclear = tx.table("asks").get(id<"ask">().parse(attempt.id));
-    if (undecided && !unclear)
+    if (undecided && unclear?.kind !== "unclear")
       putAsk(tx, clock, run, attempt, {
         id: id<"ask">().parse(attempt.id),
         kind: "unclear",
@@ -104,6 +105,19 @@ function syncUnclear(tx: Tx, clock: Clock, run: Row<"runs">) {
       });
     if (undecided || attempt.state !== "lost") continue;
     for (const ask of tx.table("asks").find({ attempt: attempt.id, state: "open" })) closeAsk(tx, clock, ask.id, "cancelled");
+  }
+}
+
+function syncModelWait(tx: Tx, clock: Clock, run: Row<"runs">) {
+  for (const attempt of currentOf(run)) {
+    if (!attempt.modelPick) continue;
+    const ask = id<"ask">().parse(attempt.id);
+    const before = tx.table("asks").get(ask);
+    if (attempt.state === "waiting_input" && !attempt.modelPick.choice) {
+      const text = attempt.reason ?? "Open the step to see why it is waiting for a model.";
+      const until = attempt.modelPickDeadline;
+      if (before?.kind !== "model_pick" || before.state !== "open" || before.text !== text || before.until !== until) putAsk(tx, clock, run, attempt, { id: ask, kind: "model_pick", text, until });
+    } else if (before?.kind === "model_pick") closeAsk(tx, clock, ask, attempt.modelPick.choice ? "answered" : attempt.reason === "The usage limit wait expired." ? "expired" : "cancelled");
   }
 }
 
@@ -118,7 +132,8 @@ export function syncSignIn(tx: Tx, clock: Clock, run: Row<"runs">) {
     if (wait) return [{ attempt, until: wait.until }];
     if (attempt.state !== "starting") return [];
     const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-    return step?.type === "agent" && step.agent && !readyLogin(tx, step.agent) ? [{ attempt, until: undefined }] : [];
+    const agent = attempt.modelPick?.choice?.agent ?? (step?.type === "agent" ? step.agent : undefined);
+    return agent && !readyLogin(tx, agent) ? [{ attempt, until: undefined }] : [];
   });
   const open = tx.table("asks").find({ run: run.id, state: "open", kind: "sign_in" });
   const closed = open.filter((ask) => !waiting.some(({ attempt, tool }) => attempt.id === ask.attempt && tool === ask.tool));
@@ -206,7 +221,7 @@ export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {
     if (job.do === "publish" && attempt?.state === "failed" && attempt.publicationFile && before) {
       tx.table("generations").add({ id: attempt.publicationFile, state: "publishing", run: facts.id, step: attempt.step, execution: before.id, at: clock.now() });
     }
-    const ofAgent = step?.type === "agent" && job.do === "launch" && { agent: step.agent, launchVersion: job.launchVersion };
+    const ofAgent = step?.type === "agent" && job.do === "launch" && { agent: attempt?.modelPick?.choice?.agent ?? step.agent, launchVersion: job.launchVersion };
     // The runner never knew it, so the same one may be asked for again. What it did know can't start twice: that needs a new one.
     if (job.do === "launch" && before && !before.facts && !before.stopReason) mark(tx, before.id, { logOver: false, end: undefined, ...(ofAgent && { ...ofAgent, login: undefined }) });
     else if (job.do === "launch" && attempt) {

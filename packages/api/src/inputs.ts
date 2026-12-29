@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { buttonName, id, memoryState, memoryText, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
+import { buttonName, id, memoryState, memoryText, modelLevels, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -71,6 +71,9 @@ export const inputs = {
   "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
+  "agent.model_lists": none,
+  "agent.save_model_list": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), levels: modelLevels }),
+  "agent.delete_model_list": z.strictObject({ name: stepName }),
   "agent.saved": none,
   "agent.save": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), purpose: name.regex(/^[^\r\n]+$/), definition: savedAgentDefinition }),
   "agent.archive": z.strictObject({ name: stepName }),

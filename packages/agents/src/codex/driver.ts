@@ -37,10 +37,21 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
   if (options.session && !history) return unreadableSession();
   const paginated = !history || history.paginated;
   const project = `projects.${JSON.stringify(folder)}.trust_level="untrusted"`;
-  const cli = options.spawn([...APP_SERVER, "--log-dir", `${env.CODEX_HOME}/log`, "-c", project, ...(options.explainer ? ["-c", 'web_search="disabled"', "-c", "mcp_servers={}"] : [])], {
-    cwd: folder,
-    env,
-  });
+  const cli = options.spawn(
+    [
+      ...APP_SERVER,
+      "--log-dir",
+      `${env.CODEX_HOME}/log`,
+      "-c",
+      project,
+      ...(options.explainer || options.noProviderWebSearch ? ["-c", 'web_search="disabled"'] : []),
+      ...(options.explainer ? ["-c", "mcp_servers={}"] : []),
+    ],
+    {
+      cwd: folder,
+      env,
+    },
+  );
   const said = events<Said>();
   const turns = new Map<string, Turn>();
   const asks = new Map<AskId, Ask>();
@@ -234,7 +245,8 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
     const config = {
       projects: { [folder]: { trust_level: "untrusted" } },
       mcp_servers: tools ? { [tools.name]: { command, args, default_tools_approval_mode: "approve", required: true } } : {},
-      ...(options.explainer && { web_search: "disabled", project_doc_max_bytes: 0 }),
+      ...((options.explainer || options.noProviderWebSearch) && { web_search: "disabled" }),
+      ...(options.explainer && { project_doc_max_bytes: 0 }),
       ...(options.effort && { model_reasoning_effort: options.effort }),
     };
     const result = fields(

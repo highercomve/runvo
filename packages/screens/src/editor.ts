@@ -148,10 +148,14 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
             : pipelineFields;
     const fix = fixOf(target);
     const memberOfFix = pipeline.steps.some((item) => "parallel" in item && item.fix && item.parallel.some((member) => member.id === picked));
-    const fixes = (canFix(target) && !memberOfFix) || fix ? fixFields.filter(({ name }) => name === "fix" || (fix && (!fix.use || !["fix.agent", "fix.model", "fix.effort"].includes(name)))) : [];
+    const fixes =
+      (canFix(target) && !memberOfFix) || fix
+        ? fixFields.filter(({ name }) => name === "fix" || (fix && ((!fix.use && !fix.pick_from) || !["fix.agent", "fix.model", "fix.effort", ...(fix.pick_from ? ["fix.use"] : [])].includes(name))))
+        : [];
     const currentPipeline = pipeline;
     const saved = "type" in target && target.type === "agent" && target.use !== undefined;
-    const hidden: readonly string[] = saved ? savedAgentFields : [];
+    const picks = "type" in target && target.type === "agent" && target.pick_from;
+    const hidden: readonly string[] = saved ? savedAgentFields : picks ? ["agent", "use", "model", "effort"] : [];
     const inheritedKnowledge = saved && "use" in target ? savedSelection(target.use, versions)?.version.definition.knowledge : undefined;
     return [...descriptions, ...fixes]
       .filter((d) => !hidden.includes(d.name))

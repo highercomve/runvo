@@ -219,3 +219,16 @@ test("the explainer disables Codex web search and starts without MCP servers", a
   expect(settings.params.dynamicTools.map(({ name }: { name: string }) => name)).toEqual(["list_checkout", "read_checkout", "search_checkout_file"]);
   await session.close();
 });
+
+test("a step on a restricted network disables Codex provider search on start and resume", async () => {
+  const { home, session, ready } = await talk({ noProviderWebSearch: true });
+  const first = await Bun.file(join(home, "settings.json")).json();
+  expect(first.args).toContain('web_search="disabled"');
+  expect(first.params.config).toMatchObject({ web_search: "disabled" });
+  await session.close();
+  const resumed = await talk({ noProviderWebSearch: true, session: ready.session, sessionCheck: { turns: [] } }, home);
+  const second = await Bun.file(join(home, "settings.json")).json();
+  expect(second.args).toContain('web_search="disabled"');
+  expect(second.params.config).toMatchObject({ web_search: "disabled" });
+  await resumed.session.close();
+});

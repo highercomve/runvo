@@ -294,6 +294,9 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       return ok((saved.get("app") ?? {}) as Record<string, unknown>);
     },
     async "system.save_settings"(who, input) {
+      const limit = input.modelPickUsageLimit;
+      if (limit !== undefined && (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0 || limit > 100))
+        return refuse("invalid", "Set the model pick usage limit to a percentage above 0 and at most 100.");
       change((tx) => {
         put(tx, "app", { ...(tx.table("settings").get("app")?.value as object | undefined), ...input });
         changed(tx, clock.now(), "system", who.actor);

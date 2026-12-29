@@ -70,6 +70,7 @@ export function GivenPanel({ client, device, run, step, attempt }: { client: Cli
   return (
     <div className="card min-w-0 space-y-3 p-4 text-sm">
       <Facts rows={rows} />
+      {given.pickReasons?.length ? <RunText name="Model selection" text={given.pickReasons.join("\n")} device={device} /> : null}
       {text.state === "removed" ? (
         <p>The text was removed after 14 days</p>
       ) : (

@@ -7,6 +7,7 @@ import { stopExplanation } from "../runs/explainer";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { makeLines } from "./line";
 import { askModels, askUsage, changeLogin, dropSignIn, ensureLogin, makeLoginJobs, openLoginTerminal, removeFolder, stopUsage } from "./logins";
+import { makeModelLists } from "./modelLists";
 import { makeSavedAgents } from "./saved";
 import { agentStepsOf } from "./steps";
 
@@ -84,6 +85,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
   return {
     ...lines,
     ...makeSavedAgents(ports, all),
+    ...makeModelLists(ports, all),
     check: (compiled) => agentStepsOf(compiled, agents),
     async rest() {
       const waiting = store.change((tx) => {

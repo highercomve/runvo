@@ -63,7 +63,7 @@ function choice(tx: ReadTx, catalog?: AgentCatalog, forRepair = false) {
   const head = tx.table("saved_agents").get(NAME);
   const saved = head && !head.deleted && !head.archived ? tx.table("saved_agent_versions").get(`${NAME}@${head.version}`)?.definition : undefined;
   const available = catalog?.list() ?? [];
-  const cli = (saved ? [saved.cli] : available).find((agent) => explainerHosts(agent) && available.includes(agent) && readyLogin(tx, agent));
+  const cli = (saved ? (saved.cli ? [saved.cli] : []) : available).find((agent) => explainerHosts(agent) && available.includes(agent) && readyLogin(tx, agent));
   const chosen = cli ?? (forRepair ? (saved?.cli ?? available.find(explainerHosts) ?? available[0]) : undefined);
   if (!chosen) return refuse("unavailable", saved ? "Choose a signed-in Claude or Codex CLI in the saved failure-explainer." : LOGIN);
   return ok({ cli: chosen, model: saved?.model, effort: saved?.effort, instructions: saved?.instructions });

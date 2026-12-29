@@ -167,9 +167,11 @@ function stepView(
   const signIn = state === "starting" && asks.find((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
   const plain = attempt && knownFailure(attempt, current);
   const explain = attempt ? explanationView(tx, run, attempt, executions, agents, plain) : undefined;
+  const choice = attempt?.modelPick?.choice;
+  const cli = choice?.agent ?? (step.type === "agent" ? step.agent : undefined);
   const reason =
     (signIn && signIn.tool ? signIn.text : undefined) ??
-    (signIn && step.type === "agent" && step.agent ? `Sign in to ${agents?.facts(step.agent).name ?? step.agent}. Then this step starts.` : undefined) ??
+    (signIn && cli ? `Sign in to ${agents?.facts(cli).name ?? cli}. Then this step starts.` : undefined) ??
     attempt?.reason ??
     (state === "skipped" ? skipReason(entry, facts) : undefined) ??
     (attempt && pauseOf(attempt, current?.notStarted)) ??
@@ -177,6 +179,10 @@ function stepView(
   return {
     name: step.id,
     ...(attempt && { attempt: attempt.id }),
+    ...(attempt?.modelPick && {
+      modelPick: { choice: choice && { agent: mask(choice.agent), model: mask(choice.model), effort: choice.effort && mask(choice.effort) }, reasons: attempt.modelPick.reasons.map(mask) },
+    }),
+    ...(attempt?.state === "waiting_input" && attempt.modelPick?.quota && { quotaUntil: attempt.modelPickAt, ...(attempt.modelPickAt === undefined && { quotaExpiresAt: attempt.modelPickDeadline }) }),
     ...(explain && { explain }),
     ...(plain && { failureHelp: plain }),
     ...(fix && { fix: { ...fix, why: mask(fix.why).slice(0, SHOWN) } }),

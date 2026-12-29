@@ -32,6 +32,7 @@ import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatR
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec } from "./launch";
+import { allowsAgentLogin, approvalLoginChanged, pickForAttempt, refreshPickUsage } from "./modelPick";
 
 const TICK = 500;
 const LEASE_SECONDS = 10;
@@ -40,6 +41,7 @@ const PLACES = 50;
 const AT_ONCE: Taken["job"]["do"][] = [
   "push",
   "look_again",
+  "pick_model",
   "expire_resume",
   "expire_approval",
   "stop",
@@ -74,7 +76,7 @@ const REFUSED = {
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
-type StepJob = Exclude<RunJob["do"], "look_again" | "expire_resume" | "expire_approval" | AgentJob["do"]>;
+type StepJob = Exclude<RunJob["do"], "look_again" | "pick_model" | "expire_resume" | "expire_approval" | AgentJob["do"]>;
 type AgentWork = Extract<RunJob, { do: AgentJob["do"] }>;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
@@ -176,6 +178,9 @@ export function makeWork(ports: Ports, all: () => Services) {
         .get(run.id)
         ?.facts.attempts.find((entry) => entry.id === attempt.id);
       if (!current || now?.state !== "starting" || now.stopRequested || now.launchVersion !== attempt.launchVersion) return "skip" as const;
+      const login = current.agent ? readyLogin(tx, current.agent) : undefined;
+      if (approvalLoginChanged(tx, run)) return "approval" as const;
+      if (current.agent && (run.trust === "untrusted" || ((current.login || login) && !allowsAgentLogin(run, login ?? current.login)))) return "approval" as const;
       if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
       if (selected?.some((tool) => !toolStillAllowed(tx, run, tool))) return "recheck" as const;
       if (!hasSlot(tx, current)) return "wait" as const;
@@ -183,7 +188,6 @@ export function makeWork(ports: Ports, all: () => Services) {
       const chosen = all().connections.forStep(tx, run.project, (step?.type !== "approval" && step?.secrets) || [], run.trust);
       if (!chosen.ok) return chosen;
       if (chosen.value.length) mark(tx, current.id, { secretRefs: chosen.value });
-      const login = current.agent !== undefined && readyLogin(tx, current.agent);
       const prior = current.agent && lastThatRan(tx, attempt.id);
       // An older execution without this field started with no skills.
       const skills = current.agent && (prior ? (prior.skills ?? { hash: "", entries: [] }) : skillSnapshot(tx));
@@ -204,6 +208,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       return "proceed" as const;
     });
     if (slot === "recheck") return task.again(SOON);
+    if (slot === "approval") return refused("This agent login needs approval.", false);
     if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
     // The job ends here: whatever frees a slot adds it again.
     if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: waitReason(tx, execution), ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }) }));
@@ -269,6 +274,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (saved.remember) spec.value.agent.remember = saved.remember;
       if (saved.notes) spec.value.agent.knowledgeNotes = saved.notes;
     }
+    if (run.trust === "run_as_trusted" && store.read((tx) => approvalLoginChanged(tx, run))) return refused("This agent login needs approval.", false);
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
@@ -519,7 +525,33 @@ export function makeWork(ports: Ports, all: () => Services) {
     release_files: cleanUp,
   };
 
-  async function perform({ run, job }: Taken, task: Task): Promise<void> {
+  async function selectModel(runId: Row<"runs">["id"], job: Extract<RunJob, { do: "pick_model" }>, key: string, task: Task) {
+    const pending = (tx: ReadTx) => {
+      const run = tx.table("runs").get(runId);
+      if (!run || run.facts.wantStop || run.queueState === "waiting") return;
+      const attempt = run.facts.attempts.find(({ id }) => id === job.attempt);
+      if (!attempt || attempt.held || attempt.modelPickAt !== job.at || (attempt.state !== "pending" && attempt.state !== "waiting_input")) return;
+      if (run.facts.attempts.findLast(({ step }) => step === attempt.step)?.id !== attempt.id) return;
+      const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
+      if (step?.type === "agent" && step.pick_from) return { run, attempt, step };
+    };
+    const current = store.read(pending);
+    if (!current) return task.done();
+    const allowed = () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
+    if (!allowed() || current.run.facts.restart || current.run.facts.restarting) return task.again(SOON);
+    await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending));
+    if (!allowed()) return task.again(SOON);
+    task.done((tx) => {
+      const fresh = pending(tx);
+      if (!fresh) return;
+      const { run, step, attempt } = fresh;
+      const pick = pickForAttempt(tx, run, step, ports.agents, clock.now());
+      apply(tx, clock, run.id, { is: "model_picked", attempt: attempt.id, at: job.at, pick });
+      if (pending(tx)) tx.jobs.add({ key, run: run.id, notBefore: clock.now() + SOON, job });
+    });
+  }
+
+  async function perform({ run, job, key }: Taken, task: Task): Promise<void> {
     switch (job.do) {
       case "explain_failure":
         return explain(job.execution, task, () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby());
@@ -533,6 +565,8 @@ export function makeWork(ports: Ports, all: () => Services) {
         return sendWebhook(ports, job, task);
       case "push":
         return sendPush(ports, job.batch, task);
+      case "pick_model":
+        return run ? selectModel(run, job, key, task) : task.done();
       case "look_again":
         return task.done((tx) => run && void apply(tx, clock, run, { is: "time" }));
       case "expire_resume":

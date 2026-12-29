@@ -925,7 +925,14 @@ export function RunPage({
               <div className="text-sm">
                 <p>{showHiddenChars(pickedStep?.reason ?? "The usage limit is reached.")}</p>
                 <p>
-                  {pickedStep?.quotaExpiresAt !== undefined ? "The quota wait expires at" : pickedStep?.waitsFor?.length ? "The quota wait ends at" : "Goes on at"} {quotaReset.time}
+                  {pickedStep?.quotaExpiresAt !== undefined
+                    ? "The quota wait expires at"
+                    : pickedStep?.waitsFor?.length
+                      ? "The quota wait ends at"
+                      : pickedStep?.modelPick && !pickedStep.modelPick.choice
+                        ? "Checks usage again at"
+                        : "Goes on at"}{" "}
+                  {quotaReset.time}
                   {quotaReset.sameDay ? "" : ` on ${quotaReset.date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}.
                 </p>
               </div>
@@ -937,6 +944,20 @@ export function RunPage({
               <p className="text-sm" style={{ color: pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
                 {showHiddenChars(pickedStep.reason)}
               </p>
+            ) : null}
+            {pickedStep?.modelPick ? (
+              <section className="text-sm space-y-1" aria-label="Model selection">
+                {pickedStep.modelPick.choice ? (
+                  <p className="font-semibold">
+                    {showHiddenChars([pickedStep.modelPick.choice.agent, pickedStep.modelPick.choice.model, pickedStep.modelPick.choice.effort ?? "Default effort"].join(" · "))}
+                  </p>
+                ) : null}
+                <ul className="list-disc pl-5">
+                  {pickedStep.modelPick.reasons.map((reason) => (
+                    <li key={reason}>{showHiddenChars(reason)}</li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
             {pickedStep?.fix?.why ? <p className="text-sm break-words">{showHiddenChars(pickedStep.fix.why)}</p> : null}
             {pickedStep && pickedAttempt && screen && (pickedStep.explain || repairButton) ? (

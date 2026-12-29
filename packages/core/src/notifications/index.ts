@@ -9,6 +9,7 @@ const wording: Record<AskKind | "quota", { action: string; one: string; many: st
   finish: { action: "is ready to finish", one: "finish request", many: "finish requests" },
   knowledge: { action: "has a knowledge suggestion", one: "knowledge suggestion", many: "knowledge suggestions" },
   start: { action: "needs a start decision", one: "start request", many: "start requests" },
+  model_pick: { action: "is waiting for a model", one: "model selection", many: "model selections" },
   sign_in: { action: "needs sign-in", one: "sign-in request", many: "sign-in requests" },
   unclear: { action: "is unclear", one: "unclear step", many: "unclear steps" },
 };

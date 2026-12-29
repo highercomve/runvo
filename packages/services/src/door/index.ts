@@ -66,7 +66,7 @@ function ofSession({ people }: Services, ports: Ports, session: string | undefin
 /** The id of the thing that was asked about. Never a value, so no secret gets into the log. */
 function aboutOf(action: Action, input: unknown): string {
   const fields = new Map(typeof input === "object" && input ? Object.entries(input) : []);
-  if (action === "agent.update_pipelines") return stepName.safeParse(fields.get("name")).data ?? "";
+  if (action === "agent.update_pipelines" || action === "agent.save_model_list" || action === "agent.delete_model_list") return stepName.safeParse(fields.get("name")).data ?? "";
   const found = ["id", "pipeline", "project", "login", "to"].map((name) => fields.get(name)).find((value) => typeof value === "string");
   return typeof found === "string" && UUID.test(found) ? found : "";
 }
@@ -190,6 +190,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action.startsWith("knowledge.") ||
         action.startsWith("tool.") ||
         action === "project.footer.save" ||
+        action === "agent.save_model_list" ||
+        action === "agent.delete_model_list" ||
         action === "agent.save" ||
         action === "agent.archive" ||
         action === "agent.delete" ||

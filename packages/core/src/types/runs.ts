@@ -1,6 +1,6 @@
 // R2 may extend the events, facts and jobs in this file while it builds `RunRules`; nobody else changes it.
 import { z } from "zod";
-import type { AgentEvent, AgentFacts, AgentJob } from "./agents";
+import type { AgentEvent, AgentFacts, AgentJob, ModelPick } from "./agents";
 import type { AttemptId, ExecutionId, FileId, Given, Result, RunId, Time, UserId } from "./base";
 import type { Compiled, StepName, Value } from "./pipeline";
 
@@ -27,6 +27,9 @@ export type Attempt = {
   quiet: boolean;
   output?: string;
   agent?: AgentFacts;
+  modelPick?: ModelPick;
+  modelPickAt?: Time;
+  modelPickDeadline?: Time;
   approval?: { message: string; shown: { name: string; value: string }[]; until?: Time; answer?: "approved" | "rejected"; comment?: string; by?: Actor; at?: Time };
   files?: FileId;
   epochConfirmed?: boolean;
@@ -90,6 +93,8 @@ export type RunEvent =
   /** The log and result are durable. `files` is the generation reserved by `publishing`. */
   | { is: "saved"; attempt: AttemptId; output: string; files?: FileId }
   | { is: "not_saved"; attempt: AttemptId; reason: string }
+  | { is: "model_login_ready"; attempt: AttemptId }
+  | { is: "model_picked"; attempt: AttemptId; at: Time; pick: ModelPick }
   | { is: "time" };
 /** What must be done after the transaction. Saved together with the change, so a crash can't lose one. */
 export type RunJob =
@@ -97,6 +102,7 @@ export type RunJob =
   | { do: "launch"; attempt: AttemptId; launchVersion?: number }
   | { do: "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup" | "release_files"; attempt: AttemptId }
   | { do: "expire_resume"; attempt: AttemptId; at: Time }
+  | { do: "pick_model"; attempt: AttemptId; at: Time }
   | { do: "look_again"; at: Time }
   | { do: "expire_approval"; attempt: AttemptId; at: Time };
 

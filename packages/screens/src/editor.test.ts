@@ -476,3 +476,21 @@ test("an unreadable draft is ignored and untouched starter text is never remembe
   expect(memory.remember.get(`runvo:editor:${project}:new`)).toBe("");
   fresh.close();
 });
+
+test("the editor saves other changes to steps with model lists without losing their selections", async () => {
+  const api = client();
+  const screen = openEditor(api, device(), {
+    project,
+    yaml: yaml.replace("agent: codex", "pick_from: building\n    other_maker_than: build").replace("run: echo hello", "run: echo hello\n    fix: {pick_from: building}"),
+  });
+  screen.pick("review");
+  expect(screen.now().fields.some(({ name }) => name === "agent")).toBe(false);
+  screen.set("prompt", "Review the results.");
+  expect(screen.now().canSave).toBe(true);
+  await screen.save();
+  expect(api.asked.find(({ action }) => action === "pipeline.save")?.input).toMatchObject({
+    yaml: expect.stringContaining("pick_from: building\n    other_maker_than: build"),
+  });
+  expect(pipelineText.read(screen.now().yaml)).toMatchObject({ ok: true, value: { steps: [{ fix: { pick_from: "building" } }, {}, {}] } });
+  screen.close();
+});
