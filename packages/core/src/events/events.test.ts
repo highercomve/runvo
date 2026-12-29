@@ -269,11 +269,11 @@ test("posting uses the first applicable rule with every combination of footer, t
       shared: shared ? [11] : [],
       mappedTexts: mapped ? [body] : [],
       footers: [approved, older],
-      startsInLastHour: braked ? 3 : 2,
+      startsInLastHour: braked ? 6 : 5,
     });
     if (marked) expect(rules.is).toBe("ignore");
     else if (shared && mapped) expect(rules).toMatchObject({ is: "wait", texts: [body] });
-    else if (!mapped && braked) expect(rules).toMatchObject({ is: "wait", texts: [], because: expect.stringContaining("Three runs") });
+    else if (!mapped && braked) expect(rules).toMatchObject({ is: "wait", texts: [], because: expect.stringContaining("Six runs") });
     else expect(rules).toEqual({ is: "continue", withheld: shared ? [body] : [] });
   }
 });
@@ -321,10 +321,10 @@ test("only unmapped text by shared accounts alone can be withheld from trust cal
 
 test("the push brake requires a known branch count and still uses normal trust rules", () => {
   const push = eventOf("github", gh("push"), { ...ghBase, ref: "refs/heads/fix/clock", after: commit });
-  for (const startsInLastHour of [undefined, -1, 1.5, 3, 4]) {
+  for (const startsInLastHour of [undefined, -1, 1.5, 6, 7]) {
     expect(postingRules(push, { startsInLastHour }).is).toBe("wait");
   }
-  const accounts = { shared: [11], startsInLastHour: 2 };
+  const accounts = { shared: [11], startsInLastHour: 5 };
   expect(postingRules(push, accounts).is).toBe("continue");
   expect(trust(push, { ...code, posting: { accounts } })).toBe("untrusted");
   expect(trust(push, { ...code, authors: [trusted], posting: { accounts } })).toBe("trusted");
@@ -381,8 +381,8 @@ test("the brake applies to mapped PR updates after confirmation", () => {
   const confirmed = { provider: event.provider, repositoryId: event.repository.id, deliveryId: event.deliveryId, texts: event.texts };
   const accounts = { shared: [11], mappedTexts: inputsOf({ title: "pr.title" }, event).texts, startsInLastHour: 50 };
   expect(postingRules(event, accounts)).toMatchObject({ is: "wait", texts: event.texts });
-  expect(postingRules(event, accounts, confirmed)).toMatchObject({ is: "wait", texts: [], because: expect.stringContaining("Three runs") });
-  expect(postingRules(event, { ...accounts, startsInLastHour: 2 }, confirmed).is).toBe("continue");
+  expect(postingRules(event, accounts, confirmed)).toMatchObject({ is: "wait", texts: [], because: expect.stringContaining("Six runs") });
+  expect(postingRules(event, { ...accounts, startsInLastHour: 5 }, confirmed).is).toBe("continue");
 });
 
 test("GitHub synchronize uses the same exact editor answers for posting and trust", () => {

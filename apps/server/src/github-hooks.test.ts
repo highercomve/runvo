@@ -401,21 +401,21 @@ test("a PR opened by Runvo's pipeline through a shared human account starts with
     f.setTokenUser(alice);
     const t = await f.save();
     const ids = [];
-    for (let n = 1; n <= 4; n++) {
+    for (let n = 1; n <= 7; n++) {
       const start = await f.accept(t.id, t.credential, f.pr(n, n === 1 ? "opened" : "synchronize"));
       await f.dispatch(start);
       ids.push(start);
     }
-    expect(f.runs()).toHaveLength(3);
+    expect(f.runs()).toHaveLength(6);
     expect(f.row(ids[0] ?? "")?.origin.text).toEqual([]);
-    expect(f.row(ids[3] ?? "")).toMatchObject({ state: "held", reason: "Three runs already started on this branch in the last hour." });
-    value(await f.services.starts["start.release"](f.who, { ids: [ids[3] ?? ""], start: true }, f.req()));
-    await f.dispatch(ids[3] ?? "");
-    expect(f.runs()).toHaveLength(4);
+    expect(f.row(ids[6] ?? "")).toMatchObject({ state: "held", reason: "Six runs already started on this branch in the last hour." });
+    value(await f.services.starts["start.release"](f.who, { ids: [ids[6] ?? ""], start: true }, f.req()));
+    await f.dispatch(ids[6] ?? "");
+    expect(f.runs()).toHaveLength(7);
     f.clock.pass(hour + 1);
-    const later = await f.accept(t.id, t.credential, f.pr(5, "synchronize"));
+    const later = await f.accept(t.id, t.credential, f.pr(8, "synchronize"));
     await f.dispatch(later);
-    expect(f.runs()).toHaveLength(5);
+    expect(f.runs()).toHaveLength(8);
   }));
 
 test("the provider's source repository wins, and a fork is discarded from its Inbox card", () =>
@@ -1034,21 +1034,21 @@ test("GitHub shared PR text approval still applies the automatic branch brake", 
   use(async (f) => {
     f.setTokenUser(alice);
     const trigger = await f.save({ filter: { kinds: ["push", "pr"] }, paths: { revision: "pr.title" } });
-    for (const n of [10, 11, 12]) {
+    for (const n of [10, 11, 12, 13, 14, 15]) {
       const start = await f.accept(trigger.id, trigger.credential, { ...f.base, ref: "refs/heads/feature", after: commit(n) }, "push");
       await f.dispatch(start);
     }
-    expect(f.runs()).toHaveLength(3);
+    expect(f.runs()).toHaveLength(6);
     const start = await f.accept(trigger.id, trigger.credential, f.pr(23));
     await f.dispatch(start);
     const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
-    expect(await open()).toMatchObject({ reason: "Three runs already started on this branch in the last hour." });
+    expect(await open()).toMatchObject({ reason: "Six runs already started on this branch in the last hour." });
     expect((await open()).basis).toBeUndefined();
     f.clock.pass(hour + 1);
     const card = await open();
     expect(card.basis).toBeDefined();
     value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()));
-    expect(f.runs()).toHaveLength(4);
+    expect(f.runs()).toHaveLength(7);
   }));
 
 test("a recovered GitHub comment uses the same Inbox review and a live redelivery cannot start it twice", () =>

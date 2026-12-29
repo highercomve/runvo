@@ -382,26 +382,38 @@ test("R26 includes unresolved and omitted findings without treating them as owne
   expect(f.read().pr.body).toBe(f.state.pr.body);
 });
 
-test("R25 and R27 report the two-round limit even when neither round can push", () => {
+const left = (head: string, points: number) => report(head, Array.from({ length: points }, (_, n) => `**R${n + 1}** Point ${n + 1}.`).join("\n")).body.replace("1 not met", `${points} not met`);
+const asks = (counts: number[], commit = true) => {
   const f = fixture();
-  f.state.comments = [report(f.head)];
+  f.state.comments = counts.flatMap((points, n) => [...(n ? [comment(`## Started a fix after a validation (round ${n})\n\nCommit: old`)] : []), comment(left(f.head, points))]);
   f.save();
-  f.patch();
-  for (const round of [1, 2]) {
-    const start = f.fetchReport();
-    expect(start.code).toBe(0);
-    if (round === 1) expect(start.log).not.toContain("A person should look");
-    else expect(start.log).toContain("A person should look");
-    const facts = f.fetched();
-    expect(f.update({ round: String(facts.round), checks: "failed" })).toMatchObject({ code: 1, log: expect.stringContaining("checks still fail") });
-    expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
-    const next = f.read();
-    next.comments.push(report(f.head, `Fresh validation after attempt ${round}.`));
-    f.save(next);
-  }
-  expect(f.fetchReport()).toMatchObject({ code: 1, log: expect.stringContaining("A person should look") });
-  expect(f.read().comments.filter(({ body }) => body.startsWith("## Started a fix"))).toHaveLength(2);
-  expect(f.read().comments.some(({ body }) => body.startsWith("## Fixed after a validation"))).toBe(false);
+  expect(f.fetchReport(commit ? { COMMIT: f.head } : { COMMIT: "" })).toMatchObject({ code: 0 });
+  expect(f.read().comments.at(-1)?.body).toStartWith(`## Started a fix after a validation (round ${counts.length})`);
+  return f.fetched();
+};
+
+test("the fixer goes on by itself while points disappear", () => {
+  for (const counts of [[20], [20, 9], [20, 9, 6], [5, 6, 3], [20, 9, 6, 4, 2, 1]]) expect(asks(counts)).toMatchObject({ round: counts.length, question: false });
+});
+
+test("two rounds without progress, or more than six, ask the owner and name what is left", () => {
+  expect(asks([3, 3, 4])).toMatchObject({ question: true, why: expect.stringContaining("Points left after each validation: 3, 3, 4.\nR1: Point 1.") });
+  expect(asks([20, 9, 9, 9]).question).toBe(true);
+  expect(asks([20, 9, 6, 4, 3, 2, 1]).question).toBe(true);
+  expect(asks([3, 3, 3], false).question).toBe(false);
+  const ask = steps.find(({ step }) => step.id === "go_on")?.step;
+  if (ask?.type !== "approval") throw new Error("Expected the question");
+  expect(ask.on_reject ?? "fail").toBe("fail");
+  expect(ask.interaction?.notify).toEqual(["telegram"]);
+});
+
+test("a check that fails counts as a point that is left", () => {
+  const f = fixture();
+  const failed = report(f.head, "", "types succeeded, tests failed, laws untouched lost").body.replace("1 not met", "0 not met");
+  f.state.comments = [comment(failed)];
+  f.save();
+  expect(f.fetchReport()).toMatchObject({ code: 0 });
+  expect(f.fetched().why).toStartWith("Points left after each validation: 2.");
 });
 
 test("R30 validates and merges the commit pushed for a failed validation", () => {

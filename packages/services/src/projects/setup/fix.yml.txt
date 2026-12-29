@@ -51,21 +51,24 @@ steps:
           const path = `issues/${PR}/comments`;
           const owner = process.env.OWNER_ACCOUNT;
           if (!owner) throw Error("Set the GitHub owner account ID before fixing a pull request.");
-          const rounds = new Set();
+          const rounds = [0];
+          const left = [];
           let latest;
           for (let page = 1; ; page++) {
             const more = await ask(`${path}?per_page=100&page=${page}`);
             // GitHub returns comments in ascending ID order.
             for (const { user, body: text } of more) {
               if (String(user?.id) !== owner || typeof text !== "string") continue;
-              const round = /^## (?:Started a fix|Fixed) after a validation \(round ([12])\)(?:\r?\n|$)/.exec(text);
-              if (round) rounds.add(Number(round[1]));
-              if (text.startsWith("## Validation: ")) latest = text;
+              const round = /^## (?:Started a fix|Fixed) after a validation \(round (\d+)\)(?:\r?\n|$)/.exec(text);
+              if (round) rounds.push(Number(round[1]));
+              if (!text.startsWith("## Validation: ")) continue;
+              latest = text;
+              const [, unmet, unclear, checks] = /^\d+ of \d+ requirements met, (\d+) not met, (\d+) unclear\.(.*)$/m.exec(text) ?? [];
+              if (unmet) left.push(Number(unmet) + Number(unclear) + checks.split(/ (?:failed|lost|skipped)\b/).length - 1);
             }
             if (more.length < 100) break;
           }
-          const round = Math.max(0, ...rounds) + 1;
-          if (round > 2) throw Error("This pull request already started two fix rounds. A person should look at it.");
+          const round = Math.max(...rounds) + 1;
           if (latest?.split(/\r?\n/)[2] !== `<!-- validated ${head.sha} -->`) throw Error("There is no finished validation of the newest commit. Validate it first.");
           if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
           const report = latest.split("<details>")[0].trim();
@@ -76,14 +79,22 @@ steps:
             if (problem) findings.push([problem[1], check]);
           }
           if (checks?.[2] === "failed") findings.push(["Commit status", "Commit status failed"]);
+          // As long as fewer points are left, the next round starts by itself. A person who starts one needs no question.
+          const stuck = left.length > 2 && Math.min(...left.slice(-2)) >= Math.min(...left.slice(0, -2));
+          const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
-          if (round === 2) console.log("This is the last fix round. A person should look at anything still unresolved.");
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
             definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
-            body: body ?? "", report, findings, branch: head.ref, head: head.sha, round,
+            body: body ?? "", report, findings, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, round,
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
       '
+  - id: go_on
+    type: approval
+    when: { steps.fetch.output.question: true }
+    message: "Pull request ${{ inputs.pull_request }}: the last fixes brought no progress, or there were six rounds already. Try round ${{ steps.fetch.output.round }}?"
+    show: [steps.fetch.output.why]
+    interaction: { timeout: 24h }
   # Leaves the pull request joined with the target branch, and the tags pr-base and pr-head for its own change.
   - id: checkout
     type: script
@@ -132,6 +143,7 @@ __INSTALL__
       A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with the target branch. Read the repository instructions.
       Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
       - If it is right, fix the cause, with a test that fails without the fix. If only a test was missing, add it and see it fail once with the protection removed.
+      - A validation names one place, not every place. Look for the same fault in the rest of the change and fix it there too. Then follow what you repaired from start to end as it really runs, not only as its tests run it, and fix what would stop it there.
       - If it isn't a fault, because the definition or the project documentation decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
       - If a real fault or a failed check remains unresolved, say why in "unresolved". Only "open" goes to the owner for a no-fault decision.
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.

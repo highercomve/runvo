@@ -217,7 +217,7 @@ export function postingRules(event: WebhookEvent, accounts: PostingAccounts, con
     if (!event.branch || startsInLastHour === undefined || !Number.isSafeInteger(startsInLastHour) || startsInLastHour < 0) {
       return wait("The number of starts on this branch couldn't be checked.", []);
     }
-    if (startsInLastHour >= 3) return wait("Three runs already started on this branch in the last hour.", []);
+    if (startsInLastHour >= 6) return wait("Six runs already started on this branch in the last hour.", []);
   }
   return { is: "continue", withheld };
 }

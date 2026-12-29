@@ -197,6 +197,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
         }
         if (step.type === "agent" || step.type === "approval") {
           const answer = step.type === "agent" ? agent(step.id, take(pipelineText.fill(step.prompt ?? "", known))) : { answer: agree ? "approved" : "rejected" };
+          if (step.type === "approval" && !agree && step.on_reject !== "continue") return { failed: step.id, log: "Rejected.", order, known };
           known.steps[step.id] = { status: "succeeded", output: typeof answer === "string" ? answer : JSON.stringify(answer ?? {}), tolerated: false };
           continue;
         }
@@ -246,7 +247,7 @@ function evaluator(first: string, second: string): Agent {
   };
 }
 
-test("the generated scripts build, validate, repair twice, honor the owner and merge the exact commit", () => {
+test("the generated scripts build, validate, repair until all is met, honor the owner and merge the exact commit", () => {
   const f = fixture();
   const built = f.run("build", buildInputs, (step, prompt) => {
     if (step === "plan") return "Exercise both widget modes.";
@@ -317,16 +318,30 @@ test("the generated scripts build, validate, repair twice, honor the owner and m
   expect(third).not.toBe(second);
   f.save({ ...f.read(), lag: 2 });
   expect(check(third, "met", "not_met")).toMatchObject({ failed: "verdict" });
-  expect(
-    f.run("fix", { pull_request: 42, commit: third }, () => {
-      throw Error("No third repair should run.");
-    }),
-  ).toMatchObject({ failed: "fetch", log: expect.stringContaining("two fix rounds") });
-  const validated = check(third, "met", "met");
+  const repair = (step: string) => {
+    if (step === "repair") f.writeChange("both modes\n");
+    return { fixed: "R2: repaired", disputed: false, open: "", unresolved: "" };
+  };
+  // Without progress in two rounds the owner is asked, and a no changes nothing.
+  const progress = f.read();
+  const stuck = [1, 1].map(() => progress.comments.findLast(({ body }) => body.startsWith("## Validation:"))).flatMap((comment) => comment ?? []);
+  f.save({ ...progress, comments: [...stuck, ...progress.comments] });
+  const refused = f.run("fix", { pull_request: 42, commit: third }, repair);
+  expect(refused).toMatchObject({ failed: "go_on" });
+  expect(f.pushHead()).toBe(third);
+  f.save(progress);
+  const again = f.run("fix", { pull_request: 42, commit: third }, repair);
+  expect(again.failed ?? again.log).toBeUndefined();
+  expect(again.known.steps.go_on?.status).toBe("skipped");
+  expect(f.read().comments.at(-1)?.body).toContain("round 3");
+  const fourth = f.pushHead();
+  expect(fourth).not.toBe(third);
+  f.save({ ...f.read(), lag: 2 });
+  const validated = check(fourth, "met", "met");
   expect(validated.failed ?? validated.log).toBeUndefined();
-  expect(f.read().merged).toBe(third);
+  expect(f.read().merged).toBe(fourth);
   expect(f.read().statusReads).toBeGreaterThan(0);
-  expect(f.git(f.origin, "show", "release:bug.txt")).toBe("repaired");
+  expect(f.git(f.origin, "show", "release:bug.txt")).toBe("both modes");
 });
 
 test("pull requests from forks, stale commits and protected updates cannot publish", () => {

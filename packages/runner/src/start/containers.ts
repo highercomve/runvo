@@ -114,6 +114,8 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
         HOME: "/home/agent",
         ...(!home && spec.env),
         ...proxyEnvironment(proxy),
+        // Node reads the names above only when told to, and then every script would have to remember it.
+        ...(proxy && spec.kind === "script" && { NODE_USE_ENV_PROXY: "1" }),
         ...(!home && stepEnvironment),
         ...home?.env,
         ...(!home && Object.fromEntries(spec.secrets.map((secret) => [secret.as, secret.value]))),

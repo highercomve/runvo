@@ -437,15 +437,15 @@ test("GitLab reviews forks and applies the branch brake to a shared account", ()
     f.facts.source = 5;
     const address = new URL(f.mr(2).project.web_url);
     f.store.change((tx) => tx.table("tool_accounts").add({ id: `glab/${address.host}/1`, host: address.host, account: "alice" }));
-    for (const n of [2, 3, 4, 5]) {
+    for (const n of [2, 3, 4, 5, 6, 7, 8]) {
       f.facts.head = sha(n);
       const start = await f.accept(t.id, t.credential, f.mr(n, n > 2 ? "update" : "open"));
       await f.dispatch(start);
-      expect(f.row(start)?.state).toBe(n === 5 ? "held" : "started");
+      expect(f.row(start)?.state).toBe(n === 8 ? "held" : "started");
     }
     f.clock.pass(hour + 1);
-    f.facts.head = sha(6);
-    const next = await f.accept(t.id, t.credential, f.mr(6, "update"));
+    f.facts.head = sha(9);
+    const next = await f.accept(t.id, t.credential, f.mr(9, "update"));
     await f.dispatch(next);
     expect(f.row(next)?.state).toBe("started");
 
