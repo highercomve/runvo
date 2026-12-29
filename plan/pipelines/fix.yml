@@ -7,8 +7,6 @@ version: 1
 name: Fix a pull request
 inputs:
   pull_request: { type: number, required: true }
-  # The commit that was validated. A validation that stopped before it had one starts nothing here.
-  commit: { type: string, default: "" }
 concurrency: { key: "fix-${{ inputs.pull_request }}", on_conflict: skip }
 workspace:
   connection: public
@@ -25,11 +23,10 @@ steps:
     env:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
-      COMMIT: "${{ inputs.commit }}"
     run: |
       set -eu
       node -e '
-        const { PR, COMMIT, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+        const { PR, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
         const fs = require("fs");
         const ask = async (path, method = "GET", body) => {
           const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/${path}`, {
@@ -43,7 +40,6 @@ steps:
           if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
           const { body, base, head, state } = await ask(`pulls/${PR}`);
           if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main" || state !== "open") throw Error("Only open pull requests from a branch of this repository into main are fixed.");
-          if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
           const path = `issues/${PR}/comments`;
           const rounds = new Set();
           let latest;
@@ -71,6 +67,7 @@ steps:
           }
           if (checks?.[2] === "failed") findings.push(["Docker tests", "Docker tests failed"]);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
+          if (round === 2) console.log("This is the last fix round. A person should look at anything still unresolved.");
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
             definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
             report, findings, branch: head.ref, head: head.sha, base: base.sha, round,
@@ -144,6 +141,40 @@ steps:
     show: [steps.repair.output.open]
     on_reject: continue
     interaction: { timeout: 24h, notify: [telegram] }
+  - id: decision
+    type: script
+    when: { steps.agree.output.answer: approved }
+    workspace: none
+    image: "node:24"
+    secrets: [GITHUB_TOKEN]
+    network: [api.github.com]
+    env:
+      NODE_USE_ENV_PROXY: "1"
+      PR: "${{ inputs.pull_request }}"
+      ROUND: "${{ steps.fetch.output.round }}"
+      OPEN: "${{ steps.repair.output.open }}"
+    run: |
+      set -eu
+      node -e '
+        const { PR, ROUND, OPEN, GITHUB_TOKEN } = process.env;
+        const ask = async (method, body) => {
+          const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, {
+            method, headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+            ...(body && { body: JSON.stringify(body) }),
+          });
+          if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${method} pulls/${PR}.`);
+          return answer.json();
+        };
+        (async () => {
+          const { body } = await ask("GET");
+          const text = (body ?? "").replace(/\r/g, "");
+          const at = text.search(/^## Report$/m);
+          const open = OPEN.replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#").slice(0, 20000);
+          const note = `## Decided after a validation (round ${ROUND})\n\nThe owner agreed that these points are no faults:\n${open}\n\n`;
+          if ((at < 0 ? text : text.slice(0, at)).includes(note)) return;
+          await ask("PATCH", { body: at < 0 ? `${text}\n\n${note}` : text.slice(0, at) + note + text.slice(at) });
+        })().catch((error) => { console.error(error.message); process.exit(1); });
+      '
   - id: checks
     fix: { pick_from: building, rounds: 2, prompt: "In why, identify the failed check and describe the repair for the pull request comment. Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit. Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk, also not to measure something." }
     parallel:
@@ -218,19 +249,26 @@ steps:
       CHECK_REPAIR_2: "${{ steps.checks-fix-2.output }}"
       AGREED: "${{ steps.agree.output }}"
       CHECKS: "types ${{ steps.types.status }}, rules ${{ steps.rules.status }}, services ${{ steps.services.status }}, programs ${{ steps.programs.status }}"
+      PATCH_STATUS: "${{ steps.patch.status }}"
     run: |
       set -eu
-      git check-ref-format "refs/heads/$BRANCH"
       patch="$PWD/change.patch"
       agreed=false
       case "$AGREED" in *'"answer":"approved"'*) agreed=true ;; esac
       case "$CHECKS" in *failed*|*lost*) echo "The checks still fail: $CHECKS. Nothing was pushed." >&2; exit 1 ;; esac
+      if [ "$PATCH_STATUS" != succeeded ]; then
+        echo "The patch step did not succeed. Nothing was pushed." >&2
+        exit 1
+      fi
       if [ ! -s "$patch" ] && [ "$agreed" = false ]; then
         echo "Nothing was changed and nothing was decided. A person should look at it." >&2
         exit 1
       fi
-      git clone --quiet https://github.com/highercomve/runvo /tmp/repo
-      cd /tmp/repo
+      work=$(mktemp -d /tmp/fix-XXXXXX)
+      cd "$work"
+      git check-ref-format "refs/heads/$BRANCH"
+      git clone --quiet https://github.com/highercomve/runvo repo
+      cd repo
       git config user.name "Sergio Marin"
       git config user.email "highercomve@users.noreply.github.com"
       git checkout --quiet -B "$BRANCH" "$HEAD"
@@ -243,41 +281,25 @@ steps:
       chmod 700 /tmp/askpass
       cat > /tmp/say.js <<'SCRIPT'
       const { PR, ROUND, FIXED, OPEN, UNRESOLVED, FINDINGS, CHECK_REPAIR_1, CHECK_REPAIR_2, CHECKS, GITHUB_TOKEN } = process.env;
-      const [what, agreed] = process.argv.slice(2);
+      const agreed = process.argv[2];
       // Agents wrote these texts: they may neither call a person nor hide something.
       const clean = (text, limit = 20000) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#").slice(0, limit);
-      const ask = async (path, method, body) => {
-        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/${path}`, {
-          method, headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
-          ...(body && { body: JSON.stringify(body) }),
-        });
-        if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${method} ${path}.`);
-        return answer.json();
-      };
       (async () => {
-        if (what === "decision") {
-          const title = `## Decided after a validation (round ${ROUND})`;
-          const { body } = await ask(`pulls/${PR}`, "GET");
-          const text = (body ?? "").replace(/\r/g, "");
-          const at = text.search(/^## Report$/m);
-          const note = `${title}\n\nThe owner agreed that these points are no faults:\n${clean(OPEN)}\n\n`;
-          if ((at < 0 ? text : text.slice(0, at)).includes(note)) return;
-          await ask(`pulls/${PR}`, "PATCH", { body: at < 0 ? `${text}\n\n${note}` : text.slice(0, at) + note + text.slice(at) });
-        } else {
-          const open = !OPEN ? "" : `\n\n${agreed === "true" ? "No faults, the owner agreed" : "The agent calls these no faults, the owner didn\u2019t agree"}:\n${clean(OPEN)}`;
-          const repairs = [CHECK_REPAIR_1, CHECK_REPAIR_2].filter(Boolean).map((text) => JSON.parse(text))
-            .filter(({ fixed, why }) => fixed && why).map(({ why }) => why);
-          const covered = new Set([FIXED, OPEN, UNRESOLVED].flatMap((text) => text.split("\n")).map((line) => line.split(":", 1)[0].trim().toLowerCase()));
-          const missing = JSON.parse(FINDINGS).filter(([id]) => !covered.has(id.toLowerCase())).map(([id, title]) => `${id}: ${title} (no resolution reported)`);
-          const unresolved = [UNRESOLVED, ...missing].filter(Boolean).join("\n");
-          const fixed = [clean(FIXED), ...repairs.map((why) => `Check repair: ${clean(why, 1000)}`)].filter(Boolean).join("\n");
-          const left = unresolved ? `\n\nUnresolved:\n${clean(unresolved)}` : "";
-          await ask(`issues/${PR}/comments`, "POST", { body: `## Fixed after a validation (round ${ROUND})\n\n${fixed || "No change."}${open}${left}\n\nChecks: ${CHECKS}` });
-        }
+        const open = !OPEN ? "" : `\n\n${agreed === "true" ? "No faults, the owner agreed" : "The agent calls these no faults, the owner didn\u2019t agree"}:\n${clean(OPEN)}`;
+        const repairs = [CHECK_REPAIR_1, CHECK_REPAIR_2].filter(Boolean).map((text) => JSON.parse(text))
+          .filter(({ fixed, why }) => fixed && why).map(({ why }) => why);
+        const covered = new Set([FIXED, OPEN, UNRESOLVED].flatMap((text) => text.split("\n")).map((line) => line.split(":", 1)[0].trim().toLowerCase()));
+        const missing = JSON.parse(FINDINGS).filter(([id]) => !covered.has(id.toLowerCase())).map(([id, title]) => `${id}: ${title} (no resolution reported)`);
+        const unresolved = [UNRESOLVED, ...missing].filter(Boolean).join("\n");
+        const fixed = [clean(FIXED), ...repairs.map((why) => `Check repair: ${clean(why, 1000)}`)].filter(Boolean).join("\n");
+        const left = unresolved ? `\n\nUnresolved:\n${clean(unresolved)}` : "";
+        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments`, {
+          method: "POST", headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+          body: JSON.stringify({ body: `## Fixed after a validation (round ${ROUND})\n\n${fixed || "No change."}${open}${left}\n\nChecks: ${CHECKS}` }),
+        });
+        if (!answer.ok) throw Error(`GitHub answered ${answer.status} to POST issues/${PR}/comments.`);
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
-      # First the text, then the push: the push starts the validation, which reads the text.
-      [ "$agreed" = false ] || node /tmp/say.js decision
       GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0 git push --quiet --force-with-lease="refs/heads/$BRANCH:$HEAD" origin "HEAD:refs/heads/$BRANCH" || { echo "The branch changed meanwhile. Nothing was pushed." >&2; exit 1; }
-      node /tmp/say.js comment "$agreed"
+      node /tmp/say.js "$agreed"
       echo "https://github.com/highercomve/runvo/pull/$PR" | tee "$RUNVO_OUTPUT"

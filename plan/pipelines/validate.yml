@@ -45,7 +45,7 @@ steps:
         if (!definition) throw Error("The pull request has no definition. Start again with one in the input.");
         fs.writeFileSync("/tmp/base", base.sha);
         fs.writeFileSync("/tmp/head", head.sha);
-        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, head: head.sha, main: process.argv[1], state }));
+        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, head: head.sha, main: process.argv[2], state }));
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
       url=https://github.com/highercomve/runvo
