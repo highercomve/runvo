@@ -76,6 +76,7 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
       ...(standby !== undefined && { standby }),
       ...(gettingStarted !== undefined && { gettingStarted }),
       runningExample,
+      ...(status.is === "ready" && status.value.backupProblem && { backupProblem: status.value.backupProblem }),
       statusProblems: status.is === "ready" ? status.value.problems : [],
       connection: client.live.state.now(),
       problems,

@@ -8,6 +8,7 @@ STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
 STATE_FILE="$STATE_DIR/installation.json"
 COMPOSE_FILE="$ROOT/docker/compose.prod.yml"
 WAIT_SECONDS="${RUNVO_TS_WAIT_SECONDS:-60}"
+. "$ROOT/docker/backup-folder.sh"
 
 if [ ! -f "$ENV_FILE" ]; then
   echo "Runvo is not set up yet. Run ./setup first." >&2
@@ -205,6 +206,7 @@ if port_in_use_by_other "$RUNVO_PORT"; then
   exit 1
 fi
 
+ensure_backup_folder "${RUNVO_SERVER_IMAGE:-runvo-server:local}"
 if ! compose up -d --wait --wait-timeout 90; then
   echo "Runvo failed to start. Checking services:" >&2
   for svc in server runner proxy; do

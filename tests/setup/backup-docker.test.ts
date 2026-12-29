@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createBackup, newRecoveryKey, readRecoveryKey, sealMaster } from "../../packages/db/src/index";
 import { createStore, openStore } from "../../packages/db/src/store";
 
@@ -106,9 +106,11 @@ test.skipIf(!enabled)(
       expect(proofState, JSON.stringify(proofResult)).toBe("succeeded");
       const proofFiles = await ownerCall("run.files", { id: proofRun }, "proof-files");
       expect((proofFiles.value as { name: string }[]).some((file) => file.name === "proof.txt")).toBe(true);
-      const runningBackup = Bun.spawnSync([join(original, "backup"), backups], { cwd: original, env: { ...process.env, PATH: "/usr/bin:/bin" } });
+      const runningBackup = Bun.spawnSync([join(original, "backup")], { cwd: original, env: { ...process.env, PATH: "/usr/bin:/bin" } });
       expect(runningBackup.exitCode, runningBackup.stderr.toString()).toBe(0);
       const runningPath = runningBackup.stdout.toString().match(/^Backup: (.+)$/m)?.[1] ?? "";
+      const status = await fetch(`${baseUrl}/api/system.backups?input=%7B%7D`, { headers: { cookie: ownerCookie } });
+      expect(await status.json()).toMatchObject({ ok: true, value: { files: [expect.objectContaining({ name: basename(runningPath), source: "manual", sealed: false })] } });
       const refusedFolder = join(root, "refused");
       copyRepo(refusedFolder);
       const refusedUnsealed = Bun.spawnSync([join(refusedFolder, "setup"), "--from", runningPath], {

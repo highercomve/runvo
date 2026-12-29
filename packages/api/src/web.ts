@@ -43,6 +43,7 @@ export const READS: readonly Action[] = [
   "person.me",
   "person.keys",
   "system.status",
+  "system.backups",
   "system.space_to_free",
   "system.settings",
   "system.standby",

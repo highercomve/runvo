@@ -1,5 +1,5 @@
 import { API, type Operations } from "@runvo/api";
-import { type Actor, type ExecutionId, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
+import { type Actor, type ExecutionId, type FileId, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
@@ -7,6 +7,7 @@ import { freeUpSpace, spaceToFree } from "../retention";
 import { stopCheckingStarts } from "../starts/check";
 import { endToolCheck } from "../tools";
 import { type BackupRuntimeOptions, beginBackupHold, isBackupHoldActive, type StandbyInfo, waitForRetention } from "./backup";
+import { scheduledBackups } from "./scheduled-backups";
 
 const VERSION = "0.1.0";
 const PAGE = 50;
@@ -134,6 +135,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
   let backupOptions: BackupRuntimeOptions | undefined;
+  const backups = scheduledBackups({ store, clock }, () => backupOptions?.scheduled);
   const problems = new Map<string, string>();
   const change = (work: (tx: Tx) => void) => {
     store.change(work);
@@ -206,6 +208,13 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
     pausedAt: (project, at) => scopePausedAt((key) => saved.get(key), undefined, at) || scopePausedAt((key) => saved.get(key), project, at),
     locked,
     standby,
+    tickBackups: backups.tick,
+    "system.backups": backups.view,
+    "system.backup_settings": backups.settings,
+    async "system.backup_now"() {
+      const result = await backups.now();
+      return result.ok ? ok(null) : result;
+    },
     configureBackup(options: BackupRuntimeOptions) {
       backupOptions = options;
     },
@@ -261,8 +270,11 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         if (!record) return undefined;
         return countStoppingStatus(tx, record);
       });
+      const backupProblem = !who.key && !sb ? backups.problem() : undefined;
       return ok({
         ...status,
+        ...(backupProblem && { backupProblem }),
+        ...(!who.key && !sb && why === undefined && backups.needsZone() && { backupTimeZoneNeeded: true }),
         ...(updating && { updating: true as const }),
         recoveryConfirmed: Boolean((saved.get("recovery") as { confirmedAt?: Time } | undefined)?.confirmedAt),
         problems: currentProblems,
@@ -347,8 +359,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         }),
       );
     },
-    "system.backup"() {
-      return backup();
+    async "system.backup"() {
+      if (!backupOptions?.scheduled) return backup();
+      const result = await backups.now();
+      if (!result.ok) return result;
+      const file = result.value;
+      return file ? ok({ file: file.name as FileId, path: file.name, size: file.size, sealed: file.sealed === true }) : refuse("changed_meanwhile", "Nothing changed since the last backup.");
     },
     backupFromHost: backup,
     async "system.standby"() {

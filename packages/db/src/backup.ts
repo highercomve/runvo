@@ -2,10 +2,13 @@ import { Database } from "bun:sqlite";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
+  constants,
   createReadStream,
   createWriteStream,
   existsSync,
+  fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -19,6 +22,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { finished } from "node:stream/promises";
+import { constants as zstd, zstdDecompressSync } from "node:zlib";
 import { ok, type Result, refuse, type Time } from "@runvo/core";
 import type { Recovery, SealedMaster } from "./recovery";
 import { readRecoveryKey } from "./recovery";
@@ -28,6 +32,8 @@ import { migrateApp } from "./store";
 export const BACKUP_MAGIC = "RUNVO-BACKUP-2\n";
 export const BACKUP_FORMAT_VERSION = 2;
 const MAGIC_BYTES = Buffer.from(BACKUP_MAGIC, "utf8");
+const ZSTD_MAGIC = Buffer.from("RUNVO-BACKUP-Z\n");
+const BLOCK_BYTES = 64 * 1024;
 const MAX_HEADER_BYTES = 4 * 1024;
 const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_FILE_BYTES = 16 * 1024 * 1024 * 1024;
@@ -56,6 +62,8 @@ export type BackupManifest = {
   missing?: string[];
   sealed: boolean;
   hmac?: string;
+  fingerprint?: string;
+  automatic?: { name: string; slot?: Time };
 };
 
 export type CreateBackupOptions = {
@@ -74,6 +82,11 @@ export type CreateBackupOptions = {
   hooksEnabled?: boolean;
   /** Creation time in ms. */
   now?: Time;
+  /** Background backups may skip unchanged contents and must be sealed and complete. */
+  automatic?: { previous?: string; maxBytes: number | (() => number); requireSeal?: boolean };
+  scheduled?: BackupManifest["automatic"];
+  beforePublish?: (size: number) => void | Promise<void>;
+  archiveMode?: number;
   /** Optional hook called during backup so tests can simulate concurrent writes or kills. */
   onPhase?: (phase: "snapshot" | "files" | "logs" | "manifest" | "rename") => void | Promise<void>;
 };
@@ -83,11 +96,14 @@ export type CreateBackupResult = {
   size: number;
   sealed: boolean;
   manifest: BackupManifest;
+  fingerprint?: string;
 };
 
 export type VerifyBackupOptions = {
   /** Recovery key text (`RUNVO-...`), if the owner supplied it. */
   recoveryKey?: string;
+  sealKey?: Uint8Array;
+  acceptUnsealedWithSealKey?: boolean;
   /** Allow an unsealed backup (or a sealed backup without the recovery key) without refusing. */
   allowUnsealed?: boolean;
   /** Maximum allowed size for a single entry in bytes. */
@@ -138,11 +154,19 @@ function syncDir(folder: string): void {
   }
 }
 
-export function cleanupBackupTemps(folder: string): void {
+const managedTemp = (installation?: string) =>
+  `managed-${createHash("sha256")
+    .update(installation ?? "")
+    .digest("hex")
+    .slice(0, 16)}`;
+
+export function cleanupBackupTemps(folder: string, managed?: { installation?: string }): void {
   if (!existsSync(folder)) return;
+  const prefix = managed && managedTemp(managed.installation);
+  const snapshot = prefix ? new RegExp(`^\\.snapshot-${prefix}-[a-f0-9]{16}\\.db(?:-wal|-shm|-journal)?$`) : /^\.snapshot-[A-Za-z0-9-]+\.db(?:-wal|-shm|-journal|\.clean)?$/;
+  const archive = prefix ? new RegExp(`^\\.runvo-backup-(auto|manual)-[0-9TZ]+-[a-f0-9]{8}\\.rvb\\.${prefix}-[a-f0-9]{16}\\.tmp$`) : /^\.runvo-backup-[A-Za-z0-9.-]+\.tmp$/;
   for (const name of readdirSync(folder)) {
-    if (!/^\.snapshot-[A-Za-z0-9-]+\.db(?:-wal|-shm|-journal|\.clean)?$/.test(name) && !/^\.runvo-backup-[A-Za-z0-9.-]+\.tmp$/.test(name)) continue;
-    rmSync(join(folder, name), { force: true });
+    if (snapshot.test(name) || archive.test(name)) rmSync(join(folder, name), { force: true });
   }
 }
 
@@ -190,6 +214,8 @@ function canonicalManifestBody(manifest: Omit<BackupManifest, "hmac">): string {
     files: manifest.files,
     ...(manifest.missing ? { missing: manifest.missing } : {}),
     sealed: manifest.sealed,
+    ...(manifest.fingerprint && { fingerprint: manifest.fingerprint }),
+    ...(manifest.automatic && { automatic: manifest.automatic }),
   });
 }
 
@@ -197,53 +223,88 @@ function computeSealHmac(manifest: Omit<BackupManifest, "hmac">, sealKey: Uint8A
   return createHmac("sha256", sealKey).update(canonicalManifestBody(manifest)).digest("hex");
 }
 
-async function writeChunk(stream: NodeJS.WritableStream, chunk: Uint8Array): Promise<void> {
-  if (stream.write(chunk)) return;
+// Release native compression buffers between batches of blocks.
+const COLLECT_AFTER_BYTES = 8 * 1024 * 1024;
+type ArchiveBudget = { left: number; processed: number };
+
+async function writeChunk(stream: NodeJS.WritableStream, chunk: Uint8Array, budget: ArchiveBudget): Promise<void> {
+  budget.left -= chunk.length;
+  if (budget.left < 0) throw new Error("The backup would leave too little free disk space.");
   await new Promise<void>((resolveWrite, rejectWrite) => {
-    const onDrain = () => {
-      stream.removeListener("error", onError);
-      resolveWrite();
-    };
-    const onError = (err: Error) => {
-      stream.removeListener("drain", onDrain);
-      rejectWrite(err);
-    };
-    stream.once("drain", onDrain);
-    stream.once("error", onError);
+    stream.write(chunk, (error) => (error ? rejectWrite(error) : resolveWrite()));
   });
 }
 
-async function writeFrameHeader(stream: NodeJS.WritableStream, header: object): Promise<void> {
+async function writeFrameHeader(stream: NodeJS.WritableStream, header: object, budget: ArchiveBudget): Promise<void> {
   const json = Buffer.from(JSON.stringify(header), "utf8");
   const len = Buffer.alloc(4);
   len.writeUInt32BE(json.byteLength, 0);
-  await writeChunk(stream, len);
-  await writeChunk(stream, json);
+  await writeChunk(stream, len, budget);
+  await writeChunk(stream, json, budget);
 }
 
-async function streamFilePart(out: NodeJS.WritableStream, kind: BackupEntryKind, name: string, filePath: string, size: number): Promise<BackupEntry> {
-  await writeFrameHeader(out, { kind, name, size } satisfies PartHeader);
-  const hash = createHash("sha256");
-  let written = 0;
-  for await (const chunk of createReadStream(filePath)) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    const remaining = size - written;
-    if (remaining <= 0) break;
-    const slice = buf.byteLength > remaining ? buf.subarray(0, remaining) : buf;
-    hash.update(slice);
-    await writeChunk(out, slice);
-    written += slice.byteLength;
+type Part = PartHeader & ({ path: string } | { data: Uint8Array });
+
+function* partBytes(part: Part, buffer: Buffer): Generator<Uint8Array> {
+  if ("data" in part) {
+    if (part.size > 0) yield part.data;
+    return;
   }
-  if (written !== size) throw new Error(`File "${name}" changed size while creating the backup.`);
-  return { kind, name, size: written, sha256: hash.digest("hex") };
+  if (part.size === 0) return;
+  const fd = openSync(part.path, "r");
+  try {
+    let left = part.size;
+    while (left) {
+      const read = readSync(fd, buffer, 0, Math.min(buffer.length, left), null);
+      if (!read) throw new Error(`File "${part.name}" changed size while creating the backup.`);
+      left -= read;
+      yield buffer.subarray(0, read);
+    }
+  } finally {
+    closeSync(fd);
+  }
 }
 
-async function streamBytesPart(out: NodeJS.WritableStream, kind: BackupEntryKind, name: string, data: Uint8Array): Promise<BackupEntry> {
-  await writeFrameHeader(out, { kind, name, size: data.byteLength } satisfies PartHeader);
+async function streamPart(out: NodeJS.WritableStream, part: Part, budget: ArchiveBudget, buffer: Buffer): Promise<BackupEntry> {
+  const { kind, name, size } = part;
+  await writeFrameHeader(out, { kind, name, size }, budget);
   const hash = createHash("sha256");
-  hash.update(data);
-  if (data.byteLength > 0) await writeChunk(out, data);
-  return { kind, name, size: data.byteLength, sha256: hash.digest("hex") };
+  for (const bytes of partBytes(part, buffer)) {
+    const compressed = Bun.zstdCompressSync(bytes);
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(compressed.length);
+    hash.update(bytes);
+    await writeChunk(out, len, budget);
+    await writeChunk(out, compressed, budget);
+    budget.processed += bytes.length;
+    if (budget.processed >= COLLECT_AFTER_BYTES) {
+      Bun.gc(true);
+      budget.processed = 0;
+    }
+  }
+  return { kind, name, size, sha256: hash.digest("hex") };
+}
+
+function databaseFingerprint(db: Database): string {
+  const hash = createHash("sha256");
+  const tables = db.query<{ name: string; sql: string }, []>("SELECT name, sql FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
+  for (const { name, sql } of tables) {
+    if (["events", "jobs", "requests", "push_batches", "sqlite_sequence"].includes(name)) continue;
+    hash.update(JSON.stringify([name, sql]));
+    const filter = name === "audit" ? " WHERE json_extract(body, '$.action') NOT LIKE 'system.backup%' " : "";
+    const query = db.prepare<Record<string, string | number | bigint | Uint8Array | null>, []>(`SELECT * FROM "${name.replaceAll('"', '""')}"${filter} ORDER BY 1`);
+    try {
+      for (const row of query.iterate()) {
+        for (const value of Object.values(row)) {
+          const bytes = value instanceof Uint8Array ? value : String(value);
+          hash.update(`${typeof value}:${bytes.length}:`).update(bytes);
+        }
+      }
+    } finally {
+      query.finalize();
+    }
+  }
+  return hash.digest("hex");
 }
 
 /** Measures the exact byte length of the first `position` newline-delimited log records. */
@@ -318,16 +379,20 @@ function readSealKeyIfConfirmed(db: Database, keysDir?: string): Buffer | undefi
  *
  * Writes to a temp file beside `options.to` and atomically renames after fsync.
  */
-export async function createBackup(options: CreateBackupOptions): Promise<CreateBackupResult> {
+export function createBackup(options: CreateBackupOptions & { automatic?: undefined }): Promise<CreateBackupResult>;
+export function createBackup(options: CreateBackupOptions): Promise<CreateBackupResult | undefined>;
+export async function createBackup(options: CreateBackupOptions): Promise<CreateBackupResult | undefined> {
   const target = resolve(options.to);
   const folder = dirname(target);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const stamp = randomBytes(8).toString("hex");
+  const random = randomBytes(8).toString("hex");
+  const stamp = options.automatic ? `${managedTemp(options.installation)}-${random}` : random;
   const tmpArchive = join(folder, `.${target.split("/").pop() ?? "backup"}.${stamp}.tmp`);
   const tmpDb = join(folder, `.snapshot-${stamp}.db`);
 
   let sealKey: Buffer | undefined;
   const files: BackupEntry[] = [];
+  const parts: Part[] = [];
   const missing: string[] = [];
   const createdAt = options.now ?? Date.now();
   let originals: string[] = [];
@@ -336,34 +401,28 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     await options.onPhase?.("snapshot");
     await options.snapshot(tmpDb);
 
-    // Strip credentials before the database becomes an archive part. VACUUM removes
-    // their bytes from SQLite free pages as well as their rows.
-    const cleanDb = `${tmpDb}.clean`;
+    // VACUUM INTO already removed the source's unused pages. Secure deletion
+    // clears credentials from the compact snapshot without writing a second copy.
     const privateDb = new Database(tmpDb, { readwrite: true, strict: true });
     try {
+      privateDb.run("PRAGMA journal_mode=OFF; PRAGMA secure_delete=ON; PRAGMA synchronous=OFF");
+      privateDb.run("BEGIN");
       privateDb.run("DELETE FROM sessions");
       if (tableExists(privateDb, "push_subscriptions")) privateDb.run("UPDATE push_subscriptions SET body = json_set(body, '$.session', '')");
-      // An update backs up the old database, which may not have these yet.
       for (const table of ["api_keys", "logins"]) if (tableExists(privateDb, table)) privateDb.run(`DELETE FROM ${table}`);
       if (tableExists(privateDb, "tool_logins"))
         privateDb.run("UPDATE tool_logins SET body = json_set(json_remove(body, '$.folder', '$.madeBy', '$.signIn', '$.test', '$.problem'), '$.enabled', json('false'))");
-      privateDb.run("DELETE FROM settings WHERE id = 'setup_code'");
-      const vacuum = privateDb.prepare("VACUUM INTO ?");
-      try {
-        vacuum.run(cleanDb);
-      } finally {
-        vacuum.finalize();
-      }
+      privateDb.run("DELETE FROM settings WHERE id IN ('setup_code', 'backup_status')");
+      privateDb.run("COMMIT");
     } finally {
       privateDb.close(true);
     }
-    unlinkSync(tmpDb);
-    renameSync(cleanDb, tmpDb);
 
     const snap = new Database(tmpDb, { readonly: true, strict: true });
     let artifacts: { id: string; removedAt?: number; deleted?: true }[] = [];
     let generations: { id: string; state: string }[] = [];
     let executions: { id: string; position: number; logDeleted?: true }[] = [];
+    let dbFingerprint: string;
     try {
       const savedOriginals = readJsonRow<{ value?: unknown }>(snap, "settings", "originals")?.value;
       if (Array.isArray(savedOriginals) && savedOriginals.every((x) => typeof x === "string")) {
@@ -373,6 +432,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
         originals.push(options.installation);
       }
       sealKey = readSealKeyIfConfirmed(snap, options.keysDir);
+      if (options.automatic && options.automatic.requireSeal !== false && !sealKey) throw new Error("Confirm a recovery key before making automatic backups.");
+      dbFingerprint = databaseFingerprint(snap);
       artifacts = readAllJsonRows(snap, "artifacts");
       generations = readAllJsonRows(snap, "generations");
       executions = readAllJsonRows(snap, "executions");
@@ -380,65 +441,91 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       snap.close(true);
     }
 
-    const out = createWriteStream(tmpArchive, { mode: 0o600, flags: "wx" });
-    const outDone = finished(out);
-    void outDone.catch(() => {});
+    parts.push({ kind: "db", name: "app.db", path: tmpDb, size: lstatSync(tmpDb).size });
 
-    let manifest: BackupManifest | undefined;
-    try {
-      await writeChunk(out, MAGIC_BYTES);
+    // 2. Files (artifacts + published generations present in filesDir; never workspaces)
+    await options.onPhase?.("files");
+    const seenFiles = new Set<string>();
+    for (const art of artifacts) {
+      if (art.deleted) continue;
+      if (!safeName(art.id) || seenFiles.has(art.id)) continue;
+      const p = join(options.filesDir, art.id);
+      if (!existsSync(p)) {
+        if (art.removedAt === undefined) missing.push(art.id);
+        continue;
+      }
+      const stat = lstatSync(p);
+      if (!stat.isFile()) throw new Error(`Artifact path "${art.id}" is not a regular file.`);
+      seenFiles.add(art.id);
+      parts.push({ kind: "file", name: art.id, path: p, size: stat.size });
+    }
+    for (const gen of generations) {
+      if (gen.state !== "published" && gen.state !== "publishing") continue;
+      if (!safeName(gen.id) || seenFiles.has(gen.id)) continue;
+      const p = join(options.filesDir, gen.id);
+      if (!existsSync(p)) continue;
+      const stat = lstatSync(p);
+      if (!stat.isFile()) continue;
+      seenFiles.add(gen.id);
+      parts.push({ kind: "file", name: gen.id, path: p, size: stat.size });
+    }
 
-      // 1. Database snapshot
-      const dbSize = lstatSync(tmpDb).size;
-      files.push(await streamFilePart(out, "db", "app.db", tmpDb, dbSize));
-
-      // 2. Files (artifacts + published generations present in filesDir; never workspaces)
-      await options.onPhase?.("files");
-      const seenFiles = new Set<string>();
-      for (const art of artifacts) {
-        if (art.deleted) continue;
-        if (!safeName(art.id) || seenFiles.has(art.id)) continue;
-        const p = join(options.filesDir, art.id);
-        if (!existsSync(p)) {
-          if (art.removedAt === undefined) missing.push(art.id);
+    // 3. Execution logs, exactly up to `execution.position` from the snapshot
+    await options.onPhase?.("logs");
+    for (const ex of executions) {
+      if (ex.logDeleted) continue;
+      if (!safeName(ex.id)) continue;
+      const position = Number.isSafeInteger(ex.position) && ex.position >= 0 ? ex.position : 0;
+      const logPath = join(options.logsDir, ex.id);
+      if (position === 0) {
+        parts.push({ kind: "log", name: ex.id, data: Buffer.alloc(0), size: 0 });
+      } else {
+        if (!existsSync(logPath)) {
+          missing.push(ex.id);
           continue;
         }
-        const stat = lstatSync(p);
-        if (!stat.isFile()) throw new Error(`Artifact path "${art.id}" is not a regular file.`);
-        seenFiles.add(art.id);
-        files.push(await streamFilePart(out, "file", art.id, p, stat.size));
+        const stat = lstatSync(logPath);
+        if (!stat.isFile()) throw new Error(`Log path "${ex.id}" is not a regular file.`);
+        const prefixBytes = await measureLogPrefix(logPath, position);
+        parts.push({ kind: "log", name: ex.id, path: logPath, size: prefixBytes });
       }
-      for (const gen of generations) {
-        if (gen.state !== "published" && gen.state !== "publishing") continue;
-        if (!safeName(gen.id) || seenFiles.has(gen.id)) continue;
-        const p = join(options.filesDir, gen.id);
-        if (!existsSync(p)) continue;
-        const stat = lstatSync(p);
-        if (!stat.isFile()) continue;
-        seenFiles.add(gen.id);
-        files.push(await streamFilePart(out, "file", gen.id, p, stat.size));
-      }
+      const data = Buffer.from(`${position}\n`, "utf8");
+      parts.push({ kind: "log_position", name: `${ex.id}.position`, data, size: data.length });
+    }
 
-      // 3. Execution logs, exactly up to `execution.position` from the snapshot
-      await options.onPhase?.("logs");
-      for (const ex of executions) {
-        if (ex.logDeleted) continue;
-        if (!safeName(ex.id)) continue;
-        const position = Number.isSafeInteger(ex.position) && ex.position >= 0 ? ex.position : 0;
-        const logPath = join(options.logsDir, ex.id);
-        if (position === 0) {
-          files.push(await streamBytesPart(out, "log", ex.id, Buffer.alloc(0)));
-        } else {
-          if (!existsSync(logPath)) {
-            missing.push(ex.id);
-            continue;
-          }
-          const stat = lstatSync(logPath);
-          if (!stat.isFile()) throw new Error(`Log path "${ex.id}" is not a regular file.`);
-          const prefixBytes = await measureLogPrefix(logPath, position);
-          files.push(await streamFilePart(out, "log", ex.id, logPath, prefixBytes));
-        }
-        files.push(await streamBytesPart(out, "log_position", `${ex.id}.position`, Buffer.from(`${position}\n`, "utf8")));
+    if (options.automatic && options.automatic.requireSeal !== false && missing.length) {
+      throw new Error(`The backup is missing ${missing.length} files, including "${missing[0]}". Check the installation.`);
+    }
+    const fingerprintOf = (entries: BackupEntry[]) => {
+      const sorted = entries.toSorted((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+      return createHash("sha256")
+        .update(JSON.stringify([dbFingerprint, originals, options.hooksEnabled, sorted, missing]))
+        .digest("hex");
+    };
+
+    if (options.automatic) Bun.gc(true);
+    const buffer = Buffer.allocUnsafe(BLOCK_BYTES);
+    if (options.automatic?.previous) {
+      const entries: BackupEntry[] = [];
+      for (const part of parts.slice(1)) {
+        const hash = createHash("sha256");
+        for (const bytes of partBytes(part, buffer)) hash.update(bytes);
+        entries.push({ kind: part.kind, name: part.name, size: part.size, sha256: hash.digest("hex") });
+      }
+      if (fingerprintOf(entries) === options.automatic.previous) return undefined;
+    }
+
+    const maxBytes = options.automatic?.maxBytes;
+    const budget = { left: typeof maxBytes === "function" ? maxBytes() : (maxBytes ?? Infinity), processed: 0 };
+    const out = createWriteStream(tmpArchive, { mode: options.archiveMode ?? 0o600, flags: "wx" });
+    const outDone = finished(out);
+    void outDone.catch(() => {});
+    let manifest: BackupManifest;
+    try {
+      await writeChunk(out, ZSTD_MAGIC, budget);
+      for (const part of parts) {
+        if (out.errored) throw out.errored;
+        files.push(await streamPart(out, part, budget, buffer));
       }
 
       // 4. Manifest at the end
@@ -453,14 +540,20 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
         files,
         ...(missing.length ? { missing } : {}),
         sealed: sealKey !== undefined,
+        ...(options.scheduled && { automatic: options.scheduled }),
+        fingerprint: fingerprintOf(files.slice(1)),
       };
       manifest = sealKey ? { ...unsigned, hmac: computeSealHmac(unsigned, sealKey) } : unsigned;
-      await writeFrameHeader(out, manifest);
+      const manifestOffset = out.bytesWritten + out.writableLength;
+      await writeFrameHeader(out, manifest, budget);
 
       // End marker (uint32 BE 0)
-      await writeChunk(out, Buffer.alloc(4));
-      await writeChunk(out, createHash("sha256").update(JSON.stringify(manifest)).digest());
+      await writeChunk(out, Buffer.alloc(4), budget);
+      await writeChunk(out, createHash("sha256").update(JSON.stringify(manifest)).digest(), budget);
 
+      const pointer = Buffer.alloc(8);
+      pointer.writeBigUInt64BE(BigInt(manifestOffset));
+      await writeChunk(out, pointer, budget);
       out.end();
       await outDone;
     } catch (error) {
@@ -468,6 +561,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       await outDone.catch(() => {});
       throw error;
     }
+
+    unlinkSync(tmpDb);
 
     // Fsync archive before atomic rename
     const fd = openSync(tmpArchive, "r");
@@ -477,12 +572,17 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       closeSync(fd);
     }
     const finalSize = lstatSync(tmpArchive).size;
+    const checked = verifyBackup(tmpArchive, { allowUnsealed: true, sealKey });
+    if (!checked.ok) throw new Error(checked.problems[0]?.text ?? "The new backup could not be checked.");
     await options.onPhase?.("rename");
-    renameSync(tmpArchive, target);
+    await options.beforePublish?.(finalSize);
+    if (options.automatic) {
+      linkSync(tmpArchive, target);
+      unlinkSync(tmpArchive);
+    } else renameSync(tmpArchive, target);
     syncDir(folder);
 
-    if (!manifest) throw new Error("Backup manifest was not written.");
-    return { path: target, size: finalSize, sealed: sealKey !== undefined, manifest };
+    return { path: target, size: finalSize, sealed: sealKey !== undefined, manifest, fingerprint: manifest.fingerprint };
   } catch (error) {
     try {
       unlinkSync(tmpArchive);
@@ -504,12 +604,23 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
 class StreamReader {
   private readonly fd: number;
   private pos = 0;
+  private decompressed = 0;
   private readonly totalSize: number;
+  get offset() {
+    return this.pos;
+  }
+  seek(offset: number) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.totalSize) throw new Error("The backup has an invalid manifest position.");
+    this.pos = offset;
+  }
 
   constructor(filePath: string) {
-    const stat = lstatSync(filePath);
-    if (!stat.isFile()) throw new Error("Backup path is not a regular file.");
-    this.fd = openSync(filePath, "r");
+    this.fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(this.fd);
+    if (!stat.isFile()) {
+      closeSync(this.fd);
+      throw new Error("Backup path is not a regular file.");
+    }
     this.totalSize = stat.size;
   }
 
@@ -517,11 +628,11 @@ class StreamReader {
     return this.totalSize - this.pos;
   }
 
-  readExact(length: number): Buffer {
+  readExact(length: number, target?: Buffer): Buffer {
     if (length < 0 || length > this.remaining) {
       throw new Error("The backup file is truncated.");
     }
-    const buf = Buffer.alloc(length);
+    const buf = target ?? Buffer.alloc(length);
     let read = 0;
     while (read < length) {
       const n = readSync(this.fd, buf, read, length - read, this.pos + read);
@@ -529,30 +640,41 @@ class StreamReader {
       read += n;
     }
     this.pos += length;
-    return buf;
+    return buf.subarray(0, length);
   }
 
-  streamTo(length: number, destPath?: string): { sha256: string; size: number } {
-    if (length < 0 || length > this.remaining) {
-      throw new Error("The backup file is truncated.");
-    }
+  streamTo(length: number, destPath?: string, compressed = false): { sha256: string; size: number } {
+    if (!compressed && length > this.remaining) throw new Error("The backup file is truncated.");
     const hash = createHash("sha256");
     const outFd = destPath ? openSync(destPath, "wx", 0o600) : undefined;
-    const chunkBuf = Buffer.alloc(Math.min(64 * 1024, Math.max(1, length)));
+    const chunkBuf = Buffer.allocUnsafe(compressed ? BLOCK_BYTES + 1024 : BLOCK_BYTES);
     let left = length;
     try {
       while (left > 0) {
-        const want = Math.min(chunkBuf.byteLength, left);
-        const n = readSync(this.fd, chunkBuf, 0, want, this.pos);
-        if (n === 0) throw new Error("The backup file is truncated.");
-        const slice = chunkBuf.subarray(0, n);
+        const want = Math.min(BLOCK_BYTES, left);
+        let slice: Buffer;
+        if (compressed) {
+          const packed = this.readExact(4).readUInt32BE();
+          if (packed === 0 || packed > BLOCK_BYTES + 1024) throw new Error("A compressed backup block has an invalid size.");
+          slice = zstdDecompressSync(this.readExact(packed, chunkBuf), { maxOutputLength: want, chunkSize: BLOCK_BYTES, params: { [zstd.ZSTD_d_windowLogMax]: 16 } });
+          if (slice.length === 0 || slice.length > want) throw new Error("The backup unpacks to more than its manifest says.");
+          this.decompressed += slice.length;
+          if (this.decompressed >= COLLECT_AFTER_BYTES) {
+            Bun.gc(true);
+            this.decompressed = 0;
+          }
+        } else {
+          const n = readSync(this.fd, chunkBuf, 0, want, this.pos);
+          if (n === 0) throw new Error("The backup file is truncated.");
+          this.pos += n;
+          slice = chunkBuf.subarray(0, n);
+        }
         hash.update(slice);
         if (outFd !== undefined) {
           let w = 0;
-          while (w < n) w += writeSync(outFd, slice, w, n - w);
+          while (w < slice.length) w += writeSync(outFd, slice, w, slice.length - w);
         }
-        this.pos += n;
-        left -= n;
+        left -= slice.length;
       }
       if (outFd !== undefined) fsyncSync(outFd);
     } finally {
@@ -564,6 +686,25 @@ class StreamReader {
   close(): void {
     closeSync(this.fd);
   }
+}
+
+function compressedManifest(reader: StreamReader): { offset: number; manifest: BackupManifest } {
+  const end = reader.offset + reader.remaining;
+  reader.seek(end - 8);
+  const offset = Number(reader.readExact(8).readBigUInt64BE());
+  if (offset < ZSTD_MAGIC.length) throw new Error("The backup has an invalid manifest position.");
+  reader.seek(offset);
+  const length = reader.readExact(4).readUInt32BE();
+  if (length > MAX_MANIFEST_BYTES || reader.remaining !== length + 44) throw new Error("The backup has an invalid manifest length.");
+  const text = reader.readExact(length);
+  if (reader.readExact(4).readUInt32BE() !== 0 || !timingSafeEqual(reader.readExact(32), createHash("sha256").update(text).digest())) {
+    throw new Error("The backup manifest was changed.");
+  }
+  const raw: unknown = JSON.parse(text.toString());
+  const manifest = isRecord(raw) && parseManifest(raw);
+  if (!manifest || manifest.version !== BACKUP_FORMAT_VERSION) throw new Error("The backup manifest is invalid.");
+  reader.seek(ZSTD_MAGIC.length);
+  return { offset, manifest };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -594,16 +735,17 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
   }
 
   if (!existsSync(backupPath)) return refuse("not_found", "The backup file does not exist.");
-  const stat = lstatSync(backupPath);
-  if (stat.isSymbolicLink() || !stat.isFile()) return refuse("invalid", "The backup path must be a regular file.");
-
   const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   let reader: StreamReader | undefined;
   try {
     reader = new StreamReader(backupPath);
     if (reader.remaining < MAGIC_BYTES.byteLength) return refuse("invalid", "This is not a Runvo backup file.");
     const magic = reader.readExact(MAGIC_BYTES.byteLength);
-    if (!magic.equals(MAGIC_BYTES)) return refuse("invalid", "This backup format is not supported or the file is damaged.");
+    const compressed = magic.equals(ZSTD_MAGIC);
+    if (!compressed && !magic.equals(MAGIC_BYTES)) return refuse("invalid", "This backup format is not supported or the file is damaged.");
+
+    const early = compressed ? compressedManifest(reader) : undefined;
+    if (early) checkSeal(early.manifest, options, recovery);
 
     if (options.extractTo) {
       mkdirSync(join(options.extractTo, "app"), { recursive: true, mode: 0o700 });
@@ -618,6 +760,7 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
 
     for (;;) {
       if (reader.remaining < 4) return refuse("invalid", "The backup file is truncated.");
+      if (early && !manifest && reader.offset > early.offset) return refuse("invalid", "The backup unpacks to more than its manifest says.");
       const headerLen = reader.readExact(4).readUInt32BE(0);
       if (headerLen === 0) break;
       if (headerLen > MAX_MANIFEST_BYTES) return refuse("invalid", "The backup header is too large.");
@@ -634,6 +777,7 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
       }
 
       if (parsedHeader.kind === "manifest") {
+        if (early && reader.offset - headerLen - 4 !== early.offset) return refuse("invalid", "The backup has an invalid manifest position.");
         if (manifest !== undefined) return refuse("invalid", "The backup contains more than one manifest.");
         manifest = parseManifest(parsedHeader);
         if (!manifest) return refuse("invalid", "The backup manifest is invalid.");
@@ -656,11 +800,17 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
       seenKeys.add(key);
 
       const dest = options.extractTo ? destPathFor(options.extractTo, kind, name) : undefined;
-      const measured = reader.streamTo(size, dest);
+      if (early) {
+        const expected = early.manifest.files[seenEntries.length];
+        if (!expected || kind !== expected.kind || name !== expected.name || size !== expected.size) {
+          return refuse("invalid", "The backup entry size or name does not match its manifest.");
+        }
+      }
+      const measured = reader.streamTo(size, dest, compressed);
       seenEntries.push({ kind, name, size: measured.size, sha256: measured.sha256 });
     }
 
-    if (reader.remaining !== 32) return refuse("invalid", "The backup file has an invalid manifest checksum.");
+    if (reader.remaining !== (compressed ? 40 : 32)) return refuse("invalid", "The backup file has an invalid manifest checksum.");
     if (!manifest) return refuse("invalid", "The backup file is missing its manifest.");
     const footer = reader.readExact(32);
     const expectedFooter = createHash("sha256")
@@ -689,43 +839,7 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
       return refuse("invalid", "The backup is missing the app database.");
     }
 
-    // Verify seal
-    let sealVerified = false;
-    let warning: string | undefined;
-    if (!manifest.sealed && recovery) return refuse("invalid", "This backup is not sealed. Its seal may have been removed.");
-    if (manifest.sealed) {
-      if (!manifest.hmac || typeof manifest.hmac !== "string") {
-        return refuse("invalid", "The backup claims to be sealed but has no signature.");
-      }
-      if (recovery) {
-        const expectedHex = computeSealHmac(
-          {
-            kind: manifest.kind,
-            version: manifest.version,
-            createdAt: manifest.createdAt,
-            ...(manifest.installation !== undefined ? { installation: manifest.installation } : {}),
-            originals: manifest.originals,
-            files: manifest.files,
-            ...(manifest.missing ? { missing: manifest.missing } : {}),
-            sealed: true,
-          },
-          recovery.seal,
-        );
-        const a = Buffer.from(expectedHex, "hex");
-        const b = Buffer.from(manifest.hmac, "hex");
-        if (a.byteLength !== b.byteLength || !timingSafeEqual(a, b)) {
-          return refuse("invalid", "The backup seal does not match this recovery key. It may have been changed or the key is wrong.");
-        }
-        sealVerified = true;
-      } else {
-        warning = "Nobody can tell whether this backup was changed without the recovery key.";
-        if (!options.allowUnsealed) return refuse("invalid", warning);
-      }
-    } else {
-      warning = "This backup is not sealed. Nobody can tell whether it was changed.";
-      if (!options.allowUnsealed) return refuse("invalid", warning);
-    }
-
+    const { sealVerified, warning } = checkSeal(manifest, options, recovery);
     return ok({ manifest, sealVerified, ...(warning ? { warning } : {}), ...(recovery ? { recovery } : {}) });
   } catch (error) {
     return refuse("invalid", error instanceof Error ? error.message : "Could not verify the backup.");
@@ -734,13 +848,40 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
   }
 }
 
+function checkSeal(manifest: BackupManifest, options: VerifyBackupOptions, recovery?: Recovery) {
+  const key = recovery?.seal ?? options.sealKey;
+  if (!manifest.sealed && key && (recovery || !options.acceptUnsealedWithSealKey)) throw new Error("This backup is not sealed. Its seal may have been removed.");
+  if (manifest.sealed && !manifest.hmac) throw new Error("The backup claims to be sealed but has no signature.");
+  if (manifest.sealed && key) {
+    const expected = Buffer.from(computeSealHmac(manifest, key), "hex");
+    const actual = Buffer.from(manifest.hmac ?? "", "hex");
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+      throw new Error("The backup seal does not match this recovery key. It may have been changed or the key is wrong.");
+    }
+    return { sealVerified: true };
+  }
+  const warning = manifest.sealed ? "Nobody can tell whether this backup was changed without the recovery key." : "This backup is not sealed. Nobody can tell whether it was changed.";
+  if (!options.allowUnsealed) throw new Error(warning);
+  return { sealVerified: false, warning };
+}
+
 function parseManifest(raw: Record<string, unknown>): BackupManifest | undefined {
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version) || raw.version < 1) return undefined;
-  if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt)) return undefined;
+  if (typeof raw.createdAt !== "number" || !Number.isFinite(new Date(raw.createdAt).getTime())) return undefined;
   if (raw.installation !== undefined && typeof raw.installation !== "string") return undefined;
   if (raw.hooksEnabled !== undefined && typeof raw.hooksEnabled !== "boolean") return undefined;
   if (!Array.isArray(raw.originals) || !raw.originals.every((x) => typeof x === "string")) return undefined;
   if (typeof raw.sealed !== "boolean") return undefined;
+  if (raw.fingerprint !== undefined && (typeof raw.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(raw.fingerprint))) return undefined;
+  const automatic = raw.automatic;
+  if (
+    automatic !== undefined &&
+    (!isRecord(automatic) ||
+      typeof automatic.name !== "string" ||
+      !safeName(automatic.name) ||
+      (automatic.slot !== undefined && (typeof automatic.slot !== "number" || !Number.isSafeInteger(automatic.slot))))
+  )
+    return undefined;
   if (raw.hmac !== undefined && typeof raw.hmac !== "string") return undefined;
   if (!Array.isArray(raw.files)) return undefined;
   if (raw.missing !== undefined && (!Array.isArray(raw.missing) || !raw.missing.every((name) => typeof name === "string" && safeName(name)))) return undefined;
@@ -763,6 +904,8 @@ function parseManifest(raw: Record<string, unknown>): BackupManifest | undefined
     files,
     ...(Array.isArray(raw.missing) && raw.missing.length > 0 ? { missing: [...raw.missing] } : {}),
     sealed: raw.sealed,
+    ...(typeof raw.fingerprint === "string" && { fingerprint: raw.fingerprint }),
+    ...(automatic && typeof automatic.name === "string" && { automatic: { name: automatic.name, ...(typeof automatic.slot === "number" && { slot: automatic.slot }) } }),
     ...(typeof raw.hmac === "string" ? { hmac: raw.hmac } : {}),
   };
 }
@@ -929,6 +1072,12 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         if (!missing.has(row.id)) continue;
         const execution = JSON.parse(row.body) as { id: string };
         runSql("UPDATE executions SET body = ? WHERE id = ?", JSON.stringify({ ...execution, logOver: true, logMissing: "Missing from backup.", logDeleted: true }), row.id);
+      }
+
+      const savedFiles = new Set(manifest.files.filter((file) => file.kind === "file").map((file) => file.name));
+      for (const id of missing) {
+        if (savedFiles.has(id)) continue;
+        runSql("UPDATE artifacts SET body = json_set(body, '$.removedAt', ?, '$.deleted', json('true')) WHERE id = ?", now, id);
       }
 
       // The restored server has no live helper or login to rejoin.

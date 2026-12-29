@@ -50,6 +50,7 @@ export const notificationRules = {
     if (!first) return undefined;
     const title = pipeline ? name(pipeline) : "Runvo";
     const { kind } = first;
+    if (kind === "backup") return { title, body: first.text, path: "/backups", tag };
     if (kind === "test") return { title, body: "Test notification", path: "/inbox", tag };
     if (kind === "failed") return { title, body: "Run failed", path: `/runs/${first.run}`, tag };
     if (items.length === 1) {
@@ -58,7 +59,7 @@ export const notificationRules = {
     }
     const counts = new Map<AskKind | "quota", number>();
     for (const { kind } of items) {
-      if (kind !== "failed" && kind !== "test") counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      if (kind !== "failed" && kind !== "test" && kind !== "backup") counts.set(kind, (counts.get(kind) ?? 0) + 1);
     }
     const list = Array.from(counts, ([type, count]) => `${count} ${count === 1 ? wording[type].one : wording[type].many}`).join(", ");
     return { title, body: step ? `${name(step)} · ${list}` : list, path: `/inbox?group=${first.ask}`, tag };

@@ -2,6 +2,7 @@ import type { StandbyView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
+import { Link } from "@tanstack/react-router";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 
@@ -44,6 +45,9 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
     <PageShell onHome={onHome} breadcrumbs={<span>/ Go live</span>}>
       <div className="flex flex-col gap-4 max-w-2xl">
         <h1 className="text-xl font-bold">Go live</h1>
+        <Link className="underline text-sm self-start" to="/backups">
+          Backups
+        </Link>
         {done ? (
           <div role="status" className="rounded-lg border px-4 py-3 text-sm flex flex-col gap-2" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>
             <p className="font-semibold">This installation is live.</p>

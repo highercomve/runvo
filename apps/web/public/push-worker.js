@@ -22,7 +22,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const path = event.notification.data?.path;
-  if (typeof path !== "string" || !/^\/(inbox(\?(ask|group)=[\da-f-]+)?|runs\/[\da-f-]+)$/i.test(path)) return;
+  if (typeof path !== "string" || !/^\/(inbox(\?(ask|group)=[\da-f-]+)?|backups|runs\/[\da-f-]+)$/i.test(path)) return;
   event.waitUntil(
     (async () => {
       const url = new URL(path, self.location.origin);

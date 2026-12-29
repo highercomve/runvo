@@ -150,6 +150,7 @@ export interface System extends Handles<"system"> {
   standby(): { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean } | undefined;
   backupFromHost(hooksEnabled?: boolean): ReturnType<Handles<"system">["system.backup"]>;
   configureBackup(options: import("./system/backup").BackupRuntimeOptions): void;
+  tickBackups(): Promise<void>;
   ensureLiveClaim(): Promise<boolean>;
   lock(reason: string): Promise<void>;
   problem(key: string, text: string | undefined): void;

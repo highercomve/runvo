@@ -7,6 +7,7 @@ STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
 STATE="$STATE_DIR/update"
 PLAN="$STATE_DIR/update-plan"
 CANCEL="$STATE_DIR/update-cancel"
+. "$ROOT/docker/backup-folder.sh"
 
 die() { echo "$*" >&2; exit 1; }
 env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; }
@@ -237,6 +238,7 @@ if [ ! -f "$STATE" ]; then
   [ "$cancel" -eq 0 ] || { echo "There is no update to cancel."; exit 0; }
   rm -f "$CANCEL"
   build_images
+  ensure_backup_folder "$(image server)"
   was_server=0 was_runner=0 was_proxy=0 app_changed=0
   if [ -n "$(started proxy)" ]; then was_proxy=1; fi
   if [ -n "$(started server)" ]; then was_server=1; fi
@@ -266,6 +268,12 @@ if [ "$phase" = opened ]; then phase=install opened=1; fi
 if ! docker image inspect "$(image setup)" >/dev/null 2>&1 && { [ "$cancel" -eq 1 ] || [ -f "$CANCEL" ]; }; then
   # Only to work on the databases. The plan stays, so that the next update still sees a newer folder.
   build_images
+fi
+if [ -z "$(backup_env RUNVO_BACKUP_FOLDER)" ]; then
+  if ! docker image inspect "$(image server)" >/dev/null 2>&1; then build_images; fi
+  ensure_backup_folder "$(image server)"
+else
+  ensure_backup_folder "$(image server)"
 fi
 
 # Compose needs this external volume even when starting the old runner during an update.
@@ -422,7 +430,7 @@ if [ "$phase" = maintenance ]; then
     echo "Without a recovery key, a restore cannot recover saved secrets or verify an unsealed backup."
   fi
   backup_status=0
-  RUNVO_BACKUP_OFFLINE=1 RUNVO_BACKUP_IMAGE="$(image server)" RUNVO_BACKUP_REQUIRE_SEAL="$((1 - allow_unsealed))" RUNVO_BACKUP_STAMP="$stamp" "$ROOT/backup" || backup_status=$?
+  RUNVO_BACKUP_OFFLINE=1 RUNVO_BACKUP_IMAGE="$(image server)" RUNVO_BACKUP_REQUIRE_SEAL="$((1 - allow_unsealed))" RUNVO_BACKUP_STAMP="$stamp" RUNVO_BACKUP_SOURCE=update "$ROOT/backup" "$(backup_folder)" || backup_status=$?
   if [ "$backup_status" -eq 2 ]; then
     if ! too_late; then cancel_update; fi
     die "$need_key"
@@ -499,6 +507,7 @@ if [ "$was_runner" -eq 0 ]; then compose stop runner; fi
 if [ "$was_proxy" -eq 0 ]; then compose stop proxy; fi
 if [ -n "$(service tailscale)" ]; then compose up -d --no-deps tailscale; fi
 if [ -f "$STATE_DIR/hooks-on" ]; then "$ROOT/hooks" resume || echo "Runvo is available. Public hooks need attention." >&2; fi
+prune_update_backups "$(backup_folder)" || echo "Runvo is up to date. Older update backups could not be removed." >&2
 finish
 remove_unused_images
 echo "Runvo is up to date."

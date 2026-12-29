@@ -111,6 +111,9 @@ export type Action =
   | "system.free_up_space"
   | "system.settings"
   | "system.save_settings"
+  | "system.backups"
+  | "system.backup_settings"
+  | "system.backup_now"
   | "system.backup"
   | "system.standby"
   | "system.go_live"
@@ -118,7 +121,7 @@ export type Action =
   | "system.recovery_confirm"
   | "system.audit";
 /** What the audit log names: also what is only done at the computer itself, never through the `Door`. */
-export type AuditAction = Action | "person.reset_password" | "knowledge.suggest" | "run.explain_failure" | "run.fix_failure" | "trigger.trust";
+export type AuditAction = Action | "person.reset_password" | "knowledge.suggest" | "run.explain_failure" | "run.fix_failure" | "trigger.trust" | "system.backup_scheduled";
 /** Where a request came in. The same person may do less from some places. */
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
 /** The scope of a CLI key, carried on the caller when authenticated by `Authorization: Bearer`. */
