@@ -259,6 +259,7 @@ export const inputs = {
       .optional(),
     projects: z.union([z.literal("all"), z.array(project).max(1000)]),
     notices: z.array(z.enum(telegramNotices)).max(telegramNotices.length),
+    protect: z.boolean().optional(),
   }),
   "notification.telegram_switch": z.strictObject({ on: z.boolean() }),
   "notification.telegram_remove": none,

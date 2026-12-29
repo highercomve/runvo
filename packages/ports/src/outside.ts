@@ -128,7 +128,7 @@ export interface TelegramChannel {
   getMe(): Promise<TelegramResult<string>>;
   deleteWebhook(): Promise<TelegramResult<true>>;
   updates(offset?: number): Promise<TelegramResult<TelegramUpdate[]>>;
-  send(to: string, text: string, buttons: TelegramButton[]): Promise<TelegramResult<number>>;
+  send(to: string, text: string, buttons: TelegramButton[], protect: boolean): Promise<TelegramResult<number>>;
   update(to: string, message: number, text: string, buttons: TelegramButton[]): Promise<TelegramResult<true>>;
   acknowledge(callback: string, text: string): Promise<TelegramResult<true>>;
 }
