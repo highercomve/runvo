@@ -99,7 +99,7 @@ function take<T>(result: Result<T>) {
   throw Error(result.problems.map(({ text }) => text).join("\n"));
 }
 
-function fixture(withStatus = true, merge = true, runvo?: "model" | "generated", transientCheck = false) {
+function fixture(withStatus = true, merge = true, runvo?: "model" | "generated", transientCheck = false, checkName = "unit") {
   const repository = runvo ? "highercomve/runvo" : "team/widget";
   const base = runvo ? "main" : "release";
   const status = runvo ? "docker-tests" : "site-ci";
@@ -168,7 +168,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
     baseBranch: base,
     branchPrefix: runvo ? "runvo" : "features",
     install: "printf installed > /tmp/install",
-    checks: [{ name: "unit", command: "! grep -q ^broken bug.txt" }],
+    checks: [{ name: checkName, command: "! grep -q ^broken bug.txt" }],
     ...(transientCheck && { validationChecks: [{ name: "types", command: "bun run check" }] }),
     protectedPaths: ["LOCKED"],
     ownerAccountId: 17,
@@ -267,7 +267,10 @@ function evaluator(first: string, second: string): Agent {
 test("the generated scripts build, validate, repair twice, honor the owner and merge the exact commit", () => {
   const f = fixture();
   const built = f.run("build", buildInputs, (step, prompt) => {
-    if (step === "plan") return "Exercise both widget modes.";
+    if (step === "plan") {
+      expect(prompt).toContain(buildInputs.task);
+      return "Exercise both widget modes.";
+    }
     if (step === "build") {
       expect(prompt).toContain("Exercise both widget modes.");
       f.writeChange("broken first attempt\n");
@@ -612,6 +615,73 @@ test("validation reports failed project checks and refuses to publish after the 
   expect(stale).toMatchObject({ failed: "verdict", log: expect.stringContaining("changed during validation") });
   expect(f.read().comments).toEqual([]);
   expect(f.read().merged).toBeUndefined();
+});
+
+test("a check whose name says failed doesn't keep a repair back", () => {
+  const f = fixture(false, true, undefined, false, "failed-jobs");
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  const commit = f.pushHead();
+  expect(f.run("validate", { pull_request: 42 }, evaluator("not_met", "met")).failed).toBe("verdict");
+  const repair = (text: string) => (step: string) => {
+    if (step === "repair") f.writeChange(text);
+    return { fixed: "R1: repaired", disputed: false, open: "", unresolved: "" };
+  };
+  const state = f.read();
+  expect(f.run("fix", { pull_request: 42, commit }, repair("broken again\n"))).toMatchObject({ failed: "update", log: expect.stringContaining("checks still fail") });
+  f.save(state);
+  const fixed = f.run("fix", { pull_request: 42, commit }, repair("repaired\n"));
+  expect(fixed.failed ?? fixed.log).toBeUndefined();
+  expect(f.pushHead()).not.toBe(commit);
+});
+
+test("the fixer refuses a fork and a report about another commit, also with a finished validation", () => {
+  const f = fixture(false);
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  const commit = f.pushHead();
+  expect(f.run("validate", { pull_request: 42 }, evaluator("not_met", "met")).failed).toBe("verdict");
+  const state = f.read();
+  const agent = () => {
+    throw Error("No agent may start.");
+  };
+  const fork = structuredClone(state);
+  if (fork.pull) fork.pull.head.repo.full_name = "somebody/widget";
+  f.save(fork);
+  expect(f.run("fix", { pull_request: 42, commit }, agent)).toMatchObject({ failed: "fetch", log: expect.stringContaining("branch of this repository") });
+  f.save({ ...state, comments: state.comments.map((comment) => ({ ...comment, body: comment.body.replace(commit, "1".repeat(40)) })) });
+  expect(f.run("fix", { pull_request: 42, commit }, agent)).toMatchObject({ failed: "fetch", log: expect.stringContaining("no finished validation") });
+});
+
+test("a pull request that touches a protected path is never merged", () => {
+  const f = fixture(false);
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  const state = f.read();
+  if (!state.pull) throw Error("No pull request.");
+  f.git(f.origin, "switch", state.pull.head.ref);
+  writeFileSync(join(f.origin, "LOCKED"), "changed\n");
+  f.git(f.origin, "commit", "-am", "Touch the protected path");
+  state.pull.head.sha = f.pushHead();
+  f.git(f.origin, "update-ref", "refs/pull/42/head", state.pull.head.sha);
+  f.git(f.origin, "switch", state.pull.base.ref);
+  f.save(state);
+  expect(f.run("validate", { pull_request: 42 }, evaluator("met", "met"))).toMatchObject({ failed: "verdict" });
+  expect(f.read().merged).toBeUndefined();
+});
+
+test("both Runvo validators report but don't merge when the pull request closes meanwhile", () => {
+  for (const working of ["model", "generated"] as const) {
+    const f = fixture(true, true, working);
+    f.run("build", buildInputs, (step) => {
+      if (step === "build") f.writeChange("working\n");
+    });
+    f.run("validate", { pull_request: 42, merge: false }, (step, prompt) => {
+      const state = f.read();
+      if (state.pull) state.pull.state = "closed";
+      if (step === "requirements") f.save(state);
+      return evaluator("met", "met")(step, prompt);
+    });
+    expect(f.read().comments).toHaveLength(1);
+    expect(f.read().merged).toBeUndefined();
+  }
 });
 
 test("the fixer rejects protected edits before making a patch and before pushing a supplied patch", () => {

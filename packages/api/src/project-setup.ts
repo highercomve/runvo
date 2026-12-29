@@ -59,8 +59,8 @@ export const setupChoices = z.strictObject({
   fixTrigger: z.boolean().optional(),
   notifications: z
     .strictObject({
-      telegram: z.array(z.enum(setupEndings)).max(5),
-      browser: z.array(z.enum(setupEndings)).max(5),
+      telegram: z.array(z.enum(setupEndings)).max(5).optional(),
+      browser: z.array(z.enum(setupEndings)).max(5).optional(),
     })
     .optional(),
 });
