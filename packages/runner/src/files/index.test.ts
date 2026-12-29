@@ -209,6 +209,21 @@ test("reuse publication keeps one upper without keeping the installer's input", 
   }
 });
 
+test("reuse in a first step names the file that is missing", async () => {
+  const { server, configured } = volumeServer();
+  try {
+    const spec = launch();
+    spec.reuse = { project: id<"project">().parse(Bun.randomUUIDv7()), definition: "install", files: ["bun.lock"], trusted: true, candidates: {} };
+    expect(
+      await makeStepFiles(configured, async () => {
+        throw new Error("Unexpected helper");
+      }).prepare(spec, []),
+    ).toMatchObject({ ok: false, problems: [{ text: 'Reuse file or pattern "bun.lock" did not match a file.' }] });
+  } finally {
+    server.stop(true);
+  }
+});
+
 test("a slow reuse hash pins its input and lets unrelated work prepare", async () => {
   const { server, configured } = volumeServer();
   const started = Promise.withResolvers<void>();

@@ -60,7 +60,11 @@ row(
   async (lab) => {
     const pipeline = await lab.pipeline(
       step("checkout", "echo pinned > bun.lock") +
-        step("install", "mkdir node_modules; cat /proc/sys/kernel/random/uuid > node_modules/token", "    reuse: { files: [bun.lock] }\n") +
+        step(
+          "install",
+          "mkdir node_modules; dd if=/dev/zero of=node_modules/large bs=1000000 count=8 2>/dev/null; cat /proc/sys/kernel/random/uuid > node_modules/token",
+          "    reuse: { files: [bun.lock] }\n",
+        ) +
         step("read", "cat node_modules/token"),
     );
     const seen = new Set<RunId>();
@@ -81,8 +85,13 @@ row(
     };
     const originalRun = await start();
     const original = await token(originalRun);
+    // Folders that only the kernel may open hold nothing, so what `du` can't read doesn't matter.
+    const stored = () => Number(Bun.spawnSync(["du", "-sx", "-B1", lab.env.RUNVO_FILES_FOLDER]).stdout.toString().split(/\s/)[0]);
+    await until("the runs' files are saved", () => stored() > 8_000_000);
+    const before = stored();
     const hit = await start();
     expect(await token(hit)).toBe(original);
+    expect(stored() - before).toBeLessThanOrEqual(1_000_000);
     expect((await lab.step(hit, "install", "succeeded")).reason).toContain(`Reused from ${originalRun}, `);
     expect(lab.startsOf(hit, "install")).toHaveLength(0);
     await lab.press(originalRun, "restart_step", "install");

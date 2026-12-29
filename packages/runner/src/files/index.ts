@@ -701,7 +701,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
         let key: string | undefined;
         try {
           if (spec.reuse) {
-            if (from === "empty" || from === "none") return refuse("not_found", "Reuse files are missing from the workspace.");
+            if (from === "empty" || from === "none") return refuse("not_found", `Reuse file or pattern ${JSON.stringify(spec.reuse.files[0])} did not match a file.`);
             const folder = generation(from);
             await withInputs(async () => {
               hashing.set(spec.execution, folder);
