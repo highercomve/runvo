@@ -46,7 +46,7 @@ function readBody(req: IncomingMessage, out: ServerResponse): Promise<Buffer | u
 const proofBytes = (text: string | undefined) => (text && /^[0-9a-f]{64}$/i.test(text) ? Buffer.from(text, "hex") : Buffer.alloc(32));
 
 export async function serveHooks(
-  triggers: Pick<Services["triggers"], "hasHttp" | "http"> & Partial<Pick<Services["triggers"], "isGitHubHook" | "github">>,
+  triggers: Pick<Services["triggers"], "hasHttp" | "http"> & Partial<Pick<Services["triggers"], "repositoryHook" | "repository">>,
   clock: Clock,
   { hostname, port, funnelPeer }: { hostname: string; port: number; funnelPeer?: (peer: string) => boolean },
 ) {
@@ -93,14 +93,16 @@ export async function serveHooks(
     try {
       const raw = await readBody(req, out);
       if (raw === undefined) return;
-      if (target.success && triggers.isGitHubHook?.(target.data)) {
+      const kind = target.success ? triggers.repositoryHook?.(target.data) : undefined;
+      if (target.success && kind) {
         const signature = req.headers["x-hub-signature-256"];
         const signed = typeof signature === "string" ? /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1] : undefined;
-        const start = await triggers.github?.(
-          target.data,
-          req.headers,
-          raw,
-          (secret) => timingSafeEqual(proofBytes(signed), createHmac("sha256", secret).update(raw).digest()) && signed !== undefined,
+        const header = req.headers["x-gitlab-token"];
+        const token = typeof header === "string" && /^[0-9a-f]{64}$/.test(header) ? header : undefined;
+        const start = await triggers.repository?.(kind, target.data, req.headers, raw, (secret) =>
+          kind === "gitlab"
+            ? timingSafeEqual(token ? Buffer.from(token) : Buffer.alloc(64), Buffer.from(secret)) && token !== undefined
+            : timingSafeEqual(proofBytes(signed), createHmac("sha256", secret).update(raw).digest()) && signed !== undefined,
         );
         if (!start) return reply(out, 401, refused);
         return reply(out, 202, JSON.stringify({ id: start }), "application/json");

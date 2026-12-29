@@ -749,7 +749,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         try {
           await all().triggers.dispatchGitHub(job.start);
         } catch {
-          throw new Error("The GitHub event could not be dispatched.");
+          throw new Error("The repository event could not be dispatched.");
         }
         return task.done();
       case "github_expire":

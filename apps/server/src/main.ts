@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentCatalog } from "@runvo/agents";
 import { connectRunner } from "@runvo/backend";
+import { gitlabCodeHost } from "@runvo/connectors";
 import { cleanupBackupTemps, createBackup, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
@@ -109,6 +110,7 @@ const services = makeServices({
   hooksAddress,
   ...(process.env.RUNVO_FUNNEL_STATE && { publicHooksAddress: publicHooks.address }),
   agents: agentCatalog,
+  gitlab: gitlabCodeHost,
   push: browserPush(),
   // The address for web calls is Runvo itself too.
   webhooks: runWebhooks([...listeners, { listener: "local", address: hooksAddress, port: hooksPort, hostname }]),

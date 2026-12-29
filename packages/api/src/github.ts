@@ -41,6 +41,14 @@ export const githubSettings = z.strictObject({
   paths: z.record(text, z.enum(githubInputs)),
 });
 
+export const gitlabSettings = githubSettings.extend({
+  repository: z
+    .string()
+    .trim()
+    .max(1000)
+    .regex(/^(?:[\w-][\w.-]*\/)+[\w-][\w.-]*$/),
+});
+
 export type GitHubSettings = z.infer<typeof githubSettings>;
 
 export function githubSubscriptions({ kinds }: GitHubSettings["filter"]) {
@@ -52,5 +60,15 @@ export function githubSubscriptions({ kinds }: GitHubSettings["filter"]) {
     ...(has("review") ? ["Pull request reviews"] : []),
     ...(has("comment") ? ["Pull request review comments"] : []),
     ...(has("push") ? ["Pushes"] : []),
+  ];
+}
+
+export function gitlabSubscriptions({ kinds }: GitHubSettings["filter"]) {
+  const has = (...values: (typeof githubKinds)[number][]) => values.some((kind) => kinds.includes(kind));
+  return [
+    ...(has("push") ? ["Push events"] : []),
+    ...(has("comment") ? ["Comments", "Confidential comments"] : []),
+    ...(has("issue", "label") ? ["Work item events", "Confidential work item events"] : []),
+    ...(has("pr", "review", "label") ? ["Merge request events"] : []),
   ];
 }

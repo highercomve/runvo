@@ -13,6 +13,7 @@
     "@runvo/services": "workspace:*",
     "@runvo/db": "workspace:*",
     "@runvo/backend": "workspace:*",
+    "@runvo/connectors": "workspace:*",
     "@runvo/installation": "workspace:*",
     "@runvo/protocol": "workspace:*"
   },
