@@ -168,7 +168,6 @@ function trackRequests(page: Page, view: View) {
 
 async function settle(page: Page, pending: Set<Request>) {
   const deadline = performance.now() + 5000;
-  await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
   do {
     if (!pending.size) {
       // A follow-up render can arrive after the last response has finished.
@@ -199,6 +198,11 @@ async function settle(page: Page, pending: Set<Request>) {
 }
 
 async function screenshot(page: Page, byteLimit: number) {
+  // Let queued app scrolls finish before positioning sticky elements for the full-page picture.
+  await page.evaluate(async () => {
+    await new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  });
   const png = await page.screenshot({
     fullPage: true,
     animations: "disabled",

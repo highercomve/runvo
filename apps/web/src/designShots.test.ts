@@ -29,8 +29,10 @@ test("shots captures the same built app and fixture twice", async () => {
         expect(first.pictures).toContainEqual(expect.objectContaining({ file: `42-inbox-empty-${width}-${theme}.webp`, width, theme }));
       }
     }
-    const inbox = "12-inbox-question-390-dark.webp";
-    expect(Buffer.from(await Bun.file(join(a, inbox)).arrayBuffer()).equals(Buffer.from(await Bun.file(join(b, inbox)).arrayBuffer()))).toBe(true);
+    for (const file of ["10-run-failed-390-light.webp", "10-run-failed-390-dark.webp", "11-run-waiting-390-light.webp", "11-run-waiting-390-dark.webp", "12-inbox-question-390-dark.webp"]) {
+      const matches = Buffer.from(await Bun.file(join(a, file)).arrayBuffer()).equals(Buffer.from(await Bun.file(join(b, file)).arrayBuffer()));
+      expect(matches, file).toBe(true);
+    }
     const total = first.pictures.reduce((size: number, { file }: { file: string }) => size + Bun.file(join(a, file)).size, 0);
     expect(total).toBeLessThanOrEqual(12_900_000);
   } finally {

@@ -6,6 +6,54 @@ import { chromium, type Page } from "@playwright/test";
 import { buildApp, captureViews, views } from "./shots";
 import { world } from "./world";
 
+test("phone pictures keep the sticky header at the top after a deferred scroll", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "runvo-scroll-shots-"));
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) => {
+      if (new URL(request.url).pathname === "/step") {
+        await Bun.sleep(300);
+        return new Response("Publish");
+      }
+      return new Response(
+        `<html><body style="margin: 0"><header style="position: sticky; top: 0; background: teal">Trail guide</header>
+         <main style="padding-top: 650px; min-height: 1500px"><h1>Publish</h1></main></body></html>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      );
+    },
+  });
+  try {
+    const browser = await chromium.launch();
+    try {
+      const origin = new URL(server.url).origin;
+      const view = { name: "settled", path: "/", shows: "Publish step", phoneOnly: true, guest: true, ready: (page: Page) => page.getByRole("heading").waitFor() };
+      const deferred = {
+        ...view,
+        name: "deferred",
+        ready: async (page: Page) => {
+          await view.ready(page);
+          await page.evaluate(() => {
+            void fetch("/step").then(() => requestAnimationFrame(() => document.querySelector("h1")?.scrollIntoView()));
+          });
+        },
+      };
+      const out = join(folder, "pictures");
+      await captureViews(browser, [view, deferred], { origin, firstUse: origin, cookie: "" }, folder, out);
+      for (const theme of ["light", "dark"]) {
+        const settled = await Bun.file(join(out, `01-settled-390-${theme}.webp`)).arrayBuffer();
+        const late = await Bun.file(join(out, `02-deferred-390-${theme}.webp`)).arrayBuffer();
+        expect(Buffer.from(late).equals(Buffer.from(settled)), theme).toBe(true);
+      }
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    server.stop();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
 test("an interrupted capture is named and later pictures still save; an all-missing round fails", async () => {
   const folder = await mkdtemp(join(tmpdir(), "runvo-interrupted-shots-"));
   const server = Bun.serve({
