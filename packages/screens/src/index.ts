@@ -15,6 +15,7 @@ export {
   groupFailFast,
   MAX_TEXT_PREVIEW_BYTES,
   summarizeGroup,
+  workspaceUrl,
 } from "./drawing";
 export { type EditorInput, openEditor } from "./editor";
 export { openHome } from "./home";

@@ -1,5 +1,5 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { buttonName, id, memoryState, memoryText, modelLevels, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
+import { buttonName, id, memoryState, memoryText, modelChoice, modelLevels, onModelLimit, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -45,6 +45,7 @@ export const inputs = {
     id: run,
     button: z.union([buttonName, z.enum(["explain_failure", "stop_explanation"])]),
     repair: z.strictObject({ agent: z.string().min(1), model: z.string().min(1).optional(), effort: z.string().min(1).optional(), note: z.string().max(16_000).optional() }).optional(),
+    nextModel: modelChoice.optional(),
     failedAttempt: id<"attempt">().optional(),
     explanation: execution.optional(),
     step: stepName.optional(),
@@ -72,7 +73,7 @@ export const inputs = {
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.model_lists": none,
-  "agent.save_model_list": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), levels: modelLevels }),
+  "agent.save_model_list": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), levels: modelLevels, onLimit: onModelLimit.optional() }),
   "agent.delete_model_list": z.strictObject({ name: stepName }),
   "agent.saved": none,
   "agent.save": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), purpose: name.regex(/^[^\r\n]+$/), definition: savedAgentDefinition }),

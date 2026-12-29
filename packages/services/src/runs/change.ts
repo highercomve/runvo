@@ -250,6 +250,7 @@ export function addJobs(tx: Tx, clock: Clock, facts: RunFacts, jobs: RunJob[]) {
 function keyOf(job: RunJob, about: string): string {
   const version = "launchVersion" in job ? job.launchVersion : undefined;
   if (job.do === "agent_command") return [job.do, about, job.command.id].join(":");
+  if (job.do === "quota_pick") return [job.do, about, version, job.at].join(":");
   if (job.do === "agent_check_output") return [job.do, about, version, job.turn].join(":");
   return [job.do, about, "at" in job ? job.at : version].join(":");
 }

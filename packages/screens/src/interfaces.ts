@@ -85,7 +85,14 @@ type FieldBase = {
  * incomplete entries may also be present. Pass the map back to set(). */
 export type Field = FieldBase &
   (
-    | { kind: "model-pick"; value: string | c.ModelLevels | undefined; choices: Loaded<c.ModelList[]>; canEnable: boolean; draft?: { levels: c.ModelLevels; unchecked: string[] } }
+    | {
+        kind: "model-pick";
+        value: string | c.ModelLevels | undefined;
+        choices: Loaded<c.ModelList[]>;
+        canEnable: boolean;
+        onLimit?: c.OnModelLimit;
+        draft?: { levels: c.ModelLevels; unchecked: string[] };
+      }
     | { kind: "condition"; value: c.Condition | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
     | { kind: "choice"; value: string | undefined; choices: Loaded<api.Choice[]> }
     | { kind: "inputs"; value: c.Pipeline["inputs"] | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
@@ -137,7 +144,7 @@ export interface EditorScreen
 }
 export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
   pick(step?: c.StepName): void;
-  press(button: c.Button, basis: string, sendAgain?: boolean): void;
+  press(button: c.Button, basis: string, sendAgain?: boolean, nextModel?: c.ModelChoice): void;
   repair(step: c.StepName, basis: string, choice: c.RepairChoice): Promise<c.Result<null>>;
   explain(step: c.StepName, attempt: c.AttemptId, stop?: c.ExecutionId): Promise<c.Result<null>>;
   confirm(yes: boolean, sendAgain?: boolean): Promise<c.Result<null>>;

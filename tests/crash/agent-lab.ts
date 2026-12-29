@@ -19,6 +19,7 @@ const WAIT = 20_000;
 export class AgentLab extends WebLab {
   private readonly tag = `runvo-agent-crash-${this.installation}:local`;
   private readonly home = join(this.root, "claude");
+  private readonly codexHome = join(this.root, "codex");
   private readonly front = join(this.root, "front.sock");
   private readonly connections = new Set<Socket>();
   private readonly cut = join(this.root, "before-decision");
@@ -68,7 +69,14 @@ export class AgentLab extends WebLab {
   }
 
   override get env() {
-    return { ...super.env, RUNVO_AGENT_CLAUDE_IMAGE: this.tag, RUNVO_AGENT_CLAUDE_FOLDER: this.home, RUNVO_OUTSIDE_ADDRESSES: "" };
+    return {
+      ...super.env,
+      RUNVO_AGENT_CLAUDE_IMAGE: this.tag,
+      RUNVO_AGENT_CLAUDE_FOLDER: this.home,
+      RUNVO_AGENT_CODEX_IMAGE: this.tag,
+      RUNVO_AGENT_CODEX_FOLDER: this.codexHome,
+      RUNVO_OUTSIDE_ADDRESSES: "",
+    };
   }
 
   override async openDocker() {
@@ -86,9 +94,11 @@ export class AgentLab extends WebLab {
       return forward();
     };
     mkdirSync(this.home);
+    mkdirSync(this.codexHome);
     for (const [name, folder] of [
       ["run", this.env.RUNVO_RUN_DIR],
       ["agent-home-claude", this.home],
+      ["agent-home-codex", this.codexHome],
     ])
       await docker("volume", "create", ...this.labels, "--label", `runvo.volume=${name}`, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${folder}`, `${this.installation}-${name}`);
     await this.buildImage();
@@ -107,7 +117,13 @@ export class AgentLab extends WebLab {
   private async buildImage() {
     const out = join(this.root, "runvo");
     const built = await Bun.build({
-      entrypoints: ["apps/shim/src/index.ts", "apps/shim/src/ask.ts", "packages/agents/src/claude/models.ts", "packages/agents/src/claude/fake-claude.ts"].map((file) => join(repo, file)),
+      entrypoints: [
+        "apps/shim/src/index.ts",
+        "apps/shim/src/ask.ts",
+        "packages/agents/src/claude/models.ts",
+        "packages/agents/src/claude/fake-claude.ts",
+        "packages/agents/src/codex/fake-codex.ts",
+      ].map((file) => join(repo, file)),
       outdir: out,
       naming: "[name].js",
       target: "bun",
@@ -115,14 +131,37 @@ export class AgentLab extends WebLab {
     if (!built.success) throw new Error(built.logs.join("\n"));
     renameSync(join(out, "models.js"), join(out, "claude-models.js"));
     const claude = join(this.root, "claude.sh");
-    writeFileSync(claude, '#!/bin/sh\nexec /usr/local/bin/bun /opt/runvo/fake-claude.js "$@"\n', { mode: 0o755 });
+    writeFileSync(claude, '#!/bin/sh\nif [ "$1" = -p ] && [ "$2" = /usage ]; then echo "Current session: 5% used"; exit 0; fi\nexec /usr/local/bin/bun /opt/runvo/fake-claude.js "$@"\n', {
+      mode: 0o755,
+    });
+    const shim = join(this.root, "shim.sh");
+    writeFileSync(
+      shim,
+      '#!/bin/sh\nif ! grep -q \'"FAKE_HEARD":"quota-switch-crash"\' /run/runvo-shim/start.json; then exec /usr/local/bin/bun /opt/runvo/index.js "$@"; fi\n/usr/local/bin/bun /opt/runvo/index.js "$@"\nstatus=$?\nif [ -e /workspace/quota-old ]; then touch /workspace/c1-checkpoint-exited; while [ ! -e /workspace/c1-release ]; do sleep 0.1; done; fi\nexit "$status"\n',
+      { mode: 0o755 },
+    );
+    const codex = join(this.root, "codex.sh");
+    writeFileSync(codex, '#!/bin/sh\nif [ "$1" = login ]; then exit 0; fi\nif [ -f /workspace/quota-old ]; then exit 9; fi\nexec /usr/local/bin/bun /opt/runvo/fake-codex.js "$@"\n', { mode: 0o755 });
+    writeFileSync(
+      join(out, "codex-catalog.js"),
+      `
+const answer = {
+  account: { account: { type: "chatgpt", email: "codex@example.com" } },
+  models: { data: [{ model: "gpt", displayName: "GPT", description: "", supportedReasoningEfforts: [] }] },
+  usage: { rateLimits: { primary: { usedPercent: 10, windowDurationMins: 300 } } },
+};
+console.log(JSON.stringify(answer[process.argv[2]]));
+`,
+    );
     const base = await docker("create", "--pull=never", "--network", "none", ...this.labels, this.image, "true");
     try {
       await docker("cp", "-L", process.execPath, `${base}:/usr/local/bin/bun`);
       await docker("cp", out, `${base}:/opt/`);
       await docker("cp", claude, `${base}:/usr/local/bin/claude`);
+      await docker("cp", shim, `${base}:/opt/runvo/shim.sh`);
+      await docker("cp", codex, `${base}:/usr/local/bin/codex`);
       // The labels of the container become labels of the image.
-      await docker("commit", "--change", 'ENTRYPOINT ["/usr/local/bin/bun","/opt/runvo/index.js"]', base, this.tag);
+      await docker("commit", "--change", 'ENTRYPOINT ["/opt/runvo/shim.sh"]', base, this.tag);
     } finally {
       await docker("rm", base);
     }
@@ -169,13 +208,13 @@ export class AgentLab extends WebLab {
     }
   }
 
-  async signIn() {
-    const { terminal } = await this.call("agent.sign_in", { agent: "claude" });
-    this.login = join(this.home, "steps/login-1", terminal);
+  async signIn(agent = "claude") {
+    const { terminal } = await this.call("agent.sign_in", { agent });
+    if (agent === "claude") this.login = join(this.home, "steps/login-1", terminal);
     await until(
       "the sign-in",
       async () => {
-        const account = (await this.call("agent.list", {})).find(({ agent }) => agent === "claude");
+        const account = (await this.call("agent.list", {})).find((entry) => entry.agent === agent);
         if (account?.problem) throw new Error(account.problem);
         return account?.state === "ready" ? true : undefined;
       },
@@ -199,7 +238,7 @@ export class AgentLab extends WebLab {
   }
 
   /** Starts an agent that plays these turns, one for each message that it gets. */
-  async start(scenario: string, turns: string[], prompt = `Do ${scenario}.`): Promise<RunId> {
+  async start(scenario: string, turns: string[], prompt = `Do ${scenario}.`, model = "agent: claude"): Promise<RunId> {
     const { id: project } = await this.call("project.save", { name: `Crash ${scenario}` });
     const { id: pipeline } = await this.call("pipeline.save", {
       project,
@@ -208,7 +247,7 @@ name: Crash ${scenario}
 steps:
   - id: agent
     type: agent
-    agent: claude
+    ${model}
     prompt: ${JSON.stringify(prompt)}
     interaction: { permissions: ask }
     env: { FAKE_HEARD: "${scenario}", FAKE_TURNS: ${JSON.stringify(JSON.stringify(turns))} }

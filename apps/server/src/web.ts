@@ -243,6 +243,31 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       const events = live.follow(caller.value, wanted.data, after === null ? undefined : Number(after));
       return stream(events[Symbol.asyncIterator](), () => callerOf(false).ok, clock);
     }
+    const workspace = /^\/api\/workspace\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+    if (request.method === "GET" && workspace?.[1] && workspace[2]) {
+      const caller = callerOf(false);
+      if (!caller.ok) return answer(caller);
+      const result = services.runs.workspace(caller.value, workspace[1], workspace[2]);
+      if (!result.ok) return answer(result);
+      const chunks = result.value[Symbol.asyncIterator]();
+      const first = await chunks.next().catch(() => undefined);
+      if (!first || first.done) return answer(refuse("unavailable", "The workspace could not be read."));
+      let initial: string | undefined = first.value;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(out) {
+          if (initial !== undefined) {
+            out.enqueue(Buffer.from(initial, "base64"));
+            initial = undefined;
+            return;
+          }
+          const part = await chunks.next();
+          if (part.done) out.close();
+          else out.enqueue(Buffer.from(part.value, "base64"));
+        },
+        cancel: () => void chunks.return?.(),
+      });
+      return new Response(body, { headers: { "content-type": "application/x-tar", "content-disposition": `attachment; filename="workspace-${workspace[2]}.tar"`, "cache-control": "no-store" } });
+    }
     if (url.pathname.startsWith("/api/files/")) {
       const caller = callerOf(false);
       if (!caller.ok) return answer(caller);

@@ -7,7 +7,7 @@ import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
 import { spaceToFree } from "../retention";
 import { formatStartedBy } from "../triggers";
-import { approvalResults } from "./change";
+import { approvalResults, lastThatRan } from "./change";
 import { explanationView, knownFailure, repairDefault } from "./explainer";
 
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
@@ -170,6 +170,33 @@ function stepView(
   const explain = attempt ? explanationView(tx, run, attempt, executions, agents, plain) : undefined;
   const choice = attempt?.modelPick?.choice;
   const cli = choice?.agent ?? (step.type === "agent" ? step.agent : undefined);
+  const quotaChanges = facts.attempts.flatMap((next) => {
+    if (next.step !== step.id || !next.quotaFrom) return [];
+    const old = facts.attempts.find(({ id }) => id === next.quotaFrom);
+    const from = old?.agent?.model ?? old?.modelPick?.choice?.model;
+    const to = next.agent?.model ?? next.modelPick?.choice?.model;
+    if (!old || !from || !to) return [];
+    const execution = lastThatRan(tx, old.id);
+    const files =
+      step.type === "agent" &&
+      step.workspace !== "none" &&
+      step.workspace !== "read_only" &&
+      old.resumeUntil !== undefined &&
+      !old.filesReleased &&
+      execution &&
+      !execution.filesGone &&
+      !execution.facts?.filesUnsafe;
+    return [
+      {
+        attempt: old.id,
+        execution: execution?.id,
+        ...(files && { files: true as const }),
+        from: mask(from),
+        to: mask(to),
+        started: own.some(({ attempt, observedRunning }) => attempt === next.id && observedRunning),
+      },
+    ];
+  });
   const reason =
     (signIn && signIn.tool ? signIn.text : undefined) ??
     (signIn && cli ? `Sign in to ${agents?.facts(cli).name ?? cli}. Then this step starts.` : undefined) ??
@@ -180,6 +207,7 @@ function stepView(
   return {
     name: step.id,
     ...(attempt && { attempt: attempt.id }),
+    ...(quotaChanges.length > 0 && { quotaChanges }),
     ...(attempt?.modelPick && {
       modelPick: { choice: choice && { agent: mask(choice.agent), model: mask(choice.model), effort: choice.effort && mask(choice.effort) }, reasons: attempt.modelPick.reasons.map(mask) },
     }),

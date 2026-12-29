@@ -4,6 +4,8 @@ import {
   type AgentJob,
   type Attempt,
   type AttemptId,
+  automaticQuotaPick,
+  canChangeModel,
   type ExecutionId,
   type FileId,
   FOOTER_RUNNER_UPDATE,
@@ -35,7 +37,7 @@ import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatR
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec, reuseCandidates } from "./launch";
-import { allowsAgentLogin, approvalLoginChanged, pickForAttempt, refreshPickUsage } from "./modelPick";
+import { allowsAgentLogin, approvalLoginChanged, pickAfterQuota, pickForAttempt, quotaLogins, refreshPickUsage } from "./modelPick";
 
 const TICK = 500;
 const LEASE_SECONDS = 10;
@@ -81,7 +83,7 @@ const REFUSED = {
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
 /** A job that is being worked on. `done` ends it together with what it changes. */
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
-type StepJob = Exclude<RunJob["do"], "look_again" | "pick_model" | "expire_resume" | "expire_approval" | "publish" | AgentJob["do"]>;
+type StepJob = Exclude<RunJob["do"], "look_again" | "pick_model" | "quota_pick" | "expire_resume" | "expire_approval" | "publish" | AgentJob["do"]>;
 type AgentWork = Extract<RunJob, { do: AgentJob["do"] }>;
 
 /** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
@@ -656,7 +658,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!current) return task.done();
     const allowed = () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
     if (!allowed() || current.run.facts.restart || current.run.facts.restarting) return task.again(SOON);
-    await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending));
+    await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending), quotaLogins(current.run, current.step.id, clock.now()));
     if (!allowed()) return task.again(SOON);
     task.done((tx) => {
       const fresh = pending(tx);
@@ -666,6 +668,38 @@ export function makeWork(ports: Ports, all: () => Services) {
       apply(tx, clock, run.id, { is: "model_picked", attempt: attempt.id, at: job.at, pick });
       if (pending(tx)) tx.jobs.add({ key, run: run.id, notBefore: clock.now() + SOON, job });
     });
+  }
+
+  async function selectAfterQuota(runId: Row<"runs">["id"], job: Extract<RunJob, { do: "quota_pick" }>, task: Task) {
+    const pending = (tx: ReadTx) => {
+      const run = tx.table("runs").get(runId);
+      if (!run || run.facts.wantStop || run.queueState === "waiting") return;
+      const attempt = run.facts.attempts.find(({ id }) => id === job.attempt);
+      if (!attempt?.quotaReached || attempt.quotaReached.offer || !canChangeModel(run.facts, attempt) || attempt.launchVersion !== job.launchVersion || attempt.quotaReached.until <= clock.now())
+        return;
+      const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
+      if (step?.type === "agent" && run.facts.attempts.findLast(({ step: id }) => id === step.id)?.id === attempt.id) return { run, attempt, step };
+    };
+    const current = store.read(pending);
+    if (!current) return task.done();
+    const allowed = () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
+    if (!allowed()) return task.again(SOON);
+    if (automaticQuotaPick(current.run.facts, current.attempt, clock.now()))
+      await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending), quotaLogins(current.run, current.step.id, clock.now(), current.attempt));
+    if (!allowed()) return task.again(SOON);
+    let switched = false;
+    task.done((tx) => {
+      const fresh = pending(tx);
+      if (!fresh) return;
+      const { run, attempt } = fresh;
+      const { choices = [], nextReset, ...pick } = pickAfterQuota(tx, run, attempt, ports.agents, clock.now());
+      apply(tx, clock, run.id, { is: "quota_choices", attempt: attempt.id, pick, choices, nextReset });
+      switched = !!tx
+        .table("runs")
+        .get(run.id)
+        ?.facts.attempts.some(({ quotaFrom }) => quotaFrom === attempt.id);
+    });
+    if (switched) reached("server.quota_switch_saved");
   }
 
   async function perform({ run, job, key, tries }: Taken, task: Task): Promise<void> {
@@ -682,6 +716,8 @@ export function makeWork(ports: Ports, all: () => Services) {
         return sendWebhook(ports, job, task);
       case "push":
         return sendPush(ports, job.batch, task);
+      case "quota_pick":
+        return run ? selectAfterQuota(run, job, task) : task.done();
       case "pick_model":
         return run ? selectModel(run, job, key, task) : task.done();
       case "look_again":

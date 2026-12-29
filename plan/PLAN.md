@@ -273,8 +273,7 @@ quota works the same way and wakes by itself. A **permission** is different: the
   run page shows tool calls, turns and, where the CLI reports them, tokens, per step and per run.
 - When a login expires: only steps on that login are checkpointed, and one message links to signing in again for exactly that login. They
   continue afterwards. The app warns some days before an expiry it can see.
-- When a subscription window is used up: the step is checkpointed and waits for the reset, or the owner taps another agent. A switch is a **new attempt
-  with a new conversation**. The owner chooses *clean files* (default) or *keep the files as they are*, sees what the first agent already did, and is warned that the second may repeat it. In a "run as trusted" run, switching needs that approval again, in the app, since login and hosts change.
+- When a subscription window is used up, the step checkpoints and waits by default, and a model list or inline levels can opt in to up to three fresh attempts on clean input files with new conversations when another eligible login is available and the reset is unknown or more than 30 minutes away. The owner can also choose another available model while waiting, and must confirm any automatic switch that could repeat outside work, with choices limited to the logins named in a trusted-run approval.
 - Provider terms, with check dates and an off switch each: CONTRACTS 10.
 
 - **Models and effort levels always come from the CLI**, for the login in use; the app contains no list of its own (owner's decision, draft 60). *Tested in M0:* all five CLIs give one in under two seconds. The driver asks after each sign-in, once a day, after an update of the CLI, and with "Ask again" in the editor; the answer is stored with its time and used while the CLI can't be asked.

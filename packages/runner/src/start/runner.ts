@@ -709,6 +709,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       await files.remove({ files: which });
       return null;
     },
+    async *read_workspace(execution) {
+      if (journal.noted("lock") || !isOver(execution)) throw new Refused(404, "The workspace is unavailable.");
+      yield* files.workspace(execution);
+    },
     read_artifact: (file) => files.artifact(file),
     cleanup(execution, _disposition, keep) {
       const clean = (cleanups.get(execution) ?? Promise.resolve()).catch(() => {}).then(() => cleanup(execution, keep));

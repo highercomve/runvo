@@ -706,3 +706,28 @@ test("a pipeline can refresh the list used by a saved agent and retry when the l
     screen.close();
   }
 });
+
+test("an inline model list edits and restores the quota policy in YAML", async () => {
+  const screen = openEditor(
+    fakeClient({
+      "agent.model_lists": () => ok([{ name: "building", version: 1, levels: [[{ agent: "codex", model: "gpt" }]] }]),
+    }),
+    device(),
+    { project, yaml: yaml.replace("agent: codex", "pick_from: [[{agent: codex, model: gpt}]]") },
+  );
+  try {
+    await flush();
+    screen.pick("review");
+    screen.set("on_limit", "next");
+    expect(screen.now().fields.find(({ name }) => name === "pick_from")).toMatchObject({ onLimit: "next" });
+    expect(screen.now().yaml).toContain("on_limit: next");
+    screen.set("model_mode", "one");
+    expect(screen.now().yaml).not.toContain("on_limit");
+    screen.set("model_mode", "automatic");
+    expect(screen.now().yaml).toContain("on_limit: next");
+    screen.set("pick_from", "building");
+    expect(screen.now().yaml).not.toContain("on_limit");
+  } finally {
+    screen.close();
+  }
+});

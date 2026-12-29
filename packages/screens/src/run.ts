@@ -85,7 +85,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
 
   const stopView = view.changed(update);
 
-  const sendPress = async (button: c.Button, basis: string, sendAgain?: boolean): Promise<c.Result<null>> => {
+  const sendPress = async (button: c.Button, basis: string, sendAgain?: boolean, nextModel?: c.ModelChoice): Promise<c.Result<null>> => {
     const stop = isStopButton(button);
     if (stop ? stopping : busy) return ok(null);
     if (stop) setStopping(true);
@@ -97,6 +97,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         ...(button.step && { step: button.step }),
         basis,
         ...(sendAgain !== undefined && { sendAgain }),
+        ...(nextModel && { nextModel }),
       });
       if (!result.ok) {
         problems = result.problems;
@@ -123,7 +124,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
       pickedByPerson = true;
       update();
     },
-    press(button, basis, sendAgain) {
+    press(button, basis, sendAgain, nextModel) {
       const stop = isStopButton(button);
       if (stop ? stopping : busy) return;
       problems = [];
@@ -132,9 +133,9 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         update();
         return;
       }
-      if (sendAgain !== undefined) {
+      if (sendAgain !== undefined || nextModel) {
         update();
-        void sendPress(button, basis, sendAgain);
+        void sendPress(button, basis, sendAgain, nextModel);
         return;
       }
       const needsLostConfirm = button.name === "continue_anyway" && watched.value.steps.find((s) => s.name === button.step)?.state === "lost";

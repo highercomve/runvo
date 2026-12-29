@@ -1,9 +1,9 @@
 import type { Client } from "@runvo/client";
-import type { LoginId } from "@runvo/core";
+import type { LoginId, OnModelLimit } from "@runvo/core";
 import { type Field, showHiddenChars } from "@runvo/screens";
 import { useId } from "react";
 import { ProblemsList } from "./components";
-import { ModelLevels } from "./ModelLevels";
+import { ModelLevels, ModelLimit } from "./ModelLevels";
 import { useWatch } from "./useScreen";
 
 export function AutomaticModel({
@@ -13,6 +13,7 @@ export function AutomaticModel({
   onDraft,
   refreshUsage,
   onMode,
+  onLimit,
   onOpenAgents,
 }: {
   client: Client;
@@ -21,6 +22,7 @@ export function AutomaticModel({
   onDraft: (draft: NonNullable<Extract<Field, { kind: "model-pick" }>["draft"]>) => void;
   refreshUsage: (login: LoginId) => void;
   onMode: (mode: string) => void;
+  onLimit: (value: OnModelLimit) => void;
   onOpenAgents?: () => void;
 }) {
   const listId = useId();
@@ -86,6 +88,7 @@ export function AutomaticModel({
               refreshUsage={refreshUsage}
             />
           ) : null}
+          {Array.isArray(value) ? <ModelLimit value={field.onLimit} onChange={onLimit} /> : null}
         </>
       ) : null}
       {field.problem ? (

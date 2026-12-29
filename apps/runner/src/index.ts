@@ -106,7 +106,7 @@ async function start(): Promise<RunnerRequests> {
     containers,
     images: makeImages(settings),
     networks: makeNetworks(settings, connectProxy(settings.proxySocket), Date.now, env.RUNVO_OUTSIDE_FILE),
-    files: makeStepFiles(settings, containers.helper),
+    files: makeStepFiles(settings, containers.helper, containers.archiveWorkspace),
     disk: makeDisk(settings),
   };
   const gate = makeGate(parts);

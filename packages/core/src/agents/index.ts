@@ -438,6 +438,7 @@ function spool(change: Change, event: AgentSpoolEvent) {
     cutOff(change, "log_limit", facts.active && facts.lastActivity ? [facts.lastActivity] : []);
   } else if (event.is === "activity" && facts.active) {
     facts.lastActivity = event.activity.title;
+    if (["tool_call", "mcp_call", "command", "file_edit", "search", "subagent"].includes(event.activity.kind)) facts.lastWork = event.activity.title;
     facts.lastTold = { kind: event.activity.kind, at: event.at };
     if (facts.sessionCheck && event.savedCall !== undefined) facts.sessionCheck = { ...facts.sessionCheck, call: event.savedCall };
   } else if (event.is === "asks" && !facts.result && !facts.requests.includes(event.ask)) {
