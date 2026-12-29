@@ -6,6 +6,7 @@ import { gitlabCodeHost } from "@runvo/connectors";
 import { DEFAULT_FOOTER, footerLine, id, type Result } from "@runvo/core";
 import { createBackup, createStore, openStore, openVault, prepareRestoredStore, verifyBackup } from "@runvo/db";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs } from "@runvo/fakes";
+import type { Store } from "@runvo/ports";
 import { makeServices } from "@runvo/services";
 import { realClock } from "./clock";
 import { serveHooks } from "./hooks";
@@ -17,7 +18,10 @@ const alice = { id: 1, username: "alice", bot: false, state: "active" };
 const bob = { id: 2, username: "bob", bot: false, state: "active" };
 const connected = { id: 3, username: "connected", bot: false, state: "active" };
 const sha = (n: number) => n.toString(16).padStart(40, "0");
+// GitLab gives the same moment in three forms.
 const time = "2026-12-28T12:00:00Z";
+const restTime = "2026-12-28T12:00:00.299Z";
+const hookTime = "2026-12-28 12:00:00 UTC";
 const title = "Build this change";
 const description = "An invented report";
 const upload = "/uploads/0123456789abcdef0123456789abcdef/diagram.png";
@@ -37,6 +41,8 @@ async function fixture(root: string, workspace: boolean) {
     available: true,
     editor: undefined as number | undefined,
     editorAt: time,
+    editors: undefined as number[] | undefined,
+    jobs: true,
     confidential: false,
     head: sha(23),
     comment,
@@ -59,7 +65,7 @@ async function fixture(root: string, workspace: boolean) {
       if (!facts.available || request.headers.get("private-token") !== token) return new Response(null, { status: 503 });
       const url = new URL(request.url);
       const project = "/api/v4/projects/5";
-      const subject = { id: 42, iid: 7, title, description: facts.description, author: alice, updated_at: time };
+      const subject = { id: 42, iid: 7, title, description: facts.description, author: alice, updated_at: restTime };
       if (url.pathname === "/api/v4/user") return Response.json(connected);
       if (url.pathname === `/api/v4/projects/${encodeURIComponent(path)}`) return Response.json({ id: facts.project });
       if (url.pathname === `${project}/merge_requests/7`) return Response.json({ ...subject, target_project_id: 5, source_project_id: facts.source, source_branch: "feature", sha: facts.head });
@@ -92,7 +98,12 @@ async function fixture(root: string, workspace: boolean) {
           });
         }
         if (variables.path !== path || variables.iid !== "7" || !query.includes("filter: ONLY_ACTIVITY")) return Response.json({ errors: [{ message: "Expected subject activity" }] });
-        const edited = facts.editor ? [{ system: true, createdAt: facts.editorAt, systemNoteMetadata: { action: "description" }, author: { id: `gid://gitlab/User/${facts.editor}` } }] : [];
+        const edited = (facts.editors ?? (facts.editor ? [facts.editor] : [])).map((editor) => ({
+          system: true,
+          createdAt: facts.editorAt,
+          systemNoteMetadata: { action: "description" },
+          author: { id: `gid://gitlab/User/${editor}` },
+        }));
         const notes = { nodes: edited, pageInfo: { hasNextPage: false } };
         return Response.json({
           data: {
@@ -111,8 +122,18 @@ async function fixture(root: string, workspace: boolean) {
   createStore(db, "gitlab-test", 0);
   const store = openStore(db, "gitlab-test", 0);
   const vault = value(openVault(store, keys));
+  const saving: Store = {
+    ...store,
+    change: (work) =>
+      store.change((tx) => {
+        const add = () => {
+          throw new Error("The disk is full.");
+        };
+        return work(facts.jobs ? tx : { ...tx, jobs: { ...tx.jobs, add } });
+      }),
+  };
   const ports = {
-    store,
+    store: saving,
     clock,
     vault,
     gitlab: { connect: (_address: string, token?: string, unavailable?: () => void) => gitlabCodeHost.connect(local, token, unavailable) },
@@ -192,7 +213,7 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
       ),
     );
   const base = { project: { id: 5, path_with_namespace: path, web_url: `${address}/${path}` }, user: alice };
-  const subject = { id: 42, iid: 7, author_id: 1, title, description, updated_at: time, last_edited_at: null, last_edited_by_id: null };
+  const subject = { id: 42, iid: 7, author_id: 1, title, description, updated_at: hookTime, last_edited_at: null, last_edited_by_id: null };
   const mr = (n: number, action = "open") => ({
     ...base,
     object_kind: "merge_request",
@@ -217,7 +238,7 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
       action: "create",
       author_id: 1,
       note: facts.comment,
-      updated_at: time,
+      updated_at: hookTime,
     },
   });
   const issue = () => ({ ...base, object_kind: "issue", object_attributes: { ...subject, action: "open", confidential: true } });
@@ -598,15 +619,26 @@ test("GitLab verifies image rewrites and starts unedited diff and discussion not
     }
   }));
 
-test("GitLab holds an ambiguous same-second subject edit", () =>
+test("GitLab holds a subject that two people edited in the same second", () =>
   use(async (f) => {
     const t = await f.save();
     f.facts.head = sha(2);
-    f.facts.editor = 2;
-    f.facts.editorAt = "2026-12-28T12:00:00.500Z";
+    f.facts.editors = [1, 2];
     const start = await f.accept(t.id, t.credential, f.mr(2));
     await f.dispatch(start);
     expect(f.row(start)).toMatchObject({ state: "held", reason: "GitLab did not identify the last editor." });
+  }));
+
+test("GitLab saves a delivery and its job together or not at all", () =>
+  use(async (f) => {
+    const t = await f.save();
+    f.facts.jobs = false;
+    expect((await f.send(t.id, t.credential, f.mr(23))).status).toBeGreaterThanOrEqual(500);
+    expect(f.store.read((tx) => [tx.table("start_requests").find().length, tx.table("trigger_events").find().length])).toEqual([0, 0]);
+    f.facts.jobs = true;
+    const start = await f.accept(t.id, t.credential, f.mr(23));
+    await f.dispatch(start);
+    expect(f.row(start)?.state).toBe("started");
   }));
 
 test("GitLab skips a merge request on another branch, also during a pause and without asking GitLab", () =>
@@ -661,7 +693,6 @@ test("GitLab verifies the editor of the exact edited comment text", () =>
   use(async (f) => {
     const t = await f.save({ filter: { kinds: ["comment"], actions: ["edited"] }, paths: { text: "comment.text" } });
     f.facts.noteEditor = 2;
-    f.facts.noteTime = "2026-12-28T12:00:00.500Z";
     const edited = () => {
       const body = f.note();
       return { ...body, object_attributes: { ...body.object_attributes, action: "update" } };
