@@ -172,7 +172,15 @@ function endOf(bytes: Buffer, limit: number): string {
 }
 
 /** Walk back through the stored, already masked log. Byte limits apply after masking too. */
-export async function tail(logs: Ports["logs"], row: Execution | undefined, activities: Row<"activities">[], hide: (text: string) => string, limit = LOG_BYTES, lineLimit = Infinity): Promise<Tail> {
+export async function tail(
+  logs: Ports["logs"],
+  row: Execution | undefined,
+  activities: Row<"activities">[],
+  hide: (text: string) => string,
+  limit = LOG_BYTES,
+  lineLimit = Infinity,
+  first: "activity" | "container" = "activity",
+): Promise<Tail> {
   const lines: TailLine[] = [];
   let left = limit;
   let before = row && !row.logDeleted ? row.position : 0;
@@ -192,17 +200,20 @@ export async function tail(logs: Ports["logs"], row: Execution | undefined, acti
       left -= bytes.length + 1;
     }
   };
-  for (const { activity } of activities.toReversed()) {
-    if (!left || lines.length >= lineLimit) {
-      missing = true;
-      break;
+  const addActivity = () => {
+    for (const { activity } of activities.toReversed()) {
+      if (!left || lines.length >= lineLimit) {
+        missing = true;
+        break;
+      }
+      for (const entry of [activity.result, activity.input, activity.title]) {
+        if (entry === undefined) continue;
+        const value = typeof entry === "string" ? entry : JSON.stringify(entry);
+        for (const line of value.split("\n").reverse()) add(line, activity.begin);
+      }
     }
-    for (const entry of [activity.result, activity.input, activity.title]) {
-      if (entry === undefined) continue;
-      const value = typeof entry === "string" ? entry : JSON.stringify(entry);
-      for (const line of value.split("\n").reverse()) add(line, activity.begin);
-    }
-  }
+  };
+  if (first === "activity") addActivity();
   while (row && before > 0 && left > 0 && lines.length < lineLimit) {
     const from = Math.max(0, before - 32);
     const batch = await logs.read(row.id, from, before - from);
@@ -210,6 +221,7 @@ export async function tail(logs: Ports["logs"], row: Execution | undefined, acti
     before = from;
     for (const line of batch.reverse()) add(line.text, line.at);
   }
+  if (first === "container") addActivity();
   const note = [
     row?.logMissing,
     (!row || row.logDeleted) && "The container log is unavailable.",

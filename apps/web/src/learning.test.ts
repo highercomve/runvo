@@ -151,11 +151,14 @@ test.each([360, 1400])(
       await bundle.getByText("Read 2 runs in Project Site.").waitFor();
       expect(await bundle.getByRole("button", { name: /Open run/ }).count()).toBe(2);
       expect(await fits()).toBe(true);
+      learning.lastRun = learning.last;
       learning.lastRunAt = at;
       learning.last = { at: at + 24 * 3_600_000, state: "skipped", runs: 0, suggestions: [], reason: "There are no new trusted runs or reviews to read." };
       await page.goto(new URL(`/projects/${project}/knowledge`, server.url).href);
       await card.getByText(`Last learning run ${finish}`, { exact: true }).waitFor();
       await card.getByText("There are no new trusted runs or reviews to read.", { exact: true }).waitFor();
+      expect(await card.getByText("Read 2 runs.", { exact: true }).count()).toBe(1);
+      expect(await card.getByRole("list", { name: "Suggestions" }).getByRole("listitem").allTextContents()).toEqual(suggestions.map(({ title }) => title));
       expect(await toggle.isChecked()).toBe(true);
       await toggle.press("Space");
       const save = card.getByRole("button", { name: "Save learning settings" });

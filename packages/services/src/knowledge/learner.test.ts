@@ -142,6 +142,92 @@ test("the schedule does not launch again after manual learning that day, even wi
   expect(lab.helpers()).toHaveLength(1);
 });
 
+test("the learning card uses the launch time and keeps the run summary after a scheduled skip", async () => {
+  let source: RunId | undefined;
+  let launchedAt: number | undefined;
+  let refusals = 0;
+  let busy = true;
+  const lab = await setup({
+    reply: () => (source ? useRun(source) : empty),
+    backend: (backend) => ({
+      async launch(spec) {
+        if (spec.kind === "learner") {
+          if (busy) {
+            refusals++;
+            return { admitted: false, why: "blocked", again: true };
+          }
+          launchedAt = lab.clock.now();
+        }
+        return backend.launch(spec);
+      },
+    }),
+  });
+  source = await lab.run();
+  take(await lab.config(settings));
+  const queuedAt = lab.clock.now();
+  take(await lab.start());
+  await lab.until(() => refusals > 0);
+  lab.clock.pass(310_000);
+  busy = false;
+  await lab.until(lab.finished);
+  expect(launchedAt).toBeGreaterThanOrEqual(queuedAt + 310_000);
+  const { last } = await lab.view();
+  expect(last).toMatchObject({ at: launchedAt, state: "done", runs: 1, suggestions: [{ title: "Keep the cache" }] });
+  await lab.until(lab.cleaned);
+  const due = (await lab.view()).nextAt;
+  if (due === undefined) throw new Error("No scheduled time");
+  lab.clock.pass(due - lab.clock.now());
+  await lab.until(() => lab.last()?.state === "skipped");
+  expect(await lab.view()).toMatchObject({
+    last: { state: "skipped", reason: "There are no new trusted runs or reviews to read." },
+    lastRunAt: launchedAt,
+    lastRun: last,
+  });
+  lab.store.change((tx) => {
+    const learners = tx.table("learners");
+    const learner = learners.get(lab.site);
+    const sessions = tx.table("learning_sessions");
+    const session = last?.id && sessions.get(last.id);
+    if (!learner || !session) throw new Error("No learning session");
+    learners.replace(learner, { ...learner, lastRunId: undefined });
+    sessions.replace(session, { ...session, result: { ...session.result, at: queuedAt } });
+  });
+  expect((await lab.view()).lastRun).toEqual(last);
+});
+
+test.each(["suggested", "project lesson in use", "global lesson in use"])("learning does not repeat a %s", async (state) => {
+  let source: RunId | undefined;
+  const lab = await setup({ reply: () => (source ? useRun(source) : empty) });
+  source = await lab.run();
+  take(await lab.config(settings));
+  if (state === "suggested") {
+    take(await lab.start());
+    await lab.until(lab.finished);
+    expect(await lab.inbox()).toMatchObject([{ title: "Keep the cache" }]);
+    await lab.until(lab.cleaned);
+    source = await lab.run();
+    lab.passDay();
+  } else {
+    const { title, body, appliesWhen } = lesson(source);
+    take(await lab.services().knowledge["knowledge.save"](who, { project: state === "global lesson in use" ? null : lab.site, entry: { title, body, appliesWhen } }, lab.next()));
+    take(await lab.start());
+  }
+  await lab.until(() => lab.helpers().length === (state === "suggested" ? 2 : 1) && lab.finished());
+  expect(lab.last()).toMatchObject({ state: "done", suggestions: [] });
+  expect((await lab.inbox()).map(({ title }) => title)).toEqual(state === "suggested" ? ["Keep the cache"] : []);
+});
+
+test("learning uses the model list the owner chose", async () => {
+  const lab = await setup();
+  take(await lab.services().agents["agent.save_model_list"](who, { name: "Default", levels: [[{ agent: "claude", model: "ordinary" }]] }, lab.next()));
+  take(await lab.services().agents["agent.save_model_list"](who, { name: "Review", levels: [[{ agent: "claude", model: "best" }]] }, lab.next()));
+  await lab.run();
+  take(await lab.config({ ...settings, choice: { kind: "list", name: "Review" } }));
+  take(await lab.start());
+  await lab.until(lab.finished);
+  expect(lab.helpers().map(({ spec }) => spec.agent?.model)).toEqual(["best"]);
+});
+
 test("an approved Inbox lesson reaches the learner only after its source run finishes", async () => {
   const question = "Go on?";
   const entry = { title: "Cache isolation", appliesWhen: "For builds", body: "Keep the review cache separate." };
@@ -247,6 +333,23 @@ test.each(["bad form", "made-up run", "made-up lesson", "too many"])("rejects an
     },
   });
   run = await lab.run();
+  take(await lab.config(settings));
+  take(await lab.start());
+  await lab.until(lab.finished);
+  expect(lab.last()).toMatchObject({ state: "failed", reason: "The learner gave an answer that could not be used.", suggestions: [] });
+  expect(await lab.inbox()).toEqual([]);
+});
+
+test.each(["title", "appliesWhen", "body", "kind"] as const)("rejects an entire answer if a lesson is missing %s", async (field) => {
+  let source: RunId | undefined;
+  const lab = await setup({
+    reply: () => {
+      if (!source) throw new Error("No run");
+      const incomplete = { ...lesson(source, "Incomplete lesson"), [field]: undefined };
+      return JSON.stringify({ suggestions: [lesson(source), incomplete] });
+    },
+  });
+  source = await lab.run();
   take(await lab.config(settings));
   take(await lab.start());
   await lab.until(lab.finished);
@@ -560,6 +663,52 @@ test("a failure already repaired yesterday stays out after another success", asy
   await lab.run();
   const second = await learningEvidence(lab, lab.site, first?.through ?? 0, () => true);
   expect(second?.text).not.toContain(failed);
+});
+
+test("learning includes a failed step repaired by a later attempt in the same run", async () => {
+  const lab = await setup();
+  const pipe = take(await lab.services().pipelines["pipeline.save"](who, { project: lab.site, yaml: pipeline(script("build", "    retry: 1\n")) }, lab.next())).id;
+  const run = await lab.run(pipe);
+  expect(lab.facts(run).attempts.map(({ state }) => state)).toEqual(["failed", "succeeded"]);
+  const evidence = await learningEvidence(lab, lab.site, 0, () => true);
+  expect(evidence?.runs).toEqual([run]);
+  expect(evidence?.text).toContain('"type":"repaired step","step":"build"');
+  expect(evidence?.text).toContain('"repair":"later attempt"');
+});
+
+test("repaired-agent evidence keeps the failed container log ending despite crowded activity", async () => {
+  let repaired = false;
+  const lab = await setup({ think: (_, step) => (step === "compile" && !repaired ? { holds: true } : {}) });
+  const pipe = take(await lab.services().pipelines["pipeline.save"](who, { project: lab.site, yaml: pipeline(agent("compile")) }, lab.next())).id;
+  const pending = lab.run(pipe);
+  const row = () => lab.rows().find(({ step }) => step === "compile");
+  await lab.until(() => {
+    const running = row();
+    return !!running && !!lab.runner.shims.get(running.id)?.events.some(({ is }) => is === "turn_began");
+  });
+  const failed = row();
+  const shim = failed && lab.runner.shims.get(failed.id);
+  const began = shim?.events.find(({ is }) => is === "turn_began");
+  if (!failed || !shim || began?.is !== "turn_began") throw new Error("No agent turn");
+  for (let index = 0; index < 30; index++) {
+    const title = `Command ${index}`;
+    shim.emit({ is: "activity", activity: { id: title, title, kind: "command", status: "done", begin: lab.clock.now(), input: "Input", result: "Result" } });
+  }
+  const attempt = id<"attempt">().parse(failed.attempt);
+  await lab.until(() => lab.store.read((tx) => tx.table("activities").find({ attempt }).length === 30));
+  const lastLine = "Build stopped because the dependency cache was missing.";
+  lab.runner.say(failed.id, lastLine);
+  shim.emit({ is: "turn_ended", turn: began.turn, how: "timeout", calls: { total: 30, open: [], failed: [] }, used: { calls: 30, milliseconds: 0 } });
+  lab.runner.end(failed.id, { success: false });
+  const failedRun = await pending;
+  expect(lab.facts(failedRun).state).toBe("failed");
+  repaired = true;
+  const repairedRun = await lab.run(pipe);
+  expect(lab.facts(repairedRun).state).toBe("succeeded");
+  const evidence = await learningEvidence(lab, lab.site, 0, () => true);
+  const record = evidence?.text.split("\n").find((line) => line.includes('"type":"repaired step","step":"compile"'));
+  expect(record).toContain(lastLine);
+  expect(record).toContain("Earlier log lines, activity or parts of lines are missing.");
 });
 
 test("an Inbox page keeps the entire learning bundle together at its boundary", async () => {

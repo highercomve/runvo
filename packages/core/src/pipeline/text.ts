@@ -362,6 +362,8 @@ function validateAndCompile(data: Pipeline, locate: Locate, draft?: boolean): Re
   const allSteps = new Map<StepName, Step>();
   const allGroupIds = new Set<StepName>();
   const stepPaths = new Map<string, (string | number)[]>();
+  const compiledSteps: Compiled["steps"] = [];
+  let prevLayer: StepName[] = [];
 
   data.steps.forEach((item, i) => {
     stepPaths.set(item.id, ["steps", i]);
@@ -380,11 +382,27 @@ function validateAndCompile(data: Pipeline, locate: Locate, draft?: boolean): Re
           seenIds.add(sub.id);
         }
         allSteps.set(sub.id, sub);
+        compiledSteps.push({ step: sub, after: prevLayer, group: item.id });
       });
+      prevLayer = item.parallel.map(({ id }) => id);
     } else {
       allSteps.set(item.id, item);
+      compiledSteps.push({ step: item, after: prevLayer });
+      prevLayer = [item.id];
     }
   });
+
+  const expanded = expandFixes({ pipeline: data, steps: compiledSteps }, draft);
+  const repairSteps = new Map<string, StepName[]>();
+  if (expanded.ok) {
+    for (const { step, repair } of expanded.value.steps) {
+      if (!repair) continue;
+      allSteps.set(step.id, step);
+      const repairs = repairSteps.get(repair.of) ?? [];
+      repairs.push(step.id);
+      repairSteps.set(repair.of, repairs);
+    }
+  }
 
   const emptySet = new Set<StepName>();
   const topCtx: CheckContext = { locate, declaredInputs, earlierSteps: emptySet, allSteps, groupMembers: emptySet, allGroupIds, problems, draft };
@@ -397,9 +415,10 @@ function validateAndCompile(data: Pipeline, locate: Locate, draft?: boolean): Re
   }
 
   const earlierSteps = new Set<StepName>();
-  let prevLayer: StepName[] = [];
-  const compiledSteps: Compiled["steps"] = [];
-
+  const finished = (id: StepName) => {
+    earlierSteps.add(id);
+    for (const repair of repairSteps.get(id) ?? []) earlierSteps.add(repair);
+  };
   data.steps.forEach((item, i) => {
     if (isGroup(item)) {
       const members = new Set<StepName>(item.parallel.map((s) => s.id));
@@ -421,21 +440,17 @@ function validateAndCompile(data: Pipeline, locate: Locate, draft?: boolean): Re
           }
         }
         checkStep(groupCtx, sub, ["steps", i, "parallel", j], true);
-        compiledSteps.push({ step: sub, after: [...prevLayer], group: item.id });
       });
-      for (const m of members) earlierSteps.add(m);
-      prevLayer = item.parallel.map((s) => s.id);
+      for (const m of members) finished(m);
+      for (const repair of repairSteps.get(item.id) ?? []) earlierSteps.add(repair);
     } else {
       const stepCtx: CheckContext = { locate, declaredInputs, earlierSteps, allSteps, groupMembers: emptySet, allGroupIds, problems, draft };
       checkStep(stepCtx, item, ["steps", i], false);
-      compiledSteps.push({ step: item, after: [...prevLayer] });
-      earlierSteps.add(item.id);
-      prevLayer = [item.id];
+      finished(item.id);
     }
   });
 
   if (problems.length > 0) return { ok: false, problems };
-  const expanded = expandFixes({ pipeline: data, steps: compiledSteps }, draft);
   if (expanded.ok) return expanded;
   return {
     ok: false,

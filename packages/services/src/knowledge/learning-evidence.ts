@@ -287,12 +287,15 @@ export async function learningEvidence({ store, vault, logs, clock }: Pick<Ports
           source: executionOf(tx, failedAttempt),
           activity: tx.table("activities").find({ attempt: failedAttempt }),
         }));
-      const end = log && (await tail(logs, log.source, log.activity, localMask, 6000, 80).catch(unreadableTail));
-      const lines = end?.lines.toReversed().flatMap(({ text }) => {
-        if (!text.includes(UNREADABLE)) return [text];
-        hidden++;
-        return [];
-      });
+      const end = log && (await tail(logs, log.source, log.activity, localMask, 6000, 80, "container").catch(unreadableTail));
+      const lines = end?.lines
+        .toReversed()
+        .sort((a, b) => b.at - a.at)
+        .flatMap(({ text }) => {
+          if (!text.includes(UNREADABLE)) return [text];
+          hidden++;
+          return [];
+        });
       const line = JSON.stringify({ at: evidence.at, runs: ids, lesson: lesson?.id, evidence: safe, ...(end && { logNewestFirst: lines, note: masked(end.note, localMask) }) });
       const length = utf8Length(line) + 1;
       if (bytes + length > LIMIT - 400) {

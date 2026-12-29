@@ -169,6 +169,20 @@ function enqueue(tx: Tx, ports: Ports, learner: Learner, reason?: string) {
   return !skip;
 }
 
+function lastRunAfterSkip(tx: ReadTx, row: Learner | undefined) {
+  if (row?.last?.state !== "skipped" || row.lastStart === undefined) return;
+  const sessions = tx.table("learning_sessions");
+  const at = row.lastStart;
+  // Older rows only recorded the launch time on the learner.
+  const session = row.lastRunId
+    ? sessions.get(row.lastRunId)
+    : sessions
+        .find({ project: row.id })
+        .filter((session) => session.at <= at)
+        .sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))[0];
+  return session && { ...session.result, at };
+}
+
 export const learnerActions: Make<Actions> = (ports, all) => {
   const { store, clock } = ports;
   return {
@@ -177,7 +191,8 @@ export const learnerActions: Make<Actions> = (ports, all) => {
         if (!allowed(tx, who, "knowledge.learning")) return denied();
         if (!projectOf(tx, project)) return missing();
         const row = tx.table("learners").get(project);
-        return ok({ settings: row?.settings ?? defaults, defaultList: defaultList(tx)?.id, nextAt: row?.nextAt, last: row?.last, lastRunAt: row?.lastStart });
+        const last = row?.last?.state === "done" && row.lastRunId === undefined && row.lastStart !== undefined ? { ...row.last, at: row.lastStart } : row?.last;
+        return ok({ settings: row?.settings ?? defaults, defaultList: defaultList(tx)?.id, nextAt: row?.nextAt, last, lastRunAt: row?.lastStart, lastRun: lastRunAfterSkip(tx, row) });
       });
     },
     async "knowledge.learning_save"(who, { project, settings }) {
@@ -368,22 +383,23 @@ export function makeLearningWork(ports: Ports, all: Parameters<Make<Knowledge>>[
         const working = workingWith(tx, choice.agent);
         if (working.length >= agentLimit(tx) || working.some((row) => row.login?.folder === login.folder)) return;
         const at = clock.now();
-        put(tx, { ...learner, lastStart: at });
-        saveSession(tx, clock, current, { ...current, started: at, retryAt: undefined, selection: choice, result: { ...current.result, reason: undefined } });
-        return { login, at, previous: learner.lastStart };
+        put(tx, { ...learner, lastStart: at, lastRunId: current.id });
+        saveSession(tx, clock, current, { ...current, started: at, retryAt: undefined, selection: choice, result: { ...current.result, at, reason: undefined } });
+        return { login, at, lastStart: learner.lastStart, lastRunId: learner.lastRunId };
       });
       if (!reserve) return now - (row.retryAt ?? row.at) >= TEN_MINUTES ? fail("A login slot did not become available.") : task.again(WAIT);
       const release = (reason?: string) =>
         update((tx, current) => {
           if (current.started !== reserve.at) return;
           const learner = tx.table("learners").get(row.project);
-          if (learner?.lastStart === reserve.at) put(tx, { ...learner, lastStart: reserve.previous });
+          if (learner?.lastStart === reserve.at) put(tx, { ...learner, lastStart: reserve.lastStart, lastRunId: reserve.lastRunId });
           if (current.stop) return;
           saveSession(tx, clock, current, {
             ...current,
             started: undefined,
             retryAt: row.retryAt,
-            ...(reason && { result: { ...current.result, state: "failed", reason }, input: undefined }),
+            result: reason ? { ...row.result, state: "failed", reason } : row.result,
+            ...(reason && { input: undefined }),
           });
           startWaiting(tx);
         });

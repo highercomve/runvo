@@ -10,7 +10,8 @@ type Choice = LearningSettings["choice"];
 const timeOf = (value: number, timeZone?: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }).format(value);
 const labelOf = (choice: Choice) => (choice.kind === "default" ? "default" : choice.kind === "agent" ? `agent:${choice.agent}` : `${choice.kind}:${choice.name}`);
 
-function LearningResultText({ result, zone, lastRunAt }: { result: LearningResult; zone?: string; lastRunAt?: number }) {
+function LearningResultText({ result, zone, lastRunAt, lastRun }: { result: LearningResult; zone?: string; lastRunAt?: number; lastRun?: LearningResult }) {
+  const summary = result.state === "skipped" ? (lastRun ?? result) : result;
   return (
     <div className="space-y-2 break-words" role="status">
       <p>
@@ -20,11 +21,11 @@ function LearningResultText({ result, zone, lastRunAt }: { result: LearningResul
       {result.state === "skipped" && lastRunAt !== undefined && <p>Last learning run {timeOf(lastRunAt, zone)}</p>}
       {result.reason && <p>{result.reason}</p>}
       <p>
-        Read {result.runs} {result.runs === 1 ? "run" : "runs"}.{result.state === "done" && !result.suggestions.length && " No suggestions."}
+        Read {summary.runs} {summary.runs === 1 ? "run" : "runs"}.{summary.state === "done" && !summary.suggestions.length && " No suggestions."}
       </p>
-      {result.suggestions.length > 0 && (
+      {summary.suggestions.length > 0 && (
         <ul className="list-disc pl-5" aria-label="Suggestions">
-          {result.suggestions.map(({ id, title }) => (
+          {summary.suggestions.map(({ id, title }) => (
             <li key={id}>{showHiddenChars(title)}</li>
           ))}
         </ul>
@@ -135,7 +136,7 @@ function LearningForm({ client, project, view, onLog }: { client: Client; projec
       </form>
       {problems.length > 0 && <ProblemsList problems={problems} />}
       {view.nextAt !== undefined && <p className="text-sm">Next scheduled time {timeOf(view.nextAt, view.settings.zone)}</p>}
-      {last && <LearningResultText result={last} zone={view.settings.zone} lastRunAt={view.lastRunAt} />}
+      {last && <LearningResultText result={last} zone={view.settings.zone} lastRunAt={view.lastRunAt} lastRun={view.lastRun} />}
       {last?.id && (
         <button
           type="button"

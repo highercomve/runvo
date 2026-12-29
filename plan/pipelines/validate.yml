@@ -12,8 +12,10 @@ inputs:
   # Only if the text of the pull request isn't the definition.
   definition: { type: string, default: "" }
   merge: { type: boolean, default: true }
-# Different pull requests side by side. The last step refuses to merge if main moved meanwhile.
-concurrency: { key: "validate-${{ inputs.pull_request }}", on_conflict: queue }
+  # The commit that GitHub told about, if its message started this.
+  commit: { type: string, default: "" }
+# Different pull requests side by side. A newer commit of the same one makes the older validation useless. The last step refuses to merge if main moved meanwhile.
+concurrency: { key: "validate-${{ inputs.pull_request }}", on_conflict: cancel_previous }
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
@@ -27,28 +29,39 @@ steps:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
       GIVEN: "${{ inputs.definition }}"
+      COMMIT: "${{ inputs.commit }}"
     run: |
       set -eu
-      node -e '
-        const { PR, GIVEN, RUNVO_OUTPUT } = process.env;
-        const fs = require("fs");
-        (async () => {
-          if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
-          const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { accept: "application/vnd.github+json" } });
-          if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
-          const { body, base, head, state } = await answer.json();
-          if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are checked.");
-          const definition = (GIVEN || (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0]).trim();
-          if (!definition) throw Error("The pull request has no definition. Start again with one in the input.");
-          fs.writeFileSync("/tmp/base", base.sha);
-          fs.writeFileSync("/tmp/head", head.sha);
-          fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, head: head.sha, main: process.argv[1], state }));
-        })().catch((error) => { console.error(error.message); process.exit(1); });
-      ' "$(git rev-parse HEAD)"
+      cat > /tmp/facts.js <<'SCRIPT'
+      const { PR, GIVEN, RUNVO_OUTPUT } = process.env;
+      const fs = require("fs");
+      (async () => {
+        if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
+        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { accept: "application/vnd.github+json" } });
+        if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
+        const { body, base, head, state } = await answer.json();
+        if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are checked.");
+        const definition = (GIVEN || (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0]).trim();
+        if (!definition) throw Error("The pull request has no definition. Start again with one in the input.");
+        fs.writeFileSync("/tmp/base", base.sha);
+        fs.writeFileSync("/tmp/head", head.sha);
+        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, head: head.sha, main: process.argv[2], state }));
+      })().catch((error) => { console.error(error.message); process.exit(1); });
+      SCRIPT
       url=https://github.com/highercomve/runvo
       [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow "$url" main
-      git fetch --quiet "$url" "$(cat /tmp/base)" "+refs/pull/$PR/head:refs/tags/pr-head"
-      [ "$(git rev-parse pr-head)" = "$(cat /tmp/head)" ] || { echo "The pull request changed just now. Start again." >&2; exit 1; }
+      # GitHub tells about a push a moment before all its answers know the new commit.
+      for wait in 5 10 15 30 0; do
+        node /tmp/facts.js "$(git rev-parse HEAD)"
+        git fetch --quiet "$url" "$(cat /tmp/base)" "+refs/pull/$PR/head:refs/tags/pr-head"
+        head=$(cat /tmp/head)
+        if [ "$(git rev-parse pr-head)" = "$head" ]; then
+          # An old message can be about an earlier commit: then the newest one is checked.
+          [ -n "$COMMIT" ] && [ "$COMMIT" != "$head" ] && [ "$wait" != 0 ] || break
+        fi
+        [ "$wait" != 0 ] || { echo "The pull request keeps changing. Start again." >&2; exit 1; }
+        sleep "$wait"
+      done
       git tag --force pr-base "$(git merge-base "$(cat /tmp/base)" pr-head)" > /dev/null
       main=$(git rev-parse HEAD)
       git checkout --quiet --detach pr-head
@@ -200,7 +213,7 @@ steps:
           npm install --loglevel error --prefix /tmp/bun bun@1.5.0
           export PATH="/tmp/bun/node_modules/.bin:$PATH"
           export TMPDIR=/dev/shm
-          bun test --timeout 120000 packages/core packages/db packages/screens packages/services packages/agents tests/models apps/setup apps/cli apps/server apps/shim
+          bun test --timeout 120000 packages/core packages/db packages/screens packages/services plan/pipelines packages/agents tests/models apps/setup apps/cli apps/server apps/shim
           bun test tests/setup/update.test.ts
       - id: laws
         type: script
@@ -280,6 +293,8 @@ steps:
           const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
           const report = [
             `## Validation: ${head}`,
+            // plan/pipelines/fix.yml takes only a report about the commit that the pull request has now.
+            `<!-- validated ${HEAD} -->`,
             `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}. Docker tests: ${docker}.`,
             of("not_met").length && `### Not met\n${detail(of("not_met"))}`,
             of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,

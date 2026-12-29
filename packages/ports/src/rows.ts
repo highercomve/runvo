@@ -119,6 +119,7 @@ export interface Tables {
     settings: LearningSettings;
     nextAt?: Time;
     lastStart?: Time;
+    lastRunId?: ExecutionId;
     since?: Time;
     last?: LearningResult;
   };
