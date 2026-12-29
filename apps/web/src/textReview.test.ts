@@ -10,6 +10,7 @@ test.each([false, true])(
     const trigger = "01900000-0000-7000-8000-000000000003";
     const id = `github:${trigger}:${"a".repeat(64)}`;
     const item = { id, pipeline: "Build", event: "Comment created · PR #7", ...(outside && { outside: true }) };
+    const outsideRun = "01900000-0000-7000-8000-0000000000ee";
     const startLabel = outside ? "Run it" : "I wrote this. Start it";
     const original = "https://github.com/team/repo/pull/7#issuecomment-12";
     const text = `<b>Plain text</b> ${"x".repeat(900)}\u202E\u001B[31m end`;
@@ -42,6 +43,29 @@ test.each([false, true])(
             return ok({ id: project, name: "Owner", entry: "app", csrf: "test" });
           case "/api/project.list":
             return ok([{ id: project, name: "Project", running: 0, asks: 0 }]);
+          case "/api/run.files":
+            return ok([]);
+          case "/api/run.get":
+            return ok({
+              id: outsideRun,
+              pipeline,
+              name: "Build",
+              state: "succeeded",
+              startedBy: "GitHub",
+              begin: 1,
+              end: 2,
+              trust: "untrusted",
+              outsideReason: "This pull request is from a fork.",
+              version: 1,
+              compiled: {
+                pipeline: { version: 1, name: "Build", steps: [{ id: "build", type: "script", image: "alpine:3", run: "echo build" }] },
+                steps: [{ step: { id: "build", type: "script", image: "alpine:3", run: "echo build" }, after: [] }],
+              },
+              inputs: {},
+              steps: [{ name: "build", state: "succeeded", continuedAnyway: false, executions: [] }],
+              buttons: [],
+              basis: "1",
+            });
           case "/api/pipeline.get":
             return ok({ id: pipeline, project, name: "Build", on: true, version: 1, yaml, images: [], savedInputs: [] });
           case "/api/trigger.list": {
@@ -64,7 +88,7 @@ test.each([false, true])(
             });
           }
           case "/api/inbox.list":
-            return ok({ items: [], textReviews: answered ? [] : [{ ...item, ...(checking ? (showChecking ? { checking: true } : {}) : { checkRound: 1 }) }] });
+            return ok({ items: [], ...(outside && { outsideOverflow: 2 }), textReviews: answered ? [] : [{ ...item, ...(checking ? (showChecking ? { checking: true } : {}) : { checkRound: 1 }) }] });
           case "/api/trigger.text_review":
             loads++;
             if (taps === 1) await refresh.promise;
@@ -176,6 +200,13 @@ test.each([false, true])(
         await card.getByRole("button", { name: "Discard" }).press("Enter");
         await page.getByRole("status").getByText("Event discarded.").waitFor();
         expect([taps, discarded, await card.count()]).toEqual([2, 1, 0]);
+        expect(await page.getByText("2 more outside events are held.").count()).toBe(outside ? 1 : 0);
+        if (outside) {
+          await page.goto(`http://127.0.0.1:${server.port}/runs/${outsideRun}`);
+
+          await page.getByText("· From outside").waitFor();
+          await page.getByText("This pull request is from a fork.").waitFor();
+        }
         await page.close();
       }
     } finally {

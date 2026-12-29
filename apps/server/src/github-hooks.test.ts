@@ -2073,6 +2073,74 @@ test("outside cards use the current compiled version and list the blocking step"
     expect(f.runs()).toHaveLength(0);
   }));
 
+test("an approved outside start is refused when its pipeline turns out to need a secret", () =>
+  use(async (f) => {
+    const t = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+    f.setEditor(bob);
+    const { actor } = f.visitor.caller;
+    if (!("user" in actor)) throw new Error("The owner is not signed in.");
+    const account = { id: "41", name: "Owner", user: actor.user };
+    f.store.change((tx) => tx.table("telegram_bot").add({ id: "telegram", generation: "g", on: true, projects: "all", notices: ["waiting", "failed"], account }));
+    const start = await f.accept(t.id, t.credential, comment(f, "/run build"), "issue_comment");
+    await f.dispatch(start);
+    expect(f.row(start)).toMatchObject({ state: "held", outside: {} });
+    expect(f.store.read((tx) => tx.table("telegram_messages").find())).toEqual([]);
+    const result = f.store.change((tx) => {
+      const versions = tx.table("pipeline_versions");
+      const saved = versions.find()[0];
+      const row = tx.table("start_requests").get(start);
+      if (!saved || !row) throw new Error("The held event is missing.");
+      const steps = saved.compiled.steps.map((item) => (item.step.type === "script" ? { ...item, step: { ...item.step, secrets: ["DEPLOY"] } } : item));
+      versions.replace(saved, { ...saved, compiled: { ...saved.compiled, steps } });
+      const approved = { ...row, state: "pending" as const, outsideApproved: true as const, githubTapped: true as const };
+      tx.table("start_requests").replace(row, approved);
+      return f.services.starts.request(tx, { ...approved, tapped: true });
+    });
+    expect(result).toMatchObject({ ok: false, problems: [expect.objectContaining({ text: 'Step "build" uses secrets.' })] });
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test("an approved fork is refused after its checkout when the pipeline turns out to need a secret", () =>
+  use(async (f) => {
+    const originalFetch = fetch;
+    const redirect = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => originalFetch(String(input).replace(f.address, f.local), init), {
+        preconnect: originalFetch.preconnect,
+      }),
+    );
+    try {
+      value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [f.base.repository.html_url] }, f.req()));
+      const t = await f.save({ paths: { pull_request: "pr.number" } });
+      f.setSource(9);
+      const start = await f.accept(t.id, t.credential, f.pr(23));
+      await f.dispatch(start);
+      const backend = f.ports.backend;
+      const launch = backend.launch;
+      backend.launch = async (spec) => {
+        const result = await launch(spec);
+        if (spec.kind === "source_check") backend.say(spec.execution, JSON.stringify({ commit: commit(23), onBranch: false }));
+        if (spec.kind === "checkout") {
+          f.store.change((tx) => {
+            const versions = tx.table("pipeline_versions");
+            const saved = versions.find()[0];
+            if (!saved) throw new Error("The pipeline is missing.");
+            const steps = saved.compiled.steps.map((item) => (item.step.type === "script" ? { ...item, step: { ...item.step, secrets: ["DEPLOY"] } } : item));
+            versions.replace(saved, { ...saved, compiled: { ...saved.compiled, steps } });
+          });
+        }
+        backend.end(spec.execution, { success: true });
+        return result;
+      };
+      const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+      value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()));
+      for (let n = 0; n < 4; n++) await f.services.starts.check(start);
+      expect(f.row(start)).toMatchObject({ state: "refused", problem: 'Step "build" uses secrets.' });
+      expect(f.runs()).toHaveLength(0);
+    } finally {
+      redirect.mockRestore();
+    }
+  }, true));
+
 test("restarting outside steps and runs opens the same commit for a new owner decision", () =>
   use(async (f) => {
     f.setSource(9);
