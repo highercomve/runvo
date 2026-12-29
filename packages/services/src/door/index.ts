@@ -201,6 +201,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
       privateRun ||
       button === "explain_failure" ||
       button === "stop_explanation" ||
+      button === "accept_explanation" ||
       button === "fix_failure" ||
       action.startsWith("system.backup") ||
       action === "system.space_to_free" ||

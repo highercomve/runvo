@@ -757,7 +757,7 @@ function agentFolders() {
   return { run, home, agents };
 }
 
-test.concurrent("row 68: the runner's explainer reaches the shim, which refuses a command through the CLI tool interface", async () => {
+test.concurrent.each(["explainer", "learner"] as const)("row 68: the %s refuses a command through the CLI tool interface", async (kind) => {
   const t = setUp();
   const { agents, home, run } = agentFolders();
   const login = id<"login">().parse(Bun.randomUUIDv7());
@@ -772,10 +772,11 @@ test.concurrent("row 68: the runner's explainer reaches the shim, which refuses 
   const workspace = join(run, "workspace");
   mkdirSync(workspace);
   const spec = specOf({
-    kind: "explainer",
+    kind,
+    ...(kind === "learner" ? { files: { from: "none", siblings: {} } } : {}),
     script: undefined,
     image: "agent",
-    agent: { agent: "claude", permissions: "allow", explainer: true, callLimit: 50 },
+    agent: { agent: "claude", permissions: "allow", explainer: true, ...(kind === "learner" && { learner: true }), callLimit: 50 },
     login: { id: login, folder },
     hosts: explainerHosts("claude"),
   });

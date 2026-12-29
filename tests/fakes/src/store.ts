@@ -1,5 +1,29 @@
 import type { RunId } from "@runvo/core";
-import type { SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
+import type { ReadTx, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
+
+const learningReads: Pick<ReadTx, "learningRuns" | "learningReviews"> & ThisType<ReadTx> = {
+  learningRuns(project, after, through, pipeline) {
+    return this.table("runs")
+      .find({ project, pipeline, trust: pipeline === undefined ? undefined : "trusted" })
+      .filter(({ end }) => end !== undefined && end > after && end <= through);
+  },
+  learningReviews(project, after, through) {
+    const recent = (at: number | undefined) => at !== undefined && at > after && at <= through;
+    return {
+      asks: this.table("asks")
+        .find({ project, state: "answered" })
+        .filter(({ at }) => recent(at)),
+      explanations: this.table("executions")
+        .find()
+        .filter(({ explanation, run }) => recent(explanation?.acceptedAt) && this.table("runs").get(run)?.project === project),
+      decisions: this.table("knowledge_decisions")
+        .find()
+        .filter(
+          ({ item_id, at, decision }) => recent(at) && this.table("knowledge_items").get(item_id)?.project_id === project && (decision === "approve" || decision === "reject" || decision === "edit"),
+        ),
+    };
+  },
+};
 
 type Data = { tables: Record<string, Record<string, { id: string }>>; events: SavedEvent[]; jobs: (Taken & { until: number })[]; claims: Record<string, RunId>; count: number };
 const same = (a: unknown, b: unknown): boolean => (typeof b === "object" && b !== null ? Bun.deepEquals(a, b) : Object.is(a, b));
@@ -12,6 +36,7 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
   const listeners = new Set<(upTo: number) => void>();
 
   const open = (d: Data, check: () => void): Tx => ({
+    ...learningReads,
     table<N extends keyof Tables>(name: N): Table<Tables[N]> {
       check();
       type R = Tables[N];
@@ -139,6 +164,7 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
     read: (work) =>
       transaction(structuredClone(data), (tx) =>
         work({
+          ...learningReads,
           events: { last: tx.events.last, after: tx.events.after },
           table(name) {
             const { get, find } = tx.table(name);

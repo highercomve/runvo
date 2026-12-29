@@ -16,12 +16,13 @@ import {
   refuse,
   type StepName,
 } from "@runvo/core";
-import { type AgentCatalog, type Backend, explainerHosts, type Ports, type ReadTx, type Row, type ShimEvent, type Tx } from "@runvo/ports";
+import { type AgentCatalog, explainerHosts, type Ports, type ReadTx, type Row, type Tx } from "@runvo/ports";
 import { explainerMask } from "../connections";
 import type { Connections } from "../interfaces";
 import { buildSpec, deleteCheckFile } from "../starts/check";
 import { changed as areaChanged } from "../system";
 import { executionOf, hasSlot, mark, readyLogin } from "./change";
+import { helperSpec, helperTurn, quiet, sendHelper } from "./helper";
 import { known } from "./launch";
 import { advanceQueue } from "./queue";
 
@@ -86,7 +87,9 @@ export function explanationView(tx: ReadTx, run: Run, attempt: Attempt, executio
     return { available: false, latest: { state: "running", id: active.id, ...(active.explanation.source !== attempt.id && { earlierAttempt: true }) } };
   }
   if (attempt.state !== "failed" || plain) return undefined;
-  const latest = rows.findLast((row) => row.explanation?.source === attempt.id)?.explanation?.result;
+  const last = rows.findLast((row) => row.explanation?.source === attempt.id);
+  const result = last?.explanation?.result;
+  const latest = result?.state === "done" && last ? { ...result, id: last.id, ...(last.explanation?.acceptedAt !== undefined && { accepted: true as const }) } : result;
   const available = choice(tx, catalog);
   const reason = rows.length >= LIMIT ? "This step has used its three explanations for this run." : !available.ok ? available.problems[0]?.text : undefined;
   return { available: !active && !reason, ...(latest && { latest }), ...(!active && reason && { reason }) };
@@ -100,6 +103,17 @@ export function stopExplanation(tx: Tx, clock: Ports["clock"], row: Execution) {
   if (row.cleaned || row.explanation?.result || row.stopReason) return;
   mark(tx, row.id, { stopReason: "Stopped.", waitReason: undefined });
   tx.jobs.add({ key: `stop_explanation:${row.id}`, job: { do: "stop_explanation", execution: row.id }, notBefore: clock.now() });
+}
+
+export function acceptExplanation(tx: Tx, ports: Ports, run: Run, step: StepName | undefined, execution: ExecutionId | undefined) {
+  const row = execution && tx.table("executions").get(execution);
+  if (run.trust !== "trusted" || !row || row.run !== run.id || row.step !== step || row.explanation?.result?.state !== "done")
+    return refuse("changed_meanwhile", "This explanation changed. Open it again.");
+  if (row.explanation.acceptedAt === undefined) {
+    mark(tx, row.id, { explanation: { ...row.explanation, acceptedAt: ports.clock.now() } });
+    changed(tx, ports.clock.now(), run.id);
+  }
+  return ok(null);
 }
 
 export function pressExplanation(tx: Tx, ports: Ports, run: Run, who: Caller, step: StepName | undefined, failedAttempt: string | undefined, stopping: boolean, explanation: ExecutionId | undefined) {
@@ -149,7 +163,7 @@ export function pressExplanation(tx: Tx, ports: Ports, run: Run, who: Caller, st
 
 type TailLine = { text: string; at: number };
 type Tail = { lines: TailLine[]; note?: string };
-const unreadableTail = (): Tail => ({ lines: [], note: "The log could not be read." });
+export const unreadableTail = (): Tail => ({ lines: [], note: "The log could not be read." });
 
 function endOf(bytes: Buffer, limit: number): string {
   let start = Math.max(0, bytes.length - limit);
@@ -158,7 +172,15 @@ function endOf(bytes: Buffer, limit: number): string {
 }
 
 /** Walk back through the stored, already masked log. Byte limits apply after masking too. */
-async function tail(logs: Ports["logs"], row: Execution | undefined, activities: Row<"activities">[], hide: (text: string) => string, limit = LOG_BYTES, lineLimit = Infinity): Promise<Tail> {
+export async function tail(
+  logs: Ports["logs"],
+  row: Execution | undefined,
+  activities: Row<"activities">[],
+  hide: (text: string) => string,
+  limit = LOG_BYTES,
+  lineLimit = Infinity,
+  first: "activity" | "container" = "activity",
+): Promise<Tail> {
   const lines: TailLine[] = [];
   let left = limit;
   let before = row && !row.logDeleted ? row.position : 0;
@@ -178,17 +200,20 @@ async function tail(logs: Ports["logs"], row: Execution | undefined, activities:
       left -= bytes.length + 1;
     }
   };
-  for (const { activity } of activities.toReversed()) {
-    if (!left || lines.length >= lineLimit) {
-      missing = true;
-      break;
+  const addActivity = () => {
+    for (const { activity } of activities.toReversed()) {
+      if (!left || lines.length >= lineLimit) {
+        missing = true;
+        break;
+      }
+      for (const entry of [activity.result, activity.input, activity.title]) {
+        if (entry === undefined) continue;
+        const value = typeof entry === "string" ? entry : JSON.stringify(entry);
+        for (const line of value.split("\n").reverse()) add(line, activity.begin);
+      }
     }
-    for (const entry of [activity.result, activity.input, activity.title]) {
-      if (entry === undefined) continue;
-      const value = typeof entry === "string" ? entry : JSON.stringify(entry);
-      for (const line of value.split("\n").reverse()) add(line, activity.begin);
-    }
-  }
+  };
+  if (first === "activity") addActivity();
   while (row && before > 0 && left > 0 && lines.length < lineLimit) {
     const from = Math.max(0, before - 32);
     const batch = await logs.read(row.id, from, before - from);
@@ -196,6 +221,7 @@ async function tail(logs: Ports["logs"], row: Execution | undefined, activities:
     before = from;
     for (const line of batch.reverse()) add(line.text, line.at);
   }
+  if (first === "container") addActivity();
   const note = [
     row?.logMissing,
     (!row || row.logDeleted) && "The container log is unavailable.",
@@ -265,7 +291,6 @@ export function readExplanation(text: string, lines: string[], hide: (text: stri
 }
 
 const failed = (reason: string): FailureExplanation => ({ state: "failed", reason });
-const quiet = (facts: Awaited<ReturnType<Backend["inspect"]>>) => !facts || facts.state === "over" || facts.state === "never_started";
 type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
 
 export function makeExplainer({ store, clock, backend, logs, vault }: Ports, connections: () => Connections) {
@@ -313,7 +338,7 @@ export function makeExplainer({ store, clock, backend, logs, vault }: Ports, con
           filesGone: true,
           slotAt: undefined,
           waitReason: undefined,
-          explanation: { source: details.source, result },
+          explanation: { source: details.source, result, acceptedAt: tx.table("executions").get(id)?.explanation?.acceptedAt },
         });
         if (run?.queueKey) advanceQueue(tx, clock, run.queueKey);
       });
@@ -398,23 +423,12 @@ export function makeExplainer({ store, clock, backend, logs, vault }: Ports, con
         return update({ checkout: { ...checkout, ready: Boolean(published) }, ...(!published && { checkoutNote: NO_CHECKOUT }) });
       }
       reached("server.launch_saved");
+      const from = checkout ? (checkout.ready ? checkout.file : "empty") : (run.repo && run.checkoutFile) || "empty";
       const launched = await backend.launch({
-        execution: id,
+        ...helperSpec("explainer", id, { agent, model: details.model, effort: details.effort }, row.login, from),
         owner: checkoutOwner,
         startKey: run.startKey,
         run: run.id,
-        epoch: 0,
-        generation: 1,
-        kind: "explainer",
-        image: "agent",
-        agent: { agent, model: details.model, effort: details.effort, permissions: "allow", explainer: true, callLimit: 50 },
-        login: row.login,
-        env: {},
-        secrets: [],
-        tools: [],
-        hosts: [...hosts],
-        files: { from: checkout ? (checkout.ready ? checkout.file : "empty") : (run.repo && run.checkoutFile) || "empty", siblings: {} },
-        limits: { seconds: 600, cpu: 1, memoryMb: 2048, diskMb: 2000, logMb: 2 },
       });
       reached("server.launch_sent");
       if (!launched.admitted) {
@@ -436,22 +450,8 @@ export function makeExplainer({ store, clock, backend, logs, vault }: Ports, con
       return finish(failed(hide(facts.why)));
     }
     if (!facts || facts.state === "never_started" || facts.cleaned) return finish(failed("The explainer could not start or was interrupted. Try again."));
-    let ready = false;
-    let cursor = 0;
-    const turns = new Map<number, string>();
-    let ended: Extract<ShimEvent, { is: "turn_ended" }> | undefined;
-    if (facts.state === "running" || facts.state === "over") {
-      try {
-        for await (const event of backend.read_spool(id, 0)) {
-          cursor = event.number;
-          if (event.is === "ready") ready = true;
-          if (event.is === "turn_began" && event.message) turns.set(event.turn, event.message);
-          if (event.is === "turn_ended" && turns.has(event.turn) && (deadline === undefined || event.at < deadline)) ended = event;
-        }
-      } catch {
-        if (!ended && !quiet(facts)) return timedOut() ? timeout() : task.again(WAIT);
-      }
-    }
+    const { ready, cursor, turns, ended, interrupted } = await helperTurn(backend, id, deadline);
+    if (interrupted && !ended && !quiet(facts)) return timedOut() ? timeout() : task.again(WAIT);
     const checkoutNote = facts.checkoutMissing ? NO_CHECKOUT : details.checkoutNote;
     const hide = store.read((tx) => explainerMask(tx, vault));
     const input = details.input;
@@ -496,13 +496,7 @@ ${details.instructions ? `Owner's guidance: ${hide(details.instructions)}\n` : "
           log: input.lines,
           missing: input.note,
         })}`;
-    const line = await backend.connect_shim(id);
-    try {
-      line.events(cursor); // Opens the authenticated shim line before sending a command.
-      if (allowed() && !read(id)?.stopReason) await line.send({ do: "message", id: command, text });
-    } finally {
-      line.close();
-    }
+    await sendHelper(backend, id, cursor, command, text, () => allowed() && !read(id)?.stopReason);
     return task.again(WAIT);
   };
 }

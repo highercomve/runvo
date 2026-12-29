@@ -16,7 +16,7 @@ import { scheduleOf } from "../triggers";
 import { canReadOutside, eventLifetime, outsideHold } from "../triggers/text-review";
 import { addJobs, apply, lastThatRan, readyLogin, unfinishedRuns } from "./change";
 import { runEnding, saveRun } from "./ending";
-import { pressExplanation, stopExplanation } from "./explainer";
+import { acceptExplanation, pressExplanation, stopExplanation } from "./explainer";
 import { stepGiven } from "./given";
 import { pickAfterQuota, refreshQuotaChoice } from "./modelPick";
 import { readRunPage } from "./page";
@@ -218,6 +218,12 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
         if (row.facts.spaceReleasedAt !== undefined && (button.startsWith("restart_") || button.startsWith("resume_")))
           return refuse("not_allowed", "This run's saved files were released to free up space. You can start the pipeline as a new run.");
+        if (button === "accept_explanation") {
+          if (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app"))
+            return refuse("not_allowed", "Only the owner can accept an explanation.");
+          const answer = acceptExplanation(tx, ports, row, step, explanation);
+          return answer.ok ? ok(runView(tx, row, ports)) : answer;
+        }
         if (button === "explain_failure" || button === "stop_explanation") {
           if (button === "explain_failure" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
           const answer = pressExplanation(tx, ports, row, who, step, failedAttempt, button === "stop_explanation", explanation);

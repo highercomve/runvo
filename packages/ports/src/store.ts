@@ -9,6 +9,7 @@ import type {
   KnowledgeState,
   LoginId,
   LogLine,
+  PipelineId,
   ProjectId,
   Result,
   RunId,
@@ -51,6 +52,9 @@ export type Job = {
   notBefore?: Time;
   job:
     | RunJob
+    | { do: "learning_due"; project: ProjectId; at: Time }
+    | { do: "learn"; session: ExecutionId }
+    | { do: "stop_learning"; execution: ExecutionId }
     | { do: "explain_failure"; execution: ExecutionId }
     | { do: "stop_explanation"; execution: ExecutionId }
     | { do: "allow_tool_images" }
@@ -79,6 +83,16 @@ export type Job = {
 export type Taken = Job & { id: string; lease: string; tries: number };
 export type SavedEvent = { number: number; at: Time; about: { run?: RunId; execution?: ExecutionId; project?: ProjectId }; is: string; data: unknown; by?: Actor };
 export interface ReadTx {
+  learningRuns(project: ProjectId, after: Time, through: Time, pipeline?: PipelineId): Row<"runs">[];
+  learningReviews(
+    project: ProjectId,
+    after: Time,
+    through: Time,
+  ): {
+    asks: Row<"asks">[];
+    explanations: Row<"executions">[];
+    decisions: Row<"knowledge_decisions">[];
+  };
   searchKnowledge?(
     search: { words: string; kind?: KnowledgeKind; topic?: string; limit: number } & (
       | { project: ProjectId; rejected?: boolean; exclude?: readonly string[]; owner?: never }

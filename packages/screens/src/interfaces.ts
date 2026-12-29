@@ -149,7 +149,7 @@ export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: D
   pick(step?: c.StepName): void;
   press(button: c.Button, basis: string, sendAgain?: boolean, nextModel?: c.ModelChoice): void;
   repair(step: c.StepName, basis: string, choice: c.RepairChoice): Promise<c.Result<null>>;
-  explain(step: c.StepName, attempt: c.AttemptId, stop?: c.ExecutionId): Promise<c.Result<null>>;
+  explain(step: c.StepName, attempt: c.AttemptId, stop?: c.ExecutionId, accept?: c.ExecutionId): Promise<c.Result<null>>;
   confirm(yes: boolean, sendAgain?: boolean): Promise<c.Result<null>>;
 }
 export interface LogScreen extends Screen<{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[]; matchIndex: number; loadedTail: boolean }> {

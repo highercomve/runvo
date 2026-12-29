@@ -407,3 +407,12 @@ test("a step on a restricted network disables Claude provider search and retains
   expect(disallowed).not.toContain("mcp__*");
   await session.close();
 });
+
+test("the learner starts Claude without any tools", async () => {
+  const { turn, home, session } = await talk({ explainer: true, learner: true, tools: undefined });
+  await turn("say Done");
+  const args: string[] = JSON.parse(readFileSync(join(home, "projects", "starts"), "utf8"));
+  expect(args[args.indexOf("--tools") + 1]).toBe("");
+  expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]));
+  await session.close();
+});

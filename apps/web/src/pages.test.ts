@@ -595,6 +595,7 @@ test("review additions at 390 px: start version conflict reload, checkout checki
   let pipelineVersion = 1;
   let startAttempt = 0;
   let getAttempt = 0;
+  let deletes = 0;
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const refuse = (code: string, text: string, status = 409) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
@@ -652,6 +653,10 @@ test("review additions at 390 px: start version conflict reload, checkout checki
         }
         if (action === "run.press") return ok(makeSimpleRun(newRunId));
         if (action === "run.files") return ok([]);
+        if (action === "pipeline.delete") {
+          deletes++;
+          return deletes === 1 ? refuse("changed_meanwhile", "A run of this pipeline isn't over. Stop it first.") : ok(null);
+        }
         return refuse("unavailable", `${action} not mocked`, 503);
       }
       const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
@@ -690,6 +695,26 @@ test("review additions at 390 px: start version conflict reload, checkout checki
     await page.getByRole("button", { name: "Restart run" }).click();
     await page.waitForURL(`**/runs/${newRunId}`);
     expect(page.url()).toContain(`/runs/${newRunId}`);
+
+    // 4. Delete asks first, says why it can't, and goes back to the project
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
+    const remove = page.getByRole("button", { name: "Delete", exact: true });
+    await remove.waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    let question = "";
+    page.once("dialog", (dialog) => {
+      question = dialog.message();
+      void dialog.dismiss();
+    });
+    await remove.press("Enter");
+    expect(question).toContain('Delete "Build the site"?');
+    expect(deletes).toBe(0);
+    page.on("dialog", (dialog) => void dialog.accept());
+    await remove.press("Enter");
+    await page.getByText("A run of this pipeline isn't over. Stop it first.").waitFor();
+    await remove.press("Enter");
+    await page.waitForURL(`${base}/projects/${p1}`);
+    expect(deletes).toBe(2);
 
     await ctx.close();
   } finally {

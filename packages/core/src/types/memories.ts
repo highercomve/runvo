@@ -29,6 +29,7 @@ export type Memory = MemoryText & {
   project: ProjectId | null;
   kind: KnowledgeKind;
   topic?: string;
+  learning?: { id: string; runs: number };
   fromInternet?: true;
   sources?: Source[];
   proposal?: { action: string; before: MemoryText; targetProject?: ProjectId | null; otherTitle?: string; reason: string };

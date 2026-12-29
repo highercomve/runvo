@@ -154,4 +154,7 @@ export const failureAnswer = z.strictObject({
     .optional(),
 });
 export type FailureAnswer = z.infer<typeof failureAnswer>;
-export type FailureExplanation = { state: "running"; id: ExecutionId; earlierAttempt?: true } | { state: "done"; answer: FailureAnswer; checkoutNote?: string } | { state: "failed"; reason: string };
+export type FailureExplanation =
+  | { state: "running"; id: ExecutionId; earlierAttempt?: true }
+  | { state: "done"; answer: FailureAnswer; checkoutNote?: string; id?: ExecutionId; accepted?: true }
+  | { state: "failed"; reason: string };

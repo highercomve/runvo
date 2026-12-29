@@ -895,3 +895,101 @@ test("migration leaves one new wrong report after an earlier owner confirmation"
     store.close();
   }
 });
+
+test("migration 036 persists learning sessions and identifies their Inbox suggestions", () => {
+  const database = fresh();
+  oldSchema(database, "034").close();
+  migrateApp(database);
+  const store = openStore(database, small);
+  try {
+    const project = id<"project">().parse(Bun.randomUUIDv7());
+    const execution = id<"execution">().parse(Bun.randomUUIDv7());
+    const lesson = id<"knowledge">().parse(Bun.randomUUIDv7());
+    const settings = { on: true, time: "09:00", zone: "UTC", choice: { kind: "default" as const } };
+    const result = { id: execution, state: "done" as const, at: 1, runs: 2, suggestions: [{ id: lesson, title: "Use the cache" }] };
+    store.change((tx) => {
+      tx.table("learners").add({ id: project, settings, since: 1, last: result });
+      tx.table("learning_sessions").add({ id: execution, execution, project, active: false, at: 1, settings, result, log: [] });
+      tx.table("knowledge_items").add({ id: lesson, project_id: project, state: "suggested", kind: "lesson", version: 1, created_at: 1, learning_id: execution });
+    });
+    expect(store.read((tx) => tx.table("learners").get(project))).toMatchObject({ settings, last: result });
+    expect(store.read((tx) => tx.table("learning_sessions").find({ project, active: false }))).toMatchObject([{ id: execution, result }]);
+    expect(store.read((tx) => tx.table("knowledge_items").get(lesson))).toMatchObject({ learning_id: execution, state: "suggested" });
+  } finally {
+    store.close();
+  }
+});
+
+test("learning finds new runs and late reviews without reading older project history", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  const project = id<"project">().parse(Bun.randomUUIDv7());
+  const pipeline = id<"pipeline">().parse(Bun.randomUUIDv7());
+  const memory = id<"knowledge">().parse(Bun.randomUUIDv7());
+  const other = id<"project">().parse(Bun.randomUUIDv7());
+  const raw = new Database(file);
+  try {
+    for (const [run, scope, end, trust] of [
+      ["old", project, 2, "trusted"],
+      ["new", project, 4, "trusted"],
+      ["unsafe", project, 4, "untrusted"],
+      ["other", other, 4, "trusted"],
+    ] as const) {
+      raw.run("INSERT INTO runs(id, body) VALUES (?, ?)", [run, JSON.stringify({ id: run, project: scope, pipeline, end, trust })]);
+      raw.run("INSERT INTO asks(id, body) VALUES (?, ?)", [run, JSON.stringify({ id: run, run, project: scope, state: "answered", at: run === "unsafe" ? 1 : 5 })]);
+      raw.run("INSERT INTO executions(id, body) VALUES (?, ?)", [run, JSON.stringify({ id: run, run, explanation: { acceptedAt: run === "unsafe" ? 1 : 5 } })]);
+    }
+  } finally {
+    raw.close(true);
+  }
+  const store = openStore(file, small);
+  try {
+    const actor = { service: "app" as const, id: "fixture" };
+    store.change((tx) => {
+      tx.table("knowledge_items").add({ id: memory, project_id: project, state: "rejected", kind: "lesson", version: 1, created_at: 1 });
+      tx.table("knowledge_versions").add({ id: `${memory}/1`, item_id: memory, version: 1, title: "Old lesson", body: "Old advice.", applies_when: "During builds", actor, created_at: 1 });
+      tx.table("knowledge_decisions").add({ id: "late", item_id: memory, version: 1, decision: "reject", at: 5, actor });
+    });
+    const asked: string[] = [];
+    const prepare = Database.prototype.prepare;
+    const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (this: Database, ...args: Parameters<Database["prepare"]>) {
+      asked.push(args[0]);
+      return prepare.apply(this, args);
+    } as typeof prepare);
+    try {
+      store.read((tx) => {
+        expect(
+          tx
+            .learningRuns(project, 2, 5)
+            .map(({ id }) => String(id))
+            .sort(),
+        ).toEqual(["new", "unsafe"]);
+        expect(tx.learningRuns(project, -Infinity, 2, pipeline).map(({ id }) => String(id))).toEqual(["old"]);
+        const { asks, explanations, decisions } = tx.learningReviews(project, 2, 5);
+        expect(asks.map(({ id }) => String(id)).sort()).toEqual(["new", "old"]);
+        expect(explanations.map(({ id }) => String(id)).sort()).toEqual(["new", "old"]);
+        expect(decisions).toMatchObject([{ id: "late", actor }]);
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    const inspection = new Database(file);
+    try {
+      const plans = asked
+        .filter((sql) => sql.includes(" > ?"))
+        .map((sql) =>
+          inspection
+            .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql.replaceAll("?", "1")}`)
+            .all()
+            .map(({ detail }) => detail)
+            .join("\n"),
+        )
+        .join("\n");
+      for (const index of ["learning_runs_end", "learning_pipeline_end", "learning_answers_at", "learning_explanations_at", "learning_decisions_at"]) expect(plans).toContain(index);
+    } finally {
+      inspection.close(true);
+    }
+  } finally {
+    store.close();
+  }
+});

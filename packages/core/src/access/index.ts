@@ -103,6 +103,10 @@ const table: AccessTable = {
   "tool.switch_off": owner,
   "tool.delete": owner,
   "knowledge.search": owner,
+  "knowledge.learning": owner,
+  "knowledge.learning_save": owner,
+  "knowledge.learning_start": owner,
+  "knowledge.learning_log": owner,
   "knowledge.get": owner,
   "knowledge.save": owner,
   "knowledge.decide": owner,
@@ -192,7 +196,7 @@ function can(caller: Caller, action: Action, on: Subject): Verdict {
     (caller.key || !("user" in caller.actor))
   )
     return "no";
-  if (action === "run.press" && on.fields?.some((field) => field === "explain_failure" || field === "stop_explanation" || field === "fix_failure"))
+  if (action === "run.press" && on.fields?.some((field) => field === "explain_failure" || field === "stop_explanation" || field === "accept_explanation" || field === "fix_failure"))
     return !caller.key && "user" in caller.actor && (entry === "app" || entry === "public_app") ? "yes" : "no";
   // "Continue anyway" is an approval: never for a program.
   if (action === "run.press" && on.fields?.includes("continue_anyway") && (entry === "cli" || entry === "main_agent")) return "no";

@@ -46,6 +46,8 @@ export const READS: readonly Action[] = [
   "connection.list",
   "secret.list",
   "knowledge.search",
+  "knowledge.learning",
+  "knowledge.learning_log",
   "knowledge.get",
   "knowledge.export",
   "knowledge.ideas",
