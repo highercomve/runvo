@@ -1,0 +1,421 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pipelineText } from "@runvo/core";
+
+const parsed = pipelineText.read(await Bun.file(join(import.meta.dir, "fix.yml")).text());
+if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
+const compiled = pipelineText.compile(parsed.value);
+if (!compiled.ok) throw new Error(JSON.stringify(compiled.problems));
+const steps = compiled.value.steps;
+const validate = pipelineText.read(await Bun.file(join(import.meta.dir, "validate.yml")).text());
+if (!validate.ok) throw new Error(JSON.stringify(validate.problems));
+const validation = validate.value;
+const validationSteps = validation.steps.flatMap((item) => ("type" in item ? [item] : []));
+
+const folders: string[] = [];
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+const github = `
+  const fs = require("node:fs");
+  globalThis.fetch = async (url, { method = "GET", body } = {}) => {
+    const path = new URL(url);
+    const state = JSON.parse(fs.readFileSync(process.env.GITHUB_FAKE_STATE, "utf8"));
+    if (path.pathname.endsWith("/pulls/42")) {
+      if (method === "PATCH") state.pr.body = JSON.parse(body).body;
+      else if (method === "GET") return Response.json(state.pr);
+      else throw Error(method);
+    } else if (path.pathname.endsWith("/issues/42/comments")) {
+      if (method === "GET") {
+        const offset = (Number(path.searchParams.get("page")) - 1) * 100;
+        return Response.json(state.comments.slice(offset, offset + 100));
+      }
+      if (method !== "POST") throw Error(method);
+      state.comments.push({ body: JSON.parse(body).body, author_association: "OWNER" });
+    } else if (path.pathname.endsWith("/git/ref/heads/main")) {
+      return Response.json({ object: { sha: state.pr.base.sha } });
+    } else if (path.pathname.includes("/commits/") && path.pathname.endsWith("/status")) {
+      return Response.json({ statuses: [{ context: "docker-tests", state: "success" }] });
+    } else if (path.pathname.endsWith("/pulls/42/merge") && method === "PUT") {
+      state.merged = JSON.parse(body).sha;
+    } else throw Error(url);
+    fs.writeFileSync(process.env.GITHUB_FAKE_STATE, JSON.stringify(state));
+    return Response.json({});
+  };
+`;
+
+type Comment = { body: string; author_association: string };
+const comment = (body: string, author_association = "OWNER"): Comment => ({ body, author_association });
+const report = (head: string, findings = "### Not met\n**R1** Repair the bug.", checks = "types succeeded, tests succeeded, laws untouched succeeded") =>
+  comment(`## Validation: Does not do what was asked\n\n<!-- validated ${head} -->\n\n0 of 1 requirements met, 1 not met, 0 unclear. Checks: ${checks}. Docker tests: passed.\n\n${findings}`);
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "runvo-fix-"));
+  folders.push(root);
+  const origin = join(root, "origin");
+  const workspace = join(root, "workspace");
+  const checkout = join(root, "checkout");
+  const scratch = join(root, "tmp");
+  const output = join(root, "output");
+  const stateFile = join(root, "github.json");
+  const fake = join(root, "github.cjs");
+  const gitLog = join(root, "git.log");
+  const gitPath = Bun.which("git");
+  if (!gitPath) throw new Error("Git is required for the pipeline tests");
+  for (const dir of [origin, workspace, scratch]) mkdirSync(dir);
+  writeFileSync(fake, github);
+  writeFileSync(join(root, "node"), '#!/bin/sh\nexec "$RUNVO_TEST_BUN" --preload "$GITHUB_FAKE" "$@"\n', { mode: 0o700 });
+  writeFileSync(join(root, "git"), '#!/bin/sh\n[ -z "${GIT_CWD_LOG:-}" ] || pwd >> "$GIT_CWD_LOG"\nexec "$RUNVO_TEST_GIT" "$@"\n', { mode: 0o700 });
+  const env = {
+    PATH: `${root}:${process.env.PATH}`,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.file://${origin}.insteadOf`,
+    GIT_CONFIG_VALUE_0: "https://github.com/highercomve/runvo",
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+    RUNVO_TEST_BUN: process.execPath,
+    RUNVO_TEST_GIT: gitPath,
+    GITHUB_FAKE: fake,
+    GITHUB_FAKE_STATE: stateFile,
+    RUNVO_OUTPUT: output,
+  };
+  const git = (cwd: string, ...args: string[]) => {
+    const result = Bun.spawnSync(["git", ...args], { cwd, env });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    return result.stdout.toString().trim();
+  };
+  git(origin, "init", "-b", "main");
+  writeFileSync(join(origin, "bug.txt"), "before\n");
+  git(origin, "add", ".");
+  git(origin, "commit", "-m", "Base");
+  const base = git(origin, "rev-parse", "HEAD");
+  git(origin, "checkout", "-b", "topic");
+  git(origin, "commit", "--allow-empty", "-m", "Pull request");
+  const head = git(origin, "rev-parse", "HEAD");
+  git(origin, "update-ref", "refs/pull/42/head", head);
+  git(origin, "checkout", "main");
+  git(root, "clone", origin, checkout);
+  const state = {
+    pr: { state: "open", body: "Definition\n\n## Report\n\nBuilder report.", base: { sha: base, ref: "main" }, head: { sha: head, ref: "topic", repo: { full_name: "highercomve/runvo" } } },
+    comments: [] as Comment[],
+    merged: "",
+  };
+  const save = (next = state) => writeFileSync(stateFile, JSON.stringify(next));
+  const read = (): typeof state => JSON.parse(readFileSync(stateFile, "utf8"));
+  const run = (id: string, vars: Record<string, string> = {}, cwd = workspace, from = steps.map(({ step }) => step)) => {
+    const step = from.find((step) => step.id === id);
+    if (step?.type !== "script") throw new Error(`Expected script ${id}`);
+    rmSync(output, { force: true });
+    rmSync(scratch, { recursive: true, force: true });
+    mkdirSync(scratch);
+    const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], { cwd, env: { ...env, PR: "42", ...vars } });
+    return { code: result.exitCode, log: result.stdout.toString() + result.stderr.toString() };
+  };
+  const fetchReport = (vars: Record<string, string> = {}) => {
+    git(checkout, "checkout", "main");
+    return run("fetch", vars, checkout);
+  };
+  const done = (value: unknown) => ({ status: "succeeded" as const, output: JSON.stringify(value), tolerated: false });
+  const fillEnv = (env: Record<string, string>, known: Parameters<typeof pipelineText.fill>[1]) =>
+    Object.fromEntries(Object.entries(env).map(([name, expr]) => {
+      const filled = pipelineText.fill(expr, known);
+      if (!filled.ok) throw new Error(JSON.stringify(filled.problems));
+      return [name, filled.value];
+    }));
+  /** The first steps of the validation. `onSleep` is what happens at GitHub while it waits. */
+  const beginValidation = (commit: string, onSleep = "") => {
+    writeFileSync(join(root, "sleep"), `#!/bin/sh\n${onSleep}\n`, { mode: 0o700 });
+    git(checkout, "checkout", "main");
+    return run("fetch", { COMMIT: commit, GIVEN: "" }, checkout, validationSteps);
+  };
+  const finishValidation = (verdict: "met" | "not_met") => {
+    const step = validationSteps.find((step) => step.id === "verdict");
+    if (step?.type !== "script") throw new Error("Expected verdict script");
+    const review = done({ results: [{ id: "R1", verdict, evidence: "Checked bug.txt." }] });
+    return run("verdict", fillEnv(step.env ?? {}, {
+      inputs: { pull_request: 42, merge: validation.inputs?.merge?.default ?? true },
+      steps: {
+        fetch: { status: "succeeded", output: readFileSync(output, "utf8"), tolerated: false },
+        requirements: done({ requirements: [{ id: "R1", text: "Repair the bug." }] }),
+        claude: review,
+        codex: review,
+        settle: done({ results: [] }),
+        types: done(""),
+        tests: done(""),
+        laws: done(""),
+      },
+    }), checkout, validationSteps);
+  };
+  const fetched = () => JSON.parse(readFileSync(output, "utf8"));
+  const publishRepair = () => {
+    const facts = fetched();
+    git(root, "clone", origin, workspace);
+    const joined = run("checkout", { BASE: facts.base, HEAD: facts.head });
+    expect(joined).toMatchObject({ code: 0 });
+    const main = readFileSync(output, "utf8");
+    writeFileSync(join(workspace, "bug.txt"), "repaired\n");
+    expect(run("patch")).toMatchObject({ code: 0 });
+    return main;
+  };
+  const patch = () => {
+    git(workspace, "init");
+    git(workspace, "fetch", origin, "main");
+    git(workspace, "checkout", "--detach", "FETCH_HEAD");
+    writeFileSync(join(workspace, "bug.txt"), "repaired\n");
+    writeFileSync(join(workspace, "check.txt"), "repaired check\n");
+    git(workspace, "add", ".");
+    writeFileSync(join(workspace, "change.patch"), `${git(workspace, "diff", "--cached", "--binary")}\n`);
+  };
+  const update = (given: {
+    main?: string;
+    head?: string;
+    round?: string;
+    fixed?: string;
+    open?: string;
+    unresolved?: string;
+    checks?: "succeeded" | "failed";
+    findings?: [string, string][];
+    repairs?: string[];
+    agreed?: boolean;
+    patchFailed?: boolean;
+  } = {}) => {
+    const step = steps.find(({ step }) => step.id === "update")?.step;
+    if (step?.type !== "script") throw new Error("Expected update script");
+    const repair = (summary?: string) => summary ? done({ fixed: true, why: summary }) : { status: "skipped" as const, output: "", tolerated: false };
+    const known = {
+      inputs: { pull_request: 42 },
+      steps: {
+        fetch: done({ branch: "topic", head: given.head ?? head, main: given.main ?? base, round: given.round ?? "1", findings: given.findings ?? [] }),
+        checkout: { status: "succeeded" as const, output: given.main ?? base, tolerated: false },
+        repair: done({ fixed: given.fixed ?? "R1: Repaired the bug.", open: given.open ?? "", unresolved: given.unresolved ?? "" }),
+        agree: done({ answer: given.agreed ? "approved" : "rejected" }),
+        patch: { status: given.patchFailed ? "failed" as const : "succeeded" as const, output: "", tolerated: given.patchFailed ?? false },
+        "checks-fix-1": repair(given.repairs?.[0]),
+        "checks-fix-2": repair(given.repairs?.[1]),
+        ...Object.fromEntries(["types", "rules", "services", "programs"].map((name) => [name, { status: given.checks ?? "succeeded", output: "", tolerated: given.checks === "failed" }])),
+      },
+    };
+    const decision = steps.find(({ step }) => step.id === "decision")?.step;
+    if (decision?.type !== "script" || !decision.when) throw new Error("Expected a conditional decision script");
+    const shouldRun = pipelineText.matches(decision.when, known);
+    if (!shouldRun.ok) throw new Error(JSON.stringify(shouldRun.problems));
+    if (shouldRun.value) {
+      const result = run("decision", fillEnv(decision.env ?? {}, known), root);
+      if (result.code !== 0) return result;
+    }
+    writeFileSync(gitLog, "");
+    return run("update", { ...fillEnv(step.env ?? {}, known), GIT_CWD_LOG: gitLog });
+  };
+  const gitCalls = () => readFileSync(gitLog, "utf8").trim().split("\n").filter(Boolean);
+  const checkedFile = () => readFileSync(join(checkout, "bug.txt"), "utf8");
+  return { root, origin, base, head, beginValidation, finishValidation, git, gitCalls, checkedFile, state, save, read, fetchReport, fetched, patch, publishRepair, update };
+}
+
+test("a validation waits until GitHub shows the commit that started it", () => {
+  const f = fixture();
+  f.git(f.origin, "checkout", "topic");
+  f.git(f.origin, "commit", "--allow-empty", "-m", "Newer");
+  const newer = f.git(f.origin, "rev-parse", "HEAD");
+  f.git(f.origin, "checkout", "main");
+  f.save();
+  const later = join(f.root, "later.json");
+  writeFileSync(later, JSON.stringify({ ...f.state, pr: { ...f.state.pr, head: { ...f.state.pr.head, sha: newer } } }));
+  const arrives = `cp ${later} "$GITHUB_FAKE_STATE"; git -C ${f.origin} update-ref refs/pull/42/head ${newer}`;
+  expect(f.beginValidation(newer, arrives)).toMatchObject({ code: 0 });
+  expect(f.fetched().head).toBe(newer);
+});
+
+test("a validation checks the newest commit when the message was about an older one, and gives up if GitHub never agrees", () => {
+  const f = fixture();
+  f.save();
+  expect(f.beginValidation(f.base)).toMatchObject({ code: 0 });
+  expect(f.fetched().head).toBe(f.head);
+  f.git(f.origin, "update-ref", "refs/pull/42/head", f.base);
+  expect(f.beginValidation(f.head)).toMatchObject({ code: 1, log: expect.stringContaining("keeps changing") });
+});
+
+test("R2 needs only the pull request number, and refuses a commit that isn't the newest without using up a round", () => {
+  expect(parsed.value.inputs).toEqual({ pull_request: { type: "number", required: true }, commit: { type: "string", default: "" } });
+  const f = fixture();
+  f.state.comments = [report(f.head)];
+  f.save();
+  expect(f.fetchReport({ COMMIT: f.base })).toMatchObject({ code: 1, log: expect.stringContaining("newer commit") });
+  expect(f.read().comments).toHaveLength(1);
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
+});
+
+test("a fix with a validation report for an older commit reserves no round", () => {
+  const f = fixture();
+  f.state.comments = [report(f.base)];
+  f.save();
+  expect(f.fetchReport()).toMatchObject({ code: 1, log: expect.stringContaining("no finished validation of the newest commit") });
+  expect(f.read().comments).toHaveLength(1);
+  f.state.comments.push(report(f.head));
+  f.save();
+  expect(f.fetchReport()).toMatchObject({ code: 0 });
+});
+
+test("R13 records an approved decision before the report when checks still fail", () => {
+  const f = fixture();
+  f.save();
+  f.patch();
+  const open = "R2: The definition already settles this.";
+  expect(f.update({ checks: "failed", open })).toMatchObject({ code: 1 });
+  expect(f.read().pr.body).toBe(f.state.pr.body);
+  expect(f.update({ checks: "failed", open, agreed: true })).toMatchObject({ code: 1, log: expect.stringContaining("checks still fail") });
+  const [definition, builder] = f.read().pr.body.split("## Report");
+  expect(definition).toContain(open);
+  expect(builder?.trim()).toBe("Builder report.");
+  expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
+});
+
+test("R19 runs token step Git commands only in private directories", () => {
+  const f = fixture();
+  f.save();
+  f.patch();
+  expect(f.update().code).toBe(0);
+  const calls = f.gitCalls();
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.filter((cwd) => !cwd.startsWith(join(f.root, "tmp") + "/"))).toEqual([]);
+});
+
+test("R19 leaves the branch alone when an owner continues past a failed patch step", () => {
+  const f = fixture();
+  f.save();
+  f.patch();
+  expect(f.update({ patchFailed: true }).code).toBe(1);
+  expect(f.gitCalls()).toEqual([]);
+  expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
+});
+
+test("R7 selects the newest owner validation even after page 19", () => {
+  const f = fixture();
+  f.state.comments = [
+    report(f.head, "OLD"),
+    ...Array.from({ length: 1899 }, () => comment("Discussion", "MEMBER")),
+    report(f.head, "NEWEST"),
+    comment(report(f.head, "STRANGER").body, "MEMBER"),
+  ];
+  f.save();
+  expect(f.fetchReport()).toMatchObject({ code: 0 });
+  expect(f.fetched().report).toContain("NEWEST");
+  expect(f.fetched().report).not.toContain("STRANGER");
+});
+
+test("R15 preserves both approvals in a round when the first push is rejected", () => {
+  const f = fixture();
+  f.save();
+  f.patch();
+  f.git(f.origin, "checkout", "topic");
+  f.git(f.origin, "commit", "--allow-empty", "-m", "Advance the branch");
+  f.git(f.origin, "checkout", "main");
+  const first = { open: "R2: First decision.", agreed: true };
+  expect(f.update(first)).toMatchObject({ code: 1, log: expect.stringContaining("branch changed meanwhile") });
+  expect(f.read().pr.body).toContain(first.open);
+  expect(f.update(first).code).toBe(1);
+  expect(f.read().pr.body.split(first.open)).toHaveLength(2);
+  f.git(f.origin, "update-ref", "refs/heads/topic", f.head);
+  const second = { open: "R5: Second decision.", agreed: true };
+  expect(f.update(second).code).toBe(0);
+  const [definition, builder] = f.read().pr.body.split("## Report");
+  expect(definition).toContain(first.open);
+  expect(definition).toContain(second.open);
+  expect(builder?.trim()).toBe("Builder report.");
+});
+
+test("R23 publishes one first-parent commit with the repair and divergent main", () => {
+  const f = fixture();
+  f.save();
+  writeFileSync(join(f.origin, "main.txt"), "new on main\n");
+  f.git(f.origin, "add", ".");
+  f.git(f.origin, "commit", "-m", "Advance main");
+  const main = f.git(f.origin, "rev-parse", "HEAD");
+  f.patch();
+  const outcome = f.update({ main });
+  expect(outcome.code).toBe(0);
+  expect(f.git(f.origin, "rev-list", "--first-parent", "--count", `${f.head}..topic`)).toBe("1");
+  expect(f.git(f.origin, "show", "-s", "--format=%P", "topic")).toBe(`${f.head} ${main}`);
+  expect(f.git(f.origin, "show", "topic:main.txt")).toBe("new on main");
+  expect(f.git(f.origin, "show", "topic:bug.txt")).toBe("repaired");
+});
+
+test("R25 lists repairs from both check rounds in the pushed PR comment", () => {
+  const f = fixture();
+  f.save();
+  f.patch();
+  const outcome = f.update({ repairs: ["Rules: corrected the fixture.", "Services: corrected the setup."] });
+  expect(outcome.code).toBe(0);
+  const posted = f.read().comments.at(-1)?.body;
+  expect(posted).toContain("R1: Repaired the bug.");
+  expect(posted).toContain("Rules: corrected the fixture.");
+  expect(posted).toContain("Services: corrected the setup.");
+  expect(f.git(f.origin, "show", "topic:check.txt")).toBe("repaired check");
+});
+
+test("R26 includes unresolved and omitted findings without treating them as owner decisions", () => {
+  const f = fixture();
+  f.state.comments = [report(f.head, "### Not met\n**R1** Repair the bug.\n\n**R2** Change the law.\n\n### Unclear\n**R3** Check the backup.", "types succeeded, tests failed, laws untouched succeeded")];
+  f.save();
+  expect(f.fetchReport().code).toBe(0);
+  const { findings } = f.fetched();
+  f.patch();
+  expect(f.update({ findings, unresolved: "R2: Only the owner may change the law." }).code).toBe(0);
+  const post = f.read().comments.at(-1)?.body;
+  expect(post).toContain("Unresolved:\nR2: Only the owner may change the law.");
+  expect(post).toContain("R3: Check the backup. (no resolution reported)");
+  expect(post).toContain("tests: tests failed (no resolution reported)");
+  expect(post).not.toContain("R1: Repair the bug. (no resolution reported)");
+  expect(f.read().pr.body).toBe(f.state.pr.body);
+});
+
+test("R25 and R27 report the two-round limit even when neither round can push", () => {
+  const f = fixture();
+  f.state.comments = [report(f.head)];
+  f.save();
+  f.patch();
+  for (const round of [1, 2]) {
+    const start = f.fetchReport();
+    expect(start.code).toBe(0);
+    if (round === 1) expect(start.log).not.toContain("A person should look");
+    else expect(start.log).toContain("A person should look");
+    const facts = f.fetched();
+    expect(f.update({ round: String(facts.round), checks: "failed" })).toMatchObject({ code: 1, log: expect.stringContaining("checks still fail") });
+    expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
+    const next = f.read();
+    next.comments.push(report(f.head, `Fresh validation after attempt ${round}.`));
+    f.save(next);
+  }
+  expect(f.fetchReport()).toMatchObject({ code: 1, log: expect.stringContaining("A person should look") });
+  expect(f.read().comments.filter(({ body }) => body.startsWith("## Started a fix"))).toHaveLength(2);
+  expect(f.read().comments.some(({ body }) => body.startsWith("## Fixed after a validation"))).toBe(false);
+});
+
+test("R30 validates and merges the commit pushed for a failed validation", () => {
+  const f = fixture();
+  f.save();
+  expect(f.beginValidation("").code).toBe(0);
+  expect(f.finishValidation("not_met")).toMatchObject({ code: 1, log: expect.stringContaining("Does not do what was asked") });
+  expect(f.fetchReport().code).toBe(0);
+  expect(f.fetched()).toMatchObject({ findings: [["R1", "Repair the bug."]] });
+  const main = f.publishRepair();
+  expect(f.update({ main }).code).toBe(0);
+
+  // Make the push visible through the pull request API and its ref before starting validation.
+  const repaired = f.git(f.origin, "rev-parse", "topic");
+  expect(repaired).not.toBe(f.head);
+  f.git(f.origin, "update-ref", "refs/pull/42/head", repaired);
+  const next = f.read();
+  next.pr.head.sha = repaired;
+  f.save(next);
+  expect(f.beginValidation(repaired).code).toBe(0);
+  expect(f.checkedFile()).toBe("repaired\n");
+  expect(f.finishValidation("met")).toMatchObject({ code: 0, log: expect.stringContaining("Merged.") });
+  expect(f.read().merged).toBe(repaired);
+});
