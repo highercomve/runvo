@@ -111,10 +111,9 @@ for attempt in {1..36}; do
   for path in / /api /api/person.me; do
     method=GET; [ "$path" != /api/person.me ] || method=POST
     code="$(status -X "$method" "$url$path" || true)"
-    # An app that asks for a sign-in or sends you elsewhere can be reached too.
+    # Whatever answers there can be reached, also if it refuses. Before the address works, there is no answer, or Tailscale's own 5xx.
     case "$code" in
-      2* | 3* | 401 | 403) die "$path can be reached from outside, so the public address was closed. Only /hooks/ may answer there." ;;
-      404) ;;
+      [1-4]*) [ "$code" = 404 ] || die "$path can be reached from outside, so the public address was closed. Only /hooks/ may answer there." ;;
       *) closed=0 ;;
     esac
   done

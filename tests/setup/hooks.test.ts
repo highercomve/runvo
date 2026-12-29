@@ -44,7 +44,7 @@ printf '%s\n' "$*" >> "$FUNNEL_TEST_CALLS"
 case "$*" in
   */hooks/x) if [ "$FUNNEL_TEST_MODE" = no-hook ]; then printf 503; else printf 401; fi;;
   */api) if [ "$FUNNEL_TEST_MODE" = exposed-api ]; then printf 200; else printf 404; fi;;
-  */api/person.me) if [ "$FUNNEL_TEST_MODE" = asks-sign-in ]; then printf 401; else printf 404; fi;;
+  */api/person.me) if [ "$FUNNEL_TEST_MODE" = asks-sign-in ]; then printf 405; else printf 404; fi;;
   *example.ts.net/) if [ "$FUNNEL_TEST_MODE" = exposed-once ] && [ "$(grep -c 'example.ts.net/$' "$FUNNEL_TEST_CALLS")" -eq 1 ]; then printf 200; else printf 404; fi;;
   *) printf 404;;
 esac

@@ -107,7 +107,7 @@ The app starts even before you sign in to Tailscale. Until then, it listens on l
 GitHub must reach Runvo to say that something happened. `./hooks on` opens a public address for that with Tailscale Funnel. Only `/hooks/` answers there; the app stays private.
 
 1. Run `./hooks on` and open the link it shows. This adds a computer named `runvo-hooks` to your Tailscale account. Allow Funnel if Tailscale asks. The first start can take a few minutes.
-2. In the Tailscale admin console, choose **Disable key expiry** for `runvo-hooks`. Otherwise it stops after some months.
+2. In the Tailscale admin console, choose **Disable key expiry** for `runvo-hooks`. Otherwise it stops when its key expires, by default after 180 days.
 3. Under **Connections and secrets**, save a GitHub token that can read the repository.
 4. On the pipeline's page, add a GitHub trigger: the repository, the events and which values go into which inputs.
 5. Runvo then shows an address and a secret, once. In GitHub, open the repository's **Settings → Webhooks → Add webhook**, paste both and choose `application/json`. Pick **Let me select individual events** and tick the ones that Runvo names beside the address, for example **Pull requests**; others start nothing. The trigger shows **Connected** after GitHub's test call.
