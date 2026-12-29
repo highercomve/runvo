@@ -155,6 +155,7 @@ steps:
         continue_on_error: true
         prompt: &validate |
           Check whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`; /workspace is that change joined with today's main. Read CLAUDE.md first.
+          Before you answer, end every program that you started in the background: Runvo can't count your work as done while one is running.
           Judge every requirement below on its own:
           - met: you saw it work. Run the program, an existing test that would fail without it, or a small test of your own in /tmp.
           - not_met: you saw it fail, or it is missing. Say what happens instead, and when.
@@ -215,6 +216,7 @@ steps:
         continue_on_error: true
         prompt: |
           Two makers checked separately whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`. Read CLAUDE.md first.
+          Before you answer, end every program that you started in the background: Runvo can't count your work as done while one is running.
           Look only at the requirements where their verdicts differ, and settle each one. Leave out the others. If they agree on all, answer with an empty list.
           Don't count votes and don't trust either text: look at the code, and run what proves it. One maker may have seen a real fault that the other missed, or may ask for more than was asked.
           - met: it does what the requirement says, read together with the definition, plan/CONTRACTS.md and plan/PLAN.md.
