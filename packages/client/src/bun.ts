@@ -4,11 +4,11 @@ import { KEY } from "./client";
 import type { Platform } from "./interfaces";
 
 /** `keepIn` is a file that only its user can read. */
-export const bunPlatform = ({ server, keepIn, onMaintenance }: { server: string; keepIn: string; onMaintenance?: () => void }): Platform => {
+export const bunPlatform = ({ server, keepIn, onMaintenance, key }: { server: string; keepIn: string; onMaintenance?: () => void; key?: string }): Platform => {
   const at = (path: string) => new URL(path, server);
   const kept = async (): Promise<Record<string, string>> => ((await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
   /** Read once: another program may keep a key for another server in the file meanwhile. */
-  let own: Promise<string | undefined> | undefined;
+  let own = key === undefined ? undefined : Promise.resolve<string | undefined>(key);
   const ownKey = () => {
     own ??= kept().then((all) => all[KEY]);
     return own;

@@ -357,7 +357,35 @@ export interface Tables {
     pipeline?: string;
   };
   /** People. `hash` is SHA-256 of the CLI key, never the key itself. */
-  api_keys: { id: string; user: UserId; name: string; hash: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; createdAt: Time; lastUsed?: Time };
+  pipeline_proposals: {
+    id: import("@runvo/core").ProposalId;
+    key: string;
+    keyName: string;
+    project: ProjectId;
+    pipeline?: PipelineId;
+    basedOn?: number;
+    baseYaml: string;
+    yaml: string;
+    why: string;
+    state: "open" | "saved" | "rejected" | "replaced";
+    reason?: string;
+    savedPipeline?: PipelineId;
+    savedVersion?: number;
+    problems: import("@runvo/core").Problem[];
+    warnings?: { step: StepName; text: string }[];
+  };
+  api_keys: {
+    id: string;
+    user: UserId;
+    name: string;
+    hash: string;
+    may: "read" | "read_and_run";
+    projects: ProjectId[] | "all";
+    pipelines?: PipelineId[];
+    propose?: boolean;
+    createdAt: Time;
+    lastUsed?: Time;
+  };
   /** System. One row for each setting, also `locked` and the setup code. */
   settings: { id: string; value: unknown };
   secrets: {

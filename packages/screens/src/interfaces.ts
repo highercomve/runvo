@@ -111,6 +111,7 @@ export interface EditorScreen
     canSave: boolean;
     saving: boolean;
     changedMeanwhile: boolean;
+    reviewBase?: { yaml: string; version: number };
     problems: c.Problem[];
     lostComments: string[];
     commentsAtRisk: string[];
@@ -133,6 +134,7 @@ export interface EditorScreen
   discardDraft(): void;
   confirmCommentLoss(yes: boolean): void;
   takeNewerVersion(): Promise<c.Result<null>>;
+  reviewNewerVersion(): Promise<c.Result<null>>;
   saveAnyway(): Promise<c.Result<c.PipelineId>>;
   save(): Promise<c.Result<c.PipelineId>>;
 }

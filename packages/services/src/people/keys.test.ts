@@ -255,3 +255,83 @@ test("the runs of two chosen projects come newest first, page by page, each once
   expect([...first.items, ...second.items].map((run) => run.id)).toEqual(started as RunId[]);
   expect(second.next).toBeUndefined();
 });
+
+test("pipeline proposals are opt-in, replace an open proposal, and need a signed-in owner", async () => {
+  const { door, people, page } = await setup();
+  const project = await door.handle(page, "project.save", { name: "Proposals" }, req(1));
+  if (!project.ok) throw new Error("Project creation failed.");
+  const yaml = "version: 1\nname: Demo\nsteps:\n  - {id: hello, type: script, image: alpine, run: echo hello}\n";
+  const target = await door.handle(page, "pipeline.save", { project: project.value.id, yaml }, req(2));
+  if (!target.ok) throw new Error("Pipeline creation failed.");
+  const visitor = async (propose: boolean, n: number): Promise<Visitor> => {
+    const made = await door.handle(page, "person.make_key", { name: "Laptop", may: "read", projects: [project.value.id], propose }, req(n));
+    if (!made.ok) throw new Error("Key creation failed.");
+    const caller = people.callerByKey(made.value.key, "local", "2.2.2.2");
+    if (!caller.ok) throw new Error("Key sign-in failed.");
+    return { ...page, session: undefined, caller: caller.value };
+  };
+  const no = await visitor(false, 3);
+  const yes = await visitor(true, 4);
+  const input = { project: project.value.id, id: target.value.id, yaml: yaml.replace("echo hello", "echo goodbye"), why: "Change the greeting." };
+  expect(await door.handle(no, "pipeline.propose", input, req(5))).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
+  const first = await door.handle(yes, "pipeline.propose", input, req(6));
+  const second = await door.handle(yes, "pipeline.propose", { ...input, why: "Use the farewell." }, req(7));
+  if (!first.ok || !second.ok) throw new Error("Proposal creation failed.");
+  expect(await door.handle(yes, "pipeline.proposal", { id: first.value.id })).toMatchObject({ ok: true, value: { state: "replaced" } });
+  expect(await door.handle(page, "pipeline.proposals", {})).toMatchObject({ ok: true, value: { items: [{ id: second.value.id, keyName: "Laptop" }] } });
+  expect(await door.handle(yes, "pipeline.decide_proposal", { id: second.value.id, decision: "save" }, req(8))).toMatchObject({ ok: false });
+  expect(await door.handle(page, "pipeline.get", { id: target.value.id })).toMatchObject({ ok: true, value: { version: 1 } });
+  expect(await door.handle(yes, "pipeline.save", { project: project.value.id, yaml }, req(9))).toMatchObject({ ok: false });
+  expect(await door.handle(page, "pipeline.save", { project: project.value.id, id: target.value.id, yaml, basedOn: 1 }, req(10))).toMatchObject({ ok: true });
+  expect(await door.handle(page, "pipeline.decide_proposal", { id: second.value.id, decision: "save" }, req(11))).toMatchObject({ ok: false, problems: [{ code: "changed_meanwhile" }] });
+  expect(await door.handle(page, "pipeline.decide_proposal", { id: second.value.id, decision: "reject", reason: "Keep the greeting." }, req(12))).toMatchObject({ ok: true });
+  expect(await door.handle(yes, "pipeline.proposal", { id: second.value.id })).toMatchObject({ ok: true, value: { state: "rejected", reason: "Keep the greeting." } });
+  expect(await door.handle(page, "system.audit", {})).toMatchObject({
+    ok: true,
+    value: { items: expect.arrayContaining([expect.objectContaining({ action: "pipeline.propose", who: expect.stringContaining("Laptop") })]) },
+  });
+});
+
+test("each key can have 20 open proposals and can replace one when full", async () => {
+  const { door, people, page } = await setup();
+  const p = await door.handle(page, "project.save", { name: "New pipelines" }, req(1));
+  if (!p.ok) throw new Error("Project creation failed.");
+  const newKey = async (name: string, request: number): Promise<Visitor> => {
+    const made = await door.handle(page, "person.make_key", { name, may: "read", propose: true, projects: [p.value.id] }, req(request));
+    if (!made.ok) throw new Error("Key creation failed.");
+    const caller = people.callerByKey(made.value.key, "local", "2.2.2.2");
+    if (!caller.ok) throw new Error("Key sign-in failed.");
+    return { ...page, session: undefined, caller: caller.value };
+  };
+  const one = await newKey("First", 2);
+  const two = await newKey("Second", 3);
+  const propose = (who: Visitor, name: string, by: number) =>
+    door.handle(
+      who,
+      "pipeline.propose",
+      {
+        project: p.value.id,
+        why: "Add a test pipeline.",
+        yaml: `version: 1\nname: ${name}\nsteps:\n  - { id: demo, type: script, image: alpine, run: echo hi }\n`,
+      },
+      req(by),
+    );
+  for (let i = 0; i < 20; i++) expect((await propose(one, `Demo ${i}`, 10 + i)).ok).toBe(true);
+  expect(await propose(one, "Demo 20", 30)).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("20 open proposals") }] });
+  expect((await propose(one, "Demo 1", 31)).ok).toBe(true);
+  const mine = await propose(two, "Demo 20", 32);
+  if (!mine.ok) throw new Error("Other key must have room.");
+  const first = await door.handle(page, "pipeline.proposals", {});
+  if (!first.ok || !first.value.next) throw new Error("Expected a second page of proposals.");
+  const second = await door.handle(page, "pipeline.proposals", { next: first.value.next });
+  if (!second.ok || !second.value.next) throw new Error("Expected a third page of proposals.");
+  const last = await door.handle(page, "pipeline.proposals", { next: second.value.next });
+  expect(last).toMatchObject({ ok: true, value: { openCount: 21, items: [expect.anything()] } });
+  expect(first.value.openCount).toBe(21);
+  expect(await door.handle(one, "pipeline.proposal", { id: mine.value.id })).toMatchObject({ ok: false });
+  expect(await door.handle(page, "pipeline.decide_proposal", { id: mine.value.id, decision: "save" }, req(33))).toMatchObject({
+    ok: true,
+    value: { state: "saved", savedPipeline: expect.any(String) },
+  });
+  expect(await door.handle(page, "pipeline.list", { project: p.value.id })).toMatchObject({ ok: true, value: { items: [{ name: "Demo 20" }] } });
+});

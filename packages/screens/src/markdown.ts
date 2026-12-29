@@ -188,9 +188,13 @@ export function parseSafeMarkdown(input: string): MarkdownBlock[] {
 export type DiffLine = { kind: "same" | "add" | "remove"; text: string };
 
 /** Produces a simple readable line diff for file edits. Bounded for large inputs. */
-export function simpleDiff(before: string, after: string, maxLines = 400): DiffLine[] {
-  const a = before.replace(/\r\n/g, "\n").split("\n");
-  const b = after.replace(/\r\n/g, "\n").split("\n");
+export function simpleDiff(before: string, after: string, maxLines = 400, complete = false): DiffLine[] {
+  const a = before === "" ? [] : before.replace(/\r\n/g, "\n").split("\n");
+  const b = after === "" ? [] : after.replace(/\r\n/g, "\n").split("\n");
+  return complete ? fullLineDiff(a, b, maxLines) : diffLines(a, b, maxLines);
+}
+
+function diffLines(a: string[], b: string[], maxLines: number): DiffLine[] {
   if (a.length > maxLines || b.length > maxLines) {
     const out: DiffLine[] = [];
     for (const line of a.slice(0, maxLines)) out.push({ kind: "remove", text: line });
@@ -237,6 +241,20 @@ export function simpleDiff(before: string, after: string, maxLines = 400): DiffL
     j++;
   }
   return out;
+}
+
+function fullLineDiff(a: string[], b: string[], maxLines: number): DiffLine[] {
+  let from = 0;
+  while (from < a.length && a[from] === b[from]) from++;
+  let tail = 0;
+  while (tail < a.length - from && tail < b.length - from && a[a.length - tail - 1] === b[b.length - tail - 1]) tail++;
+  const before = a.slice(from, a.length - tail);
+  const after = b.slice(from, b.length - tail);
+  const removed = before.map((text): DiffLine => ({ kind: "remove", text }));
+  const added = after.map((text): DiffLine => ({ kind: "add", text }));
+  const changed = before.length && after.length && before.length <= maxLines && after.length <= maxLines ? diffLines(before, after, maxLines) : [...removed, ...added];
+  const same = (text: string): DiffLine => ({ kind: "same", text });
+  return [...a.slice(0, from).map(same), ...changed, ...a.slice(a.length - tail).map(same)];
 }
 
 /** Extracts unique http/https URLs from terminal output (stripping ANSI escape sequences). */

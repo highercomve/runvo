@@ -1,11 +1,13 @@
+import type { PipelineProposal } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { type Device, openInbox, showHiddenChars } from "@runvo/screens";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AskCard } from "./AskCard";
 import { PageShell, ProblemsList } from "./components";
 import { MemorySuggestions } from "./MemorySuggestions";
 import { Notifications } from "./Notifications";
+import { PipelineProposals } from "./PipelineProposals";
 import { useScreen, useWatch } from "./useScreen";
 
 export function InboxPage({
@@ -17,6 +19,7 @@ export function InboxPage({
   onOpenTools,
   focus,
   group,
+  proposal,
 }: {
   client: Client;
   device: Device;
@@ -26,10 +29,13 @@ export function InboxPage({
   onOpenAgents: () => void;
   focus?: c.AskId;
   group?: c.AskId;
+  proposal?: PipelineProposal["id"];
 }) {
   const { state } = useScreen(() => openInbox(client, device, undefined, focus, group), [client, device, focus, group]);
   const [resolved, setResolved] = useState<string | undefined>();
 
+  const [pending, setPending] = useState<number>();
+  const countProposals = useCallback((count: number | undefined) => setPending(count), []);
   const suggested = useWatch(() => client.watch("knowledge.search", { state: "suggested" }), [client]);
   const memories = suggested.is === "ready" ? suggested.value : undefined;
 
@@ -68,15 +74,16 @@ export function InboxPage({
               Questions, permissions, approvals, and limits waiting for you.
             </p>
           </div>
-          {asks?.is === "ready" ? (
+          {asks?.is === "ready" && pending !== undefined ? (
             <span className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              {asks.value.length + (memories?.items.length ?? 0)}
+              {asks.value.length + pending + (memories?.items.length ?? 0)}
               {memories?.next ? "+" : ""} open
             </span>
           ) : null}
         </div>
 
         <Notifications client={client} device={device} />
+        <PipelineProposals client={client} focus={proposal} openCount={countProposals} />
         <MemorySuggestions client={client} onRun={onOpenRun} />
 
         {resolved ? (
@@ -99,7 +106,7 @@ export function InboxPage({
           </p>
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
-        ) : asks.value.length === 0 && memories?.items.length ? null : asks.value.length === 0 ? (
+        ) : asks.value.length === 0 && (memories?.items.length || pending !== 0) ? null : asks.value.length === 0 ? (
           <div className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
