@@ -1,0 +1,226 @@
+# Checks that a pull request does what its definition asks for. It judges the result, not the style: two makers check every requirement on their own.
+# The definition is the text of the pull request up to "## Report". What the builder says about its own work comes after that and is left out on purpose.
+# Merges the pull request if every requirement is proved and every check passes (owner's decision, 2026-12-28). Anything unclear is left for a person.
+# Only for branches of this repository: a pull request from a fork is refused before any of its code runs.
+# Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
+version: 1
+name: Validate a pull request
+inputs:
+  pull_request: { type: number, required: true }
+  # Only if the text of the pull request isn't the definition.
+  definition: { type: string, default: "" }
+  merge: { type: boolean, default: true }
+# One at a time: a merge changes the main that the next one is tested with.
+concurrency: { key: validate, on_conflict: queue }
+workspace:
+  connection: public
+  repo: "https://github.com/highercomve/runvo"
+  ref: main
+steps:
+  # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its own change.
+  - id: fetch
+    type: script
+    image: "node:24"
+    env:
+      PR: "${{ inputs.pull_request }}"
+      GIVEN: "${{ inputs.definition }}"
+    run: |
+      set -eu
+      node -e '
+        const { PR, GIVEN, RUNVO_OUTPUT } = process.env;
+        const fs = require("fs");
+        (async () => {
+          if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
+          const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { accept: "application/vnd.github+json" } });
+          if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
+          const { body, base, head, state } = await answer.json();
+          if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are checked.");
+          const definition = (GIVEN || (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0]).trim();
+          if (!definition) throw Error("The pull request has no definition. Start again with one in the input.");
+          fs.writeFileSync("/tmp/base", base.sha);
+          fs.writeFileSync("/tmp/head", head.sha);
+          fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, head: head.sha, main: process.argv[1], state }));
+        })().catch((error) => { console.error(error.message); process.exit(1); });
+      ' "$(git rev-parse HEAD)"
+      url=https://github.com/highercomve/runvo
+      [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow "$url" main
+      git fetch --quiet "$url" "$(cat /tmp/base)" "+refs/pull/$PR/head:refs/tags/pr-head"
+      [ "$(git rev-parse pr-head)" = "$(cat /tmp/head)" ] || { echo "The pull request changed just now. Start again." >&2; exit 1; }
+      git tag --force pr-base "$(git merge-base "$(cat /tmp/base)" pr-head)" > /dev/null
+      main=$(git rev-parse HEAD)
+      git checkout --quiet --detach pr-head
+      if ! git merge-base --is-ancestor pr-head "$main"; then
+        git -c user.name=Runvo -c user.email=runvo@localhost merge --quiet --no-edit "$main" || { echo "The pull request conflicts with main. Join them first." >&2; exit 1; }
+      fi
+      git diff --stat pr-base pr-head
+  - id: install
+    type: script
+    image: "node:24"
+    run: |
+      set -eu
+      npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile
+  # Sees only the definition, never the code: requirements written after the code would describe the code.
+  - id: requirements
+    type: agent
+    pick_from: building
+    workspace: none
+    timeout: 20m
+    prompt: |
+      Turn this definition of a feature into a list of requirements that can be checked one by one.
+      One requirement says one thing that a person, another part of the program or a test can observe. Use the definition's own numbers and limits.
+      Take the goal too, not only the single points: if it says why the feature exists, one requirement is that this is reached from beginning to end.
+      Include what must not happen, and the tests it asks for. Leave out advice on how to work and what to read. Add nothing that isn't asked for.
+      For each one say how to prove it, preferably by running something.
+
+      The definition:
+      ${{ steps.fetch.output.definition }}
+    output_schema:
+      type: object
+      required: [requirements]
+      additionalProperties: false
+      properties:
+        requirements:
+          type: array
+          items:
+            type: object
+            required: [id, text, proof]
+            additionalProperties: false
+            properties:
+              id: { type: string, description: "R1, R2, ..." }
+              text: { type: string }
+              proof: { type: string }
+  - id: validation
+    parallel:
+      - id: claude
+        type: agent
+        agent: claude
+        model: opus
+        effort: medium
+        timeout: 2h
+        continue_on_error: true
+        prompt: &validate |
+          Check whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`; /workspace is that change joined with today's main. Read CLAUDE.md first.
+          Judge every requirement below on its own:
+          - met: you saw it work. Run the program, an existing test that would fail without it, or a small test of your own in /tmp.
+          - not_met: you saw it fail, or it is missing. Say what happens instead, and when.
+          - unclear: it can't be proved here, for example because Docker is missing. Say exactly what somebody must run.
+          Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
+          Don't judge style, and don't report what wasn't asked. Don't fix anything.
+          Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never write gigabytes to the disk.
+          Evidence is short: file and line, or the command and what it printed.
+
+          The requirements:
+          ${{ steps.requirements.output }}
+
+          The definition they come from:
+          ${{ steps.fetch.output.definition }}
+        output_schema: &results
+          type: object
+          required: [results]
+          additionalProperties: false
+          properties:
+            results:
+              type: array
+              items:
+                type: object
+                required: [id, verdict, evidence]
+                additionalProperties: false
+                properties:
+                  id: { type: string }
+                  verdict: { enum: [met, not_met, unclear] }
+                  evidence: { type: string }
+      - id: codex
+        type: agent
+        agent: codex
+        model: gpt-6.2-sol
+        effort: medium
+        timeout: 2h
+        continue_on_error: true
+        prompt: *validate
+        output_schema: *results
+  # Again, because main may have moved since the pull request was built.
+  - id: checks
+    parallel:
+      - id: types
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        resources: { memory: 2g }
+        run: bun run check
+      - id: tests
+        type: script
+        image: "oven/bun:1.5.0"
+        continue_on_error: true
+        resources: { memory: 4g }
+        run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens packages/services packages/agents tests/models apps/setup apps/cli apps/server apps/shim
+      - id: laws
+        type: script
+        image: "node:24"
+        continue_on_error: true
+        run: git diff --exit-code --stat pr-base pr-head -- LAWS.md LAWS.lock lawgate.json tests/laws plan/model
+  # Has the token, so it sees texts only, never the files of the pull request.
+  - id: verdict
+    type: script
+    workspace: none
+    image: "node:24"
+    secrets: [GITHUB_TOKEN]
+    network: [api.github.com]
+    env:
+      PR: "${{ inputs.pull_request }}"
+      MERGE: "${{ inputs.merge }}"
+      HEAD: "${{ steps.fetch.output.head }}"
+      MAIN: "${{ steps.fetch.output.main }}"
+      STATE: "${{ steps.fetch.output.state }}"
+      REQUIREMENTS: "${{ steps.requirements.output }}"
+      CLAUDE: "${{ steps.claude.output }}"
+      CODEX: "${{ steps.codex.output }}"
+      CHECKS: "types ${{ steps.types.status }}, tests ${{ steps.tests.status }}, laws untouched ${{ steps.laws.status }}"
+    run: |
+      set -eu
+      node -e '
+        const { PR, MERGE, HEAD, MAIN, STATE, REQUIREMENTS, CLAUDE, CODEX, CHECKS, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+        const read = (text) => { try { return JSON.parse(text).results; } catch { return []; } };
+        const makers = { Claude: read(CLAUDE), Codex: read(CODEX) };
+        // Agents wrote these texts: they may neither call a person nor break the table.
+        const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 700);
+        const words = { met: "yes", not_met: "**NO**", unclear: "unclear" };
+        const rows = JSON.parse(REQUIREMENTS).requirements.map(({ id, text }) => {
+          const found = Object.entries(makers).map(([maker, results]) => ({ maker, ...(results.find((one) => one.id === id) ?? { verdict: "unclear", evidence: "Gave no answer." }) }));
+          const verdict = found.some((one) => one.verdict === "not_met") ? "not_met" : found.every((one) => one.verdict === "met") ? "met" : "unclear";
+          return { id, text, found, verdict };
+        });
+        const of = (verdict) => rows.filter((row) => row.verdict === verdict);
+        const broken = CHECKS.split(", ").some((check) => !check.endsWith(" succeeded"));
+        const bad = of("not_met").length > 0 || broken;
+        const head = bad ? "Does not do what was asked" : of("unclear").length ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
+        const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
+        const report = [
+          `## Validation: ${head}`,
+          `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}.`,
+          of("not_met").length && `### Not met\n${detail(of("not_met"))}`,
+          of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,
+          of("met").length && `<details><summary>Met (${of("met").length})</summary>\n\n${detail(of("met"))}\n\n</details>`,
+        ].filter(Boolean).join("\n\n").slice(0, 60000);
+        console.log(report);
+        require("fs").writeFileSync(RUNVO_OUTPUT, report);
+        const ask = async (path, method = "GET", body) => {
+          const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/${path}`, {
+            method,
+            headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json" },
+            ...(body && { body: JSON.stringify(body) }),
+          });
+          if (!answer.ok) throw Error(`GitHub answered ${answer.status} to ${method} ${path}.`);
+          return answer.json();
+        };
+        (async () => {
+          await ask(`issues/${PR}/comments`, "POST", { body: report });
+          if (!rows.length) throw Error("The definition gave no requirement to check.");
+          if (bad) throw Error(head);
+          if (of("unclear").length || MERGE !== "true" || STATE !== "open") return console.log("Not merged.");
+          // Only what was tested goes in: this commit, on this main.
+          if ((await ask("git/ref/heads/main")).object.sha !== MAIN) throw Error("main moved during the validation. Start it again.");
+          await ask(`pulls/${PR}/merge`, "PUT", { sha: HEAD, merge_method: "merge" });
+          console.log("Merged.");
+        })().catch((error) => { console.error(error.message); process.exit(1); });
+      '
