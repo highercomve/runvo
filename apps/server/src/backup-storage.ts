@@ -115,10 +115,12 @@ export function localBackups(
           continue;
         }
         const checked = verifyBackup(path, { allowUnsealed: true, sealKey, acceptUnsealedWithSealKey: true });
-        const manifest = checked.ok ? checked.value.manifest : undefined;
+        // A seal of an earlier recovery key can't be checked any more, but the file is still ours to list, count and remove.
+        const read = checked.ok ? checked : verifyBackup(path, { allowUnsealed: true });
+        const manifest = read.ok ? read.value.manifest : undefined;
         const trusted = checked.ok && checked.value.sealVerified && manifest?.installation === location.installation;
-        const good = Boolean(manifest && !manifest.missing?.length && manifest.installation === location.installation && (trusted || (!sealKey && !manifest.sealed)));
-        const automatic = good && trusted && ownName.test(name) && manifest?.automatic?.name === name;
+        const good = Boolean(checked.ok && manifest && !manifest.missing?.length && manifest.installation === location.installation && (trusted || (!sealKey && !manifest.sealed)));
+        const automatic = ownName.test(name) && manifest?.sealed === true && manifest.installation === location.installation && manifest.automatic?.name === name;
         const source = automatic ? "automatic" : UPDATE.test(name) ? "update" : MANUAL.test(name) ? "manual" : "other";
         const file: LocalFile = {
           name,
@@ -128,7 +130,7 @@ export function localBackups(
           sealed: manifest?.sealed,
           good,
           stamp,
-          slot: automatic ? manifest?.automatic?.slot : undefined,
+          slot: automatic && good ? manifest?.automatic?.slot : undefined,
           fingerprint: good ? manifest?.fingerprint : undefined,
         };
         cache.set(name, { stamp, file });
