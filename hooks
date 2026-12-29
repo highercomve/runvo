@@ -104,8 +104,9 @@ fi
 
 # Public DNS and the public relay are used even when this host belongs to the tailnet.
 status() { curl -sS --noproxy '*' --doh-url https://cloudflare-dns.com/dns-query --max-time 6 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null; }
+echo "Checking the address from outside. The first time this can take a few minutes."
 verified=0
-for attempt in {1..12}; do
+for attempt in {1..36}; do
   if [ "$(status -X POST "$url/hooks/x" || true)" = 401 ] &&
      [ "$(status "$url/" || true)" = 404 ] &&
      [ "$(status "$url/api" || true)" = 404 ] &&
@@ -113,9 +114,12 @@ for attempt in {1..12}; do
     verified=1
     break
   fi
+  for path in / /api; do
+    [[ "$(status "$url$path" || true)" != 2* ]] || die "More than the hooks can be reached from outside, so the public address was closed."
+  done
   sleep 5
 done
-[ "$verified" -eq 1 ] || die "Public checks failed. Open the Tailscale Funnel settings for runvo-hooks, then run ./hooks on again."
+[ "$verified" -eq 1 ] || die "The public address did not answer in time. Run ./hooks on again. If it keeps failing, check that Tailscale allows Funnel for runvo-hooks."
 printf '%s\n' "$url" | compose exec -T runvo-hooks sh -c 'cat > "$1.tmp" && chmod 644 "$1.tmp" && mv "$1.tmp" "$1"' sh "$ADDRESS"
 trap - EXIT INT TERM
 echo "Public address $url"

@@ -102,6 +102,18 @@ The app starts even before you sign in to Tailscale. Until then, it listens on l
 5. **Open the private address:** `https://runvo.<your network>.ts.net` (or `runvo-2` for a second installation). The first time can take a few seconds while the certificate is created.
    - If you see `DNS_PROBE_FINISHED_NXDOMAIN`, check that MagicDNS is on and Tailscale is turned on for your phone. Toggle Tailscale off and on, or set Android's *Private DNS* to Automatic.
 
+## Start pipelines from GitHub
+
+GitHub must reach Runvo to say that something happened. `./hooks on` opens a public address for that with Tailscale Funnel. Only `/hooks/` answers there; the app stays private.
+
+1. Run `./hooks on` and open the link it shows. This adds a computer named `runvo-hooks` to your Tailscale account. Allow Funnel if Tailscale asks. The first start can take a few minutes.
+2. In the Tailscale admin console, choose **Disable key expiry** for `runvo-hooks`. Otherwise it stops after some months.
+3. Under **Connections and secrets**, save a GitHub token that can read the repository.
+4. On the pipeline's page, add a GitHub trigger: the repository, the events and which values go into which inputs.
+5. Runvo then shows an address and a secret, once. In GitHub, open the repository's **Settings → Webhooks → Add webhook**, paste both and choose `application/json`. The trigger shows **Connected** after GitHub's test call.
+
+`./hooks off` closes the public address and signs `runvo-hooks` out.
+
 ## Use the command line
 
 To build the program (needs [Bun](https://bun.sh)), run this in the project folder and then move the file to where your programs are. Don't name another folder in `--outfile`: Bun 1.3.5 then writes a broken file.

@@ -57,10 +57,13 @@ esac
     expect(run("resume").exitCode).toBe(0);
     expect(existsSync(calls)).toBe(false);
 
-    for (const mode of ["exposed-api", "no-hook"]) {
+    for (const [mode, problem] of [
+      ["exposed-api", "More than the hooks can be reached"],
+      ["no-hook", "did not answer in time"],
+    ] as const) {
       const failed = run("on", mode);
       expect(failed.exitCode).toBe(1);
-      expect(failed.stderr.toString()).toContain("Public checks failed");
+      expect(failed.stderr.toString()).toContain(problem);
       expect(failed.stdout.toString()).not.toContain("Checked from outside");
       expect(existsSync(join(state, "hooks-on"))).toBe(false);
       expect(existsSync(address)).toBe(false);
