@@ -19,7 +19,7 @@ const waitingForAddress = { state: "manual" as const, events: ["pull_request"], 
 const dist = join(import.meta.dir, "../dist");
 
 async function withSetup(
-  initial: { existing?: boolean; missingConnection?: boolean; privateRepository?: boolean; width?: number; dark?: boolean },
+  initial: { existing?: boolean; missingConnection?: boolean; privateRepository?: boolean; width?: number; dark?: boolean; screening?: Promise<void> },
   run: (page: Page, fixture: { origin: string; calls: string[]; submitted: SetupChoices[]; completeWebhook(): void }) => Promise<void>,
 ) {
   let made = Boolean(initial.existing || initial.missingConnection);
@@ -175,8 +175,11 @@ async function withSetup(
           case "project.setup_look":
             if (!trusted) return Response.json({ ok: false, problems: [{ code: "not_allowed", text: "Add this GitHub repository to the trusted list first." }] }, { status: 403 });
             return ok({ install: "npm ci", checks: [{ name: "test", command: "npm test" }] });
-          case "project.setup_preview":
-            return ok(report(setupChoices.parse((await request.json()).input.choices)));
+          case "project.setup_preview": {
+            const { input } = await request.json();
+            if (input.draftCommands) await initial.screening;
+            return ok(report(setupChoices.parse(input.choices)));
+          }
           case "project.setup_save": {
             const choices = setupChoices.parse((await request.json()).input.choices);
             submitted.push(choices);
@@ -191,6 +194,7 @@ async function withSetup(
             tell("triggers");
             return ok(result);
           }
+          case "agent.list":
           case "secret.list":
             return ok([]);
           case "agent.model_lists":
@@ -320,6 +324,43 @@ test("skip, visit settings and return, reload, and use the step list by keyboard
     expect(await page.getByLabel("GitHub connection", { exact: true }).inputValue()).toBe("GitHub");
     expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("fixture");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  });
+});
+
+test("commands survive a link, leaving and a reload, also while the server still looks at them", async () => {
+  let release: (() => void) | undefined;
+  const screening = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await withSetup({ existing: true, screening }, async (page, { origin }) => {
+    const install = page.getByLabel("Install command");
+    const command = page.getByLabel("Check 1 command");
+    const kept = async () => {
+      expect(await install.inputValue()).toBe("NODE_AUTH_TOKEN=$NPM_TOKEN npm ci");
+      expect(await command.inputValue()).toBe("pytest tests/token tests/api");
+    };
+    await page.goto(origin + path);
+    await chooseStep(page, "Checks").click();
+    await install.fill("NODE_AUTH_TOKEN=$NPM_TOKEN npm ci");
+    await page.getByRole("button", { name: "Add a check" }).click();
+    await page.getByLabel("Check 1 name").fill("unit");
+    await command.fill("pytest tests/token tests/api");
+    const roundTrips = async () => {
+      await page.reload();
+      await kept();
+      await chooseStep(page, "Models").click();
+      await page.getByRole("link", { name: "Change or make a model list" }).click();
+      await page.getByRole("link", { name: "Back to project setup" }).click();
+      await chooseStep(page, "Checks").click();
+      await kept();
+      await page.getByRole("link", { name: "Back to project" }).click();
+      await page.getByRole("link", { name: "Set up", exact: true }).click();
+      await kept();
+    };
+    await roundTrips();
+    release?.();
+    await roundTrips();
+    expect(await page.getByRole("alert").count()).toBe(0);
   });
 });
 

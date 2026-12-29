@@ -103,7 +103,9 @@ if ! ts funnel --bg --yes --https=443 http://server:8082; then
 fi
 
 # Public DNS and the public relay are used even when this host belongs to the tailnet.
-status() { curl -sS --noproxy '*' --doh-url https://cloudflare-dns.com/dns-query --max-time 6 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null; }
+# Two name servers take turns: one that was asked too early remembers for minutes that the address doesn't exist.
+dns=(https://cloudflare-dns.com/dns-query https://dns.google/dns-query)
+status() { curl -sS --noproxy '*' --doh-url "${dns[attempt % 2]}" --max-time 6 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null; }
 echo "Checking the address from outside. The first time this can take a few minutes."
 verified=0
 for attempt in {1..36}; do

@@ -1348,8 +1348,8 @@ test("switching model lists can reset the validator's reviewers and clearing the
   const savedValue = ports.clock.secret();
   take(await connections["secret.save"](who, { project, name: "EXAMPLE", value: savedValue }, request("secret")));
   take(await projects["project.setup_preview"](who, { project, choices: {}, draftCommands: ["npm test"] }, request("screen")));
-  const screened = await projects["project.setup_preview"](who, { project, choices: {}, draftCommands: [`npm run example ${savedValue}`] }, request("screen-secret"));
-  expect(screened.ok).toBe(false);
+  const screened = await projects["project.setup_preview"](who, { project, choices: {}, draftCommands: ["npm test", `npm run example ${savedValue}`] }, request("screen-secret"));
+  expect(screened).toMatchObject({ ok: false, problems: [{ code: "invalid", at: { field: "draftCommands.1" } }] });
   ports.publicHooksAddress = () => "http://localhost:8082";
   const waiting = take(await projects["project.setup"](who, { project }, request("no-public-address"))).webhook;
   expect(waiting).toMatchObject({ state: "manual", reason: expect.stringContaining("RUNVO_HOOKS_ADDRESS") });

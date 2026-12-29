@@ -456,6 +456,11 @@ export function ProjectSetupPage({ client, project, device, onHome }: { client: 
   useEffect(() => {
     if (ready && step) heading.current?.focus();
   }, [ready, step]);
+  useEffect(() => {
+    if (!screen) return;
+    window.addEventListener("pagehide", screen.leave);
+    return () => window.removeEventListener("pagehide", screen.leave);
+  }, [screen]);
   const body = step && step !== "summary" ? bodies[step] : undefined;
   const Body = body;
   return (

@@ -32,7 +32,7 @@ export const setupLabels = {
 
 export const setupWork = {
   build: { detail: "Turns an idea into a pull request.", needs: "Needs a writing credential and a model list." },
-  validate: { detail: "Reviews a pull request and runs the checks.", needs: "Needs two different agents in the model list." },
+  validate: { detail: "Reviews a pull request and runs the checks.", needs: "Needs a writing credential and two different agents in the model list. Automatic starts also need a GitHub connection." },
   fix: { detail: "Makes corrections when a check fails.", needs: "Needs a writing credential and a model list. Automatic fixes also need the check pipeline." },
 };
 
@@ -82,7 +82,8 @@ function stepFor(field: string | undefined, fallback: SetupStep): SetupStep {
 }
 
 type Progress = Partial<Record<SetupStep, boolean>>;
-type Draft = { step: SetupStep; progress: Progress; edits: SetupChoices; looked: boolean };
+/** `lost`: steps with a choice that wasn't kept, until the owner has been told. */
+type Draft = { step: SetupStep; progress: Progress; edits: SetupChoices; looked: boolean; lost: SetupStep[] };
 
 function plain(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
@@ -98,6 +99,11 @@ const fieldMessages: Record<string, string> = {
   ownerAccountId: "Enter a positive whole number for the GitHub owner account ID.",
   install: "Enter an install command of up to 16,000 characters.",
   protectedPaths: "Enter up to 100 protected paths, each up to 250 characters.",
+};
+
+const lostMessages: Partial<Record<SetupStep, string>> = {
+  repository: "Runvo did not keep the repository address, because it seems to contain a secret. Enter it without a password or token.",
+  checks: "Runvo could not keep every command. Enter what is missing, and use a secret by its name, such as $NPM_TOKEN.",
 };
 
 function canStartFix(choices: SetupChoices) {
@@ -150,14 +156,17 @@ function readDraft(keep?: SetupDraftStore): Draft {
     const restored: unknown = JSON.parse(keep?.get() ?? "{}");
     const raw = plain(restored);
     const progress = plain(raw.progress);
+    const { edits, lost } = storageEdits(readEdits(raw.edits));
+    const before: unknown[] = Array.isArray(raw.lost) ? raw.lost : [];
     return {
       step: steps.find(({ id }) => id === raw.step)?.id ?? "repository",
       progress: Object.fromEntries(steps.flatMap(({ id }) => (typeof progress[id] === "boolean" ? [[id, progress[id]]] : []))),
-      edits: storageEdits(readEdits(raw.edits)),
+      edits,
       looked: raw.looked === true,
+      lost: steps.flatMap(({ id }) => (lost.includes(id) || before.includes(id) ? [id] : [])),
     };
   } catch {
-    return { step: "repository", progress: {}, edits: {}, looked: false };
+    return { step: "repository", progress: {}, edits: {}, looked: false, lost: [] };
   }
 }
 
@@ -183,18 +192,46 @@ function choicesWith(inventory: SetupState | undefined, edits: SetupChoices): Se
   };
 }
 
-function storageEdits(draft: SetupChoices): SetupChoices {
+const secretName = String.raw`(?:token|secret|password|api[_-]?key)[\w-]*(?<!file|path)`;
+const secretValue = String.raw`['"]?(?!(?:true|false|[01])(?:[\s'"]|$)|id=|\.{1,2}/)[^$\s'"\x60&|;<>-]`;
+/** A secret's value next to its name. A path, a script's name or a variable such as $NPM_TOKEN is none. */
+const secretShapes = [
+  String.raw`(?<![\w$\x7b-])[\w-]*${secretName}(?:=|\s+=\s+|:\s+)${secretValue}`,
+  String.raw`(?<![\w$\x7b-])[\w-]*${secretName}:(?=[^\s'"]*\d)[^$\s'"]{8,}`,
+  String.raw`(?:^|\s)-[\w-]*${secretName}\s+${secretValue}`,
+  String.raw`\bset\s+\S*${secretName}\s+${secretValue}`,
+  String.raw`${secretName}\s+['"]?(?=[a-z\d+=~-]*\d)[a-z\d+=~-]{20,}`,
+  String.raw`[?&#](?:key|sig|signature|code|auth)=[^$\s'"]`,
+  String.raw`://(?!git@)(?:[^\s/@:]*:)?[^\s/@:$][^\s/@:]*@`,
+  String.raw`\bauthorization\s*:\s*(?:bearer|basic)\s+[^$\s'"]`,
+].map((shape) => new RegExp(shape, "i"));
+
+/** What may be kept, and the steps that lost something. A check stays without its command, so that setup never goes on without it. */
+function storageEdits(draft: SetupChoices, refused?: Set<string>): { edits: SetupChoices; lost: SetupStep[] } {
   const edits = { ...draft };
-  if (edits.repository && /[@?#]/.test(edits.repository)) delete edits.repository;
-  const sensitive = (value: string) =>
-    containsKnowledgeSecret(value, () => false) ||
-    /:\/\/[^\s/]+@|(?:https?:\/\/\S+)[?#]|\b[\w-]*(?:token|secret|password|api[_-]?key)[\w-]*\s*(?:=|:|\s)\s*['"]?[^$\s'"]/i.test(value) ||
-    /\bauthorization\s*:\s*(?:bearer|basic)\s+[^$\s'"]/i.test(value);
-  if (edits.install && sensitive(edits.install)) delete edits.install;
-  for (const field of checkFields) {
-    if (edits[field]?.some(({ name, command, image, memory }) => [name, command, image ?? "", memory ?? ""].some(sensitive))) delete edits[field];
+  const lost: SetupStep[] = [];
+  const sensitive = (value = "") => value !== "" && (refused?.has(value) || containsKnowledgeSecret(value, () => false) || secretShapes.some((shape) => shape.test(value)));
+  const safe = (value: string) => {
+    if (!sensitive(value)) return value;
+    if (!lost.includes("checks")) lost.push("checks");
+    return "";
+  };
+  if (edits.repository && (sensitive(edits.repository) || /(?:\/\/(?!git@)|:)[^/]*@|[?#].*=/.test(edits.repository))) {
+    delete edits.repository;
+    lost.push("repository");
   }
-  return edits;
+  if (edits.install && !safe(edits.install)) delete edits.install;
+  for (const field of checkFields) {
+    if (!edits[field]) continue;
+    edits[field] = edits[field].map((check) => ({
+      ...check,
+      name: safe(check.name),
+      command: safe(check.command),
+      ...(check.image !== undefined && { image: safe(check.image) }),
+      ...(check.memory !== undefined && { memory: safe(check.memory) }),
+    }));
+  }
+  return { edits, lost };
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -209,7 +246,7 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
   const lists = client.watch("agent.model_lists", {});
   const notifications = device && openNotifications(client, device);
   const draft = readDraft(keep);
-  let problems: Partial<Record<SetupStep, string[]>> = {};
+  let problems: Partial<Record<SetupStep, string[]>> = Object.fromEntries(draft.lost.map((step) => [step, [lostMessages[step]]]));
   let routed = "";
   let preview: SetupSave | undefined;
   let saved: SetupSave | undefined;
@@ -219,25 +256,35 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
   let screenedCommands: string | undefined;
   let checkingCommands: string | undefined;
   let lastStored: string | undefined;
+  const refused = new Set<string>();
 
   function publish() {
     if (!closed) view.set(read());
   }
-  function storeDraft() {
+  /** Commands are kept once the server knows no secret in them. `leaving`: keep unanswered ones too; the next opening asks again. */
+  function storeDraft(leaving = false) {
     if (!keep) return;
-    const edits = storageEdits(draft.edits);
+    const { edits, lost } = storageEdits(draft.edits, refused);
     const { install, checks, validationChecks, ...other } = edits;
     const commands = JSON.stringify({ install, checks, validationChecks });
+    const waiting = commands !== "{}" && commands !== screenedCommands;
+    const heldBack = waiting && !leaving;
     if (closed && keep.get() !== lastStored) return;
-    lastStored = JSON.stringify({ ...draft, edits: commands === screenedCommands ? edits : other });
+    lastStored = JSON.stringify({ ...draft, edits: heldBack ? other : edits, lost: [...new Set([...draft.lost, ...lost, ...(heldBack ? ["checks"] : [])])] });
     keep.set(lastStored);
-    if (commands === checkingCommands) return;
+    if (leaving || commands === checkingCommands) return;
     checkingCommands = commands;
-    if (commands === "{}" || commands === screenedCommands) return;
+    if (!waiting) return;
     const draftCommands = [install ?? "", ...[...(checks ?? []), ...(validationChecks ?? [])].flatMap(({ name, command, image, memory }) => [name, command, image ?? "", memory ?? ""])];
     void client.call("project.setup_preview", { project, choices: {}, draftCommands }).then((result) => {
-      if (checkingCommands !== commands || !result.ok) return;
-      screenedCommands = commands;
+      if (checkingCommands !== commands) return;
+      if (result.ok) screenedCommands = commands;
+      else {
+        const problem = result.problems[0];
+        if (problem?.code !== "invalid") return;
+        const text = draftCommands[Number(problem.at?.field?.match(/^draftCommands\.(\d+)$/)?.[1])];
+        for (const value of text === undefined ? draftCommands : [text]) refused.add(value);
+      }
       storeDraft();
     });
   }
@@ -342,6 +389,12 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
   }
 
   function forSend() {
+    if (draft.lost.length) {
+      const lost = draft.lost.map((step) => ({ code: "invalid" as const, text: lostMessages[step] ?? "", at: { field: step } }));
+      draft.lost = [];
+      fail(lost, "summary");
+      return;
+    }
     const edits = { ...draft.edits };
     if (edits.repository !== undefined) edits.repository = edits.repository.trim();
     if (edits.image !== undefined) edits.image = edits.image.trim();
@@ -477,7 +530,11 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
     }
     preview = undefined;
     saved = undefined;
-    for (const field of Object.keys(answers)) delete problems[stepFor(field, draft.step)];
+    for (const field of Object.keys(answers)) {
+      const step = stepFor(field, draft.step);
+      delete problems[step];
+      draft.lost = draft.lost.filter((item) => item !== step);
+    }
     routed = "";
     remember();
   }
@@ -488,6 +545,7 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
     if (draft.step === "summary" && inventory.now().is === "ready" && !busy && !preview && !saved && !problems.summary?.length) void report("preview");
   };
   const stops = [inventory.changed(update), lists.changed(publish), ...(notifications ? [notifications.changed(publish)] : [])];
+  storeDraft();
   update();
 
   return {
@@ -553,7 +611,9 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
       const checks = view.now().choices[field] ?? [];
       edit({ [field]: checks.flatMap((check, i) => (i !== index ? [check] : change ? [{ ...check, ...change }] : [])) });
     },
+    leave: () => storeDraft(true),
     close() {
+      storeDraft(true);
       closed = true;
       for (const stop of stops) stop();
       inventory.close();

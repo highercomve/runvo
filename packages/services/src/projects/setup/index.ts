@@ -863,7 +863,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       return store.read((tx) => {
         if (!allowed(tx, who, "project.setup_save", project)) return denied();
         if (!projectOf(tx, project)) return missing();
-        if (draftCommands.some(knownSecretIn(tx, vault))) return refuse("invalid", "Use credential names in setup choices.", { field: "checks" });
+        const secret = draftCommands.findIndex(knownSecretIn(tx, vault));
+        if (secret >= 0) return refuse("invalid", "Use credential names in setup choices.", { field: `draftCommands.${secret}` });
         return ok({ choices: {}, changes: [], pipelines: {}, triggers: [], permissions: [] });
       });
     },

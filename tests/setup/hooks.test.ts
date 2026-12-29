@@ -41,6 +41,7 @@ esac
       "curl",
       `
 printf '%s\n' "$*" >> "$FUNNEL_TEST_CALLS"
+case "$FUNNEL_TEST_MODE $*" in old-answer*cloudflare*) printf 000; exit 6;; esac
 case "$*" in
   */hooks/x) if [ "$FUNNEL_TEST_MODE" = no-hook ]; then printf 503; else printf 401; fi;;
   */api) if [ "$FUNNEL_TEST_MODE" = exposed-api ]; then printf 200; else printf 404; fi;;
@@ -73,6 +74,9 @@ esac
       expect(existsSync(address)).toBe(false);
       expect(readFileSync(calls, "utf8")).toContain("funnel reset");
     }
+    // One name server still says that the new address doesn't exist.
+    expect(run("on", "old-answer").exitCode).toBe(0);
+    expect(run("off").exitCode).toBe(0);
     const on = run("on");
     expect(on.exitCode).toBe(0);
     expect(on.stdout.toString()).toContain("Checked from outside");

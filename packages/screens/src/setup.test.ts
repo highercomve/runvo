@@ -3,7 +3,7 @@ import { type SetupSave, type SetupState, setupEndings } from "@runvo/api";
 import { ok, refuse } from "@runvo/core";
 import { fakeClient, sampleId } from "@runvo/fakes";
 import type { Device } from "./interfaces";
-import { openSetup } from "./setup";
+import { openSetup, setupWork } from "./setup";
 
 const project = sampleId<"project">(1);
 const repository = "https://github.com/team/site";
@@ -255,5 +255,141 @@ test("setup shows whether push is enabled on the current device", async () => {
     expect(screen.now().browserEnabled).toBe(enabled);
     expect(screen.now().needs.some(({ label }) => label === "Enable this browser")).toBe(!enabled);
     screen.close();
+  }
+});
+
+function draftStore() {
+  let stored = "";
+  return {
+    get: () => stored,
+    set(value: string) {
+      stored = value;
+    },
+  };
+}
+
+test("each card names what its pipeline needs", () => {
+  for (const { needs } of Object.values(setupWork)) expect(needs).toContain("writing credential");
+  expect(setupWork.validate.needs).toContain("two different agents");
+  expect(setupWork.validate.needs).toContain("GitHub connection");
+});
+
+test("commands that only mention secrets are kept with the draft", async () => {
+  const commands = [
+    "pytest tests/token tests/api",
+    "npm run secret-scan && npm test",
+    "NODE_AUTH_TOKEN=$NPM_TOKEN npm test",
+    'NODE_AUTH_TOKEN="${NPM_TOKEN}" npm test',
+    "npm run test:password -- --ci",
+    "npm run test:token:unit",
+    "curl http://localhost:3000/health?full=1",
+    "git clone https://x-access-token:$TOKEN@github.com/team/site",
+    "npm test",
+  ];
+  const keep = draftStore();
+  const client = fakeClient({ "project.setup": () => ok(inventory), "agent.model_lists": () => ok([]), "project.setup_preview": () => ok(answer) });
+  const checks = commands.map((command, i) => ({ name: `check-${i}`, command }));
+  for (const install of commands) {
+    const screen = openSetup(client, project, keep);
+    await tick();
+    screen.edit({ install, checks, repository: "https://github.com/team/site#readme" });
+    await tick();
+    screen.close();
+    const reopened = openSetup(client, project, keep);
+    await tick();
+    expect(reopened.now().choices).toMatchObject({ install, checks, repository: "https://github.com/team/site#readme" });
+    await reopened.go("checks");
+    expect(reopened.now().problems).toEqual([]);
+    reopened.close();
+  }
+});
+
+test("a command with a secret is left out of the draft, and setup says so before it goes on", async () => {
+  const secrets = [
+    "TOKEN=hunter22 npm test",
+    "deploy --token hunter22",
+    "deploy --password='hunter22'",
+    "npm config set //registry.npmjs.org/:_authToken hunter22",
+    "curl https://sam:hunter22@example.org",
+    "curl https://example.org/?key=hunter22",
+    "curl -H 'X-Api-Key: hunter22' https://example.org",
+    "curl -H 'X-Api-Key:hunter22' https://example.org",
+    "curl -H 'Authorization: Basic hunter22' https://example.org",
+    "npm run private hunter22",
+  ];
+  const client = fakeClient({
+    "project.setup": () => ok(inventory),
+    "agent.model_lists": () => ok([]),
+    "project.setup_preview": ({ draftCommands }) => {
+      const at = draftCommands?.findIndex((text) => text.includes("hunter22")) ?? -1;
+      return at < 0 ? ok(answer) : refuse("invalid", "Use credential names in setup choices.", { field: `draftCommands.${at}` });
+    },
+  });
+  for (const secret of secrets) {
+    const keep = draftStore();
+    const screen = openSetup(client, project, keep);
+    await tick();
+    screen.edit({
+      install: secret,
+      checks: [
+        { name: "unit", command: "npm test" },
+        { name: "deploy", command: secret },
+      ],
+    });
+    // Only what the server alone can recognise waits for its answer.
+    if (secret !== secrets.at(-1)) screen.leave();
+    expect(keep.get()).not.toContain("hunter22");
+    await tick();
+    await tick();
+    screen.close();
+    expect(keep.get()).not.toContain("hunter22");
+
+    const reopened = openSetup(client, project, keep);
+    await tick();
+    expect(reopened.now().choices.checks).toEqual([
+      { name: "unit", command: "npm test" },
+      { name: "deploy", command: "" },
+    ]);
+    expect(reopened.now().steps.find(({ id }) => id === "checks")?.state).toBe("Missing");
+    await reopened.go("summary");
+    expect(reopened.now().step).toBe("checks");
+    expect(reopened.now().problems[0]).toContain("could not keep every command");
+    await reopened.go("summary");
+    expect(reopened.now().problems[0]).toContain("Give each check a command");
+    reopened.close();
+  }
+});
+
+test("leaving while the server still looks at a command keeps it, and the answer then decides", async () => {
+  for (const secret of [false, true]) {
+    const keep = draftStore();
+    let release: (() => void) | undefined;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const server = fakeClient({
+      "project.setup": () => ok(inventory),
+      "agent.model_lists": () => ok([]),
+      "project.setup_preview": () => (secret ? refuse("invalid", "Use credential names in setup choices.", { field: "draftCommands.0" }) : ok(answer)),
+    });
+    const call: typeof server.call = async (...asked) => {
+      await waiting;
+      return server.call(...asked);
+    };
+    const client = { ...server, call };
+    const screen = openSetup(client, project, keep);
+    await tick();
+    screen.edit({ install: "make ready" });
+    expect(keep.get()).not.toContain("make ready");
+    screen.close();
+    const reopened = openSetup(client, project, keep);
+    await tick();
+    expect(reopened.now().choices.install).toBe("make ready");
+    expect(keep.get()).not.toContain("make ready");
+    release?.();
+    await tick();
+    expect(keep.get().includes("make ready")).toBe(!secret);
+    reopened.close();
+    expect(keep.get().includes("make ready")).toBe(!secret);
   }
 });

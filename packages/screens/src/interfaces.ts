@@ -283,6 +283,8 @@ export interface SetupScreen extends Screen<SetupScreenState> {
   skip(): void;
   look(): Promise<void>;
   save(): Promise<void>;
+  /** The page may go away: also keep the commands that the server hasn't answered for yet. */
+  leave(): void;
   addCheck(field: "checks" | "validationChecks"): void;
   editCheck(field: "checks" | "validationChecks", index: number, change?: Partial<NonNullable<api.SetupChoices["checks"]>[number]>): void;
 }
