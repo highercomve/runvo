@@ -67,11 +67,13 @@ function retryTime(headers: Headers, now: number) {
   return Math.max(now + 1000, after ?? now + MINUTE, Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE);
 }
 
-export function recoveryProvider(send: WebhookHistory, kind: EventProvider, token: string, before: () => number, limit: (until: number) => void) {
+export function recoveryProvider(send: WebhookHistory, kind: EventProvider, token: string, before: () => void, clock: () => number, limit: (until: number) => void) {
   async function request(url: string, method: "GET" | "POST" = "GET") {
-    const now = before();
+    before();
     try {
       const response = await send(kind, url, token, method);
+      // What they ask us to wait begins with their answer.
+      const now = clock();
       const until = retryTime(response.headers, now);
       if (until !== undefined) limit(until);
       const status = response.status;
