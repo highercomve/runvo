@@ -13,6 +13,7 @@ export type Point =
   | "server.start_saved"
   | "server.schedule_saved"
   | "server.http_saved"
+  | "server.run_trigger_saved"
   | "runner.before_create"
   | "runner.created"
   | "runner.before_start"

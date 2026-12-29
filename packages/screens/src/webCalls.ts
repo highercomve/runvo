@@ -4,9 +4,10 @@ import type { PipelineId, Problem, ProjectId, Result } from "@runvo/core";
 import { box } from "./box";
 
 type Target = { project: ProjectId; pipeline: PipelineId };
+export const openWebCalls = (client: Client, target: Target) => openTriggerList(client, target, "http");
 type State = { items: TriggerView[]; loaded: boolean; more: boolean; saving: boolean; problems: Problem[] };
 
-export function openWebCalls(client: Client, target: Target) {
+export function openTriggerList(client: Client, target: Target, kind: "http" | "run") {
   const state = box<State>({ items: [], loaded: false, more: false, saving: false, problems: [] });
   const pages = new Map<string | undefined, { now(): Loaded<Operations["trigger.list"]["out"]>; close(): void }>();
   let pageCount = 1;
@@ -25,7 +26,7 @@ export function openWebCalls(client: Client, target: Target) {
       next = undefined;
       let page = pages.get(cursor);
       if (!page) {
-        const watched = client.watch("trigger.list", { ...target, kind: "http", next: cursor });
+        const watched = client.watch("trigger.list", { ...target, kind, next: cursor });
         const stop = watched.changed(refresh);
         page = {
           now: watched.now,
@@ -40,7 +41,7 @@ export function openWebCalls(client: Client, target: Target) {
       if (result.is === "failed") pageProblems = result.problems;
       if (result.is !== "ready") break;
       loaded = true;
-      for (const item of result.value.items) if (item.kind === "http" && item.pipeline === target.pipeline) items.set(item.id, item);
+      for (const item of result.value.items) if (item.kind === kind && item.pipeline === target.pipeline) items.set(item.id, item);
       next = result.value.next;
       if (!next) break;
     }

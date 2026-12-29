@@ -23,6 +23,7 @@ import { AskPill, breakableName, CheckingBanner, DrawingView, localTime, PageShe
 import { FailureExplanation } from "./FailureExplanation";
 import { FailureRepair } from "./FailureRepair";
 import { GivenPanel } from "./GivenPanel";
+import { RunRelations } from "./RunRelations";
 import { StartedWith } from "./StartedWith";
 import { StepInDoubt } from "./StepInDoubt";
 import { StepTabs } from "./StepTabs";
@@ -749,6 +750,7 @@ export function RunPage({
           ) : null}
         </div>
 
+        <RunRelations run={run} />
         <StartedWith run={run} device={device} />
 
         <CheckingBanner checking={restartCheck.checking} offline={restartCheck.offline} error={restartCheck.error} onStop={() => restartCheck.stop()} onRetry={() => restartCheck.clearError()} />

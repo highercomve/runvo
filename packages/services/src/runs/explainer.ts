@@ -19,11 +19,11 @@ import {
 import { type AgentCatalog, type Backend, explainerHosts, type Ports, type ReadTx, type Row, type ShimEvent, type Tx } from "@runvo/ports";
 import { explainerMask } from "../connections";
 import type { Connections } from "../interfaces";
-import { advanceQueue } from "../queue";
 import { buildSpec, deleteCheckFile } from "../starts/check";
 import { changed as areaChanged } from "../system";
 import { executionOf, hasSlot, mark, readyLogin } from "./change";
 import { known } from "./launch";
+import { advanceQueue } from "./queue";
 
 type Run = Row<"runs">;
 type Execution = Row<"executions">;

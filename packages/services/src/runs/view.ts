@@ -325,11 +325,18 @@ export function runView(tx: ReadTx, run: Run, { agents, vault }: Pick<Ports, "ag
     const choice = defaults ?? repairDefault(tx, agents);
     return choice ? { ...view, repairDefault: choice } : view;
   });
-  const ref = run.repo && tx.table("start_requests").get(run.startKey)?.ref;
+  const start = tx.table("start_requests").get(run.startKey);
+  const ref = run.repo && start?.ref;
+  const startedRuns = tx
+    .table("start_requests")
+    .find({ follows: run.id })
+    .flatMap((row) => (row.run ? [row.run] : []));
   const groups = groupsOf(compiled, steps);
   return {
     ...runLine(tx, run, vault, undefined, mask),
     version: run.version,
+    ...(start?.follows && { follows: start.follows }),
+    ...(startedRuns.length && { startedRuns }),
     compiled: drawingOf(compiled),
     inputs: safeInputs,
     ...(run.repo && { repo: mask(run.repo) }),

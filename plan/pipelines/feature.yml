@@ -229,8 +229,10 @@ steps:
       fi
       curl --silent --show-error --fail-with-body -H @/tmp/header -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" -X "$method" --data @/tmp/request.json "$api" > /tmp/answer.json
       node -e '
-        const { html_url } = JSON.parse(require("fs").readFileSync("/tmp/answer.json", "utf8"));
-        if (typeof html_url !== "string" || !html_url) throw Error("GitHub did not return a pull request URL.");
+        const { html_url, number } = JSON.parse(require("fs").readFileSync(0, "utf8"));
+        if (typeof html_url !== "string" || !html_url || !Number.isSafeInteger(number) || number < 1) {
+          throw Error("GitHub did not return a pull request URL and number.");
+        }
+        require("fs").writeFileSync(process.env.RUNVO_OUTPUT, JSON.stringify({ url: html_url, number }));
         console.log(html_url);
-      ' > "$RUNVO_OUTPUT"
-      cat "$RUNVO_OUTPUT"
+      ' < /tmp/answer.json

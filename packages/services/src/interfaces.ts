@@ -20,7 +20,7 @@ export interface Pipelines extends Handles<"pipeline"> {
   updateAgent(who: c.Caller, id: c.PipelineId, basedOn: number, name: string, version: number): c.Result<Operations["pipeline.save"]["out"]>;
   compiled(id: c.PipelineId, version?: number): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }
-export type StartRequest = { pipeline: c.PipelineId; inputs: Record<string, c.Value>; by: c.Actor; startKey: string; origin: c.Origin; tapped: boolean };
+export type StartRequest = { pipeline: c.PipelineId; inputs: Record<string, c.Value>; by: c.Actor; startKey: string; origin: c.Origin; tapped: boolean; endedStates?: c.RunTriggerEnding[] };
 /** From "something wants a run" to a run or a refusal: inputs, commit, trust, approval, pause, waiting line. */
 export interface Starts extends Handles<"start"> {
   request(tx: Tx, start: StartRequest): c.Result<{ run?: c.RunId; ask?: c.AskId; held?: true }> /** The job `check_start`. */;

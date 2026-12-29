@@ -22,6 +22,18 @@ const isPauseActive = (entry: PauseEntry, at: Time): boolean =>
 
 const isPauseClosed = (entry: PauseEntry, now: Time): boolean => entry.endedAt !== undefined || (entry.until !== undefined && entry.until <= now);
 
+function scopePausedAt(get: (key: string) => unknown, project: ProjectId | undefined, at: Time): boolean {
+  const active = get(pauseId(project)) as Pause | undefined;
+  if (active && isPauseActive(active, at)) return true;
+  const history = get(pauseHistoryId(project)) as PauseEntry[] | undefined;
+  return Boolean(history?.some((entry) => isPauseActive(entry, at)));
+}
+
+export function pausedIn(tx: ReadTx, project: ProjectId, at: Time): boolean {
+  const get = (key: string) => tx.table("settings").get(key)?.value;
+  return scopePausedAt(get, undefined, at) || scopePausedAt(get, project, at);
+}
+
 function liveAttemptsSnapshot(tx: ReadTx): { run: string; attempt: string }[] {
   const tracked: { run: string; attempt: string }[] = [];
   for (const run of tx.table("runs").find()) {
@@ -131,12 +143,6 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
     const found = saved.get(id) as Pause | undefined;
     return found && isPauseActive(found, at) ? found : undefined;
   };
-  const scopePausedAt = (project: ProjectId | undefined, at: Time): boolean => {
-    const active = saved.get(pauseId(project)) as Pause | undefined;
-    if (active && isPauseActive(active, at)) return true;
-    const history = saved.get(pauseHistoryId(project)) as PauseEntry[] | undefined;
-    return Boolean(history?.some((entry) => isPauseActive(entry, at)));
-  };
   const readHistory = (tx: Tx, project?: ProjectId): PauseEntry[] => {
     const raw = tx.table("settings").get(pauseHistoryId(project))?.value;
     return Array.isArray(raw) ? (raw as PauseEntry[]) : [];
@@ -177,7 +183,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
   };
 
   return {
-    pausedAt: (project, at) => scopePausedAt(undefined, at) || scopePausedAt(project, at),
+    pausedAt: (project, at) => scopePausedAt((key) => saved.get(key), undefined, at) || scopePausedAt((key) => saved.get(key), project, at),
     locked,
     standby,
     configureBackup(options: BackupRuntimeOptions) {

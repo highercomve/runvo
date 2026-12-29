@@ -4,6 +4,7 @@ import { type Device, drawPipelineYaml, isRepoListedError, openPipelineView, sho
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, useStartChecking } from "./components";
+import { RunTriggersSection } from "./RunTriggersSection";
 import { SchedulesSection } from "./SchedulesSection";
 import { useScreen, useWatched } from "./useScreen";
 import { WebCallsSection } from "./WebCallsSection";
@@ -467,6 +468,7 @@ export function PipelinePage({
           </section>
         </div>
 
+        {state.pipelineId ? <RunTriggersSection key={`run-triggers:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
         {state.pipelineId ? <WebCallsSection key={state.pipelineId} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
         {state.pipelineId ? (
           <SchedulesSection

@@ -86,7 +86,7 @@ export function extractRefs(text: string): Result<Ref[]> {
   return problems.length > 0 ? { ok: false, problems } : ok(refs);
 }
 
-function readJsonObject(raw: string): Record<string, unknown> | undefined {
+export function readJsonObject(raw: string): Record<string, unknown> | undefined {
   if (!raw) return undefined;
   let parsed: unknown;
   try {
@@ -98,7 +98,7 @@ function readJsonObject(raw: string): Record<string, unknown> | undefined {
   return parsed as Record<string, unknown>;
 }
 
-function readPath(obj: Record<string, unknown>, path: string[]): { found: true; value: unknown } | { found: false } {
+export function readPath(obj: Record<string, unknown>, path: string[]): { found: true; value: unknown } | { found: false } {
   let current: unknown = obj;
   for (const segment of path) {
     if (typeof current !== "object" || current === null || Array.isArray(current)) {

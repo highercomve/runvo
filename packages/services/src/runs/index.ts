@@ -4,16 +4,17 @@ import { activityId } from "../agents/line";
 import { modelOffered } from "../agents/steps";
 import { explainerMask } from "../connections";
 import type { Make, Runs } from "../interfaces";
-import { endedWebhook } from "../notifications/webhooks";
 import { ownerOf } from "../people";
 import { unfinished } from "../projects";
-import { advanceQueue, arriveQueue, queueKeyOf } from "../queue";
+import { queueKeyOf } from "../queue";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
 import { addJobs, apply, readyLogin, unfinishedRuns } from "./change";
+import { runEnding, saveRun } from "./ending";
 import { pressExplanation, stopExplanation } from "./explainer";
 import { stepGiven } from "./given";
+import { advanceQueue, arriveQueue } from "./queue";
 import { previewOf, runLine, runView } from "./view";
 import { makeWork } from "./work";
 
@@ -33,7 +34,8 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       const first = tx.claim(startKey, id);
       if (first !== id) return first;
       const project = tx.table("pipelines").get(pipeline)?.project;
-      const version = tx.table("start_requests").get(startKey)?.version;
+      const start = tx.table("start_requests").get(startKey);
+      const version = start?.version;
       if (!project || version === undefined) throw new Error("a run needs its pipeline and its start request");
       const { facts, jobs } = runRules.begin(id, compiled, inputs, given(clock));
       const begin = clock.now();
@@ -74,16 +76,17 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         by,
         ...(scheduleId !== undefined && { scheduleId }),
         trust,
+        ...(start?.followDepth !== undefined && { followDepth: start.followDepth }),
         ...(trust === "run_as_trusted" && { approvedAgentLogins, approvedHosts }),
         ...(queueKey !== undefined && { queueKey }),
         ...(queueState && { queueState }),
         ...(queueSeq !== undefined && { queueSeq }),
+        endedStates: start?.endedStates,
         facts,
         state: hold ? facts.state : ("queued" as const),
         begin,
       };
-      tx.table("runs").add(row);
-      endedWebhook(tx, clock, { ...row, state: "queued" }, row);
+      saveRun(tx, clock, undefined, row);
       tx.events.add({ at: begin, about: { run: id, project }, is: "run", data: null, by });
       if (hold) addJobs(tx, clock, facts, jobs);
       // The holder that this run cancelled may have been quiet at once.
@@ -93,11 +96,6 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     stopAll(tx) {
       for (const row of tx.table("executions").find({ logOver: false })) if (row.explanation) stopExplanation(tx, clock, row);
       for (const row of unfinishedRuns(tx)) {
-        if (row.queueState === "waiting") {
-          const { queueState: _, ...rest } = row;
-          const stopped = { ...rest, state: "stopped" as const, end: clock.now() };
-          if (tx.table("runs").replace(row, stopped)) endedWebhook(tx, clock, row, stopped);
-        }
         apply(tx, clock, row.id, { is: "tap", button: "stop_run", by: { service: "app", id: "stop_everything" }, basis: row.facts.basis });
       }
     },
@@ -164,7 +162,9 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         let checking: string | undefined;
         if (button === "restart_run") {
           if (unfinished(row.state)) return refuse("not_allowed", "This run isn't over yet.");
-          const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: startKeyOf("again", who, request), ...byOwner(who) }, row.version);
+          const ending = runEnding(row);
+          const endedStates = [...new Set([...(row.endedStates ?? []), ...(ending ? [ending] : [])])];
+          const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: startKeyOf("again", who, request), endedStates, ...byOwner(who) }, row.version);
           if (!started.ok) return started;
           if (started.value.checking) checking = started.value.checking;
           else shown = started.value.run;
@@ -181,14 +181,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           // Every button that lets steps begin needs the key. Who already stands in line keeps the place.
           const begins = button === "resume_run" || button === "resume_step" || button === "restart_step" || button === "continue_anyway" || button === "fix_failure";
           const takesKey = begins && row.queueState !== "holder" && row.queueState !== "waiting";
-          if (button === "stop_run" && row.queueState === "waiting") {
-            const { queueState: _, ...rest } = row;
-            const stopped = { ...rest, state: "stopped" as const, end: clock.now() };
-            if (tx.table("runs").replace(row, stopped)) endedWebhook(tx, clock, row, stopped);
-            const done = apply(tx, clock, id, event);
-            if (!done.ok) return done;
-            advanceQueue(tx, clock, row.queueKey);
-          } else if (takesKey && row.queueKey !== undefined) {
+          if (takesKey && row.queueKey !== undefined) {
             const done = apply(tx, clock, id, event);
             if (!done.ok) return done;
             const updated = tx.table("runs").get(id);

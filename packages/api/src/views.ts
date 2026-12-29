@@ -109,6 +109,8 @@ export type RunDrawing = {
 export type RunView = RunLine & {
   version: number;
   compiled: RunDrawing;
+  follows?: c.RunId;
+  startedRuns?: c.RunId[];
   inputs: Record<string, c.Value>;
   repo?: string;
   ref?: string;
@@ -195,14 +197,16 @@ export type WebCall = {
   inputs?: Record<string, c.Value>;
   canStart?: boolean;
 };
+export type RunStart = Omit<WebCall, "inputs"> & { follows: c.RunId };
 export type TriggerView = {
   id: c.TriggerId;
   pipeline: c.PipelineId;
-  kind: "http" | "github" | "gitlab" | "gmail" | "schedule";
+  kind: "http" | "github" | "gitlab" | "gmail" | "schedule" | "run";
   on: boolean;
   settings: Record<string, unknown>;
   address?: string;
   calls?: WebCall[];
+  runStarts?: RunStart[];
   credential?: string;
   nextAt?: c.Time;
   lastResult?: { at: c.Time; plannedAt?: c.Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: c.RunId };
