@@ -115,6 +115,7 @@ steps:
           - unclear: it can't be proved here and no test shows it. Say exactly what somebody must run.
           What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in. Say so.
           If CONTRACTS.md or PLAN.md decides how something behaves, that decision is what was asked.
+          Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it in the evidence.
           Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
           Don't judge style, and don't report what wasn't asked. Don't fix anything.
           Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never write gigabytes to the disk.
@@ -162,6 +163,7 @@ steps:
       - not_met: something that was asked is missing or wrong. Say what happens instead, and when.
       - docker_test: only Docker can show it, and a test in the repository that needs Docker does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
       - unclear: it can't be settled here. Say exactly what somebody must run.
+      Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
       What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
       Fix nothing. Run tests with TMPDIR=/dev/shm, and never write gigabytes to the disk.
 
@@ -255,7 +257,7 @@ steps:
             const mark = (await ask(`commits/${HEAD}/status`)).statuses.find((one) => one.context === "docker-tests");
             if (mark?.state === "success") return "passed";
             if (mark && mark.state !== "pending") return "failed";
-            if (!wait || Date.now() >= end) return "not run";
+            if (!wait || Date.now() + 20_000 >= end) return "not run";
             await new Promise((resolve) => setTimeout(resolve, 20_000));
           }
         };
@@ -263,7 +265,8 @@ steps:
           const broken = CHECKS.split(", ").some((check) => !check.endsWith(" succeeded"));
           // Waiting makes sense only if everything would be proved with them.
           docker = "passed";
-          const hopeful = !broken && STATE === "open" && judge().every(({ verdict }) => verdict === "met");
+          const mainMoved = async () => (await ask("git/ref/heads/main")).object.sha !== MAIN;
+          const hopeful = !broken && STATE === "open" && MERGE === "true" && judge().length > 0 && judge().every(({ verdict }) => verdict === "met") && !(await mainMoved());
           docker = await dockerTests(hopeful);
           const rows = judge();
           const of = (verdict) => rows.filter((row) => row.verdict === verdict);
@@ -284,7 +287,7 @@ steps:
           if (bad) throw Error(head);
           if (of("unclear").length || docker !== "passed" || MERGE !== "true" || STATE !== "open") return console.log("Not merged.");
           // Only what was tested goes in: this commit, on this main.
-          if ((await ask("git/ref/heads/main")).object.sha !== MAIN) throw Error("main moved during the validation. Start it again.");
+          if (await mainMoved()) throw Error("main moved during the validation. Start it again.");
           await ask(`pulls/${PR}/merge`, "PUT", { sha: HEAD, merge_method: "merge" });
           console.log("Merged.");
         })().catch((error) => { console.error(error.message); process.exit(1); });

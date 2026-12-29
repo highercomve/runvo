@@ -2,7 +2,7 @@ import type { RunId } from "@runvo/core";
 import type { SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
 
 type Data = { tables: Record<string, Record<string, { id: string }>>; events: SavedEvent[]; jobs: (Taken & { until: number })[]; claims: Record<string, RunId>; count: number };
-const same = (a: unknown, b: unknown): boolean => Bun.deepEquals(a, b);
+const same = (a: unknown, b: unknown): boolean => (typeof b === "object" && b !== null ? Bun.deepEquals(a, b) : Object.is(a, b));
 
 /** A database in memory. `failNext` makes the next transaction fail after its work, like a crash just before saving. */
 export function fakeStore(): Store & { failNext(): void; everything(): Data } {
@@ -25,7 +25,9 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
         get: (id) => get(id),
         find(where = {}, page) {
           check();
-          let found = Object.values(rows).filter((row) => Object.entries(where).every(([field, wanted]) => wanted === undefined || same(row[field as keyof R], wanted)));
+          // Tests with thousands of rows search on every step.
+          const wanted = Object.entries(where).filter(([, value]) => value !== undefined);
+          let found = Object.values(rows).filter((row) => wanted.every(([field, value]) => same(row[field as keyof R], value)));
           found.sort((a, b) => (a.id < b.id ? 1 : -1));
           const next = page?.next;
           if (next) found = found.filter((row) => row.id < next);

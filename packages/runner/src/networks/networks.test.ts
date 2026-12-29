@@ -60,7 +60,7 @@ dockerTest(
     try {
       // Another installation on this computer may have networks in one part of the range.
       // Runs that are active hold small networks anywhere in it, so smaller and smaller parts are tried.
-      const parts = [17, 18, 19, 20, 21].flatMap((bits) => Array.from({ length: 2 ** (bits - 16) }, (_, part) => `10.213.${part * 2 ** (24 - bits)}.0/${bits}`).reverse());
+      const parts = [17, 18, 19, 20, 21, 22, 23, 24].flatMap((bits) => Array.from({ length: 2 ** (bits - 16) }, (_, part) => `10.213.${part * 2 ** (24 - bits)}.0/${bits}`).reverse());
       for (const subnet of parts) {
         const theirs = ["--label=runvo-test=R7", `--label=runvo.installation=${Bun.randomUUIDv7()}`, "--label=runvo.role=execution"];
         foreignNetwork = await docker("network", "create", "--internal", "--subnet", subnet, ...theirs, `${name}-foreign`).catch(() => undefined);

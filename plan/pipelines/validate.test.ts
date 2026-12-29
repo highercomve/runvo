@@ -22,11 +22,11 @@ const github = `
       const state = marks.length > 1 ? marks.shift() : marks[0];
       return Response.json({ statuses: state ? [{ context: "docker-tests", state }] : [] });
     }
-    return Response.json({ object: { sha: "main" } });
+    return Response.json({ object: { sha: process.env.MAIN_NOW } });
   };
 `;
 
-function verdict(given: { marks: (string | null)[]; claude?: string; codex?: string; types?: string; state?: string }) {
+function verdict(given: { marks: (string | null)[]; claude?: string; codex?: string; types?: string; state?: string; merge?: string; mainNow?: string; none?: true }) {
   const folder = mkdtempSync(join(tmpdir(), "runvo-verdict-"));
   const results = (one = "met") => JSON.stringify({ results: [{ id: "R1", verdict: one, evidence: "Seen." }] });
   try {
@@ -35,11 +35,12 @@ function verdict(given: { marks: (string | null)[]; claude?: string; codex?: str
         PATH: process.env.PATH,
         MARKS: JSON.stringify(given.marks),
         PR: "42",
-        MERGE: "true",
+        MERGE: given.merge ?? "true",
+        MAIN_NOW: given.mainNow ?? "main",
         HEAD: "head",
         MAIN: "main",
         STATE: given.state ?? "open",
-        REQUIREMENTS: JSON.stringify({ requirements: [{ id: "R1", text: "It works.", proof: "Run it." }] }),
+        REQUIREMENTS: JSON.stringify({ requirements: given.none ? [] : [{ id: "R1", text: "It works.", proof: "Run it." }] }),
         CLAUDE: results(given.claude),
         CODEX: results(given.codex),
         SETTLED: JSON.stringify({ results: [] }),
@@ -67,7 +68,7 @@ test("a pull request is merged only after its Docker tests passed", () => {
 });
 
 test("it doesn't wait for Docker tests when something else is in the way", () => {
-  for (const other of [{ claude: "not_met" }, { codex: "unclear" }, { types: "failed" }, { state: "closed" }]) {
+  for (const other of [{ claude: "not_met" }, { codex: "unclear" }, { types: "failed" }, { state: "closed" }, { merge: "false" }, { mainNow: "newer" }, { none: true as const }]) {
     // The second answer would come only after waiting.
     const { said, merged } = verdict({ marks: [null, "success"], ...other });
     expect(merged).toBe(false);
