@@ -873,12 +873,12 @@ test("webhook recovery shows the GitHub retention gap until the owner acknowledg
     expect((await f.list()).items[0]?.recovery?.gap).toBeUndefined();
   }));
 
-test("webhook recovery backs off on missing GitHub permission and resumes when the connection changes", () =>
+test.each([403, 404])("webhook recovery backs off when GitHub refuses with %i, says what is missing and resumes when the connection changes", (refusal) =>
   use(async (f) => {
     const trigger = await f.save();
     let allowed = false;
     f.setRecovery((request) => {
-      if (!allowed) return Response.json({ message: f.access }, { status: 403 });
+      if (!allowed) return Response.json({ message: f.access }, { status: refusal });
       return Response.json(new URL(request.url).pathname === recoveryPath ? [{ id: 8, config: { url: trigger.address } }] : []);
     });
     const check = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req()).then(value);
@@ -898,6 +898,24 @@ test("webhook recovery backs off on missing GitHub permission and resumes when t
     value(await f.services.connections["connection.switch"](f.who, { id: connection.id, on: true }, f.req()));
     expect((await check()).recovery?.problem).toBeUndefined();
     expect(f.reads()).toBe(4);
+  }),
+);
+
+test("the wait that GitHub asks for begins with its answer", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const check = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req());
+    f.setRecovery(() => {
+      f.clock.pass(14_000);
+      return new Response(null, { status: 429, headers: { "retry-after": "30" } });
+    });
+    await check();
+    f.clock.pass(29_000);
+    await check();
+    expect(f.reads()).toBe(1);
+    f.clock.pass(1000);
+    await check();
+    expect(f.reads()).toBe(2);
   }));
 
 test("webhook recovery honors GitHub rate headers and runs at most two checks at once", () =>

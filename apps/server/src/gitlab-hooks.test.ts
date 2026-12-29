@@ -737,9 +737,10 @@ test("GitLab verifies the editor of the exact edited comment text", () =>
 
 const groupHooks = "/api/v4/groups/group%2Fnested/hooks";
 
-test("webhook recovery finds a GitLab group hook, holds deliveries during its test and resends failed events", () =>
+test.each(["never", undefined] as const)("webhook recovery tests a GitLab group hook first, holds what arrives meanwhile, then fetches what was missed (hold after: %s)", (holdAfterMinutes) =>
   use(async (f) => {
-    const trigger = await f.save({ holdAfterMinutes: "never" });
+    const trigger = await f.save({ holdAfterMinutes });
+    f.facts.head = sha(23);
     const from = f.clock.now();
     f.clock.pass(2 * hour);
     const delivery = f.clock.newId();
@@ -795,17 +796,26 @@ test("webhook recovery finds a GitLab group hook, holds deliveries during its te
       return url.pathname.includes("/test/") ? Response.json({ message: "201 Created" }, { status: 201 }) : Response.json({ response_status: 202 });
     });
     await f.services.triggers.checkRepositoryHooks();
-    expect(posts).toEqual([`${groupHooks}/12/test/merge_requests_events`, `${groupHooks}/12/events/2/resend`]);
+    expect(posts).toEqual([`${groupHooks}/12/test/merge_requests_events`]);
     tested = await f.accept(trigger.id, trigger.credential, f.mr(24));
     await f.dispatch(tested);
-    if (!received) throw new Error("GitLab did not send the recovery delivery.");
     expect(f.row(tested)).toMatchObject({ state: "held", reason: "This arrived while Runvo was testing the GitLab hook. Start it?" });
-    await f.dispatch(received);
-    expect(f.row(received)?.state).toBe("held");
-    expect(await f.accept(trigger.id, trigger.credential, f.mr(23), "Merge Request Hook", delivery)).toBe(received);
     expect(f.runs()).toHaveLength(0);
-    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 1, gap: { from, to: f.clock.now() } });
-  }));
+    f.clock.pass(30_000);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toHaveLength(1);
+    f.clock.pass(31_000);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts.slice(1)).toEqual([`${groupHooks}/12/events/2/resend`]);
+    if (!received) throw new Error("GitLab did not send the recovery delivery.");
+    await f.dispatch(received);
+    // Two hours old: held with its time, unless the owner said never.
+    expect(f.row(received)).toMatchObject(holdAfterMinutes ? { state: "started" } : { state: "held", reason: "This arrived while Runvo was away. Start it?", githubRecoveredAt: from + 1000 });
+    expect(await f.accept(trigger.id, trigger.credential, f.mr(23), "Merge Request Hook", delivery)).toBe(received);
+    expect(f.runs()).toHaveLength(holdAfterMinutes ? 1 : 0);
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 1, gap: { from } });
+  }),
+);
 
 test("webhook recovery reports when GitLab does not log failures, even with no events", () =>
   use(async (f) => {

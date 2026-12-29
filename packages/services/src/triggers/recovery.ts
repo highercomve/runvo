@@ -16,7 +16,7 @@ function withGap(state: Recovery, from: number, to: number): Recovery {
 }
 
 const permissions = {
-  github: "GitHub refused the webhook check. Give the connection’s token Read and write access to this repository’s Webhooks, then save the connection again.",
+  github: "GitHub refused the webhook check, or doesn’t know this repository. Give the connection’s token Read and write access to this repository’s Webhooks, then save the connection again.",
   gitlab: "GitLab refused the webhook check. Give the connection’s token the api scope and access to manage this hook, then save the connection again.",
 };
 
@@ -142,6 +142,7 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         return next;
       });
     }
+    let again = CHECK_EVERY;
     const reportGap = (start: number, end: number) =>
       update((state) => {
         if (state.gap && state.gap.from <= start && state.gap.to >= end) return state;
@@ -171,10 +172,9 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         token,
         () => {
           if (!store.read(current)) throw new CheckStopped("paused");
-          const at = clock.now();
-          if (rateFor(credentials.address) > at) throw new CheckStopped("rate");
-          return at;
+          if (rateFor(credentials.address) > clock.now()) throw new CheckStopped("rate");
         },
+        clock.now,
         (at) => defer(credentials.address, at),
       );
 
@@ -217,7 +217,8 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
             }
           } catch (error) {
             if (!(error instanceof CheckStopped) || (error.why !== "missing" && !(kind === "gitlab" && error.why === "refused" && error.status === 403))) throw error;
-            if (scope === 0 || initial.hook?.scope === scope) denied ||= error.why === "refused";
+            // GitHub answers "not found" when the token may not see the webhooks.
+            if (scope === 0 || initial.hook?.scope === scope) denied ||= error.why === "refused" || kind === "github";
           }
         }
         return { denied };
@@ -268,7 +269,7 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
 
       let testFrom = initial.testFrom;
       let testUntil = initial.testUntil;
-      if (disabled && (testUntil ?? 0) <= now) {
+      if (disabled && (testFrom ?? -CHECK_EVERY) + CHECK_EVERY <= now) {
         for (const event of gitlabTests(hookInfo)) {
           gitlabPost("test");
           testFrom = clock.now();
@@ -278,7 +279,9 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
           if (tested.status === 404) throw new CheckStopped("refused");
           if (tested.status === 422) continue;
           if (tested.status < 200 || tested.status >= 300) throw new CheckStopped("unavailable");
-          break;
+          // What was missed comes after the test, so that the two can't be confused.
+          again = testUntil - now + 1000;
+          return;
         }
       }
 
@@ -424,7 +427,7 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         return { ...state, problem, refused };
       }, trigger.recovery?.problem !== problem);
     } finally {
-      if (rateFor(credentials.address) <= clock.now()) attempted.set(id, { at: now, key, generation: addressGeneration, revision: trigger.githubRevision });
+      if (rateFor(credentials.address) <= clock.now()) attempted.set(id, { at: now + again - CHECK_EVERY, key, generation: addressGeneration, revision: trigger.githubRevision });
     }
   }
 
