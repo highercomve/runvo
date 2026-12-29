@@ -51,13 +51,16 @@ export const modelLevels = z.array(z.array(modelChoice)).superRefine((levels, ct
 });
 export type ModelChoice = z.infer<typeof modelChoice>;
 export type ModelLevels = z.infer<typeof modelLevels>;
-export type ModelList = { name: string; levels: ModelLevels; version: number };
+export const onModelLimit = z.enum(["wait", "next"]);
+export type OnModelLimit = z.infer<typeof onModelLimit>;
+export type ModelList = { name: string; levels: ModelLevels; version: number; onLimit?: OnModelLimit };
 const pickFrom = z.union([stepName, modelLevels]).optional();
 const fix = z.strictObject({
   agent: z.string().min(1).optional(),
   use: z.string().min(1).optional(),
   pick_from: pickFrom,
   other_maker_than: stepName.optional(),
+  on_limit: onModelLimit.optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
   timeout: z.string().optional(),
@@ -93,6 +96,7 @@ export const agentStep = z.strictObject({
   use: z.string().optional(),
   pick_from: pickFrom,
   other_maker_than: stepName.optional(),
+  on_limit: onModelLimit.optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
   prompt: z.string().min(1).optional(),

@@ -1,7 +1,7 @@
-import { type AgentName, type ExecutionId, type LoginId, refuse } from "@runvo/core";
+import { type AgentName, canChangeModel, type ExecutionId, type LoginId, refuse } from "@runvo/core";
 import type { AgentCatalog, Backend, Clock, Job, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
-import { apply, loginOf, startWaiting, syncSignIn, unfinishedRuns } from "../runs/change";
+import { addJobs, apply, loginOf, startWaiting, syncSignIn, unfinishedRuns } from "../runs/change";
 import { changed, signInEnded } from "../system";
 
 const SECOND = 1000;
@@ -98,6 +98,16 @@ export function changeLogin(tx: Tx, clock: Clock, id: LoginId, fields: Partial<L
     for (const run of unfinishedRuns(tx)) {
       if (run.facts.compiled.steps.some(({ step }) => step.type === "agent" && step.agent === row.agent) || run.facts.attempts.some((attempt) => attempt.modelPick?.choice?.agent === row.agent))
         updateSignIn(tx, clock, run);
+    }
+  }
+  if (row.folder !== next.folder || row.expired !== next.expired || row.models !== next.models || row.usage !== next.usage || row.usageFailedAt !== next.usageFailedAt) {
+    for (const run of unfinishedRuns(tx)) {
+      for (const { step } of run.facts.compiled.steps) {
+        if (step.type !== "agent" || !Array.isArray(step.pick_from) || !step.pick_from.flat().some(({ agent }) => agent === row.agent)) continue;
+        const attempt = run.facts.attempts.findLast((entry) => entry.step === step.id);
+        if (attempt?.quotaReached && canChangeModel(run.facts, attempt) && attempt.quotaReached.until > clock.now())
+          addJobs(tx, clock, run.facts, [{ do: "quota_pick", attempt: attempt.id, launchVersion: attempt.quotaReached.launchVersion, at: clock.now() }]);
+      }
     }
   }
   changed(tx, clock.now(), "agents");

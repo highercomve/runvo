@@ -6,7 +6,7 @@ import type { ExecutionId, FileId, Result } from "@runvo/core";
 import { id, ok, reached, refuse } from "@runvo/core";
 import type { LaunchSpec, PublishedWorkspace } from "@runvo/protocol";
 import { SHIM_FOLDER } from "@runvo/protocol";
-import type { RunnerSettings, StartHelper, StepFiles } from "../interfaces";
+import type { ArchiveWorkspace, RunnerSettings, StartHelper, StepFiles } from "../interfaces";
 import { Refused } from "../start/docker";
 import { compactCommand } from "./compact";
 import { artifactCount, helperCommand, helperDone } from "./helper";
@@ -108,7 +108,7 @@ async function layerHash(upper: string, lowerHash: string) {
   return { hash: hash.digest("hex"), bytes };
 }
 
-export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper): StepFiles {
+export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper, archiveWorkspace?: ArchiveWorkspace): StepFiles {
   const root = settings.filesFolder;
   const overlay = settings.dockerSocket ? overlayVolumes(settings) : undefined;
   const attempts = join(root, "attempts");
@@ -1107,6 +1107,28 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
           }
         }),
       ),
+
+    async *workspace(execution) {
+      if (!archiveWorkspace) throw new Error("Workspace downloads are unavailable.");
+      const { readable, writable } = new TransformStream<Uint8Array>();
+      const reading = readable.getReader();
+      const name = execution + "-archive-" + crypto.randomUUID();
+      const writing = separate(execution, async () => {
+        const found = await withView(name, copy(execution), stepWorkingDirectory, async (view) => {
+          await archiveWorkspace(view, writable);
+          return ok(null);
+        });
+        if (!found.ok) throw new Error("The workspace is no longer available.");
+      }).catch((error: unknown) => writable.abort(error));
+      try {
+        for (let part = await reading.read(); !part.done; part = await reading.read()) {
+          for (let offset = 0; offset < part.value.length; offset += 64 * 1024) yield Buffer.from(part.value.subarray(offset, offset + 64 * 1024)).toString("base64");
+        }
+      } finally {
+        await reading.cancel().catch(() => {});
+        await writing;
+      }
+    },
 
     async *artifact(file) {
       const handle = await open(artifactPath(file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

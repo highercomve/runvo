@@ -106,3 +106,19 @@ test("model lists reject unknown CLIs on save and when compiling an existing row
     { text: 'There is no agent "missing".' },
   ]);
 });
+
+test("pipeline versions keep the quota policy of their saved model list", async () => {
+  const world = makeWorld();
+  addOwner(world);
+  const { agents, projects, pipelines } = world.live().services;
+  const project = value(await projects["project.save"](who, { name: "Project" }, request("project"))).id;
+  const name = "building";
+  const yaml = pipeline(agent("pick_from: building"));
+  const save = (onLimit: "next" | "wait", basedOn?: number) => agents["agent.save_model_list"](who, { name, levels: claude, onLimit, basedOn }, request(onLimit));
+  expect(value(await save("next")).onLimit).toBe("next");
+  const first = value(await pipelines["pipeline.save"](who, { project, yaml }, request("first")));
+  expect(value(await save("wait", 1)).onLimit).toBe("wait");
+  const second = value(await pipelines["pipeline.save"](who, { project, id: first.id, basedOn: 1, yaml }, request("second")));
+  expect(value(pipelines.compiled(first.id, 1)).compiled.steps[0]?.step).toMatchObject({ on_limit: "next" });
+  expect(value(pipelines.compiled(second.id, 2)).compiled.steps[0]?.step).toMatchObject({ on_limit: "wait" });
+});

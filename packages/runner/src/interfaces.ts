@@ -59,6 +59,7 @@ export interface StepFiles {
   publish(execution: c.ExecutionId, as: c.FileId, reuse?: Record<string, c.FileId>): Promise<c.Result<PublishedWorkspace>>;
   takeBack(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
+  workspace(execution: c.ExecutionId): AsyncIterable<string>;
   artifact(file: c.FileId): AsyncIterable<string>;
   /** The private folders at once, the rest with `cleanup`. */
   remove(what: { files: c.FileId[] } | { execution: c.ExecutionId; privateOnly: boolean }): Promise<void>;
@@ -102,4 +103,5 @@ export type RunnerSettings = {
   outsideAddresses?: string[];
 };
 /** Folders are made in the runner itself with calls that follow no link, copies and collecting in helper containers (CONTRACTS 1). */
+export type ArchiveWorkspace = (mount: Mount, output: WritableStream<Uint8Array>) => Promise<void>;
 export type StartHelper = (helper: { overlayMaintenance?: "compact" | "clean" | "read"; command: string[]; mounts: Mount[]; seconds: number }) => Promise<{ code: number; output: string }>;

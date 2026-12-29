@@ -55,6 +55,7 @@ export function makeLockedRunner(containers: Pick<RunnerContainers, "list" | "lo
     clean_login: no,
     use_login: no,
     read_log: no,
+    read_workspace: no,
     read_artifact: no,
     read_spool: no,
     connect_shim: no,

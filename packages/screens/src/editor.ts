@@ -24,7 +24,7 @@ function selected(pipeline: c.Pipeline, picked?: c.StepName): c.Step | c.Group |
 const fixOf = (item: ReturnType<typeof selected> | undefined) => (item && "fix" in item ? item.fix : undefined);
 const canFix = (item: ReturnType<typeof selected>) => ("parallel" in item ? item.parallel.every(({ type }) => type === "script") : "type" in item && item.type === "script");
 const directModelFields = ["agent", "model", "effort", "use"] as const;
-type ModelSettings = Pick<c.AgentStep, (typeof directModelFields)[number] | "pick_from" | "other_maker_than">;
+type ModelSettings = Pick<c.AgentStep, (typeof directModelFields)[number] | "pick_from" | "other_maker_than" | "on_limit">;
 
 function earlierAgents(pipeline: c.Pipeline, picked: c.StepName | undefined): api.Choice[] {
   const row = pipeline.steps.findIndex((item) => item.id === picked || ("parallel" in item && item.parallel.some(({ id }) => id === picked)));
@@ -232,6 +232,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
             kind: d.kind,
             value,
             draft,
+            onLimit: d.name === "fix.pick_from" ? fix?.on_limit : atPath(target, "on_limit") === "next" ? "next" : undefined,
             choices,
             canEnable: Boolean((picked && modelDrafts.get(picked)?.automatic?.pick_from) || (choices.is === "ready" && choices.value.length)),
           };
@@ -557,15 +558,18 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         const pick = draft.automatic?.pick_from ?? (available.is === "ready" ? available.value[0]?.name : undefined);
         if (!pick) return;
         draft.direct = { agent: current.agent, model: current.model, effort: current.effort, use: current.use, other_maker_than: current.other_maker_than };
-        return { fields: { agent: undefined, model: undefined, effort: undefined, use: undefined, pick_from: pick, other_maker_than: draft.automatic?.other_maker_than }, draft };
+        return {
+          fields: { agent: undefined, model: undefined, effort: undefined, use: undefined, pick_from: pick, other_maker_than: draft.automatic?.other_maker_than, on_limit: draft.automatic?.on_limit },
+          draft,
+        };
       }
       if (value === "one" && current.pick_from) {
-        draft.automatic = { pick_from: current.pick_from, other_maker_than: current.other_maker_than };
-        return { fields: { pick_from: undefined, other_maker_than: undefined, ...draft.direct }, draft };
+        draft.automatic = { pick_from: current.pick_from, other_maker_than: current.other_maker_than, on_limit: current.on_limit };
+        return { fields: { pick_from: undefined, other_maker_than: undefined, on_limit: undefined, ...draft.direct }, draft };
       }
       return;
     }
-    if (typeof value === "string") return { fields: { pick_from: value }, draft: { ...draft, choices: undefined } };
+    if (typeof value === "string") return { fields: { pick_from: value, on_limit: undefined }, draft: { ...draft, choices: undefined } };
     const parsed = modelLevels.safeParse(field.endsWith("model_levels") ? atPath(value, "levels") : value);
     if (!parsed.success) return;
     if (!field.endsWith("model_levels")) return { fields: { pick_from: parsed.data }, draft: { ...draft, choices: undefined } };
@@ -576,7 +580,10 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     const active = checkedLevels(choices);
     if (!active.length) return;
     const original = source ? listLevels(lists.now(), source) : undefined;
-    return { fields: { pick_from: original && levelKeys(original) === levelKeys(active) ? source : active }, draft: { ...draft, choices } };
+    const named = original && levelKeys(original) === levelKeys(active) ? source : undefined;
+    const listsNow = lists.now();
+    const inherited = source && listsNow.is === "ready" ? listsNow.value.find(({ name }) => name === source)?.onLimit : undefined;
+    return { fields: { pick_from: named ?? active, on_limit: named ? undefined : (current.on_limit ?? inherited) }, draft: { ...draft, choices } };
   }
 
   const editPipeline = (edit: Parameters<EditorScreen["edit"]>[0], key?: string) => {

@@ -95,6 +95,7 @@ export type StepView = {
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   modelPick?: Pick<c.ModelPick, "choice" | "reasons">;
+  quotaChanges?: { attempt: c.AttemptId; execution?: c.ExecutionId; from: string; to: string; started: boolean; files?: true }[];
   calls?: number;
   callLimit?: number;
   quotaUntil?: c.Time;
@@ -174,6 +175,7 @@ export type Ask = {
   run?: c.RunId;
   step?: c.StepName;
   kind: c.AskKind;
+  waitLeavesUnclear?: true;
   tool?: c.ToolName;
   title: string;
   text: string;

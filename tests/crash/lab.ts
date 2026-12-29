@@ -76,7 +76,7 @@ export async function docker(...args: string[]) {
 type Program = "runner" | "server" | "setup";
 type Request = { method: string; path: string; body?: string };
 type Reply = (request: Request, upstream: () => Promise<Response>) => Promise<Response>;
-type Unary = Exclude<keyof RunnerRequests, "read_log" | "read_spool" | "read_artifact">;
+type Unary = Exclude<keyof RunnerRequests, "read_log" | "read_spool" | "read_artifact" | "read_workspace">;
 
 export class Lab {
   readonly root = mkdtempSync(join(tmpdir(), "runvo-c1-"));

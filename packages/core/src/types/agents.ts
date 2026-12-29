@@ -60,7 +60,7 @@ export type AgentMessage = {
   state: "due" | "handed" | "applied" | "in_doubt" | "withdrawn";
 };
 export type Wait = {
-  for: "permission" | "question" | "finish" | "sign_in" | "quota" | "work_limit";
+  for: "permission" | "question" | "finish" | "sign_in" | "quota" | "work_limit" | "quota_switch";
   ask?: AskId;
   text: string;
   choices?: string[];
@@ -94,6 +94,7 @@ export type AgentFacts = {
   model?: string;
   lastText?: string;
   lastActivity?: string;
+  lastWork?: string;
   /** What kind of thing `lastActivity` was, and when it was told. */
   lastTold?: { kind: ActivityKind; at: Time };
   warn?: true;
@@ -158,6 +159,7 @@ export interface AgentRules {
 export type ModelChoiceStatus = {
   name: string;
   unavailable?: string;
+  reachedLimit?: { resetAt?: Time };
   models?: { id: string; efforts?: string[] }[];
   windows?: UsageWindow[];
 };

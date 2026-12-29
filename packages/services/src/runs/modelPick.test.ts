@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { id, onPoint, type Result } from "@runvo/core";
+import { type AttemptId, id, onPoint, type Result } from "@runvo/core";
 import { fakeAgents } from "@runvo/fakes";
 import { changeLogin } from "../agents/logins";
 import { story } from "../agents/story.test";
@@ -572,4 +572,460 @@ test("a restricted pick excludes a CLI that cannot disable provider web search",
   });
   expect(pick.reasons[0]).toContain("cannot disable provider web search");
   expect(pick.choice?.agent).toBe("claude");
+});
+
+test("a long quota wait on an opted-in list continues on clean files after the first container ends", async () => {
+  const s = await story([script("before"), picked(choices, "    on_limit: next\n    retry: 2\n")], {
+    prepare: (world) => usage(world, 15, 55),
+    think: () => ({ holds: true }),
+  });
+  await s.until(() => s.latest().agent?.active === true);
+  const first = s.launches()[0]?.spec;
+  const shim = first && s.world.runner.shims.get(first.execution);
+  if (!first || !shim) throw new Error("no running agent");
+  const original = s.latest();
+  shim.emit({ is: "turn_ended", turn: 1, how: "quota", until: s.world.clock.now() + 3_600_000, calls: { total: 1, open: [], failed: [] }, used: { calls: 1, milliseconds: 100 } });
+  await s.until(() => shim.commands.some(({ do: kind }) => kind === "checkpoint"));
+  expect(s.launches()).toHaveLength(1);
+  s.world.runner.holdCheckpointExit(first.execution);
+  shim.emit({ is: "checkpointed" });
+  await s.until(() => s.latest().agent?.checkpointed === true);
+  await s.world.pass(20, () => false);
+  expect(s.world.runner.executions.get(first.execution)?.facts.state).toBe("running");
+  expect(s.launches()).toHaveLength(1);
+  s.world.runner.end(first.execution, { success: false });
+  await s.until(() => s.launches().length === 2);
+  const second = s.launches()[1]?.spec;
+  expect(second?.agent).toMatchObject({ agent: "codex", model: "gpt" });
+  expect(second?.agent?.session).toBeUndefined();
+  expect(second?.files).toEqual(first.files);
+  await s.until(() => s.latest().agent?.active === true);
+  expect(s.heard()).toEqual([["Work"], ["Work"]]);
+  expect(s.latest()).toMatchObject({ tries: original.tries });
+  expect(s.world.facts(s.run).attempts.find(({ id }) => id === original.id)).toMatchObject({
+    state: "replaced",
+    reason: expect.stringContaining("usage limit"),
+    quiet: true,
+  });
+  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({
+    agent: "codex",
+    pickReasons: [expect.stringContaining("usage limit"), expect.stringContaining("Picked because")],
+  });
+});
+
+type QuotaStory = Awaited<ReturnType<typeof story>>;
+
+async function reachQuota(s: QuotaStory, minutes: number, open?: string[]): Promise<number>;
+async function reachQuota(s: QuotaStory, minutes: undefined): Promise<undefined>;
+async function reachQuota(s: QuotaStory, minutes: number | undefined, open: string[] = []) {
+  await s.until(() => s.latest().agent?.active === true);
+  const execution = s.launches().at(-1)?.spec.execution;
+  const shim = execution && s.world.runner.shims.get(execution);
+  if (!execution || !shim) throw new Error("no running agent");
+  const until = minutes === undefined ? undefined : s.world.clock.now() + minutes * 60_000;
+  shim.emit({ is: "turn_ended", turn: 1, how: "quota", until, calls: { total: 1, open, failed: [] }, used: { calls: 1, milliseconds: 100 } });
+  if (!open.length) {
+    await s.until(() => shim.commands.some(({ do: kind }) => kind === "checkpoint"));
+    shim.emit({ is: "checkpointed" });
+  }
+  await s.until(() => s.world.runner.executions.get(execution)?.facts.state === "over");
+  return until;
+}
+
+test.each(["default", "explicit wait", "30 minutes", "no choices", "unapproved login"])("a quota stop waits with %s", async (mode) => {
+  const policy = mode === "default" ? "" : mode === "explicit wait" ? "    on_limit: wait\n" : "    on_limit: next\n";
+  const s = await story([picked(choices, policy)], { prepare: (world) => usage(world, 15, mode === "no choices" ? 95 : 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const first = s.latest().id;
+  if (mode === "unapproved login")
+    s.world.store.change((tx) => {
+      const table = tx.table("runs");
+      const run = table.get(s.run);
+      if (run) table.replace(run, { ...run, trust: "run_as_trusted", approvedAgentLogins: [{ id: LOGIN, folder: "folder of before" }] });
+    });
+  const reset = await reachQuota(s, mode === "30 minutes" ? 30 : 60);
+  await s.quiet();
+  await s.until(() => s.latest().id !== first || s.latest().quotaReached?.choices !== undefined);
+  const page = await s.view();
+  expect(page.steps[0]?.quotaUntil).toBe(reset);
+  expect(page.buttons.some(({ name }) => name === "next_model")).toBe(!["no choices", "unapproved login"].includes(mode));
+  expect(s.latest().id).toBe(first);
+  expect(s.launches()).toHaveLength(1);
+  expect(s.asks()).toEqual([]);
+});
+
+test("the owner can choose another listed model while the default waits", async () => {
+  const s = await story([picked()], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await reachQuota(s, 60);
+  await s.quiet();
+  await s.until(() => Boolean(s.latest().quotaReached?.choices?.length));
+  const { basis, buttons } = await s.view();
+  const model = { agent: "codex", model: "gpt", effort: "medium" };
+  expect(buttons).toContainEqual({ name: "next_model", step: "one", runsAgain: [], models: [model] });
+  expect(buttons).toContainEqual({ name: "try_now", step: "one", runsAgain: [] });
+  const press = (nextModel: typeof model) => s.services().runs["run.press"](who, { id: s.run, basis, step: "one", button: "next_model", nextModel }, s.next());
+  expect((await press({ ...model, model: "outside-the-list" })).ok).toBe(false);
+  value(await press(model));
+  expect((await press(model)).ok).toBe(false);
+  await s.until(() => s.launches().length === 2);
+  expect((await s.view()).steps[0]?.quotaChanges).toMatchObject([{ from: "opus", to: "gpt" }]);
+  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({
+    pickReasons: [expect.stringContaining("usage limit"), expect.stringContaining("Picked by the owner")],
+  });
+});
+
+test.each(["go on", "wait", "expire", "unfinished call"])("quota switch question accepts %s without restarting on its own", async (decision) => {
+  const inDoubt = decision === "unfinished call";
+  const step = picked(choices, `    on_limit: next\n${inDoubt ? "" : "    network: [example.com]\n"}`);
+  const s = await story([step], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  const reset = await reachQuota(s, 60, inDoubt ? ["write_remote"] : []);
+  await s.until(() => s.asks().some(({ kind }) => kind === "quota_switch"));
+  const ask = s.asks().find(({ kind }) => kind === "quota_switch");
+  if (!ask) throw new Error("no quota question");
+  expect(ask).toMatchObject({ choices: ["Go on with gpt on clean files", "Wait"], text: expect.stringContaining("may repeat") });
+  expect(ask.text).not.toContain("\n");
+  expect(s.launches()).toHaveLength(1);
+  const answer = (goOn: boolean) => s.services().inbox["inbox.allow_more_work"](who, { id: ask.id, goOn }, s.next());
+  if (decision === "expire") {
+    s.world.clock.pass(reset - s.world.clock.now());
+    await s.until(() => s.launches().length === 2);
+    expect((await answer(true)).ok).toBe(false);
+    expect(s.launches().at(-1)?.spec.agent).toMatchObject({ agent: "claude", session: "session 1" });
+  } else if (decision === "wait") {
+    value(await answer(false));
+    expect(s.asks()).toEqual([]);
+    expect(s.launches()).toHaveLength(1);
+  } else {
+    if (inDoubt) expect(s.latest().state).toBe("lost");
+    value(await answer(true));
+    await s.until(() => s.launches().length === 2);
+    expect(s.launches().at(-1)?.spec.agent).toMatchObject({ agent: "codex" });
+    expect((await answer(true)).ok).toBe(false);
+  }
+});
+
+test("three quota replacements do not spend a normal retry, and a fourth waits", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n    retry: 2\n")], {
+    prepare: (world) => usage(world, 15, 55),
+    think: () => ({ holds: true }),
+  });
+  for (let change = 1; change <= 3; change++) {
+    usage(s.world, 15, 55);
+    const reset = await reachQuota(s, 60);
+    await s.until(() => s.launches().length === change + 1);
+    s.world.clock.pass(Math.max(0, reset - s.world.clock.now() + 1));
+  }
+  await reachQuota(s, 60);
+  await s.world.pass(40, () => false);
+  expect(s.launches().map(({ spec }) => spec.agent?.agent)).toEqual(["claude", "codex", "claude", "codex"]);
+  expect(s.latest()).toMatchObject({ tries: 0, state: "waiting_input" });
+  expect((await s.view()).buttons.map(({ name }) => name)).not.toContain("next_model");
+});
+
+test("a crash after saving a quota replacement dispatches it once", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  let crash: { attempt: AttemptId; launches: number } | undefined;
+  onPoint((point) => {
+    if (point === "server.quota_switch_saved" && !crash) {
+      crash = { attempt: s.latest().id, launches: s.launches().length };
+      void s.restart();
+      throw new Error("Crash before dispatch");
+    }
+  });
+  try {
+    await reachQuota(s, 60);
+    await s.until(() => crash !== undefined);
+    expect(crash?.launches).toBe(1);
+    await s.until(() => s.launches().length === 2);
+    if (!crash) throw new Error("The crash point was not reached.");
+    expect(s.latest().id).toBe(crash.attempt);
+    expect(s.world.facts(s.run).attempts).toHaveLength(2);
+  } finally {
+    onPoint(() => {});
+  }
+});
+
+test("when the only alternative is full, the step waits until that login's earlier reset", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const earlier = s.world.clock.now() + 10 * 60_000;
+  usage(s.world, 15, 99, { reset: earlier });
+  await reachQuota(s, 90);
+  await s.until(() => s.latest().quotaReached?.retryAt === earlier);
+  expect(s.launches()).toHaveLength(1);
+  s.world.clock.pass(earlier - s.world.clock.now());
+  await s.until(() => s.launches().length === 2);
+  expect(s.launches().at(-1)?.spec.agent?.agent).toBe("codex");
+});
+
+test("an unfinished tool call still needs the owner after the quota reset", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  const reset = await reachQuota(s, 60, ["write_remote"]);
+  await s.until(() => s.asks().some(({ kind }) => kind === "quota_switch"));
+  s.world.clock.pass(reset - s.world.clock.now());
+  await s.until(() => !s.asks().some(({ kind }) => kind === "quota_switch"));
+  expect(s.latest().state).toBe("lost");
+  expect(s.launches()).toHaveLength(1);
+});
+
+test("a quota switch leaves an accepted answer in its original conversation", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const execution = s.launches()[0]?.spec.execution;
+  const shim = execution && s.world.runner.shims.get(execution);
+  if (!shim) throw new Error("no running agent");
+  const ask = id<"ask">().parse(s.world.clock.newId());
+  shim.emit({ is: "asks", ask, kind: "question", text: "Which branch?" });
+  await s.until(() => s.asks().some(({ id }) => id === ask));
+  const reset = s.world.clock.now() + 60 * 60_000;
+  shim.emit({ is: "turn_ended", turn: 1, how: "quota", until: reset, calls: { total: 1, open: [], failed: [] }, used: { calls: 1, milliseconds: 100 } });
+  await s.until(() => shim.commands.some(({ do: kind }) => kind === "checkpoint"));
+  value(await s.services().inbox["inbox.answer"](who, { id: ask, text: "main" }, s.next()));
+  const first = s.latest().id;
+  shim.emit({ is: "checkpointed" });
+  await s.until(() => (s.latest().quiet && s.latest().quotaReached?.choices !== undefined) || s.latest().id !== first);
+  expect(s.latest().id).toBe(first);
+  expect((await s.view()).buttons.map(({ name }) => name)).not.toContain("next_model");
+  s.world.clock.pass(reset - s.world.clock.now());
+  await s.until(() =>
+    s
+      .heard()
+      .flat()
+      .some((text) => text.includes("Answer: main")),
+  );
+  expect(s.latest().id).toBe(first);
+});
+
+test("after switching, the old login is excluded until its earlier reset", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  const earlier = await reachQuota(s, 60);
+  await s.until(() => s.launches().length === 2);
+  const retry = s.world.store.read((tx) => {
+    const run = tx.table("runs").get(s.run);
+    const step = run?.facts.compiled.steps.find(({ step }) => step.id === "one")?.step;
+    if (!run || step?.type !== "agent") throw new Error("no agent step");
+    return pickForAttempt(tx, run, step, fakeAgents, s.world.clock.now());
+  });
+  expect(retry.reasons).toContainEqual(expect.stringContaining("login reached its usage limit"));
+  expect(retry.choice?.agent).toBe("codex");
+  await reachQuota(s, 300);
+  await s.until(() => s.latest().quotaReached?.choices !== undefined);
+  expect(s.launches()).toHaveLength(2);
+  expect(s.latest().quotaReached?.retryAt).toBe(earlier);
+  s.world.clock.pass(earlier - s.world.clock.now());
+  await s.until(() => s.launches().length === 3);
+  expect(s.launches().at(-1)?.spec.agent?.agent).toBe("claude");
+});
+
+test("manual choices appear when an alternate login resets during a default wait", async () => {
+  const s = await story([picked()], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  const earlier = s.world.clock.now() + 10 * 60_000;
+  usage(s.world, 15, 99, { reset: earlier });
+  await reachQuota(s, 90);
+  await s.until(() => s.latest().quotaReached?.choices !== undefined);
+  expect((await s.view()).buttons.map(({ name }) => name)).not.toContain("next_model");
+  s.world.clock.pass(earlier - s.world.clock.now());
+  await s.until(() => !!s.latest().quotaReached?.choices?.length);
+  expect((await s.view()).buttons.map(({ name }) => name)).toContain("next_model");
+  expect(s.launches()).toHaveLength(1);
+});
+
+test("an unknown reset uses the opted-in replacement policy", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await reachQuota(s, undefined);
+  await s.until(() => s.launches().length === 2);
+  expect(s.launches().at(-1)?.spec.agent?.agent).toBe("codex");
+});
+
+test("a quota question describes the work even when token usage was reported last", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n    network: [example.com]\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const execution = s.launches()[0]?.spec.execution;
+  const shim = execution && s.world.runner.shims.get(execution);
+  if (!shim) throw new Error("no running agent");
+  const begin = s.world.clock.now();
+  shim.emit({ is: "activity", activity: { id: "push", kind: "command", status: "done", title: "git push", begin } });
+  shim.emit({ is: "activity", activity: { id: "tokens", kind: "usage", status: "done", title: "1200 tokens read, 30 written", begin } });
+  await reachQuota(s, 60);
+  await s.until(() => s.asks().some(({ kind }) => kind === "quota_switch"));
+  const text = s.asks().find(({ kind }) => kind === "quota_switch")?.text;
+  expect(text).toContain("git push");
+  expect(text).toContain("1 tool call");
+  expect(text).not.toContain("tokens");
+});
+
+test("a quota switch asks about work left in doubt before Resume", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const execution = s.launches()[0]?.spec.execution;
+  const shim = execution && s.world.runner.shims.get(execution);
+  if (!shim) throw new Error("no running agent");
+  shim.emit({ is: "turn_ended", turn: 1, how: "error", calls: { total: 1, open: ["write_remote"], failed: [] }, used: { calls: 1, milliseconds: 100 } });
+  await s.becomes("lost");
+  value(await s.press("resume_step", "one"));
+  await reachQuota(s, 60);
+  await s.until(() => s.asks().some(({ kind }) => kind === "quota_switch"));
+  expect(s.launches()).toHaveLength(2);
+});
+
+test.each(["stop_step", "try_now"] as const)("%s closes an open quota switch question", async (button) => {
+  const s = await story([picked(choices, "    on_limit: next\n    network: [example.com]\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await reachQuota(s, 60);
+  await s.until(() => s.asks().some(({ kind }) => kind === "quota_switch"));
+  const ask = s.asks().find(({ kind }) => kind === "quota_switch");
+  if (!ask) throw new Error("no quota question");
+  value(await s.press(button, "one"));
+  const closed = s.world.store.read((tx) => tx.table("asks").get(ask.id));
+  expect(closed?.state).toBe("cancelled");
+  expect((await s.services().inbox["inbox.allow_more_work"](who, { id: ask.id, goOn: true }, s.next())).ok).toBe(false);
+});
+
+test("Go on queues a finished unclear run behind the current holder of its key", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n"), "concurrency: { key: shared, on_conflict: queue }\n"], {
+    prepare: (world) => usage(world, 15, 55),
+    think: () => ({ holds: true }),
+  });
+  await reachQuota(s, 60, ["write_remote"]);
+  await s.until(() => s.asks().some(({ kind }) => kind === "quota_switch"));
+  const ask = s.asks().find(({ kind }) => kind === "quota_switch");
+  const first = s.world.store.read((tx) => tx.table("runs").get(s.run));
+  if (!ask || !first) throw new Error("no quota question");
+  expect(first.state).toBe("failed");
+  const next = value(await s.services().starts["start.now"](who, { pipeline: first.pipeline, inputs: {} }, s.next())).run;
+  if (!next) throw new Error("no second run");
+  await s.until(() => s.launches().length === 2);
+  value(await s.services().inbox["inbox.allow_more_work"](who, { id: ask.id, goOn: true }, s.next()));
+  expect((await s.view()).state).toBe("queued");
+  expect(s.launches()).toHaveLength(2);
+  const holder = value(await s.services().runs["run.get"](who, { id: next }, s.next()));
+  value(await s.services().runs["run.press"](who, { id: next, basis: holder.basis, button: "stop_run" }, s.next()));
+  await s.until(() => s.launches().length === 3);
+  expect(s.launches().at(-1)?.spec.agent?.agent).toBe("codex");
+});
+
+test.each(["go on", "wait"])("fail_fast waits for a quota switch decision and the owner chooses %s", async (decision) => {
+  const s = await story([parallel(picked(choices, "    on_limit: next\n"), script("sibling")).replace("    parallel:", "    fail_fast: true\n    parallel:")], {
+    prepare: (world) => usage(world, 15, 55),
+    think: () => ({ holds: true }),
+    play: () => "never",
+  });
+  await s.becomes("running", "sibling");
+  await reachQuota(s, 60, ["write_remote"]);
+  await s.until(() => s.asks().some(({ kind }) => kind === "quota_switch"));
+  const ask = s.asks().find(({ kind }) => kind === "quota_switch");
+  if (!ask) throw new Error("no quota question");
+  expect(ask.text).toContain("still needs your decision after the reset");
+  expect(value(await s.services().inbox["inbox.list"](who, {}, s.next())).items.find(({ id }) => id === ask.id)?.waitLeavesUnclear).toBe(true);
+  await s.world.pass(20, () => false);
+  expect(s.latest("sibling").state).toBe("running");
+  value(await s.services().inbox["inbox.allow_more_work"](who, { id: ask.id, goOn: decision === "go on" }, s.next()));
+  if (decision === "go on") {
+    await s.until(() => s.launches().length === 2);
+    expect(s.latest("sibling").state).toBe("running");
+  } else await s.becomes("stopped", "sibling");
+});
+
+test("the default wait keeps cached alternate usage until the owner picks", async () => {
+  const s = await story([picked()], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  usage(s.world, 15, 55, { age: 11 * 60_000 });
+  await reachQuota(s, 60);
+  await s.until(() => !!s.latest().quotaReached?.choices?.length);
+  const usageAtWait = s.world.store.read((tx) => tx.table("logins").get(CODEX));
+  expect(usageAtWait?.usageAsk).toBeUndefined();
+  expect(usageAtWait?.usageFailedAt).toBeUndefined();
+  const { basis, buttons } = await s.view();
+  const model = buttons.find(({ name }) => name === "next_model")?.models?.[0];
+  if (!model) throw new Error("no next model");
+  const pressed = s.services().runs["run.press"](who, { id: s.run, basis, step: "one", button: "next_model", nextModel: model }, s.next());
+  await s.until(() => s.world.store.read((tx) => !!tx.table("logins").get(CODEX)?.usageAsk || tx.table("logins").get(CODEX)?.usageFailedAt !== undefined));
+  await s.until(() => s.launches().length === 2);
+  value(await pressed);
+});
+
+test("manual choices refresh when another login signs in during a quota wait", async () => {
+  const s = await story([picked()], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  s.world.store.change((tx) => changeLogin(tx, s.world.clock, CODEX, { folder: undefined }));
+  await reachQuota(s, 60);
+  await s.until(() => s.latest().quotaReached?.choices !== undefined);
+  expect((await s.view()).buttons.map(({ name }) => name)).not.toContain("next_model");
+  s.world.store.change((tx) => changeLogin(tx, s.world.clock, CODEX, { folder: "codex-folder" }));
+  await s.until(() => !!s.latest().quotaReached?.choices?.length);
+  expect((await s.view()).buttons.map(({ name }) => name)).toContain("next_model");
+});
+
+test("a replaced attempt offers its retained workspace and the replacement starts with clean input", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], {
+    prepare: (world) => usage(world, 15, 55),
+    think: () => ({ holds: true }),
+    change: () => ({
+      async *read_workspace(execution) {
+        yield execution;
+      },
+    }),
+  });
+  await s.until(() => s.latest().agent?.active === true);
+  const old = s.latest().id;
+  const execution = s.launches()[0]?.spec.execution;
+  await reachQuota(s, 60);
+  await s.until(() => s.launches().length === 2);
+  expect(s.launches()[1]?.spec.files).toEqual(s.launches()[0]?.spec.files);
+  expect((await s.view()).steps[0]?.quotaChanges).toMatchObject([{ attempt: old, files: true }]);
+  const read = value(s.services().runs.workspace(who, s.run, old));
+  expect((await read[Symbol.asyncIterator]().next()).value).toBe(execution);
+  expect(s.services().runs.workspace(who, s.run, s.latest().id).ok).toBe(false);
+});
+
+test("an unanswered agent question survives a quota wait on an opted-in list", async () => {
+  const s = await story([picked(choices, "    on_limit: next\n")], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await s.until(() => s.latest().agent?.active === true);
+  const execution = s.launches()[0]?.spec.execution;
+  const shim = execution && s.world.runner.shims.get(execution);
+  if (!shim) throw new Error("no running agent");
+  const ask = id<"ask">().parse(s.world.clock.newId());
+  shim.emit({ is: "asks", ask, kind: "question", text: "Which branch?" });
+  await s.until(() => s.asks().some(({ id }) => id === ask));
+  const first = s.latest().id;
+  await reachQuota(s, 60);
+  await s.until(() => s.latest().quotaReached?.choices !== undefined || s.latest().id !== first);
+  expect(s.latest().id).toBe(first);
+  expect(s.asks().map(({ id }) => id)).toContain(ask);
+});
+
+test.each(["button", "Inbox"])("a crash after a quota switch from the %s dispatches one replacement", async (source) => {
+  const extra = source === "Inbox" ? "    on_limit: next\n    network: [example.com]\n" : "";
+  const s = await story([picked(choices, extra)], { prepare: (world) => usage(world, 15, 55), think: () => ({ holds: true }) });
+  await reachQuota(s, 60);
+  await s.until(() => !!s.latest().quotaReached?.choices?.length);
+  const first = s.latest().id;
+  const model = s.latest().quotaReached?.choices?.[0];
+  const ask = s.asks().find(({ kind }) => kind === "quota_switch");
+  const { basis } = await s.view();
+  if (!model || (source === "Inbox" && !ask)) throw new Error("no offered replacement");
+  let saved: AttemptId | undefined;
+  onPoint((point) => {
+    if (point === "server.quota_switch_saved") {
+      saved = s.latest().id;
+      expect(s.launches()).toHaveLength(1);
+      throw new Error("Crash before dispatch");
+    }
+  });
+  try {
+    const choose =
+      source === "Inbox" && ask
+        ? s.services().inbox["inbox.allow_more_work"](who, { id: ask.id, goOn: true }, s.next())
+        : s.services().runs["run.press"](who, { id: s.run, step: "one", basis, button: "next_model", nextModel: model }, s.next());
+    await expect(choose).rejects.toThrow("Crash before dispatch");
+  } finally {
+    onPoint(() => {});
+  }
+  expect(saved).toBeDefined();
+  await s.restart();
+  await s.until(() => s.launches().length === 2);
+  await s.world.pass(20, () => false);
+  const replacement = s.latest().id;
+  expect(saved).toBe(replacement);
+  expect(s.world.facts(s.run).attempts.map(({ id }) => id)).toEqual([first, replacement]);
+  expect(s.launches()).toHaveLength(2);
 });

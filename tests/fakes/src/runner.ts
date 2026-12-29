@@ -29,6 +29,7 @@ export function fakeStepFiles(output = ""): StepFiles {
     publish: async (_, as) => ok({ hash: `hash of ${as}` }),
     takeBack: async () => ok(null),
     copy: async () => ok(null),
+    async *workspace() {},
     async *artifact() {},
     remove: async () => {},
   };

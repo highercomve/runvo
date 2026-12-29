@@ -272,3 +272,52 @@ row("an answer a day later: the container was given back, and a new one goes on 
   expect(heard).toEqual(["Do day.", answered("tomorrow")]);
   expect(await lab.conversations(execution ?? "")).toEqual([heard]);
 });
+
+row("quota switch saved before a server crash starts one clean replacement after the old agent is quiet", async () => {
+  await lab.signIn("codex");
+  const scenario = "quota-switch-crash";
+  const run = await lab.start(
+    scenario,
+    [
+      `leave touch /workspace/quota-old
+say First agent worked here
+quota`,
+    ],
+    "Work on this step.",
+    "pick_from: [[{agent: claude, model: default}], [{agent: codex, model: gpt}]]\n    on_limit: next",
+  );
+  const [first] = (await lab.state(run, "waiting_input")).executions;
+  if (!first) throw new Error("The first agent did not start.");
+  const container = await lab.container(first);
+  await until("the shim to finish checkpointing", () =>
+    docker("exec", container, "test", "-f", "/run/runvo-shim/c1-checkpoint-exited").then(
+      () => true,
+      () => undefined,
+    ),
+  );
+  await settle();
+  expect((await lab.ask("inspect", first))?.state).toBe("running");
+  const waiting = await lab.state(run, "waiting_input");
+  expect(waiting.executions).toEqual([first]);
+  expect(waiting.quotaChanges ?? []).toEqual([]);
+  lab.arm("server", "server.quota_switch_saved");
+  await lab.release(first);
+  await lab.hit("server", "server.quota_switch_saved");
+  expect((await lab.outcome("server")).code).toBe(137);
+  await lab.isOver(first);
+
+  await lab.server();
+  const done = await lab.state(run, "succeeded");
+  expect(done.executions).toHaveLength(2);
+  expect(done.quotaChanges).toHaveLength(1);
+  const old = done.quotaChanges?.[0];
+  if (!old || !done.attempt) throw new Error("The run did not keep both attempts.");
+  expect((await lab.call("run.activity", { attempt: old.attempt })).items.length).toBeGreaterThan(0);
+  expect(await lab.call("run.given", { id: run, attempt: done.attempt })).toMatchObject({ agent: "codex", model: "gpt" });
+  const archive = await lab.downloadWorkspace(run, old.attempt);
+  expect(archive.status).toBe(200);
+  expect(archive.headers.get("content-type")).toBe("application/x-tar");
+  expect(await archive.text()).toContain("workspace/quota-old");
+  await settle();
+  expect((await lab.state(run, "succeeded")).executions).toEqual(done.executions);
+});

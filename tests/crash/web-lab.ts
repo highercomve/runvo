@@ -106,6 +106,9 @@ export class WebLab extends Lab {
       return true;
     });
   }
+  downloadWorkspace(run: RunId, attempt: string) {
+    return fetch(`${this.address}/api/workspace/${run}/${attempt}`, { headers: { cookie: this.cookie }, signal: AbortSignal.timeout(20_000) });
+  }
   get(run: RunId) {
     return this.call("run.get", { id: run });
   }

@@ -1,8 +1,8 @@
 // R2 may extend the events, facts and jobs in this file while it builds `RunRules`; nobody else changes it.
 import { z } from "zod";
 import type { AgentEvent, AgentFacts, AgentJob, ModelPick } from "./agents";
-import type { AttemptId, ExecutionId, FileId, Given, Result, RunId, Time, UserId } from "./base";
-import type { Compiled, StepName, Value } from "./pipeline";
+import type { AskId, AttemptId, ExecutionId, FileId, Given, LoginId, Result, RunId, Time, UserId } from "./base";
+import type { Compiled, ModelChoice, StepName, Value } from "./pipeline";
 
 export const runState = z.enum(["queued", "running", "waiting", "succeeded", "failed", "stopped", "interrupted"]);
 export type RunState = z.infer<typeof runState>;
@@ -28,6 +28,20 @@ export type Attempt = {
   output?: string;
   agent?: AgentFacts;
   modelPick?: ModelPick;
+  quotaReached?: {
+    login: LoginId;
+    launchVersion: number;
+    until: Time;
+    resetAt?: Time;
+    calls: number;
+    summary?: string;
+    retryAt?: Time;
+    declined?: true;
+    groupPending?: true;
+    choices?: ModelChoice[];
+    offer?: { ask: AskId; until: Time; choice: ModelChoice };
+  };
+  quotaFrom?: AttemptId;
   modelPickAt?: Time;
   modelPickDeadline?: Time;
   approval?: { message: string; shown: { name: string; value: string }[]; until?: Time; answer?: "approved" | "rejected"; comment?: string; by?: Actor; at?: Time };
@@ -65,7 +79,7 @@ export type RunFacts = {
   restartsExpired?: boolean;
   spaceReleasedAt?: Time;
 };
-export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway", "try_now", "fix_failure"]);
+export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway", "try_now", "next_model", "fix_failure"]);
 export type ButtonName = z.infer<typeof buttonName>;
 export type Button = {
   name: ButtonName;
@@ -73,11 +87,12 @@ export type Button = {
   runsAgain: StepName[];
   warning?: string;
   needsSendAgain?: true;
+  models?: ModelChoice[];
 };
 export type RepairChoice = { agent: string; model?: string; effort?: string; note?: string };
 export type RunEvent =
-  | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number; sendAgain?: boolean; repair?: RepairChoice }
-  | { is: "agent"; attempt: AttemptId; launchVersion: number; event: Extract<AgentEvent, { is: "spool" | "gone" | "command_refused" | "output_checked" }> }
+  | { is: "tap"; button: ButtonName; step?: StepName; by: Actor; basis: number; sendAgain?: boolean; repair?: RepairChoice; nextModel?: ModelPick }
+  | { is: "agent"; attempt: AttemptId; launchVersion: number; quotaLogin?: LoginId; event: Extract<AgentEvent, { is: "spool" | "gone" | "command_refused" | "output_checked" }> }
   | { is: "agent"; attempt: AttemptId; event: Exclude<AgentEvent, { is: "launch" | "spool" | "gone" | "command_refused" | "output_checked" }> }
   | { is: "admitted" | "started" | "quiet" | "stop_confirmed" | "epoch_confirmed"; attempt: AttemptId }
   /** Echo `launchVersion` from the launch job so a late refusal cannot settle a later dispatch. */
@@ -95,6 +110,8 @@ export type RunEvent =
   /** The log and result are durable. `files` is the generation reserved by `publishing`. */
   | { is: "saved"; attempt: AttemptId; output: string; files?: FileId; note?: string }
   | { is: "not_saved"; attempt: AttemptId; reason: string }
+  | { is: "quota_choices"; attempt: AttemptId; pick: ModelPick; choices: ModelChoice[]; nextReset?: Time }
+  | { is: "quota_answer"; attempt: AttemptId; ask: AskId; pick?: ModelPick }
   | { is: "model_login_ready"; attempt: AttemptId }
   | { is: "model_picked"; attempt: AttemptId; at: Time; pick: ModelPick }
   | { is: "time" };
@@ -104,6 +121,7 @@ export type RunJob =
   | { do: "launch"; attempt: AttemptId; launchVersion?: number }
   | { do: "stop" | "raise_epoch" | "collect" | "publish" | "take_back" | "cleanup" | "release_files"; attempt: AttemptId }
   | { do: "expire_resume"; attempt: AttemptId; at: Time }
+  | { do: "quota_pick"; attempt: AttemptId; launchVersion: number; at: Time }
   | { do: "pick_model"; attempt: AttemptId; at: Time }
   | { do: "look_again"; at: Time }
   | { do: "expire_approval"; attempt: AttemptId; at: Time };

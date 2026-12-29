@@ -1,7 +1,35 @@
 import { queueRules, type RunId } from "@runvo/core";
 import type { Clock, Row, Tx } from "@runvo/ports";
+import { unfinished } from "../projects";
 import { isRunQuiet, queueLine } from "../queue";
 import { saveRun } from "./ending";
+
+/** A decision can wake a run that already returned its concurrency key. */
+export function queueAgain(tx: Tx, clock: Clock, before: Row<"runs">) {
+  const { id, queueKey, queueState } = before;
+  if (queueKey === undefined || queueState === "holder" || queueState === "waiting") return;
+  const run = tx.table("runs").get(id);
+  if (!run || !unfinished(run.state)) return;
+  const { hold, seq } = arriveQueue(
+    tx,
+    clock,
+    queueKey,
+    "queue",
+    id,
+    () => {},
+    () => {},
+  );
+  tx.table("runs").replace(run, {
+    ...run,
+    queueState: hold ? "holder" : "waiting",
+    queueSeq: seq,
+    state: hold ? run.facts.state : "queued",
+  });
+  if (hold) {
+    const now = clock.now();
+    tx.jobs.add({ key: `look_again:${id}:${now}`, run: id, notBefore: now, job: { do: "look_again", at: now } });
+  }
+}
 
 function nextSeq(tx: Tx, queueKey: string): number {
   const id = `queue_seq:${queueKey}`;
