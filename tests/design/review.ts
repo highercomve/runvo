@@ -103,10 +103,10 @@ function collect({ pictures, missing }: Awaited<ReturnType<typeof shots>>, point
         .map(record)
         .find(({ point }) => point === id);
       const note = line(item?.note);
-      if (!findings.some(({ picture }) => pictures.some(({ file }) => file === picture))) return { point: id, verdict: "not_visible", note: "The picture is missing." };
       const evidence = record(item?.box);
-      const picture = pictures.find(({ file }) => file === evidence.picture && findings.some((finding) => finding.picture === file));
+      const picture = pictures.find(({ file }) => file === evidence.picture);
       const box = picture && clip(evidence, picture);
+      if (!box && !findings.some(({ picture }) => pictures.some(({ file }) => file === picture))) return { point: id, verdict: "not_visible", note: "The picture is missing." };
       const verdict = Object.keys(verdicts).find((value) => value === item?.verdict) ?? "not_visible";
       return { point: id, verdict, note, ...(picture && box && verdict !== "not_visible" && { location: { picture: picture.file, box } }) };
     });
@@ -301,7 +301,7 @@ function sameRegion(box: Box, picture: Picture): Box {
   return { x: Math.min(box.x, picture.width - width), y: Math.min(box.y, picture.height - height), width, height };
 }
 
-async function artifacts(round: string, review: Round, report: string, points: ComparisonPoint[] = []) {
+async function artifacts(round: string, review: Round, makeReport: (saved: Set<string>) => string, points: ComparisonPoint[] = []) {
   const folder = process.env.RUNVO_ARTIFACTS;
   if (!folder) throw new Error("RUNVO_ARTIFACTS is missing.");
   await mkdir(folder, { recursive: true });
@@ -310,7 +310,8 @@ async function artifacts(round: string, review: Round, report: string, points: C
   const file = round === "before" ? "design-review.md" : "design-comparison.md";
   const omitted: string[] = [];
   const sameRegions: string[] = [];
-  let bytes = Buffer.byteLength(report) + 10_000;
+  const saved = new Set<string>();
+  let bytes = Buffer.byteLength(makeReport(saved)) + 10_000;
   const save = async (name: string, encoded: string) => {
     const data = Buffer.from(encoded, "base64");
     if (!data.length || bytes + data.length > budget) {
@@ -320,28 +321,29 @@ async function artifacts(round: string, review: Round, report: string, points: C
     bytes += data.length;
     await Bun.write(join(finished, name), data);
     await copyFile(join(finished, name), join(folder, name));
+    saved.add(name);
   };
   const before = points.length ? (await shots("before")).pictures : [];
   const after = points.length ? (await shots("after")).pictures : [];
   if (review.findings.length || points.length)
     await draw(async (page) => {
       for (const point of points) {
-        const match = review.reviews.flatMap((one) => ("scores" in one ? one.outcomes : [])).find(({ point: id, location }) => id === point.id && location)?.location;
+        const match = review.reviews
+          .flatMap((one) => ("scores" in one ? one.outcomes : []))
+          .find(({ point: id, location }) => id === point.id && point.findings.some(({ picture }) => picture === location?.picture))?.location;
         const finding = point.findings.find(({ picture }) => match?.picture === picture) ?? point.findings.find(({ picture }) => after.some(({ file }) => file === picture));
         const firstPicture = before.find(({ file }) => file === finding?.picture);
         const secondPicture = after.find(({ file }) => file === finding?.picture);
-        if (!finding || !firstPicture || !secondPicture) {
-          omitted.push(`${point.id}: no matching picture for the comparison`);
-          continue;
-        }
+        if (!finding || !firstPicture || !secondPicture) continue;
         const a = await image(working("before", finding.picture));
         const b = await image(working("after", secondPicture.file));
         const pad = ({ x, y, width, height }: Box, picture: Picture) => clip({ x: x - 16, y: y - 16, width: width + 32, height: height + 32 }, picture);
         const firstCrop = pad(finding.box, firstPicture);
         if (!firstCrop) continue;
         const secondCrop = match && pad(match.box, secondPicture);
-        if (!secondCrop) sameRegions.push(point.id);
-        await save(`${point.id}-before-after.webp`, await compare(page, a, b, [firstCrop, secondCrop ?? sameRegion(firstCrop, secondPicture)]));
+        const name = `${point.id}-before-after.webp`;
+        await save(name, await compare(page, a, b, [firstCrop, secondCrop ?? sameRegion(firstCrop, secondPicture)]));
+        if (!secondCrop && saved.has(name)) sameRegions.push(point.id);
       }
       for (const picture of new Set(review.findings.map(({ picture }) => picture))) {
         await save(
@@ -354,6 +356,7 @@ async function artifacts(round: string, review: Round, report: string, points: C
         );
       }
     });
+  let report = makeReport(saved);
   if (omitted.length) report += `\nPictures unavailable in this report:\n${omitted.join("\n")}\n`;
   if (sameRegions.length) report += `\nUsed the original region in both pictures for ${sameRegions.join(", ")} because no reviewer supplied a new box.\n`;
   await Bun.write(join(finished, file), report);
@@ -378,7 +381,7 @@ async function challenge(round: string) {
 
 async function summarize(round: string) {
   const data = collect(await shots(round), []);
-  await artifacts(round, data, describe(data, "before"));
+  await artifacts(round, data, () => describe(data, "before"));
   requireReviews(data);
   await Bun.write(join(root, "round-one.json"), JSON.stringify(data));
   await output({ overall: data.overall, reviewers: reviewerScores(data), findings: data.findings.length });
@@ -424,26 +427,27 @@ async function finish() {
   const second = collect(await shots("after"), points);
   const latest = reviewerScores(second);
   const scores = makers.map((maker) => `${maker}: ${first[maker] ?? "no score"} → ${latest[maker] ?? "no score"}`);
-  const report = [
-    "# Design review comparison",
-    "",
-    "Round 1 → Round 2",
-    ...scores,
-    "",
-    ...points.flatMap(({ id, change, pages }) => [
-      `## ${id}. ${change} (${pages})`,
-      `Comparison: ${id}-before-after.webp`,
-      ...second.reviews.flatMap((review) =>
-        "scores" in review
-          ? review.outcomes.filter(({ point }) => point === id).map(({ verdict, note }) => `${review.maker}: ${Object.entries(verdicts).find(([key]) => key === verdict)?.[1]} — ${note}`)
-          : [],
-      ),
+  const report = (saved: Set<string>) =>
+    [
+      "# Design review comparison",
       "",
-    ]),
-    "The first round’s detailed findings are in design-review.md.",
-    "",
-    describe(second, "after"),
-  ].join("\n");
+      "Round 1 → Round 2",
+      ...scores,
+      "",
+      ...points.flatMap(({ id, change, pages }) => [
+        `## ${id}. ${change} (${pages})`,
+        saved.has(`${id}-before-after.webp`) ? `Comparison: ${id}-before-after.webp` : "Comparison unavailable.",
+        ...second.reviews.flatMap((review) =>
+          "scores" in review
+            ? review.outcomes.filter(({ point }) => point === id).map(({ verdict, note }) => `${review.maker}: ${Object.entries(verdicts).find(([key]) => key === verdict)?.[1]} — ${note}`)
+            : [],
+        ),
+        "",
+      ]),
+      "The first round’s detailed findings are in design-review.md.",
+      "",
+      describe(second, "after"),
+    ].join("\n");
   await artifacts("after", second, report, points);
   requireReviews(second);
   await output({ summary: scores.join("\n") });

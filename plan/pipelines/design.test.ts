@@ -226,8 +226,15 @@ test("the token step applies the patch in a clean checkout and adds one commit t
   );
 });
 
-test("a new PR uses the approved list as its definition and supplies the numeric validation input", () => {
+test.each([
+  ["short", "Inbox"],
+  ["long", "the Inbox on the phone, especially how an owner reviews an approval, checks the details of a waiting run, and reads the rejection confirmation"],
+  ["omitted", undefined],
+])("a new PR with %s focus uses the approved list as its definition and supplies the numeric validation input", (_case, focus) => {
   const f = fixture(0);
+  const inputs = pipelineText.inputs(read.value, { pull_request: 0, ...(focus !== undefined && { focus }) });
+  if (!inputs.ok) throw new Error(JSON.stringify(inputs.problems));
+  f.known.inputs = inputs.value;
   expect(f.run("fetch").code).toBe(0);
   writeFileSync(join(f.workspace, "page.txt"), "After\n");
   expect(f.run("patch").code).toBe(0);
@@ -235,7 +242,7 @@ test("a new PR uses the approved list as its definition and supplies the numeric
   expect(f.run("publish")).toMatchObject({ code: 0 });
   const { path, data } = f.pushed();
   expect(path).toEndWith("/pulls");
-  expect(data.title).toBe("Design: Inbox");
+  expect(data.title).toBe(`Design: ${focus ?? "review"}`);
   expect(data.body.split("\n\n## Report")[0]).toBe("D1. Clarify the main action (Inbox; claude, codex)");
   expect(f.git(f.origin, "show", `${data.head}:page.txt`)).toBe("After");
   const { number } = JSON.parse(f.known.steps.publish?.output ?? "");

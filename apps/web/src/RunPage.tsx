@@ -469,7 +469,7 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
                   {safeKind !== "none" ? (
-                    <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => void openPreview(file)}>
+                    <button type="button" data-testid="preview-artifact" className="btn text-xs py-1 px-2.5" onClick={() => void openPreview(file)}>
                       Preview
                     </button>
                   ) : null}

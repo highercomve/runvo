@@ -338,3 +338,35 @@ test("the report compares the same region when a solved label was removed", () =
   expect(comparison.subarray(8, 12).toString()).toBe("WEBP");
   expect(comparison.equals(readFileSync(join(f.cwd, ".runvo-design/results/after/D1-before-after.webp")))).toBe(true);
 });
+
+test("the final report retains a solved verdict with surviving evidence and names only saved comparisons", () => {
+  const f = fixture();
+  expect(f.first(8).code).toBe(0);
+  expect(f.propose().code).toBe(0);
+  f.known.steps.approval = done({ answer: "approved" });
+  expect(f.run("after").code).toBe(0);
+  const directory = join(f.cwd, ".runvo-design/after");
+  const manifest = JSON.parse(readFileSync(join(directory, "shots.json"), "utf8"));
+  const surviving = "03-overview-390-dark.png";
+  copyFileSync(join(directory, image), join(directory, surviving));
+  rmSync(join(directory, image));
+  Object.assign(manifest.pictures[0], { file: surviving, shows: "Overview" });
+  manifest.missing.push({ file: image, reason: "Browser did not reach the focused Inbox question." });
+  writeFileSync(join(directory, "shots.json"), JSON.stringify(manifest));
+  f.known.steps.after = done(proof("ORCHARDWAY"));
+  f.known.steps.claude_after = done(
+    reviewer("ORCHARDWAY", 9, [], [{ point: "D1", verdict: "solved", note: "The revised action is visible on the Overview.", box: { picture: surviving, x: 1, y: 1, width: 16, height: 12 } }]),
+  );
+  f.known.steps.codex_after = done(reviewer("ORCHARDWAY", 9, [], [{ point: "D1", verdict: "solved", note: "No picture to support this.", box: null }]));
+  f.known.steps.agy_after = done(reviewer("", 0));
+  const report = f.run("report");
+  expect(report).toMatchObject({ code: 0 });
+  const artifacts = report.artifacts ?? "";
+  const text = readFileSync(join(artifacts, "design-comparison.md"), "utf8");
+  expect(readdirSync(artifacts)).toEqual(["design-comparison.md"]);
+  expect(text).toContain("claude: Solved — The revised action is visible on the Overview.");
+  expect(text).toContain("codex: Couldn’t assess from the pictures — The picture is missing.");
+  expect(text).toContain("Comparison unavailable");
+  expect(text).not.toContain("D1-before-after.webp");
+  expect(text).toContain(`Missing ${image}`);
+});

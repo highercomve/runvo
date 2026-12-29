@@ -485,7 +485,7 @@ export function EditorPage({
                 <button type="button" aria-pressed={view === "drawing"} onClick={() => setView("drawing")}>
                   Drawing
                 </button>
-                <button type="button" aria-pressed={view === "yaml"} onClick={() => setView("yaml")}>
+                <button type="button" data-testid="editor-yaml-tab" aria-pressed={view === "yaml"} onClick={() => setView("yaml")}>
                   YAML
                 </button>
               </fieldset>

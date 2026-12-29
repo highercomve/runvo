@@ -378,7 +378,7 @@ export function HomePage({
                 Pause everything
               </button>
             ) : null}
-            <button type="button" className="btn btn-danger min-h-[44px] sm:min-h-[36px]" onClick={() => setConfirmStop(true)} disabled={!screen}>
+            <button type="button" data-testid="open-stop-dialog" className="btn btn-danger min-h-[44px] sm:min-h-[36px]" onClick={() => setConfirmStop(true)} disabled={!screen}>
               Stop everything
             </button>
           </div>

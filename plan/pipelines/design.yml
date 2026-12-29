@@ -483,7 +483,7 @@ steps:
       git diff --cached --quiet "$tree" -- LAWS.md LAWS.lock lawgate.json tests/laws plan/model ||
         { echo "The resulting change touches the laws." >&2; exit 1; }
       node -e "$CHECK_PATHS" "$tree"
-      title=$(node -e 'console.log("Design: " + (process.env.FOCUS.replace(/[\p{C}\p{Z}]+/gu," ").trim().slice(0,120) || "review"));')
+      title=$(node -e 'console.log("Design: " + (process.env.FOCUS.replace(/[\p{C}\p{Z}]+/gu," ").trim() || "review"));')
       if [ "$PR" = 0 ]; then
         set -- -m "$title"
       else

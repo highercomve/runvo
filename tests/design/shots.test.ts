@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
-import { captureViews } from "./shots";
+import { buildApp, captureViews, views } from "./shots";
+import { world } from "./world";
 
 test("an interrupted capture is named and later pictures still save; an all-missing round fails", async () => {
   const folder = await mkdtemp(join(tmpdir(), "runvo-interrupted-shots-"));
@@ -14,7 +15,7 @@ test("an interrupted capture is named and later pictures still save; an all-miss
       new Response(
         new URL(request.url).pathname === "/ready"
           ? "<h1>Trail guide</h1><p>Ready</p>"
-          : '<h1>Trail guide</h1><p>Loading routes…</p><script>setTimeout(() => document.querySelector("p").textContent = "Ready", 500)</script>',
+          : '<h1>Trail guide</h1><p aria-busy="true">Fetching routes…</p><script>setTimeout(() => { const routes = document.querySelector("p"); routes.textContent = "Ready"; routes.removeAttribute("aria-busy"); }, 500)</script>',
         {
           headers: { "content-type": "text/html; charset=utf-8" },
         },
@@ -110,3 +111,47 @@ test("large desktop pictures leave room for both phone themes", async () => {
     await rm(folder, { recursive: true, force: true });
   }
 }, 30_000);
+test("renaming interface copy keeps the same empty, settings and open-dialog views", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "runvo-design-copy-"));
+  try {
+    const original = join(folder, "original");
+    await buildApp(original);
+    const revised = join(folder, "app");
+    await cp(original, revised, { recursive: true });
+    for (const file of await readdir(join(revised, "assets"))) {
+      if (!file.endsWith(".js")) continue;
+      const path = join(revised, "assets", file);
+      const source = await Bun.file(path).text();
+      const updated = source
+        .replaceAll("All clear", "Nothing waits")
+        .replaceAll("Stop everything", "Stop all runs")
+        .replaceAll("No pipelines yet", "Ready for your first pipeline")
+        .replaceAll("`Keys`", "`Access keys`");
+      if (updated !== source) await Bun.write(path, updated);
+    }
+    const browser = await chromium.launch();
+    try {
+      const capture = async (app: string, name: string) => {
+        const w = await world(app);
+        const out = join(folder, name);
+        try {
+          const selected = views(w).filter(({ name }) => ["inbox-empty", "project-empty", "keys", "stop-dialog"].includes(name));
+          await captureViews(browser, selected, { ...w, firstUse: w.origin }, folder, out);
+          return await Bun.file(join(out, "shots.json")).json();
+        } finally {
+          w.server.stop();
+        }
+      };
+      const before = await capture(original, "before");
+      expect(before.missing).toEqual([]);
+      expect(before.pictures).toHaveLength(16);
+      const after = await capture(revised, "after");
+      expect(after.missing).toEqual([]);
+      expect(after.pictures.map(({ file }: { file: string }) => file)).toEqual(before.pictures.map(({ file }: { file: string }) => file));
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}, 120_000);
