@@ -13,6 +13,7 @@ import type {
   ExecutionId,
   FileId,
   Footer,
+  IdeaAnswer,
   KnowledgeId,
   KnowledgeKind,
   KnowledgeState,
@@ -54,6 +55,9 @@ export type TelegramAction =
 export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice; step?: string; reason?: string; agent?: true };
 
 export interface Tables {
+  idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };
+  idea_answers: IdeaAnswer & { item_id: KnowledgeId };
+  idea_merges: { id: string; at: Time };
   telegram_bot: TelegramPreferences & {
     id: string;
     generation: string;
@@ -118,6 +122,7 @@ export interface Tables {
     version: number;
     created_at: Time;
     confirmed_at?: Time;
+    done_at?: Time;
     attempt_id?: AttemptId;
   };
   knowledge_versions: {
@@ -210,18 +215,21 @@ export interface Tables {
     httpPaused?: true;
     githubEvent?: string;
     githubRepositoryId?: number;
+    idea?: KnowledgeId;
     githubRevision?: number;
     githubObject?: string;
     githubHead?: string;
     githubBranch?: string;
     githubAdmittedAt?: Time;
     githubPaused?: true;
+    githubRecoveryHold?: string;
+    githubRecoveredAt?: Time;
+    githubRestoreRefetch?: true;
     githubTapped?: true;
     textReview?: true;
     textCheck?: { key: string; commit?: string };
     textConfirmed?: { snapshot: string; texts: Tables["confirmed_texts"][]; ref?: { key: string; commit: string } };
     githubRetried?: true;
-    githubRecovered?: true;
     state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
     problem?: string;
@@ -380,7 +388,7 @@ export interface Tables {
   /** Runs. What may still need a folder. */
   pins: { id: string; run: RunId; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
   /** Runs */
-  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true };
+  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true; changeRef?: string; published?: boolean };
   /** Agents. What an agent did, masked. `id` is `<attempt>/<position>`, `key` the CLI's own id. */
   activities: { id: string; attempt: AttemptId; key: string; activity: Activity };
   /** Agents. One login for each CLI. `folder` is the one that steps use; without it nobody is signed in. */
@@ -512,6 +520,31 @@ export interface Tables {
     runSource?: PipelineId;
     httpProof?: { sealed: string; version: number };
     githubConnected?: true;
+    recovery?: {
+      since: Time;
+      goodSince?: Time;
+      gapAcknowledgedTo?: Time;
+      enabledSince?: Time;
+      hookProblem?: string;
+      restoreCompleteAt?: Time;
+      restoreOriginalAddress?: string;
+      restoreOriginalRead?: true;
+      restoreOriginalHook?: { scope: number; id: number };
+      address?: string;
+      providerAddress?: string;
+      repository?: string;
+      hook?: { scope: number; id: number };
+      lastAt?: Time;
+      fetched?: number;
+      pending?: Record<string, { at: Time; id: string; retryAt: Time; attempts?: number; oversized?: boolean; destination: string; hold?: true; restore?: true }>;
+      testFrom?: Time;
+      testUntil?: Time;
+      refused?: { connection: string; until: Time };
+      problem?: string;
+      gap?: { from: Time; to: Time };
+      restoreAt?: Time;
+      restoreCompleteAddress?: string;
+    };
     githubRevision?: number;
     by: Actor;
     nextAt?: Time;

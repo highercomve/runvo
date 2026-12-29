@@ -362,10 +362,14 @@ export async function tidyUp(
       if (artifactIds.length > 0) {
         await backend.delete_files(artifactIds);
         store.change((tx) => {
+          const ideas = new Set<RunId>();
           for (const id of artifactIds) {
             const row = tx.table("artifacts").get(id);
-            if (row && row.removedAt !== undefined && !row.deleted) tx.table("artifacts").replace(row, { ...row, deleted: true });
+            if (!row || row.removedAt === undefined || row.deleted) continue;
+            tx.table("artifacts").replace(row, { ...row, deleted: true });
+            if (tx.table("idea_runs").get(row.run)) ideas.add(row.run);
           }
+          for (const run of ideas) tx.events.add({ at: now, about: { run }, is: "run", data: null });
         });
       }
       artifactsRemoved = artifactIds.length;

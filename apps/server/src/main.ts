@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentCatalog } from "@runvo/agents";
 import { connectRunner } from "@runvo/backend";
-import { gitlabCodeHost, telegramConnect } from "@runvo/connectors";
+import { gitlabCodeHost, telegramConnect, webhookHistory } from "@runvo/connectors";
 import { cleanupBackupTemps, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
@@ -95,12 +95,14 @@ cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
 const vault = openVault(store, keys);
+let checkRepositoryHooks = () => {};
 const publicHooks = funnel(process.env.RUNVO_FUNNEL_STATE, process.env.RUNVO_FUNNEL_PEER, () => {
   try {
     store.change((tx) => changed(tx, realClock.now(), "triggers"));
   } catch {
     // The next page load reads the address even if the change could not be announced.
   }
+  checkRepositoryHooks();
 });
 const ports = {
   store,
@@ -109,9 +111,11 @@ const ports = {
   backend,
   clock: realClock,
   hooksAddress,
+  repositoryRecovery: process.env.NODE_ENV === "production",
   ...(process.env.RUNVO_FUNNEL_STATE && { publicHooksAddress: publicHooks.address }),
   agents: agentCatalog,
   gitlab: gitlabCodeHost,
+  webhookHistory,
   push: browserPush(),
   telegram: { connect: telegramConnect(), address: privateAddress || process.env.RUNVO_ADDRESS, development: process.env.NODE_ENV !== "production" },
   // The address for web calls is Runvo itself too.
@@ -166,10 +170,14 @@ const telegram = pollTelegram(ports, () => services.system.locked() !== undefine
 const tickBackups = () => void services.system.tickBackups().catch((error) => console.error("Could not save backup status:", error));
 tickBackups();
 const backupTimer = setInterval(tickBackups, 30_000);
+checkRepositoryHooks = () => void services.triggers.checkRepositoryHooks().catch(() => {});
+checkRepositoryHooks();
+const recoveryTimer = setInterval(checkRepositoryHooks, 3_000);
 
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, async () => {
     clearInterval(backupTimer);
+    clearInterval(recoveryTimer);
     backups.stop();
     backupSocket.stop();
     for (const server of servers) server.stop();

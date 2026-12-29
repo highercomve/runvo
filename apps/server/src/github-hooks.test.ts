@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { webhookHistory } from "@runvo/connectors";
 import { DEFAULT_FOOTER, footerLine, id, type Result } from "@runvo/core";
 import { createBackup, createStore, openStore, openVault, prepareRestoredStore, verifyBackup } from "@runvo/db";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs } from "@runvo/fakes";
@@ -21,6 +22,24 @@ const value = <T>(result: Result<T>): T => {
   return result.value;
 };
 
+/** The tests use short numbers and one address. GitHub numbers deliveries with 19 digits, and its links name the repository by number. */
+const realForm = {
+  asked: (path: string) => path.replace("/repositories/1514421382/", "/repos/team/repo/").replace(/\/deliveries\/38623321014(\d{8})\//, (_, id) => `/deliveries/${Number(id)}/`),
+  request(request: Request) {
+    const url = new URL(request.url);
+    url.pathname = this.asked(url.pathname);
+    return new Request(url, { method: request.method, headers: request.headers });
+  },
+  async answer(response: Response) {
+    const headers = new Headers(response.headers);
+    const link = headers.get("link");
+    if (link) headers.set("link", link.replace("/repos/team/repo/", "/repositories/1514421382/"));
+    const text = await response.text();
+    // Only deliveries have a guid.
+    return new Response(text && text.replace(/"id":(\d+)(?=,"guid")/g, (_, id: string) => `"id":38623321014${id.padStart(8, "0")}`), { status: response.status, headers });
+  },
+};
+
 async function fixture(root: string, workspace = false) {
   let source: number | undefined = 5;
   let editor: typeof bob | null = null;
@@ -33,7 +52,10 @@ async function fixture(root: string, workspace = false) {
   let lastComment = "/run build";
   let head = commit(23);
   let commentEditor: typeof alice | undefined;
+  let description: string | undefined;
   let reads = 0;
+  let recoveryApi: ((request: Request) => Response | Promise<Response>) | undefined;
+  let publicAddress: string | undefined = "https://runvo-hooks.example.ts.net";
   let hold: Promise<void> | undefined;
   const authSeen: boolean[] = [];
   const github = Bun.serve({
@@ -44,6 +66,7 @@ async function fixture(root: string, workspace = false) {
       await hold;
       authSeen.push(request.headers.has("authorization"));
       const path = new URL(request.url).pathname;
+      if (recoveryApi && realForm.asked(path).startsWith("/api/v3/repos/team/repo/hooks")) return realForm.answer(await recoveryApi(realForm.request(request)));
       if (path === "/api/v3/user") return userUnavailable ? new Response(null, { status: 502 }) : Response.json(tokenUser);
       if (path === "/api/v3/repos/team/repo") {
         if (repoFailure) {
@@ -62,7 +85,7 @@ async function fixture(root: string, workspace = false) {
       if (path === "/api/graphql" && request.method === "POST") {
         const author = { login: alice.login, databaseId: alice.id };
         const edit = editor ? { login: editor.login, databaseId: editor.id } : null;
-        const parent = { ...subject, author, editor: edit, lastEditedAt: editor || unnamedEditor ? "2026-12-28T12:00:00Z" : null, timelineItems: { nodes: [] } };
+        const parent = { ...subject, body: description ?? subject.body, author, editor: edit, lastEditedAt: editor || unnamedEditor ? "2026-12-28T12:00:00Z" : null, timelineItems: { nodes: [] } };
         return Response.json({
           data: {
             subject: parent,
@@ -88,7 +111,18 @@ async function fixture(root: string, workspace = false) {
   const clock = { ...fakeClock(), secret: realClock.secret };
   const req = () => id<"request">().parse(clock.newId());
   const vault = value(openVault(store, keys));
-  const ports = { store, clock, vault, backend: fakeBackend(), files: fakeFiles(), logs: fakeLogs(), hooksAddress: "https://runvo-hooks.example.ts.net" };
+  const ports = {
+    store,
+    clock,
+    vault,
+    backend: fakeBackend(),
+    files: fakeFiles(),
+    logs: fakeLogs(),
+    hooksAddress: "https://runvo-hooks.example.ts.net",
+    publicHooksAddress: () => publicAddress,
+    repositoryRecovery: true,
+    webhookHistory,
+  };
   const services = makeServices(ports);
   const opened = value(await services.people.open({ code: services.people.setUpCode(), name: "Owner", password: clock.secret() }, "local", host));
   const who = value(services.people.callerOf({ cookie: opened.cookie, write: false }, "local"));
@@ -228,11 +262,21 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
     setComment: (value: string) => {
       lastComment = value;
     },
+    /** GitHub's hooks say null for an empty description, and its GraphQL answers "". */
+    emptyDescription: () => {
+      description = "";
+    },
     setHold: (value: Promise<void>) => {
       hold = value;
     },
     reads: () => reads,
     authSeen,
+    setRecovery: (api: NonNullable<typeof recoveryApi>) => {
+      recoveryApi = api;
+    },
+    setPublic: (address: string | undefined) => {
+      publicAddress = address;
+    },
     dispatch: services.triggers.dispatchGitHub,
     runs: () => store.read((tx) => tx.table("runs").find()),
   };
@@ -967,17 +1011,26 @@ test("a recovered GitHub comment uses the same Inbox review and a live redeliver
     const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
     const body = comment(f, "/run build");
     const delivery = "3333333333333333333";
-    const start = await f.services.triggers.repository(
-      "github",
-      trigger.id,
-      { "x-github-event": "issue_comment", "x-github-delivery": delivery },
-      new TextEncoder().encode(JSON.stringify(body)),
-      (proof) => proof === trigger.credential,
-      true,
-    );
-    if (!start) throw new Error("Recovered delivery was not saved.");
+    f.clock.pass(2 * hour);
+    let start = "";
+    f.setRecovery(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (path === `${recoveryPath}/8/deliveries`) return Response.json([{ id: 40, guid: delivery, delivered_at: new Date(f.clock.now() - 90 * minute).toISOString(), status_code: 502 }]);
+      start = await f.accept(trigger.id, trigger.credential, body, "issue_comment", delivery);
+      return new Response(null, { status: 202 });
+    });
+    value(await f.services.door.handle(f.visitor, "trigger.check", { id: trigger.id }, f.req()));
+    await f.dispatch(start);
+    const recovered = () => f.services.door.handle(f.visitor, "start.held", { recovered: true }, f.req()).then((result) => value(result).items);
+    const asking = () => f.services.door.handle(f.visitor, "inbox.list", {}, f.req()).then((result) => value(result).textReviews ?? []);
+    expect(await recovered()).toMatchObject([{ id: start, canStart: true }]);
+    expect(await asking()).toEqual([]);
+    value(await f.services.door.handle(f.visitor, "start.release", { ids: [start], start: true }, f.req()));
     await f.dispatch(start);
     expect(f.runs()).toHaveLength(0);
+    expect(await recovered()).toEqual([]);
+    expect(await asking()).toMatchObject([{ id: start }]);
     const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
     expect(card.basis).toBeDefined();
     const [decision, repeated] = await Promise.all([
@@ -1001,6 +1054,24 @@ test("GitHub opens fresh shared text when the delivery text has already changed"
     const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
     expect(card.texts.at(-1)?.value).toBe("Changed after delivery");
     expect(card.basis).toBeDefined();
+  }));
+
+test("events of a PR without a description start, also through a tap", () =>
+  use(async (f) => {
+    f.emptyDescription();
+    const trigger = await f.save({ filter: { kinds: ["pr", "comment"], actions: ["opened", "created"] } });
+    const pr = f.pr(23);
+    const opened = await f.accept(trigger.id, trigger.credential, { ...pr, pull_request: { ...pr.pull_request, body: null } });
+    await f.dispatch(opened);
+    expect(f.row(opened)).toMatchObject({ state: "started" });
+    f.setTokenUser(alice);
+    const said = comment(f, "/run build");
+    const asked = await f.accept(trigger.id, trigger.credential, { ...said, issue: { ...said.issue, body: null } }, "issue_comment");
+    await f.dispatch(asked);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: asked }, f.req()));
+    expect(card.texts.map(({ name }) => name)).not.toContain("body");
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: asked, basis: card.basis }, f.req()));
+    expect(f.row(asked)).toMatchObject({ state: "started" });
   }));
 
 test("GitHub reviews a mapped PR text-only update", () =>
@@ -1069,6 +1140,15 @@ for (const scenario of ["failed check", "paused check", "outage after tap", "mov
         const check = async (count: number) => {
           for (let i = 0; i < count; i++) await f.services.starts.check(start);
         };
+        const heldAfterRecovery = scenario === "outage after tap";
+        if (heldAfterRecovery) {
+          f.store.change((tx) => {
+            const row = tx.table("start_requests").get(start);
+            if (row) tx.table("start_requests").replace(row, { ...row, githubRecoveryHold: "This arrived while Runvo was away. Start it?" });
+          });
+          await f.dispatch(start);
+          value(await f.services.door.handle(f.visitor, "start.release", { ids: [start], start: true }, f.req()));
+        }
         await f.dispatch(start);
         if (scenario === "paused check") await pause(true);
         await check(6);
@@ -1105,6 +1185,7 @@ for (const scenario of ["failed check", "paused check", "outage after tap", "mov
         }
         await check(3);
         expect(f.runs()).toHaveLength(0);
+        if (heldAfterRecovery) expect(value(await f.services.door.handle(f.visitor, "start.held", { recovered: true }, f.req())).items).toEqual([]);
         expect((await open()).texts.at(-1)?.value).toBe("/run build");
         if (scenario === "moved ref") {
           await check(2);
@@ -1164,3 +1245,544 @@ test("GitHub reviews workspace defaults and explains missing required inputs bef
       redirect.mockRestore();
     }
   }, true));
+
+const recoveryPath = "/api/v3/repos/team/repo/hooks";
+const minute = 60_000;
+const day = 24 * hour;
+
+test("webhook recovery uses GitHub cursor pages, signed redelivery, deduplication, filters and age holds", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    f.clock.pass(2 * hour);
+    const deliveries = [
+      { id: 40, guid: f.clock.newId(), delivered_at: new Date(f.clock.now() - minute).toISOString(), status_code: 502 },
+      { id: 30, guid: f.clock.newId(), delivered_at: new Date(f.clock.now() - 2 * minute).toISOString(), status_code: 500 },
+      { id: 20, guid: f.clock.newId(), delivered_at: new Date(f.clock.now() - 3 * minute).toISOString(), status_code: 204 },
+      { id: 15, guid: f.clock.newId(), delivered_at: new Date(f.clock.now() - 4 * minute).toISOString(), status_code: 503 },
+      { id: 10, guid: f.clock.newId(), delivered_at: new Date(f.clock.now() - 90 * minute).toISOString(), status_code: 0 },
+    ];
+    const posts: number[] = [];
+    const received: string[] = [];
+    const already = await f.accept(trigger.id, trigger.credential, f.pr(30), "pull_request", deliveries[1]?.guid);
+    f.setRecovery(async (request) => {
+      const url = new URL(request.url);
+      const hook = { id: 8, config: { url: trigger.address } };
+      if (url.pathname === recoveryPath) return Response.json([{ id: 9, config: { url: `${trigger.address}-different` } }, hook]);
+      if (url.pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (url.pathname === `${recoveryPath}/8/deliveries`) {
+        if (url.searchParams.has("cursor")) return Response.json(deliveries.slice(2));
+        const next = new URL(url);
+        next.searchParams.set("cursor", "next_page");
+        return Response.json(deliveries.slice(0, 2), { headers: { link: `<${next}>; rel="next"` } });
+      }
+      const delivery = deliveries.find(({ id }) => url.pathname.endsWith(`/${id}/attempts`));
+      if (request.method !== "POST" || !delivery) return new Response(null, { status: 404 });
+      posts.push(delivery.id);
+      if (delivery.id === 40) {
+        const unsigned = await f.send(trigger.id, undefined, f.pr(40), "pull_request", delivery.guid);
+        expect(unsigned.status).toBe(401);
+      }
+      received.push(await f.accept(trigger.id, trigger.credential, f.pr(delivery.id, delivery.id === 15 ? "closed" : "opened"), "pull_request", delivery.guid));
+      return new Response(null, { status: 202 });
+    });
+    value(await f.services.door.handle(f.visitor, "trigger.check", { id: trigger.id }, f.req()));
+    expect(posts).toEqual([40, 15, 10]);
+    for (const receipt of received) await f.dispatch(receipt);
+    expect(f.row(already)?.state).toBe("pending");
+    expect(received.map((receipt) => f.row(receipt)?.state)).toEqual(["started", "skipped", "held"]);
+    const held = value(await f.services.door.handle(f.visitor, "start.held", { project: f.project, recovered: true }, f.req()));
+    expect(held.items[0]?.canStart).toBe(true);
+    expect(held.items[0]).toMatchObject({ about: "This arrived while Runvo was away. Start it?", recoveredAt: Date.parse(deliveries[4]?.delivered_at ?? "") });
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 3, lastAt: f.clock.now() });
+    const reads = f.reads();
+    await f.services.triggers.checkRepositoryHooks();
+    expect(f.reads()).toBe(reads);
+  }));
+
+test("webhook recovery remembers GitHub hooks, checks every ten minutes and on return, and coalesces empty writes", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const paths: string[] = [];
+    f.setRecovery((request) => {
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      return Response.json(path === recoveryPath ? [{ id: 8, config: { url: trigger.address } }] : []);
+    });
+    const tick = f.services.triggers.checkRepositoryHooks;
+    const updated = () => f.store.read((tx) => tx.table("triggers").get(trigger.id)?.recovery?.lastAt);
+    const start = f.clock.now();
+    await tick();
+    expect(paths).toEqual([recoveryPath, `${recoveryPath}/8/deliveries`]);
+    f.clock.pass(10 * minute - 1);
+    await tick();
+    expect(paths).toHaveLength(2);
+    f.clock.pass(1);
+    await tick();
+    expect(paths).toHaveLength(3);
+    expect(updated()).toBe(start);
+    expect((await f.list()).items[0]?.recovery?.lastAt).toBe(f.clock.now());
+    f.setPublic(undefined);
+    await tick();
+    expect(paths).toHaveLength(3);
+    f.setPublic(trigger.address?.split("/hooks/")[0]);
+    await tick();
+    expect(paths).toHaveLength(4);
+    f.clock.pass(hour);
+    await tick();
+    expect(updated()).toBe(f.clock.now());
+    const reboot = makeServices(f.ports);
+    await reboot.triggers.checkRepositoryHooks();
+    expect(paths.slice(2)).toEqual(Array(4).fill(`${recoveryPath}/8/deliveries`));
+  }));
+
+test("webhook recovery shows the GitHub retention gap until the owner acknowledges the interval", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const from = f.clock.now();
+    f.clock.pass(4 * day);
+    f.setRecovery((request) => Response.json(new URL(request.url).pathname === recoveryPath ? [{ id: 8, config: { url: trigger.address } }] : []));
+    await f.services.triggers.checkRepositoryHooks();
+    const to = from + day;
+    expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from, to });
+    expect(f.runs()).toHaveLength(0);
+    await f.save({ repository: "team/another" }, trigger.id);
+    expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from, to });
+    expect((await f.services.door.handle(f.visitor, "trigger.ack_gap", { id: trigger.id, from, to: to - 1 }, f.req())).ok).toBe(false);
+    value(await f.services.door.handle(f.visitor, "trigger.ack_gap", { id: trigger.id, from, to }, f.req()));
+    expect((await f.list()).items[0]?.recovery?.gap).toBeUndefined();
+  }));
+
+test.each([403, 404])("webhook recovery backs off when GitHub refuses with %i, says what is missing and resumes when the connection changes", (refusal) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    let allowed = false;
+    f.setRecovery((request) => {
+      if (!allowed) return Response.json({ message: f.access }, { status: refusal });
+      return Response.json(new URL(request.url).pathname === recoveryPath ? [{ id: 8, config: { url: trigger.address } }] : []);
+    });
+    const check = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req()).then(value);
+    const first = await check();
+    expect(first.recovery?.problem).toContain("Read and write");
+    expect(JSON.stringify(first).includes(f.access)).toBe(false);
+    f.clock.pass(day - 1);
+    expect(await f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req())).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("can try again after") }] });
+    expect(f.reads()).toBe(1);
+    f.clock.pass(1);
+    await check();
+    expect(f.reads()).toBe(2);
+    allowed = true;
+    const connection = f.store.read((tx) => tx.table("connections").find()[0]);
+    if (!connection) throw new Error("Missing fixture connection.");
+    value(await f.services.connections["connection.switch"](f.who, { id: connection.id, on: false }, f.req()));
+    value(await f.services.connections["connection.switch"](f.who, { id: connection.id, on: true }, f.req()));
+    expect((await check()).recovery?.problem).toBeUndefined();
+    expect(f.reads()).toBe(4);
+  }),
+);
+
+test("the wait that GitHub asks for begins with its answer", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const check = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req());
+    f.setRecovery(() => {
+      f.clock.pass(14_000);
+      return new Response(null, { status: 429, headers: { "retry-after": "30" } });
+    });
+    await check();
+    f.clock.pass(29_000);
+    await check();
+    expect(f.reads()).toBe(1);
+    f.clock.pass(1000);
+    await check();
+    expect(f.reads()).toBe(2);
+  }));
+
+test("webhook recovery honors GitHub rate headers and runs at most two checks at once", () =>
+  use(async (f) => {
+    const triggers = await Promise.all(Array.from({ length: 20 }, () => f.save()));
+    let open = 0;
+    let peak = 0;
+    let stopped = false;
+    const firstTwo = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    f.setRecovery(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === recoveryPath) {
+        open++;
+        peak = Math.max(open, peak);
+        if (open === 2) firstTwo.resolve();
+        await release.promise;
+        open--;
+        if (!stopped) return new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String((f.clock.now() + minute) / 1000), "retry-after": "120" } });
+        return Response.json(triggers.map((trigger, n) => ({ id: n + 1, config: { url: trigger.address } })));
+      }
+      return Response.json([]);
+    });
+    const sweep = f.services.triggers.checkRepositoryHooks();
+    await Promise.race([firstTwo.promise, sweep]);
+    expect(await f.list()).toMatchObject({ items: expect.any(Array) });
+    release.resolve();
+    await sweep;
+    expect(peak).toBe(2);
+    expect(f.reads()).toBe(2);
+    f.clock.pass(2 * minute - 1);
+    stopped = true;
+    await f.services.triggers.checkRepositoryHooks();
+    expect(f.reads()).toBe(2);
+    f.clock.pass(1);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(f.reads()).toBe(42);
+    expect(peak).toBe(2);
+  }));
+
+test("webhook recovery makes no requests for off, paused, locked, standby or development installations", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const tick = f.services.triggers.checkRepositoryHooks;
+    const check = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req());
+    value(await f.services.triggers["trigger.switch"](f.who, { id: trigger.id, on: false }, f.req()));
+    await tick();
+    expect((await check()).ok).toBe(false);
+    value(await f.services.triggers["trigger.switch"](f.who, { id: trigger.id, on: true }, f.req()));
+    value(await f.services.system["system.pause"](f.who, { project: f.project, on: true }, f.req()));
+    await tick();
+    expect((await check()).ok).toBe(false);
+    value(await f.services.system["system.pause"](f.who, { project: f.project, on: false }, f.req()));
+    f.store.change((tx) => tx.table("settings").add({ id: "standby", value: { backupAt: f.clock.now(), originals: ["original"] } }));
+    const standby = makeServices(f.ports);
+    await standby.triggers.checkRepositoryHooks();
+    expect((await standby.triggers["trigger.check"](f.who, { id: trigger.id }, f.req())).ok).toBe(false);
+    f.store.change((tx) => tx.table("settings").remove("standby"));
+    const dev = makeServices({ ...f.ports, repositoryRecovery: false });
+    await dev.triggers.checkRepositoryHooks();
+    expect((await dev.triggers["trigger.check"](f.who, { id: trigger.id }, f.req())).ok).toBe(false);
+    f.store.change((tx) => tx.table("settings").add({ id: "locked", value: "Locked for this test." }));
+    const locked = makeServices(f.ports);
+    await locked.triggers.checkRepositoryHooks();
+    expect((await locked.triggers["trigger.check"](f.who, { id: trigger.id }, f.req())).ok).toBe(false);
+    expect(f.reads()).toBe(0);
+  }));
+
+test("webhook recovery retrieves successful GitHub deliveries since backup after going live and after an address change", () =>
+  use(async (f) => {
+    const trigger = await f.save({ holdAfterMinutes: "never" });
+    const backupAt = f.clock.now();
+    const originalDelivery = f.clock.newId();
+    f.clock.pass(1000);
+    const originalReceipt = await f.accept(trigger.id, trigger.credential, f.pr(1), "pull_request", originalDelivery);
+    const files = join(f.root, "restore-files");
+    const logs = join(f.root, "restore-logs");
+    mkdirSync(files);
+    mkdirSync(logs);
+    const backup = join(f.root, "restore.rvb");
+    await createBackup({ to: backup, snapshot: (to) => f.store.snapshot(to), filesDir: files, logsDir: logs, now: backupAt, installation: "github-test" });
+    const copy = join(f.root, "restore-copy");
+    const { manifest } = value(verifyBackup(backup, { allowUnsealed: true, extractTo: copy }));
+    const database = join(copy, "app", "app.db");
+    const keysDir = join(f.root, "restore-keys");
+    f.clock.pass(minute);
+    value(prepareRestoredStore({ database, installation: "recovery-restore", keysDir, manifest, now: f.clock.now() }));
+    const store = openStore(database, "recovery-restore", 0);
+    const vault = value(openVault(store, keysDir));
+    let address = "https://first.example";
+    const services = makeServices({ ...f.ports, store, vault, publicHooksAddress: () => address });
+    const server = await serveHooks(services.triggers, f.clock, { hostname: host, port: 0 });
+    try {
+      await services.triggers.checkRepositoryHooks();
+      expect(f.reads()).toBe(0);
+      value(await services.system["system.go_live"](f.who, { confirmOriginalOff: true }, f.req()));
+      const connection = store.read((tx) => tx.table("connections").find()[0]);
+      if (!connection) throw new Error("Missing restored connection.");
+      store.change((tx) =>
+        tx.table("connections").replace(connection, {
+          ...connection,
+          on: true,
+          sealed: vault.seal(f.access, connection.id, connection.version),
+        }),
+      );
+      const restored = value(
+        await services.triggers["trigger.save"](
+          f.who,
+          {
+            id: trigger.id,
+            pipeline: f.pipeline,
+            kind: "github",
+            on: true,
+            settings: { ...trigger.settings, rotate: true },
+          },
+          f.req(),
+        ),
+      );
+      const deliveries = [originalDelivery, f.clock.newId()];
+      const received: string[] = [];
+      let hook = 0;
+      f.setRecovery(async (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === recoveryPath) return Response.json([{ id: ++hook, config: { url: `${address}/hooks/${restored.id}` } }]);
+        if (path.endsWith("/deliveries"))
+          return Response.json(
+            deliveries.slice(0, hook).map((guid, i) => ({
+              id: i + 1,
+              guid,
+              delivered_at: new Date(backupAt + 1000).toISOString(),
+              status_code: 202,
+            })),
+          );
+        const attempt = /\/(\d+)\/attempts$/.exec(path);
+        if (!attempt || request.method !== "POST") return new Response(null, { status: 404 });
+        received.push(await f.accept(restored.id, restored.credential, f.pr(Number(attempt[1])), "pull_request", deliveries[Number(attempt[1]) - 1], server.port));
+        return new Response(null, { status: 202 });
+      });
+      await services.triggers.checkRepositoryHooks();
+      address = "https://second.example";
+      await services.triggers.checkRepositoryHooks();
+      expect(received).toHaveLength(2);
+      expect(received[0]).toBe(originalReceipt);
+      for (const receipt of received) await services.triggers.dispatchGitHub(receipt);
+      expect(value(await services.starts["start.held"](f.who, { project: f.project }, f.req())).items.map((item) => item.about)).toEqual(
+        Array(2).fill("This arrived during webhook recovery. Start it?"),
+      );
+      expect(store.read((tx) => tx.table("runs").find())).toHaveLength(0);
+    } finally {
+      server.stop();
+      store.close();
+    }
+  }));
+
+test("webhook recovery remembers the provider time across a restart and uses the trigger’s hold age", () =>
+  use(async (f) => {
+    const trigger = await f.save({ holdAfterMinutes: 15 });
+    const delivery = f.clock.newId();
+    f.clock.pass(30 * minute);
+    const deliveredAt = new Date(f.clock.now() - 20 * minute).toISOString();
+    let posts = 0;
+    f.setRecovery((request) => {
+      if (request.method === "POST") {
+        posts++;
+        return new Response(null, { status: 202 });
+      }
+      const path = new URL(request.url).pathname;
+      return Response.json(path === recoveryPath ? [{ id: 8, config: { url: trigger.address } }] : [{ id: 1, guid: delivery, delivered_at: deliveredAt, status_code: 504 }]);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toBe(1);
+    expect((await f.list()).items[0]?.recovery?.fetched).toBe(0);
+    const reboot = makeServices(f.ports);
+    const server = await serveHooks(reboot.triggers, f.clock, { hostname: host, port: 0 });
+    try {
+      const receipt = await f.accept(trigger.id, trigger.credential, f.pr(23), "pull_request", delivery, server.port);
+      await reboot.triggers.dispatchGitHub(receipt);
+      expect(f.row(receipt)).toMatchObject({ state: "held", reason: "This arrived while Runvo was away. Start it?", githubRecoveredAt: Date.parse(deliveredAt) });
+      await reboot.triggers.checkRepositoryHooks();
+      expect(posts).toBe(1);
+      expect((await f.list()).items[0]?.recovery?.fetched).toBe(1);
+    } finally {
+      server.stop();
+    }
+  }));
+
+test("webhook recovery ignores deliveries attempted while the trigger was off", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const guid = f.clock.newId();
+    f.setRecovery((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (request.method === "POST") return new Response(null, { status: 202 });
+      return Response.json([{ id: 1, guid, delivered_at: new Date(f.clock.now() - minute).toISOString(), status_code: 401 }]);
+    });
+    const switchTo = (on: boolean) => f.services.triggers["trigger.switch"](f.who, { id: trigger.id, on }, f.req()).then(value);
+    await switchTo(false);
+    f.clock.pass(2 * minute);
+    await switchTo(true);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(f.reads()).toBe(2);
+  }));
+
+test("webhook recovery stops asking for an oversized delivery after three attempts", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = { id: 1, guid: f.clock.newId(), delivered_at: new Date(f.clock.now()).toISOString(), status_code: 413 };
+    let resends = 0;
+    f.setRecovery((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (request.method === "POST") {
+        resends++;
+        return new Response(null, { status: 202 });
+      }
+      return Response.json(path.endsWith("/deliveries") ? [delivery] : { id: 8, config: { url: trigger.address } });
+    });
+    for (let i = 0; i < 6; i++) {
+      await f.services.triggers.checkRepositoryHooks();
+      f.clock.pass(10 * minute);
+    }
+    expect(resends).toBe(3);
+    expect((await f.list()).items[0]?.recovery?.problem).toContain("too large");
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test("webhook recovery uses the original time when a recent GitHub attempt is a retry", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const guid = f.clock.newId();
+    const original = f.clock.now();
+    const hook = { id: 8, config: { url: trigger.address } };
+    f.clock.pass(10 * minute);
+    f.setRecovery((request) => Response.json(new URL(request.url).pathname === recoveryPath ? [hook] : []));
+    await f.services.triggers.checkRepositoryHooks();
+    f.clock.pass(2 * hour);
+    let received: string | undefined;
+    f.setRecovery(async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname === recoveryPath) return Response.json([hook]);
+      if (url.pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (request.method === "POST") {
+        received = await f.accept(trigger.id, trigger.credential, f.pr(1), "pull_request", guid);
+        return new Response(null, { status: 202 });
+      }
+      if (url.searchParams.has("cursor")) return Response.json([{ id: 1, guid, redelivery: false, delivered_at: new Date(original).toISOString(), status_code: 504 }]);
+      return Response.json([{ id: 2, guid, redelivery: true, delivered_at: new Date(f.clock.now()).toISOString(), status_code: 502 }], {
+        headers: { link: `<${url.origin}${url.pathname}?cursor=older>; rel="next"` },
+      });
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    if (!received) throw new Error("No delivery arrived.");
+    await f.dispatch(received);
+    expect(f.row(received)).toMatchObject({ state: "held", githubRecoveredAt: original });
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test("Check now upgrades a queued GitHub check that is not due yet", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const check = (id: typeof trigger.id) => f.services.triggers["trigger.check"](f.who, { id }, f.req()).then(value);
+    f.setRecovery((request) => Response.json(new URL(request.url).pathname === recoveryPath ? [{ id: 8, config: { url: trigger.address } }] : []));
+    await check(trigger.id);
+    f.clock.pass(1000);
+    const others = [await f.save(), await f.save()];
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let open = 0;
+    f.setRecovery(async (request) => {
+      if (new URL(request.url).pathname !== recoveryPath) return Response.json([]);
+      if (++open === 2) entered.resolve();
+      await release.promise;
+      return Response.json(others.map((item, i) => ({ id: i + 10, config: { url: item.address } })));
+    });
+    const occupying = Promise.all(others.map(({ id }) => check(id)));
+    await entered.promise;
+    const sweep = f.services.triggers.checkRepositoryHooks();
+    const manual = check(trigger.id);
+    release.resolve();
+    await Promise.all([occupying, sweep]);
+    expect((await manual).recovery?.lastAt).toBe(f.clock.now());
+  }));
+
+test("failed webhook checks keep the last successful time and never report provider details", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const check = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req()).then(value);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      f.setRecovery((request) => Response.json(new URL(request.url).pathname === recoveryPath ? [{ id: 8, config: { url: trigger.address } }] : []));
+      const successful = f.clock.now();
+      await check();
+      f.clock.pass(minute);
+      f.setRecovery(() => Response.json({ message: f.access, body: trigger.credential }, { status: 500 }));
+      const failed = await check();
+      expect(failed.recovery).toMatchObject({ lastAt: successful, problem: expect.stringContaining("could not finish") });
+      const rebooted = makeServices(f.ports);
+      const restored = value(await rebooted.triggers["trigger.list"](f.who, { pipeline: f.pipeline, kind: "github" }, f.req()));
+      expect(restored.items[0]?.recovery?.lastAt).toBe(successful);
+      const reported = JSON.stringify([failed, log.mock.calls, warn.mock.calls, error.mock.calls]);
+      expect(reported.includes(f.access)).toBe(false);
+      if (!trigger.credential) throw new Error("The fixture did not create a webhook credential.");
+      expect(reported.includes(trigger.credential)).toBe(false);
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  }));
+
+test("a late address change does not revive old restore recovery", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const restoredAt = f.clock.now() - 60 * day;
+    const originalAddress = new URL(trigger.address ?? "").origin;
+    f.store.change((tx) => {
+      const row = tx.table("triggers").get(trigger.id);
+      if (!row) throw new Error("Missing trigger.");
+      tx.table("triggers").replace(row, {
+        ...row,
+        recovery: {
+          since: f.clock.now(),
+          lastAt: f.clock.now(),
+          restoreAt: restoredAt,
+          restoreCompleteAt: restoredAt,
+          restoreCompleteAddress: originalAddress,
+        },
+      });
+    });
+    f.setPublic("https://new-hook.example");
+    const receipt = await f.accept(trigger.id, trigger.credential, f.pr(1));
+    await f.dispatch(receipt);
+    expect(f.row(receipt)?.state).toBe("started");
+    f.setRecovery((request) => Response.json(new URL(request.url).pathname === recoveryPath ? [{ id: 8, config: { url: `https://new-hook.example/hooks/${trigger.id}` } }] : []));
+    await f.services.triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery?.gap).toBeUndefined();
+  }));
+
+test("the recovered Inbox cursor visits every held message once", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const receipt = await f.accept(trigger.id, trigger.credential, f.pr(1));
+    const ids = Array.from({ length: 53 }, (_, i) => `github:recovered-${String(i).padStart(3, "0")}`);
+    f.store.change((tx) => {
+      const rows = tx.table("start_requests");
+      const event = rows.get(receipt);
+      if (!event) throw new Error("Missing accepted event.");
+      for (const id of ids) rows.add({ ...event, id, state: "held", githubRecoveryHold: "Held for recovery.", githubPaused: true });
+    });
+    const page = (next?: string) => f.services.starts["start.held"](f.who, { recovered: true, project: f.project, next }, f.req()).then(value);
+    const first = await page();
+    expect(first.items).toHaveLength(50);
+    expect(first.next).toBeDefined();
+    const second = await page(first.next);
+    expect([...first.items, ...second.items].map((item) => item.id)).toEqual(ids.toReversed());
+    expect(second.next).toBeUndefined();
+  }));
+
+test("restored recovery reads an old webhook without resending to its old address", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const priorUrl = new URL(trigger.address ?? "");
+    const since = f.clock.now();
+    f.clock.pass(2 * minute);
+    f.store.change((tx) => {
+      const row = tx.table("triggers").get(trigger.id);
+      if (!row) throw new Error("Missing trigger.");
+      tx.table("triggers").replace(row, { ...row, recovery: { since, restoreAt: since, restoreOriginalAddress: priorUrl.origin } });
+    });
+    f.setPublic("https://restored-hook.example");
+    const calls: string[] = [];
+    const guid = f.clock.newId();
+    f.setRecovery((request) => {
+      const path = new URL(request.url).pathname;
+      calls.push(`${request.method} ${path}`);
+      if (path === recoveryPath)
+        return Response.json([
+          { id: 8, config: { url: priorUrl.href } },
+          { id: 9, config: { url: `https://restored-hook.example/hooks/${trigger.id}` } },
+        ]);
+      return Response.json(path === `${recoveryPath}/8/deliveries` ? [{ id: 1, guid, delivered_at: new Date(since + 1000).toISOString(), status_code: 202 }] : []);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(calls).toContain(`GET ${recoveryPath}/8/deliveries`);
+    expect(calls).toContain(`GET ${recoveryPath}/9/deliveries`);
+    expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
+    expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from: since, to: f.clock.now() });
+  }));

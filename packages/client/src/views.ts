@@ -22,7 +22,7 @@ function topicOf(action: Action, input: object): Topic {
 
 /** Which answers an event makes old, by the start of the action's name. */
 const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
-  projects: ["project.", "notification.webhook_list", "knowledge.search", "agent.saved"],
+  projects: ["project.", "notification.webhook_list", "knowledge.search", "knowledge.ideas", "agent.saved"],
   pipelines: ["pipeline.", "notification.webhook_list", "agent.saved"],
   agents: ["agent.", "run.get"],
   tools: ["tool."],
@@ -37,13 +37,18 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
   const about = (field: string, id: string) => typeof input === "object" && input !== null && field in input && Object.values(input).includes(id);
   switch (event.is) {
     case "run":
-      return (action === "run.get" || action === "run.files" || action === "run.given" ? about("id", event.run.id) : action === "run.list") || starts("project.", "pipeline.list", "pipeline.get");
+      return (
+        (action === "run.get" || action === "run.files" || action === "run.given" ? about("id", event.run.id) : action === "run.list") ||
+        starts("project.", "pipeline.list", "pipeline.get") ||
+        (action === "knowledge.ideas" && !!event.run.idea) ||
+        (action === "knowledge.idea_compare" && about("pipeline", event.run.pipeline))
+      );
     case "log":
       return action === "run.log" && about("execution", event.execution);
     case "activity":
       return action === "run.activity" && about("attempt", event.attempt);
     case "asks":
-      return starts("inbox.", "project.", "start.");
+      return starts("inbox.", "project.", "start.", "knowledge.idea_compare");
     case "message":
       return starts("chat.");
     case "changed":
@@ -76,6 +81,7 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
     type Out = Operations[A]["out"];
     const observer = new QueryObserver<Out, Refused>(queries, {
       queryKey: [action, input],
+      ...(action === "trigger.list" && "kind" in input && (input.kind === "github" || input.kind === "gitlab") && { refetchInterval: 30_000 }),
       queryFn: async () => {
         const result = await call(action, input);
         if (!result.ok) throw new Refused(result.problems);

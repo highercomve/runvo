@@ -148,3 +148,50 @@ export function openInbox(client: Client, device: Device, project?: c.ProjectId,
     },
   };
 }
+
+export function openRecoveredMessages(client: Client) {
+  type Page = api.Operations["start.held"]["out"];
+  let cursor: string | undefined;
+  let busy = false;
+  let problems: c.Problem[] = [];
+  let watched = client.watch("start.held", { recovered: true });
+  const state = box({ page: watched.now(), cursor, busy, problems });
+  const update = () => state.set({ page: watched.now(), cursor, busy, problems });
+  let stop = watched.changed(update);
+
+  function show(next?: string) {
+    stop();
+    watched.close();
+    cursor = next;
+    watched = client.watch("start.held", { recovered: true, next });
+    stop = watched.changed(update);
+    update();
+  }
+
+  return {
+    now: state.now,
+    changed: state.changed,
+    newest: () => show(),
+    more() {
+      const current = watched.now();
+      if (current.is === "ready" && current.value.next) show(current.value.next);
+    },
+    async release(id: Page["items"][number]["id"], start: boolean) {
+      if (busy) return;
+      busy = true;
+      problems = [];
+      update();
+      try {
+        const result = await client.call("start.release", { ids: [id], start });
+        if (!result.ok) problems = result.problems;
+      } finally {
+        busy = false;
+        update();
+      }
+    },
+    close() {
+      stop();
+      watched.close();
+    },
+  };
+}

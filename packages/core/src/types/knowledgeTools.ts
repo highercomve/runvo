@@ -25,6 +25,7 @@ export const knowledgeRememberInput = z.strictObject({
   kind: knowledgeKind.optional(),
   topic: words.optional(),
   from_internet: z.boolean().optional(),
+  reason: line.optional().describe("Why this is worth suggesting."),
   sources: z.array(knowledgeSource).max(8).optional(),
 });
 export const knowledgeChangeInput = z.strictObject({

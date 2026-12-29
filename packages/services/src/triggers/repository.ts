@@ -25,6 +25,7 @@ import {
 } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { RepositoryDelivery, RepositoryFacts, Services } from "../interfaces";
+import { noteMerge } from "../knowledge/idea-links";
 import { ownerOf } from "../people";
 import { projectOf } from "../projects";
 import { isTrustedRepo, trustedReposKey } from "../starts/github-repository";
@@ -33,7 +34,7 @@ import { changed } from "../system";
 import { githubEvent, githubFacts } from "./github-provider";
 import { gitlabEvent, gitlabFacts } from "./gitlab-provider";
 import { bodyMask, jsonObject, maskedBody, utf8 } from "./http";
-import { fingerprint, minimize, providerName, providerOfStart, record } from "./provider";
+import { fingerprint, minimize, providerName, providerOfStart, record, repositoryReceipt } from "./provider";
 
 import { isTextReview, eventLifetime as KEEP, openTextReview, originalOf, reviewSummary, reviewVersions, saveTextConfirmations, textSnapshot } from "./text-review";
 
@@ -52,14 +53,20 @@ export function repositoryHook(kind: Row<"triggers">["kind"] | undefined): kind 
   return kind === "github" || kind === "gitlab";
 }
 
-function configured(tx: ReadTx, kind: EventProvider, name: string) {
+export function recoveryAfterEnable(row: Row<"triggers">, now: number): Row<"triggers">["recovery"] {
+  const recovery = row.recovery;
+  if (row.on || (recovery?.restoreAt !== undefined && !recovery.restoreCompleteAddress)) return recovery;
+  return { ...recovery, since: now, enabledSince: now, pending: undefined, goodSince: undefined, restoreAt: undefined };
+}
+
+export function configured(tx: ReadTx, kind: EventProvider, name: string) {
   return tx
     .table("connections")
     .find({ kind, name })
     .find((row) => row.removedAt === undefined);
 }
 
-function active(tx: ReadTx, triggerId: TriggerId) {
+export function active(tx: ReadTx, triggerId: TriggerId) {
   const trigger = tx.table("triggers").get(triggerId);
   if (!trigger || !repositoryHook(trigger.kind) || !trigger.on || trigger.removedAt !== undefined) return undefined;
   const pipeline = tx.table("pipelines").get(trigger.pipeline);
@@ -86,7 +93,7 @@ function compareSettings(tx: ReadTx, kind: EventProvider, trigger: Row<"triggers
   return { credentials, repository, filter, paths, saved, delivery };
 }
 
-export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: Ports, all: () => Services) {
+export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, publicHooksAddress }: Ports, all: () => Services) {
   const isOwner = (tx: ReadTx, who: Caller, action: "trigger.text_review" | "trigger.decide_text") => !who.key && accessRules.can(who, action, { owner: ownerOf(tx)?.id }) === "yes";
 
   async function readFacts(kind: EventProvider, credentials: Row<"connections">, repository: string, delivery: RepositoryDelivery, fresh: boolean) {
@@ -140,6 +147,10 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
           settings,
           by: before?.by ?? who.actor,
           httpProof: credential ? { sealed: vault.seal(credential, triggerId, version), version } : before?.httpProof,
+          recovery:
+            before?.settings.repository === settings.repository && before.settings.connection === settings.connection
+              ? ((on === true ? recoveryAfterEnable(before, clock.now()) : before.recovery) ?? { since: clock.now() })
+              : { since: clock.now(), gap: before?.recovery?.gap },
           githubConnected: !credential && before?.settings.repository === settings.repository && before.settings.connection === settings.connection ? before.githubConnected : undefined,
           githubRevision: (before?.githubRevision ?? 0) + 1,
         };
@@ -150,7 +161,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
       });
     },
 
-    async arrive(kind: EventProvider, triggerId: TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean, recovered?: true) {
+    async arrive(kind: EventProvider, triggerId: TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean) {
       const { system } = all();
       const accepted = store.read((tx) => {
         const found = active(tx, triggerId);
@@ -175,7 +186,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
       const mapped = Object.values(record(accepted.trigger.settings.paths)).some((path) => path === "pr.title" || path === "pr.body");
       const event = edit && (!mapped || !parsedEvent?.ownTexts.length) ? undefined : parsedEvent;
       const keys = event && startKeysOf(triggerId, event);
-      const receipt = `${kind}:${triggerId}:${await fingerprint(keys?.delivery ?? JSON.stringify(["delivery", triggerId, deliveryId]))}`;
+      const receipt = await repositoryReceipt(kind, triggerId, deliveryId);
       const headKey =
         !edit && event?.kind === "pr" && openActions.includes(event.action) && event.commit
           ? await fingerprint(JSON.stringify([triggerId, event.repository.id, event.subject?.number, event.commit]))
@@ -216,7 +227,33 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
           tx.table("triggers").replace(trigger, { ...trigger, githubConnected: true });
           changed(tx, at, "triggers");
         }
-        if (requests.get(receipt)) return receipt;
+        const recovery = trigger.recovery;
+        const recovered = recovery?.pending?.[receipt];
+        const previous = requests.get(receipt);
+        if (previous) {
+          if (!(recovered?.restore && previous.githubRestoreRefetch && !previous.run)) return receipt;
+          requests.remove(receipt);
+        }
+        const testing = kind === "gitlab" && (recovery?.testUntil ?? 0) > at;
+        const recoveringRestore =
+          recovery?.restoreAt !== undefined &&
+          (!recovery.restoreCompleteAddress ||
+            (publicHooksAddress && recovery.restoreCompleteAddress !== publicHooksAddress() && at < (recovery.restoreCompleteAt ?? recovery.restoreAt) + (kind === "github" ? 3 : 7) * 24 * HOUR));
+        const holdAfter = trigger.settings.holdAfterMinutes ?? 60;
+        const old = recovered && typeof holdAfter === "number" && at - recovered.at > holdAfter * 60_000;
+        const recoveryHold = testing
+          ? "This arrived while Runvo was testing the GitLab hook. Start it?"
+          : recovered?.hold || recoveringRestore
+            ? "This arrived during webhook recovery. Start it?"
+            : old
+              ? "This arrived while Runvo was away. Start it?"
+              : undefined;
+        if (recovery && recovered) {
+          const pending = { ...recovery.pending };
+          delete pending[receipt];
+          const row = tx.table("triggers").get(triggerId) ?? trigger;
+          tx.table("triggers").replace(row, { ...row, recovery: { ...recovery, pending, fetched: (recovery.fetched ?? 0) + 1 } });
+        }
         let payload: string | undefined;
         let problem: string | undefined;
         if (!ping) {
@@ -254,10 +291,12 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
           origin: { starter: "stranger", code: { none: true }, text: [] },
           githubEvent: label,
           githubRevision: trigger.githubRevision,
-          ...(recovered && { githubRecovered: recovered }),
-          ...(system.pausedAt(trigger.project, at) && { httpPaused: true }),
+          githubRecoveryHold: recoveryHold,
+          githubRecoveredAt: old && !testing && !recovered.hold && !recoveringRestore ? recovered.at : undefined,
+          ...((system.pausedAt(trigger.project, at) || (recovered && system.pausedAt(trigger.project, recovered.at))) && { httpPaused: true }),
         });
         tx.table("trigger_events").add({ id: receipt, payload, problem });
+        if (connected && payload) noteMerge(tx, at, kind, event, json);
         tx.jobs.add({ key: `github_dispatch:${receipt}`, job: { do: "github_dispatch", start: receipt } });
         tx.jobs.add({ key: `github_expire:${receipt}`, notBefore: at + KEEP, job: { do: "github_expire", start: receipt } });
         changed(tx, at, "triggers");
@@ -365,6 +404,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
         if (!matches({ ...filter, repositories: [delivery.event.repository.id], ...(!delivery.event.needsBranch && { branches }) }, delivery.event)) {
           return finish({ state: "skipped", problem: "The event did not match the trigger filters." });
         }
+        if (row.githubRecoveryHold && !row.githubTapped && !review) return finish({ state: "held", reason: row.githubRecoveryHold, githubPaused: true });
         const paused = !row.githubTapped && (row.httpPaused || services.system.pausedAt(found.trigger.project, row.at) || services.system.pausedAt(found.trigger.project, now));
         if (paused && !review) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
         return { ...details, kind, provider, row, paused, revision: found.trigger.githubRevision };
@@ -649,7 +689,6 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
           const release = reason === "Runvo was paused." || (posting.is === "wait" && postingRules({ ...verified, branch }, { ...postingAccounts, startsInLastHour: 0 }, confirmed).is === "continue");
           return finish({ state: "held", reason, ...(release && { githubPaused: true }) });
         }
-        if (current.githubRecovered && !row.githubTapped && !review) return finish({ state: "held", reason: "This event was found while catching up.", githubPaused: true });
         const basis = JSON.stringify([start, loaded.saved.version, revision, credentials.id, credentials.version, snapshot, checkedCommit, shown.map((item) => item.name)]);
         if (review && (reason || review.basis !== basis)) {
           const identify = (id: number) => `${facts.names.get(id) ?? "Account"} (#${id})`;

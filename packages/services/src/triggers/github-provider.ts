@@ -31,7 +31,7 @@ export function githubEvent(headers: Record<string, unknown>, body: Record<strin
   };
 }
 
-function githubApi(address: string) {
+export function githubApi(address: string) {
   return address === "https://github.com" ? "https://api.github.com" : `${address}/api/v3`;
 }
 
@@ -127,8 +127,8 @@ export async function githubFacts(address: string, token: string, repository: st
     const node = record(saved.name === "comment" ? nodes.comment : nodes.subject);
     const value = saved.name === "title" ? node.title : node.body;
     const author = record(node.author);
-    const reviewBody = saved.name === "comment" && event.kind === "review";
-    if (((saved.name === "body" || reviewBody) && value === null && (fresh || saved.value === undefined)) || (reviewBody && value === "" && saved.value === undefined)) continue;
+    // Hooks send no text for an empty description or review; GraphQL answers "".
+    if (!value && saved.value === undefined) continue;
     if (
       typeof value !== "string" ||
       !numericId(author.databaseId) ||

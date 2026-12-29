@@ -27,7 +27,8 @@ import { isRunQuiet } from "../queue";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
 import { makeHttp, webCalls } from "./http";
-import { makeRepositoryHooks, repositoryHook } from "./repository";
+import { makeRecovery } from "./recovery";
+import { makeRepositoryHooks, recoveryAfterEnable, repositoryHook } from "./repository";
 import { runStarts, saveRunTrigger } from "./run";
 
 const PAGE = 50;
@@ -308,6 +309,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
   const { store, clock } = ports;
   const http = makeHttp(ports, all);
   const repository = makeRepositoryHooks(ports, all);
+  const recovery = makeRecovery(ports, all);
   const view = (row: Row<"triggers">, tx?: ReadTx): TriggerView => {
     const address = repositoryHook(row.kind) && ports.publicHooksAddress ? ports.publicHooksAddress() : http.address;
     return {
@@ -315,7 +317,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       ...((row.kind === "http" || repositoryHook(row.kind)) && address && { address: `${address}/hooks/${row.id}` }),
       ...(tx && (row.kind === "http" || repositoryHook(row.kind)) && { calls: webCalls(tx, row) }),
       ...(tx && row.kind === "run" && { runStarts: runStarts(tx, row) }),
-      ...(repositoryHook(row.kind) && { connected: row.githubConnected === true }),
+      ...(repositoryHook(row.kind) && { connected: row.githubConnected === true, recovery: recovery.status(row) }),
     };
   };
   const dueOne = (triggerId: TriggerId, now: Time): boolean => {
@@ -325,6 +327,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
   };
 
   return {
+    checkRepositoryHooks: recovery.tick,
     hasHttp: (id) => store.read((tx) => ["http", "github", "gitlab"].includes(tx.table("triggers").get(id)?.kind ?? "")),
     repositoryHook: (id) =>
       store.read((tx) => {
@@ -442,7 +445,14 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
         if (!row || row.removedAt !== undefined) return refuse("not_found", "This trigger no longer exists.");
         if (row.kind === "http" || repositoryHook(row.kind) || row.kind === "run") {
           if (on && row.kind !== "run" && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this trigger.");
-          const updated = { ...row, on, ...(repositoryHook(row.kind) && { githubRevision: (row.githubRevision ?? 0) + 1 }) };
+          const updated = {
+            ...row,
+            on,
+            ...(repositoryHook(row.kind) && {
+              githubRevision: (row.githubRevision ?? 0) + 1,
+              ...(on && { recovery: recoveryAfterEnable(row, now) }),
+            }),
+          };
           tx.table("triggers").replace(row, updated);
           changed(tx, now, "triggers", who.actor);
           return ok(view(updated, tx));
@@ -467,6 +477,17 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
         changed(tx, now, "triggers", who.actor);
         return ok(triggerView(updated));
       });
+    },
+
+    async "trigger.check"(_who, { id }) {
+      const checked = await recovery.check(id);
+      if (!checked.ok) return checked;
+      const row = store.read((tx) => tx.table("triggers").get(id));
+      return row && row.removedAt === undefined ? ok(view(row)) : refuse("not_found", "This trigger no longer exists.");
+    },
+
+    async "trigger.ack_gap"(_who, { id, from, to }) {
+      return recovery.acknowledge(id, from, to);
     },
 
     async "trigger.delete"(who, { id }) {

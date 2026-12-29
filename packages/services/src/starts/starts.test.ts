@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ExecutionId, ProjectId } from "@runvo/core";
-import { makeWorld, pipeline, request, savePipeline, script, who } from "../runs/world.test";
+import { addOwner, makeWorld, pipeline, request, savePipeline, script, who } from "../runs/world.test";
 import { trustedReposKey } from "./check";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -395,4 +395,40 @@ test("repo start with concurrency skip checks key after checkout, refuses via st
   const secondReq = world.store.read((tx) => tx.table("start_requests").get("page:second-repo"));
   expect(secondReq?.checkoutFile).toBeTruthy();
   expect(world.runner.asked.some((a) => a.request === "delete_files" && JSON.stringify(a.what).includes(secondReq?.checkoutFile ?? ""))).toBe(true);
+});
+
+test("the ordinary repository check creates a run linked to the idea only when it succeeds", async () => {
+  const world = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`);
+  addOwner(world);
+  configureRepo(world.store, world.project, [REPO]);
+  const launch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await launch(spec);
+    if (spec.kind === "source_check") world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+    if (spec.kind === "source_check" || spec.kind === "checkout") world.runner.end(spec.execution, { success: true, output: "" });
+    return answer;
+  };
+  const knowledge = world.services.knowledge;
+  const saved = await knowledge["knowledge.save"](
+    who,
+    {
+      project: world.project,
+      kind: "idea",
+      entry: { title: "Check the cache", body: "Build the cache.", appliesWhen: "When rebuilding" },
+    },
+    request("save-idea"),
+  );
+  if (!saved.ok) throw new Error("Idea was not saved.");
+  expect(await knowledge["knowledge.idea_start"](who, { id: saved.value.id, pipeline: world.id, version: 1, inputs: {} }, request("build-it"))).toEqual({
+    ok: true,
+    value: { checking: "idea:build-it" },
+  });
+  expect(world.runs()).toEqual([]);
+  await drainChecks(world, world.services, "idea:build-it");
+  const run = world.runs()[0];
+  expect(run).toMatchObject({ commit: COMMIT, by: who.actor, trust: "trusted" });
+  expect(await knowledge["knowledge.ideas"](who, { project: world.project }, request("board"))).toMatchObject({
+    ok: true,
+    value: [{ id: saved.value.id, column: "building", runs: [{ id: run?.id }] }],
+  });
 });

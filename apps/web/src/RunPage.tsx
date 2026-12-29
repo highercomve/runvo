@@ -496,6 +496,7 @@ export function RunPage({
   onHome,
   onOpenProject,
   onOpenPipeline,
+  onOpenIdea,
   onOpenRun,
   onOpenAgents,
   onOpenTools,
@@ -507,6 +508,7 @@ export function RunPage({
   step?: c.StepName | undefined;
   onHome: () => void;
   onOpenProject?: (id: c.ProjectId) => void;
+  onOpenIdea?: (idea: { id: c.KnowledgeId; project: c.ProjectId | null }) => void;
   onOpenPipeline?: (project: c.ProjectId, pipeline: c.PipelineId) => void;
   onOpenRun?: (id: c.RunId) => void;
   onOpenAgents?: () => void;
@@ -705,6 +707,17 @@ export function RunPage({
           ) : null}
         </div>
 
+        {run.idea && onOpenIdea && (
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              if (run.idea) onOpenIdea(run.idea);
+            }}
+          >
+            Open idea
+          </button>
+        )}
         <RunRelations run={run} />
         <StartedWith run={run} device={device} />
 

@@ -2,6 +2,8 @@ import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, L
 import {
   buttonName,
   id,
+  ideaDays,
+  ideaVerdict,
   knowledgeKind,
   memoryState,
   memoryText,
@@ -83,7 +85,7 @@ export const inputs = {
   "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable() }),
   "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional(), version: z.int().positive().optional() }),
   "start.get": z.strictObject({ id: z.string().min(1) }),
-  "start.held": z.strictObject(perProject),
+  "start.held": z.strictObject({ ...perProject, recovered: z.literal(true).optional() }),
   "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
@@ -147,6 +149,8 @@ export const inputs = {
   "trigger.save": z
     .strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule", "run"]), on: z.boolean().optional(), settings })
     .refine(({ id, kind, on }) => on !== undefined || (id !== undefined && kind !== "schedule"), { path: ["on"] }),
+  "trigger.check": z.strictObject({ id: trigger }),
+  "trigger.ack_gap": z.strictObject({ id: trigger, from: z.number(), to: z.number() }),
   "trigger.delete": z.strictObject({ id: trigger }),
   "trigger.switch": z.strictObject({ id: trigger, on: z.boolean() }),
   "connection.list": none,
@@ -187,6 +191,21 @@ export const inputs = {
     topic: z.string().trim().max(500).optional(),
   }),
   "knowledge.get": z.strictObject({ id: knowledge }),
+  "knowledge.ideas": z.strictObject({ project: project.nullable() }),
+  "knowledge.idea_start": z.strictObject({ id: knowledge, pipeline, version: z.int().positive(), inputs: values }),
+  "knowledge.idea_link": z.strictObject({ id: knowledge, run, change: z.string().trim().max(1000), published: z.string().max(1000).optional() }),
+  "knowledge.idea_done": z.strictObject({ id: knowledge, done: z.boolean() }),
+  "knowledge.idea_answer": z.strictObject({
+    id: knowledge,
+    verdict: ideaVerdict,
+    sentence: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\r\n]+$/),
+  }),
+  "knowledge.idea_compare": z.strictObject({ id: knowledge, pipeline, days: ideaDays }),
   "knowledge.save": z.strictObject({
     id: knowledge.optional(),
     basedOn: z.int().positive().optional(),

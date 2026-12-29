@@ -21,6 +21,7 @@ export interface Pipelines extends Handles<"pipeline"> {
   compiled(id: c.PipelineId, version?: number): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }
 export type StartRequest = {
+  idea?: c.KnowledgeId;
   eventCheckout?: { repo: string; commit?: string; repositoryId: number };
   pipeline: c.PipelineId;
   inputs: Record<string, c.Value>;
@@ -116,11 +117,12 @@ export type RepositoryEvent = {
 export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
   due(now: c.Time, trigger?: c.TriggerId): void;
+  checkRepositoryHooks(): Promise<void>;
   hasHttp(id: c.TriggerId): boolean;
   repositoryHook(id: c.TriggerId): c.EventProvider | undefined;
   http(id: c.TriggerId, key: string | undefined, body: Uint8Array, verify: (mode: "bearer" | "hmac", secret: string) => boolean, proof: string[]): string | undefined;
   dispatchHttp(start: string): void;
-  repository(kind: c.EventProvider, id: c.TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean, recovered?: true): Promise<string | undefined>;
+  repository(kind: c.EventProvider, id: c.TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean): Promise<string | undefined>;
   /** Both repository providers use the existing dispatch and expiry jobs. */
   dispatchGitHub(start: string): Promise<void>;
   recheckTextStart(start: string): Promise<c.Result<null>>;
@@ -159,6 +161,7 @@ export interface System extends Handles<"system"> {
   configureBackup(options: import("./system/backup").BackupRuntimeOptions): void;
   tickBackups(): Promise<void>;
   ensureLiveClaim(): Promise<boolean>;
+  liveClaimed(): boolean;
   lock(reason: string): Promise<void>;
   problem(key: string, text: string | undefined): void;
 }

@@ -1,7 +1,7 @@
 import type { PipelineProposal } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, openInbox, showHiddenChars } from "@runvo/screens";
+import { type Device, openInbox, openRecoveredMessages, showHiddenChars } from "@runvo/screens";
 import { useCallback, useEffect, useState } from "react";
 import { AskCard } from "./AskCard";
 import { PageShell, ProblemsList } from "./components";
@@ -36,6 +36,9 @@ export function InboxPage({
 }) {
   const { state } = useScreen(() => openInbox(client, device, undefined, focus, group), [client, device, focus, group]);
   const [resolved, setResolved] = useState<string | undefined>();
+  const { screen: messages, state: recovery } = useScreen(() => openRecoveredMessages(client), [client]);
+  const held = recovery?.page;
+  const recovered = held?.is === "ready" ? held.value.items : [];
 
   const [pending, setPending] = useState<number>();
   const countProposals = useCallback((count: number | undefined) => setPending(count), []);
@@ -82,8 +85,8 @@ export function InboxPage({
           </div>
           {asks?.is === "ready" && pending !== undefined ? (
             <span className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              {asks.value.length + pending + (memories?.items.length ?? 0) + events.length}
-              {memories?.next ? "+" : ""} open
+              {asks.value.length + pending + (memories?.items.length ?? 0) + recovered.length + events.length}
+              {memories?.next || recovery?.cursor || (held?.is === "ready" && held.value.next) ? "+" : ""} open
             </span>
           ) : null}
         </div>
@@ -91,6 +94,45 @@ export function InboxPage({
         <Notifications client={client} device={device} />
         <PipelineProposals client={client} focus={proposal} openCount={countProposals} />
         <MemorySuggestions client={client} onRun={onOpenRun} />
+        {held?.is === "failed" ? <ProblemsList problems={held.problems} title="Could not load recovered messages" /> : null}
+        {held?.is === "ready" && (recovered.length > 0 || recovery?.cursor) ? (
+          <section className="card p-5 space-y-3" aria-label="Recovered messages">
+            <h2 className="font-semibold">Recovered messages</h2>
+            <ProblemsList problems={recovery?.problems ?? []} />
+            <ul className="space-y-3">
+              {recovered.map((item) => (
+                <li key={item.id} className="space-y-2">
+                  {item.event && <h3 className="text-sm font-semibold">{showHiddenChars(item.event)}</h3>}
+                  <p className="text-sm">
+                    {item.recoveredAt === undefined ? showHiddenChars(item.about) : `This is from ${new Date(item.recoveredAt).toLocaleString()}, while Runvo was away. Start it?`}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {item.canStart && (
+                      <button className="btn btn-primary min-h-[44px]" type="button" disabled={recovery?.busy} onClick={() => void messages?.release(item.id, true)}>
+                        Start it
+                      </button>
+                    )}
+                    <button className="btn min-h-[44px]" type="button" disabled={recovery?.busy} onClick={() => void messages?.release(item.id, false)}>
+                      Discard
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="flex gap-2">
+              {recovery?.cursor && (
+                <button className="btn" type="button" onClick={() => messages?.newest()}>
+                  Back to newest
+                </button>
+              )}
+              {held.value.next && (
+                <button className="btn" type="button" onClick={() => messages?.more()}>
+                  More recovered messages
+                </button>
+              )}
+            </div>
+          </section>
+        ) : null}
 
         {events.map((item) => (
           <TextReviewCard key={item.id} client={client} item={item} focused={item.id === event} onResolved={setResolved} />
@@ -116,7 +158,7 @@ export function InboxPage({
           </p>
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
-        ) : asks.value.length === 0 && (events.length || memories?.items.length || pending !== 0) ? null : asks.value.length === 0 ? (
+        ) : asks.value.length === 0 && (events.length || memories?.items.length || pending !== 0 || recovered.length > 0) ? null : asks.value.length === 0 ? (
           <div className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
