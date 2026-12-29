@@ -41,7 +41,9 @@ function archive() {
       const c = new DataView(central.buffer);
       l.setUint32(0, 0x04034b50, true);
       c.setUint32(0, 0x02014b50, true);
-      c.setUint16(4, 20, true);
+      // "Made on Unix", with ordinary file rights: otherwise some programs read the names in an old DOS alphabet.
+      c.setUint16(4, 0x0314, true);
+      c.setUint32(38, 0o100644 * 0x10000, true);
       // Stored data, with the same DOS date on every export.
       for (const [header, start] of [
         [l, 4],
@@ -134,7 +136,7 @@ function markdown(entry: ReturnType<typeof exportEntry>, mask: (value: string) =
   for (const { ref, kind, seen_at } of sources) {
     const masked = mask(ref);
     const url = masked === ref && safeHref(ref) === ref && !/[\p{Cc}\p{Cf}]/u.test(ref) ? URL.parse(ref) : null;
-    const link = url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password;
+    const link = url && !url.username && !url.password;
     header.push(`- Source (${kind}): ${link ? `<${ref}>` : inline(masked)} · ${date(seen_at)}`);
   }
   const body = mask(version.body).replace(/\r\n?/g, "\n");

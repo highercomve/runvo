@@ -430,9 +430,8 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
                 decideEntry(tx, clock, who, "retire", target, { ...target, state: "retired" }, reason ?? proposal.reason);
               } else {
                 const uses = tx.table("knowledge_uses");
-                for (const { id } of proposal.feedback ?? []) {
-                  const use = uses.get(id);
-                  if (use && !use.reviewed) uses.replace(use, { ...use, reviewed: 1 });
+                for (const use of uses.find({ item_id: target.id, version: target.version, verdict: "wrong" })) {
+                  if (!use.reviewed) uses.replace(use, { ...use, reviewed: 1 });
                 }
                 if (heldForFeedback) decideEntry(tx, clock, who, "still_true", target, { ...target, state: "in_use", confirmed_at: clock.now() });
               }
