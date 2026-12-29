@@ -51,6 +51,17 @@ test("a parallel repair waits for all checks and repeats the whole group", () =>
   expect(steps[5]?.step).toHaveProperty("env.CHECK_0");
 });
 
+test("a reporting step can read a repair's answer after its checks", () => {
+  const checks = { id: "checks", fix: { agent: "codex" }, parallel: [script("lint")] };
+  const summary = script("summary", { env: { WHY: `\${{ steps.checks-fix-1.output.why }}` } });
+  const compiled = compile(pipeline(checks, summary));
+  expect(compiled.steps.at(-1)?.step).toMatchObject({ env: summary.env });
+  expect(pipelineText.compile(pipeline(summary, checks))).toMatchObject({
+    ok: false,
+    problems: [{ text: expect.stringContaining("isn't finished yet") }],
+  });
+});
+
 test("generated names, limits and replay safety are checked on save", () => {
   const fix = { agent: "codex" };
   const checked = (data: Pipeline) => pipelineText.read(pipelineText.write(data).yaml);
