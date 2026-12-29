@@ -525,6 +525,21 @@ test("freeing all finished runs skips active and unclear runs and omits a partia
   }
 });
 
+test("a run with an unclear step keeps its files, also after somebody chose to go on without it", async () => {
+  for (const toleratedBy of [undefined, who.actor]) {
+    const s = spaceStory();
+    s.store.change((tx) => {
+      const run = tx.table("runs").get(RUN);
+      if (!run) throw new Error("No run");
+      const attempts = run.facts.attempts.map((attempt) => ({ ...attempt, state: "lost" as const, toleratedBy }));
+      tx.table("runs").replace(run, { ...run, facts: { ...run.facts, attempts } });
+    });
+    expect(await s.preview(RUN)).toMatchObject({ ok: true, value: { runs: 0 } });
+    expect(await s.free()).toMatchObject({ ok: true, value: { runs: 1 } });
+    expect(s.row(FILE_1)?.state).toBe("published");
+  }
+});
+
 test("a finished run with no files to delete is not selected", async () => {
   const s = spaceStory();
   s.store.change((tx) => tx.table("generations").remove(FILE_1));

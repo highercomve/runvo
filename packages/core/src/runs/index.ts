@@ -689,7 +689,7 @@ export function canExpireRestartEarly(facts: RunFacts): boolean {
   return (
     !facts.restartsExpired &&
     isTerminal(state(facts)) &&
-    current(facts).every((attempt) => attempt.state !== "lost" || attempt.toleratedBy !== undefined) &&
+    current(facts).every((attempt) => attempt.state !== "lost") &&
     facts.attempts.every((attempt) => attempt.quiet && !active(attempt) && attempt.epochConfirmed !== false && !attempt.publication)
   );
 }

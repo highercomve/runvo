@@ -1194,7 +1194,7 @@ for (const width of [360, 1400]) {
             { name: "restart_run", runsAgain: [] },
           ],
       basis: freed ? "2" : "1",
-      ...(freed ? { spaceFreedAt: Date.UTC(2026, 11, 22) } : { canFreeSpace: true }),
+      ...(freed ? { spaceFreedAt: Date.UTC(2026, 11, 22, 12) } : { canFreeSpace: true }),
     });
     const ok = (value: unknown) => Response.json({ ok: true, value });
     const server = Bun.serve({
