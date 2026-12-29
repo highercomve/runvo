@@ -128,7 +128,7 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
           listWrites.push(write);
           const previous = modelLists.find(({ name }) => name === write.name);
           if (previous) return refuse("changed_meanwhile", "This model list changed meanwhile. Open it again.", 409);
-          const created = { name: write.name, levels: write.levels, version: 1 };
+          const created = { name: write.name, levels: write.levels, version: 1, ...(write.onLimit && { onLimit: write.onLimit }) };
           modelLists.push(created);
           agentsChanged();
           return ok(created);
@@ -805,10 +805,15 @@ test("manage model lists with the keyboard at 360 px and show save and delete re
     expect(await effort.locator("option").allTextContents()).toEqual(["Default", "high"]);
     await effort.selectOption("high");
     await fresh.getByRole("button", { name: "Add choice" }).press("Enter");
+    const onLimit = fresh.getByLabel("When the limit is reached in the middle of a step");
+    expect(await onLimit.inputValue()).toBe("wait");
+    await onLimit.press("ArrowDown");
     await fresh.getByRole("button", { name: "Save list" }).press("Enter");
     const backup = section.getByRole("region", { name: "backup", exact: true });
+    await backup.getByText("Start the step again with the next model when the limit is reached.").waitFor();
+    await existing.getByText("Wait for the reset when the limit is reached.").waitFor();
     await backup.getByText("Level 2").waitFor();
-    expect(fixture.listWrites[1]).toEqual({ name: "backup", levels: [[codexChoice], [claudeChoice]] });
+    expect(fixture.listWrites[1]).toEqual({ name: "backup", levels: [[codexChoice], [claudeChoice]], onLimit: "next" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     await backup.getByRole("button", { name: "Delete", exact: true }).press("Enter");
     await backup.getByRole("button", { name: "Delete list" }).press("Enter");
@@ -871,6 +876,9 @@ test("automatic choices show quota, keep modes, and send step-only changes from 
     expect(await page.getByLabel("Model list", { exact: true }).inputValue()).toBe("");
     await page.getByRole("button", { name: "Tie with level above Codex · gpt" }).press("Enter");
     await page.getByRole("button", { name: "Move up Codex · gpt" }).press("Enter");
+    const onLimit = page.getByLabel("When the limit is reached in the middle of a step");
+    expect(await onLimit.inputValue()).toBe("wait");
+    await onLimit.press("ArrowDown");
     expect(fixture.usageRefreshes).toEqual([
       { login: pipeNew, refresh: "stale" },
       { login: pipe1, refresh: "stale" },
@@ -885,17 +893,17 @@ test("automatic choices show quota, keep modes, and send step-only changes from 
         steps: [
           { id: "prepare" },
           { id: "maker" },
-          { id: "review", pick_from: [[codexChoice, claudeChoice], [{ agent: "claude", model: "offered-model" }]], other_maker_than: "maker" },
+          { id: "review", pick_from: [[codexChoice, claudeChoice], [{ agent: "claude", model: "offered-model" }]], other_maker_than: "maker", on_limit: "next" },
           { id: "later", pick_from: "building" },
         ],
       },
     });
-    await text.fill((await text.inputValue()).replace("other_maker_than: maker", "other_maker_than: maker # keep"));
+    await text.fill((await text.inputValue()).replace("on_limit: next", "on_limit: next # keep"));
     await page.getByRole("button", { name: "Drawing", exact: true }).press("Enter");
     expect(await earlier.inputValue()).toBe("maker");
     await page.getByRole("button", { name: "Save", exact: true }).press("Enter");
     await page.getByText("Saved.", { exact: true }).waitFor();
-    expect(fixture.savedInputs[0]).toMatchObject({ id: pipe1, basedOn: 1, yaml: expect.stringContaining("other_maker_than: maker # keep") });
+    expect(fixture.savedInputs[0]).toMatchObject({ id: pipe1, basedOn: 1, yaml: expect.stringContaining("on_limit: next # keep") });
     expect(fixture.listWrites).toEqual([]);
   } finally {
     await browser.close();

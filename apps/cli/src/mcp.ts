@@ -22,7 +22,7 @@ export async function runMcp(write: (text: string) => Promise<void>) {
   const client = platform ? makeClient(address, platform) : undefined;
   const key = connection?.key;
   const ownerPages = address
-    ? ` The owner answers questions and makes decisions at ${address}/inbox, saves or deletes pipelines on the project pages at ${address}/, manages connections and secrets at ${address}/connections-and-secrets, and manages agent sign-ins at ${address}/agents.`
+    ? ` The owner answers questions and makes decisions at ${address}/inbox, saves or deletes pipelines on the project pages at ${address}/, manages connections and secrets at ${address}/connections-and-secrets, agent sign-ins at ${address}/agents and what this key may do at ${address}/keys. Other settings start at ${address}/. Triggers are switched on the page of their pipeline. "Continue anyway" is a button on the page of the run.`
     : "";
   const tools = externalTools(
     client,
@@ -90,7 +90,7 @@ export async function runMcp(write: (text: string) => Promise<void>) {
     if (method === "tools/list") return result({ tools: tools.map(({ call: _call, ...tool }) => tool), ...(modern && { ttlMs: 0, cacheScope: "private" }) });
     if (method !== "tools/call") return error(id, -32601, "Unknown method.");
     const tool = tools.find(({ name }) => name === field(params, "name"));
-    if (!tool) return error(id, -32602, `Unknown tool. The signed-in owner makes decisions in Runvo's Inbox${address && ` at ${address}/inbox`}.`);
+    if (!tool) return error(id, -32602, `Unknown tool.${ownerPages}`);
     const textAnswer = (text: string, isError: boolean) => result({ content: [{ type: "text", text }], isError });
     const args = field(params, "arguments") ?? {};
     if (key && JSON.stringify(args).includes(key)) return textAnswer("Keep the connection key out of tool arguments.", true);
