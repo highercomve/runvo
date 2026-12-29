@@ -102,7 +102,7 @@ export class WebLab extends Lab {
     await until("the script workspace", async () => {
       const [container] = await this.detached("container", ["--filter", `label=runvo.execution=${execution}`, "--filter", "status=running"]);
       if (!container) return undefined;
-      await docker("exec", container, "touch", "/workspace/c1-release");
+      await docker("exec", "--user", "1000:1000", container, "touch", "/workspace/c1-release");
       return true;
     });
   }
