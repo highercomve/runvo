@@ -1,6 +1,14 @@
 type Wire = { update_id: number; message?: object; callback_query?: object };
 type Keyboard = { inline_keyboard: { text: string; callback_data: string }[][] };
-export type TelegramSend = { text: string; chat_id: string; message_id?: number; reply_markup: Keyboard; link_preview_options: { is_disabled: boolean }; parse_mode?: string };
+export type TelegramSend = {
+  text: string;
+  chat_id: string;
+  message_id?: number;
+  reply_markup: Keyboard;
+  link_preview_options: { is_disabled: boolean };
+  protect_content?: boolean;
+  parse_mode?: string;
+};
 
 export function fakeTelegram() {
   let update = 1;
