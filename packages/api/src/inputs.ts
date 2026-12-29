@@ -77,7 +77,7 @@ export const inputs = {
   "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable() }),
   "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional(), version: z.int().positive().optional() }),
   "start.get": z.strictObject({ id: z.string().min(1) }),
-  "start.held": z.strictObject(perProject),
+  "start.held": z.strictObject({ ...perProject, recovered: z.literal(true).optional() }),
   "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
@@ -139,6 +139,8 @@ export const inputs = {
   "trigger.save": z
     .strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule", "run"]), on: z.boolean().optional(), settings })
     .refine(({ id, kind, on }) => on !== undefined || (id !== undefined && kind !== "schedule"), { path: ["on"] }),
+  "trigger.check": z.strictObject({ id: trigger }),
+  "trigger.ack_gap": z.strictObject({ id: trigger, from: z.number(), to: z.number() }),
   "trigger.delete": z.strictObject({ id: trigger }),
   "trigger.switch": z.strictObject({ id: trigger, on: z.boolean() }),
   "connection.list": none,

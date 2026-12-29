@@ -45,6 +45,8 @@ export interface CodeHost {
   comment(on: string, text: string, marker: string): Promise<c.Result<null>>;
 }
 
+export type WebhookHistory = (provider: c.EventProvider, url: string, token: string, method: "GET" | "POST") => Promise<Response>;
+
 export type GitLabApi = {
   get(path: string): Promise<{ status: number; data: Record<string, unknown> }>;
   graphql(query: string, variables: Record<string, unknown>): Promise<Record<string, unknown>>;

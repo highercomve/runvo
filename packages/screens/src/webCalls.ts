@@ -70,6 +70,11 @@ export function openTriggerList(client: Client, target: Target, kind: "http" | "
       refresh();
     },
     save: (input: Operations["trigger.save"]["in"]) => write(() => client.call("trigger.save", input)),
+    async check(id: TriggerView["id"]) {
+      const result = await write(() => client.call("trigger.check", { id }));
+      if (result.ok) state.set({ ...state.now(), items: state.now().items.map((item) => (item.id === id ? { ...item, recovery: result.value.recovery } : item)) });
+    },
+    acknowledgeGap: (id: TriggerView["id"], gap: { from: number; to: number }) => write(() => client.call("trigger.ack_gap", { id, ...gap })),
     switch: (id: TriggerView["id"], on: boolean) => write(() => client.call("trigger.switch", { id, on })),
     remove: (id: TriggerView["id"]) => write(() => client.call("trigger.delete", { id })),
     release: (id: string, start: boolean) => write(() => client.call("start.release", { ids: [id], start })),

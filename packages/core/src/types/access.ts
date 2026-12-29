@@ -65,6 +65,8 @@ export type Action =
   | "skill.delete"
   | "trigger.list"
   | "trigger.save"
+  | "trigger.check"
+  | "trigger.ack_gap"
   | "trigger.delete"
   | "trigger.switch"
   | "connection.list"
