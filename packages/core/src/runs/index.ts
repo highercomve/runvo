@@ -983,19 +983,20 @@ function observe(
   }
   if (event.is === "approval_decided" || event.is === "approval_expired") {
     if (attempt.state !== "waiting_input" || !attempt.approval) return;
-    if (event.is === "approval_expired" && (attempt.approval.until === undefined || given.now < attempt.approval.until)) return;
-    if (event.is === "approval_decided" && attempt.approval.until !== undefined && given.now >= attempt.approval.until) {
-      finish(facts, attempt, "failed", "Expired.", given, jobs);
+    const step = entryOf(facts, attempt.step)?.step;
+    const expired = attempt.approval.until !== undefined && given.now >= attempt.approval.until;
+    if (expired) {
+      if (step?.type === "approval" && step.on_expire === "continue") {
+        attempt.reason = "Expired.";
+        attempt.output = JSON.stringify({ answer: "expired", at: given.now });
+        attempt.state = "succeeded";
+      } else finish(facts, attempt, "failed", "Expired.", given, jobs);
       return;
     }
-    if (event.is === "approval_expired") {
-      finish(facts, attempt, "failed", "Expired.", given, jobs);
-      return;
-    }
+    if (event.is === "approval_expired") return;
     const answer = event.approve ? "approved" : "rejected";
     attempt.approval = { ...attempt.approval, answer, by: event.by, at: given.now, ...(event.comment !== undefined && { comment: event.comment }) };
     attempt.output = JSON.stringify({ answer, comment: event.comment ?? "", by: "user" in event.by ? event.by.user : event.by.id, at: given.now });
-    const step = entryOf(facts, attempt.step)?.step;
     if (event.approve || (step?.type === "approval" && step.on_reject === "continue")) attempt.state = "succeeded";
     else finish(facts, attempt, "failed", "Rejected.", given, jobs);
     return;

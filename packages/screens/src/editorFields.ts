@@ -58,7 +58,8 @@ export const approvalFields = [
   describe("message", "Question", "code", "What it asks"),
   describe("show", "Show the results of", "list", "What it asks"),
   describe("on_reject", "If you reject", "choice", "What it asks", "When rejection continues, a later step should check this approval's answer."),
-  ...interaction.filter((field) => field.name !== "interaction.permissions"),
+  describe("on_expire", "If no one answers in time", "choice", "What it asks", "When expiry continues, a later step that needs permission must check for approval."),
+  ...interaction.filter((field) => field.name !== "interaction.permissions" && field.name !== "interaction.on_timeout"),
 ];
 export const groupFields = [describe("when", "Only if", "condition", "When it runs"), describe("fail_fast", "Stop others if one fails", "switch", "When it runs")];
 
@@ -100,6 +101,8 @@ export function fixedChoices(name: string): api.Choice[] | undefined {
       return asChoices(interactionSchema.shape.on_timeout.unwrap().options);
     case "on_reject":
       return asChoices(approvalStep.shape.on_reject.unwrap().options);
+    case "on_expire":
+      return asChoices(approvalStep.shape.on_expire.unwrap().options);
     case "knowledge":
       return asChoices(agentStep.shape.knowledge.unwrap().options);
     case "inputs":

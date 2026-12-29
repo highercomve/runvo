@@ -197,7 +197,7 @@ Several at once: it wakes when none is left, with one message.
 
 **Work limit.** The shim counts, also while the server is down. At the limit, running calls may end; extra calls aren't refused, since Codex then cancels the others (M0). An agent that starts 25 more calls, or any call and 2 minutes pass, is interrupted and its processes ended. Until M2b the container stays open. A CLI that doesn't report its calls has only `timeout`.
 
-**Approval steps** have no container. Answer, result and next job are one transaction; the button carries the approval's id and what was shown is stored with its hash. Rejected (without `on_reject: continue`) or expired: `failed`, and nothing tolerates that; Restart asks again.
+**Approval steps** have no container. Answer, result and next job are one transaction; the button carries the approval's id and what was shown is stored with its hash. Rejected (without `on_reject: continue`) or expired (without `on_expire: continue`): `failed`, and nothing tolerates that; Restart asks again. An expiry that continues returns `answer: expired` with no actor and closes the approval as expired.
 
 **The main agent** isn't a step: a turn that fails is marked failed, its message is never sent again by itself, and the next message starts the next turn. Only its turns can be cancelled.
 

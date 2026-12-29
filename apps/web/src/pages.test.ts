@@ -1107,7 +1107,7 @@ steps:
     const page = await ctx1200.newPage();
 
     await page.goto(base, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "Stop everything" }).click();
+    await page.getByRole("button").and(page.getByTestId("open-stop-dialog")).click();
     const stopDialog = page.getByRole("alertdialog", { name: "Confirm stop everything" });
     await stopDialog.waitFor();
     await stopDialog.getByText(/Stop 2 running runs/).waitFor();

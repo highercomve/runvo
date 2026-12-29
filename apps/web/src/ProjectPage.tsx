@@ -192,7 +192,7 @@ export function ProjectPage({
       ) : pipelinesView.is === "failed" ? (
         <ProblemsList problems={pipelinesView.problems} title="Could not load pipelines" />
       ) : pipelinesView.value.items.length === 0 ? (
-        <div className="card p-6 text-center space-y-3">
+        <div data-testid="project-empty" className="card p-6 text-center space-y-3">
           <p className="font-semibold">No pipelines yet</p>
           <p className="text-sm" style={{ color: "var(--muted)" }}>
             A pipeline is a list of steps. Each step is a script or an AI agent, and Runvo runs them for you, one after another or side by side.

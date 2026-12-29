@@ -167,7 +167,7 @@ export function InboxPage({
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
         ) : asks.value.length === 0 && (events.length || overflow || memories?.items.length || pending !== 0 || recovered.length > 0) ? null : asks.value.length === 0 ? (
-          <div className="card p-6 text-center space-y-1">
+          <div data-testid="inbox-empty" className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
               No questions or approvals are waiting right now.

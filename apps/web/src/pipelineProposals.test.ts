@@ -151,14 +151,14 @@ for (const width of [360, 1400]) {
       await page.keyboard.press("Enter");
       await page.getByText("Proposal rejected.", { exact: true }).waitFor();
       await page.getByText("10 open", { exact: true }).waitFor();
-      expect(await page.getByText("All clear", { exact: true }).count()).toBe(0);
+      expect(await page.getByTestId("inbox-empty").count()).toBe(0);
       expect(reviewed).toMatchObject({ id: proposal.id, decision: "reject", reason: "Keep the existing pipeline." });
 
       if (width === 1400) {
         failed = true;
         await page.reload();
         await page.getByText("Could not load pipeline proposals", { exact: true }).waitFor();
-        expect(await page.getByText("All clear", { exact: true }).count()).toBe(0);
+        expect(await page.getByTestId("inbox-empty").count()).toBe(0);
         failed = false;
         status = "open";
         reviewed = undefined;

@@ -134,7 +134,7 @@ export function StateBadge({ state }: { state: api.StepView["state"] | c.RunStat
 export function LiveSign({ state }: { state: "connecting" | "connected" | "offline" }) {
   const color = state === "connected" ? "var(--good)" : state === "offline" ? "var(--bad)" : "var(--asks-ink)";
   return (
-    <span className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color }}>
+    <span data-connection={state} className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color }}>
       <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
       {state === "connected" ? "Live" : state === "offline" ? "Offline" : "Connecting"}
     </span>
@@ -264,6 +264,7 @@ export function PageShell({
                   type="button"
                   className="btn text-sm min-h-[44px] min-w-[44px] px-2.5"
                   aria-label="Menu"
+                  aria-controls="page-menu"
                   aria-expanded={menuOpen}
                   onClick={() => setMenuOpen((open) => !open)}
                 >
@@ -275,6 +276,7 @@ export function PageShell({
         </div>
         {menuOpen && hasMenuItems ? (
           <nav
+            id="page-menu"
             aria-label="Page menu"
             className="sm:hidden border-t px-3 py-2.5 flex flex-wrap gap-2"
             style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}

@@ -289,6 +289,38 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
 const isStopButton = (button: c.Button) => button.name === "stop_run" || button.name === "stop_step";
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_IMAGE_PREVIEW_BYTES = 20_000_000;
+
+async function imagePreview(response: Response): Promise<Blob | undefined> {
+  if (!response.body) return;
+  if (Number(response.headers.get("content-length")) > MAX_IMAGE_PREVIEW_BYTES) {
+    await response.body.cancel();
+    return;
+  }
+  const reader = response.body.getReader();
+  const chunks: BlobPart[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_IMAGE_PREVIEW_BYTES) {
+        await reader.cancel();
+        return;
+      }
+      chunks.push(value.slice());
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const image = new Blob(chunks);
+  const header = new Uint8Array(await image.slice(0, 12).arrayBuffer());
+  const startsWith = (bytes: number[], offset = 0) => bytes.every((byte, index) => header[offset + index] === byte);
+  if (startsWith([137, 80, 78, 71, 13, 10, 26, 10])) return image.slice(0, image.size, "image/png");
+  if (startsWith([255, 216, 255])) return image.slice(0, image.size, "image/jpeg");
+  if (startsWith([82, 73, 70, 70]) && startsWith([87, 69, 66, 80], 8)) return image.slice(0, image.size, "image/webp");
+}
 
 function ActionButton({
   button,
@@ -324,6 +356,8 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
   const [previewFile, setPreviewFile] = useState<RunFile | undefined>(undefined);
   const [previewKind, setPreviewKind] = useState<"text" | "image" | undefined>(undefined);
   const [previewText, setPreviewText] = useState<string | undefined>(undefined);
+  const [previewImage, setPreviewImage] = useState<Blob>();
+  const [previewUrl, setPreviewUrl] = useState<string>();
   const [previewError, setPreviewError] = useState<string | undefined>(undefined);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const previewRequestRef = useRef(0);
@@ -331,11 +365,22 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
   const files = filesView.is === "ready" ? filesView.value : undefined;
   const loadProblems = filesView.is === "failed" ? filesView.problems : [];
 
+  useEffect(() => {
+    if (!previewImage) {
+      setPreviewUrl(undefined);
+      return;
+    }
+    const url = URL.createObjectURL(previewImage);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [previewImage]);
+
   const closePreview = () => {
     previewRequestRef.current += 1;
     setPreviewFile(undefined);
     setPreviewKind(undefined);
     setPreviewText(undefined);
+    setPreviewImage(undefined);
     setPreviewError(undefined);
     setLoadingPreview(false);
   };
@@ -347,6 +392,7 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
     setPreviewFile(file);
     setPreviewKind(safeKind);
     setPreviewText(undefined);
+    setPreviewImage(undefined);
     setPreviewError(undefined);
     setLoadingPreview(true);
     try {
@@ -361,11 +407,17 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
         setPreviewError("Preview blocked for safety. Download this file instead.");
         return;
       }
-      if (safeKind === "image" && contentType && !ALLOWED_IMAGE_TYPES.has(contentType)) {
-        setPreviewError("Only PNG, JPEG and WebP images can be previewed. Download this file instead.");
-        return;
-      }
-      if (safeKind === "text") {
+      if (safeKind === "image") {
+        if ((contentType && contentType !== "application/octet-stream" && !ALLOWED_IMAGE_TYPES.has(contentType)) || (file.size ?? 0) > MAX_IMAGE_PREVIEW_BYTES) {
+          void response.body?.cancel();
+          setPreviewError("Preview needs a PNG, JPEG or WebP image up to 20 MB.");
+          return;
+        }
+        const image = await imagePreview(response);
+        if (seq !== previewRequestRef.current) return;
+        if (image) setPreviewImage(image);
+        else setPreviewError("Preview needs a PNG, JPEG or WebP image up to 20 MB.");
+      } else {
         const text = await response.text();
         if (seq !== previewRequestRef.current) return;
         setPreviewText(text);
@@ -417,7 +469,7 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
                   {safeKind !== "none" ? (
-                    <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => void openPreview(file)}>
+                    <button type="button" data-testid="preview-artifact" className="btn text-xs py-1 px-2.5" onClick={() => void openPreview(file)}>
                       Preview
                     </button>
                   ) : null}
@@ -448,7 +500,21 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
               {showHiddenChars(previewError)}
             </p>
           ) : previewKind === "image" ? (
-            <img src={artifactUrl(previewFile.id)} alt={previewFile.name} className="max-w-full max-h-96 rounded border" style={{ borderColor: "var(--line)" }} />
+            previewUrl && (
+              <div className="max-h-96 overflow-auto">
+                <img
+                  key={previewUrl}
+                  src={previewUrl}
+                  alt={previewFile.name}
+                  className="max-w-full rounded border"
+                  style={{ borderColor: "var(--line)" }}
+                  onError={() => {
+                    setPreviewImage(undefined);
+                    setPreviewError("Could not open this image.");
+                  }}
+                />
+              </div>
+            )
           ) : (
             <pre className="text-xs font-mono p-2 rounded border overflow-x-auto max-h-80 whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
               {showHiddenChars(previewText ?? "")}

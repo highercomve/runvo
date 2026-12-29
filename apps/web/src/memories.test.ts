@@ -212,7 +212,7 @@ test.each([360, 1400])(
       await region.getByText(text.body, { exact: true }).first().waitFor();
       expect(await page.locator("#from-agent").count()).toBe(0);
       await page.getByText("4 open", { exact: true }).waitFor();
-      expect(await page.getByText("All clear").count()).toBe(0);
+      expect(await page.getByTestId("inbox-empty").count()).toBe(0);
       await region.getByRole("article").first().getByText("Project Site", { exact: true }).waitFor();
       await region.getByText("Step review").first().waitFor();
       expect(await region.getByText("From the internet", { exact: true }).count()).toBe(1);
@@ -292,7 +292,7 @@ test.each([360, 1400])(
       await region.getByRole("textbox", { name: "Memory", exact: true }).fill("Use the local cache.");
       await region.getByRole("button", { name: "Approve edited memory" }).click();
       await region.waitFor({ state: "detached" });
-      await page.getByText("All clear").waitFor();
+      await page.getByTestId("inbox-empty").waitFor();
       expect(calls[2]).toMatchObject({ decision: "approve", items: [{ id: memory.id, version: 1 }], edit: { body: "Use the local cache." } });
       await page.goto(new URL("/agents", server.url).href);
       await page.getByRole("button", { name: "Knowledge", exact: true }).click();
