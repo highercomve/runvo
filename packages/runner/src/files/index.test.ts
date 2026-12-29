@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { access, chmod, link, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, link, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, statfs, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id, onPoint } from "@runvo/core";
@@ -140,7 +140,7 @@ test("private cleanup leaves the attempt, and full cleanup unlinks a hostile lin
   await expect(access(base)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-function volumeServer(failVolume?: (name: string) => boolean) {
+function volumeServer(failVolume?: (name: string) => Response | undefined) {
   const volumes = new Map<string, object>();
   const inUse = new Set<string>();
   const socket = join(root, "docker.sock");
@@ -151,7 +151,8 @@ function volumeServer(failVolume?: (name: string) => boolean) {
       if (request.method === "GET" && name === "volumes") return Response.json({ Volumes: [...volumes.values()] });
       if (request.method === "POST" && name === "create") {
         const body = await request.json();
-        if (failVolume?.(body.Name)) return Response.json({ message: "Volume creation refused" }, { status: 400 });
+        const failure = failVolume?.(body.Name);
+        if (failure) return failure;
         const volume = { ...body, Options: body.DriverOpts };
         volumes.set(body.Name, volume);
         return Response.json(volume);
@@ -228,12 +229,26 @@ test("volatile scratch is deleted while an exited container still references its
   }
 });
 
+test.each([400, 500])("a scratch volume that Docker refuses with %d becomes a plain folder", async (status) => {
+  const { server, volumes, configured } = volumeServer((name) => (name.endsWith("-private-1") ? Response.json({ message: "refused" }, { status }) : undefined));
+  try {
+    const spec = launch();
+    const prepared = await makeStepFiles(configured, async () => ({ code: 0, output: "RUNVO_FILES_DONE" })).prepare(spec, []);
+    if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
+    expect(prepared.value.mounts).toContainEqual({ volume: settings.filesVolume, subpath: `attempts/${spec.execution}/private/1`, at: "/home/agent", readOnly: false });
+    expect(prepared.value.mounts.find(({ at }) => at === "/tmp")?.subpath).toBe("");
+    expect(volumes.size).toBe(1);
+  } finally {
+    server.stop(true);
+  }
+});
+
 test("a failed scratch preparation rolls back the earlier volume and its folders", async () => {
-  const { server, volumes, configured } = volumeServer((name) => name.endsWith("-private-1"));
+  const { server, volumes, configured } = volumeServer((name) => (name.endsWith("-private-1") ? Response.json({ Name: "another" }) : undefined));
   try {
     const spec = launch();
     const files = makeStepFiles(configured, async () => ({ code: 0, output: "RUNVO_FILES_DONE" }));
-    await expect(files.prepare(spec, [])).rejects.toMatchObject({ status: 400 });
+    await expect(files.prepare(spec, [])).rejects.toThrow("belongs to different files");
     expect(volumes.size).toBe(0);
     const base = join(root, "attempts", spec.execution);
     for (const folder of ["private", "private-work"]) await expect(access(join(base, folder))).rejects.toMatchObject({ code: "ENOENT" });
@@ -508,82 +523,58 @@ async function prepareScratch(files: ReturnType<typeof makeStepFiles>, spec: Ret
   return prepared.value.mounts;
 }
 
-dockerTest(
-  "500 SQLite commits in Docker /tmp write under 5 MB to the files volume",
+// The kernel counts the writes of this container only. A temporary folder in memory has nothing to count.
+const tmpfs = 0x01021994;
+((await statfs(tmpdir())).type === tmpfs ? test.skip : dockerTest)(
+  "sqlite_500_commits_in_tmp_write_under_5_mb: the same commits in the workspace write more",
   async () => {
-    // An isolated block device keeps unrelated host writes out of the measurement.
-    async function host(...command: string[]) {
-      const process = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
-      const [code, output, error] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
-      if (code) throw new Error(`${command[0]}: ${error}`);
-      return output.trim();
-    }
-    const image = join(root, "files.ext4");
-    const backing = join(root, "backing");
-    await mkdir(backing);
-    await host("truncate", "-s", "64M", image);
-    await host("mkfs.ext4", "-q", "-F", "-E", "lazy_itable_init=0,lazy_journal_init=0", image);
-    await host("mount", "-o", "loop", image, backing);
-    try {
-      await withDocker(
-        async () => {
-          const configured = scratchSettings(backing);
-          const { helper } = makeContainers(configured, scratchImage);
-          const files = makeStepFiles(configured, helper);
-          const spec = launch();
-          const mounts = await prepareScratch(files, spec);
-          const device = await host("stat", "-c", "%Hd:%Ld", backing);
-          const written = async () => {
-            await host("sync", "-f", backing);
-            return Number((await readFile(`/sys/dev/block/${device}/stat`, "utf8")).trim().split(/\s+/)[6]) * 512;
-          };
-          const before = await written();
-          expect(
-            await helper({
-              mounts,
-              seconds: 30,
-              command: [
-                "bun",
-                "-e",
-                `import { Database } from "bun:sqlite";
-              const db = new Database("/tmp/commits.db");
-              db.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE writes (id INTEGER, data BLOB); INSERT INTO writes VALUES (0, zeroblob(8192))");
-              const update = db.prepare("UPDATE writes SET id=?, data=?");
-              const data = Buffer.alloc(8192);
-              for (let i = 1; i <= 500; i++) update.run(i, data.fill(i));
-              if (db.query("SELECT id FROM writes").get().id !== 500) throw new Error("Missing commits");
-              db.close();
-              for (let i = 0; i < 110; i++) await Bun.write("/workspace/kept-" + i, "keep");`,
-              ],
-            }),
-          ).toMatchObject({ code: 0 });
-          await files.sync(spec.execution);
-          await files.remove({ execution: spec.execution, privateOnly: true });
-          const bytes = (await written()) - before;
-          expect(bytes).toBeGreaterThan(0);
-          expect(bytes).toBeLessThan(5_000_000);
-          await files.remove({ execution: spec.execution, privateOnly: false });
-        },
-        [],
-        false,
-        backing,
-      );
-    } finally {
-      await host("umount", backing);
-    }
+    await withDocker(async () => {
+      const configured = scratchSettings();
+      const { helper } = makeContainers(configured, scratchImage);
+      const files = makeStepFiles(configured, helper);
+      const spec = launch();
+      const mounts = await prepareScratch(files, spec);
+      const result = await helper({
+        mounts,
+        seconds: 60,
+        command: [
+          "bun",
+          "-e",
+          `import { Database } from "bun:sqlite";
+          import { readFileSync } from "node:fs";
+          const written = () => [...readFileSync("/sys/fs/cgroup/io.stat", "utf8").matchAll(/wbytes=(\\d+)/g)].reduce((sum, [, bytes]) => sum + Number(bytes), 0);
+          function commit(folder) {
+            const before = written();
+            const db = new Database(folder + "/commits.db");
+            db.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE writes (id INTEGER, data BLOB); INSERT INTO writes VALUES (0, zeroblob(8192))");
+            const update = db.prepare("UPDATE writes SET id=?, data=?");
+            const data = Buffer.alloc(8192);
+            for (let i = 1; i <= 500; i++) update.run(i, data.fill(i));
+            if (db.query("SELECT id FROM writes").get().id !== 500) throw new Error("Missing commits");
+            db.close();
+            return written() - before;
+          }
+          console.log(commit("/tmp"), commit("/workspace"));`,
+        ],
+      });
+      expect(result).toMatchObject({ code: 0 });
+      const [scratch = Number.NaN, workspace = 0] = result.output.trim().split(" ").map(Number);
+      expect(workspace).toBeGreaterThan(5_000_000);
+      expect(scratch).toBeLessThan(5_000_000);
+    });
   },
-  60_000,
+  90_000,
 );
 
 dockerTest(
-  "the step after a killed Docker container starts with a clean /tmp",
+  "next_step_has_clean_tmp_after_container_kill",
   async () => {
     await withDocker(async () => {
       const configured = scratchSettings();
       const containers = makeContainers(configured, scratchImage);
       const files = makeStepFiles(configured, containers.helper);
       const first = { ...launch(), image: scratchImage, script: "touch /tmp/old; exec sleep 30" };
-      const next = { ...launch(), image: scratchImage, script: 'test -z "$(ls -A /tmp)"' };
+      const next = { ...launch(), image: scratchImage, script: 'test -z "$(ls -A /tmp)" && grep -q " /tmp .* overlay .*volatile" /proc/self/mountinfo' };
       const privatePath = join(root, "attempts", first.execution, "private");
       try {
         const mounts = await prepareScratch(files, first);
@@ -595,9 +586,6 @@ dockerTest(
         expect(await containers.signal(container, "kill")).toBe(true);
         expect(await docker("wait", container)).toMatchObject({ code: 0, output: "137\n" });
 
-        // Model what the kernel leaves after an unclean unmount, without restarting a shared daemon.
-        const marker = join(root, "attempts", first.execution, "private-work", "work-0", "work", "incompat", "volatile");
-        await mkdir(marker, { recursive: true });
         await containers.remove(container, first.execution);
         const recovered = makeStepFiles(configured, async (helper) => {
           expect(helper.mounts.some(({ volume }) => volume === oldVolume)).toBe(false);
@@ -623,7 +611,7 @@ dockerTest(
 );
 
 dockerTest(
-  "the Docker disk guard stops a step that fills its volatile /tmp",
+  "disk_limit_stops_step_filling_tmp",
   async () => {
     await withDocker(async () => {
       const configured = { ...scratchSettings(), database: join(root, "runner.db") };

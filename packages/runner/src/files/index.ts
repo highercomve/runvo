@@ -179,7 +179,8 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
         volatile: true,
       });
     } catch (error) {
-      if (!(error instanceof Refused) || error.status !== 500) throw error;
+      // Whatever the reason of the refusal, a plain folder works too.
+      if (!(error instanceof Refused)) throw error;
     }
   };
 

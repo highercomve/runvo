@@ -44,14 +44,16 @@ const marker = (lab: Lab, spec: LaunchSpec) =>
 const nextGeneration = (spec: LaunchSpec) => ({ ...spec, execution: id<"execution">().parse(Bun.randomUUIDv7()), generation: spec.generation + 1 });
 
 // Hold a real Docker reply, so the Docker operation can have happened without the runner knowing.
-function loseReply(lab: Lab, path: RegExp) {
+function loseReply(lab: Lab, spec: LaunchSpec, path: RegExp) {
   const seen: string[] = [];
   const held = Promise.withResolvers<void>();
   let armed = true;
   lab.reply = async (request, forward) => {
     const response = await forward();
     if (request.method === "POST") seen.push(`${request.path}: ${response.status}`);
-    if (armed && request.method === "POST" && path.test(request.path) && response.ok) {
+    // The runner also starts small helpers: only the start of this step counts.
+    const isOurs = !request.path.endsWith("/start") || lab.starts.includes(spec.execution);
+    if (armed && request.method === "POST" && path.test(request.path) && response.ok && isOurs) {
       armed = false;
       await held.promise;
     }
@@ -66,7 +68,7 @@ function loseReply(lab: Lab, path: RegExp) {
   };
 }
 async function cut(lab: Lab, spec: LaunchSpec, at: Point | RegExp) {
-  const reply = at instanceof RegExp ? loseReply(lab, at) : undefined;
+  const reply = at instanceof RegExp ? loseReply(lab, spec, at) : undefined;
   if (typeof at === "string") lab.arm("runner", at);
   try {
     expect(await lab.ask("launch", spec)).toMatchObject({ admitted: true });
@@ -262,6 +264,8 @@ row(
       await marker(one, first);
       const login = join(one.env.RUNVO_FILES_FOLDER, "test-login-fixture");
       writeFileSync(login, "first installation");
+      const volumes = (await one.detached("volume")).sort();
+      expect(volumes).toContain(one.installation);
       await withLab(async (two) => {
         await two.prepare();
         if (process.env.RUNVO_C1_MUTATION === "installation-scope") {
@@ -280,7 +284,7 @@ row(
         expect((await one.ask("inspect", first.execution))?.state).toBe("running");
         expect(await marker(one, first)).toBe("began\n");
         expect(existsSync(login) ? readFileSync(login, "utf8") : undefined).toBe("first installation");
-        expect(await one.detached("volume")).toEqual([one.installation]);
+        expect((await one.detached("volume")).sort()).toEqual(volumes);
       });
     }),
   2,

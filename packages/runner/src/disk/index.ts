@@ -39,6 +39,12 @@ const errorCode = (error: unknown) => (typeof error === "object" && error !== nu
 
 const TIMEOUT = Symbol("timeout");
 
+/** Everything of an attempt except the overlays' work folders: the kernel owns those, and only root may look inside. */
+async function partsOf(attempt: string): Promise<string[]> {
+  const names = await readdir(attempt).catch(() => undefined);
+  return names ? names.filter((name) => name !== "private-work").map((name) => join(attempt, name)) : [attempt];
+}
+
 async function measureTree(root: string, maxBytes: number, maxFiles: number, deadlineAt?: number): Promise<AttemptUsage | typeof TIMEOUT> {
   let bytes = 0;
   let files = 0;
@@ -200,7 +206,7 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
       const configured = limits?.get(execution);
       const explainer = configured?.explainerCli;
       const home = explainer && settings.agent?.homes[explainer]?.homeFolder;
-      const roots = explainer ? [join(attempt, "private"), join(attempt, "results")] : [attempt];
+      const roots = explainer ? [join(attempt, "private"), join(attempt, "results")] : await partsOf(attempt);
       if (explainer && settings.agent) roots.push(join(settings.agent.runFolder, "steps", execution));
       if (home) roots.push(join(home, "steps/private", execution));
       // The lower tree already occupies disk space outside this attempt.

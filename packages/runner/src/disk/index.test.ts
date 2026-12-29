@@ -54,6 +54,20 @@ test("the disk guard charges an overlay's writable files against its step limit"
   }
 });
 
+test("a work folder that only the kernel may read doesn't stop the step", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "runvo-work-disk-"));
+  const execution = Bun.randomUUIDv7() as ExecutionId;
+  const work = join(root, "attempts", execution, "private-work", "work-0", "work");
+  try {
+    await fs.mkdir(work, { recursive: true });
+    await fs.chmod(work, 0);
+    expect((await makeDisk({ ...settings, filesFolder: root }).pickVictim([execution])).overLimit).toEqual([]);
+  } finally {
+    await fs.chmod(work, 0o700);
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a step with no workspace overlay is stopped at its own disk limit", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "runvo-step-disk-"));
   try {
