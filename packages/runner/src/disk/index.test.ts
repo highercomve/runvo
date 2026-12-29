@@ -54,13 +54,16 @@ test("the disk guard charges an overlay's writable files against its step limit"
   }
 });
 
-test("a work folder that only the kernel may read doesn't stop the step", async () => {
+test.each([false, true])("a work folder that only the kernel may read doesn't stop the step, with an overlay workspace: %p", async (overlay) => {
   const root = await fs.mkdtemp(join(tmpdir(), "runvo-work-disk-"));
   const execution = Bun.randomUUIDv7() as ExecutionId;
-  const work = join(root, "attempts", execution, "private-work", "work-0", "work");
+  const attempt = join(root, "attempts", execution);
+  const work = overlay ? join(attempt, "work", "work") : join(attempt, "private-work", "work-0", "work");
   try {
     await fs.mkdir(work, { recursive: true });
     await fs.chmod(work, 0);
+    await fs.mkdir(join(attempt, "copy", "upper"), { recursive: true });
+    if (overlay) await fs.writeFile(join(attempt, "copy", "lower"), `generation ${Bun.randomUUIDv7()} 8192`);
     expect((await makeDisk({ ...settings, filesFolder: root }).pickVictim([execution])).overLimit).toEqual([]);
   } finally {
     await fs.chmod(work, 0o700);

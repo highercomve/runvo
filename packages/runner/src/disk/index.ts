@@ -206,13 +206,16 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
       const configured = limits?.get(execution);
       const explainer = configured?.explainerCli;
       const home = explainer && settings.agent?.homes[explainer]?.homeFolder;
-      const roots = explainer ? [join(attempt, "private"), join(attempt, "results")] : await partsOf(attempt);
-      if (explainer && settings.agent) roots.push(join(settings.agent.runFolder, "steps", execution));
-      if (home) roots.push(join(home, "steps/private", execution));
       // The lower tree already occupies disk space outside this attempt.
       // Publication checks the size of the complete merged tree separately.
       const overlay = !explainer && (await overlayInput(attempt));
-      if (overlay) roots.splice(0, 1, join(attempt, "copy", "upper"), join(attempt, "private"), join(attempt, "results"));
+      const roots = explainer
+        ? [join(attempt, "private"), join(attempt, "results")]
+        : overlay
+          ? [join(attempt, "copy", "upper"), join(attempt, "private"), join(attempt, "results")]
+          : await partsOf(attempt);
+      if (explainer && settings.agent) roots.push(join(settings.agent.runFolder, "steps", execution));
+      if (home) roots.push(join(home, "steps/private", execution));
       const limit = Math.min(maxStepBytes, configured?.bytes ?? (overlay ? overlay.limit : maxStepBytes));
       const total: AttemptUsage = { bytes: 0, files: 0, overLimit: false };
       for (const root of roots) {
