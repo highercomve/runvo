@@ -109,6 +109,7 @@ test("a daily learner defaults to the model list, uses local time, and catches u
   await lab.until(lab.finished);
   expect(lab.helpers().map(({ spec }) => spec.agent?.model)).toEqual(["best"]);
   expect(lab.last()).toMatchObject({ state: "done", runs: 1, suggestions: [] });
+  const ranAt = lab.clock.now();
   expect(await lab.start()).toMatchObject({ ok: false });
   await lab.until(lab.cleaned);
   lab.down();
@@ -116,7 +117,54 @@ test("a daily learner defaults to the model list, uses local time, and catches u
   lab.up();
   await lab.until(() => lab.last()?.state === "skipped");
   expect(lab.last()?.reason).toContain("no new trusted runs");
+  expect((await lab.view()).lastRunAt).toBeLessThanOrEqual(ranAt);
+  expect((await lab.view()).lastRunAt).toBeGreaterThanOrEqual(Date.UTC(2027, 0, 4, 15));
   expect(lab.helpers()).toHaveLength(1);
+});
+
+test("the schedule does not launch again after manual learning that day, even with fresh evidence", async () => {
+  const lab = await setup();
+  lab.clock.pass(Date.UTC(2027, 0, 1, 12) - lab.clock.now());
+  await lab.run();
+  take(await lab.config(settings));
+  take(await lab.start());
+  await lab.until(lab.finished);
+  expect(lab.last()?.state).toBe("done");
+  const manual = lab.last();
+  await lab.until(lab.cleaned);
+  await lab.run();
+  const due = Date.UTC(2027, 0, 1, 14);
+  expect((await lab.view()).nextAt).toBe(due);
+  lab.clock.pass(due - lab.clock.now());
+  await lab.until(() => lab.store.read((tx) => tx.table("learners").get(lab.site)?.nextAt) !== due);
+  expect((await lab.view()).nextAt).toBe(Date.UTC(2027, 0, 2, 14));
+  expect(lab.last()).toEqual(manual);
+  expect(lab.helpers()).toHaveLength(1);
+});
+
+test("an approved Inbox lesson reaches the learner only after its source run finishes", async () => {
+  const question = "Go on?";
+  const entry = { title: "Cache isolation", appliesWhen: "For builds", body: "Keep the review cache separate." };
+  const lab = await setup({ think: (heard, step) => (step === "review" && heard.length === 1 ? { asks: [question] } : {}) });
+  const finished = await lab.run();
+  const pipe = take(await lab.services().pipelines["pipeline.save"](who, { project: lab.site, yaml: pipeline(agent("review", "    knowledge: suggest\n")) }, lab.next())).id;
+  const pending = lab.run(pipe);
+  await lab.until(() => lab.store.read((tx) => tx.table("asks").get(askIdOf(question))?.state === "open"));
+  const shim = [...lab.runner.shims.values()][0];
+  if (!shim) throw new Error("No shim");
+  const call = id<"knowledge">().parse(lab.clock.newId());
+  shim.emit({ is: "remember", call, delivery: call, text: entry });
+  await lab.until(() => !!lab.store.read((tx) => tx.table("knowledge_items").get(call)));
+  expect(await lab.inbox()).toMatchObject([{ id: call, state: "suggested" }]);
+  take(await lab.services().knowledge["knowledge.decide"](who, { items: [{ id: call, version: 1 }], decision: "approve" }, lab.next()));
+  const before = await learningEvidence(lab, lab.site, 0, () => true);
+  expect(before?.runs).toEqual([finished]);
+  expect(before?.text).not.toContain(entry.body);
+  take(await lab.services().inbox["inbox.answer"](who, { id: askIdOf(question), text: "Go on." }, lab.next()));
+  const source = await pending;
+  const after = await learningEvidence(lab, lab.site, before?.through ?? 0, () => true);
+  expect(after?.runs).toEqual([source]);
+  expect(after?.text).toContain(entry.body);
 });
 
 test("hostile repaired log is data, masked, and isolated; learning is ordinary Inbox review with sources", async () => {
@@ -256,6 +304,12 @@ test.each(["off", "delete", "Stop everything", "restart", "sign-out"])("%s stops
   expect(await lab.inbox()).toEqual([]);
   if (stop !== "delete") expect(lab.last()).toMatchObject({ state: "failed" });
   if (stop === "restart") expect(await lab.start()).toMatchObject({ ok: false });
+  if (stop === "off") {
+    lab.down();
+    lab.up();
+    expect((await lab.view()).settings.on).toBe(false);
+    expect(await lab.start()).toMatchObject({ ok: false });
+  }
 });
 
 test.each([true, false])("a quota turn retries once and keeps usage (known reset: %s)", async (known) => {

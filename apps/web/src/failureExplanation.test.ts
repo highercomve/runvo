@@ -114,6 +114,7 @@ test("explaining a failed step live and after reload at 390 px", async () => {
     state = { available: false, latest: { state: "done", answer: { cause, lines: ["error in build"], sure: "low", suggestion: { text: "Check the build.", diff } } } };
     signal();
     await panel.getByText(cause, { exact: true }).waitFor();
+    await panel.getByRole("list", { name: "Quoted log lines" }).getByRole("listitem").getByText("error in build", { exact: true }).waitFor();
     expect(await panel.locator("a, img").count()).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await panel.getByRole("button", { name: "Copy diff" }).click();

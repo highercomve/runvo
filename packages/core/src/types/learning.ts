@@ -27,7 +27,7 @@ export type LearningResult = {
   reason?: string;
 };
 
-export type LearningView = { settings: LearningSettings; defaultList?: string; nextAt?: number; last?: LearningResult };
+export type LearningView = { settings: LearningSettings; defaultList?: string; nextAt?: number; last?: LearningResult; lastRunAt?: number };
 export type LearningLog = { result: LearningResult; zone: string; log: LogLine[]; note?: string };
 
 const run = id<"run">();

@@ -80,7 +80,14 @@ test.each([360, 1400])(
             changed();
             return reply(null);
           case "/api/knowledge.learning_log":
-            return reply({ result: learning.last, zone: learning.settings.zone, log: [{ position: 0, at, stream: "out", text: "Reading the evidence." }] });
+            return reply({
+              result: learning.last,
+              zone: learning.settings.zone,
+              log: [
+                { position: 0, at, stream: "out", text: "Reading ", lineEnd: false },
+                { position: 1, at, stream: "out", text: "the evidence." },
+              ],
+            });
           case "/api/knowledge.search": {
             const query = inputs["knowledge.search"].parse(JSON.parse(url.searchParams.get("input") ?? "{}"));
             return reply({
@@ -134,7 +141,7 @@ test.each([360, 1400])(
       expect(await fits()).toBe(true);
       await card.getByRole("button", { name: "Open learning log" }).press("Enter");
       await page.getByRole("heading", { name: "Learning log" }).waitFor();
-      await page.getByText("Reading the evidence.", { exact: true }).waitFor();
+      await page.getByRole("list", { name: "Log lines", exact: true }).getByRole("listitem").getByText("Reading the evidence.", { exact: true }).waitFor();
       await page.getByText(`${finish} · Finished learning`).waitFor();
       expect(await fits()).toBe(true);
       await page.goto(new URL("/inbox", server.url).href);
@@ -144,6 +151,21 @@ test.each([360, 1400])(
       await bundle.getByText("Read 2 runs in Project Site.").waitFor();
       expect(await bundle.getByRole("button", { name: /Open run/ }).count()).toBe(2);
       expect(await fits()).toBe(true);
+      learning.lastRunAt = at;
+      learning.last = { at: at + 24 * 3_600_000, state: "skipped", runs: 0, suggestions: [], reason: "There are no new trusted runs or reviews to read." };
+      await page.goto(new URL(`/projects/${project}/knowledge`, server.url).href);
+      await card.getByText(`Last learning run ${finish}`, { exact: true }).waitFor();
+      await card.getByText("There are no new trusted runs or reviews to read.", { exact: true }).waitFor();
+      expect(await toggle.isChecked()).toBe(true);
+      await toggle.press("Space");
+      const save = card.getByRole("button", { name: "Save learning settings" });
+      const saved = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/knowledge.learning_save");
+      await save.press("Enter");
+      expect((await saved).ok()).toBe(true);
+      await page.reload();
+      await toggle.waitFor();
+      expect(await toggle.isChecked()).toBe(false);
+      expect(await now.isEnabled()).toBe(false);
     } finally {
       await browser.close();
       server.stop(true);

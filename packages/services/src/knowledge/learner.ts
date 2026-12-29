@@ -177,7 +177,7 @@ export const learnerActions: Make<Actions> = (ports, all) => {
         if (!allowed(tx, who, "knowledge.learning")) return denied();
         if (!projectOf(tx, project)) return missing();
         const row = tx.table("learners").get(project);
-        return ok({ settings: row?.settings ?? defaults, defaultList: defaultList(tx)?.id, nextAt: row?.nextAt, last: row?.last });
+        return ok({ settings: row?.settings ?? defaults, defaultList: defaultList(tx)?.id, nextAt: row?.nextAt, last: row?.last, lastRunAt: row?.lastStart });
       });
     },
     async "knowledge.learning_save"(who, { project, settings }) {

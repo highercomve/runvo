@@ -2,6 +2,7 @@ import type { StepView } from "@runvo/api";
 import type { ExecutionId, Result } from "@runvo/core";
 import { type Device, showHiddenChars } from "@runvo/screens";
 import { type ReactNode, useState } from "react";
+import { HelperLogLines } from "./HelperLogLines";
 
 export function FailureExplanation({
   view,
@@ -71,15 +72,7 @@ export function FailureExplanation({
           )}
           <p>Confidence: {answer.sure}</p>
           {latest.checkoutNote && <p>{showHiddenChars(latest.checkoutNote)}</p>}
-          {answer.lines.length > 0 && (
-            <ul aria-label="Quoted log lines" className="space-y-1">
-              {answer.lines.map((line) => (
-                <li key={line}>
-                  <code className="whitespace-pre-wrap">{showHiddenChars(line)}</code>
-                </li>
-              ))}
-            </ul>
-          )}
+          {answer.lines.length > 0 && <HelperLogLines label="Quoted log lines" lines={answer.lines.map((text) => ({ key: text, text }))} />}
           {answer.suggestion && (
             <>
               <h4 className="font-semibold">Suggested change</h4>

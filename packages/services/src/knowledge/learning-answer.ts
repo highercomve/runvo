@@ -68,7 +68,7 @@ export function saveLearning(tx: Tx, clock: Clock, session: Row<"learning_sessio
           (item) =>
             item?.state !== "in_use" ||
             (item.project_id !== project && item.project_id !== null) ||
-            !trustedSources(tx, item) ||
+            !trustedSources(tx, item, clock.now()) ||
             !input.lessons.some(({ id, version }) => item.id === id && item.version === version),
         )
       )

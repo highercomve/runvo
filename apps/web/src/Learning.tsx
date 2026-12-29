@@ -1,21 +1,23 @@
 import type { Client } from "@runvo/client";
-import type { ExecutionId, LearningResult, LearningSettings, LearningView, Problem, ProjectId } from "@runvo/core";
+import type { ExecutionId, LearningResult, LearningSettings, LearningView, LogLine, Problem, ProjectId } from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
 import { useState } from "react";
 import { PageShell, ProblemsList } from "./components";
+import { HelperLogLines } from "./HelperLogLines";
 import { useWatch } from "./useScreen";
 
 type Choice = LearningSettings["choice"];
 const timeOf = (value: number, timeZone?: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }).format(value);
 const labelOf = (choice: Choice) => (choice.kind === "default" ? "default" : choice.kind === "agent" ? `agent:${choice.agent}` : `${choice.kind}:${choice.name}`);
 
-function LearningResultText({ result, zone }: { result: LearningResult; zone?: string }) {
+function LearningResultText({ result, zone, lastRunAt }: { result: LearningResult; zone?: string; lastRunAt?: number }) {
   return (
     <div className="space-y-2 break-words" role="status">
       <p>
         {timeOf(result.at, zone)} ·{" "}
         {result.state === "running" ? "Learning in progress" : result.state === "done" ? "Finished learning" : result.state === "failed" ? "Learning failed" : "Learning skipped"}
       </p>
+      {result.state === "skipped" && lastRunAt !== undefined && <p>Last learning run {timeOf(lastRunAt, zone)}</p>}
       {result.reason && <p>{result.reason}</p>}
       <p>
         Read {result.runs} {result.runs === 1 ? "run" : "runs"}.{result.state === "done" && !result.suggestions.length && " No suggestions."}
@@ -133,7 +135,7 @@ function LearningForm({ client, project, view, onLog }: { client: Client; projec
       </form>
       {problems.length > 0 && <ProblemsList problems={problems} />}
       {view.nextAt !== undefined && <p className="text-sm">Next scheduled time {timeOf(view.nextAt, view.settings.zone)}</p>}
-      {last && <LearningResultText result={last} zone={view.settings.zone} />}
+      {last && <LearningResultText result={last} zone={view.settings.zone} lastRunAt={view.lastRunAt} />}
       {last?.id && (
         <button
           type="button"
@@ -161,6 +163,20 @@ export function LearningCard({ client, project, onLog }: { client: Client; proje
   );
 }
 
+function logLines(log: LogLine[]) {
+  const lines: { key: number; text: string }[] = [];
+  let line: (typeof lines)[number] | undefined;
+  for (const { position, text, lineEnd } of log) {
+    if (line) line.text += text;
+    else {
+      line = { key: position, text };
+      lines.push(line);
+    }
+    if (lineEnd !== false) line = undefined;
+  }
+  return lines;
+}
+
 export function LearningPage({ client, project, execution, onBack, onHome }: { client: Client; project: ProjectId; execution: ExecutionId; onBack: () => void; onHome: () => void }) {
   const log = useWatch(() => client.watch("knowledge.learning_log", { project, execution }), [client, project, execution]);
   return (
@@ -181,9 +197,9 @@ export function LearningPage({ client, project, execution, onBack, onHome }: { c
             <LearningResultText result={log.value.result} zone={log.value.zone} />
             {log.value.note && <p>{log.value.note}</p>}
             {log.value.log.length ? (
-              <pre className="card p-3 max-h-96 overflow-auto whitespace-pre-wrap break-all text-sm">
-                {log.value.log.map(({ text, lineEnd }) => showHiddenChars(text) + (lineEnd === false ? "" : "\n")).join("")}
-              </pre>
+              <div className="card p-3 max-h-96 overflow-auto text-sm">
+                <HelperLogLines label="Log lines" lines={logLines(log.value.log)} />
+              </div>
             ) : (
               <p>No log lines yet.</p>
             )}

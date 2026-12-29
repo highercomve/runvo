@@ -8,6 +8,8 @@ import { type Item, textOf, versionOf } from ".";
 
 const LIMIT = 60_000;
 type Run = Row<"runs">;
+type FinishedRun = Run & { end: number };
+const finished = (run: Run | undefined, now: number): run is FinishedRun => !!run && run.trust === "trusted" && !unfinished(run.state) && run.end !== undefined && run.end <= now;
 type Evidence = {
   at: number;
   runs: RunId[];
@@ -17,7 +19,7 @@ type Evidence = {
   failedAttempt?: AttemptId;
 };
 
-export function trustedSources(tx: ReadTx, item: Item, seen = new Set<KnowledgeId>()) {
+export function trustedSources(tx: ReadTx, item: Item, now: number, seen = new Set<KnowledgeId>()) {
   if (seen.has(item.id)) return [];
   seen.add(item.id);
   const runs = new Set<RunId>();
@@ -25,24 +27,19 @@ export function trustedSources(tx: ReadTx, item: Item, seen = new Set<KnowledgeI
   for (const ref of [proposal?.target_id, proposal?.other_id]) {
     if (!ref) continue;
     const target = tx.table("knowledge_items").get(ref);
-    const sources = target && trustedSources(tx, target, seen);
+    const sources = target && trustedSources(tx, target, now, seen);
     if (!sources) return;
     for (const run of sources) runs.add(run);
   }
   for (const version of tx.table("knowledge_versions").find({ item_id: item.id })) if (version.run_id) runs.add(version.run_id);
   for (const source of tx.table("knowledge_sources").find({ item_id: item.id, kind: "run" })) {
     const ref = id<"run">().safeParse(source.ref);
-    const run = ref.success ? tx.table("runs").get(ref.data) : undefined;
-    if (run?.trust !== "trusted") return;
-    runs.add(run.id);
+    if (!ref.success) return;
+    runs.add(ref.data);
   }
-  if ([...runs].some((run) => tx.table("runs").get(run)?.trust !== "trusted")) return;
+  if ([...runs].some((run) => !finished(tx.table("runs").get(run), now))) return;
   return [...runs];
 }
-
-type FinishedRun = Run & { end: number };
-const finished = (run: Run | undefined, project: ProjectId, now: number): run is FinishedRun =>
-  !!run && run.project === project && run.trust === "trusted" && !unfinished(run.state) && run.end !== undefined && run.end <= now;
 
 function firstRepair(run: FinishedRun, candidates: FinishedRun[] = []) {
   let start = 0;
@@ -103,13 +100,14 @@ function ownerAnswer(tx: ReadTx, run: Run, ask: Row<"asks">) {
 }
 
 function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
+  const finishedHere = (run: Run | undefined): run is FinishedRun => finished(run, now) && run.project === project;
   const recent = tx.learningRuns(project, since, now);
-  const runs = recent.filter((run) => finished(run, project, now));
+  const runs = recent.filter(finishedHere);
   const byId = new Map(runs.map((run) => [run.id, run]));
   const getRun = (id: RunId | undefined) => {
     if (!id) return;
     const run = byId.get(id) ?? tx.table("runs").get(id);
-    if (!finished(run, project, now)) return;
+    if (!finishedHere(run)) return;
     byId.set(id, run);
     return run;
   };
@@ -146,7 +144,7 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
     const succeeded = new Set(
       group.flatMap((run) => [...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt.state]))].filter(([, state]) => state === "succeeded").map(([step]) => step)),
     );
-    const older = succeeded.size ? tx.learningRuns(project, -Infinity, since, pipeline).filter((run) => finished(run, project, now)) : [];
+    const older = succeeded.size ? tx.learningRuns(project, -Infinity, since, pipeline).filter(finishedHere) : [];
     const history = [...group, ...older].sort((a, b) => a.end - b.end || a.begin - b.begin || a.id.localeCompare(b.id));
     const successes = new Map<string, typeof runs>();
     for (const run of history) {
@@ -188,7 +186,7 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
     if (decision.decision !== "reject" && decision.decision !== "edit" && !(decision.decision === "approve" && decision.version > 1)) continue;
     const item = items.get(decision.item_id);
     if (item?.project_id !== project) continue;
-    const sourceRuns = trustedSources(tx, item);
+    const sourceRuns = trustedSources(tx, item, now);
     if (!sourceRuns?.length) continue;
     const sources = sourceRuns.map(getRun);
     if (sources.some((run) => !run)) continue;
@@ -213,7 +211,7 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
     for (const scope of [project, null]) {
       for (const item of items.find({ project_id: scope, state: "in_use" })) {
         if (item.kind === "idea") continue;
-        const sources = trustedSources(tx, item);
+        const sources = trustedSources(tx, item, now);
         if (!sources) {
           unsafe++;
           continue;
