@@ -108,6 +108,14 @@ describe("checkoutTemplate", () => {
     ).toThrow();
   });
 
+  test.each(["refs/pull/23/head", "refs/merge-requests/23/head"])("accepts the provider ref %s for pinned checkout", (ref) => {
+    const spec = makeSpec();
+    spec.env.RUNVO_GIT_PULL_REF = ref;
+    expect(checkoutTemplate(spec, "net", [], {}).Env).toContain(`RUNVO_GIT_PULL_REF=${ref}`);
+    spec.env.RUNVO_GIT_PULL_REF = "refs/heads/main";
+    expect(() => checkoutTemplate(spec, "net", [], {})).toThrow("provider pull request ref");
+  });
+
   test("isCommitSha accepts 40 and 64 lowercase hex only", () => {
     expect(isCommitSha(COMMIT)).toBe(true);
     expect(isCommitSha("b".repeat(64))).toBe(true);
@@ -121,6 +129,32 @@ describe("checkoutTemplate", () => {
     expect(parseSourceCheckResult([`{"commit":"${COMMIT}","onBranch":false}`])).toEqual({ commit: COMMIT, onBranch: false });
     expect(parseSourceCheckResult(["not json", '{"commit":"bad","onBranch":true}'])).toBeUndefined();
   });
+});
+
+test("checkout peels an annotated workspace tag and still requires the approved commit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "runvo-tag-"));
+  try {
+    const git = (args: string[]) => {
+      const result = Bun.spawnSync(["git", ...args], { cwd: dir });
+      if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    };
+    git(["init", "-q", "repo"]);
+    git(["-C", "repo", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "first"]);
+    const commit = git(["-C", "repo", "rev-parse", "HEAD"]);
+    git(["-C", "repo", "-c", "user.name=Test", "-c", "user.email=test@example.com", "tag", "-am", "Release", "v1"]);
+    const checkout = (name: string, approved: string) => {
+      const workspace = mkdtempSync(join(dir, name));
+      const shell = checkoutScript().replaceAll("/workspace", '"$WORKSPACE"').replaceAll("'protocol.file.allow=never'", "'protocol.file.allow=always'");
+      return Bun.spawnSync(["sh", "-ec", shell], {
+        env: { PATH: process.env.PATH, ...SAFE_GIT_ENV, WORKSPACE: workspace, RUNVO_GIT_URL: `file://${dir}/repo`, RUNVO_GIT_REF: "refs/tags/v1", RUNVO_GIT_COMMIT: approved },
+      });
+    };
+    expect(checkout("approved-", commit).exitCode).toBe(0);
+    expect(checkout("mismatch-", COMMIT).exitCode).toBe(4);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 async function runInDocker(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -249,6 +283,15 @@ EOF`,
         'if [ -d /workspace/.git/hooks ]; then echo "HOOKS_LEFT=true"; else echo "HOOKS_LEFT=false"; fi',
         // 5) script step lists the checked-out files from /workspace
         "echo \"STEP_LIST=$(ls -1 /workspace | tr '\\n' ',')\"",
+        "rm -rf /workspace/.git /workspace/file.txt",
+        'export RUNVO_GIT_PULL_REF="refs/pull/1/head"',
+        // The expected commit is still available on main, but the pull ref points elsewhere.
+        'if /bin/sh -e /tmp/checkout.sh >/dev/null 2>&1; then echo "MOVED_HEAD_ALLOWED=true"; else echo "MOVED_HEAD_ALLOWED=false"; fi',
+        "rm -rf /workspace/.git",
+        'export RUNVO_GIT_COMMIT="$FORK_SHA"',
+        "/bin/sh -e /tmp/checkout.sh",
+        'test "$(git -C /workspace rev-parse HEAD)" = "$FORK_SHA"',
+        'echo "FORK_CHECKED_OUT=true"',
       ].join("\n");
 
       const res = await runInDocker([
@@ -284,6 +327,8 @@ EOF`,
       expect(res.stdout).toContain("CHECKED_OUT=hello");
       expect(res.stdout).toContain("HOOKS_LEFT=false");
       expect(res.stdout).toContain("STEP_LIST=file.txt,");
+      expect(res.stdout).toContain("MOVED_HEAD_ALLOWED=false");
+      expect(res.stdout).toContain("FORK_CHECKED_OUT=true");
       const head = res.stdout
         .split("\n")
         .find((l) => l.startsWith("HEAD="))

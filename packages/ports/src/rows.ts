@@ -229,6 +229,12 @@ export interface Tables {
     githubRestoreRefetch?: true;
     githubTapped?: true;
     textReview?: true;
+    outsideEvent?: true;
+    outside?: { reason: string; overflow?: true };
+    pull?: { repository: number; number: number; commit: string; fork: boolean; push?: true; deliveryCommit?: string };
+    pullRef?: string;
+    outsideAgain?: { run: RunId; commit?: string; step?: StepName; button?: "restart_step" | "resume_run" | "resume_step"; basis: number };
+    outsideApproved?: true;
     textCheck?: { key: string; commit?: string };
     textConfirmed?: { snapshot: string; texts: Tables["confirmed_texts"][]; ref?: { key: string; commit: string } };
     githubRetried?: true;

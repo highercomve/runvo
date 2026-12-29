@@ -214,17 +214,17 @@ export async function gitlabFacts(
   const ids = new Set([event.sender.id]);
   const texts: EventText[] = [];
   const expected =
-    fresh && event.subject && !event.texts.some((text) => text.name === "body")
-      ? [...event.texts, { name: "body" as const, authorId: event.texts.find((text) => text.name === "title")?.authorId ?? 0, value: "" }]
+    (fresh || typeof lastEditors.body === "number") && event.subject && !event.texts.some((text) => text.name === "body")
+      ? [...event.texts, { name: "body" as const, authorId: event.texts.find((text) => text.name === "title")?.authorId ?? 0, value: undefined, edited: undefined }]
       : event.texts;
   for (const saved of expected) {
     const comment = saved.name === "comment";
     const item = comment ? note : parent;
     if (!parentVerified) continue;
-    const text = comment ? item.body : saved.name === "title" ? item.title : item.description;
+    const text = comment ? item.body : saved.name === "title" ? item.title : item.description === null && typeof lastEditors.body === "number" ? "" : item.description;
     const author = comment ? gitlabUserId(item.author) : record(item.author).id;
     if (fresh && saved.name === "body" && text === null) continue;
-    if (author !== saved.authorId || typeof text !== "string" || (!fresh && !(await sameText(text, saved.value, address, project.id, repository)))) {
+    if (author !== saved.authorId || typeof text !== "string" || (!fresh && saved.value !== undefined && !(await sameText(text, saved.value, address, project.id, repository)))) {
       if (fresh) return undefined;
       continue;
     }

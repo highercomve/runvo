@@ -1,5 +1,5 @@
 import type { RunDrawing, RunLine, RunView, StepLine, StepView } from "@runvo/api";
-import { type Actor, type Attempt, type Compiled, fixAnswer, id, repairPlan, resolveTools, runRules, type Step } from "@runvo/core";
+import { type Actor, type Attempt, type Caller, type Compiled, fixAnswer, id, repairPlan, resolveTools, runRules, type Step } from "@runvo/core";
 import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
 import { maskRunText } from "../connections";
@@ -7,6 +7,7 @@ import { unfinished } from "../projects";
 import { waitingForOf } from "../queue";
 import { spaceToFree } from "../retention";
 import { formatStartedBy } from "../triggers";
+import { canReadOutside } from "../triggers/text-review";
 import { approvalResults, lastThatRan } from "./change";
 import { explanationView, knownFailure, repairDefault } from "./explainer";
 
@@ -17,6 +18,13 @@ const SHOWN = 20_000;
 const IN_LIST = 200;
 
 type Run = Row<"runs">;
+
+export function runLineFor(who: Caller, tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
+  const line = runLine(tx, run, vault, knownHolders);
+  if (run.trust !== "untrusted" || canReadOutside(who)) return line;
+  const { title: _title, waitingFor: _waiting, ...state } = line;
+  return { ...state, progress: line.progress.map(({ name, state }) => ({ name, state })) };
+}
 
 const oneLine = (text: string) => text.trim().split("\n", 1)[0]?.slice(0, IN_LIST) ?? "";
 
@@ -366,6 +374,7 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
   return {
     ...runLine(tx, run, vault, undefined, mask),
     version: run.version,
+    ...(run.trust === "untrusted" && { outsideReason: start?.outside?.reason }),
     ...(start?.follows && { follows: start.follows }),
     ...(startedRuns.length && { startedRuns }),
     compiled: drawingOf(compiled),

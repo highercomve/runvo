@@ -69,7 +69,12 @@ export function checkoutScript(): string {
     ...askpassLines(),
     "git -c core.hooksPath=/dev/null init -q",
     `git ${flags} remote add origin "$URL"`,
-    `git ${flags} fetch --depth=1 --no-tags --no-recurse-submodules origin "$COMMIT"`,
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion
+    'FETCH_REF="${RUNVO_GIT_PULL_REF:-${RUNVO_GIT_REF:-$COMMIT}}"',
+    `git ${flags} fetch --depth=1 --no-tags --no-recurse-submodules origin "$FETCH_REF"`,
+    "FETCHED=FETCH_HEAD",
+    'if [ -n "$RUNVO_GIT_REF" ] && [ -z "$RUNVO_GIT_PULL_REF" ]; then FETCHED="FETCH_HEAD^{commit}"; fi',
+    'if [ "$(git rev-parse "$FETCHED")" != "$COMMIT" ]; then echo "fetched commit mismatch" >&2; exit 4; fi',
     `git ${flags} checkout --detach --force "$COMMIT"`,
     'HEAD="$(git rev-parse HEAD)"',
     'if [ "$HEAD" != "$COMMIT" ]; then echo "checked out commit mismatch" >&2; exit 4; fi',
@@ -194,6 +199,10 @@ export function checkoutTemplate(spec: LaunchSpec, network: string, mounts: Moun
   }
   if (spec.kind === "checkout") {
     const commit = spec.env.RUNVO_GIT_COMMIT ?? "";
+    const pullRef = spec.env.RUNVO_GIT_PULL_REF;
+    const ref = spec.env.RUNVO_GIT_REF;
+    if (pullRef !== undefined && !/^refs\/(pull|merge-requests)\/[1-9][0-9]*\/head$/.test(pullRef)) throw new Refused(400, "Checkout requires a provider pull request ref.");
+    if (ref !== undefined && !isValidGitRef(ref)) throw new Refused(400, "Checkout requires a valid ref.");
     if (!isCommitSha(commit)) throw new Refused(400, "Checkout requires an exact commit SHA.");
     if (spec.limits.seconds > CHECKOUT_MAX_SECONDS) throw new Refused(400, "Checkout timeout exceeds 15 minutes.");
   } else {

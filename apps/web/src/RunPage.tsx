@@ -498,6 +498,7 @@ export function RunPage({
   onOpenPipeline,
   onOpenIdea,
   onOpenRun,
+  onReview,
   onOpenAgents,
   onOpenTools,
 }: {
@@ -511,6 +512,7 @@ export function RunPage({
   onOpenIdea?: (idea: { id: c.KnowledgeId; project: c.ProjectId | null }) => void;
   onOpenPipeline?: (project: c.ProjectId, pipeline: c.PipelineId) => void;
   onOpenRun?: (id: c.RunId) => void;
+  onReview?: (id: string) => void;
   onOpenAgents?: () => void;
   onOpenTools?: () => void;
 }) {
@@ -530,6 +532,7 @@ export function RunPage({
       openRunView(client, device, runId, {
         onNewRun: (newRunId) => onOpenRunRef.current?.(newRunId),
         onChecking: (id) => restartCheck.start(id),
+        onReview,
         onBusy: setBusy,
         onStopping: setStopping,
       }),
@@ -695,7 +698,7 @@ export function RunPage({
             <p className="text-sm" style={{ color: "var(--muted)" }}>
               Started by {run.startedBy.startsWith("schedule ") ? `the ${showHiddenChars(run.startedBy)}` : showHiddenChars(run.startedBy)} · {words.time(run.begin, Date.now())}
               {run.end !== undefined ? ` · took ${formatDuration(run.begin, run.end)}` : ""} · v{run.version}
-              {run.trust !== "trusted" ? ` · ${run.trust}` : ""}
+              {run.trust === "untrusted" ? " · From outside" : run.trust === "run_as_trusted" ? " · Run as trusted" : ""}
             </p>
           </div>
           {runButtons.length > 0 ? (
@@ -706,6 +709,8 @@ export function RunPage({
             </div>
           ) : null}
         </div>
+
+        {run.outsideReason ? <p className="text-sm break-words">{showHiddenChars(run.outsideReason)}</p> : null}
 
         {run.idea && onOpenIdea && (
           <button

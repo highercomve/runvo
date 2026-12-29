@@ -1,5 +1,5 @@
 import type { PipelineProposal, PipelineProposalStatus, PipelineView, RunLine } from "@runvo/api";
-import { type Actor, type Compiled, ok, type Pipeline, type PipelineId, type ProjectId, type ProposalId, pipelineText, refuse, type Value, WORKSPACE_LOGIN_WARNING } from "@runvo/core";
+import { type Caller, type Compiled, ok, type Pipeline, type PipelineId, type ProjectId, type ProposalId, pipelineText, refuse, type Value, WORKSPACE_LOGIN_WARNING } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import { copyModelLists } from "../agents/modelLists";
 import { checkAgentModel, mapSteps, resolveSavedAgents } from "../agents/saved";
@@ -7,7 +7,7 @@ import type { Make, Pipelines } from "../interfaces";
 import { allowsPipeline, allowsProject } from "../people";
 import { projectOf, unfinished } from "../projects";
 import { readyLogin } from "../runs/change";
-import { runLine } from "../runs/view";
+import { runLineFor } from "../runs/view";
 import { stopCheckingStarts } from "../starts/check";
 import { changed } from "../system";
 import { checkTools } from "../tools";
@@ -48,16 +48,16 @@ function pipelineOf(tx: ReadTx, id: PipelineId): Row<"pipelines"> | undefined {
   return row?.removedAt === undefined ? row : undefined;
 }
 
-function lastRunOf(tx: ReadTx, { id }: Row<"pipelines">, vault: Vault | undefined): RunLine | undefined {
+function lastRunOf(who: Caller, tx: ReadTx, { id }: Row<"pipelines">, vault: Vault | undefined): RunLine | undefined {
   const run = tx.table("runs").find({ pipeline: id }, { limit: 1 })[0];
-  return run && runLine(tx, run, vault);
+  return run && runLineFor(who, tx, run, vault);
 }
 
 /** `shown`: an older version, with its own name and images. */
-function view(tx: ReadTx, row: Row<"pipelines">, vault: Vault | undefined, shown?: Row<"pipeline_versions">): PipelineView {
+function view(who: Caller, tx: ReadTx, row: Row<"pipelines">, vault: Vault | undefined, shown?: Row<"pipeline_versions">): PipelineView {
   const newest = tx.table("pipeline_versions").get(versionId(row.id, row.version));
   const { version, images } = shown ?? { version: row.version, images: newest?.images ?? {} };
-  const lastRun = lastRunOf(tx, row, vault);
+  const lastRun = lastRunOf(who, tx, row, vault);
   const savedInputs = savedInputsOf(tx, row.id).map(({ name, values }) => ({
     name,
     values,
@@ -149,7 +149,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
 
   function save(
     tx: Tx,
-    by: Actor,
+    who: Caller,
     project: ProjectId,
     yaml: string,
     compiled: Compiled,
@@ -157,6 +157,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
     modelLists: NonNullable<Row<"pipeline_versions">["modelLists"]>,
     before?: Row<"pipelines">,
   ) {
+    const by = who.actor;
     const id = before?.id ?? (clock.newId() as PipelineId);
     const version = (before?.version ?? 0) + 1;
     const row = { id, project, name: compiled.pipeline.name, on: before?.on ?? true, version };
@@ -177,7 +178,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
     if (before) tx.table("pipelines").replace(before, row);
     else tx.table("pipelines").add(row);
     changed(tx, clock.now(), "pipelines", by);
-    return ok(view(tx, row, vault));
+    return ok(view(who, tx, row, vault));
   }
 
   return {
@@ -214,7 +215,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         if (!parsed.ok) return parsed;
         const checked = check(tx, before.project, parsed.value, before);
         if (!checked.ok) return checked;
-        const result = save(tx, who.actor, before.project, yaml, checked.value.compiled, checked.value.copies, checked.value.modelLists, before);
+        const result = save(tx, who, before.project, yaml, checked.value.compiled, checked.value.copies, checked.value.modelLists, before);
         tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "pipeline.save", about: id, allowed: true });
         return result;
       });
@@ -237,17 +238,17 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
             .table("pipelines")
             .find({ ...(project && { project }) })
             .filter((row) => row.removedAt === undefined && allowsProject(who, row.project) && allowsPipeline(who, row.id) && (!next || row.id < next));
-          const items = rows.slice(0, PAGE).map((row) => view(tx, row, vault));
+          const items = rows.slice(0, PAGE).map((row) => view(who, tx, row, vault));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
       );
     },
-    async "pipeline.get"(_who, { id, version }) {
+    async "pipeline.get"(who, { id, version }) {
       return store.read((tx) => {
         const row = pipelineOf(tx, id);
         const found = row && tx.table("pipeline_versions").get(versionId(id, version ?? row.version));
-        return row && found ? ok({ ...view(tx, row, vault, found), yaml: found.yaml }) : missing();
+        return row && found ? ok({ ...view(who, tx, row, vault, found), yaml: found.yaml }) : missing();
       });
     },
     async "pipeline.check"(_who, { project, id, yaml }) {
@@ -345,7 +346,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
           const checked = check(tx, row.project, read.value, before);
           if (!checked.ok) return checked;
           const { compiled, copies, modelLists } = checked.value;
-          const saved = save(tx, who.actor, row.project, input.yaml ?? row.yaml, compiled, copies, modelLists, before);
+          const saved = save(tx, who, row.project, input.yaml ?? row.yaml, compiled, copies, modelLists, before);
           if (!saved.ok) return saved;
           decided = { ...row, state: "saved", savedPipeline: saved.value.id, savedVersion: saved.value.version };
         }
@@ -364,7 +365,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         if (before && before.version !== basedOn) return refuse("changed_meanwhile", "Somebody saved this pipeline meanwhile. Load it again.");
         const checked = check(tx, project, parsed.value, before);
         if (!checked.ok) return checked;
-        return save(tx, who.actor, project, yaml, checked.value.compiled, checked.value.copies, checked.value.modelLists, before);
+        return save(tx, who, project, yaml, checked.value.compiled, checked.value.copies, checked.value.modelLists, before);
       });
     },
     async "pipeline.delete"(who, { id }) {
@@ -454,7 +455,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         tx.table("settings").remove(key);
         if (current.length > 0) tx.table("settings").add({ id: key, value: current });
         changed(tx, clock.now(), "pipelines", who.actor);
-        return ok(view(tx, row, vault));
+        return ok(view(who, tx, row, vault));
       });
     },
   };

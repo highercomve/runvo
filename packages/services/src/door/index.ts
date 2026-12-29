@@ -103,12 +103,12 @@ function aboutOf(action: Action, input: unknown): string {
 }
 
 /** Resolve the actual target before checking a key's scope. */
-function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "project" | "pipeline"> {
+function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "project" | "pipeline"> & { outside?: boolean } {
   const fields = new Map<string, unknown>(Object.entries(input));
   const id = String(fields.get("id"));
   const ofRun = (run: RunId | undefined) => {
     const row = run && tx.table("runs").get(run);
-    return row ? { project: row.project, pipeline: row.pipeline } : {};
+    return row ? { project: row.project, pipeline: row.pipeline, outside: row.trust === "untrusted" } : {};
   };
   const ofPipeline = (pipeline: PipelineId | undefined) => {
     const row = pipeline && tx.table("pipelines").get(pipeline);
@@ -186,9 +186,15 @@ export const makeDoor: Make<Door> = (ports, all) => {
       record(who.caller, action, parsed.data, false);
       return refuse("not_allowed", "The owner chooses whether to send the answer again on the run page.");
     }
+    const privateRun = subjectTarget.outside && action !== "run.inspect" && action !== "run.page";
+    if (privateRun && (who.caller.key || (who.caller.entry !== "app" && who.caller.entry !== "public_app"))) {
+      record(who.caller, action, parsed.data, false);
+      return refuse("not_allowed", "The owner must review this untrusted run in the app.");
+    }
     const subject = { ...subjectTarget, ...(typeof button === "string" && { fields: [button] }) };
     const verdict = accessRules.can(who.caller, action, subject);
     const needsSession =
+      privateRun ||
       button === "explain_failure" ||
       button === "stop_explanation" ||
       button === "fix_failure" ||

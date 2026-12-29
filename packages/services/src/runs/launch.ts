@@ -172,7 +172,7 @@ export function reuseCandidates(tx: ReadTx, run: Row<"runs">, attempt: Attempt):
 }
 
 function reuseFor(tx: ReadTx, run: Row<"runs">, step: ScriptStep, attempt: Attempt): LaunchSpec["reuse"] {
-  if (!step.reuse || attempt.resumeFrom) return undefined;
+  if (run.trust === "untrusted" || !step.reuse || attempt.resumeFrom) return undefined;
   return {
     files: step.reuse.files,
     project: run.project,
@@ -189,6 +189,7 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   const { facts, startKey, checkoutFile } = run;
   const step = facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
   if (!step || step.type === "approval") return refuse("invalid", "Only scripts and agents can run here.");
+  if (run.trust === "untrusted" && (step.type !== "script" || step.secrets?.length || step.tools?.length || execution.login)) return refuse("not_allowed", "This step cannot run from outside.");
   const program = programOf(tx, run, step, attempt, agents);
   if (program === "wait" || !program.ok) return program;
   const env = environment(step, facts);
