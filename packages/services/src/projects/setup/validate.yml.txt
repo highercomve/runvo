@@ -29,6 +29,7 @@ steps:
       GIVEN: "${{ inputs.definition }}"
       EVENT_REPOSITORY: "${{ inputs.event_repository }}"
       EVENT_BODY: "${{ inputs.event_body }}"
+      OWNER_ACCOUNT: __OWNER_ACCOUNT__
       COMMIT: "${{ inputs.commit }}"
     run: |
       set -eu
@@ -51,7 +52,20 @@ steps:
         if (!/^[a-f0-9]{40}$/.test(head.sha)) throw Error("GitHub did not verify the commits.");
         fs.writeFileSync("/tmp/branch", head.ref);
         fs.writeFileSync("/tmp/head", head.sha);
-        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, body: body ?? "", head: head.sha, main: process.argv[2], state }));
+        // What earlier validations of this pull request listed and found. Only their own reports count, not what a fixer says about itself.
+        const said = [];
+        for (let page = 1; !GIVEN; page++) {
+          const comments = await fetch(`__API__/issues/${PR}/comments?per_page=100&page=${page}`, { redirect: "error", headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
+          if (!comments.ok) throw Error(`GitHub answered ${comments.status} for the comments of pull request ${PR}.`);
+          const more = await comments.json();
+          for (const { user, body: text } of more) if (String(user?.id) === process.env.OWNER_ACCOUNT && String(text).startsWith("## Validation: ")) said.push(text.replace(/\r/g, ""));
+          if (more.length < 100) break;
+        }
+        const number = (id) => Number(id.slice(1));
+        const listed = [...(said.at(-1) ?? "").matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].sort(([, a], [, b]) => number(a) - number(b));
+        const earlier = listed.map(([, id, text]) => `${id}: ${text}`).join("\n") || "None. This is the first check.";
+        const found = said.slice(-3).flatMap((text) => text.split("### Not met\n")[1]?.split(/\n\n(?:### Unclear|<details>)/)[0].slice(0, 8000) ?? []).join("\n\n---\n\n") || "Nothing.";
+        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, earlier, found, body: body ?? "", head: head.sha, main: process.argv[2], state }));
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
       url=__REPO_URL__
@@ -113,6 +127,11 @@ __INSTALL__
       Never make up a name, a title or a number. How a dependency or operating system behaves by itself is a reason, not a requirement.
       For each one say how to prove it, preferably by running something.
 
+      An earlier check of the same work may already have a list, below. Then keep it: the same numbers and the same words. Take one out or change it only if the definition now decides otherwise. Add one, with the next free number, only if the definition asks for something that no line covers. Never split a line, and never say it more strictly.
+
+      The earlier list:
+      ${{ steps.fetch.output.earlier }}
+
       The definition:
       ${{ steps.fetch.output.definition }}
     output_schema:
@@ -148,6 +167,8 @@ __INSTALL__
           What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in. Say so.
           Follow decisions recorded in the project documentation.
           Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it in the evidence.
+          Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
+          What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
           A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is a remark in the evidence. Whether the detail itself works is judged where it was asked.
           Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
           Don't judge style, and don't report what wasn't asked. Don't fix anything.
@@ -156,6 +177,9 @@ __INSTALL__
 
           The requirements:
           ${{ steps.requirements.output }}
+
+          What earlier checks found:
+          ${{ steps.fetch.output.found }}
 
           The definition they come from:
           ${{ steps.fetch.output.definition }}
@@ -195,12 +219,17 @@ __INSTALL__
       - external_check: only the configured external check can show it, and a check in the repository does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
       - unclear: it can't be settled here. Say exactly what somebody must run.
       Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
+      Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
+      What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
       A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
       What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
       Fix nothing. Run the relevant project tests. Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
 
       The requirements:
       ${{ steps.requirements.output }}
+
+      What earlier checks found:
+      ${{ steps.fetch.output.found }}
 
       The first maker:
       ${{ steps.first.output }}
