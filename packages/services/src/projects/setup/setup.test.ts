@@ -45,6 +45,7 @@ test("inspection suggestions come from the root markers and declared scripts", (
     { names: ["requirements.txt", "pytest.ini"], target: ".git/runvo-python" },
     { names: ["go.mod"], target: ".git/runvo-go" },
     { names: ["Cargo.toml"], target: ".git/runvo-cargo" },
+    { names: ["build.zig"], target: ".git/runvo-python" },
     { names: ["Gemfile", ".rspec"], target: ".git/runvo-bundle" },
   ]) {
     const suggestion = suggestSetup(names, undefined);
@@ -52,6 +53,21 @@ test("inspection suggestions come from the root markers and declared scripts", (
     expect(suggestion.checks?.[0]?.command).toContain(target);
   }
   expect(suggestSetup(["random"], undefined)).toEqual({});
+  // Each of these was looked up on Docker Hub. Look a new one up too: denoland/deno has no tag "2".
+  const markers = ["bun.lock", "deno.json", "package.json", "pytest.ini", "go.mod", "Cargo.toml", "build.zig", "composer.json", "Gemfile", "pom.xml", "build.gradle", "Makefile"];
+  expect([...new Set(markers.map((name) => suggestSetup([name], undefined).image))]).toEqual([
+    "oven/bun:1",
+    "denoland/deno:debian",
+    "node:24",
+    "python:3.13",
+    "golang:1",
+    "rust:1",
+    "composer:2",
+    "ruby:3",
+    "maven:3-eclipse-temurin-21",
+    "gradle:8-jdk21",
+    "gcc:14",
+  ]);
 });
 
 async function projectFixture() {

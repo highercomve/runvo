@@ -10,7 +10,7 @@ export function suggestSetup(names: string[], manifest: unknown): SetupSuggestio
   const scripts = record(record(manifest).scripts);
   const has = (...options: string[]) => options.some((name) => files.has(name));
   if (has("bun.lock", "bun.lockb")) return { image: "oven/bun:1", install: "bun install --frozen-lockfile", checks: check(typeof scripts.test === "string" ? "bun run test" : "bun test") };
-  if (has("deno.json", "deno.jsonc", "deno.lock")) return { image: "denoland/deno:2", install: "deno install", checks: check("deno test") };
+  if (has("deno.json", "deno.jsonc", "deno.lock")) return { image: "denoland/deno:debian", install: "deno install", checks: check("deno test") };
   if (has("package.json")) {
     const manager = record(manifest).packageManager;
     const hasTests = typeof scripts.test === "string" && !scripts.test.includes("no test specified");
@@ -33,7 +33,13 @@ export function suggestSetup(names: string[], manifest: unknown): SetupSuggestio
     };
   if (has("go.mod")) return { image: "golang:1", install: 'GOPATH="$PWD/.git/runvo-go" go mod download', checks: check('GOPATH="$PWD/.git/runvo-go" go test ./...') };
   if (has("Cargo.toml")) return { image: "rust:1", install: 'CARGO_HOME="$PWD/.git/runvo-cargo" cargo fetch', checks: check('CARGO_HOME="$PWD/.git/runvo-cargo" cargo test') };
-  if (has("build.zig", "build.zig.zon")) return { image: "tensorush/ziglang:v0.15.1", checks: check("zig build test") };
+  // Zig publishes no image. This is its own package, with the compiler in it.
+  if (has("build.zig", "build.zig.zon"))
+    return {
+      image: "python:3.13",
+      install: "python -m pip install --target .git/runvo-python ziglang",
+      checks: check('PYTHONPATH="$PWD/.git/runvo-python" python -m ziglang build test'),
+    };
   if (has("composer.json")) return { image: "composer:2", install: "composer install", ...(has("phpunit.xml", "phpunit.xml.dist") && { checks: check("vendor/bin/phpunit") }) };
   if (has("Gemfile"))
     return { image: "ruby:3", install: 'BUNDLE_PATH="$PWD/.git/runvo-bundle" bundle install', ...(has(".rspec") && { checks: check('BUNDLE_PATH="$PWD/.git/runvo-bundle" bundle exec rspec') }) };
