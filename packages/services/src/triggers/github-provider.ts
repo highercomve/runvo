@@ -1,4 +1,4 @@
-import { type AuthorAnswer, type EventText, isCommitSha, isValidGitRef, type LastEditors, type WebhookEvent } from "@runvo/core";
+import { type AuthorAnswer, type EventText, exactJson, isCommitSha, isValidGitRef, type LastEditors, providerId, type WebhookEvent } from "@runvo/core";
 
 import { responseObject } from "@runvo/ports";
 import type { RepositoryDelivery, RepositoryEvent, RepositoryFacts } from "../interfaces";
@@ -42,8 +42,8 @@ export async function githubRepositoryId(address: string, path: string, token?: 
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    const repo = await responseObject(response);
-    return numericId(repo.id) ? repo.id : undefined;
+    const repo = await responseObject(response, exactJson);
+    return providerId(repo.id) ? repo.id : undefined;
   } catch {
     return undefined;
   }
@@ -93,7 +93,7 @@ export async function githubFacts(address: string, token: string, repository: st
         ...(body && { method: "POST", body: JSON.stringify(body) }),
       });
       if (response.status >= 500 || response.status === 429) unavailable();
-      return await responseObject(response);
+      return await responseObject(response, exactJson);
     } catch {
       unavailable();
       return {};
@@ -110,7 +110,7 @@ export async function githubFacts(address: string, token: string, repository: st
   if (repo.id !== event.repository.id) return undefined;
   const head = record(record(pull).head);
   const source = record(head.repo).id;
-  const sourceRepositoryId = typeof source === "number" ? source : undefined;
+  const sourceRepositoryId = providerId(source) ? source : undefined;
   const branch = typeof head.ref === "string" && isValidGitRef(head.ref) ? head.ref : undefined;
   const resolvedCommit = typeof head.sha === "string" && isCommitSha(head.sha) ? head.sha : undefined;
   const graphAnswer = record(graph);

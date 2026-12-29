@@ -409,6 +409,18 @@ export function RepositoryTriggerSection({
               {item.recovery?.fetched ?? 0}.
             </p>
             {item.recovery?.problem && <p role="status">{item.recovery.problem}</p>}
+            {item.recovery?.missing && (
+              <p role="status">
+                Webhook messages have been missing since {new Date(item.recovery.missing.since).toLocaleString()}.{item.recovery.missing.oversized && " A message was too large."}
+              </p>
+            )}
+            {item.recovery?.fetchedOnly && (
+              <p role="status">
+                {name} couldn't deliver {item.recovery.fetchedOnly.count} {item.recovery.fetchedOnly.count === 1 ? "message" : "messages"} since{" "}
+                {new Date(item.recovery.fetchedOnly.since).toLocaleString()}. Runvo fetched {item.recovery.fetchedOnly.count === 1 ? "it" : "them"}.{" "}
+                {item.recovery.fetchedOnly.rejected ? "Check the webhook URL and secret." : "Check the public address."}
+              </p>
+            )}
             {item.recovery?.gap && (
               <div role="status">
                 <p>

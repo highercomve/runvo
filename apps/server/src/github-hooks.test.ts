@@ -24,7 +24,7 @@ const value = <T>(result: Result<T>): T => {
 
 /** The tests use short numbers and one address. GitHub numbers deliveries with 19 digits, and its links name the repository by number. */
 const realForm = {
-  asked: (path: string) => path.replace("/repositories/1514421382/", "/repos/team/repo/").replace(/\/deliveries\/38623321014(\d{8})\//, (_, id) => `/deliveries/${Number(id)}/`),
+  asked: (path: string) => path.replace("/repositories/1514421382/", "/repos/team/repo/").replace(/\/deliveries\/38623321014(\d{8})(?=\/|$)/, (_, id) => `/deliveries/${Number(id)}`),
   request(request: Request) {
     const url = new URL(request.url);
     url.pathname = this.asked(url.pathname);
@@ -48,7 +48,7 @@ async function fixture(root: string, workspace = false) {
   let tokenUser = bob;
   let userUnavailable = false;
   let repoFailure = false;
-  let repositoryId = 5;
+  let repositoryId: number | string = 5;
   let unnamedEditor = false;
   let lastComment = "/run build";
   let head = commit(23);
@@ -75,7 +75,7 @@ async function fixture(root: string, workspace = false) {
           repoFailure = false;
           return new Response(null, { status: 502 });
         }
-        return Response.json({ id: repositoryId });
+        return new Response(`{"id":${repositoryId}}`);
       }
       if (path === "/api/v3/repos/team/repo/pulls/7") {
         return Response.json({ head: { ref: "feature", sha: head, repo: source ? { id: source } : null } });
@@ -246,7 +246,7 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
     failRepoOnce: () => {
       repoFailure = true;
     },
-    changeRepository: (id: number) => {
+    changeRepository: (id: number | string) => {
       repositoryId = id;
     },
     unnameEditor: () => {
@@ -1062,6 +1062,7 @@ test("a recovered GitHub comment uses the same Inbox review and a live redeliver
       const path = new URL(request.url).pathname;
       if (path === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
       if (path === `${recoveryPath}/8/deliveries`) return Response.json([{ id: 40, guid: delivery, delivered_at: new Date(f.clock.now() - 90 * minute).toISOString(), status_code: 502 }]);
+      if (request.method !== "POST") return new Response(null, { status: 404 });
       start = await f.accept(trigger.id, trigger.credential, body, "issue_comment", delivery);
       return new Response(null, { status: 202 });
     });
@@ -1299,6 +1300,232 @@ const recoveryPath = "/api/v3/repos/team/repo/hooks";
 const minute = 60_000;
 const day = 24 * hour;
 
+function githubDelivery(id: number, guid: string, at: number) {
+  return {
+    id,
+    guid,
+    delivered_at: new Date(at).toISOString(),
+    redelivery: false,
+    duration: 10,
+    status: "failed to connect",
+    status_code: 504,
+    event: "pull_request",
+    action: "opened",
+    installation_id: null,
+    repository_id: 5,
+  };
+}
+
+function githubDetail(delivery: Omit<ReturnType<typeof githubDelivery>, "action"> & { action: string | null }, url: string | undefined, payload: unknown, headers = {}) {
+  return {
+    ...delivery,
+    url,
+    request: { headers: { "X-Github-Delivery": delivery.guid, "X-Github-Event": delivery.event, "X-Github-Hook-Id": "8", ...headers }, payload },
+    response: { headers: {}, payload: null },
+  };
+}
+
+test.each(["valid", "record", "guid", "event", "other guid", "other event", "hook", "address", "duplicate header", "length"])("GitHub recovery reads a delivery detail (%s)", (variant) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = githubDelivery(40, f.clock.newId(), f.clock.now());
+    const body = f.pr(40);
+    const headerValue = f.clock.secret();
+    const calls: string[] = [];
+    f.setRecovery((request) => {
+      const path = new URL(request.url).pathname;
+      calls.push(`${request.method} ${path}`);
+      if (path === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (path === `${recoveryPath}/8/deliveries`) return Response.json([delivery]);
+      if (path !== `${recoveryPath}/8/deliveries/40`) return new Response(null, { status: 504 });
+      const headers = {
+        "X-Hub-Signature-256": headerValue,
+        ...(variant === "guid" && { "X-Github-Delivery": f.clock.newId() }),
+        ...(variant === "event" && { "X-Github-Event": "issues" }),
+        ...(variant === "hook" && { "X-Github-Hook-Id": "9" }),
+        ...(variant === "duplicate header" && { "x-github-delivery": delivery.guid }),
+        ...(variant === "length" && { "Content-Length": String(5 * 1024 * 1024 + 1) }),
+      };
+      return Response.json(
+        githubDetail(
+          { ...delivery, id: variant === "record" ? 41 : 40, guid: variant === "other guid" ? f.clock.newId() : delivery.guid, event: variant === "other event" ? "issues" : delivery.event },
+          variant === "address" ? "https://another.example" : trigger.address,
+          body,
+          headers,
+        ),
+      );
+    });
+    expect((await f.send(trigger.id, undefined, body, "pull_request", delivery.guid)).status).toBe(401);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(calls).toEqual([`GET ${recoveryPath}`, `GET ${recoveryPath}/8/deliveries`, `GET ${recoveryPath}/8/deliveries/40`]);
+    const starts = f.store.read((tx) => tx.table("start_requests").find());
+    if (variant !== "valid") {
+      expect(starts).toHaveLength(0);
+      expect((await f.list()).items[0]?.recovery?.missing).toMatchObject({ since: Date.parse(delivery.delivered_at) });
+      return;
+    }
+    const first = starts[0];
+    if (!first) throw new Error("The missed delivery was not saved.");
+    expect(f.authSeen.every(Boolean)).toBe(true);
+    expect(f.store.read((tx) => JSON.stringify([tx.table("triggers").find(), tx.table("trigger_events").find(), tx.table("audit").find()])).includes(headerValue)).toBe(false);
+    await f.dispatch(first.id);
+    expect(f.runs()).toHaveLength(1);
+    expect((await f.list()).items[0]?.recovery).toMatchObject({
+      fetched: 1,
+      fetchedOnly: { since: Date.parse(delivery.delivered_at), count: 1, rejected: false },
+    });
+    expect(await f.accept(trigger.id, trigger.credential, body, "pull_request", delivery.guid)).toBe(first.id);
+    await f.dispatch(first.id);
+    expect(f.runs()).toHaveLength(1);
+    expect((await f.list()).items[0]?.recovery?.fetchedOnly).toBeUndefined();
+  }),
+);
+
+test.each(["404", "no payload", "cut off", "unavailable"])("GitHub recovery checks the detail before choosing whether to resend (%s)", (answer) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = githubDelivery(41, f.clock.newId(), f.clock.now());
+    const calls: string[] = [];
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (pathname.endsWith("/deliveries")) return Response.json([delivery]);
+      calls.push(request.method);
+      if (request.method === "POST") return new Response(null, { status: 202 });
+      if (answer === "404" || answer === "unavailable") return new Response(null, { status: answer === "404" ? 404 : 502 });
+      const detail = githubDetail(delivery, trigger.address, null);
+      if (answer === "cut off") return new Response(JSON.stringify(detail).slice(0, -3));
+      return Response.json(detail);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(calls).toEqual(answer === "unavailable" ? ["GET"] : ["GET", "POST"]);
+    expect((await f.list()).items[0]?.recovery?.missing).toMatchObject({ since: Date.parse(delivery.delivered_at) });
+    expect(f.store.read((tx) => tx.table("start_requests").find())).toHaveLength(0);
+  }),
+);
+
+test.each(["filter", "repository", "fork", "credential", "oversized", "old", "paused"])("GitHub recovery applies the ordinary arrival checks (%s)", (scenario) =>
+  use(async (f) => {
+    const trigger = await f.save({ holdAfterMinutes: 15 });
+    const pause = (on: boolean) => f.services.system["system.pause"](f.who, { on, project: f.project }, f.req()).then(value);
+    if (scenario === "paused") await pause(true);
+    f.clock.pass(minute);
+    const delivery = githubDelivery(42, f.clock.newId(), f.clock.now());
+    if (scenario === "paused") {
+      f.clock.pass(minute);
+      await pause(false);
+    }
+    if (scenario === "old") f.clock.pass(16 * minute);
+    if (scenario === "fork") f.setSource(9);
+    const pr = f.pr(42, scenario === "filter" ? "closed" : "opened");
+    const payload = {
+      ...pr,
+      ...(scenario === "repository" && { repository: { ...pr.repository, full_name: "another/repo", html_url: `${f.address}/another/repo` } }),
+      pull_request: {
+        ...pr.pull_request,
+        ...(scenario === "credential" && { node_id: f.access }),
+        ...(scenario === "oversized" && { body: "é".repeat(5 * 512 * 1024) }),
+      },
+    };
+    const posts: string[] = [];
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (request.method === "POST") posts.push(pathname);
+      if (pathname === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (pathname.endsWith("/deliveries")) return Response.json([delivery]);
+      return Response.json(githubDetail(delivery, trigger.address, payload));
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toEqual([]);
+    const receipt = f.store.read((tx) => tx.table("start_requests").find()[0]?.id);
+    if (scenario === "oversized") {
+      expect(receipt).toBeUndefined();
+      expect((await f.list()).items[0]?.recovery?.missing?.oversized).toBe(true);
+      return;
+    }
+    if (!receipt) throw new Error("The delivery was not saved.");
+    await f.dispatch(receipt);
+    expect(f.runs()).toHaveLength(0);
+    if (scenario === "fork") expect(f.row(receipt)).toMatchObject({ state: "held", reason: "This pull request is from a fork." });
+    if (scenario === "old") expect(f.row(receipt)).toMatchObject({ state: "held", githubRecoveredAt: Date.parse(delivery.delivered_at) });
+    if (scenario === "paused") expect(f.row(receipt)).toMatchObject({ state: "held", reason: "Runvo was paused." });
+    if (scenario === "filter") expect(f.row(receipt)?.state).toBe("skipped");
+    if (scenario === "repository") expect(f.row(receipt)?.state).toBe("held");
+    if (scenario === "credential") {
+      const saved = f.store.read((tx) => tx.table("trigger_events").get(receipt));
+      expect(saved?.payload === undefined).toBe(true);
+      expect(saved?.problem).toBe("The event contains a credential and cannot be saved.");
+    }
+  }),
+);
+
+test("GitHub recovery checks after two minutes up to an hour and honors the API rate limit", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const start = f.clock.now();
+    let delivery = githubDelivery(40, f.clock.newId(), start);
+    let checks = 0;
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      const hook = { id: 8, config: { url: trigger.address } };
+      if (pathname === recoveryPath) return Response.json([hook]);
+      if (pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (pathname.endsWith("/deliveries")) {
+        checks++;
+        return Response.json([delivery]);
+      }
+      const headers = checks === 2 ? { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String((start + 8 * minute) / 1000) } : undefined;
+      return Response.json(githubDetail(delivery, trigger.address, f.pr(delivery.id)), { headers });
+    });
+    const tick = () => f.services.triggers.checkRepositoryHooks();
+    const advance = (minutes: number) => {
+      f.clock.pass(minutes * minute);
+      delivery = githubDelivery(delivery.id + 1, f.clock.newId(), f.clock.now());
+      return tick();
+    };
+    await tick();
+    await advance(1);
+    expect(checks).toBe(1);
+    await advance(1);
+    expect(checks).toBe(2);
+    await advance(5);
+    expect(checks).toBe(2);
+    await advance(1);
+    expect(checks).toBe(3);
+    expect((await f.list()).items[0]?.recovery?.fetchedOnly).toMatchObject({ since: start, count: 3 });
+    for (let elapsed = 10; elapsed <= 60; elapsed += 2) await advance(2);
+    expect(checks).toBe(29);
+    await advance(2);
+    expect(checks).toBe(29);
+    await advance(8);
+    expect(checks).toBe(30);
+  }));
+
+test("GitHub recovery rechecks the address before fetching from a cached hook", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = githubDelivery(40, f.clock.newId(), f.clock.now());
+    let moved = false;
+    const calls: string[] = [];
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      calls.push(pathname);
+      const hook = { id: 8, config: { url: moved ? "https://another.example/hook" : trigger.address } };
+      if (pathname === recoveryPath) return Response.json([hook]);
+      if (pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (pathname.endsWith("/deliveries")) return Response.json(moved ? [delivery] : []);
+      return Response.json(githubDetail(delivery, trigger.address, f.pr(40)));
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    calls.length = 0;
+    moved = true;
+    f.clock.pass(10 * minute);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(calls).toEqual([`${recoveryPath}/8/deliveries`, `${recoveryPath}/8`]);
+    expect(f.store.read((tx) => tx.table("start_requests").find())).toHaveLength(0);
+    expect((await f.list()).items[0]?.recovery?.problem).toContain("could not find this webhook");
+  }));
+
 test("webhook recovery uses GitHub cursor pages, signed redelivery, deduplication, filters and age holds", () =>
   use(async (f) => {
     const trigger = await f.save();
@@ -1335,10 +1562,10 @@ test("webhook recovery uses GitHub cursor pages, signed redelivery, deduplicatio
       return new Response(null, { status: 202 });
     });
     value(await f.services.door.handle(f.visitor, "trigger.check", { id: trigger.id }, f.req()));
-    expect(posts).toEqual([40, 15, 10]);
+    expect(posts).toEqual([10, 15, 40]);
     for (const receipt of received) await f.dispatch(receipt);
     expect(f.row(already)?.state).toBe("pending");
-    expect(received.map((receipt) => f.row(receipt)?.state)).toEqual(["started", "skipped", "held"]);
+    expect(received.map((receipt) => f.row(receipt)?.state)).toEqual(["held", "skipped", "started"]);
     const held = value(await f.services.door.handle(f.visitor, "start.held", { project: f.project, recovered: true }, f.req()));
     expect(held.items[0]?.canStart).toBe(true);
     expect(held.items[0]).toMatchObject({ about: "This arrived while Runvo was away. Start it?", recoveredAt: Date.parse(deliveries[4]?.delivered_at ?? "") });
@@ -1648,11 +1875,13 @@ test("webhook recovery ignores deliveries attempted while the trigger was off", 
     expect(f.reads()).toBe(2);
   }));
 
-test("webhook recovery stops asking for an oversized delivery after three attempts", () =>
+test.each(["available again", "expired"])("webhook recovery keeps fetching after three resends (%s)", (outcome) =>
   use(async (f) => {
     const trigger = await f.save();
-    const delivery = { id: 1, guid: f.clock.newId(), delivered_at: new Date(f.clock.now()).toISOString(), status_code: 413 };
+    const delivery = { ...githubDelivery(1, f.clock.newId(), f.clock.now()), status_code: 413 };
     let resends = 0;
+    let reads = 0;
+    let payloadAvailable = false;
     f.setRecovery((request) => {
       const path = new URL(request.url).pathname;
       if (path === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
@@ -1660,16 +1889,35 @@ test("webhook recovery stops asking for an oversized delivery after three attemp
         resends++;
         return new Response(null, { status: 202 });
       }
-      return Response.json(path.endsWith("/deliveries") ? [delivery] : { id: 8, config: { url: trigger.address } });
+      if (path === `${recoveryPath}/8`) return Response.json({ id: 8, config: { url: trigger.address } });
+      if (path.endsWith("/deliveries")) return Response.json(payloadAvailable ? [] : [delivery]);
+      reads++;
+      if (payloadAvailable) return Response.json(githubDetail(delivery, trigger.address, f.pr(1)));
+      return new Response(null, { status: 404 });
     });
     for (let i = 0; i < 6; i++) {
       await f.services.triggers.checkRepositoryHooks();
       f.clock.pass(10 * minute);
     }
     expect(resends).toBe(3);
-    expect((await f.list()).items[0]?.recovery?.problem).toContain("too large");
+    expect(reads).toBe(5);
+    expect((await f.list()).items[0]?.recovery?.missing?.oversized).toBe(true);
     expect(f.runs()).toHaveLength(0);
-  }));
+    if (outcome === "available again") {
+      payloadAvailable = true;
+      await makeServices(f.ports).triggers.checkRepositoryHooks();
+      expect(reads).toBe(6);
+      expect(resends).toBe(3);
+      expect(f.store.read((tx) => tx.table("start_requests").find())).toHaveLength(1);
+      expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 1 });
+      return;
+    }
+    f.clock.pass(3 * day);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(reads).toBe(5);
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ gap: { from: Date.parse(delivery.delivered_at) } });
+  }),
+);
 
 test("webhook recovery uses the original time when a recent GitHub attempt is a retry", () =>
   use(async (f) => {
@@ -2243,4 +2491,243 @@ test("a GitHub bot's text is shown for outside review", () =>
       texts: expect.arrayContaining([{ name: "title", value: subject.title, author: "ci[bot] (#123)", editor: null }]),
     });
     expect(card.basis).toBeDefined();
+  }));
+
+test.each([502, 404, 403])("a GitHub failure for one message (%i) leaves newer messages recoverable", (status) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const hook = { id: 8, config: { url: trigger.address } };
+    const failed = Array.from({ length: 8 }, (_, i) => githubDelivery(i + 1, f.clock.newId(), f.clock.now()));
+    const checked: number[] = [];
+    const resends: string[] = [];
+    f.clock.pass(minute);
+    const good = githubDelivery(40, f.clock.newId(), f.clock.now());
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([hook]);
+      if (pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (pathname.endsWith("/deliveries")) return Response.json([good, ...failed]);
+      if (request.method === "POST") {
+        resends.push(pathname);
+        return new Response(null, { status });
+      }
+      if (pathname.endsWith("/40")) return Response.json(githubDetail(good, trigger.address, f.pr(40)));
+      checked.push(Number(pathname.split("/").at(-1)));
+      return new Response(null, { status: status === 502 ? 502 : 404 });
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(checked).toHaveLength(8);
+    expect(resends).toHaveLength(status === 502 ? 0 : status === 404 ? 8 : 1);
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 1, missing: { since: Date.parse(failed[0]?.delivered_at ?? "") }, problem: undefined });
+    f.clock.pass(10 * minute);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(checked).toHaveLength(16);
+  }),
+);
+
+test.each([504, 401])("GitHub recovery reports the reason for failed delivery (%i)", (status) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = { ...githubDelivery(1, f.clock.newId(), f.clock.now()), status_code: status };
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (pathname.endsWith("/deliveries")) return Response.json([delivery]);
+      return Response.json(githubDetail(delivery, trigger.address, f.pr(40)));
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery?.fetchedOnly).toEqual({ since: f.clock.now(), count: 1, rejected: status === 401 });
+  }),
+);
+
+test("GitHub recovery remembers an ordinary arrival newer than the recovered delivery across restart", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = githubDelivery(1, f.clock.newId(), f.clock.now());
+    f.clock.pass(minute);
+    await f.accept(trigger.id, trigger.credential, f.pr(41));
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (pathname.endsWith("/deliveries")) return Response.json([delivery]);
+      return Response.json(githubDetail(delivery, trigger.address, f.pr(40)));
+    });
+    await makeServices(f.ports).triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 1, fetchedOnly: undefined });
+  }));
+
+test("a new burst of missed GitHub messages gets two-minute checks after a quiet day", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const hook = { id: 8, config: { url: trigger.address } };
+    let delivery = githubDelivery(1, f.clock.newId(), f.clock.now());
+    let checks = 0;
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([hook]);
+      if (pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (pathname.endsWith("/deliveries")) {
+        checks++;
+        return Response.json([delivery]);
+      }
+      return Response.json(githubDetail(delivery, trigger.address, f.pr(delivery.id)));
+    });
+    const tick = () => f.services.triggers.checkRepositoryHooks();
+    await tick();
+    f.clock.pass(day);
+    delivery = githubDelivery(2, f.clock.newId(), f.clock.now());
+    await tick();
+    f.clock.pass(2 * minute);
+    await tick();
+    expect(checks).toBe(3);
+  }));
+
+test("a GitHub rate reset before two minutes still waits for the next check", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = githubDelivery(1, f.clock.newId(), f.clock.now());
+    let checks = 0;
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (pathname.endsWith("/deliveries")) {
+        checks++;
+        return Response.json([delivery]);
+      }
+      return Response.json(githubDetail(delivery, trigger.address, f.pr(40)), { headers: { "retry-after": "60" } });
+    });
+    const tick = () => f.services.triggers.checkRepositoryHooks();
+    await tick();
+    f.clock.pass(minute);
+    await tick();
+    expect(checks).toBe(1);
+    f.clock.pass(minute);
+    await tick();
+    expect(checks).toBe(2);
+  }));
+
+test.each(["newer", "older"])("GitHub tries the %s attempt with a body and holds by the original delivery time", (available) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const hook = { id: 8, config: { url: trigger.address } };
+    const original = githubDelivery(1, f.clock.newId(), f.clock.now());
+    let retry: ReturnType<typeof githubDelivery> | undefined;
+    const reads: string[] = [];
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([hook]);
+      if (pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (pathname.endsWith("/deliveries")) return Response.json(retry ? (available === "newer" ? [retry] : [retry, original]) : [original]);
+      if (request.method === "POST") return new Response(null, { status: 202 });
+      reads.push(pathname);
+      const readable = retry && (available === "newer" ? retry : original);
+      return readable && pathname.endsWith(`/${readable.id}`) ? Response.json(githubDetail(readable, trigger.address, f.pr(40))) : new Response(null, { status: 404 });
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    f.clock.pass(available === "newer" ? 3 * day + minute : 2 * hour);
+    retry = { ...githubDelivery(2, original.guid, f.clock.now() - 2 * minute), redelivery: true, status_code: 202 };
+    await makeServices(f.ports).triggers.checkRepositoryHooks();
+    expect(reads).toEqual((available === "newer" ? [1, 2] : [1, 2, 1]).map((id) => `${recoveryPath}/8/deliveries/${id}`));
+    const receipt = f.store.read((tx) => tx.table("start_requests").find()[0]?.id);
+    if (!receipt) throw new Error("The alternate delivery was not saved.");
+    await f.dispatch(receipt);
+    expect(f.row(receipt)).toMatchObject({ state: "held", githubRecoveredAt: Date.parse(original.delivered_at) });
+    expect((await f.list()).items[0]?.recovery?.fetchedOnly).toMatchObject({ count: 1, since: Date.parse(original.delivered_at) });
+  }),
+);
+
+test("GitHub recovers a push with an exact 19-digit repository id", () =>
+  use(async (f) => {
+    const exact = "1514421382000000001";
+    f.changeRepository(exact);
+    const trigger = await f.save({ filter: { kinds: ["push"] }, paths: { revision: "repository.id" } });
+    const delivery = { ...githubDelivery(1, f.clock.newId(), f.clock.now()), event: "push", action: null };
+    const payload = { ...f.base, repository: { ...f.base.repository, id: exact }, ref: "refs/heads/feature", after: commit(40) };
+    const json = (value: unknown) => JSON.stringify(value).replace(`"${exact}"`, exact);
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (pathname.endsWith("/deliveries")) return Response.json([delivery]);
+      return new Response(json(githubDetail(delivery, trigger.address, payload)));
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    const receipt = f.store.read((tx) => tx.table("start_requests").find()[0]?.id);
+    if (!receipt) throw new Error("The recovered push was not saved.");
+    await f.dispatch(receipt);
+    expect(f.row(receipt)).toMatchObject({ state: "started", inputs: { revision: exact } });
+    expect(await f.accept(trigger.id, trigger.credential, json(payload), "push", delivery.guid)).toBe(receipt);
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test.each(["original", "address"])("GitHub recovery rechecks state before saving when the %s changes", (scenario) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = githubDelivery(1, f.clock.newId(), f.clock.now());
+    const body = f.pr(40);
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    f.setRecovery(async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (pathname.endsWith("/deliveries")) return Response.json([delivery]);
+      reading.resolve();
+      await release.promise;
+      return Response.json(githubDetail(delivery, trigger.address, body));
+    });
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const checked = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const check = f.services.triggers.checkRepositoryHooks();
+    await reading.promise;
+    const spy = spyOn(crypto.subtle, "digest").mockImplementation(async (algorithm, input) => {
+      if (typeof input === "object" && new TextDecoder().decode(input) === delivery.guid) {
+        checked.resolve();
+        await finish.promise;
+      }
+      return digest(algorithm, input);
+    });
+    release.resolve();
+    await Promise.race([checked.promise, check]);
+    spy.mockRestore();
+    try {
+      if (scenario === "address") f.setPublic("https://new-hook.example");
+      else {
+        const receipt = await f.accept(trigger.id, trigger.credential, body, "pull_request", delivery.guid);
+        // The receipt and event can expire independently of an in-flight scan.
+        f.store.change((tx) => {
+          tx.table("start_requests").remove(receipt);
+          tx.table("trigger_events").remove(receipt);
+        });
+      }
+    } finally {
+      finish.resolve();
+      await check;
+    }
+    expect(f.store.read((tx) => tx.table("start_requests").find())).toHaveLength(0);
+  }),
+);
+
+test("GitHub refuses a consistent detail whose GUID belongs to another pending delivery", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const hook = { id: 8, config: { url: trigger.address } };
+    const first = githubDelivery(1, f.clock.newId(), f.clock.now());
+    f.clock.pass(30_000);
+    const second = githubDelivery(2, f.clock.newId(), f.clock.now());
+    let both = false;
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === recoveryPath) return Response.json([hook]);
+      if (pathname === `${recoveryPath}/8`) return Response.json(hook);
+      if (pathname.endsWith("/deliveries")) return Response.json(both ? [second, first] : [second]);
+      if (pathname.endsWith("/1")) return Response.json(githubDetail({ ...first, guid: second.guid }, trigger.address, f.pr(40)));
+      return new Response(null, { status: 502 });
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery?.missing).toMatchObject({ since: Date.parse(second.delivered_at) });
+    both = true;
+    f.clock.pass(10 * minute);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(f.store.read((tx) => tx.table("start_requests").find())).toHaveLength(0);
+    expect((await f.list()).items[0]?.recovery?.missing).toMatchObject({ since: Date.parse(first.delivered_at) });
   }));

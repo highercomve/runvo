@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import type { TriggerView } from "@runvo/api";
 
 const project = "01900000-0000-7000-8000-000000000001";
 const pipeline = "01900000-0000-7000-8000-000000000002";
@@ -26,7 +27,7 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
   const recoveredAt = Date.UTC(2026, 11, 20, 9);
   let sequence = 0;
   const gap = { from: Date.UTC(2026, 11, 20), to: Date.UTC(2026, 11, 21) };
-  let recovery: { lastAt: number; fetched: number; gap?: typeof gap } | undefined;
+  let recovery: TriggerView["recovery"];
   const listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const encoder = new TextEncoder();
   const server = Bun.serve({
@@ -143,7 +144,7 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       connected = false;
       released = false;
       recovery = undefined;
-      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: "America/New_York" });
       await page.clock.install();
       const url = `http://127.0.0.1:${server.port}/projects/${project}/pipelines/${pipeline}`;
       await page.goto(url, { waitUntil: "domcontentloaded" });
@@ -185,10 +186,16 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       expect(await section.getByRole("button", { name: "Start held call" }).count()).toBe(0);
       expect(await section.getByRole("link", { name: "View run" }).getAttribute("href")).toBe(`/runs/${run}`);
       const nextCheckAt = gap.to + 60_000;
-      recovery = { lastAt: nextCheckAt, fetched: 2 };
+      recovery = { lastAt: nextCheckAt, fetched: 2, missing: { since: gap.from }, fetchedOnly: { since: recoveredAt, count: 2 } };
       await page.clock.fastForward(31_000);
       const checkedTime = await page.evaluate((at) => new Date(at).toLocaleString(), nextCheckAt);
       await section.getByText(`Last checked ${checkedTime}.`, { exact: false }).waitFor({ timeout: 3000 });
+      const times = await page.evaluate(({ from, at }) => [new Date(from).toLocaleString(), new Date(at).toLocaleString()], { from: gap.from, at: recoveredAt });
+      await section.getByText(`Webhook messages have been missing since ${times[0]}.`, { exact: true }).waitFor();
+      await section.getByText(`GitHub couldn't deliver 2 messages since ${times[1]}. Runvo fetched them. Check the public address.`, { exact: true }).waitFor();
+      recovery = { lastAt: nextCheckAt, fetched: 2, fetchedOnly: { since: recoveredAt, count: 1, rejected: true } };
+      await page.clock.fastForward(31_000);
+      await section.getByText(`GitHub couldn't deliver 1 message since ${times[1]}. Runvo fetched it. Check the webhook URL and secret.`, { exact: true }).waitFor();
       await page.goto(`http://127.0.0.1:${server.port}/inbox`, { waitUntil: "domcontentloaded" });
       const recovered = page.getByRole("region", { name: "Recovered messages" });
       const localTime = await page.evaluate((at) => new Date(at).toLocaleString(), recoveredAt);

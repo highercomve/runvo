@@ -309,7 +309,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
   const { store, clock } = ports;
   const http = makeHttp(ports, all);
   const repository = makeRepositoryHooks(ports, all);
-  const recovery = makeRecovery(ports, all);
+  const recovery = makeRecovery(ports, all, repository.recover);
   const view = (row: Row<"triggers">, tx?: ReadTx): TriggerView => {
     const address = repositoryHook(row.kind) && ports.publicHooksAddress ? ports.publicHooksAddress() : http.address;
     return {
