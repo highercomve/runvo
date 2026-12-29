@@ -355,3 +355,73 @@ test("only the latest 3 failed tries keep their files; an emergency takes the ol
   await tidyUp({ ...ports, backend: { ...ports.backend, usage: async () => ({ ...(await usage()), disk: "emergency" as const }) } });
   expect(kept()).toEqual([4, 5]);
 });
+
+test("reuse retention counts distinct runs of a newer layer and expires idle layers after fourteen days", async () => {
+  const ports = makePorts();
+  const { store, clock } = ports;
+  const at = clock.now();
+  store.change((tx) => {
+    const add = (id: FileId, savedAt: number, usedBy: RunId[]) =>
+      tx.table("generations").add({
+        id,
+        run: RUN,
+        step: "build",
+        execution: EXEC_1,
+        state: "published",
+        at: savedAt,
+        reuse: { project: PROJECT, pipeline: PIPELINE, key: id, bytes: 30, lastUsed: at, savedAt, usedBy },
+      });
+    add(FILE_1, at - DAY_MS, [RUN]);
+    add(FILE_2, at, [RUN, "01890000-0000-7000-8000-000000000005" as RunId]);
+  });
+  expect((await tidyUp(ports)).generationsRemoved).toBe(0);
+  store.change((tx) => {
+    const table = tx.table("generations");
+    const row = table.get(FILE_2);
+    if (!row?.reuse) throw new Error("The reusable layer is missing.");
+    table.replace(row, { ...row, reuse: { ...row.reuse, usedBy: [...row.reuse.usedBy, "01890000-0000-7000-8000-000000000006" as RunId] } });
+  });
+  expect((await tidyUp(ports)).generationsRemoved).toBe(1);
+  expect(store.read((tx) => tx.table("generations").get(FILE_1)?.state)).toBe("removed");
+  clock.pass(14 * DAY_MS - 1);
+  expect((await tidyUp(ports)).generationsRemoved).toBe(0);
+  clock.pass(1);
+  expect((await tidyUp(ports)).generationsRemoved).toBe(1);
+  expect(store.read((tx) => tx.table("generations").get(FILE_2)?.state)).toBe("removed");
+});
+
+test.each(["low", "emergency"] as const)("reuse frees unpinned layers at %s and keeps an expired layer pinned by another run", async (disk) => {
+  const ports = makePorts();
+  const { store, clock, backend } = ports;
+  const at = clock.now();
+  const reader = "01890000-0000-7000-8000-000000000005" as RunId;
+  const attempt = "01890000-0000-7000-8000-000000000101" as AttemptId;
+  store.change((tx) => {
+    const run = twoStepRun([{ id: attempt, step: "build" as StepName, epoch: 1, tries: 0, state: "succeeded", quiet: true, held: false, files: FILE_3 }], "running", reader);
+    tx.table("runs").add(run);
+    tx.table("generations").add({ id: FILE_3, run: reader, layer: FILE_1, step: "build", execution: EXEC_2, state: "published", at });
+    for (const [file, lastUsed] of [
+      [FILE_1, at - 14 * DAY_MS],
+      [FILE_2, at],
+    ] as const) {
+      tx.table("generations").add({
+        id: file,
+        run: RUN,
+        step: "build",
+        execution: EXEC_1,
+        state: "published",
+        at: lastUsed,
+        reuse: { project: PROJECT, pipeline: PIPELINE, key: file, bytes: 30, lastUsed, savedAt: lastUsed, usedBy: [RUN] },
+      });
+    }
+  });
+  const tidy = () => tidyUp({ ...ports, backend: { ...backend, delete_files: backend.delete_files, usage: async () => ({ ...(await backend.usage()), disk }) } });
+  const row = (file: FileId) => store.read((tx) => tx.table("generations").get(file));
+  expect((await tidy()).generationsRemoved).toBe(1);
+  expect(row(FILE_2)?.state).toBe("removed");
+  expect(row(FILE_1)).toMatchObject({ state: "published", reuse: { retired: true } });
+  expect((await tidy()).generationsRemoved).toBe(0);
+  store.change((tx) => tx.table("runs").remove(reader));
+  expect((await tidy()).generationsRemoved).toBe(2);
+  expect(row(FILE_1)?.state).toBe("removed");
+});

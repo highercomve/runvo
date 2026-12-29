@@ -11,14 +11,19 @@ workspace:
   repo: "https://github.com/highercomve/runvo"
   ref: main
 steps:
+  - id: commit
+    type: script
+    workspace: read_only
+    image: "node:24"
+    run: git rev-parse HEAD | tr -d "\n" > "$RUNVO_OUTPUT"
   - id: install
     type: script
     image: "node:24"
+    reuse: { files: [bun.lock, package.json, "packages/*/package.json", "apps/*/package.json", tests/fakes/package.json] }
     run: |
       set -eu
-      git rev-parse HEAD | tr -d "\n" > "$RUNVO_OUTPUT"
       npm install --loglevel error --prefix /tmp/bun bun@1.5.0
-      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile
+      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
   - id: build
     type: agent
     pick_from: building
@@ -40,7 +45,7 @@ steps:
     image: "node:24"
     env:
       GIT_OPTIONAL_LOCKS: "0"
-      BASE: "${{ steps.install.output }}"
+      BASE: "${{ steps.commit.output }}"
       REPORT: "${{ steps.build.output }}"
     run: |
       set -eu
@@ -136,7 +141,7 @@ steps:
   - id: patch
     type: script
     image: "node:24"
-    env: { BASE: "${{ steps.install.output }}" }
+    env: { BASE: "${{ steps.commit.output }}" }
     run: |
       set -eu
       git rev-parse --verify --quiet "$BASE^{commit}"
@@ -156,7 +161,7 @@ steps:
     secrets: [GITHUB_TOKEN]
     network: [github.com, api.github.com]
     env:
-      BASE: "${{ steps.install.output }}"
+      BASE: "${{ steps.commit.output }}"
       BRANCH: "${{ inputs.branch }}"
       TITLE: "${{ inputs.title }}"
       TASK: "${{ inputs.task }}"

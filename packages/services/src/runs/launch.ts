@@ -4,6 +4,7 @@ import {
   agentLeft,
   continuedOnError,
   envFits,
+  type FileId,
   fixAnswer,
   type Known,
   ok,
@@ -159,7 +160,31 @@ function programOf(tx: ReadTx, { pipeline, version, trust, approvedHosts }: Row<
   });
 }
 
-/** What the runner is asked to start. Made only from saved facts, so it is the same each time. "wait": the image is still being fetched. */
+export function reuseCandidates(tx: ReadTx, run: Row<"runs">, attempt: Attempt): Record<string, FileId> {
+  return Object.fromEntries(
+    attempt.refreshReuse
+      ? []
+      : tx
+          .table("generations")
+          .find({ step: attempt.step, state: "published" })
+          .flatMap(({ id, reuse }) => (reuse && reuse.project === run.project && !reuse.retired ? [[reuse.key, id]] : [])),
+  );
+}
+
+function reuseFor(tx: ReadTx, run: Row<"runs">, step: ScriptStep, attempt: Attempt): LaunchSpec["reuse"] {
+  if (!step.reuse || attempt.resumeFrom) return undefined;
+  return {
+    files: step.reuse.files,
+    project: run.project,
+    trusted: run.trust === "trusted",
+    definition: JSON.stringify(step, (_key, value: unknown) =>
+      value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : value,
+    ),
+    candidates: reuseCandidates(tx, run, attempt),
+  };
+}
+
+/** What the runner is asked to start. "wait": the image is still being fetched. */
 export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execution: Row<"executions">, agents?: AgentCatalog): Result<LaunchSpec> | "wait" {
   const { facts, startKey, checkoutFile } = run;
   const step = facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
@@ -181,7 +206,9 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   if (!memory || !milliseconds) return refuse("invalid", "The limits of this step can't be read.");
   // An agent that goes on in a new container has only what is left. Only what waits to be finished may have nothing left.
   const left = attempt.agent ? Math.max(1000, agentLeft(attempt.agent, { workMs: milliseconds }).milliseconds) : milliseconds;
+  const reuse = step.type === "script" ? reuseFor(tx, run, step, attempt) : undefined;
   return ok({
+    ...(reuse && { reuse }),
     owner: `${facts.id}/${step.id}`,
     epoch: attempt.epoch,
     execution: execution.id,

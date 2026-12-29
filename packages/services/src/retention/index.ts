@@ -84,6 +84,10 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
   const executionByAttempt = new Map<string, Row<"executions">>();
   // The newest one that worked has the files.
   for (const row of executions.toReversed()) if (row.agent === undefined || (row.facts && row.facts.state !== "never_started")) executionByAttempt.set(row.attempt, row);
+  for (const row of executions) {
+    if (row.filesGone || row.facts?.state === "never_started") continue;
+    for (const file of row.reuseCandidates ?? []) add(`reuse:${row.id}:${file}`, { file, by: row.id, reason: "input" });
+  }
 
   // Publishing and resume pins on attempts/executions.
   for (const attempt of facts.attempts) {
@@ -179,12 +183,44 @@ export async function tidyUp(ports: Pick<Ports, "store" | "backend" | "files" | 
     try {
       const generationIds = store.change((tx) => {
         const ids: FileId[] = [];
-        for (const generation of tx.table("generations").find()) {
+        const table = tx.table("generations");
+        const generations = table.find();
+        const pinned = new Set(
+          tx
+            .table("pins")
+            .find()
+            .filter((pin) => tx.table("runs").get(pin.run))
+            .map((pin) => pin.file),
+        );
+        const byId = new Map<string, Row<"generations">>(generations.map((generation) => [generation.id, generation]));
+        for (const file of pinned) {
+          const generation = byId.get(file);
+          if (generation?.lower) pinned.add(generation.lower);
+          if (generation?.layer) pinned.add(generation.layer);
+        }
+        const pressure = disk === "low" || disk === "emergency";
+        const newer = new Map<string, number>();
+        const stepKey = (step: string, pipeline: string) => `${pipeline}/${step}`;
+        for (const { step, reuse } of generations) {
+          if (!reuse || reuse.usedBy.length < 3) continue;
+          const key = stepKey(step, reuse.pipeline);
+          newer.set(key, Math.max(newer.get(key) ?? -Infinity, reuse.savedAt));
+        }
+        for (const generation of generations) {
           if (generation.state === "removing") {
             ids.push(generation.id);
             continue;
           }
-          if ((generation.state === "published" || generation.state === "taken_back") && (!tx.table("runs").get(generation.run) || !isPinned(tx, generation.id))) {
+          const { reuse, step } = generation;
+          const needed = pinned.has(generation.id);
+          if (reuse && !reuse.retired) {
+            if (reuse.lastUsed > now - 14 * DAY_MS && (newer.get(stepKey(step, reuse.pipeline)) ?? -Infinity) <= reuse.savedAt && (!pressure || needed)) continue;
+            if (needed) {
+              table.replace(generation, { ...generation, reuse: { ...reuse, retired: true } });
+              continue;
+            }
+          }
+          if ((generation.state === "published" || generation.state === "taken_back") && !needed) {
             tx.table("generations").replace(generation, { ...generation, state: "removing" });
             ids.push(generation.id);
           }

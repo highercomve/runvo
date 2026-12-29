@@ -944,7 +944,7 @@ export function RunPage({
                 {showHiddenChars(pickedStep.failureHelp)}
               </p>
             ) : pickedStep?.reason ? (
-              <p className="text-sm" style={{ color: pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
+              <p className="text-sm" style={{ color: pickedStep.state === "succeeded" || pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}

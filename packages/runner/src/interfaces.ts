@@ -1,6 +1,6 @@
 // The runner's own modules. It is the only program with the Docker socket.
 import type * as c from "@runvo/core";
-import type { LaunchSpec } from "@runvo/protocol";
+import type { LaunchSpec, PublishedWorkspace } from "@runvo/protocol";
 
 export type JournalRow = {
   execution: c.ExecutionId;
@@ -50,11 +50,11 @@ export interface Networks {
 export interface StepFiles {
   hasWorkspace(file: c.FileId): Promise<boolean>;
   /** The mounts of an execution: its own copy, output, artifacts, siblings, and private folders for `/tmp`, home and the image's volumes. */
-  prepare(spec: LaunchSpec, volumes: string[]): Promise<c.Result<{ mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[] }>>;
+  prepare(spec: LaunchSpec, volumes: string[]): Promise<c.Result<{ mounts: { volume: string; subpath: string; at: string; readOnly: boolean }[]; reused?: true }>>;
   /** Everything the step wrote is safely on disk. Noted together with "ended". */
   sync(execution: c.ExecutionId): Promise<void>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
-  publish(execution: c.ExecutionId, as: c.FileId): Promise<c.Result<{ hash: string }>>;
+  publish(execution: c.ExecutionId, as: c.FileId, reuse?: Record<string, c.FileId>): Promise<c.Result<PublishedWorkspace>>;
   takeBack(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   artifact(file: c.FileId): AsyncIterable<string>;

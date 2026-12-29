@@ -1,6 +1,6 @@
 // What the server asks of the runner.
 import type * as c from "@runvo/core";
-import { gitLabHost, id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, SKILL_NAME, skillFile, toolName } from "@runvo/core";
+import { gitLabHost, id, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, MAX_SKILL_PATH_BYTES, MAX_SKILLS, MEMORY_FILE_PATH, MEMORY_LIMIT, reuseFiles, SKILL_NAME, skillFile, toolName } from "@runvo/core";
 import { z } from "zod";
 import { explainerHosts } from "./agents";
 import type { ShimEvent, ShimLine } from "./shim";
@@ -55,6 +55,15 @@ export const launchSpec = z
     skills: sharedSkills.optional(),
     memories: sharedMemories.optional(),
     env: z.record(z.string(), z.string()),
+    reuse: z
+      .strictObject({
+        files: reuseFiles,
+        project: id<"project">(),
+        trusted: z.boolean(),
+        definition: z.string(),
+        candidates: z.record(hash, file),
+      })
+      .optional(),
     secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
     login: z.strictObject({ id: login, folder: z.string() }).optional(),
     tools: z
@@ -86,6 +95,9 @@ export const launchSpec = z
     spec.toolCheck ? spec.kind === "account_check" && spec.image === "helper" && spec.tools.length === 1 && !spec.login : !spec.tools.length || spec.kind === "agent" || spec.kind === "script",
   )
   .refine((spec) => !spec.footer || (!spec.toolCheck && spec.tools.length > 0 && (spec.kind === "agent" || spec.kind === "script")), { message: "A project footer needs a step with tools." })
+  .refine((spec) => !spec.reuse || (spec.kind === "script" && !spec.secrets.length && !spec.tools.length && !spec.files.readOnly && !spec.files.goOnWith && spec.files.from !== "none"), {
+    message: "Reuse needs a writable script step without secrets or tool logins.",
+  })
   .refine((spec) => !spec.skills || spec.kind === "agent", { message: "Only agent steps can have shared skills." })
   .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check" || (spec.kind === "account_check" && spec.toolCheck !== undefined), {
     message: 'Image "helper" is only allowed for checkout and source_check.',
@@ -155,6 +167,8 @@ export const signInSpec = z.union([
 ]);
 export type SignInSpec = z.infer<typeof signInSpec>;
 
+export type PublishedWorkspace = { hash: string; lower?: c.FileId; reuse?: { key: string; bytes: number } | { from: c.FileId; installed?: true } };
+
 /** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
 export interface RunnerRequests {
   launch(spec: LaunchSpec): Promise<
@@ -179,7 +193,7 @@ export interface RunnerRequests {
   usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; gitlabTools?: true; toolFooters?: true; locked?: string }>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   /** Files are safely on disk before this answers. */
-  publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch): Promise<c.Result<{ hash: string }>>;
+  publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch, reuse?: Record<string, c.FileId>): Promise<c.Result<PublishedWorkspace>>;
   /** Undoes `publish` when the result could not be saved. */
   take_back(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
@@ -224,7 +238,7 @@ export const runnerInputs = {
   release_live: z.tuple([z.string().min(1)]),
   usage: z.tuple([]),
   collect: z.tuple([execution]),
-  publish: z.tuple([execution, file, epoch]),
+  publish: z.tuple([execution, file, epoch, z.record(hash, file).optional()]),
   take_back: z.tuple([file, execution]),
   copy: z.tuple([file, execution]),
   delete_files: z.tuple([z.array(file)]),
@@ -245,6 +259,6 @@ export const runnerInputs = {
 /** HTTP over the runner's unix socket: `POST /<request>` with the parameters as a JSON array.
  *  An answer is JSON. `STREAMS` answer with one JSON value per line until they end. A refused parameter is status 400, anything unexpected 500 with `{ error }`. */
 export const RUNNER_SOCKET = "/run/runvo/runner.sock";
-export const RUNNER_PROTOCOL_VERSION = 4;
+export const RUNNER_PROTOCOL_VERSION = 5;
 export const RUNNER_PROTOCOL_HEADER = "x-runvo-protocol";
 export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_spool"];
