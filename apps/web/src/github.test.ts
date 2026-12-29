@@ -145,7 +145,7 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       released = false;
       recovery = undefined;
       const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: "America/New_York" });
-      await page.clock.install();
+      await page.clock.install({ time: recoveredAt + 2 * 3_600_000 });
       const url = `http://127.0.0.1:${server.port}/projects/${project}/pipelines/${pipeline}`;
       await page.goto(url, { waitUntil: "domcontentloaded" });
       const section = page.getByRole("region", { name: "GitHub" });
@@ -194,8 +194,8 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       await section.getByText(`Webhook messages have been missing since ${missingSince}.`, { exact: true }).waitFor();
       await section.getByText("GitHub couldn't deliver 3 messages since 14:16. Runvo fetched them. Check the public address.", { exact: true }).waitFor({ timeout: 3000 });
       recovery = { lastAt: nextCheckAt, fetched: 2, fetchedOnly: { since: recoveredAt, count: 1, rejected: true } };
-      await page.clock.fastForward(31_000);
-      await section.getByText("GitHub couldn't deliver 1 message since 14:16. Runvo fetched it. Check the webhook URL and secret.", { exact: true }).waitFor({ timeout: 3000 });
+      await page.clock.fastForward(24 * 3_600_000);
+      await section.getByText("GitHub couldn't deliver 1 message since Dec 20, 14:16. Runvo fetched it. Check the webhook URL and secret.", { exact: true }).waitFor({ timeout: 3000 });
       await page.goto(`http://127.0.0.1:${server.port}/inbox`, { waitUntil: "domcontentloaded" });
       const recovered = page.getByRole("region", { name: "Recovered messages" });
       const localTime = await page.evaluate((at) => new Date(at).toLocaleString(), recoveredAt);
