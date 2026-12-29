@@ -176,6 +176,23 @@ test.concurrent("a script that handles a child's OOM still succeeds and keeps it
   expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: true }, result: "complete" });
 });
 
+test.concurrent("throwaway folders are deleted before the step's files are saved to the disk", async () => {
+  const lab = setUp();
+  const order: string[] = [];
+  const { sync, remove } = lab.files;
+  lab.files.sync = async (execution) => {
+    order.push("save");
+    await sync.call(lab.files, execution);
+  };
+  lab.files.remove = async (what) => {
+    if ("privateOnly" in what && what.privateOnly) order.push("delete");
+    await remove.call(lab.files, what);
+  };
+  const execution = lab.left("start_sent", "exited", {}, 0);
+  await over(await lab.boot(), execution);
+  expect(order.slice(0, 2)).toEqual(["delete", "save"]);
+});
+
 // The table "Journal, Docker, Action", line by line.
 test.concurrent("fenced, no start sent: quiet, and removed also when it appears later", async () => {
   const t = setUp();

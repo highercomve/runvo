@@ -574,7 +574,7 @@ dockerTest(
       const containers = makeContainers(configured, scratchImage);
       const files = makeStepFiles(configured, containers.helper);
       const first = { ...launch(), image: scratchImage, script: "touch /tmp/old; exec sleep 30" };
-      const next = { ...launch(), image: scratchImage, script: 'test -z "$(ls -A /tmp)" && grep -q " /tmp .* overlay .*volatile" /proc/self/mountinfo' };
+      const next = { ...launch(), image: scratchImage, script: 'test -z "$(ls -A /tmp)" && for at in /tmp /home/agent; do grep -q " $at .* overlay .*volatile" /proc/self/mountinfo || exit 1; done' };
       const privatePath = join(root, "attempts", first.execution, "private");
       try {
         const mounts = await prepareScratch(files, first);

@@ -46,6 +46,8 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
 
   async function finish(row: Entry, outcome: Outcome, signInEndedAt?: number): Promise<void> {
     let last: Outcome = outcome;
+    // The flush below covers the whole volume, and what is deleted before it never reaches the disk.
+    await files.remove({ execution: row.execution, privateOnly: true }).catch(() => {});
     for (let tries = 1; ; tries++) {
       try {
         await files.sync(row.execution);
