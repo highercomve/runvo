@@ -227,13 +227,13 @@ function CheckList({ field, screen, state }: StepProps & { field: "checks" | "va
 
 function Checks(props: StepProps) {
   const {
-    state: { choices, looked, busy },
+    state: { choices, looked, trusted, busy },
     screen,
   } = props;
   return (
     <>
       <button type="button" className="btn min-h-11 text-sm" onClick={() => void screen.look()}>
-        {busy === "look" ? "Looking…" : "Look at the repository"}
+        {busy === "look" ? "Looking…" : trusted || !choices.repository ? "Look at the repository" : "Trust this repository and look"}
       </button>
       <TextField label="Image" value={choices.image} change={(image) => screen.edit({ image })} />
       {looked && !choices.image && (
@@ -486,7 +486,7 @@ export function ProjectSetupPage({ client, project, device, onHome }: { client: 
                       type="button"
                       aria-current={id === step ? "step" : undefined}
                       disabled={Boolean(state.busy)}
-                      className="btn w-full min-h-11 flex flex-wrap justify-between gap-x-2 text-left text-sm aria-[current=step]:border-[var(--brand)] aria-[current=step]:bg-[var(--brand-soft)]"
+                      className="btn w-full min-h-11 flex flex-wrap justify-between! gap-x-2 text-left text-sm aria-[current=step]:border-[var(--brand)]! aria-[current=step]:bg-[var(--brand-soft)]!"
                       onClick={() => void screen?.go(id)}
                     >
                       <span>{name}</span>

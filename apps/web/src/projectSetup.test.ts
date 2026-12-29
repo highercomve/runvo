@@ -169,6 +169,7 @@ async function withSetup(
             return ok({ repos: trusted ? [repository] : [] });
           case "project.trusted_repos.set":
             trusted = true;
+            tell("projects");
             return ok({ repos: [repository] });
           case "notification.webhook_list":
             return ok({ addresses: [], pipelines: [], standby: false });
@@ -259,15 +260,15 @@ test("a new project goes through all six steps and follows a pending webhook", a
     expect(await page.getByRole("switch", { name: "Merge by itself when everything is proved" }).isChecked()).toBe(false);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     expect(calls).not.toContain("project.setup_look");
-    await page.getByRole("button", { name: "Look at the repository" }).click();
-    await page.getByText("Add this GitHub repository to the trusted list first.", { exact: true }).waitFor();
-    await page.getByRole("link", { name: "Manage trusted repositories" }).click();
-    await page.getByTestId("project-empty").getByRole("link", { name: "Set up" }).waitFor();
-    await page.getByLabel("Repository address", { exact: true }).fill(repository);
-    await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByText(repository, { exact: true }).waitFor();
-    await page.getByRole("link", { name: "Back to project setup" }).click();
-    await page.getByRole("button", { name: "Look at the repository" }).click();
+    const list = page.getByRole("navigation", { name: "Setup steps" });
+    expect(await list.getByRole("button").allTextContents()).toEqual(["RepositoryDone", "WorkDone", "ChecksNow", "ModelsDone", "NotificationsTo do", "SummaryTo do"]);
+    // It fades in.
+    await page.waitForFunction(() => {
+      const [now, other] = ['[aria-current="step"]', ":not([aria-current])"].map((which) => document.querySelector(`nav[aria-label="Setup steps"] button${which}`));
+      return now && other && getComputedStyle(now).backgroundColor !== getComputedStyle(other).backgroundColor;
+    });
+    await page.getByRole("button", { name: "Trust this repository and look" }).click();
+    await page.getByRole("button", { name: "Look at the repository" }).waitFor();
     await page.getByText("Runvo could not tell which image to use.").waitFor();
     await page.getByLabel("Image", { exact: true }).fill("node:24");
     await page.getByLabel("Check 1 name").fill("unit-tests");
@@ -282,6 +283,7 @@ test("a new project goes through all six steps and follows a pending webhook", a
     await page.getByRole("group", { name: "This browser" }).getByText("Failed").click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("heading", { name: "Permissions" }).waitFor();
+    expect(await page.getByText("Webhook pending", { exact: true }).count()).toBe(0);
     await page.getByRole("button", { name: "Set up", exact: true }).click();
     await page.getByRole("button", { name: "Set up again", exact: true }).waitFor();
     await page.getByText("Webhook pending", { exact: true }).waitFor();

@@ -303,6 +303,7 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
     const credentials = current?.options.credentials ?? [];
     const connection = current?.options.connections.some(({ name, address }) => name === choices.connection && (!choices.repository || address === originOf(choices.repository)));
     const report = saved ?? preview;
+    const trusted = Boolean(current?.options.repositories.some((address) => repoKey(address) === repoKey(choices.repository)));
     const unchangedWriter = current && ["credentials", "repository", "ownerAccountId"].every((field) => !Object.hasOwn(draft.edits, field));
     const writerNeed = current?.needs.find(({ part }) => part === "credentials");
     const credentialSelected = credentials.some((item) => credentialKey(item) === credentialKey(choices.credentials));
@@ -325,8 +326,12 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
           needs.push({ detail: "", destination: "login", label: choices.credentials?.kind === "login" && credentialSelected ? "Manage GitHub logins" : "Add a GitHub login" });
         }
       }
-      if (draft.step === "checks" && choices.repository && !current.options.repositories.some((address) => repoKey(address) === repoKey(choices.repository)))
-        needs.push({ detail: "Add the repository to the trusted list before looking at it.", destination: "trusted", label: "Manage trusted repositories" });
+      if (draft.step === "checks" && choices.repository && !trusted)
+        needs.push({
+          detail: "Runvo looks only at repositories you trust. This project's pipelines may then run their code with your secrets.",
+          destination: "trusted",
+          label: "Manage trusted repositories",
+        });
       if (draft.step === "models") need("models", "models", "Change or make a model list");
       if (draft.step === "notifications") {
         if (!current.needs.some(({ part, ready }) => part === "telegram" && ready)) need("telegram", "notifications", "Set up Telegram");
@@ -336,7 +341,8 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
       }
     }
     const complete: Record<SetupStep, boolean> = {
-      repository: Boolean(choices.repository && choices.baseBranch && connection && writing),
+      // Whose credential it is only comes out in the summary. A problem there leads back here.
+      repository: Boolean(choices.repository && choices.baseBranch && connection && (unchangedWriter ? writing : credentialSelected)),
       work: draft.progress.work === true || setupPipelines.some((role) => current?.pipelines[role]),
       checks: draft.progress.checks === true || Boolean(choices.checks?.length),
       models: Boolean(selected),
@@ -351,16 +357,23 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
     const existingPreview = validation?.status === "unchanged" || validation?.status === "skipped";
     const usingExisting = saved ? current !== inventoryAtSave : existingPreview;
     const webhook = usingExisting && liveTrigger ? existing : report?.webhook;
+    const stateOf = (id: SetupStep) => {
+      if (id === draft.step) return "Now";
+      if (problems[id]?.length) return "Missing";
+      if (draft.progress[id] === undefined && !complete[id]) return "To do";
+      return draft.progress[id] !== false && complete[id] ? "Done" : "Missing";
+    };
     return {
       inventory: loaded,
       step: draft.step,
-      steps: steps.map((step) => ({ ...step, state: step.id === draft.step ? "Now" : draft.progress[step.id] !== false && !problems[step.id]?.length && complete[step.id] ? "Done" : "Missing" })),
+      steps: steps.map((step) => ({ ...step, state: stateOf(step.id) })),
       choices,
       credentials,
       models: selected ? [...new Set(selected.levels.flat().map(({ model }) => model))] : [],
       needs,
       gitLab: /gitlab/i.test(choices.repository?.split("/")[2] ?? ""),
       looked: draft.looked,
+      trusted,
       browserEnabled: browser?.enabled ?? false,
       canStartFix: canStartFix(choices),
       canAddCheck: { checks: canAddCheck(choices, "checks"), validationChecks: canAddCheck(choices, "validationChecks") },
@@ -370,7 +383,8 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
       preview,
       saved,
       changes: report && current ? changeView(report, current, Boolean(saved)) : [],
-      webhook: draft.step === "summary" && report?.webhook ? webhook : undefined,
+      // Nothing is on its way to GitHub before the owner pressed "Set up".
+      webhook: draft.step === "summary" && report?.webhook && (usingExisting || saved || webhook?.state !== "pending") ? webhook : undefined,
     };
   }
 
@@ -582,6 +596,7 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
       if (busy) return;
       delete problems.repository;
       delete problems.checks;
+      const { trusted } = view.now();
       const { repository, connection, baseBranch } = view.now().choices;
       if (!repository?.trim()) {
         fail([{ code: "invalid", text: "Choose a GitHub repository first.", at: { field: "repository" } }], "repository");
@@ -589,6 +604,16 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
       }
       busy = "look";
       publish();
+      if (!trusted) {
+        const list = await client.call("project.trusted_repos.get", { project });
+        const added = list.ok ? await client.call("project.trusted_repos.set", { project, repos: [...list.value.repos, repository.trim()] }) : list;
+        if (closed) return;
+        if (!added.ok) {
+          busy = undefined;
+          fail(added.problems, "checks");
+          return;
+        }
+      }
       const result = await client.call("project.setup_look", { project, repository: repository.trim(), connection, branch: baseBranch || undefined });
       if (closed) return;
       busy = undefined;

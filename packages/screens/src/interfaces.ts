@@ -256,7 +256,7 @@ export type SetupChangeView = Omit<api.SetupChange, "id"> & {
 export type SetupScreenState = {
   inventory: Loaded<api.SetupState>;
   step: SetupStep;
-  steps: { id: SetupStep; name: string; question: string; state: "Done" | "Now" | "Missing" }[];
+  steps: { id: SetupStep; name: string; question: string; state: "Done" | "Now" | "Missing" | "To do" }[];
   choices: api.SetupChoices;
   credentials: NonNullable<api.SetupChoices["credentials"]>[];
   models: string[];
@@ -267,6 +267,8 @@ export type SetupScreenState = {
   canAddCheck: Record<"checks" | "validationChecks", boolean>;
   unchanged: boolean;
   looked: boolean;
+  /** Runvo looks only at repositories on the trusted list. */
+  trusted: boolean;
   busy?: "look" | "preview" | "save";
   problems: string[];
   preview?: api.SetupSave;

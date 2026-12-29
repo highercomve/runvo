@@ -393,3 +393,36 @@ test("leaving while the server still looks at a command keeps it, and the answer
     expect(keep.get().includes("make ready")).toBe(!secret);
   }
 });
+
+test("looking at a new repository puts it on the trusted list first, beside those that are there", async () => {
+  const old = "https://github.com/team/old";
+  let refuses = true;
+  const client = fakeClient({
+    "project.setup": () => ok({ ...inventory, options: { ...inventory.options, repositories: [old] } }),
+    "agent.model_lists": () => ok([]),
+    "project.trusted_repos.get": () => ok({ repos: [old] }),
+    "project.trusted_repos.set": () => (refuses ? refuse("invalid", "This address can't be used.") : ok({ repos: [old, repository] })),
+    "project.setup_look": () => ok({ image: "oven/bun:1" }),
+  });
+  const screen = openSetup(client, project);
+  await tick();
+  expect(screen.now().trusted).toBe(false);
+  await screen.look();
+  expect(screen.now()).toMatchObject({ step: "checks", problems: ["This address can't be used."] });
+  expect(client.asked.some(({ action }) => action === "project.setup_look")).toBe(false);
+  refuses = false;
+  await screen.look();
+  expect(client.asked.findLast(({ action }) => action === "project.trusted_repos.set")?.input).toEqual({ project, repos: [old, repository] });
+  expect(screen.now().choices.image).toBe("oven/bun:1");
+  screen.close();
+});
+
+test("a step nobody opened is still to do, one that was skipped is missing", async () => {
+  const screen = openSetup(fakeClient({ "project.setup": () => ok(inventory), "agent.model_lists": () => ok([]) }), project);
+  await tick();
+  const states = () => screen.now().steps.map(({ state }) => state);
+  expect(states()).toEqual(["Now", "To do", "To do", "To do", "To do", "To do"]);
+  screen.skip();
+  expect(states()).toEqual(["Missing", "Now", "To do", "To do", "To do", "To do"]);
+  screen.close();
+});
