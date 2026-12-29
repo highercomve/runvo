@@ -64,7 +64,7 @@ steps:
         const number = (id) => Number(id.slice(1));
         const listed = [...(said.at(-1) ?? "").matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].sort(([, a], [, b]) => number(a) - number(b));
         const earlier = listed.map(([, id, text]) => `${id}: ${text}`).join("\n") || "None. This is the first check.";
-        const found = said.slice(-3).flatMap((text) => text.split("### Not met\n")[1]?.split(/\n\n(?:### Unclear|<details>)/)[0].slice(0, 8000) ?? []).join("\n\n---\n\n") || "Nothing.";
+        const found = said.slice(-3).flatMap((text) => text.split("### Not met\n")[1]?.split(/\n\n(?:### Unclear|### For later|<details>)/)[0].slice(0, 8000) ?? []).join("\n\n---\n\n") || "Nothing.";
         fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, earlier, found, body: body ?? "", head: head.sha, main: process.argv[2], state }));
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
@@ -168,6 +168,7 @@ __INSTALL__
           Follow decisions recorded in the project documentation.
           Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it in the evidence.
           Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
+          From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
           What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
           A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is a remark in the evidence. Whether the detail itself works is judged where it was asked.
           Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
@@ -220,6 +221,7 @@ __INSTALL__
       - unclear: it can't be settled here. Say exactly what somebody must run.
       Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
       Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
+      From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
       What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
       A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
       What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
@@ -322,6 +324,7 @@ __CHECKS__
           const bad = of("not_met").length > 0 || broken || docker === "failed";
           const head = bad ? "Does not do what was asked" : of("unclear").length ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
           const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
+          const later = of("met").flatMap(({ id, found }) => found.flatMap(({ evidence }) => /\bLater: *(.+)/s.exec(evidence)?.slice(1).map((text) => `- **${clean(id)}** ${clean(text)}`) ?? []));
           const report = [
             `## Validation: ${head}`,
             // The fixer only accepts a report about the current commit.
@@ -329,6 +332,7 @@ __CHECKS__
             `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}. Commit status: ${docker}.`,
             of("not_met").length && `### Not met\n${detail(of("not_met"))}`,
             of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,
+            later.length && `### For later\n${later.join("\n")}`,
             of("met").length && `<details><summary>Met (${of("met").length})</summary>\n\n${detail(of("met"))}\n\n</details>`,
           ].filter(Boolean).join("\n\n").slice(0, 60000);
           console.log(report);

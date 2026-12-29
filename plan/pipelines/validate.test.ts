@@ -26,9 +26,9 @@ const github = `
   };
 `;
 
-function verdict(given: { marks: (string | null)[]; claude?: string; codex?: string; types?: string; state?: string; merge?: string; mainNow?: string; none?: true }) {
+function verdict(given: { marks: (string | null)[]; claude?: string; codex?: string; types?: string; state?: string; merge?: string; mainNow?: string; none?: true; evidence?: string }) {
   const folder = mkdtempSync(join(tmpdir(), "runvo-verdict-"));
-  const results = (one = "met") => JSON.stringify({ results: [{ id: "R1", verdict: one, evidence: "Seen." }] });
+  const results = (one = "met") => JSON.stringify({ results: [{ id: "R1", verdict: one, evidence: given.evidence ?? "Seen." }] });
   try {
     const { stdout, stderr } = Bun.spawnSync([process.execPath, "-e", `${github}${script}`], {
       env: {
@@ -74,4 +74,17 @@ test("it doesn't wait for Docker tests when something else is in the way", () =>
     expect(merged).toBe(false);
     expect(said).toContain("Docker tests: not run.");
   }
+});
+
+test("a rare case found late is listed for later and holds nothing back", () => {
+  const { said, merged } = verdict({ marks: ["success"], evidence: "Saw it work. Later: a name of 200 letters is cut @somebody." });
+  expect(merged).toBe(true);
+  expect(said).toContain("### For later\n- **R1** a name of 200 letters is cut @\u200bsomebody.");
+  expect(verdict({ marks: ["success"] }).said).not.toContain("For later");
+});
+
+test("the checks run before an agent that may leave files behind", () => {
+  const order = pipeline.value.steps.map(({ id }) => id);
+  expect(order.indexOf("checks")).toBeGreaterThan(0);
+  expect(order.indexOf("checks")).toBeLessThan(order.indexOf("settle"));
 });
