@@ -4,6 +4,7 @@ import { activityId } from "../agents/line";
 import { modelOffered } from "../agents/steps";
 import { explainerMask, maskRunText } from "../connections";
 import type { Make, Runs } from "../interfaces";
+import { allowed as canManageKnowledge } from "../knowledge";
 import { allowsPipeline, ownerOf } from "../people";
 import { unfinished } from "../projects";
 import { queueKeyOf } from "../queue";
@@ -116,6 +117,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         begin,
       };
       saveRun(tx, clock, undefined, row);
+      if (start?.idea && tx.table("knowledge_items").get(start.idea)?.kind === "idea") tx.table("idea_runs").add({ id, run_id: id, item_id: start.idea });
       tx.events.add({ at: begin, about: { run: id, project }, is: "run", data: null, by });
       if (hold) addJobs(tx, clock, facts, jobs);
       // The holder that this run cancelled may have been quiet at once.
@@ -146,10 +148,13 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         }),
       );
     },
-    async "run.get"(_who, { id }) {
+    async "run.get"(who, { id }) {
       return store.read((tx) => {
         const row = tx.table("runs").get(id);
-        return row ? ok(runView(tx, row, ports)) : missing();
+        if (!row) return missing();
+        const link = canManageKnowledge(tx, who, "knowledge.ideas") && tx.table("idea_runs").get(id);
+        const entry = link ? tx.table("knowledge_items").get(link.item_id) : undefined;
+        return ok({ ...runView(tx, row, ports), ...(entry?.kind === "idea" && { idea: { id: entry.id, project: entry.project_id } }) });
       });
     },
     async "run.inspect"(_who, { id }) {

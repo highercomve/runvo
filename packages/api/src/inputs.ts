@@ -2,6 +2,8 @@ import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, L
 import {
   buttonName,
   id,
+  ideaDays,
+  ideaVerdict,
   knowledgeKind,
   memoryState,
   memoryText,
@@ -179,6 +181,21 @@ export const inputs = {
     topic: z.string().trim().max(500).optional(),
   }),
   "knowledge.get": z.strictObject({ id: knowledge }),
+  "knowledge.ideas": z.strictObject({ project: project.nullable() }),
+  "knowledge.idea_start": z.strictObject({ id: knowledge, pipeline, version: z.int().positive(), inputs: values }),
+  "knowledge.idea_link": z.strictObject({ id: knowledge, run, change: z.string().trim().max(1000), published: z.string().max(1000).optional() }),
+  "knowledge.idea_done": z.strictObject({ id: knowledge, done: z.boolean() }),
+  "knowledge.idea_answer": z.strictObject({
+    id: knowledge,
+    verdict: ideaVerdict,
+    sentence: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\r\n]+$/),
+  }),
+  "knowledge.idea_compare": z.strictObject({ id: knowledge, pipeline, days: ideaDays }),
   "knowledge.save": z.strictObject({
     id: knowledge.optional(),
     basedOn: z.int().positive().optional(),

@@ -12,6 +12,8 @@ import { backupWorker } from "./backups";
 const week = 7 * 86_400_000;
 const start = Date.UTC(2027, 0, 4, 4);
 const settings: BackupSettings = { frequency: "daily", hour: 4, timeZone: "UTC", limitBytes: 2_000_000_000 };
+// The backup worker can use half of the reported free space for the database snapshot.
+const freeWithRoomForSnapshot = 1_600_000;
 
 function fixture() {
   const base = mkdtempSync(join(tmpdir(), "runvo-storage-"));
@@ -83,7 +85,7 @@ test("the backup worker publishes a checked file, leaves hand-made files alone a
 
 test("the newest three and two earlier weeks survive; disk pressure leaves the newest good backup and other files", async () => {
   const w = fixture();
-  let free = 1_000_000;
+  let free = freeWithRoomForSnapshot;
   const disk = localBackups(w.location, w.store.snapshotForBackup, () => free);
   const { folder } = w.location;
   try {
@@ -106,7 +108,7 @@ test("the newest three and two earlier weeks survive; disk pressure leaves the n
     const afterFloor = disk.inspect(settings);
     expect(afterFloor.files.filter((file) => file.source === "automatic")).toHaveLength(5);
 
-    free = 1_000_000;
+    free = freeWithRoomForSnapshot;
     const lowLimit = { ...settings, limitBytes: newest.size - 1 };
     expect(disk.inspect(lowLimit).blocked).toContain(newest.size.toLocaleString("en-US"));
     await expect(disk.make(input(start + 3 * week, lowLimit))).rejects.toThrow("exceeds the backup limit");
@@ -167,8 +169,7 @@ test("after a new recovery key the earlier automatic backups are still listed, c
 
 test("keeps the first oversized backup, pauses automatic backups, and lets the owner back up by hand", async () => {
   const w = fixture();
-  let free = 1_000_000;
-  const disk = localBackups(w.location, w.store.snapshotForBackup, () => free);
+  const disk = localBackups(w.location, w.store.snapshotForBackup, () => freeWithRoomForSnapshot);
   try {
     const small = { ...settings, limitBytes: 1 };
     const first = await disk.make(input(start, small));
@@ -181,10 +182,9 @@ test("keeps the first oversized backup, pauses automatic backups, and lets the o
     w.store.change((tx) =>
       tx.table("artifacts").add({ id: "example.dat" as FileId, run: "example" as RunId, step: "build", execution: "example" as ExecutionId, name: "example.dat", size: 262_144, at: start }),
     );
-    free = 1_600_000;
     const manual = await disk.make(input(start + 2000, small, false));
     expect(manual?.source).toBe("manual");
-    expect(manual?.size).toBeGreaterThan(free / 10);
+    expect(manual?.size).toBeGreaterThan(freeWithRoomForSnapshot / 10);
     expect(disk.inspect(small).automaticBytes).toBe(first.size);
   } finally {
     w.close();

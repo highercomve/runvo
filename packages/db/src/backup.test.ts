@@ -700,7 +700,7 @@ test("a portable backup keeps project footer approval and the GitLab host, accou
   }
 });
 
-test("backup and restore keep knowledge sources, uses, links and the search index", async () => {
+test("backup and restore keep knowledge, including a done idea and its removed run and answer", async () => {
   const base = makeTemp();
   const src = setupSource(base);
   const project = id<"project">().parse(Bun.randomUUIDv7());
@@ -713,7 +713,16 @@ test("backup and restore keep knowledge sources, uses, links and the search inde
     src.store.change((tx) => {
       tx.table("projects").add({ id: project, name: "Cache", createdAt: 1, createdBy: actor });
       for (const item of [first, second]) {
-        tx.table("knowledge_items").add({ id: item, project_id: project, kind: "finding", state: "in_use", topic: "packing", version: 1, created_at: 1 });
+        tx.table("knowledge_items").add({
+          id: item,
+          project_id: project,
+          kind: item === first ? "idea" : "finding",
+          state: "in_use",
+          topic: "packing",
+          version: 1,
+          created_at: 1,
+          ...(item === first && { done_at: 2 }),
+        });
         tx.table("knowledge_versions").add({
           id: `${item}/1`,
           item_id: item,
@@ -727,6 +736,10 @@ test("backup and restore keep knowledge sources, uses, links and the search inde
       }
       tx.table("knowledge_sources").add({ id: "source", item_id: first, kind: "link", ref: "https://example.com/archives", version: 1, seen_at: 1 });
       tx.table("knowledge_links").add({ id: "link", from_id: first, to_id: second, relation: "supports" });
+      const pull = "https://github.com/runvo/runvo/pull/13";
+      tx.table("idea_runs").add({ id: run, run_id: run, item_id: first, published_refs: [pull], change_edits: [[pull, "https://github.com/runvo/runvo/pull/14"]] });
+      tx.table("idea_merges").add({ id: pull, at: 2 });
+      tx.table("idea_answers").add({ id: "answer", item_id: first, version: 1, verdict: "not_sure", sentence: "Too soon to tell.", at: 3 });
       tx.table("knowledge_uses").add({
         id: "use",
         item_id: first,
@@ -759,6 +772,15 @@ test("backup and restore keep knowledge sources, uses, links and the search inde
         expect(tx.table("knowledge_sources").get("source")?.item_id).toBe(first);
         expect(tx.table("knowledge_links").get("link")?.to_id).toBe(second);
         expect(tx.table("knowledge_uses").get("use")?.verdict).toBe("helped");
+        expect(tx.table("knowledge_items").get(first)?.done_at).toBe(2);
+        expect(tx.table("runs").get(run)).toBeUndefined();
+        expect(tx.table("idea_runs").get(run)).toMatchObject({
+          item_id: first,
+          published_refs: ["https://github.com/runvo/runvo/pull/13"],
+          change_edits: [["https://github.com/runvo/runvo/pull/13", "https://github.com/runvo/runvo/pull/14"]],
+        });
+        expect(tx.table("idea_merges").get("https://github.com/runvo/runvo/pull/13")?.at).toBe(2);
+        expect(tx.table("idea_answers").find({ item_id: first })).toMatchObject([{ verdict: "not_sure", sentence: "Too soon to tell.", at: 3 }]);
       });
     } finally {
       store.close();

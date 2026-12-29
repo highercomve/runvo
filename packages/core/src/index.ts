@@ -16,5 +16,6 @@ export * from "./schedules";
 export * from "./skills";
 export * from "./trust";
 export * from "./types";
+export * from "./types/ideas";
 export * from "./types/memories";
 export type { Footer, StepFooter } from "./types/tools";

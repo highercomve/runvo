@@ -135,6 +135,7 @@ export type RunDrawing = {
 };
 /** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
 export type RunView = RunLine & {
+  idea?: { id: c.KnowledgeId; project: c.ProjectId | null };
   version: number;
   compiled: RunDrawing;
   follows?: c.RunId;
@@ -387,6 +388,12 @@ export interface Outputs {
   "tool.delete": null;
   "knowledge.search": Page<c.Memory> & { topics: { topic: string; count: number }[] };
   "knowledge.get": c.MemoryDetail;
+  "knowledge.ideas": c.Idea[];
+  "knowledge.idea_start": Outputs["start.now"];
+  "knowledge.idea_link": null;
+  "knowledge.idea_done": null;
+  "knowledge.idea_answer": null;
+  "knowledge.idea_compare": { before: c.IdeaNumbers; after: c.IdeaNumbers; enough: boolean; comparedMs: number };
   "knowledge.save": c.Memory;
   "knowledge.decide": null;
   "knowledge.link": null;

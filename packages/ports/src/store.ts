@@ -1,4 +1,22 @@
-import type { Actor, ExecutionId, FileId, Given, KnowledgeId, KnowledgeKind, KnowledgeState, LoginId, LogLine, ProjectId, Result, RunId, RunJob, Time, TriggerId, WebhookMessage } from "@runvo/core";
+import type {
+  Actor,
+  ExecutionId,
+  FileId,
+  Given,
+  IdeaNumbers,
+  KnowledgeId,
+  KnowledgeKind,
+  KnowledgeState,
+  LoginId,
+  LogLine,
+  ProjectId,
+  Result,
+  RunId,
+  RunJob,
+  Time,
+  TriggerId,
+  WebhookMessage,
+} from "@runvo/core";
 import type { Tables } from "./rows";
 
 /** The work of a transaction must not wait for anything, so a promise isn't accepted. If it throws, nothing is kept. */
@@ -69,6 +87,7 @@ export interface ReadTx {
     pipeline?: string;
     step?: string;
   }): { pipeline: string; pipeline_id: string; step?: string; agent?: string; model?: string; runs: number; failed: number; timed: number; total_ms: number; average_ms?: number }[];
+  ideaNumbers?(pipeline: string, from: Time, until: Time): IdeaNumbers;
   knowledgeDue?(project: ProjectId | undefined, cutoff: Time): Tables["knowledge_items"][];
   table<N extends keyof Tables>(name: N): ReadTable<Tables[N]>;
   events: { after(number: number, limit: number): SavedEvent[]; last(): number };

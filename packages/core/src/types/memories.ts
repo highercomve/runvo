@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { KnowledgeId, ProjectId, RunId, Time } from "./base";
+import type { IdeaAnswer } from "./ideas";
 import { type KnowledgeDecision, type KnowledgeKind, knowledgeState, type Source } from "./later";
 import type { StepName } from "./pipeline";
 import type { Actor } from "./runs";
@@ -35,6 +36,7 @@ export type Memory = MemoryText & {
   version: number;
   origin?: { run: RunId; step: StepName };
   reason?: string;
+  suggestionReason?: string;
 };
 export type MemoryVersion = MemoryText & { version: number; createdAt: Time; actor: Actor; run?: RunId; step?: StepName; reason?: string };
 type MemoryHistoryDecision = { id: string; version: number; decision: KnowledgeDecision | "edit"; actor: Actor; at: Time; reason?: string };
@@ -44,6 +46,7 @@ export type MemoryDetail = Omit<Memory, "sources"> & {
   uses: { id: string; run: RunId; step: StepName; version: number; how: "given" | "searched"; at: Time; verdict?: "helped" | "not_needed" | "wrong"; sentence?: string }[];
   versions: MemoryVersion[];
   decisions: MemoryHistoryDecision[];
+  ideaAnswers?: IdeaAnswer[];
   proposals?: {
     id: KnowledgeId;
     version: number;

@@ -29,7 +29,7 @@ steps:
       echo "Received: $GREETING"
 `;
 
-function buildInitialValues(rules: Record<string, c.InputRule>, preset?: Record<string, c.Value>): Record<string, string | boolean> {
+export function buildInitialValues(rules: Record<string, c.InputRule>, preset?: Record<string, c.Value>): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   for (const [key, rule] of Object.entries(rules)) {
     const val = preset?.[key] ?? rule.default;
@@ -39,7 +39,7 @@ function buildInitialValues(rules: Record<string, c.InputRule>, preset?: Record<
   return out;
 }
 
-function collectInputValues(rules: Record<string, c.InputRule>, inputValues: Record<string, string | boolean>): c.Result<Record<string, c.Value>> {
+export function collectInputValues(rules: Record<string, c.InputRule>, inputValues: Record<string, string | boolean>): c.Result<Record<string, c.Value>> {
   const inputs: Record<string, c.Value> = {};
   const validationProblems: c.Problem[] = [];
 
