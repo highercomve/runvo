@@ -161,7 +161,7 @@ export function AgentsPage({
           ) : null}
           {onOpenMemories ? (
             <button type="button" className="btn min-h-[44px]" onClick={onOpenMemories}>
-              Memories
+              Knowledge
             </button>
           ) : null}
           <button type="button" className="btn min-h-[44px]" onClick={onOpenSkills}>

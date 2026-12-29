@@ -1,8 +1,8 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { id, toolName } from "@runvo/core";
-import { type Device, scheduleAt } from "@runvo/screens";
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, useNavigate } from "@tanstack/react-router";
+import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
+import { type Device, type KnowledgeFilters, scheduleAt } from "@runvo/screens";
+import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { AgentsPage } from "./AgentsPage";
 import { BrandLogo, browserTimers, PauseContext } from "./components";
@@ -23,6 +23,18 @@ import { SkillsPage } from "./SkillsPage";
 import { TerminalSignInPage } from "./TerminalSignInPage";
 import { ToolsPage } from "./ToolsPage";
 import { useWatch, useWatched } from "./useScreen";
+
+function knowledgeFilters(search: Record<string, unknown>): KnowledgeFilters {
+  const state = memoryState.safeParse(search.state).data;
+  const field = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 500) || undefined : undefined);
+  return {
+    words: field(search.words),
+    kind: knowledgeKind.safeParse(search.kind).data,
+    topic: field(search.topic),
+    state: state === "suggested" ? undefined : state,
+    next: field(search.next),
+  };
+}
 
 function SavedAgentRoute({ client, name }: { client: Client; name?: string }) {
   const navigate = useNavigate();
@@ -132,7 +144,7 @@ function buildRouter(client: Client, device: Device) {
         <AgentsPage
           client={client}
           onHome={() => void navigate({ to: "/" })}
-          onOpenMemories={() => void navigate({ to: "/agents/memories" })}
+          onOpenMemories={() => void navigate({ to: "/agents/knowledge" })}
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
           onOpenSkills={() => void navigate({ to: "/agents/skills" })}
           onOpenSavedAgents={() => void navigate({ to: "/agents/saved" })}
@@ -205,14 +217,17 @@ function buildRouter(client: Client, device: Device) {
     },
   });
 
-  const globalMemoriesRoute = createRoute({
+  const globalKnowledgeRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: "/agents/memories",
-    component: function GlobalMemoriesRoute() {
-      const navigate = useNavigate();
+    path: "/agents/knowledge",
+    validateSearch: knowledgeFilters,
+    component: function GlobalKnowledgeRoute() {
+      const navigate = globalKnowledgeRoute.useNavigate();
       return (
         <MemoriesPage
           client={client}
+          filters={globalKnowledgeRoute.useSearch()}
+          onFilters={(search) => void navigate({ search })}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/agents" })}
           onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
@@ -221,22 +236,42 @@ function buildRouter(client: Client, device: Device) {
     },
   });
 
-  const projectMemoriesRoute = createRoute({
+  const projectKnowledgeRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: "/projects/$projectId/memories",
-    component: function ProjectMemoriesRoute() {
-      const navigate = useNavigate();
-      const { projectId } = projectMemoriesRoute.useParams();
+    path: "/projects/$projectId/knowledge",
+    validateSearch: knowledgeFilters,
+    component: function ProjectKnowledgeRoute() {
+      const navigate = projectKnowledgeRoute.useNavigate();
+      const { projectId } = projectKnowledgeRoute.useParams();
       return (
         <MemoriesPage
           key={projectId}
           client={client}
           project={id<"project">().parse(projectId)}
+          filters={projectKnowledgeRoute.useSearch()}
+          onFilters={(search) => void navigate({ search })}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
         />
       );
+    },
+  });
+
+  const globalMemoriesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/memories",
+    validateSearch: knowledgeFilters,
+    beforeLoad: ({ search }) => {
+      throw redirect({ to: "/agents/knowledge", search, replace: true });
+    },
+  });
+  const projectMemoriesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/projects/$projectId/memories",
+    validateSearch: knowledgeFilters,
+    beforeLoad: ({ params, search }) => {
+      throw redirect({ to: "/projects/$projectId/knowledge", params, search, replace: true });
     },
   });
 
@@ -261,7 +296,7 @@ function buildRouter(client: Client, device: Device) {
         <ProjectPage
           client={client}
           projectId={pid}
-          onOpenMemories={() => void navigate({ to: "/projects/$projectId/memories", params: { projectId } })}
+          onOpenMemories={() => void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })}
           onHome={() => void navigate({ to: "/" })}
           onNewPipeline={() => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId } })}
           onOpenPipeline={(id) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } })}
@@ -415,6 +450,8 @@ function buildRouter(client: Client, device: Device) {
       skillsRoute,
       globalMemoriesRoute,
       projectMemoriesRoute,
+      globalKnowledgeRoute,
+      projectKnowledgeRoute,
       terminalSignInRoute,
       projectRoute,
       newPipelineRoute,

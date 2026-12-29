@@ -1,6 +1,6 @@
 import type { Operations } from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
-import { type Memory, type MemoryBasis, type MemoryDetail, type MemoryText, mayMoveMemory, type Problem, type ProjectId } from "@runvo/core";
+import { type KnowledgeKind, type Memory, type MemoryBasis, type MemoryDetail, type MemoryText, mayMoveMemory, type Problem, type ProjectId } from "@runvo/core";
 import { box } from "./box";
 
 export const memoryFields = ({ title, appliesWhen, body }: MemoryText): MemoryText => ({ title, appliesWhen, body });
@@ -64,81 +64,124 @@ export function openMemoryReview(client: Client) {
   };
 }
 
-type Draft = { text: MemoryText; project: ProjectId | null; memory?: MemoryDetail };
+type Draft = { text: MemoryText; project: ProjectId | null; kind: KnowledgeKind; topic: string; memory?: MemoryDetail };
 
-export const editableMemory = (memory: MemoryDetail): Draft => ({ text: memoryFields(memory), project: memory.project, memory });
+export const editableMemory = (memory: MemoryDetail): Draft => ({ text: memoryFields(memory), project: memory.project, kind: memory.kind, topic: memory.topic ?? "", memory });
 export const memoryScopes = <P extends { id: ProjectId }>(scopes: P[], draft: Draft): P[] => scopes.filter(({ id }) => mayMoveMemory(draft.memory?.project ?? null, id));
+export type KnowledgeFilters = Omit<Operations["knowledge.search"]["in"], "project" | "global" | "state"> & { state?: Exclude<Memory["state"], "suggested"> };
+
+type SearchResults = Loaded<Operations["knowledge.search"]["out"]>;
+type ConnectionSearch = Pick<KnowledgeFilters, "words" | "next"> & { results: SearchResults };
+const scope = (project: ProjectId | null) => (project ? { project } : { global: true as const });
 
 type Memories = {
-  items: Loaded<Operations["knowledge.search"]["out"]>;
-  next?: string;
+  items: SearchResults;
+  connection?: ConnectionSearch;
+  draftTopics?: SearchResults;
   picked?: MemoryDetail;
   draft?: Draft;
-  remove: boolean;
   busy: boolean;
   problems: Problem[];
 };
 
 export function openMemories(client: Client, project?: ProjectId) {
-  const state = box<Memories>({ items: { is: "loading" }, remove: false, busy: false, problems: [] });
+  const state = box<Memories>({ items: { is: "loading" }, busy: false, problems: [] });
   let closed = false;
   const update = (patch: Partial<Memories>) => {
     if (!closed) state.set({ ...state.now(), ...patch });
   };
-  function watch(next?: string) {
-    const list = client.watch("knowledge.search", { ...(project ? { project } : { global: true }), next });
-    const read = () => update({ items: list.now(), next });
-    const stop = list.changed(read);
-    read();
+  let stopPage: (() => void) | undefined;
+  let stopConnection: (() => void) | undefined;
+  let stopTopics: (() => void) | undefined;
+  function watch(input: Operations["knowledge.search"]["in"], read: (results: SearchResults) => void) {
+    const list = client.watch("knowledge.search", input);
+    const update = () => read(list.now());
+    const off = list.changed(update);
+    update();
     return () => {
-      stop();
+      off();
       list.close();
     };
   }
-  let stop = watch();
-  function page(next?: string) {
-    if (closed) return;
-    stop();
-    stop = watch(next);
+  function searchConnection(filters?: Pick<KnowledgeFilters, "words" | "next">) {
+    stopConnection?.();
+    stopConnection = undefined;
+    const entry = state.now().picked;
+    if (closed || !entry || !filters) return update({ connection: undefined });
+    stopConnection = watch({ ...filters, ...scope(entry.project), state: "in_use" }, (results) => update({ connection: { ...filters, results } }));
   }
-  async function work(job: () => Promise<void>) {
+  function edit(draft?: Draft) {
+    const previous = state.now().draft;
+    update({ draft });
+    if (previous?.project === draft?.project) return;
+    stopTopics?.();
+    stopTopics = undefined;
+    update({ draftTopics: undefined });
+    if (!closed && draft && draft.project !== (project ?? null)) {
+      stopTopics = watch(scope(draft.project), (draftTopics) => update({ draftTopics }));
+    }
+  }
+  async function work<T>(job: () => Promise<T>) {
     if (state.now().busy) return;
     update({ busy: true, problems: [] });
     try {
-      await job();
+      return await job();
     } finally {
       update({ busy: false });
     }
+  }
+  async function readEntry(id: Memory["id"]) {
+    const result = await client.call("knowledge.get", { id });
+    if (result.ok) {
+      edit();
+      update({ picked: result.value });
+    } else update({ problems: result.problems });
   }
   return {
     now: state.now,
     changed: state.changed,
     close() {
       closed = true;
-      stop();
+      stopPage?.();
+      stopConnection?.();
+      stopTopics?.();
     },
-    page,
-    add: () => update({ picked: undefined, remove: false, draft: { text: { title: "", appliesWhen: "", body: "" }, project: project ?? null } }),
-    edit: (draft?: Draft) => update({ draft }),
-    confirmRemove: (remove: boolean) => update({ remove }),
+    page(filters: KnowledgeFilters) {
+      if (closed) return;
+      stopPage?.();
+      stopPage = watch({ ...filters, ...scope(project ?? null) }, (items) => update({ items }));
+    },
+    add() {
+      searchConnection();
+      update({ picked: undefined });
+      edit({ text: { title: "", appliesWhen: "", body: "" }, project: project ?? null, kind: "lesson", topic: "" });
+    },
+    edit,
+    searchConnection,
     show: (id: Memory["id"]) =>
-      work(async () => {
-        const result = await client.call("knowledge.get", { id });
-        if (result.ok) update({ picked: result.value, draft: undefined, remove: false });
-        else update({ problems: result.problems });
+      work(() => {
+        searchConnection();
+        return readEntry(id);
       }),
-    save: ({ memory, project, text }: Draft, restore?: number) =>
+    save: ({ memory, project, text, kind, topic }: Draft, restore?: number) =>
       work(async () => {
-        const result = await client.call("knowledge.save", { project, entry: text, ...(memory && { id: memory.id, basedOn: memory.version }), ...(restore !== undefined && { restore }) });
+        const result = await client.call("knowledge.save", { project, entry: text, kind, topic, ...(memory && { id: memory.id, basedOn: memory.version }), ...(restore !== undefined && { restore }) });
         if (!result.ok) return update({ problems: result.problems });
-        update({ draft: undefined, picked: undefined });
-        page();
+        edit();
+        update({ picked: undefined });
       }),
-    retire: (memory: MemoryDetail) =>
+    decide: (memory: MemoryDetail, decision: "still_true" | "retire") =>
       work(async () => {
-        const result = await client.call("knowledge.decide", { items: [memoryBasis(memory)], decision: "retire" });
-        if (result.ok) update({ picked: undefined, remove: false });
+        const result = await client.call("knowledge.decide", { items: [memoryBasis(memory)], decision });
+        if (result.ok) await readEntry(memory.id);
         else update({ problems: result.problems });
+      }),
+    link: (input: Operations["knowledge.link"]["in"]) =>
+      work(async () => {
+        const result = await client.call("knowledge.link", input);
+        if (result.ok) await readEntry(input.from);
+        else update({ problems: result.problems });
+        return result.ok;
       }),
   };
 }

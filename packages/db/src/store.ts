@@ -345,9 +345,46 @@ function readTx(query: Query, check: () => void): ReadTx {
         return row;
       });
   return {
-    searchKnowledge({ words, project, kind, topic, rejected, limit, exclude }) {
+    searchKnowledge({ words, project, kind, topic, rejected, limit, exclude, owner }) {
       const terms = [...new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
       const matches = exclude === undefined ? terms : terms.filter((term) => term.length > 2 && !commonWords.has(term));
+      const matchWords = matches.map((term) => JSON.stringify(term)).join(" OR ");
+      if (owner) {
+        const filters = `(? OR i.project_id IS ?) AND (? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)
+          AND (? IS NULL OR i.state = ?)`;
+        const params = [Number(owner.project === undefined), owner.project ?? null, kind ?? null, kind ?? null, topic ?? null, topic ?? null, owner.state ?? null, owner.state ?? null];
+        if (!words) {
+          return rows(
+            `SELECT i.* FROM knowledge_items i WHERE ${filters} AND i.state <> 'suggested'
+              AND NOT EXISTS (SELECT 1 FROM knowledge_proposals p WHERE p.id = i.id)
+              AND (? IS NULL OR i.id < ?) ORDER BY i.id DESC LIMIT ?`,
+            ...params,
+            owner.next ?? null,
+            owner.next ?? null,
+            limit,
+          );
+        }
+        if (!matches.length) return [];
+        const indexes = owner.state === "in_use" ? ["knowledge_text"] : owner.state ? ["knowledge_history_text"] : ["knowledge_text", "knowledge_history_text"];
+        const ranked = indexes
+          .map(
+            (index) => `
+          SELECT i.id, bm25(${index}, 0, 3, 1, 2, 4) AS score
+          FROM ${index} JOIN knowledge_items i ON i.id = ${index}.item_id
+          WHERE ${index} MATCH ? AND ${filters}`,
+          )
+          .join(" UNION ALL ");
+        return rows(
+          `WITH matches AS MATERIALIZED (${ranked}),
+            ranked AS (SELECT id, row_number() OVER (ORDER BY score, id DESC) AS position FROM matches)
+          SELECT i.* FROM ranked r JOIN knowledge_items i ON i.id = r.id
+          WHERE r.position > COALESCE((SELECT position FROM ranked WHERE id = ?), 0)
+          ORDER BY r.position LIMIT ?`,
+          ...indexes.flatMap(() => [matchWords, ...params]),
+          owner.next ?? null,
+          limit,
+        );
+      }
       const scope = "(i.project_id = ? OR i.project_id IS NULL) AND (? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)";
       const params = [project, kind ?? null, kind ?? null, topic ?? null, topic ?? null];
       if (rejected) {
@@ -367,7 +404,7 @@ function readTx(query: Query, check: () => void): ReadTx {
         WHERE knowledge_text MATCH ? AND i.state = 'in_use' AND ${scope}
           AND i.id NOT IN (SELECT value FROM json_each(?))
         ORDER BY bm25(knowledge_text, 0, 3, 1, 2, 4), i.id DESC LIMIT ?`,
-        matches.map((term) => JSON.stringify(term)).join(" OR "),
+        matchWords,
         ...params,
         JSON.stringify(exclude ?? []),
         limit,

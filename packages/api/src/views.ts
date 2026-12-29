@@ -338,7 +338,7 @@ export interface Outputs {
   "tool.test": null;
   "tool.switch_off": null;
   "tool.delete": null;
-  "knowledge.search": Page<c.Memory>;
+  "knowledge.search": Page<c.Memory> & { topics: { topic: string; count: number }[] };
   "knowledge.get": c.MemoryDetail;
   "knowledge.save": c.Memory;
   "knowledge.decide": null;

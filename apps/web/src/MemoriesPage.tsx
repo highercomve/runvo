@@ -1,10 +1,11 @@
 import type { Client } from "@runvo/client";
-import type { Memory, MemoryText, ProjectId, RunId } from "@runvo/core";
-import { editableMemory, memoryScopes, openMemories, showHiddenChars } from "@runvo/screens";
+import { type Actor, id, knowledgeKind, knowledgeRelation, knowledgeVerdict, type Memory, type MemoryDetail, type MemoryText, type ProjectId, type RunId } from "@runvo/core";
+import { editableMemory, type KnowledgeFilters, memoryScopes, openMemories, safeHref, showHiddenChars } from "@runvo/screens";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 import { useScreen, useWatch } from "./useScreen";
 
-export function MemoryFields({ text, onChange }: { text: MemoryText; onChange: (text: MemoryText) => void }) {
+export function MemoryFields({ text, onChange, label = "Memory" }: { text: MemoryText; onChange: (text: MemoryText) => void; label?: string }) {
   return (
     <div className="space-y-3">
       <label className="block">
@@ -16,21 +17,23 @@ export function MemoryFields({ text, onChange }: { text: MemoryText; onChange: (
         <input className="input block w-full" required maxLength={300} value={text.appliesWhen} onChange={(e) => onChange({ ...text, appliesWhen: e.target.value })} />
       </label>
       <label className="block">
-        Memory
+        {label}
         <textarea className="input block w-full" required maxLength={4000} rows={5} value={text.body} onChange={(e) => onChange({ ...text, body: e.target.value })} />
       </label>
     </div>
   );
 }
 
+const visibleText = (text: string) => showHiddenChars(text.replaceAll("\u001b", "[U+001B]"));
+
 export function MemoryQuote({ memory }: { memory: MemoryText }) {
   return (
     <blockquote className="m-0 border-l-4 p-3 rounded bg-[var(--surface)] font-mono text-sm break-words whitespace-pre-wrap">
       <p>
-        <strong>{showHiddenChars(memory.title)}</strong>
+        <strong>{visibleText(memory.title)}</strong>
       </p>
-      <p>Applies when {showHiddenChars(memory.appliesWhen)}</p>
-      <p>{showHiddenChars(memory.body.replaceAll("\u001b", "[U+001B]"))}</p>
+      <p>Applies when {visibleText(memory.appliesWhen)}</p>
+      <p>{visibleText(memory.body)}</p>
     </blockquote>
   );
 }
@@ -42,20 +45,332 @@ export function MemoryOrigin({ memory, onRun }: { memory: Memory; onRun: (id: Ru
       <button className="btn" type="button" onClick={() => onRun(origin.run)}>
         Open run
       </button>
-      <span>Step {showHiddenChars(origin.step)}</span>
+      <span>Step {visibleText(origin.step)}</span>
     </div>
   ) : null;
 }
 
-export function MemoriesPage({ client, project, onHome, onBack, onRun }: { client: Client; project?: ProjectId; onHome: () => void; onBack: () => void; onRun: (id: RunId) => void }) {
+const states = { in_use: "In use", still_true: "Check again", rejected: "Rejected", retired: "Retired", suggested: "Suggested" };
+const relations = {
+  supports: ["Supports", "Supported by"],
+  contradicts: ["Contradicts", "Contradicted by"],
+  part_of: ["Part of", "Includes"],
+  replaces: ["Replaces", "Replaced by"],
+  led_to: ["Led to", "Resulted from"],
+};
+const verdicts = { helped: "Helped", not_needed: "Not needed", wrong: "Wrong" };
+const decisions = { approve: "Approved", reject: "Rejected", still_true: "Confirmed it is still true", retire: "Retired", edit: "Edited" };
+const proposalActions = {
+  confirm: "Asked to check again",
+  edit: "Suggested an edit",
+  wrong: "Suggested retirement",
+  double: "Marked as a duplicate",
+  replaces: "Suggested a replacement",
+  supports: "Suggested a supports connection",
+  contradicts: "Suggested a contradicts connection",
+  part_of: "Suggested a part of connection",
+};
+const time = (at: number) => new Date(at).toLocaleString();
+const actorName = (actor: Actor) => ("user" in actor ? "Owner" : actor.service === "app" ? "Runvo" : visibleText(actor.service.replaceAll("_", " ")));
+const kindName = (kind: Memory["kind"]) => kind[0]?.toUpperCase() + kind.slice(1);
+
+function EntrySummary({ entry }: { entry: Memory }) {
+  return (
+    <>
+      <span className="block font-semibold">{visibleText(entry.title)}</span>
+      <span className="block text-sm text-[var(--muted)]">
+        {kindName(entry.kind)}
+        {entry.topic && ` · ${visibleText(entry.topic)}`}
+        {entry.state !== "in_use" && ` · ${states[entry.state]}`}
+      </span>
+      <span className="block text-sm">{visibleText(entry.appliesWhen)}</span>
+    </>
+  );
+}
+
+function WordSearch({ label, words, search, field }: { label: string; words?: string; search: (words?: string) => void; field?: RefObject<HTMLInputElement | null> }) {
+  const ownField = useRef<HTMLInputElement>(null);
+  const input = field ?? ownField;
+  useEffect(() => {
+    if (input.current) input.current.value = words ?? "";
+  }, [input, words]);
+  return (
+    <search aria-label={label}>
+      <form
+        className="flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          search(input.current?.value.trim() || undefined);
+        }}
+      >
+        <input ref={input} className="input min-w-0 flex-1" type="search" aria-label={label} placeholder={label} maxLength={500} defaultValue={words} />
+        <button className="btn" type="submit">
+          Search
+        </button>
+      </form>
+    </search>
+  );
+}
+
+function sourceLink(ref: string) {
+  const href = safeHref(ref);
+  if (href !== ref || visibleText(ref) !== ref) return;
+  const url = URL.parse(href);
+  if (url && (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password) return href;
+}
+
+function HistoryDecision({ decision: { decision, actor, at, reason } }: { decision: MemoryDetail["decisions"][number] }) {
+  return (
+    <p className="text-sm whitespace-pre-wrap">
+      {decisions[decision]} by {actorName(actor)} · {time(at)}
+      {reason && ` · ${visibleText(reason)}`}
+    </p>
+  );
+}
+
+function EntryDetails({ entry, onRun, show, restore }: { entry: MemoryDetail; onRun: (id: RunId) => void; show: (id: Memory["id"]) => void; restore?: (version: number) => void }) {
+  const runButton = (run: RunId) => (
+    <button type="button" className="underline text-left" onClick={() => onRun(run)}>
+      Run {run}
+    </button>
+  );
+  return (
+    <>
+      <MemoryQuote memory={entry} />
+      <MemoryOrigin memory={entry} onRun={onRun} />
+      <h3 className="font-semibold">Sources</h3>
+      {entry.sources.length ? (
+        <ul className="list-disc pl-5 space-y-2">
+          {entry.sources.map((source) => {
+            const { kind, ref, atCommit, quote, seenAt } = source;
+            const href = kind === "link" || kind === "issue" ? sourceLink(ref) : undefined;
+            const run = kind === "run" ? id<"run">().safeParse(ref).data : undefined;
+            return (
+              <li key={source.id}>
+                {href ? (
+                  <a href={href} className="underline" target="_blank" rel="noopener noreferrer">
+                    {visibleText(ref)}
+                  </a>
+                ) : run ? (
+                  runButton(run)
+                ) : (
+                  <span>{visibleText(ref)}</span>
+                )}
+                {atCommit && ` · Commit ${visibleText(atCommit)}`} · {time(seenAt)}
+                {quote && <blockquote className="whitespace-pre-wrap">{visibleText(quote)}</blockquote>}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p>No sources recorded.</p>
+      )}
+      <h3 className="font-semibold">Connected entries</h3>
+      {entry.links.length ? (
+        <ul className="list-disc pl-5 space-y-1">
+          {entry.links.map(({ id, title, relation, incoming }) => (
+            <li key={`${id}/${relation}/${incoming}`}>
+              {relations[relation][incoming ? 1 : 0]}{" "}
+              <button type="button" className="underline text-left" onClick={() => show(id)}>
+                {visibleText(title)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No connected entries.</p>
+      )}
+      <h3 className="font-semibold">Use and feedback</h3>
+      <p>{knowledgeVerdict.options.map((verdict) => `${verdicts[verdict]} ${entry.uses.filter((use) => use.verdict === verdict).length}`).join(" · ")}</p>
+      {entry.uses.length ? (
+        <ul className="list-disc pl-5 space-y-2">
+          {entry.uses.map(({ id, run, step, version, how, at, verdict, sentence }) => (
+            <li key={id}>
+              {how === "given" ? "Given to" : "Read by"} {visibleText(step)} · {runButton(run)} · {time(at)}
+              {version !== entry.version && ` · Version ${version}`}
+              {verdict && (
+                <p className="whitespace-pre-wrap">
+                  {verdicts[verdict]}
+                  {sentence && ` · ${visibleText(sentence)}`}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No steps have used this entry.</p>
+      )}
+      <h3 className="font-semibold">History</h3>
+      {entry.versions.map((version) => (
+        <div key={version.version} className="space-y-1">
+          <details>
+            <summary className="cursor-pointer">
+              <span>Version {version.version}</span> · {version.step ? visibleText(version.step) : actorName(version.actor)} · {time(version.createdAt)}
+            </summary>
+            {version.version !== entry.version && <MemoryQuote memory={version} />}
+            {version.run && runButton(version.run)}
+            {version.reason && <p className="whitespace-pre-wrap">{visibleText(version.reason)}</p>}
+            {restore && version.version !== entry.version && (
+              <button type="button" className="btn" onClick={() => restore(version.version)}>
+                Restore this version
+              </button>
+            )}
+          </details>
+          {entry.decisions
+            .filter((decision) => decision.version === version.version)
+            .map((decision) => (
+              <HistoryDecision key={decision.id} decision={decision} />
+            ))}
+          {entry.proposals
+            ?.filter((proposal) => proposal.version === version.version)
+            .map(({ id, action, actor, at, reason, otherTitle, decisions }) => (
+              <div key={id} className="text-sm whitespace-pre-wrap">
+                <p>
+                  {proposalActions[action]} by {actorName(actor)} · {time(at)}
+                  {otherTitle && ` · ${visibleText(otherTitle)}`}
+                  {reason && ` · ${visibleText(reason)}`}
+                </p>
+                {decisions.map((decision) => (
+                  <HistoryDecision key={decision.id} decision={decision} />
+                ))}
+              </div>
+            ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
+type KnowledgeScreen = ReturnType<typeof openMemories>;
+
+function ConnectEntry({ screen, entry, busy, connection }: { screen: KnowledgeScreen; entry: MemoryDetail; busy: boolean; connection: NonNullable<ReturnType<KnowledgeScreen["now"]>["connection"]> }) {
+  const [how, setHow] = useState<string>("supports");
+  const { words, next, results } = connection;
+  const candidates = results.is === "ready" ? results.value.items.filter(({ id }) => id !== entry.id) : [];
+  return (
+    <div className="space-y-2">
+      <label className="block">
+        Relationship
+        <select className="input block w-full" value={how} onChange={(event) => setHow(event.target.value)}>
+          {knowledgeRelation.options.map((relation) => (
+            <option key={relation} value={relation}>
+              {relations[relation][0]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <WordSearch label="Search entries to connect" words={words} search={(words) => screen.searchConnection({ words })} />
+      {results.is === "loading" && <p role="status">Loading entries…</p>}
+      {results.is === "failed" && <ProblemsList problems={results.problems} />}
+      {results.is === "ready" && (
+        <>
+          {candidates.length ? (
+            <ul className="space-y-1">
+              {candidates.map((candidate) => (
+                <li key={candidate.id}>
+                  <button
+                    type="button"
+                    className="btn text-left max-w-full"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (await screen.link({ from: entry.id, to: candidate.id, how })) screen.searchConnection();
+                    }}
+                  >
+                    {visibleText(candidate.title)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No other matching entries on this page.</p>
+          )}
+          {next && (
+            <button className="btn" type="button" onClick={() => screen.searchConnection({ words })}>
+              First page
+            </button>
+          )}{" "}
+          {results.value.next && (
+            <button className="btn" type="button" onClick={() => screen.searchConnection({ words, next: results.value.next })}>
+              Next page
+            </button>
+          )}
+        </>
+      )}
+      <button type="button" className="btn" onClick={() => screen.searchConnection()}>
+        Cancel connection
+      </button>
+    </div>
+  );
+}
+
+export function MemoriesPage({
+  client,
+  project,
+  filters,
+  onFilters,
+  onHome,
+  onBack,
+  onRun,
+}: {
+  client: Client;
+  project?: ProjectId;
+  filters: KnowledgeFilters;
+  onFilters: (filters: KnowledgeFilters) => void;
+  onHome: () => void;
+  onBack: () => void;
+  onRun: (id: RunId) => void;
+}) {
   const { screen, state } = useScreen(() => openMemories(client, project), [client, project]);
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
+  const searchField = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<"add" | "edit" | undefined>(undefined);
+  const error = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const draftHeading = useRef<HTMLHeadingElement>(null);
+  const { kind, topic, state: filterState, words, next } = filters;
+  useEffect(() => {
+    screen?.page({ kind, topic, state: filterState, words, next });
+  }, [screen, kind, topic, filterState, words, next]);
+  const pickedId = state?.picked?.id;
+  useEffect(() => {
+    if (pickedId) heading.current?.focus();
+  }, [pickedId]);
+  const draftProject = state?.draft?.project;
+  const drafting = state?.draft !== undefined;
+  useEffect(() => {
+    if (drafting) draftHeading.current?.focus();
+  }, [drafting]);
+  useEffect(() => {
+    if (drafting || !returnFocus.current) return;
+    const target = returnFocus.current === "edit" ? (editButton.current ?? addButton.current) : addButton.current;
+    target?.focus();
+    returnFocus.current = undefined;
+  }, [drafting]);
+  const problems = state?.problems;
+  useEffect(() => {
+    if (problems?.length) error.current?.focus();
+  }, [problems]);
   if (!screen || !state) return null;
-  const { next, picked, draft, remove, busy, problems, items: memories } = state;
+  const { picked, draft, busy, connection, draftTopics, items: entries } = state;
   const scopes = draft && projects.is === "ready" ? memoryScopes(projects.value, draft) : [];
+  const topics = entries.is === "ready" ? entries.value.topics : [];
+  const suggestedTopics = draftProject === (project ?? null) ? topics : draftTopics?.is === "ready" ? draftTopics.value.topics : [];
+  const filter = (patch: Partial<KnowledgeFilters>) => onFilters({ ...filters, words: searchField.current?.value.trim() || undefined, ...patch, next: undefined });
+  const show = (id: Memory["id"]) => {
+    if (id === pickedId) heading.current?.focus();
+    void screen.show(id);
+  };
+  const actionProblems = problems?.length ? (
+    <div ref={error} tabIndex={-1} className="scroll-mt-16">
+      <ProblemsList problems={problems} />
+    </div>
+  ) : null;
 
   return (
     <PageShell
+      wide
       onHome={onHome}
       breadcrumbs={
         <>
@@ -64,117 +379,245 @@ export function MemoriesPage({ client, project, onHome, onBack, onRun }: { clien
             {project ? "Project" : "Agents"}
           </button>
           <span>/</span>
-          <span>Memories</span>
+          <span>Knowledge</span>
         </>
       }
     >
       <div className="space-y-4">
-        <div className="flex justify-between gap-2">
-          <h1 className="text-2xl font-bold">{project ? "Memories" : "Global memories"}</h1>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={screen.add}>
-            Add memory
-          </button>
-        </div>
-        {problems.length ? <ProblemsList problems={problems} /> : null}
-        {draft ? (
-          <form
-            className="card p-4 space-y-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void screen.save(draft);
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-bold">Knowledge</h1>
+            <p className="text-sm text-[var(--muted)]">{project ? "Project entries" : "Global entries"}</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            ref={addButton}
+            disabled={busy}
+            onClick={() => {
+              returnFocus.current = "add";
+              screen.add();
             }}
           >
-            <h2 className="font-semibold">{draft.memory ? "Edit memory" : "Add memory"}</h2>
-            <fieldset disabled={busy} className="space-y-3">
-              <MemoryFields text={draft.text} onChange={(text) => screen.edit({ ...draft, text })} />
-              <label className="block">
-                Scope
-                <select className="input block" value={draft.project ?? ""} onChange={(event) => screen.edit({ ...draft, project: scopes.find(({ id }) => id === event.target.value)?.id ?? null })}>
-                  <option value="">Global</option>
-                  {draft.project && !scopes.some(({ id }) => id === draft.project) ? <option value={draft.project}>Current project</option> : null}
-                  {scopes.map(({ id, name }) => (
-                    <option key={id} value={id}>
-                      {showHiddenChars(name)}
+            Add entry
+          </button>
+        </div>
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start">
+          <section className="min-w-0 space-y-3" aria-label="Knowledge entries">
+            <WordSearch field={searchField} label="Search knowledge" words={words} search={(words) => filter({ words })} />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="min-w-0">
+                Kind
+                <select className="input block w-full" aria-label="Filter by kind" value={kind ?? ""} onChange={(event) => filter({ kind: knowledgeKind.safeParse(event.target.value).data })}>
+                  <option value="">All kinds</option>
+                  {knowledgeKind.options.map((kind) => (
+                    <option key={kind} value={kind}>
+                      {kindName(kind)}
                     </option>
                   ))}
                 </select>
               </label>
-              <button type="submit" className="btn btn-primary">
-                Save memory
-              </button>{" "}
-              <button type="button" className="btn" onClick={() => screen.edit(undefined)}>
-                Cancel
-              </button>
-            </fieldset>
-          </form>
-        ) : null}
-        {picked && !draft ? (
-          <section className="card p-4 space-y-3" aria-label="Memory details">
-            <h2 className="font-semibold">Memory details</h2>
-            <MemoryQuote memory={picked} />
-            <MemoryOrigin memory={picked} onRun={onRun} />
-            {picked.state === "rejected" ? <p className="whitespace-pre-wrap break-words">Rejected{picked.reason ? ` · ${showHiddenChars(picked.reason)}` : ""}</p> : null}
-            {picked.state === "in_use" ? (
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn" disabled={busy} onClick={() => screen.edit(editableMemory(picked))}>
-                  Edit
-                </button>
-                <button type="button" className="btn" disabled={busy} onClick={() => screen.confirmRemove(true)}>
-                  Remove
-                </button>
-              </div>
-            ) : null}
-            {remove ? (
-              <div role="alertdialog" aria-label="Remove memory">
-                <p>Remove this memory from future attempts?</p>
-                <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void screen.retire(picked)}>
-                  Remove memory
+              <label className="min-w-0">
+                Topic
+                <select className="input block w-full" aria-label="Filter by topic" value={topic ?? ""} onChange={(event) => filter({ topic: event.target.value || undefined })}>
+                  <option value="">All topics</option>
+                  {topic && !topics.some((item) => item.topic === topic) && <option value={topic}>{visibleText(topic)} (0)</option>}
+                  {topics.map(({ topic, count }) => (
+                    <option key={topic} value={topic}>
+                      {visibleText(topic)} ({count})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="min-w-0">
+                State
+                <select
+                  className="input block w-full"
+                  aria-label="Filter by state"
+                  value={filterState ?? ""}
+                  onChange={(event) => {
+                    const state = event.target.value;
+                    filter({ state: state === "in_use" || state === "still_true" || state === "rejected" || state === "retired" ? state : undefined });
+                  }}
+                >
+                  <option value="">All states</option>
+                  {(["in_use", "still_true", "rejected", "retired"] as const).map((state) => (
+                    <option key={state} value={state}>
+                      {states[state]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {!picked && !draft && actionProblems}
+            {entries.is === "loading" && <p role="status">Loading entries…</p>}
+            {entries.is === "failed" && <ProblemsList problems={entries.problems} />}
+            {entries.is === "ready" && (
+              <>
+                {entries.value.items.length ? (
+                  <ul className="space-y-2">
+                    {entries.value.items.map((entry) => (
+                      <li key={entry.id}>
+                        <button
+                          className="card w-full p-3 text-left cursor-pointer [overflow-wrap:anywhere] aria-[current=true]:ring-2"
+                          type="button"
+                          disabled={busy}
+                          aria-current={pickedId === entry.id}
+                          onClick={() => show(entry.id)}
+                        >
+                          <EntrySummary entry={entry} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p role="status">
+                    {words || kind || topic || filterState || next
+                      ? "No matching entries on this page. Try changing the search or filters."
+                      : "No entries yet. Add an entry or approve one in the Inbox."}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  {next && (
+                    <button className="btn" type="button" onClick={() => onFilters({ ...filters, next: undefined })}>
+                      First page
+                    </button>
+                  )}
+                  {entries.value.next && (
+                    <button className="btn" type="button" onClick={() => onFilters({ ...filters, next: entries.value.next })}>
+                      Next page
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+          {draft ? (
+            <form
+              className="card min-w-0 p-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void screen.save(draft);
+              }}
+            >
+              <h2 className="font-semibold scroll-mt-16" tabIndex={-1} ref={draftHeading}>
+                {draft.memory ? "Edit entry" : "Add entry"}
+              </h2>
+              {actionProblems}
+              <fieldset disabled={busy} className="min-w-0 space-y-3">
+                <MemoryFields label="Entry text" text={draft.text} onChange={(text) => screen.edit({ ...draft, text })} />
+                <label className="block">
+                  Kind
+                  <select className="input block w-full" aria-label="Kind" value={draft.kind} onChange={(event) => screen.edit({ ...draft, kind: knowledgeKind.parse(event.target.value) })}>
+                    {knowledgeKind.options.map((kind) => (
+                      <option key={kind} value={kind}>
+                        {kindName(kind)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  Topic
+                  <input
+                    className="input block w-full"
+                    aria-label="Topic"
+                    list="knowledge-topics"
+                    maxLength={500}
+                    value={draft.topic}
+                    onChange={(event) => screen.edit({ ...draft, topic: event.target.value })}
+                  />
+                  <datalist id="knowledge-topics">
+                    {suggestedTopics
+                      .filter(({ count }) => count > 0)
+                      .map(({ topic }) => (
+                        <option key={topic} value={topic}>
+                          {visibleText(topic)}
+                        </option>
+                      ))}
+                  </datalist>
+                </label>
+                <label className="block">
+                  Scope
+                  <select
+                    className="input block w-full"
+                    value={draft.project ?? ""}
+                    onChange={(event) => screen.edit({ ...draft, project: scopes.find(({ id }) => id === event.target.value)?.id ?? null })}
+                  >
+                    <option value="">Global</option>
+                    {draft.project && !scopes.some(({ id }) => id === draft.project) && <option value={draft.project}>Current project</option>}
+                    {scopes.map(({ id, name }) => (
+                      <option key={id} value={id}>
+                        {visibleText(name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="submit" className="btn btn-primary">
+                  Save entry
                 </button>{" "}
-                <button type="button" className="btn" disabled={busy} onClick={() => screen.confirmRemove(false)}>
+                <button type="button" className="btn" onClick={() => screen.edit(undefined)}>
                   Cancel
                 </button>
-              </div>
-            ) : null}
-            {picked.versions
-              .filter(({ version }) => version !== picked.version)
-              .map((version) => (
-                <details key={version.version}>
-                  <summary>Version {version.version}</summary>
-                  <MemoryQuote memory={version} />
-                  {picked.state === "in_use" ? (
-                    <button type="button" className="btn" disabled={busy} onClick={() => void screen.save(editableMemory(picked), version.version)}>
-                      Restore this version
+              </fieldset>
+            </form>
+          ) : (
+            picked && (
+              <section className="card min-w-0 p-4 space-y-3 [overflow-wrap:anywhere]" aria-label="Entry details">
+                <h2 ref={heading} tabIndex={-1} className="font-semibold scroll-mt-16">
+                  Entry details
+                </h2>
+                {actionProblems}
+                <p>
+                  {kindName(picked.kind)}
+                  {picked.topic && ` · ${visibleText(picked.topic)}`} · {states[picked.state]}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {picked.state === "in_use" && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn"
+                        ref={editButton}
+                        disabled={busy}
+                        onClick={() => {
+                          returnFocus.current = "edit";
+                          screen.searchConnection();
+                          screen.edit(editableMemory(picked));
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button type="button" className="btn" disabled={busy} aria-expanded={!!connection} onClick={() => screen.searchConnection(connection ? undefined : {})}>
+                        Connect
+                      </button>
+                    </>
+                  )}
+                  {picked.state === "still_true" && (
+                    <button type="button" className="btn" disabled={busy} onClick={() => void screen.decide(picked, "still_true")}>
+                      Still true
                     </button>
-                  ) : null}
-                </details>
-              ))}
-          </section>
-        ) : null}
-        {memories.is === "loading" ? <p>Loading memories…</p> : null}
-        {memories.is === "failed" ? <ProblemsList problems={memories.problems} /> : null}
-        {memories.is === "ready" ? (
-          <>
-            {memories.value.items.map((memory) => (
-              <div className="card p-3" key={memory.id}>
-                <button type="button" className="btn max-w-full break-all" disabled={busy} onClick={() => void screen.show(memory.id)}>
-                  {showHiddenChars(memory.title)}
-                </button>
-                {memory.state === "rejected" ? <span className="ml-2">Rejected</span> : null}
-              </div>
-            ))}
-            {!memories.value.items.length ? <p>No memories on this page.</p> : null}
-            {next ? (
-              <button type="button" className="btn" onClick={() => screen.page(undefined)}>
-                First page
-              </button>
-            ) : null}{" "}
-            {memories.value.next ? (
-              <button type="button" className="btn" onClick={() => screen.page(memories.value.next)}>
-                Next page
-              </button>
-            ) : null}
-          </>
-        ) : null}
+                  )}
+                  {(picked.state === "in_use" || picked.state === "still_true") && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm("Retire this entry? It will be removed from future attempts. This cannot be undone.")) return;
+                        screen.searchConnection();
+                        void screen.decide(picked, "retire");
+                      }}
+                    >
+                      Retire
+                    </button>
+                  )}
+                </div>
+                {connection && picked.state === "in_use" && <ConnectEntry screen={screen} entry={picked} busy={busy} connection={connection} />}
+                <EntryDetails entry={picked} onRun={onRun} show={show} restore={picked.state === "in_use" && !busy ? (version) => void screen.save(editableMemory(picked), version) : undefined} />
+              </section>
+            )
+          )}
+        </div>
       </div>
     </PageShell>
   );
