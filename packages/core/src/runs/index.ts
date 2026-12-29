@@ -255,6 +255,7 @@ function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | 
     if (step?.type === "agent") releaseSource(facts, attempt, jobs);
     else next.resumeFrom = attempt.resumeFrom;
     next.when = attempt.when;
+    if (attempt.refreshReuse) next.refreshReuse = true;
     delete attempt.resumeFrom;
     facts.attempts.push(next);
   } else {
@@ -420,6 +421,8 @@ function beginRestart(facts: RunFacts, given: Given, jobs: RunJob[]) {
   for (const old of newAffected) {
     const attempt = fresh(old.step, given, old.epoch + 1);
     attempt.epochConfirmed = false;
+    const step = entryOf(facts, old.step)?.step;
+    if (!request.resume && rootSet.has(old.step) && step?.type === "script" && step.reuse) attempt.refreshReuse = true;
     const resumes = request.resume && rootSet.has(old.step);
     if (resumes) {
       if (old.modelPick?.choice) attempt.modelPick = old.modelPick;
@@ -819,6 +822,7 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
       const next = fresh(attempt.step, given, attempt.epoch, attempt.tries);
       next.resumeFrom = attempt.resumeFrom;
       next.when = attempt.when;
+      if (attempt.refreshReuse) next.refreshReuse = true;
       next.neverStarted = Math.min((attempt.neverStarted ?? 0) + 1, 6);
       next.nextTryAt = given.now + next.neverStarted * 10_000;
       facts.attempts[facts.attempts.indexOf(attempt)] = next;
@@ -899,6 +903,7 @@ function observe(facts: RunFacts, event: Exclude<RunEvent, { is: "tap" | "time" 
     }
     attempt.state = "succeeded";
     attempt.output = event.output;
+    if (event.note) attempt.reason = event.note;
     attempt.files = event.files;
     delete attempt.publication;
     delete attempt.publicationFile;

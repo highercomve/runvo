@@ -1304,3 +1304,34 @@ test("an old tool image can run ordinary steps but reports why a footer step cou
   expect(await runner.launch(specOf({ owner: "run/other", tools }))).toMatchObject({ admitted: true });
   await until(() => t.asked.includes("start"));
 });
+
+test.concurrent("a prepared reuse succeeds durably without creating or starting a container", async () => {
+  const lab = setUp();
+  lab.files.prepare = async () => ({ ok: true, value: { mounts: [], reused: true } });
+  const runner = await lab.boot();
+  const spec = specOf({ files: { from: fileId, siblings: {} }, reuse: { files: ["bun.lock"], project: Bun.randomUUIDv7(), trusted: true, definition: "install", candidates: {} } });
+  expect(await runner.launch(spec)).toMatchObject({ admitted: true });
+  expect(await over(runner, spec.execution)).toMatchObject({ state: "over", ending: { known: true, success: true }, log: "complete", result: "complete" });
+  expect(lab.asked).not.toContain("create");
+  expect(lab.asked).not.toContain("start");
+  expect(await (await lab.boot()).inspect(spec.execution)).toMatchObject({ state: "over", result: "complete" });
+});
+
+test.concurrent("Stop fences reuse while the layer is being prepared", async () => {
+  const lab = setUp();
+  const preparing = Promise.withResolvers<void>();
+  const prepared = Promise.withResolvers<void>();
+  lab.files.prepare = async () => {
+    preparing.resolve();
+    await prepared.promise;
+    return { ok: true, value: { mounts: [], reused: true } };
+  };
+  const runner = await lab.boot();
+  const spec = specOf({ files: { from: fileId, siblings: {} }, reuse: { files: ["bun.lock"], project: Bun.randomUUIDv7(), trusted: true, definition: "install", candidates: {} } });
+  expect(await runner.launch(spec)).toMatchObject({ admitted: true });
+  await preparing.promise;
+  await runner.stop(spec.execution, "Stopped.");
+  prepared.resolve();
+  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", result: "none" });
+  expect(lab.asked).not.toContain("start");
+});

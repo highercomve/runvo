@@ -9,7 +9,7 @@ async function compact(done: string) {
     lgetxattr: { args: ["ptr", "ptr", "ptr", "usize"], returns: "i32" },
     lsetxattr: { args: ["ptr", "ptr", "ptr", "usize", "i32"], returns: "i32" },
   });
-  const [, destination, ...sources] = process.argv;
+  const [, destination, copies, ...sources] = process.argv;
   const valid = (path: string) => /^\/files\/(attempts|generations)\/[a-f0-9-]+(?:\/(copy|copying))?\/(upper|squashed)$/.test(path);
   if (!destination || !valid(destination) || !sources.length || !sources.every(valid)) throw new Error("Invalid compaction paths.");
 
@@ -52,7 +52,7 @@ async function compact(done: string) {
     try {
       await fs.link(from, to);
     } catch (error) {
-      if (!["EXDEV", "EMLINK", "EPERM", "EOPNOTSUPP"].includes(String(code(error)))) throw error;
+      if (copies === "false" || !["EXDEV", "EMLINK", "EPERM", "EOPNOTSUPP"].includes(String(code(error)))) throw error;
       if (stat.isFile()) await fs.copyFile(from, to);
       else if (stat.isSymbolicLink()) await fs.symlink(await fs.readlink(from, { encoding: "buffer" }), to);
       else throw error;
@@ -111,6 +111,6 @@ async function compact(done: string) {
   console.log(done);
 }
 
-export function compactCommand(paths: string[], destination: string): string[] {
-  return ["bun", "-e", `await (${compact.toString()})(${JSON.stringify(helperDone)});`, destination, ...paths];
+export function compactCommand(paths: string[], destination: string, sharedInput: boolean): string[] {
+  return ["bun", "-e", `await (${compact.toString()})(${JSON.stringify(helperDone)});`, destination, String(!sharedInput), ...paths];
 }

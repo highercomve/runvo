@@ -65,7 +65,26 @@ const fix = z.strictObject({
   rounds: z.int().min(1).max(3).optional(),
 });
 export type Fix = z.infer<typeof fix>;
-export const scriptStep = z.strictObject({ ...working, type: z.literal("script"), image: z.string().min(1), run: z.string().min(1), replay_safe: z.boolean().optional(), fix: fix.optional() });
+export const reuseFiles = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .refine(
+        (path) => !path.startsWith("/") && !path.includes("\\") && !/\p{Cc}/u.test(path) && path.split("/").every((part) => part && part !== ".."),
+        "Use a workspace-relative file path or glob.",
+      ),
+  )
+  .min(1, "Name at least one reuse file or pattern.");
+export const scriptStep = z.strictObject({
+  ...working,
+  reuse: z.strictObject({ files: reuseFiles }).optional(),
+  type: z.literal("script"),
+  image: z.string().min(1),
+  run: z.string().min(1),
+  replay_safe: z.boolean().optional(),
+  fix: fix.optional(),
+});
 export const agentStep = z.strictObject({
   ...working,
   type: z.literal("agent"),

@@ -12,6 +12,7 @@ const KINDS: Record<string, string> = {
 };
 
 function textOf(issue: Issue, field: string): string {
+  if (issue.code === "unrecognized_keys" && issue.keys.includes("reuse")) return "Only script steps can use reuse.";
   if (issue.code === "unrecognized_keys") return `Unknown field${issue.keys.length > 1 ? "s" : ""}: ${issue.keys.join(", ")}`;
   if (issue.code === "invalid_union") return field === "type" ? '"type" must be script, agent or approval' : `"${field}" has a value that isn't allowed here`;
   if (issue.code !== "invalid_type" || !KINDS[issue.expected]) return issue.message;
