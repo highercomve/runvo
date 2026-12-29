@@ -12,12 +12,12 @@ const setup = {
   tool: { to: "/agents/tools", text: "Set up a tool login" },
 } as const;
 
-function requirement({ kind, name }: ExampleNeed) {
+function requirement({ kind, name }: ExampleNeed, offer: PipelineExample["offer"]) {
   switch (kind) {
     case "agent":
       return "an agent";
     case "connection":
-      return `a ${name} connection for triggers`;
+      return `a ${name} connection${offer === "pull_request" ? " for triggers" : ""}`;
     case "secret":
       return `the ${name} secret`;
     case "repository":
@@ -78,7 +78,7 @@ export function NewPipelinePage({
             <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {entries
                 .filter((item) => item.group === group)
-                .map(({ name, about, needs }) => (
+                .map(({ name, about, needs, offer }) => (
                   <li className="card p-4 space-y-2 min-w-0" key={name}>
                     <button type="button" className="btn min-h-[44px] text-left whitespace-normal max-w-full" onClick={() => onChoose(name)}>
                       {name}
@@ -88,7 +88,7 @@ export function NewPipelinePage({
                       <ul className="space-y-1 text-xs" style={{ color: "var(--muted)" }}>
                         {needs.map((need) => (
                           <li key={need.kind + need.name}>
-                            Needs {requirement(need)}.
+                            Needs {requirement(need, offer)}.
                             {need.kind === "repository" ? (
                               <>
                                 {" "}

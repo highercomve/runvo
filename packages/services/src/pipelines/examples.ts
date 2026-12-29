@@ -108,6 +108,8 @@ const pullRequest = `  - id: patch
 const readyAgent: Need = { kind: "agent", name: "an agent" };
 const githubTool: Need = { kind: "tool", name: "GitHub" };
 const gitlabTool: Need = { kind: "tool", name: "GitLab" };
+const githubConnection: Need = { kind: "connection", name: "GitHub" };
+const gitlabConnection: Need = { kind: "connection", name: "GitLab" };
 const trustedRepo: Need = { kind: "repository", name: "trusted repository" };
 const releaseSecret: Need = { kind: "secret", name: "GITHUB_TOKEN" };
 const code = "Build and fix";
@@ -181,6 +183,7 @@ function catalogue(choice: Choice, connection: string, providers: Provider[], gi
   const github = providers.includes("github");
   const gitlab = providers.includes("gitlab");
   const providerName = github && gitlab ? "GitHub or GitLab" : github ? "GitHub" : "GitLab";
+  const checkout = connection === "public" ? [] : [githubConnection];
   const comment = gitlab ? "comment_text" : "join";
   const diffs = providers.map((provider) => text(provider + "_diff")).join("");
   return [
@@ -188,7 +191,7 @@ function catalogue(choice: Choice, connection: string, providers: Provider[], gi
       name: "Build a feature",
       group: code,
       about: "Plan and build a change, fix what two reviewers find, run a check, and open a GitHub pull request.",
-      needs: [readyAgent, githubTool, trustedRepo],
+      needs: [readyAgent, githubTool, ...checkout, trustedRepo],
       yaml: `version: 1
 name: Build a feature
 inputs:
@@ -213,7 +216,7 @@ ${pullRequest}
       name: "Fix a failing check",
       group: code,
       about: "Run a command, try up to two repairs if it fails, and open a GitHub pull request after it passes.",
-      needs: [readyAgent, githubTool, trustedRepo],
+      needs: [readyAgent, githubTool, ...checkout, trustedRepo],
       yaml: `version: 1
 name: Fix a failing check
 inputs:
@@ -231,7 +234,11 @@ ${pullRequest}
       name: "Review a pull request",
       group: review,
       about: `Review a ${providerName} change from its address, then ask before posting one combined comment.`,
-      needs: [readyAgent, ...providers.map((provider) => (provider === "github" ? githubTool : gitlabTool)), { kind: "connection", name: providerName }],
+      needs: [
+        readyAgent,
+        ...providers.map((provider) => (provider === "github" ? githubTool : gitlabTool)),
+        ...providers.map((provider) => (provider === "github" ? githubConnection : gitlabConnection)),
+      ],
       offer: "pull_request",
       yaml: `version: 1
 name: Review a pull request

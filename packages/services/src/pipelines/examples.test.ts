@@ -406,6 +406,34 @@ for (const scenario of cases) {
   });
 }
 
+test("each connection that a copy uses is named on its own, and only the absent one is missing", async () => {
+  const world = makeWorld(() => "never", undefined, fakeVault());
+  const { connections, pipelines, projects } = world.live().services;
+  addOwner(world);
+  const project = take(await projects["project.save"](who, { name: "Examples" }, request("project"))).id;
+  for (const [tool, last] of [
+    ["gh", "0"],
+    ["glab", "1"],
+  ] as const) {
+    const login = id<"login">().parse(`01900000-0000-7000-8000-00000000001${last}`);
+    world.logins.current.set(login, tool);
+    world.store.change((tx) =>
+      tx.table("tool_logins").add({ id: login, tool, name: tool, enabled: true, folder: tool, revision: 1, account: "octocat", accountId: "123", projects: [project], defaults: [project] }),
+    );
+  }
+  const needed = async (name: string) =>
+    take(await pipelines["pipeline.examples"](who, { project }, request("examples")))
+      .find((item) => item.name === name)
+      ?.needs.filter(({ kind }) => kind === "connection");
+  const missing = (name: string, missing = true) => ({ kind: "connection" as const, name, missing });
+  expect(await needed("Build a feature")).toEqual([]);
+  expect(await needed("Review a pull request")).toEqual([missing("GitHub"), missing("GitLab")]);
+  take(await connections["connection.save"](who, { kind: "github", name: "github", settings: { address: "https://github.com", token: "fixture".repeat(2) } }, request("connection")));
+  expect(await needed("Build a feature")).toEqual([missing("GitHub", false)]);
+  expect(await needed("Fix a failing check")).toEqual([missing("GitHub", false)]);
+  expect(await needed("Review a pull request")).toEqual([missing("GitHub", false), missing("GitLab")]);
+});
+
 test("without model lists a copy uses the first signed-in CLI and leaves model choice to it", async () => {
   const world = makeWorld();
   const { projects, pipelines } = world.live().services;
