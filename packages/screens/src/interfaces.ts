@@ -85,6 +85,7 @@ type FieldBase = {
  * incomplete entries may also be present. Pass the map back to set(). */
 export type Field = FieldBase &
   (
+    | { kind: "model-pick"; value: string | c.ModelLevels | undefined; choices: Loaded<c.ModelList[]>; canEnable: boolean; draft?: { levels: c.ModelLevels; unchecked: string[] } }
     | { kind: "condition"; value: c.Condition | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
     | { kind: "choice"; value: string | undefined; choices: Loaded<api.Choice[]> }
     | { kind: "inputs"; value: c.Pipeline["inputs"] | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
@@ -125,6 +126,7 @@ export interface EditorScreen
   /** Where a step may be dropped. The drawing layer only finds the nearest one. */
   places(step: c.StepName | "new"): c.Place[];
   insertResultOf(step: c.StepName, field: string): void;
+  refreshUsage(login: c.LoginId): void;
   askChoicesAgain(): void;
   restoreDraft(): void;
   discardDraft(): void;

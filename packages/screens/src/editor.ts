@@ -1,7 +1,8 @@
 import type * as api from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { ok, pipelineEdit, pipelineText, refuse, savedAgentFields, withSavedAgent } from "@runvo/core";
+import { modelChoiceKey, modelLevels, ok, pipelineEdit, pipelineText, refuse, savedAgentFields, withSavedAgent } from "@runvo/core";
+import { refreshStaleUsage } from "./agents";
 import { box } from "./box";
 import { agentFields, approvalFields, common, fixedChoices, fixFields, groupFields, pipelineFields, scriptFields } from "./editorFields";
 import type { Device, Drawing, EditorScreen, Field } from "./interfaces";
@@ -22,6 +23,20 @@ function selected(pipeline: c.Pipeline, picked?: c.StepName): c.Step | c.Group |
 
 const fixOf = (item: ReturnType<typeof selected> | undefined) => (item && "fix" in item ? item.fix : undefined);
 const canFix = (item: ReturnType<typeof selected>) => ("parallel" in item ? item.parallel.every(({ type }) => type === "script") : "type" in item && item.type === "script");
+const directModelFields = ["agent", "model", "effort", "use"] as const;
+type ModelSettings = Pick<c.AgentStep, (typeof directModelFields)[number] | "pick_from" | "other_maker_than">;
+
+function earlierAgents(pipeline: c.Pipeline, picked: c.StepName | undefined): api.Choice[] {
+  const row = pipeline.steps.findIndex((item) => item.id === picked || ("parallel" in item && item.parallel.some(({ id }) => id === picked)));
+  return pipeline.steps.slice(0, Math.max(row, 0)).flatMap((item) => ("parallel" in item ? item.parallel : [item]).flatMap((step) => (step.type === "agent" ? [{ id: step.id, name: step.id }] : [])));
+}
+
+type PickFrom = ModelSettings["pick_from"];
+type ChoiceDraft = { levels: c.ModelLevels; unchecked: string[]; source?: string };
+type ModelDraft = { direct?: ModelSettings; automatic?: ModelSettings; choices?: ChoiceDraft };
+
+const levelKeys = (levels: c.ModelLevels) => JSON.stringify(levels.filter((level) => level.length).map((level) => level.map(modelChoiceKey)));
+const checkedLevels = ({ levels, unchecked }: ChoiceDraft) => levels.map((level) => level.filter((choice) => !unchecked.includes(modelChoiceKey(choice)))).filter((level) => level.length);
 
 function atPath(value: unknown, path: string): unknown {
   let current = value;
@@ -99,12 +114,13 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
   let savedYaml = input.pipeline ? yaml : "";
   let proposalBase: c.Pipeline | undefined;
   let closed = false;
-  type Snapshot = { yaml: string; pipeline?: c.Pipeline; yamlBroken?: c.Problem; lostComments: string[] };
-  const snapshot = (): Snapshot => ({ yaml, ...(pipeline && { pipeline }), ...(yamlBroken && { yamlBroken }), lostComments });
+  type Snapshot = { yaml: string; pipeline?: c.Pipeline; yamlBroken?: c.Problem; lostComments: string[]; drafts: Map<c.StepName, ModelDraft>; picked?: c.StepName };
+  const snapshot = (): Snapshot => ({ yaml, ...(pipeline && { pipeline }), ...(yamlBroken && { yamlBroken }), lostComments, drafts: new Map(modelDrafts), picked });
   const history: Snapshot[] = [];
   let future: Snapshot[] = [];
   let coalescing: string | undefined;
-  let pendingCommentChange: { next: c.Pipeline; key?: string; picked?: c.StepName } | undefined;
+  type PipelineChange = { key?: string; apply?: () => void; selection?: { picked?: c.StepName } };
+  let pendingCommentChange: { next: c.Pipeline; change: PipelineChange } | undefined;
   let agents: api.AgentView[] = [];
   let agentChoices: Loaded<api.Choice[]> = { is: "loading" };
   let modelChoices: Loaded<api.Choice[]> = { is: "loading" };
@@ -112,7 +128,10 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
   let agentsPending = false;
   let loadedLogin: c.LoginId | undefined;
   let choicesSeq = 0;
+  const refreshedUsage = new Set<c.LoginId>();
   const catalog = client.watch("agent.saved", {});
+  const lists = client.watch("agent.model_lists", {});
+  let modelDrafts = new Map<c.StepName, ModelDraft>();
 
   const savedVersions = () => {
     const found = catalog.now();
@@ -133,6 +152,20 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
   const savedSelection = (ref: unknown, found = savedVersions()) => {
     return found.is === "ready" ? found.value.find(({ id }) => id === ref) : undefined;
   };
+  const usesNamedList = (versions: ReturnType<typeof savedVersions>) => {
+    const named = (settings: ModelSettings | undefined) =>
+      typeof (settings?.pick_from ?? (settings?.use ? savedSelection(settings.use, versions)?.version.definition.pick_from : undefined)) === "string";
+    const stepUsesList = (step: c.Step) => named(step.type === "agent" ? step : fixOf(step));
+    return pipeline?.steps.some((item) => ("parallel" in item ? named(item.fix) || item.parallel.some(stepUsesList) : stepUsesList(item))) ?? false;
+  };
+
+  const listLevels = (choices: Loaded<c.ModelList[]>, name: string) => (choices.is === "ready" ? choices.value.find((list) => list.name === name)?.levels : undefined);
+  const choiceDraft = (value: PickFrom, draft: ChoiceDraft | undefined, choices = lists.now()): ChoiceDraft | undefined => {
+    const levels = typeof value === "string" ? listLevels(choices, value) : value;
+    if (!levels) return;
+    if (draft && (typeof value !== "string" || value === draft.source) && levelKeys(checkedLevels(draft)) === levelKeys(levels)) return draft;
+    return { levels: levels.filter((level) => level.length), unchecked: [], ...(typeof value === "string" && { source: value }) };
+  };
   const problems = () => [...localProblems, ...actionProblems];
   const fields = (versions: ReturnType<typeof savedVersions>): Field[] => {
     if (!pipeline) return [];
@@ -150,12 +183,16 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     const memberOfFix = pipeline.steps.some((item) => "parallel" in item && item.fix && item.parallel.some((member) => member.id === picked));
     const fixes =
       (canFix(target) && !memberOfFix) || fix
-        ? fixFields.filter(({ name }) => name === "fix" || (fix && ((!fix.use && !fix.pick_from) || !["fix.agent", "fix.model", "fix.effort", ...(fix.pick_from ? ["fix.use"] : [])].includes(name))))
+        ? fixFields.filter(
+            ({ name }) =>
+              name === "fix" ||
+              (fix && !(fix.pick_from ? directModelFields.map((field) => `fix.${field}`) : ["fix.other_maker_than", ...(fix.use ? ["fix.agent", "fix.model", "fix.effort"] : [])]).includes(name)),
+          )
         : [];
     const currentPipeline = pipeline;
     const saved = "type" in target && target.type === "agent" && target.use !== undefined;
     const picks = "type" in target && target.type === "agent" && target.pick_from;
-    const hidden: readonly string[] = saved ? savedAgentFields : picks ? ["agent", "use", "model", "effort"] : [];
+    const hidden: readonly string[] = picks ? directModelFields : ["other_maker_than", ...(saved ? savedAgentFields.filter((name) => name !== "pick_from") : [])];
     const inheritedKnowledge = saved && "use" in target ? savedSelection(target.use, versions)?.version.definition.knowledge : undefined;
     return [...descriptions, ...fixes]
       .filter((d) => !hidden.includes(d.name))
@@ -163,6 +200,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         let choices: Loaded<api.Choice[]> | undefined;
         const fixed = fixedChoices(d.name);
         if (fixed) choices = { is: "ready", value: fixed, old: false };
+        if (d.name.endsWith("other_maker_than")) choices = { is: "ready", value: earlierAgents(currentPipeline, picked), old: false };
         if (d.kind === "condition") choices = { is: "ready", value: conditionChoices(currentPipeline, picked), old: false };
         if (d.name === "use" || d.name === "fix.use") {
           const current = atPath(target, d.name);
@@ -184,6 +222,19 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         const inherits = d.name === "tools" && Array.isArray(value) && value.length > 0 && atPath(target, "workspace") !== "none";
         const help = inherits ? "Files inherited from another step can run commands with this login. Choose Works without files to keep those files out." : d.help;
         const base = { name: d.name, label: d.label, help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
+        if (d.kind === "model-pick") {
+          const choices = lists.now();
+          const value = d.name === "fix.pick_from" ? fix?.pick_from : picks || undefined;
+          const draft = choiceDraft(value, picked ? modelDrafts.get(picked)?.choices : undefined, choices);
+          return {
+            ...base,
+            kind: d.kind,
+            value,
+            draft,
+            choices,
+            canEnable: Boolean((picked && modelDrafts.get(picked)?.automatic?.pick_from) || (choices.is === "ready" && choices.value.length)),
+          };
+        }
         if (d.kind === "condition") {
           const conditionValue: Record<string, unknown> | undefined = typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
           return { ...base, kind: d.kind, value: conditionValue, choices: choices ?? { is: "ready", value: [], old: false } };
@@ -225,7 +276,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       ...(yamlBroken && { yamlBroken }),
       canUndo: history.length > 0,
       canRedo: future.length > 0,
-      canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && !blocked() && yaml !== savedYaml,
+      canSave: !loading && !saving && !changedMeanwhile && !yamlBroken && commentsAtRisk.length === 0 && !blocked() && (yaml !== savedYaml || usesNamedList(found)),
       saving,
       changedMeanwhile,
       problems: problems(),
@@ -240,6 +291,16 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     if (!closed) state.set(readState());
   };
   const stopCatalog = catalog.changed(update);
+  const clearAvailableLists = () => {
+    const available = lists.now();
+    if (available.is === "ready") {
+      actionProblems = actionProblems.filter(
+        (problem) => !["pick_from", "fix.pick_from"].includes(problem.at?.field ?? "") || !available.value.some(({ name }) => problem.text === `There is no model list named "${name}".`),
+      );
+    }
+    update();
+  };
+  const stopLists = lists.changed(clearAvailableLists);
   const rememberDraft = () => {
     const untouchedNew = !id && !input.copy && !input.yaml && yaml === initialYaml;
     device.remember.set(draftKey(input, id), yaml === savedYaml || untouchedNew ? "" : JSON.stringify({ yaml, ...(version !== undefined && { basedOn: version }) }));
@@ -298,27 +359,33 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
 
   // Core's read checks references too. A form edit may temporarily have a broken reference,
   // so keep its structurally valid pipeline and show compile problems on its cards.
-  const commitPipeline = (next: c.Pipeline, key?: string, confirmed = false): boolean => {
+  const commitPipeline = (next: c.Pipeline, change: PipelineChange = {}, confirmed = false) => {
+    const { key, apply, selection } = change;
     const written = pipelineText.write(next, yaml);
-    if (written.yaml === yaml) return true;
+    if (written.yaml === yaml) {
+      apply?.();
+      update();
+      return;
+    }
     if (written.lostComments.length > 0 && !confirmed) {
-      pendingCommentChange = { next, ...(key && { key }), ...(picked && { picked }) };
+      pendingCommentChange = { next, change };
       commentsAtRisk = written.lostComments;
       update();
-      return false;
+      return;
     }
     pendingCommentChange = undefined;
     commentsAtRisk = [];
     if (coalescing !== key || key === undefined) history.push(snapshot());
     future = [];
     coalescing = key;
+    apply?.();
+    if (selection) picked = selection.picked;
     yaml = written.yaml;
     lostComments = written.lostComments;
     renderPipeline(next);
     actionProblems = [];
     rememberDraft();
     update();
-    return true;
   };
 
   const loadChoices = (again: boolean) => {
@@ -428,6 +495,17 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     lostComments = [];
     actionProblems = [];
     inspect();
+    if (pipeline && !yamlBroken) {
+      for (const [step, draft] of modelDrafts) {
+        const target = selected(pipeline, step);
+        const settings = "type" in target && target.type === "agent" ? target : fixOf(target);
+        if (target === pipeline) modelDrafts.delete(step);
+        else if (settings?.pick_from && draft.choices && choiceDraft(settings.pick_from, draft.choices) !== draft.choices) {
+          modelDrafts.set(step, { ...draft, choices: undefined });
+        }
+      }
+      loadChoices(false);
+    }
     rememberDraft();
     update();
   };
@@ -444,6 +522,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       if (!result.ok) {
         actionProblems = result.problems;
         changedMeanwhile = result.problems.some((p) => p.code === "changed_meanwhile");
+        clearAvailableLists();
         return result;
       }
       const oldDraftKey = draftKey(input, id);
@@ -460,25 +539,70 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     }
   };
 
+  function changeModel(field: string, value: unknown, current: ModelSettings, step: c.StepName): { fields: Record<string, unknown>; draft?: ModelDraft } | undefined {
+    if (field.endsWith("other_maker_than")) return { fields: { other_maker_than: value } };
+    const draft = { ...modelDrafts.get(step) };
+    if (field.endsWith("model_mode")) {
+      if (value === "automatic" && !current.pick_from) {
+        const available = lists.now();
+        const pick = draft.automatic?.pick_from ?? (available.is === "ready" ? available.value[0]?.name : undefined);
+        if (!pick) return;
+        draft.direct = { agent: current.agent, model: current.model, effort: current.effort, use: current.use, other_maker_than: current.other_maker_than };
+        return { fields: { agent: undefined, model: undefined, effort: undefined, use: undefined, pick_from: pick, other_maker_than: draft.automatic?.other_maker_than }, draft };
+      }
+      if (value === "one" && current.pick_from) {
+        draft.automatic = { pick_from: current.pick_from, other_maker_than: current.other_maker_than };
+        return { fields: { pick_from: undefined, other_maker_than: undefined, ...draft.direct }, draft };
+      }
+      return;
+    }
+    if (typeof value === "string") return { fields: { pick_from: value }, draft: { ...draft, choices: undefined } };
+    const parsed = modelLevels.safeParse(field.endsWith("model_levels") ? atPath(value, "levels") : value);
+    if (!parsed.success) return;
+    if (!field.endsWith("model_levels")) return { fields: { pick_from: parsed.data }, draft: { ...draft, choices: undefined } };
+    const unchecked = atPath(value, "unchecked");
+    if (!Array.isArray(unchecked) || !unchecked.every((key): key is string => typeof key === "string")) return;
+    const source = choiceDraft(current.pick_from, draft.choices)?.source;
+    const choices = { levels: parsed.data, unchecked, source };
+    const active = checkedLevels(choices);
+    if (!active.length) return;
+    const original = source ? listLevels(lists.now(), source) : undefined;
+    return { fields: { pick_from: original && levelKeys(original) === levelKeys(active) ? source : active }, draft: { ...draft, choices } };
+  }
+
+  const editPipeline = (edit: Parameters<EditorScreen["edit"]>[0], key?: string) => {
+    if (!pipeline || yamlBroken) return;
+    const result = pipelineEdit.apply(pipeline, edit);
+    if (!result.ok) {
+      actionProblems = result.problems;
+      update();
+      return;
+    }
+    if (edit.do !== "rename" && edit.do !== "remove") {
+      commitPipeline(result.value, { key });
+      return;
+    }
+    const nextPicked = picked !== edit.step ? picked : edit.do === "rename" ? edit.to : undefined;
+    commitPipeline(result.value, {
+      key,
+      selection: { picked: nextPicked },
+      apply: () => {
+        const draft = modelDrafts.get(edit.step);
+        modelDrafts.delete(edit.step);
+        if (draft && edit.do === "rename") modelDrafts.set(edit.to, draft);
+        for (const [step, draft] of modelDrafts) {
+          if (draft.automatic?.other_maker_than === edit.step) {
+            modelDrafts.set(step, { ...draft, automatic: { ...draft.automatic, other_maker_than: edit.do === "rename" ? edit.to : undefined } });
+          }
+        }
+      },
+    });
+  };
+
   return {
     now: state.now,
     changed: state.changed,
-    edit(edit) {
-      if (!pipeline || yamlBroken) return;
-      const result = pipelineEdit.apply(pipeline, edit);
-      if (!result.ok) {
-        actionProblems = result.problems;
-        update();
-        return;
-      }
-      const previousPicked = picked;
-      if (edit.do === "rename" && picked === edit.step) picked = edit.to;
-      if (edit.do === "remove" && picked === edit.step) picked = undefined;
-      if (!commitPipeline(result.value)) {
-        picked = previousPicked;
-        update();
-      }
-    },
+    edit: editPipeline,
     pick(step) {
       picked = step;
       coalescing = undefined;
@@ -491,10 +615,24 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       if (picked) {
         const target = selected(pipeline, picked);
         if (target === pipeline) return;
+        if (field === "id" && !("parallel" in target)) {
+          editPipeline({ do: "rename", step: picked, to: String(value ?? "") }, "field:id");
+          return;
+        }
+        const modelEdit = /(?:^|\.)(pick_from|model_levels|model_mode|other_maker_than)$/.test(field);
+        const settings = field.startsWith("fix.") ? fixOf(target) : "type" in target && target.type === "agent" ? target : undefined;
+        const modelChange = modelEdit && settings ? changeModel(field, value, settings, picked) : undefined;
+        if (modelEdit && !modelChange) return;
+        const changes = modelChange?.fields;
+        const stepId = picked;
+        const nextDraft = modelChange?.draft;
+        const apply = nextDraft ? () => modelDrafts.set(stepId, nextDraft) : undefined;
         if (field === "fix" || field.startsWith("fix.")) {
           if (!canFix(target) && !fixOf(target)) return;
           const fix = { ...fixOf(target) };
-          if (field !== "fix") setPath(fix, field.slice(4), value);
+          if (changes) {
+            for (const [name, next] of Object.entries(changes)) setPath(fix, name, next);
+          } else if (field !== "fix") setPath(fix, field.slice(4), value);
           if (field === "fix.use" && value) {
             delete fix.agent;
             delete fix.model;
@@ -502,8 +640,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           }
           const updateFix = <T extends c.Step | c.Group>(item: T): T => (item.id === picked ? { ...item, fix: field === "fix" && !value ? undefined : fix } : item);
           const steps = pipeline.steps.map((item) => ("parallel" in item ? updateFix({ ...item, parallel: item.parallel.map(updateFix) }) : updateFix(item)));
-          commitPipeline({ ...pipeline, steps }, [picked, field].join(":"));
-          if (field === "fix" || field === "fix.agent" || field === "fix.use") loadChoices(false);
+          commitPipeline({ ...pipeline, steps }, { key: `${picked}:${field}`, apply });
+          if (field === "fix" || field === "fix.agent" || field === "fix.use" || field === "fix.model_mode") loadChoices(false);
           return;
         }
         if ("parallel" in target) {
@@ -516,10 +654,10 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           const group = steps.find((item) => item.id === picked);
           if (!group || !("parallel" in group)) return;
           setPath(group, field, value);
-          commitPipeline({ ...pipeline, steps }, `group:${picked}:${field}`);
+          commitPipeline({ ...pipeline, steps }, { key: `group:${picked}:${field}` });
           return;
         }
-        const fields: Record<string, unknown> = { [field]: value };
+        const fields: Record<string, unknown> = changes ?? { [field]: value };
         if (field === "use" && "type" in target && target.type === "agent") {
           if (value !== undefined) {
             for (const name of savedAgentFields) fields[name] = undefined;
@@ -531,9 +669,9 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
             }
           }
         }
-        const result = field === "id" ? pipelineEdit.apply(pipeline, { do: "rename", step: picked, to: String(value ?? "") }) : pipelineEdit.apply(pipeline, { do: "change", step: picked, fields });
+        const result = pipelineEdit.apply(pipeline, { do: "change", step: picked, fields });
         if (!result.ok) {
-          if (field !== "id" && field !== "type") {
+          if (field !== "type") {
             const incomplete = {
               ...pipeline,
               steps: pipeline.steps.map((item) =>
@@ -543,7 +681,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
             const step = selected(incomplete, picked);
             if (step !== incomplete && !("parallel" in step)) {
               for (const [name, next] of Object.entries(fields)) setPath(step, name, next);
-              commitPipeline(incomplete, `field:${picked}:${field}`);
+              commitPipeline(incomplete, { key: `field:${picked}:${field}`, apply });
+              if (field === "model_mode") loadChoices(false);
               return;
             }
           }
@@ -551,13 +690,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           update();
           return;
         }
-        const previousPicked = picked;
-        if (field === "id") picked = String(value);
-        if (!commitPipeline(result.value, field === "id" ? "field:id" : `field:${picked}:${field}`)) {
-          picked = previousPicked;
-          update();
-        }
-        if (field === "agent" || field === "use") loadChoices(false);
+        commitPipeline(result.value, { key: `field:${picked}:${field}`, apply });
+        if (field === "agent" || field === "use" || field === "model_mode") loadChoices(false);
       } else {
         const settings: Record<string, unknown> = {};
         settings[field] = value;
@@ -574,14 +708,14 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           if (field !== "steps" && field !== "version") {
             const incomplete = { ...pipeline };
             setPath(incomplete, field, value);
-            commitPipeline(incomplete, `pipeline:${field}`);
+            commitPipeline(incomplete, { key: `pipeline:${field}` });
             return;
           }
           actionProblems = result.problems;
           update();
           return;
         }
-        commitPipeline(result.value, `pipeline:${field}`);
+        commitPipeline(result.value, { key: `pipeline:${field}` });
       }
     },
     typeYaml(next) {
@@ -594,6 +728,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       if (previous === undefined) return;
       future.push(snapshot());
       yaml = previous.yaml;
+      modelDrafts = previous.drafts;
+      if (previous.pipeline && picked && selected(previous.pipeline, picked) === previous.pipeline) picked = previous.picked;
       coalescing = undefined;
       if (previous.pipeline && !previous.yamlBroken) renderPipeline(previous.pipeline);
       else inspect();
@@ -601,6 +737,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       lostComments = previous.lostComments;
       rememberDraft();
       update();
+      loadChoices(false);
     },
     redo() {
       pendingCommentChange = undefined;
@@ -609,6 +746,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       if (next === undefined) return;
       history.push(snapshot());
       yaml = next.yaml;
+      modelDrafts = next.drafts;
+      if (next.pipeline && picked && selected(next.pipeline, picked) === next.pipeline) picked = next.picked;
       coalescing = undefined;
       if (next.pipeline && !next.yamlBroken) renderPipeline(next.pipeline);
       else inspect();
@@ -616,6 +755,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       lostComments = next.lostComments;
       rememberDraft();
       update();
+      loadChoices(false);
     },
     places(step) {
       return pipeline && !yamlBroken ? pipelineEdit.places(pipeline, step) : [];
@@ -629,6 +769,11 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       const existing = atPath(target, field);
       if (typeof existing !== "string" && existing !== undefined) return;
       this.set(field, `${existing ?? ""}\${{ steps.${step}.output }}`);
+    },
+    refreshUsage(login) {
+      if (refreshedUsage.has(login)) return;
+      refreshedUsage.add(login);
+      refreshStaleUsage(client, login);
     },
     askChoicesAgain() {
       loadChoices(true);
@@ -654,8 +799,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       pendingCommentChange = undefined;
       commentsAtRisk = [];
       if (yes && pending) {
-        picked = pending.picked;
-        commitPipeline(pending.next, pending.key, true);
+        commitPipeline(pending.next, pending.change, true);
+        loadChoices(false);
       } else update();
     },
     async takeNewerVersion() {
@@ -703,7 +848,9 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     close() {
       closed = true;
       stopCatalog();
+      stopLists();
       catalog.close();
+      lists.close();
     },
   };
 }

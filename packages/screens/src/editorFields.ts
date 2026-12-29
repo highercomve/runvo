@@ -35,6 +35,8 @@ const interaction = [
 ];
 export const agentFields = [
   describe("prompt", "Task", "code", "What it does", "Use results of earlier steps with the insert button."),
+  describe("pick_from", "Model", "model-pick", "What it does"),
+  describe("other_maker_than", "Not the same CLI as step", "choice", "What it does"),
   describe("agent", "Agent", "choice", "What it does"),
   describe("use", "Saved agent", "choice", "What it does"),
   describe("model", "Model", "choice", "What it does"),
@@ -62,6 +64,8 @@ export const groupFields = [describe("when", "Only if", "condition", "When it ru
 
 export const fixFields = [
   describe("fix", "Let an AI fix a failure", "switch", "Repair failed checks"),
+  describe("fix.pick_from", "Model", "model-pick", "Repair failed checks"),
+  describe("fix.other_maker_than", "Not the same CLI as step", "choice", "Repair failed checks"),
   describe("fix.agent", "Agent", "choice", "Repair failed checks"),
   describe("fix.use", "Saved agent", "choice", "Repair failed checks"),
   describe("fix.model", "Model", "choice", "Repair failed checks"),

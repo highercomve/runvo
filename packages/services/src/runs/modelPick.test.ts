@@ -44,7 +44,21 @@ test("an attempt reads usage after the earlier step and records what it launches
   expect(s.launches().map(({ spec }) => spec.agent)).toMatchObject([{ agent: "codex", model: "gpt", effort: "medium" }]);
   const selection = { choice: { agent: "codex", model: "gpt", effort: "medium" }, reasons: ["Claude Code (opus, medium): 62% used", "Codex (gpt, medium): 42% used"] };
   expect((await s.view()).steps.find(({ name }) => name === "one")?.modelPick).toEqual(selection);
-  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({ ...selection.choice, pickReasons: selection.reasons });
+  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({
+    ...selection.choice,
+    pickReasons: [
+      "Claude Code (opus, medium): 62% used. Left out because the chosen model had more quota left.",
+      "Codex (gpt, medium): 42% used. Picked because it had the most known quota left at the best available level.",
+    ],
+  });
+  s.world.store.change((tx) => {
+    const runs = tx.table("runs");
+    const row = runs.get(s.run);
+    if (!row) throw new Error("missing run");
+    const attempts = row.facts.attempts.map((attempt) => (attempt.step === "one" ? { ...attempt, modelPick: selection } : attempt));
+    runs.replace(row, { ...row, facts: { ...row.facts, attempts } });
+  });
+  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({ pickReasons: selection.reasons });
 });
 
 test("stale usage is asked before choosing and a failed question is unknown", async () => {
@@ -58,6 +72,21 @@ test("stale usage is asked before choosing and a failed question is unknown", as
   await s.becomes("succeeded");
   expect([...s.world.runner.executions.values()].map(({ spec }) => spec.ask?.command.join(" ") ?? spec.agent?.agent)).toEqual(["claude usage", "codex usage", "codex"]);
   expect(s.latest().modelPick?.reasons).toEqual(["Claude Code (opus, medium): usage unknown", "Codex (gpt, medium): 73% used"]);
+  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({
+    pickReasons: [expect.stringContaining("the chosen model had known quota left"), expect.stringContaining("Picked because")],
+  });
+});
+
+test.each([
+  [choices, 40, "the chosen model came first at this level"],
+  ["[[{agent: claude, model: opus}], [{agent: codex, model: gpt}]]", 10, "a higher level had an available choice"],
+] as const)("Given explains why Claude won with %s and Codex usage %i", async (levels, codex, reason) => {
+  const s = await story([picked(levels)], { prepare: (world) => usage(world, 40, codex) });
+  await s.becomes("succeeded");
+  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({
+    agent: "claude",
+    pickReasons: [expect.stringContaining("Picked because"), expect.stringContaining(reason)],
+  });
 });
 
 test.each([true, false])("a question without a reply is bounded to 30 seconds (cached usage: %s)", async (cached) => {
@@ -133,6 +162,9 @@ test("full choices wait at the limit, tell the owner once, and pick at reset", a
   expect(s.launches()).toHaveLength(0);
   expect(s.asks()).toMatchObject([{ kind: "model_pick", text: "Waiting for the next usage reset." }]);
   expect((await s.view()).steps[0]?.modelPick?.reasons[1]).toContain("95% used, left out");
+  expect(value(await s.services().runs["run.given"](who, { id: s.run, step: "one" }, s.next()))).toMatchObject({
+    pickReasons: [expect.stringContaining("reached the 90% usage limit"), expect.stringContaining("95% used. Left out because it reached the 90% usage limit.")],
+  });
   const ask = s.asks()[0]?.id;
   const reset = s.latest().modelPick?.retryAt;
   if (!ask || !reset) throw new Error("no notice or reset");

@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { type CDPSession, chromium, type Page } from "@playwright/test";
 import type { Operations, SavedAgentView } from "@runvo/api";
-import { id } from "@runvo/core";
+import { id, type ModelList, pipelineText } from "@runvo/core";
 import { shots } from "./shots";
 
 // Starting a browser can take long while the computer is busy.
@@ -39,12 +39,16 @@ const mime = (path: string) => {
 
 type SaveInput = { project?: string; id?: string; basedOn?: number; yaml?: string };
 
-function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, index: number) => Response | Promise<Response> }) {
+function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, index: number) => Response | Promise<Response>; modelLists?: ModelList[] }) {
   let savedYaml = opts?.yaml ?? baseYaml;
   let version = 1;
   const savedInputs: SaveInput[] = [];
   const agents: SavedAgentView[] = [];
   const agentWrites: Operations["agent.save"]["in"][] = [];
+  const listWrites: Operations["agent.save_model_list"]["in"][] = [];
+  const listDeletes: unknown[] = [];
+  const usageRefreshes: unknown[] = [];
+  const modelLists = opts?.modelLists ?? [];
   const updates: Operations["agent.update_pipelines"]["in"][] = [];
   const lines = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const encoder = new TextEncoder();
@@ -86,8 +90,57 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
         if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
         if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version, images: [], savedInputs: [] }] });
         if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version, yaml: savedYaml, images: [], savedInputs: [] });
-        if (action === "agent.list") return ok([{ login: pipeNew, agent: "claude", name: "Claude", state: "ready", slots: 1, working: 0, workingOn: [] }]);
-        if (action === "agent.choices") return ok({ models: [{ id: "offered-model", name: "Offered model", efforts: ["high"] }], at: 1 });
+        if (action === "agent.list")
+          return ok([
+            { login: pipeNew, agent: "claude", name: "Claude", state: "ready", slots: 1, working: 0, workingOn: [] },
+            ...(opts?.modelLists
+              ? [
+                  { login: pipe1, agent: "codex", name: "Codex", state: "ready", slots: 1, working: 0 },
+                  { login: p1, agent: "other", name: "Signed out CLI", state: "signed_out", slots: 1, working: 0 },
+                ]
+              : []),
+          ]);
+        const query: unknown = JSON.parse(url.searchParams.get("input") ?? "{}");
+        const login = query && typeof query === "object" && "login" in query ? query.login : undefined;
+        if (action === "agent.choices") return ok({ models: login === pipe1 ? [{ id: "gpt", name: "GPT" }] : [{ id: "offered-model", name: "Offered model", efforts: ["high"] }], at: 1 });
+        if (action === "agent.usage")
+          return ok({
+            windows:
+              login === pipeNew
+                ? [
+                    { name: "Session", used: 20, counts: "all" },
+                    { name: "Model quota", used: 45, counts: ["offered"] },
+                    { name: "Past window", used: 99, counts: "all", resetsAt: 1 },
+                    { name: "Unrelated model", used: 88, counts: ["different"] },
+                  ]
+                : [],
+            at: Date.now() - (2 * 86_400_000 + 3_600_000),
+            checking: false,
+            failed: false,
+          });
+        if (action === "agent.refresh_usage") {
+          usageRefreshes.push(parsed.input);
+          return ok(null);
+        }
+        if (action === "agent.model_lists") return ok(modelLists);
+        if (action === "agent.save_model_list") {
+          const write = parsed.input as Operations["agent.save_model_list"]["in"];
+          listWrites.push(write);
+          const previous = modelLists.find(({ name }) => name === write.name);
+          if (previous) return refuse("changed_meanwhile", "This model list changed meanwhile. Open it again.", 409);
+          const created = { name: write.name, levels: write.levels, version: 1 };
+          modelLists.push(created);
+          agentsChanged();
+          return ok(created);
+        }
+        if (action === "agent.delete_model_list") {
+          listDeletes.push(parsed.input);
+          const index = modelLists.findIndex(({ name }) => name === parsed.input?.name);
+          if (modelLists[index]?.name === "building") return refuse("invalid", "A pipeline or saved agent still uses this model list.");
+          if (index >= 0) modelLists.splice(index, 1);
+          agentsChanged();
+          return ok(null);
+        }
         if (action === "agent.saved") return ok(agents);
         if (action === "agent.update_pipelines") {
           const update = parsed.input as Operations["agent.update_pipelines"]["in"];
@@ -138,7 +191,7 @@ function startServer(opts?: { yaml?: string; saveHandler?: (input: SaveInput, in
     },
   });
 
-  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs, agentWrites, agents, updates };
+  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs, agentWrites, agents, updates, listWrites, listDeletes, usageRefreshes };
 }
 
 async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -644,5 +697,184 @@ test("the saved agent page shows changes, updates checked pipelines, explains re
   } finally {
     await browser.close();
     server.stop(true);
+  }
+});
+
+const claudeChoice = { agent: "claude", model: "offered-model", effort: "high" };
+const codexChoice = { agent: "codex", model: "gpt" };
+const building = () => ({ name: "building", levels: [[claudeChoice], [codexChoice]], version: 7 });
+
+test("manage model lists with the keyboard at 360 px and show save and delete refusals at the list", async () => {
+  const fixture = startServer({ modelLists: [building()] });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 }, hasTouch: true });
+    page.setDefaultTimeout(4000);
+    await page.goto(`${fixture.base}/agents`);
+    const section = page.getByRole("region", { name: "Model lists", exact: true });
+    const existing = section.getByRole("region", { name: "building", exact: true });
+    await existing.getByText("Level 1 (best)").waitFor();
+    const press = (key: string) => page.keyboard.press(key);
+    const focused = page.locator(":focus");
+    const tabTo = async (target: ReturnType<Page["locator"]>) => {
+      for (let i = 0; i < 30; i++) {
+        if (await target.evaluate((el) => el === document.activeElement)) return;
+        await press("Tab");
+      }
+      throw new Error("Tab did not reach the control.");
+    };
+    const editButton = existing.getByRole("button", { name: "Edit", exact: true });
+    await tabTo(editButton);
+    await press("Enter");
+    expect(await focused.textContent()).toBe("building");
+    await press("Tab");
+    expect(await focused.getAttribute("aria-label")).toBe("Move up Claude · offered-model · high");
+    await existing.getByText("A pipeline uses the new list after you save the pipeline again.").waitFor();
+    await tabTo(existing.getByRole("button", { name: "Tie with level above Codex · gpt" }));
+    await press("Enter");
+    await press("Shift+Tab");
+    await press("Shift+Tab");
+    expect(await focused.getAttribute("aria-label")).toBe("Move up Codex · gpt");
+    await press("Enter");
+    await tabTo(existing.getByRole("button", { name: "Save list" }));
+    await press("Enter");
+    await existing.getByText("This model list changed meanwhile. Open it again.").waitFor();
+    expect(fixture.listWrites[0]).toEqual({ name: "building", levels: [[codexChoice, claudeChoice]], basedOn: 7 });
+    await press("Tab");
+    expect(await focused.textContent()).toBe("Cancel");
+    await press("Enter");
+    expect(await focused.textContent()).toBe("Edit");
+    await press("Tab");
+    expect(await focused.textContent()).toBe("Delete");
+    await press("Enter");
+    expect(await focused.textContent()).toBe("Cancel");
+    await press("Enter");
+    expect(await focused.textContent()).toBe("Delete");
+    await press("Enter");
+    await press("Tab");
+    expect(await focused.textContent()).toBe("Delete list");
+    await press("Enter");
+    await existing.getByText("A pipeline or saved agent still uses this model list.").waitFor();
+
+    const add = section.getByRole("button", { name: "Add model list" });
+    await tabTo(add);
+    await press("Enter");
+    const fresh = section.getByRole("region", { name: "New model list" });
+    const name = fresh.getByLabel("Name", { exact: true });
+    expect(await name.evaluate((el) => el === document.activeElement)).toBe(true);
+    await press("Tab");
+    await tabTo(fresh.getByRole("button", { name: "Cancel" }));
+    await press("Enter");
+    expect(await focused.textContent()).toBe("Add model list");
+    await press("Enter");
+    await name.fill("backup");
+    const cli = fresh.getByLabel("CLI", { exact: true });
+    expect(await cli.locator("option").allTextContents()).toEqual(["Choose a CLI", "Claude", "Codex"]);
+    await cli.selectOption("codex");
+    const model = fresh.getByLabel("Model", { exact: true });
+    await model.selectOption("gpt");
+    expect(await fresh.getByLabel("Effort", { exact: true }).count()).toBe(0);
+    await fresh.getByRole("button", { name: "Add choice" }).press("Enter");
+    await cli.selectOption("claude");
+    await model.selectOption("offered-model");
+    const effort = fresh.getByLabel("Effort", { exact: true });
+    expect(await effort.locator("option").allTextContents()).toEqual(["Default", "high"]);
+    await effort.selectOption("high");
+    await fresh.getByRole("button", { name: "Add choice" }).press("Enter");
+    await fresh.getByRole("button", { name: "Save list" }).press("Enter");
+    const backup = section.getByRole("region", { name: "backup", exact: true });
+    await backup.getByText("Level 2").waitFor();
+    expect(fixture.listWrites[1]).toEqual({ name: "backup", levels: [[codexChoice], [claudeChoice]] });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await backup.getByRole("button", { name: "Delete", exact: true }).press("Enter");
+    await backup.getByRole("button", { name: "Delete list" }).press("Enter");
+    await backup.waitFor({ state: "hidden" });
+    expect(fixture.listDeletes).toEqual([{ name: "building" }, { name: "backup" }]);
+    expect(await focused.textContent()).toBe("Add model list");
+  } finally {
+    await browser.close();
+    fixture.server.stop(true);
+  }
+});
+
+test("automatic choices show quota, keep modes, and send step-only changes from the 360 px editor", async () => {
+  const fixture = startServer({
+    modelLists: [building()],
+    yaml: `${baseYaml}  - {id: maker, type: agent, agent: claude, prompt: Make it}
+  - {id: review, type: agent, agent: claude, model: offered-model, effort: high, prompt: Review it}
+  - {id: later, type: agent, pick_from: building, prompt: Finish it}
+`,
+  });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 }, hasTouch: true });
+    page.setDefaultTimeout(5000);
+    await page.goto(`${fixture.base}/projects/${p1}/pipelines/${pipe1}/edit`);
+    await page.locator('[data-step-card="review"] .ed-card-main').press("Enter");
+    const mode = page.getByLabel("Model mode");
+    await mode.selectOption("automatic");
+    expect(await page.getByLabel("Model list", { exact: true }).inputValue()).toBe("building");
+    await page.getByText("55% left · checked 2 d ago", { exact: true }).waitFor();
+    await page.getByText("Unknown", { exact: true }).waitFor();
+    const earlier = page.getByLabel("Not the same CLI as step");
+    expect(await earlier.locator("option").allTextContents()).toEqual(["None", "maker"]);
+    await earlier.selectOption("maker");
+    const choices = page.getByRole("checkbox", { name: "Codex · gpt" });
+    await choices.press("Space");
+    expect(await choices.evaluate((input) => input === document.activeElement)).toBe(true);
+    expect(await page.getByRole("checkbox", { name: /Claude · offered-model/ }).getAttribute("aria-disabled")).toBe("true");
+    await choices.press("Space");
+    expect(await page.getByLabel("Model list", { exact: true }).inputValue()).toBe("building");
+    await mode.selectOption("one");
+    await page.getByLabel("Model", { exact: true }).locator('option[value="offered-model"]').waitFor({ state: "attached" });
+    expect(await page.getByLabel("Model", { exact: true }).inputValue()).toBe("offered-model");
+    expect(await page.getByLabel("Effort", { exact: true }).inputValue()).toBe("high");
+    await mode.selectOption("automatic");
+    expect(await earlier.inputValue()).toBe("maker");
+    await page.getByLabel("CLI", { exact: true }).selectOption("claude");
+    await page.getByLabel("Model", { exact: true }).selectOption("offered-model");
+    await page.getByRole("button", { name: "Add choice" }).press("Enter");
+    const added = page.getByRole("checkbox", { name: "Claude · offered-model", exact: true });
+    await added.press("Space");
+    expect(await page.getByLabel("Model list", { exact: true }).inputValue()).toBe("building");
+    await page.getByRole("button", { name: "YAML", exact: true }).click();
+    await page.getByRole("button", { name: "Drawing", exact: true }).click();
+    await page.locator('[data-step-card="later"] .ed-card-main').press("Enter");
+    await page.locator('[data-step-card="review"] .ed-card-main').press("Enter");
+    expect(await added.isChecked()).toBe(false);
+    await added.press("Space");
+    expect(await added.isChecked()).toBe(true);
+    expect(await page.getByLabel("Model list", { exact: true }).inputValue()).toBe("");
+    await page.getByRole("button", { name: "Tie with level above Codex · gpt" }).press("Enter");
+    await page.getByRole("button", { name: "Move up Codex · gpt" }).press("Enter");
+    expect(fixture.usageRefreshes).toEqual([
+      { login: pipeNew, refresh: "stale" },
+      { login: pipe1, refresh: "stale" },
+    ]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+    await page.getByRole("button", { name: "YAML", exact: true }).press("Enter");
+    const text = page.getByLabel("Pipeline YAML");
+    expect(pipelineText.read(await text.inputValue())).toMatchObject({
+      ok: true,
+      value: {
+        steps: [
+          { id: "prepare" },
+          { id: "maker" },
+          { id: "review", pick_from: [[codexChoice, claudeChoice], [{ agent: "claude", model: "offered-model" }]], other_maker_than: "maker" },
+          { id: "later", pick_from: "building" },
+        ],
+      },
+    });
+    await text.fill((await text.inputValue()).replace("other_maker_than: maker", "other_maker_than: maker # keep"));
+    await page.getByRole("button", { name: "Drawing", exact: true }).press("Enter");
+    expect(await earlier.inputValue()).toBe("maker");
+    await page.getByRole("button", { name: "Save", exact: true }).press("Enter");
+    await page.getByText("Saved.", { exact: true }).waitFor();
+    expect(fixture.savedInputs[0]).toMatchObject({ id: pipe1, basedOn: 1, yaml: expect.stringContaining("other_maker_than: maker # keep") });
+    expect(fixture.listWrites).toEqual([]);
+  } finally {
+    await browser.close();
+    fixture.server.stop(true);
   }
 });

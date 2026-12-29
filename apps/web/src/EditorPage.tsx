@@ -527,6 +527,8 @@ export function EditorPage({
                 </div>
               ) : (
                 <EditorFields
+                  client={client}
+                  picked={state.picked}
                   title={panelTitle}
                   {...(panelSubtitle !== undefined && { subtitle: panelSubtitle })}
                   fields={state.fields}
