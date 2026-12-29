@@ -580,3 +580,65 @@ test("migration adds the versioned building model list", () => {
     store.close();
   }
 });
+
+test("owner Knowledge text search combines the existing word rules with filters and a cursor", () => {
+  const file = fresh();
+  const old = oldSchema(file, "022.sql");
+  const existing = id<"knowledge">().parse(Bun.randomUUIDv7());
+  old.run("INSERT INTO knowledge_items (id, kind, state, topic, version, created_at) VALUES (?, 'finding', 'retired', 'Cache', 1, 1)", [existing]);
+  old.run("INSERT INTO knowledge_versions (item_id, version, title, applies_when, body, actor, created_at) VALUES (?, 1, 'Café', 'While building', 'Start the service.', ?, 1)", [
+    existing,
+    JSON.stringify({ service: "app", id: "fixture" }),
+  ]);
+  old.close(true);
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    const project = id<"project">().parse(Bun.randomUUIDv7());
+    const add = (state: "in_use" | "still_true" | "rejected" | "retired", kind: "finding" | "lesson", topic: string, title: string, project_id: typeof project | null = null) =>
+      store.change((tx) => {
+        const item = id<"knowledge">().parse(Bun.randomUUIDv7());
+        tx.table("knowledge_items").add({ id: item, project_id, state, kind, topic, version: 1, created_at: 1 });
+        tx.table("knowledge_versions").add({
+          id: `${item}/1`,
+          item_id: item,
+          version: 1,
+          title,
+          applies_when: "While building",
+          body: "Start the service.",
+          actor: { service: "app", id: "fixture" },
+          created_at: 1,
+        });
+        return item;
+      });
+    add("in_use", "finding", "Cache", "Redis");
+    add("in_use", "finding", "Cache", "MySQL");
+    const rank = () => store.read((tx) => tx.searchKnowledge?.({ project, words: "redis mysql", limit: 10 })?.map(({ id }) => id));
+    const before = rank();
+    expect(before).toHaveLength(2);
+    for (let i = 0; i < 5; i++) add("retired", "finding", "Cache", "MySQL");
+    expect(rank()).toEqual(before);
+
+    const first = add("in_use", "finding", "Cache", "Cafés");
+    const last = add("in_use", "finding", "Cache", "Café");
+    add("in_use", "lesson", "Cache", "Café");
+    add("in_use", "finding", "Build", "Café");
+    add("in_use", "finding", "Cache", "Café", project);
+    add("in_use", "finding", "Cache", "Database");
+    const retired = add("retired", "finding", "Cache", "Café");
+    const rejected = add("rejected", "finding", "Cache", "Café");
+    const checkAgain = add("still_true", "finding", "Cache", "Café");
+    const search = (state: "in_use" | "retired" | "rejected" | "still_true", next?: string, words = 'CAFÉ-"unrelated"') =>
+      store.read((tx) => tx.searchKnowledge?.({ words, owner: { project: null, state, next }, kind: "finding", topic: "Cache", limit: 1 })?.map(({ id }) => id));
+    expect(search("in_use")).toEqual([last]);
+    expect(search("in_use", last)).toEqual([first]);
+    expect(search("retired")).toEqual([retired]);
+    expect(search("retired", retired)).toEqual([existing]);
+    expect(search("rejected")).toEqual([rejected]);
+    expect(search("still_true")).toEqual([checkAgain]);
+    expect(search("in_use", undefined, "!!!")).toEqual([]);
+    expect(store.read((tx) => tx.searchKnowledge?.({ words: "cafe", project, limit: 20 })?.map(({ id }) => id))).not.toContain(retired);
+  } finally {
+    store.close();
+  }
+});
