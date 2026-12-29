@@ -844,7 +844,38 @@ test("GitHub text approval is fetched on open and used once, and unchanged subje
     await f.dispatch(second);
     expect((await open(second)).texts.map(({ name }) => name)).toEqual(["comment"]);
     value(await answer(second, undefined));
+    expect(f.row(second)).toMatchObject({ state: "refused", problem: "Discarded." });
+    expect(value(await call(f.visitor, "inbox.list", {}, f.req())).textReviews ?? []).toEqual([]);
+    expect((await answer(second, undefined)).ok).toBe(false);
     expect(f.runs()).toHaveLength(1);
+  }));
+
+test("a confirmed GitHub text counts only for its own issue and its own project", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const settings = { filter: { kinds: ["comment"] }, paths: {} };
+    const trigger = await f.save(settings);
+    const asked = async (to: Awaited<ReturnType<typeof f.save>>, number: number, id: number) => {
+      const said = comment(f, "/run build");
+      const start = await f.accept(
+        to.id,
+        to.credential,
+        { ...said, issue: { ...said.issue, number, html_url: `${f.base.repository.html_url}/issues/${number}` }, comment: { ...said.comment, id } },
+        "issue_comment",
+      );
+      await f.dispatch(start);
+      const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+      return { start, basis: card.basis, names: card.texts.map(({ name }) => name) };
+    };
+    const first = await asked(trigger, 7, 12);
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: first.start, basis: first.basis }, f.req()));
+    expect((await asked(trigger, 7, 13)).names).toEqual(["comment"]);
+    expect((await asked(trigger, 8, 14)).names).toEqual(["title", "body", "comment"]);
+    const project = value(await f.services.projects["project.save"](f.who, { name: "Another" }, f.req())).id;
+    const yaml = "version: 1\nname: Another\nsteps:\n  - {id: build, type: script, image: alpine:3, run: echo build}\n";
+    const pipeline = value(await f.services.pipelines["pipeline.save"](f.who, { project, yaml }, f.req())).id;
+    const other = value(await f.services.door.handle(f.visitor, "trigger.save", { pipeline, kind: "github", on: true, settings: { ...f.settings, ...settings } }, f.req()));
+    expect((await asked(other, 7, 15)).names).toEqual(["title", "body", "comment"]);
   }));
 
 test("GitHub rechecks text, the last editor, PR head and pipeline version before honoring a tap", () =>
@@ -1064,6 +1095,10 @@ test("events of a PR without a description start, also through a tap", () =>
     const opened = await f.accept(trigger.id, trigger.credential, { ...pr, pull_request: { ...pr.pull_request, body: null } });
     await f.dispatch(opened);
     expect(f.row(opened)).toMatchObject({ state: "started" });
+    const bug = await f.save({ filter: { kinds: ["issue"], actions: ["opened"] }, paths: {} });
+    const reported = await f.accept(bug.id, bug.credential, { ...f.base, action: "opened", issue: { ...issue(f), body: null } }, "issues");
+    await f.dispatch(reported);
+    expect(f.row(reported)).toMatchObject({ state: "started" });
     f.setTokenUser(alice);
     const said = comment(f, "/run build");
     const asked = await f.accept(trigger.id, trigger.credential, { ...said, issue: { ...said.issue, body: null } }, "issue_comment");
