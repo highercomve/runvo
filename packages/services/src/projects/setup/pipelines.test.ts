@@ -352,7 +352,7 @@ test("the generated scripts build, validate, repair until all is met, honor the 
   // Without progress in two rounds the owner is asked, and a no changes nothing.
   const progress = f.read();
   const stuck = [1, 1].map(() => progress.comments.findLast(({ body }) => body.startsWith("## Validation:"))).flatMap((comment) => comment ?? []);
-  f.save({ ...progress, comments: [...stuck, ...progress.comments] });
+  f.save({ ...progress, comments: [...progress.comments, ...stuck] });
   const refused = f.run("fix", { pull_request: 42, commit: third }, repair);
   expect(refused).toMatchObject({ failed: "go_on" });
   expect(f.pushHead()).toBe(third);

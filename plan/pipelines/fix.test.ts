@@ -408,7 +408,7 @@ const asks = (counts: number[], commit = true) => {
 };
 
 test("the fixer goes on by itself while points disappear", () => {
-  for (const counts of [[20], [20, 9], [20, 9, 6], [5, 6, 3], [20, 9, 6, 4, 2, 1]]) expect(asks(counts)).toMatchObject({ round: counts.length, question: false });
+  for (const counts of [[20], [20, 9], [20, 9, 6], [5, 6, 3], [9, 6, 11, 6], [20, 9, 6, 4, 2, 1]]) expect(asks(counts)).toMatchObject({ round: counts.length, question: false });
 });
 
 test("two rounds without progress, or more than six, ask the owner and name what is left", () => {

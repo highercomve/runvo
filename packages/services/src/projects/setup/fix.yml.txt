@@ -64,7 +64,7 @@ steps:
               if (!text.startsWith("## Validation: ")) continue;
               latest = text;
               const [, unmet, unclear, checks] = /^\d+ of \d+ requirements met, (\d+) not met, (\d+) unclear\.(.*)$/m.exec(text) ?? [];
-              if (unmet) left.push(Number(unmet) + Number(unclear) + checks.split(/ (?:failed|lost|skipped)\b/).length - 1);
+              if (unmet) left.push(Number(unmet) + Number(unclear) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
             }
             if (more.length < 100) break;
           }
@@ -80,7 +80,7 @@ steps:
           }
           if (checks?.[2] === "failed") findings.push(["Commit status", "Commit status failed"]);
           // As long as fewer points are left, the next round starts by itself. A person who starts one needs no question.
-          const stuck = left.length > 2 && Math.min(...left.slice(-2)) >= Math.min(...left.slice(0, -2));
+          const stuck = left.length > 2 && left.at(-1) >= left.at(-2) && left.at(-2) >= left.at(-3);
           const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
