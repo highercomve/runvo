@@ -75,7 +75,7 @@ steps:
       Turn this definition of a feature into a list of requirements that can be checked one by one.
       One requirement says one thing that a person, another part of the program or a test can observe. Use the definition's own numbers and limits.
       Take the goal too, not only the single points: if it says why the feature exists, one requirement is that this is reached from beginning to end.
-      Include what must not happen, and the tests it asks for. Leave out advice on how to work and what to read. Add nothing that isn't asked for.
+      Include what must not happen, and the tests it asks for. Leave out advice on how to work and what to read: also where a test lies, that somebody saw it fail, and what a report should say. Add nothing that isn't asked for.
       Never make up a name, a title or a number. How Linux, Docker or another program behaves by itself is a reason, not a requirement.
       For each one say how to prove it, preferably by running something.
 
@@ -116,6 +116,7 @@ steps:
           What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in. Say so.
           If CONTRACTS.md or PLAN.md decides how something behaves, that decision is what was asked.
           Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it in the evidence.
+          A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is a remark in the evidence. Whether the detail itself works is judged where it was asked.
           Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
           Don't judge style, and don't report what wasn't asked. Don't fix anything.
           Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never write gigabytes to the disk.
@@ -164,6 +165,7 @@ steps:
       - docker_test: only Docker can show it, and a test in the repository that needs Docker does. Name its file and title. It counts by what it checks, whatever its title, and it may show one case if the code treats the others in the same way.
       - unclear: it can't be settled here. Say exactly what somebody must run.
       Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
+      A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
       What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
       Fix nothing. Run tests with TMPDIR=/dev/shm, and never write gigabytes to the disk.
 
