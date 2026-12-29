@@ -19,6 +19,7 @@ const HELP = `runvo — Runvo command line
 
 Usage:
   runvo connect <address>                    Sign in with a key (asked for, or from standard input)
+  runvo mcp                                  Serve tools over standard input and output
   runvo projects                             List projects
   runvo pipelines [project]                  List pipelines
   runvo check <file.yaml>                    Check a pipeline YAML file

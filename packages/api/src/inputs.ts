@@ -5,6 +5,8 @@ import type { Outputs } from "./views";
 
 const project = id<"project">() satisfies z.ZodType<ProjectId>;
 const pipeline = id<"pipeline">() satisfies z.ZodType<PipelineId>;
+const proposal = id<"proposal">();
+const yaml = z.string().max(1_000_000);
 const run = id<"run">() satisfies z.ZodType<RunId>;
 const ask = id<"ask">() satisfies z.ZodType<AskId>;
 const trigger = id<"trigger">() satisfies z.ZodType<TriggerId>;
@@ -12,6 +14,8 @@ const login = id<"login">() satisfies z.ZodType<LoginId>;
 const conversation = id<"conversation">() satisfies z.ZodType<ConversationId>;
 const knowledge = id<"knowledge">() satisfies z.ZodType<KnowledgeId>;
 const execution = id<"execution">() satisfies z.ZodType<ExecutionId>;
+export const runPageFields = z.strictObject({ id: run, execution: execution.optional(), attempt: id<"attempt">().optional(), before: z.string().max(100).optional() });
+export const artifactLookup = z.strictObject({ id: run, name: z.string().min(1).optional(), artifactId: id<"file">().optional(), offset: z.number().int().nonnegative().optional() });
 const none = z.strictObject({});
 const page = { next: z.string().optional() };
 const perProject = { project: project.optional(), ...page };
@@ -31,6 +35,25 @@ export const inputs = {
   "pipeline.list": z.strictObject(perProject),
   "pipeline.get": z.strictObject({ id: pipeline, version: z.int().positive().optional() }),
   "pipeline.check": z.strictObject({ project, id: pipeline.optional(), yaml: z.string().max(1_000_000) }),
+  "pipeline.catalog": z.strictObject({ project, id: pipeline.optional() }),
+  "pipeline.propose": z.strictObject({
+    project,
+    id: pipeline.optional(),
+    basedOn: z.int().positive().optional(),
+    yaml,
+    why: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\r\n]+$/),
+  }),
+  "pipeline.proposal": z.strictObject({ id: proposal }),
+  "pipeline.proposals": z.strictObject({ pipeline: pipeline.optional(), ...page }),
+  "pipeline.decide_proposal": z.discriminatedUnion("decision", [
+    z.strictObject({ id: proposal, decision: z.literal("save"), yaml: yaml.optional(), basedOn: z.int().positive().optional() }),
+    z.strictObject({ id: proposal, decision: z.literal("reject"), reason: z.string().trim().min(1).max(500) }),
+  ]),
   "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
   "pipeline.delete": z.strictObject({ id: pipeline }),
   "pipeline.examples": none,
@@ -41,6 +64,7 @@ export const inputs = {
   "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
+  "run.inspect": z.strictObject({ id: run }),
   "run.press": z.strictObject({
     id: run,
     button: z.union([buttonName, z.enum(["explain_failure", "stop_explanation"])]),
@@ -53,6 +77,7 @@ export const inputs = {
   }),
   // Below zero: that many lines before the end, so a long log opens at its end.
   "run.log": z.strictObject({ execution, from: z.int().min(-1000) }),
+  "run.page": z.union([runPageFields.omit({ attempt: true }).required({ execution: true }), runPageFields.omit({ execution: true }).required({ attempt: true })]),
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
   "run.given": z.union([z.strictObject({ attempt: id<"attempt">(), id: run }), z.strictObject({ id: run, step: stepName })]),
   "run.files": z.strictObject({ id: run }),
@@ -194,7 +219,13 @@ export const inputs = {
   "person.sign_out": z.strictObject({ everywhere: z.boolean().optional(), device: z.uuid().optional() }),
   "person.pair": z.strictObject({ with: z.enum(["telegram", "slack"]) }),
   "person.keys": none,
-  "person.make_key": z.strictObject({ name, may: z.enum(["read", "read_and_run"]), projects: z.union([z.array(project), z.literal("all")]) }),
+  "person.make_key": z.strictObject({
+    name,
+    may: z.enum(["read", "read_and_run"]),
+    projects: z.union([z.array(project), z.literal("all")]),
+    pipelines: z.array(pipeline).min(1).optional(),
+    propose: z.boolean().optional(),
+  }),
   "person.revoke_key": z.strictObject({ id: z.string() }),
   "system.status": none,
   "system.pause": z.strictObject({ project: project.optional(), on: z.boolean(), until: z.number().optional(), note: z.string().optional() }),

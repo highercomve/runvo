@@ -2,7 +2,7 @@ import type { LiveEvent, Topic } from "@runvo/api";
 import type { Caller, ExecutionId, RequestId, RunId } from "@runvo/core";
 import type { SavedEvent } from "@runvo/ports";
 import type { Live, Make } from "../interfaces";
-import { allowsProject } from "../people";
+import { allowsPipeline, allowsProject } from "../people";
 
 /** A client that is further behind asks for everything again. */
 const TOO_FAR = 1000;
@@ -29,6 +29,7 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
     const data = saved.data as { what?: Extract<LiveEvent, { is: "changed" }>["what"]; from?: number; to?: number; attempt?: string; row?: string } | null;
     if (saved.is === "changed") return data?.what && { number, is: "changed", what: data.what };
     if (saved.is === "asks" && topics.includes("overview")) {
+      if (who.key?.pipelines) return undefined;
       const open = store.read(
         (tx) =>
           tx
@@ -44,8 +45,10 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
       const meta = store.read((tx) => {
         const exec = tx.table("executions").get(execution);
         if (exec?.logMissing) return undefined;
-        return { project: about.project ?? (exec ? tx.table("runs").get(exec.run)?.project : undefined) };
+        const run = exec && tx.table("runs").get(exec.run);
+        return { project: about.project ?? run?.project, pipeline: run?.pipeline };
       });
+      if (who.key?.pipelines && (!meta?.pipeline || !allowsPipeline(who, meta.pipeline))) return undefined;
       if (!meta || (who.key && who.key.projects !== "all" && (!meta.project || !allowsProject(who, meta.project)))) return undefined;
       return { number, is: "log", execution, lines: await logs.read(execution, data.from, data.to - data.from) };
     }
@@ -53,13 +56,17 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
       const attempt = topics.flatMap((topic) => (typeof topic === "object" && "activity" in topic && topic.activity === data?.attempt ? [topic.activity] : []))[0];
       if (!attempt || !data?.row) return undefined;
       const { row } = data;
-      const { project, found } = store.read((tx) => ({ project: about.run && tx.table("runs").get(about.run)?.project, found: tx.table("activities").get(row) }));
+      const { run, found } = store.read((tx) => ({ run: about.run && tx.table("runs").get(about.run), found: tx.table("activities").get(row) }));
+      if (who.key?.pipelines && (!run || !allowsPipeline(who, run.pipeline))) return undefined;
+      const project = run?.project;
       if (!found || (who.key && who.key.projects !== "all" && (!project || !allowsProject(who, project)))) return undefined;
       return { number, is: "activity", attempt, activity: found.activity };
     }
     if (!about.run || !wantsRun(topics, about.run)) return undefined;
     const runId = about.run;
-    const project = about.project ?? store.read((tx) => tx.table("runs").get(runId)?.project);
+    const target = store.read((tx) => tx.table("runs").get(runId));
+    if (who.key?.pipelines && (!target || !allowsPipeline(who, target.pipeline))) return undefined;
+    const project = about.project ?? target?.project;
     if (who.key && who.key.projects !== "all" && (!project || !allowsProject(who, project))) return undefined;
     const run = await all().runs["run.get"](who, { id: runId }, clock.newId() as RequestId);
     if (!run.ok) return undefined;

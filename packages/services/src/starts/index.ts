@@ -13,8 +13,9 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
     const startKey = startKeyOf("page", who, request);
     const started = ports.store.change((tx) => {
       let resolvedInputs = inputs;
+      const existed = tx.table("start_requests").get(startKey);
       // A repeated request gets its first answer, also when the set has gone meanwhile.
-      if (saved !== undefined && !tx.table("start_requests").get(startKey)) {
+      if (saved !== undefined && !existed) {
         const stored = savedInputsOf(tx, pipeline).find((entry) => entry.name === saved)?.values;
         if (!stored) return refuse("not_found", `There is no saved input set "${saved}".`);
         const merged = Object.create(null) as Record<string, (typeof inputs)[string]>;
@@ -22,18 +23,34 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
         for (const [key, value] of Object.entries(inputs)) merged[key] = value;
         resolvedInputs = merged;
       }
-      return startRun(tx, ports.clock, all(), { pipeline, inputs: resolvedInputs, startKey, ...byOwner(who) }, undefined, version);
+      const result = startRun(tx, ports.clock, all(), { pipeline, inputs: resolvedInputs, startKey, ...byOwner(who) }, undefined, version);
+      if (result.ok && !existed)
+        tx.table("audit").add({
+          id: ports.clock.newId(),
+          at: ports.clock.now(),
+          by: who.actor,
+          entry: who.entry,
+          action: "start.now",
+          about: pipeline,
+          allowed: true,
+          ...(who.key && { key: who.key.name }),
+        });
+      return result;
     });
     if (started.ok) reached("server.start_saved");
     return started;
   },
   async "start.get"(_who, { id }) {
-    const row = ports.store.read((tx) => tx.table("start_requests").get(id));
+    const { row, pipeline } = ports.store.read((tx) => {
+      const row = tx.table("start_requests").get(id);
+      return { row, pipeline: row && tx.table("pipelines").get(row.pipeline) };
+    });
     if (!row) return refuse("not_found", "There is no such start request.");
     const state = row.state === "held" || row.state === "pending" ? "checking" : row.state === "skipped" ? "refused" : row.state;
     return ok({
       state,
       ...(row.problem && { problem: row.problem }),
+      ...(state === "refused" && pipeline && { target: { project: pipeline.project, pipeline: pipeline.id } }),
       ...(state === "checking" && row.reason && { reason: row.reason }),
       ...(row.run && { run: row.run }),
     });

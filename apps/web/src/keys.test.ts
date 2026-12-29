@@ -21,7 +21,7 @@ const mime = (path: string) => {
 };
 
 function startMockServer() {
-  let keys: { id: string; name: string; may: "read" | "read_and_run"; projects: string[] | "all"; lastUsed?: number }[] = [
+  let keys: { id: string; name: string; may: "read" | "read_and_run"; projects: string[] | "all"; propose?: boolean; lastUsed?: number }[] = [
     { id: "k-existing", name: "Build box", may: "read_and_run", projects: [p1], lastUsed: Date.now() - 60_000 },
   ];
   const ok = (value: unknown) => Response.json({ ok: true, value });
@@ -52,8 +52,8 @@ function startMockServer() {
         }
         if (action === "person.keys") return ok(keys);
         if (action === "person.make_key") {
-          const body = (await req.json()) as { input: { name: string; may: "read" | "read_and_run"; projects: string[] | "all" } };
-          const view = { id: `k-${Date.now()}`, name: body.input.name, may: body.input.may, projects: body.input.projects };
+          const body = (await req.json()) as { input: { name: string; may: "read" | "read_and_run"; projects: string[] | "all"; propose?: boolean } };
+          const view = { id: `k-${Date.now()}`, name: body.input.name, may: body.input.may, projects: body.input.projects, propose: body.input.propose };
           keys = [view, ...keys];
           return ok({ key: "runvo_test_only_key_value_123456", view });
         }
@@ -92,11 +92,14 @@ for (const viewport of [
       await page.getByText(/Last used/).waitFor();
 
       await page.getByLabel("Name").fill("Laptop");
+      expect(await page.getByLabel("Propose pipelines").isChecked()).toBe(false);
+      await page.getByLabel("Propose pipelines").check();
       await page.getByRole("button", { name: "Make key" }).click();
       await page.getByText("Copy this key now. It is shown only once.").waitFor();
       expect(await page.getByLabel("Generated API key").inputValue()).toBe("runvo_test_only_key_value_123456");
 
       await page.getByRole("button", { name: "Done" }).click();
+      await page.getByText("Can propose pipelines").waitFor();
       expect(await page.getByLabel("Generated API key").count()).toBe(0);
 
       await page.getByRole("button", { name: "Revoke Build box" }).click();

@@ -1,4 +1,5 @@
 import { runCli } from "./cli";
+import { runMcp } from "./mcp";
 
 async function readHiddenKey(): Promise<string> {
   if (!process.stdin.isTTY) {
@@ -41,6 +42,16 @@ async function readHiddenKey(): Promise<string> {
 const writeTo = (out: NodeJS.WriteStream) => (text: string) => new Promise<void>((done) => out.write(text, () => done()));
 // The reader has left, for example `| head`.
 process.stdout.on("error", () => process.exit(1));
+
+if (process.argv.length === 3 && process.argv[2] === "mcp") {
+  try {
+    await runMcp(writeTo(process.stdout));
+    process.exit(0);
+  } catch {
+    await writeTo(process.stderr)("Runvo could not start the MCP server.\n");
+    process.exit(1);
+  }
+}
 
 const code = await runCli(process.argv.slice(2), {
   stdout: writeTo(process.stdout),

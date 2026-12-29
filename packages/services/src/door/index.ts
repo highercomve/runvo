@@ -1,5 +1,20 @@
 import { inputs, type Operations, READS } from "@runvo/api";
-import { type Action, accessRules, type Caller, type ExecutionId, ok, type PipelineId, type ProjectId, type RequestId, type Result, type RunId, refuse, stepName } from "@runvo/core";
+import {
+  type Action,
+  accessRules,
+  type Caller,
+  type ExecutionId,
+  ok,
+  type PipelineId,
+  type ProjectId,
+  type ProposalId,
+  type RequestId,
+  type Result,
+  type RunId,
+  refuse,
+  type Subject,
+  stepName,
+} from "@runvo/core";
 import type { Ports, ReadTx } from "@runvo/ports";
 import type { Door, Make, Services, Visitor } from "../interfaces";
 import { notificationHandlers } from "../notifications";
@@ -71,27 +86,45 @@ function aboutOf(action: Action, input: unknown): string {
   return typeof found === "string" && UUID.test(found) ? found : "";
 }
 
-/** The project that a request is about. Unknown for whatever isn't named here, and a key for chosen projects is then refused. */
-function projectOf(tx: ReadTx, action: Action, input: object): ProjectId | undefined {
+/** Resolve the actual target before checking a key's scope. */
+function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "project" | "pipeline"> {
   const fields = new Map<string, unknown>(Object.entries(input));
   const id = String(fields.get("id"));
-  const ofRun = (run: RunId | undefined) => (run ? tx.table("runs").get(run)?.project : undefined);
-  const ofPipeline = (pipeline: PipelineId | undefined) => (pipeline ? tx.table("pipelines").get(pipeline)?.project : undefined);
+  const ofRun = (run: RunId | undefined) => {
+    const row = run && tx.table("runs").get(run);
+    return row ? { project: row.project, pipeline: row.pipeline } : {};
+  };
+  const ofPipeline = (pipeline: PipelineId | undefined) => {
+    const row = pipeline && tx.table("pipelines").get(pipeline);
+    return row ? { project: row.project, pipeline: row.id } : {};
+  };
+  const project = fields.get("project") as ProjectId | undefined;
+  const pipeline = fields.get("pipeline") as PipelineId | undefined;
   switch (action) {
     case "project.trusted_repos.get":
-    case "pipeline.check":
     case "pipeline.list":
+      return { project };
     case "run.list":
-      return fields.get("project") as ProjectId | undefined;
+      return pipeline ? ofPipeline(pipeline) : { project };
+    case "pipeline.check":
+    case "pipeline.catalog":
+    case "pipeline.propose":
+      return fields.has("id") ? ofPipeline(id as PipelineId) : { project };
+    case "pipeline.proposal": {
+      const proposal = tx.table("pipeline_proposals").get(id as ProposalId);
+      return proposal ? { project: proposal.project, pipeline: proposal.pipeline } : {};
+    }
     case "pipeline.get":
       return ofPipeline(id as PipelineId);
     case "start.now":
-      return ofPipeline(fields.get("pipeline") as PipelineId);
+      return ofPipeline(pipeline);
     case "start.get":
       return ofPipeline(tx.table("start_requests").get(id)?.pipeline);
     case "run.get":
     case "run.press":
     case "run.files":
+    case "run.page":
+    case "run.inspect":
     case "run.given":
     case "system.space_to_free":
     case "system.free_up_space":
@@ -101,7 +134,7 @@ function projectOf(tx: ReadTx, action: Action, input: object): ProjectId | undef
     case "run.activity":
       return ofRun(tx.table("executions").find({ attempt: String(fields.get("attempt")) }, { limit: 1 })[0]?.run);
     default:
-      return undefined;
+      return {};
   }
 }
 
@@ -128,12 +161,16 @@ export const makeDoor: Make<Door> = (ports, all) => {
       return refuse("invalid", field ? `"${field}" isn't right.` : "This request isn't right.", field ? { field } : undefined);
     }
     if (!who.caller) return ok(parsed.data);
-    const { owner, project } = store.read((tx) => ({
+    const subjectTarget = store.read((tx) => ({
       owner: ownerOf(tx)?.id,
-      project: projectOf(tx, action, parsed.data as object),
+      ...targetOf(tx, action, parsed.data as object),
     }));
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
-    const subject = { ...(owner && { owner }), ...(project && { project }), ...(typeof button === "string" && { fields: [button] }) };
+    if (who.caller.key && action === "run.press" && typeof parsed.data === "object" && parsed.data && "sendAgain" in parsed.data && parsed.data.sendAgain !== undefined) {
+      record(who.caller, action, parsed.data, false);
+      return refuse("not_allowed", "The owner chooses whether to send the answer again on the run page.");
+    }
+    const subject = { ...subjectTarget, ...(typeof button === "string" && { fields: [button] }) };
     const verdict = accessRules.can(who.caller, action, subject);
     const needsSession =
       button === "explain_failure" ||
@@ -144,11 +181,14 @@ export const makeDoor: Make<Door> = (ports, all) => {
       action === "system.free_up_space" ||
       action.startsWith("notification.") ||
       action.startsWith("skill.") ||
-      action.startsWith("knowledge.");
+      action.startsWith("knowledge.") ||
+      action === "pipeline.proposals" ||
+      action === "pipeline.decide_proposal" ||
+      (action === "pipeline.proposal" && !who.caller.key);
     if (verdict === "yes" && (!needsSession || (who.session && !who.caller.key))) return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
-    if (key && accessRules.can({ ...who.caller, key: { ...key, projects: "all" } }, action, subject) === "yes") return beyondKey();
+    if (key && accessRules.can({ ...who.caller, key: { ...key, projects: "all", pipelines: undefined } }, action, subject) === "yes") return beyondKey();
     return refuse("not_allowed", verdict === "no" ? "You aren't allowed to do this." : "This needs your approval first.");
   }
 
@@ -200,6 +240,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action.startsWith("knowledge.") ||
         action.startsWith("tool.") ||
         action === "project.footer.save" ||
+        action === "pipeline.propose" ||
+        action === "start.now" ||
         action === "agent.save_model_list" ||
         action === "agent.delete_model_list" ||
         action === "agent.save" ||
@@ -207,7 +249,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action === "agent.delete" ||
         action === "system.free_up_space" ||
         action === "system.backup_settings" ||
-        (action === "run.press" && "button" in input && (input.button === "explain_failure" || input.button === "fix_failure"));
+        (action === "run.press" && "button" in input && (input.button === "explain_failure" || input.button === "fix_failure" || (input.button === "restart_run" && caller.key !== undefined)));
       const manualBackup = action === "system.backup_now" || action === "system.backup";
       if (!manualBackup && (!audited || !result.ok)) record(caller, action, input, true);
       store.change((tx) => {
@@ -221,10 +263,13 @@ export const makeDoor: Make<Door> = (ports, all) => {
             allowed: result.ok,
             about: result.ok ? "" : (result.problems[0]?.text ?? ""),
           });
-        tx.table("requests").replace(begun, {
-          ...begun,
-          answer: shownOnce(action, result) ? KEY_SHOWN : action === "notification.webhook_save" && result.ok ? ok({}) : result,
-        });
+        const requests = tx.table("requests");
+        if (caller.key && action === "start.now" && request.startsWith("mcp/") && !result.ok && result.problems.every(({ code }) => code === "paused")) requests.remove(id);
+        else
+          requests.replace(begun, {
+            ...begun,
+            answer: shownOnce(action, result) ? KEY_SHOWN : action === "notification.webhook_save" && result.ok ? ok({}) : result,
+          });
       });
       return result;
     })().finally(() => running.delete(id));

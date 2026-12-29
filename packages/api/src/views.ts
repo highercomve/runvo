@@ -21,6 +21,33 @@ export type PipelineView = {
   images: { name: string; state: "fetching" | "ready" | "failed"; problem?: string }[];
   savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
 };
+export type PipelineProposalStatus = {
+  id: c.ProposalId;
+  project: c.ProjectId;
+  pipeline?: c.PipelineId;
+  state: "open" | "saved" | "rejected" | "replaced";
+  reason?: string;
+  savedPipeline?: c.PipelineId;
+  savedVersion?: number;
+  problems: c.Problem[];
+  warnings?: { step: c.StepName; text: string }[];
+};
+export type PipelineProposal = PipelineProposalStatus & {
+  keyName: string;
+  why: string;
+  yaml: string;
+  baseYaml: string;
+  basedOn?: number;
+  changed: boolean;
+};
+export type PipelineCatalog = {
+  agents: { login: c.LoginId; agent: c.AgentName; models: Choice[] }[];
+  modelLists: c.ModelList[];
+  savedAgents: Pick<SavedAgentView, "name" | "archived" | "versions">[];
+  tools: { tool: c.ToolName; name: string; ready: boolean }[];
+  secrets: string[];
+  connections: string[];
+};
 export type RunLine = {
   id: c.RunId;
   project: c.ProjectId;
@@ -248,10 +275,10 @@ export type MessagePart =
 export type Message = { id: string; from: "person" | "agent"; via: c.Entry; at: c.Time; parts: MessagePart[] };
 export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
-export type KeyView = { id: string; name: string; may: "read" | "read_and_run"; projects: c.ProjectId[] | "all"; lastUsed?: c.Time };
+export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
 
-export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId };
+export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId; target?: { project: c.ProjectId; pipeline: c.PipelineId } };
 
 export type StandbyView = {
   standby: boolean;
@@ -274,7 +301,12 @@ export interface Outputs {
   "project.trusted_repos.set": { repos: string[] };
   "pipeline.list": Page<PipelineView>;
   "pipeline.get": PipelineView & { yaml: string };
-  "pipeline.check": { problems: c.Problem[] };
+  "pipeline.check": { problems: c.Problem[]; warnings?: PipelineProposalStatus["warnings"] };
+  "pipeline.catalog": PipelineCatalog;
+  "pipeline.propose": PipelineProposalStatus;
+  "pipeline.proposal": PipelineProposalStatus | PipelineProposal;
+  "pipeline.proposals": Page<PipelineProposal> & { openCount: number };
+  "pipeline.decide_proposal": PipelineProposalStatus;
   "pipeline.save": PipelineView;
   "pipeline.delete": null;
   "pipeline.examples": { name: string; about: string; yaml: string }[];
@@ -287,6 +319,13 @@ export interface Outputs {
   "run.get": RunView;
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
+  "run.inspect": {
+    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { steps: Pick<StepView, "name" | "state">[] });
+    questions: Pick<Ask, "id" | "step" | "kind" | "title" | "text" | "choices" | "until">[];
+    needsOwner: boolean;
+    hidden?: true;
+  };
+  "run.page": { text?: string; next?: string; hidden?: true; missing?: string };
   "run.activity": Page<c.Activity>;
   "run.given": StepGiven;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];

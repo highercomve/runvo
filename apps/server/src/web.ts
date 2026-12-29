@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse, STATUS_CODES } from "node:http";
 import type { Duplex } from "node:stream";
-import { CSRF_HEADER, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
+import { BODY_READS, CSRF_HEADER, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
 import { type Action, accessRules, type Caller, ok, type RequestId, type Result, refuse } from "@runvo/core";
 import type { Backend, Clock, Files, Listener, Store, Terminal } from "@runvo/ports";
 import { beyondKey, originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
@@ -258,8 +258,9 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const name = url.pathname.slice("/api/".length);
     if (!isAction(name)) return noSuch();
     const write = !READS.includes(name);
-    if (request.method !== (write ? "POST" : "GET")) return noSuch();
-    const body = write ? parse(await request.text()) : { input: parse(url.searchParams.get("input")) };
+    const hasBody = write || (BODY_READS.includes(name) && request.method === "POST");
+    if (request.method !== (hasBody ? "POST" : "GET")) return noSuch();
+    const body = hasBody ? parse(await request.text()) : { input: parse(url.searchParams.get("input")) };
     if (typeof body !== "object" || body === null || !("input" in body)) return answer(refuse("invalid", "This request can't be read."));
     const id = "request" in body && typeof body.request === "string" && body.request.length <= 100 ? (body.request as RequestId) : undefined;
 
@@ -285,11 +286,12 @@ export async function serve({ services, store, files, pages, clock, backend }: W
 
   function download(who: Caller, file: string): Response {
     const id = fileId.safeParse(file);
-    const { artifact, project, owner } = store.read((tx) => {
+    const { artifact, project, pipeline, owner } = store.read((tx) => {
       const found = id.success ? tx.table("artifacts").get(id.data) : undefined;
-      return { artifact: found, project: found ? tx.table("runs").get(found.run)?.project : undefined, owner: ownerOf(tx)?.id };
+      const run = found && tx.table("runs").get(found.run);
+      return { artifact: found, project: run?.project, pipeline: run?.pipeline, owner: ownerOf(tx)?.id };
     });
-    if (accessRules.can(who, "run.files", { ...(owner && { owner }), ...(project && { project }) }) !== "yes")
+    if (accessRules.can(who, "run.files", { ...(owner && { owner }), ...(project && { project }), ...(pipeline && { pipeline }) }) !== "yes")
       return answer(who.key ? beyondKey() : refuse("not_allowed", "You aren't allowed to do this."));
     if (!artifact || artifact.removedAt !== undefined) return answer(refuse("not_found", "There is no such file."));
     const parts = files.read(artifact.id)[Symbol.asyncIterator]();

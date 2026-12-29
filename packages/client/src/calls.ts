@@ -1,4 +1,4 @@
-import { CSRF_HEADER, type Operations, pathOf, READS } from "@runvo/api";
+import { BODY_READS, CSRF_HEADER, type Operations, pathOf, READS } from "@runvo/api";
 import { type Action, type Result, refuse } from "@runvo/core";
 import type { Calls, Platform } from "./interfaces";
 
@@ -33,7 +33,8 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     const reads = READS.includes(action);
     const headers = headersOf(as);
     let csrf: string | undefined;
-    if (!reads) headers["content-type"] = "application/json";
+    const hasBody = !reads || BODY_READS.includes(action);
+    if (hasBody) headers["content-type"] = "application/json";
     if (!reads && !as.key && !BEFORE_SIGN_IN.includes(action)) {
       if (!proof.csrf) {
         const me = await once("person.me", {}, "");
@@ -45,7 +46,7 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     }
     const path = server + pathOf(action);
     try {
-      const reply = reads
+      const reply = !hasBody
         ? await platform.request(`${path}?input=${encodeURIComponent(JSON.stringify(input))}`, { method: "GET", headers })
         : await platform.request(path, { method: "POST", headers, body: JSON.stringify({ input, request: id }) });
       const answer = answerOf<Operations[A]["out"]>(reply.body);
@@ -80,8 +81,9 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     }
   }
 
-  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"]) => {
+  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string) => {
     if (READS.includes(action)) return (await send(action, input, "")) ?? unreachable();
+    if (request !== undefined) return (await send(action, input, request)) ?? unreachable();
     const name = JSON.stringify([action, input]);
     const write = open.get(name) ?? { id: platform.newId() };
     open.set(name, write);

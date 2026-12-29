@@ -642,3 +642,51 @@ test("owner Knowledge text search combines the existing word rules with filters 
     store.close();
   }
 });
+
+test("an earlier migration can still run after 028 has been applied", () => {
+  const file = fresh();
+  const early = oldSchema(file, "021.sql");
+  early.run(readFileSync(join(import.meta.dir, "migrations", "028.sql"), "utf8"));
+  const version = early.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+  early.run(`PRAGMA user_version = ${version + 1}`);
+  early.run("INSERT INTO pipeline_proposals VALUES ('existing', '{}')");
+  early.close(true);
+  migrateApp(file);
+  migrateApp(file);
+  const db = new Database(file, { readonly: true });
+  try {
+    expect(db.query("SELECT id FROM pipeline_proposals").all()).toEqual([{ id: "existing" }]);
+    expect(db.query("SELECT name FROM sqlite_schema WHERE name = 'starts_run_trigger'").get()).toEqual({ name: "starts_run_trigger" });
+  } finally {
+    db.close(true);
+  }
+});
+
+test("migration 028 adds durable pipeline proposals to the previous database", () => {
+  const file = fresh();
+  oldSchema(file, "027.sql").close(true);
+  migrateApp(file);
+  const proposal = {
+    id: id<"proposal">().parse(Bun.randomUUIDv7()),
+    project: id<"project">().parse(Bun.randomUUIDv7()),
+    key: "test key id",
+    keyName: "Laptop",
+    baseYaml: "",
+    yaml: "version: 1",
+    why: "Show the new YAML.",
+    state: "open" as const,
+    problems: [],
+  };
+  const store = openStore(file, small);
+  try {
+    store.change((tx) => tx.table("pipeline_proposals").add(proposal));
+  } finally {
+    store.close();
+  }
+  const again = openStore(file, small);
+  try {
+    expect(again.read((tx) => tx.table("pipeline_proposals").find({ key: proposal.key, state: "open" }))).toEqual([proposal]);
+  } finally {
+    again.close();
+  }
+});
