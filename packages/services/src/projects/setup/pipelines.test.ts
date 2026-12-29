@@ -31,6 +31,8 @@ const github = `
     save(state);
   };
   globalThis.fetch = async (url, { method = "GET", body } = {}) => {
+    // A step's only way out is the proxy, and Node uses it only when told to.
+    if (process.env.NODE_USE_ENV_PROXY !== "1") throw Error("This request would not pass the proxy.");
     const parsed = new URL(url);
     const path = parsed.pathname.replace("/repos/" + repository + "/", "");
     const state = load();

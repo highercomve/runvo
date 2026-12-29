@@ -68,6 +68,8 @@ test("inspection suggestions come from the root markers and declared scripts", (
     install: "composer install",
     checks: [{ name: "test", command: "vendor/bin/phpunit" }],
   });
+  expect(suggestSetup(["deno.json"], undefined)).toMatchObject({ install: "deno install", checks: [{ name: "test", command: "deno test" }] });
+  expect(suggestSetup(["Makefile"], undefined).checks).toEqual([{ name: "build", command: "make" }]);
   // Each of these was looked up on Docker Hub. Look a new one up too: denoland/deno has no tag "2".
   const markers = ["bun.lock", "deno.json", "package.json", "pytest.ini", "go.mod", "Cargo.toml", "build.zig", "composer.json", "Gemfile", "pom.xml", "build.gradle", "Makefile"];
   expect([...new Set(markers.map((name) => suggestSetup([name], undefined).image))]).toEqual([
@@ -324,7 +326,7 @@ test("the job sets the GitHub hook secret, reconciles a retry, and reports missi
   };
   await syncHook(ports, trigger.id, task, 1);
   const manual = take(await projects["project.setup"](who, { project }, request("manual")));
-  expect(manual.webhook).toMatchObject({ state: "manual", reason: expect.stringContaining("Webhooks write"), events: ["pull_request"] });
+  expect(manual.webhook).toMatchObject({ state: "manual", address: `https://hooks.example/hooks/${trigger.id}`, reason: expect.stringContaining("Webhooks write"), events: ["pull_request"] });
   expect(JSON.stringify(manual).includes(proof)).toBe(false);
   expect(manual.webhook?.reason).toContain("Make new secret");
   canWrite = true;
@@ -371,6 +373,38 @@ test("the job sets the GitHub hook secret, reconciles a retry, and reports missi
   take(await projects["project.setup_save"](who, { project, choices: {} }, request("manual reconcile")));
   await syncHook(ports, trigger.id, task, 1);
   expect(take(await projects["project.setup"](who, { project }, request("still connected"))).webhook?.state).toBe("connected");
+});
+
+test("saving setup leads to the webhook at GitHub without anybody's help", async () => {
+  const { services, project, choices } = await projectFixture();
+  const made: string[] = [];
+  mockGithub(async (url, init) => {
+    if (!new URL(String(url)).pathname.includes("/hooks")) return Response.json({ id: 17, type: "User" });
+    if (init?.method !== "POST") return Response.json([]);
+    made.push(JSON.parse(String(init.body)).config.url);
+    return Response.json({ id: 1 });
+  });
+  take(await services.projects["project.setup_save"](who, { project, choices }, request("save")));
+  const loop = services.runs.work();
+  for (let i = 0; i < 100 && !made.length; i += 1) await Bun.sleep(10);
+  await loop.stop();
+  const { webhook } = take(await services.projects["project.setup"](who, { project }, request("read")));
+  expect(webhook?.address).toStartWith("https://hooks.example/hooks/");
+  expect(made).toEqual([String(webhook?.address)]);
+});
+
+test.each(["build", "validate", "fix"] as const)("a left-out pipeline is not made and says why: %s", async (left) => {
+  const {
+    services: { projects },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const pipelines = (["build", "validate", "fix"] as const).filter((role) => role !== left);
+  const saved = take(await projects["project.setup_save"](who, { project, choices: { ...choices, pipelines } }, request("save")));
+  expect(saved.changes.find(({ part }) => part === left)).toMatchObject({ status: "skipped", reason: "Left out of setup." });
+  const now = take(await projects["project.setup"](who, { project }, request("read")));
+  expect(Object.keys(now.pipelines).sort()).toEqual([...pipelines].sort());
 });
 
 test("the saved validation trigger accepts new commits and refuses forks before checkout", async () => {

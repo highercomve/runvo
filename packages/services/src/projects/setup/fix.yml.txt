@@ -91,6 +91,7 @@ steps:
     __CREDENTIAL__
     network: __GIT_NETWORK__
     env:
+      NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
       BASE_BRANCH: __BASE_YAML__
       HEAD: "${{ steps.fetch.output.head }}"
