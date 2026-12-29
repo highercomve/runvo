@@ -135,7 +135,12 @@ test("only a signed-in owner can manage memories and project scopes are isolated
   const global = take(await services.knowledge["knowledge.save"](who, { project: null, entry: { ...lesson, title: "Shared" } }, s.next()));
   const privateMemory = take(await services.knowledge["knowledge.save"](who, { project: origin, entry: lesson }, s.next()));
   expect(await services.knowledge["knowledge.save"](who, { id: privateMemory.id, basedOn: 1, project: other, entry: lesson }, s.next())).toMatchObject({ ok: false });
-  take(await services.knowledge["knowledge.save"](who, { project: other, entry: { ...lesson, title: "Other project only" } }, s.next()));
+  const outside = take(await services.knowledge["knowledge.save"](who, { project: other, entry: { ...lesson, title: "Other project only" } }, s.next()));
+  for (const entry of [global, outside]) {
+    expect(await services.knowledge["knowledge.link"](who, { from: privateMemory.id, to: entry.id, how: "supports" }, s.next())).toMatchObject({ ok: false });
+  }
+  const keyed = { ...who, key: { id: "testing", name: "Testing", may: "read", projects: "all" } } as const;
+  expect(await services.knowledge["knowledge.get"](keyed, { id: global.id }, s.next())).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
   await s.becomes("succeeded", "two");
   const [reading, off] = s.launches().map(({ spec }) => spec);
   expect(reading?.memories?.files.map(({ path }) => path).sort()).toEqual([`global/${global.id}.md`, `projects/${origin}/${privateMemory.id}.md`]);
@@ -248,5 +253,110 @@ test("deleting a project hides its suggestions and invalidates a decision from a
   expect(await services.knowledge["knowledge.decide"](who, { items: [{ id: item, version: 1 }], decision: "approve" }, s.next())).toMatchObject({
     ok: false,
     problems: [{ code: "changed_meanwhile" }],
+  });
+});
+
+test("Knowledge filters work together, keep their next page, and count topics in use", async () => {
+  const s = await story([agent("one")]);
+  const knowledge = s.services().knowledge;
+  const save = async (kind: "finding" | "lesson", topic: string, title: string) => take(await knowledge["knowledge.save"](who, { project: null, kind, topic, entry: { ...lesson, title } }, s.next()));
+  for (let i = 0; i < 51; i++) await save("finding", "Tests", `Cache ${i}`);
+  await save("lesson", "Tests", "Another lesson");
+  await save("finding", "Build", "Another topic");
+  const retired = await save("finding", "Tests", "Retired entry");
+  const old = await save("lesson", "Old", "Only a retired entry");
+  take(await knowledge["knowledge.decide"](who, { items: [basis(retired)], decision: "retire" }, s.next()));
+  take(await knowledge["knowledge.decide"](who, { items: [basis(old)], decision: "retire" }, s.next()));
+  const search = { global: true, kind: "finding", topic: "Tests", state: "in_use" } as const;
+  const first = take(await knowledge["knowledge.search"](who, search, s.next()));
+  expect(first.items).toHaveLength(50);
+  expect(first.items.every((item) => item.kind === "finding" && item.topic === "Tests" && item.state === "in_use")).toBe(true);
+  expect(first.topics).toEqual([
+    { topic: "Build", count: 1 },
+    { topic: "Old", count: 0 },
+    { topic: "Tests", count: 52 },
+  ]);
+  expect(first.next).toBeDefined();
+  const second = take(await knowledge["knowledge.search"](who, { ...search, next: first.next }, s.next()));
+  expect(second.items).toHaveLength(1);
+  expect(first.items.some(({ id }) => id === second.items[0]?.id)).toBe(false);
+  expect(take(await knowledge["knowledge.search"](who, { ...search, state: "retired" }, s.next())).items.map(({ id }) => id)).toEqual([retired.id]);
+  expect(await knowledge["knowledge.search"]({ ...who, key: { id: "testing", name: "Testing", may: "read", projects: "all" } }, search, s.next())).toMatchObject({ ok: false });
+});
+
+test("Knowledge details include sources, both link directions, use, feedback, and history across an edit", async () => {
+  const s = await story([agent("one")]);
+  const knowledge = s.services().knowledge;
+  const save = async (title: string) => take(await knowledge["knowledge.save"](who, { project: null, kind: "finding", topic: "Tests", entry: { ...lesson, title } }, s.next()));
+  const item = await save("Cache");
+  const first = await save("First");
+  const second = await save("Second");
+  expect(item.fromInternet).toBeUndefined();
+  s.world.store.change((tx) => {
+    const items = tx.table("knowledge_items");
+    const saved = items.get(item.id);
+    if (saved) items.replace(saved, { ...saved, from_internet: 1 });
+    for (const [kind, ref] of [
+      ["link", "https://example.test/cache"],
+      ["run", s.run],
+      ["commit", "abcdef0"],
+    ] as const)
+      tx.table("knowledge_sources").add({ id: Bun.randomUUIDv7(), item_id: item.id, version: 1, kind, ref, quote: "From the source.", seen_at: 1 });
+    for (const [at, how, verdict] of [
+      [1, "given", "helped"],
+      [2, "searched", "not_needed"],
+      [3, "searched", "wrong"],
+    ] as const)
+      tx.table("knowledge_uses").add({
+        id: Bun.randomUUIDv7(),
+        item_id: item.id,
+        version: 1,
+        run_id: s.run,
+        attempt_id: id<"attempt">().parse(Bun.randomUUIDv7()),
+        step_id: "one",
+        how,
+        at,
+        verdict,
+        sentence: `Feedback ${at}`,
+      });
+  });
+  const edited = take(await knowledge["knowledge.save"](who, { ...basis(item), basedOn: item.version, project: null, entry: { ...lesson, body: "New text" } }, s.next()));
+  expect(edited).toMatchObject({ kind: "finding", topic: "Tests" });
+  const keyed = { ...who, key: { id: "testing", name: "Testing", may: "read", projects: "all" } } as const;
+  expect(await knowledge["knowledge.link"](keyed, { from: item.id, to: first.id, how: "supports" }, s.next())).toMatchObject({
+    ok: false,
+    problems: [{ code: "not_allowed" }],
+  });
+  take(await knowledge["knowledge.link"](who, { from: item.id, to: first.id, how: "supports" }, s.next()));
+  take(await knowledge["knowledge.link"](who, { from: second.id, to: item.id, how: "part_of" }, s.next()));
+  take(await knowledge["knowledge.decide"](who, { items: [basis(edited)], decision: "retire", reason: "The cache is gone." }, s.next()));
+  expect(take(await knowledge["knowledge.get"](who, { id: item.id }, s.next()))).toMatchObject({
+    body: "New text",
+    fromInternet: true,
+    sources: expect.arrayContaining(
+      [
+        { kind: "link", ref: "https://example.test/cache", quote: "From the source." },
+        { kind: "run", ref: s.run, quote: "From the source." },
+        { kind: "commit", ref: "abcdef0", quote: "From the source." },
+      ].map((source) => expect.objectContaining(source)),
+    ),
+    links: [
+      { id: first.id, title: "First", relation: "supports", incoming: false },
+      { id: second.id, title: "Second", relation: "part_of", incoming: true },
+    ],
+    uses: [
+      { run: s.run, step: "one", at: 3, how: "searched", verdict: "wrong", sentence: "Feedback 3" },
+      { run: s.run, step: "one", at: 2, how: "searched", verdict: "not_needed", sentence: "Feedback 2" },
+      { run: s.run, step: "one", at: 1, how: "given", verdict: "helped", sentence: "Feedback 1" },
+    ],
+    versions: [
+      { version: 2, actor: who.actor, createdAt: expect.any(Number) },
+      { version: 1, actor: who.actor },
+    ],
+    decisions: [
+      { version: 2, decision: "retire", actor: who.actor, at: expect.any(Number), reason: "The cache is gone." },
+      { version: 2, decision: "edit", actor: who.actor },
+      { version: 1, decision: "approve", actor: who.actor },
+    ],
   });
 });
