@@ -18,6 +18,7 @@ import {
 } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { RepositoryDelivery, RepositoryFacts, Services } from "../interfaces";
+import { noteMerge } from "../knowledge/idea-links";
 import { projectOf } from "../projects";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
@@ -261,6 +262,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           ...((system.pausedAt(trigger.project, at) || (recovered && system.pausedAt(trigger.project, recovered.at))) && { httpPaused: true }),
         });
         tx.table("trigger_events").add({ id: receipt, payload, problem });
+        if (connected && payload) noteMerge(tx, at, kind, event, json);
         tx.jobs.add({ key: `github_dispatch:${receipt}`, job: { do: "github_dispatch", start: receipt } });
         tx.jobs.add({ key: `github_expire:${receipt}`, notBefore: at + KEEP, job: { do: "github_expire", start: receipt } });
         changed(tx, at, "triggers");

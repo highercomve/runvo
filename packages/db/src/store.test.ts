@@ -690,3 +690,68 @@ test("migration 028 adds durable pipeline proposals to the previous database", (
     again.close();
   }
 });
+
+test("the comparison reads one pipeline and two indexed time windows out of 50,000 runs", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  const seed = new Database(file);
+  const date = Date.UTC(2027, 0, 8);
+  const week = 7 * 86_400_000;
+  try {
+    seed.run(
+      `WITH RECURSIVE numbers(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM numbers WHERE n < 50000)
+      INSERT INTO runs(id, body) SELECT 'history-' || n, json_object('pipeline', 'chosen', 'begin', ?1, 'end', ?1 + n, 'state', 'succeeded') FROM numbers`,
+      [date - week - 1],
+    );
+    seed.run("INSERT INTO asks(id, body) SELECT id, json_object('run', id, 'kind', 'approval') FROM runs");
+    const record = seed.prepare("INSERT INTO runs(id, body) VALUES (?, ?)");
+    for (const [side, first, count] of [
+      ["before", date - week, 5],
+      ["after", date, 6],
+    ] as const) {
+      for (let i = 0; i < count; i++) {
+        const run = `${side}-${i}`;
+        const begin = first + i;
+        record.run(run, JSON.stringify({ pipeline: "chosen", begin, end: begin + 1000 * (i + 1), state: i % 2 ? "failed" : "succeeded" }));
+        if (i === 0) {
+          for (const kind of ["approval", "permission"]) seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [`${run}/${kind}`, JSON.stringify({ run, kind })]);
+        }
+        if (i === 1) seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [`${run}/knowledge`, JSON.stringify({ run, kind: "knowledge" })]);
+      }
+    }
+    record.run("outside", JSON.stringify({ pipeline: "chosen", begin: date + week, state: "succeeded" }));
+    record.run("other", JSON.stringify({ pipeline: "other", begin: date, state: "succeeded" }));
+    record.run("active", JSON.stringify({ pipeline: "chosen", begin: date, state: "running" }));
+    seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", ["busy", JSON.stringify({ run: "after-2", kind: "tool_busy", state: "closed" })]);
+    seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", ["usage", JSON.stringify({ run: "after-3", kind: "model_pick", until: date + 1000, state: "answered" })]);
+  } finally {
+    seed.close();
+  }
+  const store = openStore(file, small);
+  const asked: string[] = [];
+  const prepare = Database.prototype.prepare;
+  const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (this: Database, ...args: Parameters<Database["prepare"]>) {
+    asked.push(args[0]);
+    return prepare.apply(this, args);
+  } as typeof prepare);
+  const raw = new Database(file, { readonly: true });
+  try {
+    const after = store.read((tx) => tx.ideaNumbers?.("chosen", date, date + week));
+    const sql = asked.find((statement) => statement.includes("WITH relevant AS MATERIALIZED"));
+    if (!sql) throw new Error("Run comparison query was not prepared.");
+    const plan = raw
+      .query<{ detail: string }, [string, number, number]>("EXPLAIN QUERY PLAN " + sql)
+      .all("chosen", date, date + week)
+      .map(({ detail }) => detail);
+    expect(plan).toContainEqual(expect.stringContaining("USING INDEX runs_pipeline_begin"));
+    expect(plan).toContainEqual(expect.stringContaining("USING INDEX asks_run"));
+    expect.soft(after).toEqual({ runs: 6, succeeded: 3, medianMs: 3500, neededPerson: 1 });
+    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date - week - 1, date - week))).toEqual({ runs: 50_000, succeeded: 50_000, medianMs: 25_000.5, neededPerson: 50_000 });
+    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date - week, date))).toEqual({ runs: 5, succeeded: 3, medianMs: 3000, neededPerson: 1 });
+    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date + week + 1, date + 2 * week))).toEqual({ runs: 0, succeeded: 0, medianMs: null, neededPerson: 0 });
+  } finally {
+    spy.mockRestore();
+    raw.close();
+    store.close();
+  }
+});

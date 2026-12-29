@@ -26,6 +26,7 @@ import {
 import type { Clock, KnowledgeReply, KnowledgeRequest, ReadTx, Row, Tx } from "@runvo/ports";
 import { projectOf } from "../projects";
 import { addVersion, audit, type Item, memoryRequests, saveSuggestion, sourcesOf, suggestionsFull, textOf, versionOf } from ".";
+import { ideaAnswers } from "./ideas";
 
 const entry = id<"knowledge">();
 type Run = Row<"runs">;
@@ -156,7 +157,7 @@ function webRef(ref: string) {
 function rememberEntry(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Execution, run: Run, attempt: Attempt, known: (text: string) => boolean) {
   const parsed = knowledgeRememberInput.safeParse(request.args);
   if (!parsed.success) return problem();
-  const { title, applies_when: appliesWhen, body, kind = "lesson", topic = "", from_internet, sources = [] } = parsed.data;
+  const { title, applies_when: appliesWhen, body, kind = "lesson", topic = "", from_internet, sources = [], reason } = parsed.data;
   const withRefs = sources.map((source) => ({ ...source, web_ref: webRef(source.ref) }));
   const links = withRefs.filter(({ kind }) => kind === "link");
   if (links.some(({ web_ref }) => !web_ref)) return no("Use an HTTP or HTTPS link without credentials.");
@@ -178,13 +179,23 @@ function rememberEntry(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Exe
   )
     return no("The owner already rejected an entry from this link.");
   const call = entry.parse(clock.newId());
-  const legacy = ["kind", "topic", "from_internet", "sources"].every((field) => !Object.hasOwn(parsed.data, field));
-  const refused = saveSuggestion(tx, clock, row, run, attempt, { is: "remember", number: 0, at: clock.now(), call, delivery: request.id, text: { title, appliesWhen, body } }, known, {
-    kind,
-    topic,
-    from_internet: from_internet ? 1 : 0,
-    always_given: legacy ? 1 : 0,
-  });
+  const legacy = ["kind", "topic", "from_internet", "sources", "reason"].every((field) => !Object.hasOwn(parsed.data, field));
+  const refused = saveSuggestion(
+    tx,
+    clock,
+    row,
+    run,
+    attempt,
+    { is: "remember", number: 0, at: clock.now(), call, delivery: request.id, text: { title, appliesWhen, body } },
+    known,
+    {
+      kind,
+      topic,
+      from_internet: from_internet ? 1 : 0,
+      always_given: legacy ? 1 : 0,
+    },
+    reason,
+  );
   if (refused) return no(refused);
   for (const source of withRefs) tx.table("knowledge_sources").add({ ...source, id: clock.newId(), item_id: call, version: 1, seen_at: clock.now() });
   return answer({ message: "Sent for owner approval.", entry: call });
@@ -230,7 +241,9 @@ function findKnowledge(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Exe
       if (!parsed.data.rejected) recordKnowledgeUse(tx, clock, row, item, "searched");
       const { title, appliesWhen } = fields(tx, item);
       const reason = parsed.data.rejected ? tx.table("knowledge_decisions").find({ item_id: item.id, decision: "reject" }, { limit: 1 })[0]?.reason : undefined;
+      const feedback = !parsed.data.rejected && item.kind === "idea" ? ideaAnswers(tx, item.id, 1)[0] : undefined;
       return {
+        ...(feedback && { did_it_help: { verdict: feedback.verdict, sentence: short(feedback.sentence, 150) } }),
         entry: item.id,
         title: short(title, 150),
         kind: item.kind,
@@ -268,14 +281,17 @@ function readKnowledge(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Exe
       .map(({ from_id, to_id, relation }) => ({ from_id, to_id, relation }));
   };
   const history = () =>
-    tx
-      .table("knowledge_decisions")
-      .find({ item_id: item.id })
-      .map(({ version, decision, at }) => {
-        const origin = versionOf(tx, item.id, version);
-        const ownRun = origin.run_id && tx.table("runs").get(origin.run_id)?.project === run.project;
-        return { version, decision, at, ...(ownRun && { run: origin.run_id, step: origin.step_id }) };
-      });
+    [
+      ...(item.kind === "idea" ? ideaAnswers(tx, item.id).map(({ version, verdict, sentence, at }) => ({ version, verdict, sentence, at })) : []),
+      ...tx
+        .table("knowledge_decisions")
+        .find({ item_id: item.id })
+        .map(({ version, decision, at }) => {
+          const origin = versionOf(tx, item.id, version);
+          const ownRun = origin.run_id && tx.table("runs").get(origin.run_id)?.project === run.project;
+          return { version, decision, at, ...(ownRun && { run: origin.run_id, step: origin.step_id }) };
+        }),
+    ].sort((a, b) => b.at - a.at);
   const sections = { sources, links, history };
   if (section) {
     const part = page(sections[section](), offset, 6800);

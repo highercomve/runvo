@@ -321,7 +321,10 @@ function find<R>(query: Query, name: keyof Tables, where: Partial<R>, page?: Pag
 }
 
 const knowledgeColumns: Partial<Record<keyof Tables, readonly string[]>> = {
-  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "attempt_id", "topic", "from_internet", "always_given"],
+  idea_runs: ["id", "item_id", "run_id", "change_ref", "published_refs", "change_edits"],
+  idea_answers: ["id", "item_id", "version", "verdict", "sentence", "at"],
+  idea_merges: ["id", "at"],
+  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "done_at", "attempt_id", "topic", "from_internet", "always_given"],
   knowledge_versions: ["item_id", "version", "title", "applies_when", "body", "actor", "run_id", "step_id", "created_at", "reason"],
   knowledge_sources: ["id", "item_id", "version", "kind", "ref", "web_ref", "at_commit", "quote", "seen_at"],
   knowledge_links: ["id", "from_id", "to_id", "relation"],
@@ -336,7 +339,7 @@ function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tabl
   const read = (row: R): R => {
     // Match the port's optional fields. A null project is an explicit global scope.
     for (const [key, value] of Object.entries(row)) {
-      if (key === "actor" && typeof value === "string") Reflect.set(row, key, JSON.parse(value));
+      if ((key === "actor" || key === "published_refs" || key === "change_edits") && typeof value === "string") Reflect.set(row, key, JSON.parse(value));
       if (value === null && key !== "project_id") Reflect.deleteProperty(row, key);
     }
     return row;
@@ -528,6 +531,30 @@ function readTx(query: Query, check: () => void): ReadTx {
       ) SELECT pipeline, pipeline_id, step, agent, model, ${stats} FROM totals
         GROUP BY pipeline_id, pipeline, step, agent, model ORDER BY runs DESC, pipeline, pipeline_id, step, agent, model LIMIT 10`).all(...params, step ?? null, step ?? null);
       return [...runRows, ...stepRows];
+    },
+    ideaNumbers(pipeline, from, until) {
+      type Numbers = ReturnType<NonNullable<ReadTx["ideaNumbers"]>>;
+      const numbers = query<Numbers>(`WITH relevant AS MATERIALIZED (
+        SELECT id, json_extract(body, '$.state') = 'succeeded' AS succeeded,
+          json_extract(body, '$.end') - json_extract(body, '$.begin') AS duration
+        FROM runs WHERE json_extract(body, '$.pipeline') = ?
+        AND json_extract(body, '$.begin') >= ? AND json_extract(body, '$.begin') < ?
+        AND json_extract(body, '$.state') IN ('succeeded', 'failed', 'stopped', 'interrupted')
+      ), timed AS (
+        SELECT duration, row_number() OVER (ORDER BY duration) AS position, count(*) OVER () AS total
+        FROM relevant WHERE duration >= 0
+      )
+      SELECT count(*) AS runs, coalesce(sum(succeeded), 0) AS succeeded,
+        (SELECT avg(duration) FROM timed WHERE position IN ((total + 1) / 2, (total + 2) / 2)) AS medianMs,
+        count(*) FILTER (WHERE EXISTS (
+          -- Strip the outer id's affinity so SQLite can use the expression index on asks.
+          SELECT 1 FROM asks WHERE json_extract(body, '$.run') = +relevant.id
+          AND (json_extract(body, '$.kind') IN ('approval', 'question', 'permission', 'work_limit', 'finish', 'sign_in', 'quota_switch', 'unclear')
+            OR (json_extract(body, '$.kind') = 'model_pick' AND json_extract(body, '$.until') IS NULL))
+        )) AS neededPerson
+      FROM relevant`).get(pipeline, from, until);
+      if (!numbers) throw new Error("Run comparison is missing.");
+      return numbers;
     },
     knowledgeDue(project, cutoff) {
       return rows(

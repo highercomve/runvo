@@ -13,6 +13,7 @@ import type {
   ExecutionId,
   FileId,
   Footer,
+  IdeaAnswer,
   KnowledgeId,
   KnowledgeKind,
   KnowledgeState,
@@ -54,6 +55,9 @@ export type TelegramAction =
 export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice; step?: string; reason?: string; agent?: true };
 
 export interface Tables {
+  idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };
+  idea_answers: IdeaAnswer & { item_id: KnowledgeId };
+  idea_merges: { id: string; at: Time };
   telegram_bot: TelegramPreferences & {
     id: string;
     generation: string;
@@ -118,6 +122,7 @@ export interface Tables {
     version: number;
     created_at: Time;
     confirmed_at?: Time;
+    done_at?: Time;
     attempt_id?: AttemptId;
   };
   knowledge_versions: {
@@ -210,6 +215,7 @@ export interface Tables {
     httpPaused?: true;
     githubEvent?: string;
     githubRepositoryId?: number;
+    idea?: KnowledgeId;
     githubRevision?: number;
     githubObject?: string;
     githubHead?: string;
@@ -379,7 +385,7 @@ export interface Tables {
   /** Runs. What may still need a folder. */
   pins: { id: string; run: RunId; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
   /** Runs */
-  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true };
+  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true; changeRef?: string; published?: boolean };
   /** Agents. What an agent did, masked. `id` is `<attempt>/<position>`, `key` the CLI's own id. */
   activities: { id: string; attempt: AttemptId; key: string; activity: Activity };
   /** Agents. One login for each CLI. `folder` is the one that steps use; without it nobody is signed in. */

@@ -55,6 +55,7 @@ export function KnowledgeSuggestionText({ memory }: { memory: Memory }) {
       ) : (
         <MemoryQuote memory={memory} />
       )}
+      {memory.suggestionReason && <p className="break-words whitespace-pre-wrap">Suggested because {showHiddenChars(memory.suggestionReason)}</p>}
       {memory.sources?.length ? (
         <ul className="list-disc pl-5" aria-label="Sources">
           {[...new Map(memory.sources.map((source) => [JSON.stringify(source), source]))].map(([key, { kind, ref, atCommit, quote }]) => (
