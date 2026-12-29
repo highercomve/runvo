@@ -46,9 +46,9 @@ steps:
         case "/api/trigger.save": {
           const body: { input: { kind: string; settings: Record<string, unknown> } } = await request.json();
           expect(body.input.kind).toBe("gitlab");
-          const { rotate: _rotate, ...saved } = body.input.settings;
+          const { rotate, ...saved } = body.input.settings;
           settings = saved;
-          return ok({ id: trigger, pipeline, kind: "gitlab", on: true, settings, credential, address, connected: false });
+          return ok({ id: trigger, pipeline, kind: "gitlab", on: true, settings, credential: rotate ? "the-second-token" : credential, address, connected: false });
         }
         case "/api/trigger.list":
           return ok({
@@ -125,6 +125,8 @@ steps:
       await events.getByRole("button", { name: "Try again" }).press("Enter");
       await retried;
       expect(released).toEqual({ ids: ["api-error"], start: true });
+      await section.getByRole("button", { name: "Make new secret" }).press("Enter");
+      await section.getByRole("status").getByText("the-second-token", { exact: true }).waitFor();
       await page.close();
     }
   } finally {
