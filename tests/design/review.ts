@@ -27,7 +27,7 @@ const digest = (word: string) => createHash("sha256").update(word).digest("hex")
 type Picture = { file: string; shows: string; width: number; height: number };
 type Box = { x: number; y: number; width: number; height: number };
 type Finding = { number: number; maker: string; picture: string; box: Box; problem: string; why: string; change: string; severity: (typeof severity)[number] };
-type Point = { id: string; findings: Finding[]; change: string; pages: string; conflict: string };
+type Point = { id: string; findings: Finding[]; change: string; pages: string; paths: string[]; conflict: string };
 type ComparisonPoint = Pick<Point, "id" | "change" | "pages"> & { findings: Pick<Finding, "number" | "picture" | "box">[] };
 type Scores = { overall: number; areas: Record<string, number> };
 type Outcome = { point: string; verdict: string; note: string; location?: { picture: string; box: Box } };
@@ -133,9 +133,17 @@ function plan(round: Round): { points: Point[]; conflicts: Point[] } {
     const findings = round.findings.filter(({ number }) => numbers.has(number) && !used.has(number));
     const change = line(item.change, 150);
     const pages = line(item.pages, 90);
-    if (!findings.length || !change || !pages) continue;
+    const conflict = line(item.conflict, 400);
+    const paths = list(item.paths).filter(
+      (path): path is string =>
+        typeof path === "string" &&
+        path.split("/").every((part) => /^[\w.@+()-]+$/.test(part) && part !== "." && part !== "..") &&
+        !/^(?:\.git|\.runvo-design|tests\/design)(?:\/|$)/.test(path) &&
+        path !== "plan/pipelines/design.yml",
+    );
+    if (!findings.length || !change || !pages || (!conflict && (!paths.length || paths.length !== list(item.paths).length))) continue;
     for (const { number } of findings) used.add(number);
-    points.push({ id: "", findings, change, pages, conflict: line(item.conflict, 400) });
+    points.push({ id: "", findings, change, pages, conflict, paths: [...new Set(paths)] });
   }
   const makersOf = ({ findings }: Point) => [...new Set(findings.map(({ maker }) => maker))];
   const rank = ({ findings }: Point) => Math.min(...findings.map((finding) => severity.indexOf(finding.severity)));
@@ -149,9 +157,9 @@ function plan(round: Round): { points: Point[]; conflicts: Point[] } {
 
 const pointsText = (points: Point[], withMakers: boolean) =>
   points
-    .map(({ id, change, pages, findings }) => {
+    .map(({ id, change, pages, paths, findings }) => {
       const names = [...new Set(findings.map(({ maker }) => maker))].join(", ");
-      return `${id}. ${change} (${withMakers ? `${pages}; ${names}` : pages})`;
+      return `${id}. ${change} (${withMakers ? `${pages}; ${names}` : pages})${withMakers ? `\nFiles: ${paths.join(", ")}` : ""}`;
     })
     .join("\n");
 const reviewerScores = (round: Round) => Object.fromEntries(round.reviews.map((review) => [review.maker, "scores" in review ? `${review.scores.overall}/10` : review.error]));
@@ -287,6 +295,12 @@ async function compare(page: Page, before: string, after: string, crops: [Box, B
   );
 }
 
+function sameRegion(box: Box, picture: Picture): Box {
+  const width = Math.min(box.width, picture.width);
+  const height = Math.min(box.height, picture.height);
+  return { x: Math.min(box.x, picture.width - width), y: Math.min(box.y, picture.height - height), width, height };
+}
+
 async function artifacts(round: string, review: Round, report: string, points: ComparisonPoint[] = []) {
   const folder = process.env.RUNVO_ARTIFACTS;
   if (!folder) throw new Error("RUNVO_ARTIFACTS is missing.");
@@ -295,6 +309,7 @@ async function artifacts(round: string, review: Round, report: string, points: C
   await mkdir(finished, { recursive: true });
   const file = round === "before" ? "design-review.md" : "design-comparison.md";
   const omitted: string[] = [];
+  const sameRegions: string[] = [];
   let bytes = Buffer.byteLength(report) + 10_000;
   const save = async (name: string, encoded: string) => {
     const data = Buffer.from(encoded, "base64");
@@ -312,19 +327,21 @@ async function artifacts(round: string, review: Round, report: string, points: C
     await draw(async (page) => {
       for (const point of points) {
         const match = review.reviews.flatMap((one) => ("scores" in one ? one.outcomes : [])).find(({ point: id, location }) => id === point.id && location)?.location;
-        const finding = point.findings.find(({ picture }) => match?.picture === picture);
+        const finding = point.findings.find(({ picture }) => match?.picture === picture) ?? point.findings.find(({ picture }) => after.some(({ file }) => file === picture));
         const firstPicture = before.find(({ file }) => file === finding?.picture);
-        const secondPicture = after.find(({ file }) => file === match?.picture);
-        if (!match || !finding || !firstPicture || !secondPicture) {
-          omitted.push(`${point.id}: no matching region for the comparison`);
+        const secondPicture = after.find(({ file }) => file === finding?.picture);
+        if (!finding || !firstPicture || !secondPicture) {
+          omitted.push(`${point.id}: no matching picture for the comparison`);
           continue;
         }
         const a = await image(working("before", finding.picture));
-        const b = await image(working("after", match.picture));
+        const b = await image(working("after", secondPicture.file));
         const pad = ({ x, y, width, height }: Box, picture: Picture) => clip({ x: x - 16, y: y - 16, width: width + 32, height: height + 32 }, picture);
         const firstCrop = pad(finding.box, firstPicture);
-        const secondCrop = pad(match.box, secondPicture);
-        if (firstCrop && secondCrop) await save(`${point.id}-before-after.webp`, await compare(page, a, b, [firstCrop, secondCrop]));
+        if (!firstCrop) continue;
+        const secondCrop = match && pad(match.box, secondPicture);
+        if (!secondCrop) sameRegions.push(point.id);
+        await save(`${point.id}-before-after.webp`, await compare(page, a, b, [firstCrop, secondCrop ?? sameRegion(firstCrop, secondPicture)]));
       }
       for (const picture of new Set(review.findings.map(({ picture }) => picture))) {
         await save(
@@ -338,6 +355,7 @@ async function artifacts(round: string, review: Round, report: string, points: C
       }
     });
   if (omitted.length) report += `\nPictures unavailable in this report:\n${omitted.join("\n")}\n`;
+  if (sameRegions.length) report += `\nUsed the original region in both pictures for ${sameRegions.join(", ")} because no reviewer supplied a new box.\n`;
   await Bun.write(join(finished, file), report);
   await copyFile(join(finished, file), join(folder, file));
 }
@@ -397,7 +415,7 @@ async function propose() {
     findings: findings.map(({ number, picture, box }) => ({ number, picture, box })),
   }));
   await Bun.write(join(root, "comparison-points.json"), JSON.stringify(comparison));
-  await output({ ask, definition, summary: `${scoresText(round)}\n\n${proposals}` });
+  await output({ ask, definition, paths: [...new Set(points.flatMap(({ paths }) => paths))], summary: `${scoresText(round)}\n\n${proposals}` });
 }
 
 async function finish() {

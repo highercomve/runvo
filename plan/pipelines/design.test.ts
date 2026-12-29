@@ -3,8 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id, pipelineText, runRules, type Known } from "@runvo/core";
+import { agentCatalog } from "../../packages/agents/src";
+import { makeServices } from "../../packages/services/src";
+import { addOwner, makeWorld, request, who } from "../../packages/services/src/runs/world.test";
 
-const read = pipelineText.read(await Bun.file(join(import.meta.dir, "design.yml")).text());
+const yaml = await Bun.file(join(import.meta.dir, "design.yml")).text();
+const read = pipelineText.read(yaml);
 if (!read.ok) throw new Error(JSON.stringify(read.problems));
 const compiled = pipelineText.compile(read.value);
 if (!compiled.ok) throw new Error(JSON.stringify(compiled.problems));
@@ -97,7 +101,8 @@ function fixture(pr = 42) {
     inputs: { pull_request: pr, focus: "Inbox", target: 9, fix: true },
     steps: {
       approval: done({ answer: "approved" }),
-      proposal: done({ definition: "D1. Clarify the main action (Inbox; claude, codex)" }),
+      proposal: done({ definition: "D1. Clarify the main action (Inbox; claude, codex)", paths: ["page.txt"] }),
+      scope: done({ within_scope: true, reason: "" }),
       report: done({ summary: "claude: 8/10 → 9/10" }),
       ...Object.fromEntries(["types", "rules", "services", "programs", "pages"].map((id) => [id, done("")])),
     },
@@ -136,6 +141,62 @@ function fixture(pr = 42) {
     gitCalls: () => readFileSync(gitLog, "utf8").trim().split("\n"),
   };
 }
+
+test("the owner can save Design review with all six fixed reviewer forms", async () => {
+  const world = makeWorld();
+  addOwner(world);
+  const { agents, projects, pipelines } = makeServices({
+    store: world.store, clock: world.clock, backend: world.runner, files: world.files, logs: world.logs, agents: agentCatalog,
+  });
+  const project = await projects["project.save"](who, { name: "Design" }, request("project"));
+  if (!project.ok) throw new Error(JSON.stringify(project.problems));
+  expect(await agents["agent.save_model_list"](who, { name: "building", levels: [[{ agent: "claude", model: "opus" }]] }, request("models"))).toMatchObject({ ok: true });
+  const saved = await pipelines["pipeline.save"](who, { project: project.value.id, yaml }, request("design"));
+  expect(saved).toMatchObject({ ok: true });
+  if (!saved.ok) return;
+  const version = pipelines.compiled(saved.value.id);
+  if (!version.ok) throw new Error(JSON.stringify(version.problems));
+  const reviewers = version.value.compiled.steps.map(({ step }) => step).filter((step) => step.type === "agent" && ["claude", "codex", "agy", "claude_after", "codex_after", "agy_after"].includes(step.id));
+  expect(reviewers).toHaveLength(6);
+  for (const step of reviewers) {
+    expect(step).toMatchObject({
+      workspace: "read_only",
+      output_schema: {
+        required: expect.arrayContaining(["overall", "areas"]),
+        properties: { overall: { type: "number" }, areas: { required: ["hierarchy", "type", "consistency", "layout", "navigation", "wording", "affordance", "feedback_states", "contrast_targets", "first_use"] } },
+      },
+    });
+  }
+});
+
+test("an edit outside the approved paths blocks the patch", () => {
+  const f = fixture();
+  expect(f.run("fetch").code).toBe(0);
+  writeFileSync(join(f.workspace, "page.txt"), "After\n");
+  writeFileSync(join(f.workspace, "unrelated.txt"), "Outside the scope\n");
+  expect(f.run("patch")).toMatchObject({ code: 1, log: expect.stringContaining("unapproved path") });
+});
+
+test("the token step rejects a substituted patch outside the approved paths", () => {
+  const f = fixture();
+  expect(f.run("fetch").code).toBe(0);
+  writeFileSync(join(f.workspace, "page.txt"), "After\n");
+  writeFileSync(join(f.workspace, "unrelated.txt"), "Outside the scope\n");
+  const scope = { APPROVED_PATHS: JSON.stringify(["page.txt", "unrelated.txt"]) };
+  expect(f.run("patch", { env: scope }).code).toBe(0);
+  expect(f.run("publish")).toMatchObject({ code: 1, log: expect.stringContaining("unapproved path") });
+  expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
+});
+
+test("publication refuses an unrelated edit in an otherwise approved file", () => {
+  const f = fixture();
+  expect(f.run("fetch").code).toBe(0);
+  writeFileSync(join(f.workspace, "page.txt"), "After\nUnrelated footer\n");
+  expect(f.run("patch").code).toBe(0);
+  f.known.steps.scope = done({ within_scope: false, reason: "The footer was outside D1." });
+  expect(f.run("publish")).toMatchObject({ code: 1, log: expect.stringContaining("outside the approved design changes") });
+  expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
+});
 
 test("checkout refuses a fork before fetching its code", () => {
   const f = fixture();

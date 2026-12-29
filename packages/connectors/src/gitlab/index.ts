@@ -1,3 +1,4 @@
+import { exactJson } from "@runvo/core";
 import { type GitLabCodeHost, responseObject } from "@runvo/ports";
 
 export const gitlabHeaders = (token?: string) => ({ Accept: "application/json", ...(token && { "PRIVATE-TOKEN": token }) });
@@ -16,7 +17,7 @@ export const gitlabCodeHost: GitLabCodeHost = {
         });
         status = response.status;
         if (status === 429 || status >= 500) unavailable?.();
-        return { status, data: await responseObject(response) };
+        return { status, data: await responseObject(response, exactJson) };
       } catch {
         if (!status || (status >= 200 && status < 300)) unavailable?.();
         return { status, data: {} };

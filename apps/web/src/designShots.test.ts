@@ -24,6 +24,11 @@ test("shots captures the same built app and fixture twice", async () => {
       expect(first.pictures).toContainEqual(expect.objectContaining({ file: `${name}-390-dark.webp` }));
     }
     expect(first.pictures).not.toContainEqual(expect.objectContaining({ file: "04-settings-menu-1440-light.webp" }));
+    for (const width of [1440, 390]) {
+      for (const theme of ["light", "dark"]) {
+        expect(first.pictures).toContainEqual(expect.objectContaining({ file: `42-inbox-empty-${width}-${theme}.webp`, width, theme }));
+      }
+    }
     const inbox = "12-inbox-question-390-dark.webp";
     expect(Buffer.from(await Bun.file(join(a, inbox)).arrayBuffer()).equals(Buffer.from(await Bun.file(join(b, inbox)).arrayBuffer()))).toBe(true);
     const total = first.pictures.reduce((size: number, { file }: { file: string }) => size + Bun.file(join(a, file)).size, 0);

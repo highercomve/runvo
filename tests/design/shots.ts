@@ -7,7 +7,17 @@ const originalsBudget = 12_900_000; // Leave 7 MB for artifacts and room for the
 const root = resolve(import.meta.dir, "../..");
 const memory = "/dev/shm";
 
-type View = { name: string; shows: string; path: string; ready: (page: Page) => Promise<void>; guest?: boolean; loading?: boolean; phoneOnly?: boolean; live?: boolean };
+type View = {
+  name: string;
+  shows: string;
+  path: string;
+  ready: (page: Page) => Promise<void>;
+  prepare?: () => () => void;
+  guest?: boolean;
+  loading?: boolean;
+  phoneOnly?: boolean;
+  live?: boolean;
+};
 type Entry = { file: string; shows: string; width: number; height: number; theme: string };
 
 function views(w: Awaited<ReturnType<typeof world>>): View[] {
@@ -119,6 +129,7 @@ function views(w: Awaited<ReturnType<typeof world>>): View[] {
         });
       },
     },
+    { name: "inbox-empty", shows: "Inbox, all requests and suggestions cleared", path: "/inbox", ready: text("All clear"), prepare: w.clearInbox },
   ];
 }
 
@@ -231,6 +242,7 @@ export async function captureViews(browser: Browser, list: View[], session: { or
         if (view.phoneOnly && width !== 390) continue;
         const file = String(index + 1).padStart(2, "0") + `-${view.name}-${width}-${theme}.webp`;
         let page: Page | undefined;
+        let restore: (() => void) | undefined;
         try {
           if (!context) {
             const candidate = await browser.newContext({
@@ -263,6 +275,7 @@ export async function captureViews(browser: Browser, list: View[], session: { or
           if (view.loading) await page.route("**/api/pipeline.get?**", () => {});
           const pending = trackRequests(page, view);
           await page.clock.setFixedTime(now);
+          restore = view.prepare?.();
           await page.goto(`${view.name === "first-use" ? session.firstUse : session.origin}${view.path}`, { waitUntil: "load", timeout: 5000 });
           await ready(page, view);
           await page.mouse.move(0, 0);
@@ -275,6 +288,7 @@ export async function captureViews(browser: Browser, list: View[], session: { or
           missing.push({ file, shows: view.shows, reason });
         } finally {
           await page?.close().catch(() => {});
+          restore?.();
         }
       }
     } finally {

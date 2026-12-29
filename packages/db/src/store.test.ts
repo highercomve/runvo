@@ -46,6 +46,14 @@ test("only setup creates the database and keeps its reserved space", () => {
   expect(statSync(`${file}-wal`).size).toBeGreaterThanOrEqual(reserved);
 }, 30_000);
 
+test("webhook recovery needs no table beyond the schema through migration 036", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  using database = new Database(file, { readonly: true });
+  const tables = database.query("SELECT count(*) AS count FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'");
+  expect(tables.get()).toEqual({ count: 69 });
+});
+
 test("a snapshot contains committed data and stays independent of later writes", async () => {
   const file = fresh();
   const backup = `${file}.backup`;

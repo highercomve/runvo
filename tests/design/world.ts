@@ -234,7 +234,31 @@ export async function world(pages: string) {
     };
     await artifact("proof-preview.png", new Uint8Array(await Bun.file(join(pages, "icon-192.png")).arrayBuffer()));
     await artifact("interrupted-preview.png", Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
-    return { server, origin, cookie, project, empty, pipeline, asked, approved, knowledge, idea, missing, terminal, ...runs };
+    const clearInbox = () => {
+      const { open, suggested } = store.change((tx) => {
+        const asks = tx.table("asks");
+        const knowledge = tx.table("knowledge_items");
+        const open = asks.find({ state: "open" });
+        const suggested = knowledge.find({ state: "suggested" });
+        for (const item of open) asks.replace(item, { ...item, state: "answered", by, at: now });
+        for (const item of suggested) knowledge.replace(item, { ...item, state: "rejected" });
+        return { open, suggested };
+      });
+      return () =>
+        store.change((tx) => {
+          const asks = tx.table("asks");
+          const knowledge = tx.table("knowledge_items");
+          for (const original of open) {
+            const cleared = asks.get(original.id);
+            if (cleared) asks.replace(cleared, original);
+          }
+          for (const original of suggested) {
+            const dismissed = knowledge.get(original.id);
+            if (dismissed) knowledge.replace(dismissed, original);
+          }
+        });
+    };
+    return { server, origin, cookie, project, empty, pipeline, asked, approved, knowledge, idea, missing, terminal, clearInbox, ...runs };
   } catch (error) {
     server.stop();
     throw error;

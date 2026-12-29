@@ -117,8 +117,8 @@ fi
   const propose = (conflict = "") => {
     known.steps.synthesis = done({
       groups: [
-        { findings: [2], pages: "Inbox", change: "Keep the response text together", conflict },
-        { findings: [1, 3], pages: "Inbox", change: "Clarify the question action", conflict: "" },
+        { findings: [2], pages: "Inbox", change: "Keep the response text together", paths: ["apps/web/src/InboxReply.tsx"], conflict },
+        { findings: [1, 3], pages: "Inbox", change: "Clarify the question action", paths: ["apps/web/src/InboxPage.tsx", "apps/web/src/inbox.test.ts"], conflict: "" },
       ],
     });
     return run("proposal");
@@ -173,6 +173,24 @@ test("one reviewer seeing the pictures fails the round with the visibility reaso
   expect(f.first(8, 1)).toMatchObject({ code: 1, log: expect.stringContaining("could not see the pictures") });
 });
 
+test("the fixed scoring form accepts both boundaries and rejects out-of-range scores in any field", () => {
+  const f = fixture();
+  expect(f.first(8).code).toBe(0);
+  const valid = (boundary: number) => ({
+    ...reviewer("HARBORVIEW", boundary),
+    areas: Object.fromEntries(Object.keys(areas).map((area) => [area, boundary])),
+  });
+  f.known.steps.claude = done(valid(0));
+  f.known.steps.codex = done(valid(10));
+  f.known.steps.agy = done(valid(11));
+  expect(f.run("scores").code).toBe(0);
+  expect(f.getOutput()).toMatchObject({ overall: 5, reviewers: { claude: "0/10", codex: "10/10", agy: "invalid scores" } });
+  f.known.steps.agy = done({ ...valid(6), areas: { ...areas, layout: -1 } });
+  expect(f.run("scores").code).toBe(0);
+  expect(f.getOutput()).toMatchObject({ overall: 5, reviewers: { agy: "invalid scores" } });
+  expect(f.round().areas).toEqual(Object.fromEntries(Object.keys(areas).map((area) => [area, 5])));
+});
+
 test("a missing picture is reported and a wholly missing set fails", () => {
   const f = fixture();
   expect(f.first(8).code).toBe(0);
@@ -202,11 +220,13 @@ test("without a yes the plan is left for the owner and no repair, second round o
   expect(proposal.code).toBe(0);
   expect(f.getOutput().definition).toBe("D1. Clarify the question action (Inbox)");
   expect(f.getOutput().summary).toContain("D1. Clarify the question action (Inbox; claude, codex)");
+  expect(f.getOutput().summary).toContain("Files: apps/web/src/InboxPage.tsx, apps/web/src/inbox.test.ts");
+  expect(f.getOutput().paths).toEqual(["apps/web/src/InboxPage.tsx", "apps/web/src/inbox.test.ts"]);
   expect(readFileSync(join(proposal.artifacts ?? "", "design-plan.md"), "utf8")).toContain("PLAN.md says to keep this control together.");
   expect(f.should("approval")).toBe(true);
   expect(steps.find(({ id }) => id === "approval")).toMatchObject({ message: "Fix these?", on_reject: "continue", interaction: { notify: ["telegram"] } });
   f.known.steps.approval = done({ answer: "rejected" });
-  for (const step of ["repair", "types", "rules", "services", "programs", "pages", "after", "claude_after", "report", "patch", "publish"]) {
+  for (const step of ["repair", "types", "rules", "services", "programs", "pages", "after", "claude_after", "report", "patch", "scope", "publish"]) {
     expect(f.should(step)).toBe(false);
     f.known.steps[step] = { status: "skipped", output: "", tolerated: false };
   }
@@ -295,4 +315,26 @@ test("the second review follows moved elements, clips to the shorter after pictu
   } finally {
     await preview.close();
   }
+});
+
+test("the report compares the same region when a solved label was removed", () => {
+  const f = fixture();
+  expect(f.first(8).code).toBe(0);
+  expect(f.propose().code).toBe(0);
+  f.known.steps.approval = done({ answer: "approved" });
+  expect(f.run("after").code).toBe(0);
+  f.known.steps.after = done(proof("ORCHARDWAY"));
+  const outcomes = [{ point: "D1", verdict: "solved", note: "The redundant label was removed.", box: null }];
+  f.known.steps.claude_after = done(reviewer("ORCHARDWAY", 9, [], outcomes));
+  f.known.steps.codex_after = done(reviewer("ORCHARDWAY", 9, [], outcomes));
+  f.known.steps.agy_after = done(reviewer("", 0));
+  const report = f.run("report");
+  expect(report).toMatchObject({ code: 0 });
+  const artifacts = report.artifacts ?? "";
+  const text = readFileSync(join(artifacts, "design-comparison.md"), "utf8");
+  expect(text).toContain("The redundant label was removed.");
+  expect(text).toContain("Used the original region in both pictures for D1");
+  const comparison = readFileSync(join(artifacts, "D1-before-after.webp"));
+  expect(comparison.subarray(8, 12).toString()).toBe("WEBP");
+  expect(comparison.equals(readFileSync(join(f.cwd, ".runvo-design/results/after/D1-before-after.webp")))).toBe(true);
 });

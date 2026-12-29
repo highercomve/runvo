@@ -1,11 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
-import { id } from "@runvo/core";
+import { id, WEBHOOK_BODY_LIMIT } from "@runvo/core";
 import type { Clock } from "@runvo/ports";
 import type { Services } from "@runvo/services";
 
-const BODY_LIMIT = 5 * 1024 * 1024;
 const MINUTE = 60_000;
 const SENDER = { rate: 120, open: 24 };
 const TRIGGER = { rate: 240, open: 48 };
@@ -32,10 +31,10 @@ function readBody(req: IncomingMessage, out: ServerResponse): Promise<Buffer | u
     };
     const take = (part: Buffer) => {
       bytes += part.length;
-      if (bytes > BODY_LIMIT) cutOff();
+      if (bytes > WEBHOOK_BODY_LIMIT) cutOff();
       else parts.push(part);
     };
-    if (Number(req.headers["content-length"]) > BODY_LIMIT) return cutOff();
+    if (Number(req.headers["content-length"]) > WEBHOOK_BODY_LIMIT) return cutOff();
     req.on("data", take);
     req.once("end", () => done(Buffer.concat(parts)));
     req.once("error", () => done(undefined));

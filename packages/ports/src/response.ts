@@ -1,5 +1,5 @@
 /** The JSON object in an answer of an outside service, at most 2 MB. Empty for everything else. */
-export async function responseObject(response: Response): Promise<Record<string, unknown>> {
+export async function responseObject(response: Response, parse: (text: string) => unknown = JSON.parse): Promise<Record<string, unknown>> {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     return {};
@@ -11,7 +11,7 @@ export async function responseObject(response: Response): Promise<Record<string,
   for (;;) {
     const piece = await reader.read();
     if (piece.done) {
-      const value: unknown = JSON.parse(body + decode.decode());
+      const value: unknown = parse(body + decode.decode());
       return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
     }
     bytes += piece.value.length;
