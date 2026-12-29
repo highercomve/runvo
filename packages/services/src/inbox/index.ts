@@ -6,6 +6,7 @@ import { telegramChange } from "../notifications/telegram/decisions";
 import { telegramClosed } from "../notifications/telegram/messages";
 import { pickAfterQuota, refreshQuotaChoice } from "../runs/modelPick";
 import { queueAgain } from "../runs/queue";
+import { openTextReview, reviewSummary } from "../triggers/text-review";
 
 const PAGE = 50;
 /** Characters of a question in a list. */
@@ -133,7 +134,18 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
             basis,
           }));
           const last = rows.length > PAGE ? page.at(-1)?.id : undefined;
-          return { items, ...(last && { next: last }) };
+          const textReviews =
+            !who.key && (who.entry === "app" || who.entry === "public_app") && !next && !focus && !group
+              ? tx
+                  .table("start_requests")
+                  .find({ state: "held" })
+                  .concat(tx.table("start_requests").find({ state: "checking", textReview: true }))
+                  .flatMap((row) => {
+                    const pipeline = openTextReview(tx, row, clock.now());
+                    return pipeline && (!project || pipeline.project === project) ? [reviewSummary(row, pipeline)] : [];
+                  })
+              : undefined;
+          return { items, ...(last && { next: last }), ...(textReviews?.length && { textReviews }) };
         }),
       );
     },

@@ -53,7 +53,7 @@ export {
   type SchedulesScreen,
   type SchedulesState,
 } from "./schedules";
-export { findHiddenChars, showHiddenChars } from "./text";
+export { findHiddenChars, showHiddenChars, showReviewText } from "./text";
 export { scheduleAt, type TimerApi } from "./time";
 export * from "./tools";
 export { isRepoListedError, openTrustedRepos, type TrustedReposScreen, type TrustedReposState } from "./trustedRepos";

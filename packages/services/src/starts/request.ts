@@ -32,7 +32,7 @@ function notYet(compiled: Compiled): Result<null> {
   return ok(null);
 }
 
-function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Result<{ repo: string; ref: string } | undefined> {
+export function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Result<{ repo: string; ref: string } | undefined> {
   const workspace = compiled.pipeline.workspace;
   if (!workspace) return ok(undefined);
   const values = { inputs, steps: {} };

@@ -334,8 +334,11 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
         const kind = tx.table("triggers").get(id)?.kind;
         return repositoryHook(kind) ? kind : undefined;
       }),
+    "trigger.text_review": repository["trigger.text_review"],
+    "trigger.decide_text": repository["trigger.decide_text"],
     repository: repository.arrive,
     dispatchGitHub: repository.dispatch,
+    recheckTextStart: repository.recheckTextStart,
     expireGitHub: repository.expire,
     http: http.arrive,
     dispatchHttp: http.dispatch,

@@ -304,7 +304,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
     const result = await door.handle(who, name, body.input, id);
     if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
-    if (name === "trigger.save") return answer(result, { "cache-control": "no-store" });
+    if (name === "trigger.save" || name === "trigger.text_review") return answer(result, { "cache-control": "no-store" });
     if (name !== "person.sign_out" || !result.ok) return answer(result);
     return answer(result, { "set-cookie": jar.set("", 0) });
   }

@@ -1152,6 +1152,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
           manifest.createdAt,
         );
       if (tableExists(db, "trigger_events")) runSql("DELETE FROM trigger_events");
+      if (tableExists(db, "confirmed_texts")) runSql("DELETE FROM confirmed_texts");
       runSql("UPDATE start_requests SET body = json_remove(json_set(body, '$.inputs', json('{}')), '$.httpPaths') WHERE json_extract(body, '$.httpTrigger') IS NOT NULL");
 
       // Refuse open start requests

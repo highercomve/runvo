@@ -50,6 +50,9 @@ async function fixture(root: string, workspace = false) {
   let repositoryId = 5;
   let unnamedEditor = false;
   let lastComment = "/run build";
+  let head = commit(23);
+  let commentEditor: typeof alice | undefined;
+  let description: string | undefined;
   let reads = 0;
   let recoveryApi: ((request: Request) => Response | Promise<Response>) | undefined;
   let publicAddress: string | undefined = "https://runvo-hooks.example.ts.net";
@@ -73,7 +76,7 @@ async function fixture(root: string, workspace = false) {
         return Response.json({ id: repositoryId });
       }
       if (path === "/api/v3/repos/team/repo/pulls/7") {
-        return Response.json({ head: { ref: "feature", sha: commit(23), repo: source ? { id: source } : null } });
+        return Response.json({ head: { ref: "feature", sha: head, repo: source ? { id: source } : null } });
       }
       if (path.endsWith("/permission") && allowed) {
         const user = path.endsWith("/alice/permission") ? alice : bob;
@@ -82,8 +85,18 @@ async function fixture(root: string, workspace = false) {
       if (path === "/api/graphql" && request.method === "POST") {
         const author = { login: alice.login, databaseId: alice.id };
         const edit = editor ? { login: editor.login, databaseId: editor.id } : null;
-        const parent = { ...subject, author, editor: edit, lastEditedAt: editor || unnamedEditor ? "2026-12-28T12:00:00Z" : null, timelineItems: { nodes: [] } };
-        return Response.json({ data: { subject: parent, comment: { ...parent, body: lastComment, editor: null, lastEditedAt: null } } });
+        const parent = { ...subject, body: description ?? subject.body, author, editor: edit, lastEditedAt: editor || unnamedEditor ? "2026-12-28T12:00:00Z" : null, timelineItems: { nodes: [] } };
+        return Response.json({
+          data: {
+            subject: parent,
+            comment: {
+              ...parent,
+              body: lastComment,
+              editor: commentEditor ? { login: commentEditor.login, databaseId: commentEditor.id } : null,
+              lastEditedAt: commentEditor ? "2026-12-28T12:00:00.123Z" : null,
+            },
+          },
+        });
       }
       return new Response(null, { status: 404 });
     },
@@ -169,7 +182,9 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
       head: { ref: "feature", sha: commit(n), repo: { id: 5 } },
     },
   });
-  const send = async (trigger: string, key: string | undefined, body: unknown, name = "pull_request", delivery = clock.newId(), port = server.port) => {
+  let deliveryId = 1_000_000_000_000_000_000n;
+  const nextDelivery = () => String(++deliveryId);
+  const send = async (trigger: string, key: string | undefined, body: unknown, name = "pull_request", delivery = nextDelivery(), port = server.port) => {
     const payload = typeof body === "string" ? body : JSON.stringify(body);
     const signed = createHmac("sha256", key ?? "")
       .update(payload)
@@ -196,7 +211,15 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
     store,
     ports,
     who,
+    visitor,
     req,
+    nextDelivery,
+    setHead: (value: number) => {
+      head = commit(value);
+    },
+    setCommentEditor: (user: typeof alice) => {
+      commentEditor = user;
+    },
     clock,
     root,
     pipeline,
@@ -239,12 +262,15 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
     setComment: (value: string) => {
       lastComment = value;
     },
+    /** GitHub's hooks say null for an empty description, and its GraphQL answers "". */
+    emptyDescription: () => {
+      description = "";
+    },
     setHold: (value: Promise<void>) => {
       hold = value;
     },
     reads: () => reads,
     authSeen,
-    visitor,
     setRecovery: (api: NonNullable<typeof recoveryApi>) => {
       recoveryApi = api;
     },
@@ -278,7 +304,7 @@ test("GitHub shows a secret once, verifies raw bytes, records a ping and replace
     expect(!!trigger.credential).toBe(true);
     expect(trigger.address).toBe(`https://runvo-hooks.example.ts.net/hooks/${trigger.id}`);
     expect((await f.list()).items[0]?.credential).toBeUndefined();
-    const delivery = f.clock.newId();
+    const delivery = f.nextDelivery();
     const ping = await f.accept(trigger.id, trigger.credential, f.base, "ping", delivery);
     expect(f.row(ping)?.state).toBe("pending");
     await f.dispatch(ping);
@@ -296,7 +322,7 @@ test("GitHub shows a secret once, verifies raw bytes, records a ping and replace
       .digest("hex");
     const tampered = await fetch(`http://${host}:${f.server.port}/hooks/${trigger.id}`, {
       method: "POST",
-      headers: { "x-hub-signature-256": `sha256=${signature}`, "x-github-event": "pull_request", "x-github-delivery": f.clock.newId() },
+      headers: { "x-hub-signature-256": `sha256=${signature}`, "x-github-event": "pull_request", "x-github-delivery": f.nextDelivery() },
       body: `${body} `,
     });
     expect(tampered.status).toBe(401);
@@ -313,7 +339,7 @@ test("GitHub shows a secret once, verifies raw bytes, records a ping and replace
 test("the saved job dispatches once for the same delivery and the same PR commit", () =>
   use(async (f) => {
     const t = await f.save({ filter: { kinds: ["pr"], branches: ["feat*"], labels: ["ready"], authors: [1] } });
-    const delivery = f.clock.newId();
+    const delivery = f.nextDelivery();
     const first = await f.accept(t.id, t.credential, f.pr(1), "pull_request", delivery);
     const repeated = await f.accept(t.id, t.credential, f.pr(1), "pull_request", delivery);
     const synchronize = await f.accept(t.id, t.credential, f.pr(1, "synchronize"));
@@ -475,6 +501,7 @@ test("saved GitHub deliveries contain no credentials, expire and are disabled on
     expect(f.store.read((tx) => tx.table("trigger_events").get(start))).toBeUndefined();
     expect(f.row(start)?.state).toBe("refused");
 
+    f.store.change((tx) => tx.table("confirmed_texts").add({ id: "old confirmation", project: f.project, fingerprint: "a".repeat(64) }));
     const files = join(f.root, "files");
     const logs = join(f.root, "logs");
     mkdirSync(files);
@@ -495,7 +522,8 @@ test("saved GitHub deliveries contain no credentials, expire and are disabled on
       expect(list.items[0]).toMatchObject({ id: t.id, on: false, connected: false, settings: t.settings });
       expect(list.items[0]?.address).toBeUndefined();
       expect(store.read((tx) => tx.table("start_requests").get(pending)?.state)).toBe("refused");
-      expect((await f.send(t.id, t.credential, f.pr(3), "pull_request", f.clock.newId(), server.port)).status).toBe(401);
+      expect(store.read((tx) => tx.table("confirmed_texts").find())).toEqual([]);
+      expect((await f.send(t.id, t.credential, f.pr(3), "pull_request", f.nextDelivery(), server.port)).status).toBe(401);
       expect((await restored.triggers["trigger.switch"](f.who, { id: t.id, on: true }, f.req())).ok).toBe(false);
     } finally {
       server.stop();
@@ -762,6 +790,492 @@ test("issue events use the fixed ref, PRs use the exact commit, and repository t
       await f.services.starts.check(replacement);
       expect(f.row(replacement)).toMatchObject({ state: "held" });
       expect(refs).toHaveLength(3);
+    } finally {
+      redirect.mockRestore();
+    }
+  }, true));
+
+test("GitHub text approval is fetched on open and used once, and unchanged subject text carries across comments", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+    const send = (number: number, body: string, suffix: string) =>
+      f.accept(
+        trigger.id,
+        trigger.credential,
+        { ...comment(f, body), comment: { ...comment(f, body).comment, id: number, updated_at: "2026-12-28T12:00:00.123Z" } },
+        "issue_comment",
+        `123456789012345678${suffix}`,
+      );
+    const call = f.services.door.handle;
+    const open = (id: string) => call(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
+    const answer = (id: string, basis: string | undefined) => call(f.visitor, "trigger.decide_text", { id, basis }, f.req());
+    const content = `<b>Whole text</b> ${"x".repeat(700)}\u202E`;
+    f.setComment(content);
+    const first = await send(12, content, "1");
+    await f.dispatch(first);
+    const before = f.reads();
+    const inbox = value(await call(f.visitor, "inbox.list", {}, f.req()));
+    expect(inbox.textReviews?.map(({ id }) => id)).toEqual([first]);
+    expect(JSON.stringify(inbox)).not.toContain(content);
+    expect(f.reads()).toBe(before);
+    expect((await f.list()).items[0]?.calls).toContainEqual(expect.objectContaining({ id: first, textReview: true, canStart: false }));
+    expect((await release(f, first)).ok).toBe(false);
+    const card = await open(first);
+    expect(card.texts).toHaveLength(3);
+    expect(card.texts.at(-1)).toEqual({ name: "comment", author: "alice (#1)", editor: null, value: content });
+    expect(card.original?.endsWith("/issues/7#issuecomment-12")).toBe(true);
+    expect(f.reads()).toBeGreaterThan(before);
+    expect(f.authSeen.every(Boolean)).toBe(true);
+    expect(card.basis).toBeDefined();
+    expect(f.store.read((tx) => JSON.stringify(tx.table("requests").find()))).not.toContain(content);
+
+    const [left, right, repeated] = await Promise.all([answer(first, card.basis), answer(first, card.basis), send(12, content, "1")]);
+    expect([left.ok, right.ok].filter(Boolean)).toHaveLength(1);
+    expect(repeated).toBe(first);
+    await f.dispatch(repeated);
+    expect(f.runs()).toHaveLength(1);
+    const audit = value(await call(f.visitor, "system.audit", {}, f.req()));
+    expect(audit.items).toContainEqual(expect.objectContaining({ action: "trigger.decide_text", about: card.original }));
+    expect(f.store.read((tx) => JSON.stringify(tx.table("confirmed_texts").find()))).not.toContain(content);
+
+    f.setComment("Second comment");
+    const second = await send(13, "Second comment", "2");
+    await f.dispatch(second);
+    expect((await open(second)).texts.map(({ name }) => name)).toEqual(["comment"]);
+    value(await answer(second, undefined));
+    expect(f.row(second)).toMatchObject({ state: "refused", problem: "Discarded." });
+    expect(value(await call(f.visitor, "inbox.list", {}, f.req())).textReviews ?? []).toEqual([]);
+    expect((await answer(second, undefined)).ok).toBe(false);
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("a confirmed GitHub text counts only for its own issue and its own project", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const settings = { filter: { kinds: ["comment"] }, paths: {} };
+    const trigger = await f.save(settings);
+    const asked = async (to: Awaited<ReturnType<typeof f.save>>, number: number, id: number) => {
+      const said = comment(f, "/run build");
+      const start = await f.accept(
+        to.id,
+        to.credential,
+        { ...said, issue: { ...said.issue, number, html_url: `${f.base.repository.html_url}/issues/${number}` }, comment: { ...said.comment, id } },
+        "issue_comment",
+      );
+      await f.dispatch(start);
+      const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+      return { start, basis: card.basis, names: card.texts.map(({ name }) => name) };
+    };
+    const first = await asked(trigger, 7, 12);
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: first.start, basis: first.basis }, f.req()));
+    expect((await asked(trigger, 7, 13)).names).toEqual(["comment"]);
+    expect((await asked(trigger, 8, 14)).names).toEqual(["title", "body", "comment"]);
+    const project = value(await f.services.projects["project.save"](f.who, { name: "Another" }, f.req())).id;
+    const yaml = "version: 1\nname: Another\nsteps:\n  - {id: build, type: script, image: alpine:3, run: echo build}\n";
+    const pipeline = value(await f.services.pipelines["pipeline.save"](f.who, { project, yaml }, f.req())).id;
+    const other = value(await f.services.door.handle(f.visitor, "trigger.save", { pipeline, kind: "github", on: true, settings: { ...f.settings, ...settings } }, f.req()));
+    expect((await asked(other, 7, 15)).names).toEqual(["title", "body", "comment"]);
+  }));
+
+test("GitHub rechecks text, the last editor, PR head and pipeline version before honoring a tap", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+    const start = await f.accept(trigger.id, trigger.credential, comment(f, "/run build", true), "issue_comment", "2222222222222222222");
+    await f.dispatch(start);
+    const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+    const rejectChange = async (change: () => void | Promise<void>) => {
+      const { basis } = await open();
+      expect(basis).toBeDefined();
+      await change();
+      const result = await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req());
+      expect(result).toMatchObject({ ok: false, problems: [expect.objectContaining({ code: "changed_meanwhile" })] });
+      expect(f.runs()).toHaveLength(0);
+    };
+    await rejectChange(() => f.setComment("Changed text"));
+    expect((await open()).texts.at(-1)?.value).toBe("Changed text");
+    await rejectChange(() => f.setCommentEditor(alice));
+    expect((await open()).texts.at(-1)?.editor).toBe("alice (#1)");
+    await rejectChange(() => f.setHead(24));
+    await rejectChange(async () => {
+      const saved = f.store.read((tx) => tx.table("pipeline_versions").get(`${f.pipeline}/1`));
+      if (!saved) throw new Error("Pipeline missing.");
+      value(await f.services.pipelines["pipeline.save"](f.who, { id: f.pipeline, project: f.project, basedOn: 1, yaml: saved.yaml.replace("echo build", "echo review") }, f.req()));
+    });
+    f.failRepoOnce();
+    expect(await open()).toMatchObject({ reason: "Runvo could not reach GitHub. Try again." });
+    const latest = await open();
+    expect(latest).toMatchObject({ commit: commit(24), pipelineVersion: 2 });
+    expect(latest.basis).toBeDefined();
+    f.clock.pass(14 * 24 * 60 * 60_000);
+    expect(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: latest.basis }, f.req())).toMatchObject({ ok: false });
+    expect(value(await f.services.door.handle(f.visitor, "inbox.list", {}, f.req())).textReviews ?? []).toEqual([]);
+  }));
+
+test("GitHub labels always need a tap and a footer added before the tap still skips the event", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    value(await f.services.projects["project.footer.save"](f.who, { project: f.project, ...DEFAULT_FOOTER }, f.req()));
+    const trigger = await f.save({ filter: { kinds: ["label", "comment"] }, paths: {} });
+    const open = (id: string) => f.services.door.handle(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
+    const decide = (id: string, basis: string | undefined) => f.services.door.handle(f.visitor, "trigger.decide_text", { id, basis }, f.req());
+    for (const name of ["ready", "build"]) {
+      const payload = { ...f.pr(23, "labeled"), label: { name } };
+      const start = await f.accept(trigger.id, trigger.credential, payload);
+      await f.dispatch(start);
+      const card = await open(start);
+      expect(card.texts.map(({ name }) => name)).toEqual(["title", "body"]);
+      expect(card.basis).toBeDefined();
+      value(await decide(start, card.basis));
+    }
+    const start = await f.accept(trigger.id, trigger.credential, comment(f, "/run build"), "issue_comment");
+    await f.dispatch(start);
+    const card = await open(start);
+    const footer = footerLine(DEFAULT_FOOTER.template, { pipeline: "Demo", step: "post", run: "abc" });
+    f.setComment(`Changed\n${footer}`);
+    expect(await decide(start, card.basis)).toMatchObject({ ok: false });
+    expect(f.row(start)).toMatchObject({ state: "skipped" });
+    expect(f.runs()).toHaveLength(2);
+  }));
+
+test("GitHub checks repository ancestry before offering text approval and deletes confirmations with the project", () =>
+  use(async (f) => {
+    const originalFetch = fetch;
+    const localFetch = Object.assign((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => originalFetch(String(input).replace(f.address, f.local), init), {
+      preconnect: originalFetch.preconnect,
+    });
+    const redirect = spyOn(globalThis, "fetch").mockImplementation(localFetch);
+    try {
+      f.setTokenUser(alice);
+      const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+      const send = (id: number) => {
+        const body = comment(f, "/run build", true);
+        return f.accept(trigger.id, trigger.credential, { ...body, comment: { ...body.comment, id } }, "issue_comment");
+      };
+      const open = (id: string) => f.services.door.handle(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
+      const unlisted = await send(11);
+      await f.dispatch(unlisted);
+      expect(await open(unlisted)).toMatchObject({ reason: "The repository isn't on the project's trusted list." });
+      expect((await open(unlisted)).basis).toBeUndefined();
+      value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [f.base.repository.html_url] }, f.req()));
+
+      let onBranch = false;
+      const backend = f.ports.backend;
+      const launch = backend.launch;
+      backend.launch = async (spec) => {
+        const result = await launch(spec);
+        if (spec.kind === "source_check") {
+          backend.say(spec.execution, JSON.stringify({ commit: commit(23), onBranch }));
+          backend.end(spec.execution, { success: true });
+        } else if (spec.kind === "checkout") backend.end(spec.execution, { success: true });
+        return result;
+      };
+      const off = await send(12);
+      await f.dispatch(off);
+      expect((await open(off)).basis).toBeUndefined();
+      await f.services.starts.check(off);
+      await f.services.starts.check(off);
+      expect(await open(off)).toMatchObject({ reason: "The commit isn't on any branch of the repository." });
+      expect((await open(off)).basis).toBeUndefined();
+
+      const on = await send(13);
+      onBranch = true;
+      await f.dispatch(on);
+      await f.services.starts.check(on);
+      await f.services.starts.check(on);
+      const card = await open(on);
+      expect(card.basis).toBeDefined();
+      expect(f.runs()).toHaveLength(0);
+      value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: on, basis: card.basis }, f.req()));
+      expect(f.store.read((tx) => tx.table("confirmed_texts").find({ project: f.project }))).toHaveLength(0);
+      await f.services.starts.check(on);
+      await f.services.starts.check(on);
+      await f.services.starts.check(on);
+      f.setComment("Changed while checking out the code");
+      await f.services.starts.check(on);
+      expect(f.runs()).toHaveLength(0);
+      expect((await open(on)).texts.at(-1)?.value).toBe("Changed while checking out the code");
+      await f.services.starts.check(on);
+      await f.services.starts.check(on);
+      const updated = await open(on);
+      expect(updated.basis).toBeDefined();
+      value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: on, basis: updated.basis }, f.req()));
+      for (let i = 0; i < 4; i++) await f.services.starts.check(on);
+      expect(f.runs()).toHaveLength(1);
+      expect(f.store.read((tx) => tx.table("confirmed_texts").find({ project: f.project }))).toHaveLength(3);
+      const run = f.runs()[0];
+      if (!run) throw new Error("Run missing.");
+      const getRun = value(await f.services.door.handle(f.visitor, "run.get", { id: run.id }, f.req()));
+      value(await f.services.door.handle(f.visitor, "run.press", { id: run.id, button: "stop_run", basis: getRun.basis }, f.req()));
+      value(await f.services.projects["project.delete"](f.who, { id: f.project }, f.req()));
+      expect(f.store.read((tx) => tx.table("confirmed_texts").find({ project: f.project }))).toEqual([]);
+    } finally {
+      redirect.mockRestore();
+    }
+  }, true));
+
+test("GitHub shared PR text approval still applies the automatic branch brake", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const trigger = await f.save({ filter: { kinds: ["push", "pr"] }, paths: { revision: "pr.title" } });
+    for (const n of [10, 11, 12]) {
+      const start = await f.accept(trigger.id, trigger.credential, { ...f.base, ref: "refs/heads/feature", after: commit(n) }, "push");
+      await f.dispatch(start);
+    }
+    expect(f.runs()).toHaveLength(3);
+    const start = await f.accept(trigger.id, trigger.credential, f.pr(23));
+    await f.dispatch(start);
+    const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+    expect(await open()).toMatchObject({ reason: "Three runs already started on this branch in the last hour." });
+    expect((await open()).basis).toBeUndefined();
+    f.clock.pass(hour + 1);
+    const card = await open();
+    expect(card.basis).toBeDefined();
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()));
+    expect(f.runs()).toHaveLength(4);
+  }));
+
+test("a recovered GitHub comment uses the same Inbox review and a live redelivery cannot start it twice", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+    const body = comment(f, "/run build");
+    const delivery = "3333333333333333333";
+    f.clock.pass(2 * hour);
+    let start = "";
+    f.setRecovery(async (request) => {
+      const path = new URL(request.url).pathname;
+      if (path === recoveryPath) return Response.json([{ id: 8, config: { url: trigger.address } }]);
+      if (path === `${recoveryPath}/8/deliveries`) return Response.json([{ id: 40, guid: delivery, delivered_at: new Date(f.clock.now() - 90 * minute).toISOString(), status_code: 502 }]);
+      start = await f.accept(trigger.id, trigger.credential, body, "issue_comment", delivery);
+      return new Response(null, { status: 202 });
+    });
+    value(await f.services.door.handle(f.visitor, "trigger.check", { id: trigger.id }, f.req()));
+    await f.dispatch(start);
+    const recovered = () => f.services.door.handle(f.visitor, "start.held", { recovered: true }, f.req()).then((result) => value(result).items);
+    const asking = () => f.services.door.handle(f.visitor, "inbox.list", {}, f.req()).then((result) => value(result).textReviews ?? []);
+    expect(await recovered()).toMatchObject([{ id: start, canStart: true }]);
+    expect(await asking()).toEqual([]);
+    value(await f.services.door.handle(f.visitor, "start.release", { ids: [start], start: true }, f.req()));
+    await f.dispatch(start);
+    expect(f.runs()).toHaveLength(0);
+    expect(await recovered()).toEqual([]);
+    expect(await asking()).toMatchObject([{ id: start }]);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card.basis).toBeDefined();
+    const [decision, repeated] = await Promise.all([
+      f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()),
+      f.accept(trigger.id, trigger.credential, body, "issue_comment", delivery),
+    ]);
+    value(decision);
+    expect(repeated).toBe(start);
+    await f.dispatch(repeated);
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("GitHub opens fresh shared text when the delivery text has already changed", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+    const start = await f.accept(trigger.id, trigger.credential, comment(f, "/run build"), "issue_comment");
+    f.setComment("Changed after delivery");
+    await f.dispatch(start);
+    expect(f.runs()).toHaveLength(0);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card.texts.at(-1)?.value).toBe("Changed after delivery");
+    expect(card.basis).toBeDefined();
+  }));
+
+test("events of a PR without a description start, also through a tap", () =>
+  use(async (f) => {
+    f.emptyDescription();
+    const trigger = await f.save({ filter: { kinds: ["pr", "comment"], actions: ["opened", "created"] } });
+    const pr = f.pr(23);
+    const opened = await f.accept(trigger.id, trigger.credential, { ...pr, pull_request: { ...pr.pull_request, body: null } });
+    await f.dispatch(opened);
+    expect(f.row(opened)).toMatchObject({ state: "started" });
+    const bug = await f.save({ filter: { kinds: ["issue"], actions: ["opened"] }, paths: {} });
+    const reported = await f.accept(bug.id, bug.credential, { ...f.base, action: "opened", issue: { ...issue(f), body: null } }, "issues");
+    await f.dispatch(reported);
+    expect(f.row(reported)).toMatchObject({ state: "started" });
+    f.setTokenUser(alice);
+    const said = comment(f, "/run build");
+    const asked = await f.accept(trigger.id, trigger.credential, { ...said, issue: { ...said.issue, body: null } }, "issue_comment");
+    await f.dispatch(asked);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: asked }, f.req()));
+    expect(card.texts.map(({ name }) => name)).not.toContain("body");
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: asked, basis: card.basis }, f.req()));
+    expect(f.row(asked)).toMatchObject({ state: "started" });
+  }));
+
+test("GitHub reviews a mapped PR text-only update", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    f.setEditor(alice);
+    const trigger = await f.save({ paths: { revision: "pr.body" } });
+    const start = await f.accept(trigger.id, trigger.credential, { ...f.pr(23, "edited"), changes: { body: { from: "Old" } } });
+    await f.dispatch(start);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card.texts.map(({ name }) => name)).toContain("body");
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test("a new body on an empty GitHub review invalidates the tap and honors the footer", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    f.setComment("");
+    value(await f.services.projects["project.footer.save"](f.who, { project: f.project, ...DEFAULT_FOOTER }, f.req()));
+    const trigger = await f.save({ filter: { kinds: ["review"] }, paths: {} });
+    const start = await f.accept(
+      trigger.id,
+      trigger.credential,
+      {
+        ...f.pr(23, "submitted"),
+        review: { id: 12, node_id: "PRR_12", user: alice, body: null, submitted_at: "2026-12-28T12:00:00Z" },
+      },
+      "pull_request_review",
+    );
+    await f.dispatch(start);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card.basis).toBeDefined();
+    f.setComment(footerLine(DEFAULT_FOOTER.template, { pipeline: "Demo", step: "post", run: "abc" }));
+    expect(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req())).toMatchObject({ ok: false });
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+for (const scenario of ["failed check", "paused check", "outage after tap", "moved ref"] as const) {
+  test(`GitHub workspace text review recovers after: ${scenario}`, () =>
+    use(async (f) => {
+      const originalFetch = fetch;
+      const redirect = spyOn(globalThis, "fetch").mockImplementation(
+        Object.assign((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => originalFetch(String(input).replace(f.address, f.local), init), {
+          preconnect: originalFetch.preconnect,
+        }),
+      );
+      try {
+        f.setTokenUser(alice);
+        value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [f.base.repository.html_url] }, f.req()));
+        const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+        let failing = scenario === "failed check";
+        let tip = commit(23);
+        const pause = (on: boolean) => f.services.system["system.pause"](f.who, { on, project: f.project }, f.req()).then(value);
+        const backend = f.ports.backend;
+        const launch = backend.launch;
+        backend.launch = async (spec) => {
+          const result = await launch(spec);
+          if (spec.kind === "source_check") {
+            if (!failing) backend.say(spec.execution, JSON.stringify({ commit: spec.env.RUNVO_GIT_REF === "main" ? tip : spec.env.RUNVO_GIT_REF, onBranch: true }));
+            backend.end(spec.execution, failing ? { success: false, output: "Could not resolve host" } : { success: true });
+          } else if (spec.kind === "checkout") backend.end(spec.execution, { success: true });
+          return result;
+        };
+        const start = await f.accept(trigger.id, trigger.credential, comment(f, "/run build"), "issue_comment");
+        const open = (refresh?: boolean) => f.services.door.handle(f.visitor, "trigger.text_review", { id: start, ...(refresh && { refresh }) }, f.req()).then(value);
+        const check = async (count: number) => {
+          for (let i = 0; i < count; i++) await f.services.starts.check(start);
+        };
+        const heldAfterRecovery = scenario === "outage after tap";
+        if (heldAfterRecovery) {
+          f.store.change((tx) => {
+            const row = tx.table("start_requests").get(start);
+            if (row) tx.table("start_requests").replace(row, { ...row, githubRecoveryHold: "This arrived while Runvo was away. Start it?" });
+          });
+          await f.dispatch(start);
+          value(await f.services.door.handle(f.visitor, "start.release", { ids: [start], start: true }, f.req()));
+        }
+        await f.dispatch(start);
+        if (scenario === "paused check") await pause(true);
+        await check(6);
+        if (scenario === "paused check") await pause(false);
+        if (scenario === "failed check" || scenario === "paused check") {
+          failing = false;
+          expect((await open()).basis).toBeUndefined();
+          await open(true);
+          await check(2);
+          expect((await open()).basis).toBeDefined();
+          return;
+        }
+
+        const card = await open();
+        expect(card.basis).toBeDefined();
+        if (scenario === "moved ref") {
+          f.clock.pass(10 * 24 * hour);
+          tip = commit(24);
+        }
+        value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()));
+        if (scenario === "outage after tap") {
+          await check(3);
+          const checkout = f.row(start)?.checkExecution;
+          f.failRepoOnce();
+          await check(1);
+          const deletes = f.store.change((tx) => {
+            const jobs = [];
+            for (let item = tx.jobs.take(f.clock.now(), 60); item; item = tx.jobs.take(f.clock.now(), 60)) {
+              if (item.job.do === "delete_check_file") jobs.push(item.job);
+            }
+            return jobs;
+          });
+          expect(deletes).toContainEqual(expect.objectContaining({ execution: checkout, owner: expect.stringContaining(`${start}/checkout/`), epoch: 1 }));
+        }
+        await check(3);
+        expect(f.runs()).toHaveLength(0);
+        if (heldAfterRecovery) expect(value(await f.services.door.handle(f.visitor, "start.held", { recovered: true }, f.req())).items).toEqual([]);
+        expect((await open()).texts.at(-1)?.value).toBe("/run build");
+        if (scenario === "moved ref") {
+          await check(2);
+          expect(await open()).toMatchObject({ commit: tip, basis: expect.any(String) });
+          tip = commit(25);
+          expect(await open(true)).toMatchObject({ checking: true });
+          await check(2);
+          expect(await open()).toMatchObject({ commit: tip, basis: expect.any(String) });
+        }
+      } finally {
+        redirect.mockRestore();
+      }
+    }, true));
+}
+
+test("GitHub reviews workspace defaults and explains missing required inputs before the tap", () =>
+  use(async (f) => {
+    const originalFetch = fetch;
+    const redirect = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => originalFetch(String(input).replace(f.address, f.local), init), {
+        preconnect: originalFetch.preconnect,
+      }),
+    );
+    try {
+      f.setTokenUser(alice);
+      value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [f.base.repository.html_url] }, f.req()));
+      const saved = f.store.read((tx) => tx.table("pipeline_versions").get(`${f.pipeline}/1`));
+      if (!saved) throw new Error("Pipeline missing.");
+      const yaml = saved.yaml
+        .replace("  revision:", `  repo: {type: string, default: "${f.base.repository.html_url}"}\n  revision:`)
+        .replace(`repo: "${f.base.repository.html_url}"`, 'repo: "${{ inputs.repo }}"');
+      const save = (basedOn: number, yaml: string) => f.services.pipelines["pipeline.save"](f.who, { id: f.pipeline, project: f.project, basedOn, yaml }, f.req()).then(value);
+      await save(1, yaml);
+      const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+      const start = await f.accept(trigger.id, trigger.credential, comment(f, "/run build"), "issue_comment");
+      await f.dispatch(start);
+      const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+      expect(await open()).toMatchObject({ checking: true });
+      const backend = f.ports.backend;
+      const launch = backend.launch;
+      backend.launch = async (spec) => {
+        const result = await launch(spec);
+        if (spec.kind === "source_check") {
+          backend.say(spec.execution, JSON.stringify({ commit: commit(23), onBranch: true }));
+          backend.end(spec.execution, { success: true });
+        }
+        return result;
+      };
+      await f.services.starts.check(start);
+      await f.services.starts.check(start);
+      expect((await open()).basis).toBeDefined();
+      await save(2, yaml.replace("revision: {type: string}", "revision: {type: string, required: true}"));
+      const incomplete = await open();
+      expect(incomplete.basis).toBeUndefined();
+      expect(incomplete.reason).toBe('Input "revision" is required');
     } finally {
       redirect.mockRestore();
     }

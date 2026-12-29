@@ -26,7 +26,11 @@ export function TriggerStart({ call, release, follows, startLabel }: { call: Web
         ) : null}
       </div>
       {call.reason ? <p>{showHiddenChars(call.reason)}</p> : null}
-      {call.state === "held" ? (
+      {call.textReview ? (
+        <Link className="underline" to="/inbox" search={{ event: call.id }}>
+          Answer in the Inbox
+        </Link>
+      ) : call.state === "held" ? (
         <>
           {call.inputs && Object.keys(call.inputs).length > 0 ? (
             <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{showHiddenChars(JSON.stringify(call.inputs, null, 2))}</pre>

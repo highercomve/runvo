@@ -8,6 +8,7 @@ import { PageShell, ProblemsList } from "./components";
 import { MemorySuggestions } from "./MemorySuggestions";
 import { Notifications } from "./Notifications";
 import { PipelineProposals } from "./PipelineProposals";
+import { TextReviewCard } from "./TextReviewCard";
 import { useScreen, useWatch } from "./useScreen";
 
 export function InboxPage({
@@ -20,6 +21,7 @@ export function InboxPage({
   focus,
   group,
   proposal,
+  event,
 }: {
   client: Client;
   device: Device;
@@ -29,6 +31,7 @@ export function InboxPage({
   onOpenAgents: () => void;
   focus?: c.AskId;
   group?: c.AskId;
+  event?: string;
   proposal?: PipelineProposal["id"];
 }) {
   const { state } = useScreen(() => openInbox(client, device, undefined, focus, group), [client, device, focus, group]);
@@ -41,6 +44,9 @@ export function InboxPage({
   const countProposals = useCallback((count: number | undefined) => setPending(count), []);
   const suggested = useWatch(() => client.watch("knowledge.search", { state: "suggested" }), [client]);
   const memories = suggested.is === "ready" ? suggested.value : undefined;
+
+  const reviews = useWatch(() => client.watch("inbox.list", {}), [client]);
+  const events = reviews.is === "ready" ? (reviews.value.textReviews ?? []) : [];
 
   const asks = state?.asks;
   const ready = asks?.is === "ready";
@@ -79,7 +85,7 @@ export function InboxPage({
           </div>
           {asks?.is === "ready" && pending !== undefined ? (
             <span className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              {asks.value.length + pending + (memories?.items.length ?? 0) + recovered.length}
+              {asks.value.length + pending + (memories?.items.length ?? 0) + recovered.length + events.length}
               {memories?.next || recovery?.cursor || (held?.is === "ready" && held.value.next) ? "+" : ""} open
             </span>
           ) : null}
@@ -128,6 +134,10 @@ export function InboxPage({
           </section>
         ) : null}
 
+        {events.map((item) => (
+          <TextReviewCard key={item.id} client={client} item={item} focused={item.id === event} onResolved={setResolved} />
+        ))}
+
         {resolved ? (
           <p role="status" className="text-sm font-semibold" style={{ color: "var(--good)" }}>
             {showHiddenChars(resolved)}
@@ -148,7 +158,7 @@ export function InboxPage({
           </p>
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
-        ) : asks.value.length === 0 && (memories?.items.length || pending !== 0 || recovered.length > 0) ? null : asks.value.length === 0 ? (
+        ) : asks.value.length === 0 && (events.length || memories?.items.length || pending !== 0 || recovered.length > 0) ? null : asks.value.length === 0 ? (
           <div className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>

@@ -198,6 +198,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
       action.startsWith("notification.") ||
       action.startsWith("skill.") ||
       action.startsWith("knowledge.") ||
+      action === "trigger.text_review" ||
+      action === "trigger.decide_text" ||
       action === "pipeline.proposals" ||
       action === "pipeline.decide_proposal" ||
       (action === "pipeline.proposal" && !who.caller.key);
@@ -255,6 +257,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action.startsWith("skill.") ||
         action.startsWith("knowledge.") ||
         action.startsWith("tool.") ||
+        action === "trigger.decide_text" ||
         action === "project.footer.save" ||
         action === "pipeline.propose" ||
         action === "start.now" ||
@@ -311,6 +314,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
       if (locked) return refuse("locked", `The app is locked: ${locked}`);
       if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
       if (!request) return refuse("invalid", "This request has no id.");
+      // Opening a review may queue a check, but its provider text must never enter request history.
+      if (action === "trigger.text_review") return call(who, action, checked.value, request);
       if (who.caller?.entry === "telegram" && (action.startsWith("inbox.") || action === "start.now" || action === "run.press")) return call(who, action, checked.value, request);
       if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);
       // Never answered from memory: each session must really end.

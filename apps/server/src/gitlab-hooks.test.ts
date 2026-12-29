@@ -39,6 +39,7 @@ async function fixture(root: string, workspace: boolean) {
     authorRole: 30,
     editorRole: 30,
     available: true,
+    graphAvailable: true,
     editor: undefined as number | undefined,
     editorAt: time,
     editors: undefined as number[] | undefined,
@@ -51,6 +52,7 @@ async function fixture(root: string, workspace: boolean) {
     noteId: 88,
     noteEditor: undefined as number | undefined,
     noteTime: time,
+    noteRestTime: restTime,
   };
   let hold: Promise<void> | undefined;
   let reads = 0;
@@ -70,6 +72,7 @@ async function fixture(root: string, workspace: boolean) {
       const subject = { id: 42, iid: 7, title, description: facts.description, author: alice, updated_at: restTime };
       if (url.pathname === "/api/v4/user") return Response.json(connected);
       if (url.pathname === `/api/v4/projects/${encodeURIComponent(path)}`) return Response.json({ id: facts.project });
+      if (url.pathname === `${project}/merge_requests/7/notes/${facts.noteId}`) return Response.json({ id: facts.noteId, body: facts.comment, author: alice, updated_at: facts.noteRestTime });
       if (url.pathname === `${project}/merge_requests/7`) return Response.json({ ...subject, target_project_id: 5, source_project_id: facts.source, source_branch: "feature", sha: facts.head });
       if (url.pathname === `${project}/issues/7`) return Response.json({ ...subject, project_id: 5, confidential: facts.confidential, web_url: `${url.origin}/${path}/-/issues/7` });
       if (url.pathname === `${project}/members/all/1`) return facts.authorRole ? Response.json({ ...alice, access_level: facts.authorRole }) : new Response(null, { status: 404 });
@@ -77,6 +80,7 @@ async function fixture(root: string, workspace: boolean) {
       if (url.pathname === "/api/v4/users/1") return Response.json(alice);
       if (url.pathname === "/api/v4/users/2") return Response.json(bob);
       if (url.pathname === "/api/graphql") {
+        if (!facts.graphAvailable) return new Response(null, { status: 503 });
         const { query, variables }: { query: string; variables: Record<string, unknown> } = await request.json();
         if (/\bnode\s*\(/.test(query)) return Response.json({ errors: [{ message: "Field 'node' doesn't exist on type 'Query'" }] });
         if (/\bnote\s*\(/.test(query)) {
@@ -266,6 +270,7 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
     facts,
     clock,
     services,
+    visitor,
     who,
     req,
     project,
@@ -733,6 +738,115 @@ test("GitLab verifies the editor of the exact edited comment text", () =>
     f.facts.comment = "A different revision";
     await f.dispatch(stale);
     expect(f.row(stale)).toMatchObject({ state: "held", reason: "GitLab did not verify the text in this delivery." });
+  }));
+
+test("GitLab uses fresh text and editor facts, including a REST revision within one GraphQL second", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/2", account: "bob", host: new URL(f.address).host }));
+    f.facts.noteEditor = 2;
+    const trigger = await f.save({ paths: {}, filter: { kinds: ["comment"] } });
+    const start = await f.accept(trigger.id, trigger.credential, f.note(), "Note Hook");
+    await f.dispatch(start);
+    const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+    const decide = (basis: string | undefined) => f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req());
+    const card = await open();
+    expect(card.texts).toEqual([{ name: "comment", value: comment, author: "alice (#1)", editor: "bob (#2)" }]);
+    expect(card.original).toBe(`${f.address}/${path}/-/merge_requests/7#note_88`);
+    expect(card.basis).toBeDefined();
+    f.facts.noteRestTime = "2026-12-28T12:00:00.593Z";
+    expect(await decide(card.basis)).toMatchObject({ ok: false, problems: [expect.objectContaining({ code: "changed_meanwhile" })] });
+    expect(f.runs()).toHaveLength(0);
+
+    f.facts.editor = 2;
+    f.facts.editorRole = 20;
+    expect(await open()).toMatchObject({ reason: "The text includes content from a stranger." });
+    expect((await open()).basis).toBeUndefined();
+    f.facts.editorRole = 30;
+    f.facts.source = 6;
+    expect(await open()).toMatchObject({ reason: "This merge request is from a fork." });
+    expect((await open()).basis).toBeUndefined();
+    f.facts.source = 5;
+    f.facts.available = false;
+    expect(await open()).toMatchObject({ reason: "Runvo could not reach GitLab. Try again." });
+    f.facts.available = true;
+    const latest = await open();
+    expect(latest.basis).toBeDefined();
+    value(await decide(latest.basis));
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("Only the signed-in owner can answer a GitLab event", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/1", account: "alice", host: new URL(f.address).host }));
+    const trigger = await f.save({ paths: {}, filter: { kinds: ["comment"] } });
+    const start = await f.accept(trigger.id, trigger.credential, f.note(), "Note Hook");
+    await f.dispatch(start);
+    const { basis } = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(basis).toBeDefined();
+    for (const caller of [
+      undefined,
+      f.who,
+      { ...f.who, entry: "telegram" as const },
+      { ...f.who, entry: "main_agent" as const },
+      { ...f.who, entry: "cli" as const, key: { id: "key", name: "Automation", may: "read_and_run" as const, projects: "all" as const } },
+    ]) {
+      const visitor = { ...f.visitor, caller, session: caller === f.who ? undefined : f.visitor.session };
+      expect(await f.services.door.handle(visitor, "trigger.decide_text", { id: start, basis }, f.req())).toMatchObject({ ok: false });
+    }
+    expect(f.runs()).toHaveLength(0);
+    expect(f.row(start)?.state).toBe("held");
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req()));
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("GitLab retries a temporary GraphQL-only outage for a trusted issue", () =>
+  use(async (f) => {
+    const trigger = await f.save({ filter: { kinds: ["issue"] }, paths: {} });
+    f.facts.graphAvailable = false;
+    const start = await f.accept(trigger.id, trigger.credential, f.issue(), "Issue Hook");
+    await f.dispatch(start);
+    expect(f.row(start)?.state).toBe("pending");
+    f.facts.graphAvailable = true;
+    f.clock.pass(10_000);
+    await f.dispatch(start);
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("GitLab cannot reuse a confirmation after another edit within the same GraphQL second", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/2", account: "bob", host: new URL(f.address).host }));
+    f.facts.noteEditor = 2;
+    const trigger = await f.save({ paths: {}, filter: { kinds: ["comment"] } });
+    const start = await f.accept(trigger.id, trigger.credential, f.note(), "Note Hook");
+    await f.dispatch(start);
+    const open = (id: string) => f.services.door.handle(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
+    const card = await open(start);
+    expect(card.basis).toBeDefined();
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()));
+    f.facts.noteRestTime = "2026-12-28T12:00:00.593Z";
+    const body = f.note();
+    const edited = await f.accept(trigger.id, trigger.credential, { ...body, object_attributes: { ...body.object_attributes, action: "update" } }, "Note Hook");
+    await f.dispatch(edited);
+    expect(f.runs()).toHaveLength(1);
+    expect((await open(edited)).texts.map(({ name }) => name)).toEqual(["comment"]);
+  }));
+
+test("GitLab reviews a mapped merge request text-only update", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/1", account: "alice", host: new URL(f.address).host }));
+    f.facts.editor = 1;
+    const trigger = await f.save({ paths: { text: "pr.body" }, filter: { kinds: ["pr"], actions: ["updated"] } });
+    const body = f.mr(23, "update");
+    const start = await f.accept(trigger.id, trigger.credential, {
+      ...body,
+      object_attributes: { ...body.object_attributes, oldrev: undefined },
+      changes: { description: { previous: "Old", current: description } },
+    });
+    await f.dispatch(start);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card.texts.map(({ name }) => name)).toContain("body");
+    expect(card.basis).toBeDefined();
+    expect(f.runs()).toHaveLength(0);
   }));
 
 const groupHooks = "/api/v4/groups/group%2Fnested/hooks";

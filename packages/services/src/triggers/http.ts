@@ -6,6 +6,7 @@ import { projectOf } from "../projects";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
 import { canStartRunTrigger, launchRunTrigger } from "./run";
+import { isTextReview } from "./text-review";
 
 const KEEP_BODY = 14 * 24 * 60 * 60_000;
 const PATH = /^[\w-]+(?:\.[\w-]+)*$/;
@@ -45,12 +46,13 @@ export function webCalls(tx: ReadTx, trigger: Row<"triggers">): WebCall[] {
       run: row.run,
       event: row.githubEvent,
       reason: row.problem ?? row.reason,
+      ...((row.state === "held" || row.state === "checking") && isTextReview(row) && { textReview: true }),
       ...(row.state === "held" && { inputs: row.inputs, canStart: canRelease(row, trigger) }),
     }));
 }
 
 function canRelease(row: Row<"start_requests">, trigger: Row<"triggers"> | undefined) {
-  if (row.githubEvent) return row.githubPaused === true;
+  if (row.githubEvent) return !isTextReview(row) && row.githubPaused === true;
   return row.httpPaused === true && trigger?.settings.outside === false && trustRules.of(row.origin).trust === "trusted";
 }
 
@@ -61,6 +63,7 @@ export function discardOrStart(ports: Ports, services: Services, { ids, start }:
     for (const row of requests) {
       const triggerId = row?.httpTrigger ?? row?.runTrigger;
       if (!triggerId || row?.state !== "held") return refuse("not_found", "This request is no longer held.");
+      if (isTextReview(row)) return refuse("not_allowed", "Answer this event in the Inbox.");
       const trigger = tx.table("triggers").get(triggerId);
       if (start && !trigger?.on) return refuse("not_allowed", "Switch on the trigger first.");
       if (start && !(row.runTrigger ? canStartRunTrigger(row) : canRelease(row, trigger))) return refuse("not_allowed", "This request can only be discarded.");

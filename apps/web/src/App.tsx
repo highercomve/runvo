@@ -149,10 +149,10 @@ function buildRouter(client: Client, device: Device) {
   const inboxRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/inbox",
-    validateSearch(search): { ask?: c.AskId; group?: c.AskId; proposal?: c.ProposalId } {
+    validateSearch(search): { ask?: c.AskId; group?: c.AskId; proposal?: c.ProposalId; event?: string } {
       const parsed = id<"ask">().safeParse(search.ask);
       const group = id<"ask">().safeParse(search.group);
-      return { ...proposalSearch(search), ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
+      return { ...proposalSearch(search), ...(typeof search.event === "string" && { event: search.event }), ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
     },
     component: function InboxRoute() {
       const navigate = useNavigate();
@@ -167,6 +167,7 @@ function buildRouter(client: Client, device: Device) {
           focus={inboxRoute.useSearch().ask}
           group={inboxRoute.useSearch().group}
           proposal={inboxRoute.useSearch().proposal}
+          event={inboxRoute.useSearch().event}
         />
       );
     },
@@ -562,7 +563,7 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
-  const openAsks = inbox.is === "ready" ? inbox.value.items.length : 0;
+  const openAsks = inbox.is === "ready" ? inbox.value.items.length + (inbox.value.textReviews?.length ?? 0) : 0;
   const needsBackupZone = status.is === "ready" && status.value.backupTimeZoneNeeded === true;
   useEffect(() => {
     if (needsBackupZone) void client.call("system.backup_settings", { browserTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });

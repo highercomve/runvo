@@ -226,6 +226,9 @@ export interface Tables {
     githubRecoveredAt?: Time;
     githubRestoreRefetch?: true;
     githubTapped?: true;
+    textReview?: true;
+    textCheck?: { key: string; commit?: string };
+    textConfirmed?: { snapshot: string; texts: Tables["confirmed_texts"][]; ref?: { key: string; commit: string } };
     githubRetried?: true;
     state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
@@ -504,6 +507,7 @@ export interface Tables {
   /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */
   requests: { id: string; action: Action; answer: unknown; at: Time };
   /** Masked payload, kept separately from the start request and its outcome. */
+  confirmed_texts: { id: string; project: ProjectId; fingerprint: string };
   trigger_events: { id: string; payload?: string; problem?: string };
   /** Triggers */
   triggers: {

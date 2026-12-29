@@ -63,6 +63,8 @@ export type Action =
   | "skill.save"
   | "skill.switch"
   | "skill.delete"
+  | "trigger.text_review"
+  | "trigger.decide_text"
   | "trigger.list"
   | "trigger.save"
   | "trigger.check"
