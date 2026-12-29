@@ -4,6 +4,7 @@ import type { Clock, Files, LogStore, Store } from "./store";
 
 export { explainerHosts, type KnowledgeReply, type KnowledgeRequest, RUNNER_PROTOCOL_VERSION, type ShimAnswer, type ShimCommand, type ShimEvent, type ShimLine, type Terminal } from "@runvo/protocol";
 export * from "./outside";
+export * from "./response";
 export * from "./rows";
 export * from "./store";
 export type Ports = {

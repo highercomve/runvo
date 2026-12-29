@@ -17,27 +17,6 @@ export async function fingerprint(value: string): Promise<string> {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function responseObject(response: Response) {
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    return {};
-  }
-  const reader = response.body.getReader();
-  let bytes = 0;
-  let body = "";
-  const decode = new TextDecoder("utf-8", { fatal: true });
-  for (;;) {
-    const piece = await reader.read();
-    if (piece.done) return record(JSON.parse(body + decode.decode()));
-    bytes += piece.value.length;
-    if (bytes > 2 * 1024 * 1024) {
-      await reader.cancel();
-      return {};
-    }
-    body += decode.decode(piece.value, { stream: true });
-  }
-}
-
 export function providerOfStart(start: string): EventProvider {
   return start.startsWith("gitlab:") ? "gitlab" : "github";
 }

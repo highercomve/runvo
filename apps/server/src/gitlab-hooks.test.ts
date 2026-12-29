@@ -455,7 +455,7 @@ test("GitLab honors pauses at receipt, Stop everything during API calls, and loc
     value(await pause(false));
     await f.dispatch(held);
     expect(f.row(held)).toMatchObject({ state: "held", reason: "Runvo was paused." });
-    expect(f.reads()).toBeGreaterThan(0);
+    expect(f.reads()).toBe(0);
     await f.save({ name: "Updated trigger" }, t.id);
     const toggle = (on: boolean) => f.services.triggers["trigger.switch"](f.who, { id: t.id, on }, f.req());
     value(await toggle(false));
@@ -609,7 +609,19 @@ test("GitLab holds an ambiguous same-second subject edit", () =>
     expect(f.row(start)).toMatchObject({ state: "held", reason: "GitLab did not identify the last editor." });
   }));
 
-test("GitLab checks the delivered MR commit and checks forks even during a pause", () =>
+test("GitLab skips a merge request on another branch, also during a pause and without asking GitLab", () =>
+  use(async (f) => {
+    const t = await f.save({ filter: { kinds: ["pr"], branches: ["release"] } });
+    for (const on of [false, true]) {
+      value(await f.services.system["system.pause"](f.who, { on, project: f.project }, f.req()));
+      const other = await f.accept(t.id, t.credential, f.mr(on ? 2 : 3));
+      await f.dispatch(other);
+      expect(f.row(other)).toMatchObject({ state: "skipped", problem: "The event did not match the trigger filters." });
+    }
+    expect(f.reads()).toBe(0);
+  }));
+
+test("GitLab checks the delivered MR commit, and checks forks after a pause", () =>
   use(async (f) => {
     const t = await f.save();
     const stale = await f.accept(t.id, t.credential, f.mr(2));
@@ -618,6 +630,9 @@ test("GitLab checks the delivered MR commit and checks forks even during a pause
     value(await f.services.system["system.pause"](f.who, { on: true, project: f.project }, f.req()));
     f.facts.source = 6;
     const fork = await f.accept(t.id, t.credential, f.mr(2));
+    await f.dispatch(fork);
+    expect(f.row(fork)).toMatchObject({ state: "held", reason: "Runvo was paused." });
+    expect((await f.release(fork, true)).ok).toBe(true);
     await f.dispatch(fork);
     expect(f.row(fork)).toMatchObject({ state: "held", reason: "This merge request is from a fork." });
     expect((await f.release(fork, true)).ok).toBe(false);

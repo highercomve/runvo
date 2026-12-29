@@ -1,27 +1,4 @@
-import type { GitLabCodeHost } from "@runvo/ports";
-
-async function jsonObject(response: Response): Promise<Record<string, unknown>> {
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    return {};
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let bytes = 0;
-  let body = "";
-  for (;;) {
-    const piece = await reader.read();
-    if (piece.done) break;
-    bytes += piece.value.length;
-    if (bytes > 2 * 1024 * 1024) {
-      await reader.cancel();
-      return {};
-    }
-    body += decoder.decode(piece.value, { stream: true });
-  }
-  const value: unknown = JSON.parse(body + decoder.decode());
-  return value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
-}
+import { type GitLabCodeHost, responseObject } from "@runvo/ports";
 
 export const gitlabCodeHost: GitLabCodeHost = {
   connect(address, token, unavailable) {
@@ -37,7 +14,7 @@ export const gitlabCodeHost: GitLabCodeHost = {
         });
         status = response.status;
         if (status === 429 || status >= 500) unavailable?.();
-        return { status, data: await jsonObject(response) };
+        return { status, data: await responseObject(response) };
       } catch {
         if (!status || (status >= 200 && status < 300)) unavailable?.();
         return { status, data: {} };

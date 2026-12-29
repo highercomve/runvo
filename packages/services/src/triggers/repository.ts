@@ -262,17 +262,12 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
         if (!details)
           return finish({ state: "held", reason: `Check the ${kind === "gitlab" ? "project path" : "repository"} and ${provider.name} connection.`, ...(kind === "gitlab" && { githubPaused: true }) });
         const { commentBeginsWith: _comment, branches, ...filter } = details.filter;
-        if (
-          !matches(
-            { ...filter, repositories: [delivery.event.repository.id], ...(!delivery.event.needsBranch && !(kind === "gitlab" && delivery.event.subject?.kind === "pr") && { branches }) },
-            delivery.event,
-          )
-        ) {
+        if (!matches({ ...filter, repositories: [delivery.event.repository.id], ...(!delivery.event.needsBranch && { branches }) }, delivery.event)) {
           return finish({ state: "skipped", problem: "The event did not match the trigger filters." });
         }
         const paused = !row.githubTapped && (row.httpPaused || services.system.pausedAt(found.trigger.project, row.at) || services.system.pausedAt(found.trigger.project, now));
-        if (paused && !(kind === "gitlab" && delivery.event.subject?.kind === "pr")) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
-        return { ...details, kind, provider, row, paused, revision: found.trigger.githubRevision };
+        if (paused) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
+        return { ...details, kind, provider, row, revision: found.trigger.githubRevision };
       });
       if (!loaded || !vault) return;
       const { row, kind, provider, credentials, repository, delivery, filter, paths, revision } = loaded;
@@ -337,7 +332,6 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost }: P
           const savedEvent = tx.table("trigger_events").get(start);
           if (savedEvent && !delivery.verifiedCommit) tx.table("trigger_events").replace(savedEvent, { ...savedEvent, payload: JSON.stringify({ ...delivery, verifiedCommit: commit }) });
         }
-        if (loaded.paused) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
         if (facts.identity === undefined) return retry(`${provider.name} did not identify the connected account.`);
         if (facts.texts.length !== event.texts.length) return retry(`${provider.name} did not verify the text in this delivery.`);
         if (gitlab && mergeRequest && !branch) return retry("GitLab did not verify the merge request’s branch.");

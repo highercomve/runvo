@@ -1,7 +1,8 @@
 import { type AuthorAnswer, type EventText, isCommitSha, isValidGitRef, type LastEditors, type WebhookEvent } from "@runvo/core";
 
+import { responseObject } from "@runvo/ports";
 import type { RepositoryDelivery, RepositoryEvent } from "../interfaces";
-import { fingerprint, numericId, record, responseObject } from "./provider";
+import { fingerprint, numericId, record } from "./provider";
 
 function nodeOf(value: unknown) {
   const node = record(value).node_id;
