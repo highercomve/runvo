@@ -8,7 +8,8 @@ import { usage } from "./usage";
 const hosts = ["daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com"];
 const facts: DriverFacts = {
   name: "Antigravity",
-  hosts: { run: hosts, signIn: hosts },
+  // `agy -p /usage` first asks Google who is signed in. Agents never get this address: many other services answer there.
+  hosts: { run: hosts, signIn: [...hosts, "www.googleapis.com"] },
   loginCommand: ["agy", "login", "--no-browser"],
   sharedLogin: true,
 };

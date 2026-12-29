@@ -38,3 +38,9 @@ test("models and the account come from the CLI; a level is no model of its own",
   // As version 1.6.4 answers without a connection: that doesn't mean that nobody is signed in.
   expect(agentCatalog.account("agy").read('Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": network is unreachable')).toMatchObject({ ok: false });
 });
+
+test("only questions and sign-ins may reach Google's shared address, never an agent", () => {
+  const { hosts } = agentCatalog.facts("agy");
+  expect(hosts.signIn).toContain("www.googleapis.com");
+  expect(hosts.run).not.toContain("www.googleapis.com");
+});

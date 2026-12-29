@@ -152,7 +152,7 @@ function question(kind: "ask_cli" | "account_check", execution: ExecutionId, age
     login,
     tools: [],
     files: { from: "none", siblings: {} },
-    hosts: agents.facts(agent).hosts.run,
+    hosts: agents.facts(agent).hosts.signIn,
     limits: { seconds: 120, cpu: 1, memoryMb: 1024, diskMb: 1024, logMb: 10 },
   };
 }

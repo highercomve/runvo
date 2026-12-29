@@ -24,7 +24,7 @@ test("opening the page asks for stale usage, and two requests share one question
   await s.quiet();
   expect(s.questions()).toHaveLength(1);
   const spec = s.questions()[0]?.spec;
-  expect(spec).toMatchObject({ kind: "ask_cli", login: { id: LOGIN, folder: "folder of before" }, files: { from: "none" }, secrets: [] });
+  expect(spec).toMatchObject({ kind: "ask_cli", login: { id: LOGIN, folder: "folder of before" }, files: { from: "none" }, secrets: [], hosts: ["login.claude.example"] });
   expect(spec?.agent).toBeUndefined();
   expect(await s.ask("stale")).toMatchObject({ value: { checking: false, windows: [{ name: "Week", used: 45, counts: "all" }], failed: false } });
   s.world.clock.pass(tenMinutes);
