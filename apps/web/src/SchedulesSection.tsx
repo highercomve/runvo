@@ -30,6 +30,7 @@ export function SchedulesSection({
   inputRules,
   savedInputs,
   hasConcurrencyKey = false,
+  offerWeekly = false,
 }: {
   client: Client;
   projectId: ProjectId;
@@ -37,6 +38,7 @@ export function SchedulesSection({
   inputRules: Record<string, InputRule>;
   savedInputs: { name: string; values: Record<string, Value>; complete: boolean }[];
   hasConcurrencyKey?: boolean;
+  offerWeekly?: boolean;
 }) {
   const { screen, state } = useScreen(() => openSchedules(client, { project: projectId, pipeline: pipelineId, inputRules, savedInputs }), [client, projectId, pipelineId, inputRules, savedInputs]);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -49,12 +51,13 @@ export function SchedulesSection({
 
   const editing = state.editing;
   const items = state.items.is === "ready" ? state.items.value : [];
+  const weekly = offerWeekly && state.items.is === "ready" && items.length === 0;
   const savedInputNames = savedInputs.map((entry) => entry.name);
   const inputEntries = Object.entries(inputRules);
   const showMissingSaved = editing?.saved ? !savedInputNames.includes(editing.saved) : false;
 
   return (
-    <section className="card p-5 flex flex-col gap-4 mt-6" aria-label="Schedules">
+    <section id="pipeline-schedules" className="card p-5 flex flex-col gap-4 mt-6" aria-label="Schedules" tabIndex={-1}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-base font-bold">Schedules</h2>
@@ -69,9 +72,10 @@ export function SchedulesSection({
             onClick={() => {
               setShowAdvanced(false);
               screen?.startNew(browserTimeZone());
+              if (weekly) screen?.updateDraft({ name: "Weekly improvements", mode: "every_week", daysOfWeek: [1], on: false });
             }}
           >
-            Add schedule
+            {weekly ? "Add weekly schedule (off)" : "Add schedule"}
           </button>
         ) : null}
       </div>

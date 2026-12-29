@@ -39,6 +39,7 @@ type CheckContext = {
   groupMembers: Set<StepName>;
   allGroupIds: Set<StepName>;
   problems: Problem[];
+  draft?: boolean;
 };
 
 function createLocator(raw: unknown, doc?: Document, lineCounter?: LineCounter): Locate {
@@ -304,7 +305,7 @@ function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], in
 
   if (s.type === "agent") {
     checkPick(ctx, s, basePath);
-    if (!s.agent && !s.use && !s.pick_from) {
+    if (!ctx.draft && !s.agent && !s.use && !s.pick_from) {
       ctx.problems.push({ code: "invalid", text: "Choose an agent, a saved agent or pick_from", at: ctx.locate(basePath) });
     }
     if (s.use !== undefined) {
@@ -345,7 +346,7 @@ function isGroup(item: Step | Group): item is Group {
   return "parallel" in item;
 }
 
-function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
+function validateAndCompile(data: Pipeline, locate: Locate, draft?: boolean): Result<Compiled> {
   const problems: Problem[] = [];
   const declaredInputs: Record<string, unknown> = data.inputs ?? {};
 
@@ -360,8 +361,10 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
   const seenIds = new Set<StepName>();
   const allSteps = new Map<StepName, Step>();
   const allGroupIds = new Set<StepName>();
+  const stepPaths = new Map<string, (string | number)[]>();
 
   data.steps.forEach((item, i) => {
+    stepPaths.set(item.id, ["steps", i]);
     if (seenIds.has(item.id)) {
       problems.push({ code: "invalid", text: `Duplicate id "${item.id}"`, at: locate(["steps", i, "id"]) });
     } else {
@@ -370,6 +373,7 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
     if (isGroup(item)) {
       allGroupIds.add(item.id);
       item.parallel.forEach((sub, j) => {
+        stepPaths.set(sub.id, ["steps", i, "parallel", j]);
         if (seenIds.has(sub.id)) {
           problems.push({ code: "invalid", text: `Duplicate id "${sub.id}"`, at: locate(["steps", i, "parallel", j, "id"]) });
         } else {
@@ -383,7 +387,7 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
   });
 
   const emptySet = new Set<StepName>();
-  const topCtx: CheckContext = { locate, declaredInputs, earlierSteps: emptySet, allSteps, groupMembers: emptySet, allGroupIds, problems };
+  const topCtx: CheckContext = { locate, declaredInputs, earlierSteps: emptySet, allSteps, groupMembers: emptySet, allGroupIds, problems, draft };
   if (data.workspace) {
     checkTemplate(topCtx, data.workspace.repo, ["workspace", "repo"]);
     checkTemplate(topCtx, data.workspace.ref, ["workspace", "ref"]);
@@ -399,7 +403,7 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
   data.steps.forEach((item, i) => {
     if (isGroup(item)) {
       const members = new Set<StepName>(item.parallel.map((s) => s.id));
-      const groupCtx: CheckContext = { locate, declaredInputs, earlierSteps, allSteps, groupMembers: members, allGroupIds, problems };
+      const groupCtx: CheckContext = { locate, declaredInputs, earlierSteps, allSteps, groupMembers: members, allGroupIds, problems, draft };
       if (item.when) checkCondition(groupCtx, item.when, ["steps", i, "when"]);
       if (item.fix) checkPick(groupCtx, item.fix, ["steps", i, "fix"]);
       if (item.fix?.prompt) checkTemplate(groupCtx, item.fix.prompt, ["steps", i, "fix", "prompt"]);
@@ -422,7 +426,7 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
       for (const m of members) earlierSteps.add(m);
       prevLayer = item.parallel.map((s) => s.id);
     } else {
-      const stepCtx: CheckContext = { locate, declaredInputs, earlierSteps, allSteps, groupMembers: emptySet, allGroupIds, problems };
+      const stepCtx: CheckContext = { locate, declaredInputs, earlierSteps, allSteps, groupMembers: emptySet, allGroupIds, problems, draft };
       checkStep(stepCtx, item, ["steps", i], false);
       compiledSteps.push({ step: item, after: [...prevLayer] });
       earlierSteps.add(item.id);
@@ -431,7 +435,15 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
   });
 
   if (problems.length > 0) return { ok: false, problems };
-  return expandFixes({ pipeline: data, steps: compiledSteps });
+  const expanded = expandFixes({ pipeline: data, steps: compiledSteps }, draft);
+  if (expanded.ok) return expanded;
+  return {
+    ok: false,
+    problems: expanded.problems.map((problem) => {
+      const path = problem.at?.step && stepPaths.get(problem.at.step);
+      return path ? { ...problem, at: locate([...path, ...(problem.at?.field?.split(".") ?? [])]) } : problem;
+    }),
+  };
 }
 
 function collectCommentsFromDoc(doc: Document): string[] {
@@ -565,7 +577,7 @@ export function withSavedAgent(step: AgentStep, { cli, instructions, ...fields }
 }
 
 export const pipelineText: PipelineText = {
-  read(yaml) {
+  read(yaml, options) {
     const lineCounter = new LineCounter();
     let doc: Document;
     try {
@@ -613,7 +625,7 @@ export const pipelineText: PipelineText = {
       };
     }
 
-    const compiled = validateAndCompile(parsed.data, locate);
+    const compiled = validateAndCompile(parsed.data, locate, options?.draft);
     if (!compiled.ok) return compiled;
     return ok(parsed.data);
   },

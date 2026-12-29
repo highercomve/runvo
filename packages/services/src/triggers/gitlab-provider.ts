@@ -45,7 +45,14 @@ function gitlabUserId(value: unknown) {
   return numericId(number) ? number : undefined;
 }
 
-async function editorsOf(api: GitLabApi, repository: string, delivery: RepositoryDelivery, parent: Record<string, unknown>): Promise<LastEditors> {
+async function editorsOf(
+  api: GitLabApi,
+  repository: string,
+  delivery: RepositoryDelivery,
+  parent: Record<string, unknown>,
+  revisions: RepositoryFacts["textRevisions"],
+  fresh: boolean,
+): Promise<LastEditors> {
   const { event, subjectVersion } = delivery;
   const subject = event.subject;
   const version = date(parent.updated_at);
@@ -90,8 +97,13 @@ async function editorsOf(api: GitLabApi, repository: string, delivery: Repositor
     if (info.hasNextPage === false) {
       for (const name of ["title", "body"] as const) {
         const edit = latest.get(name);
-        if (!edit) editors[name] = null;
-        else if (edit.id !== undefined && subjectVersion !== undefined && edit.at <= Math.min(version, subjectVersion)) editors[name] = edit.id;
+        if (!edit) {
+          editors[name] = null;
+          revisions[name] = null;
+        } else if (edit.id !== undefined && edit.at <= (fresh ? version : Math.min(version, subjectVersion ?? -Infinity))) {
+          editors[name] = edit.id;
+          revisions[name] = edit.at;
+        }
       }
       return editors;
     }
@@ -128,11 +140,11 @@ async function noteOf(api: GitLabApi, delivery: RepositoryDelivery, project: num
   return note;
 }
 
-function noteEditor(note: Record<string, unknown>, delivery: RepositoryDelivery) {
+function noteEditor(note: Record<string, unknown>, delivery: RepositoryDelivery, fresh: boolean) {
   const updated = date(note.updatedAt);
   const edited = date(note.lastEditedAt);
   const version = delivery.commentVersion;
-  if (updated === undefined || second(updated) !== second(version)) return undefined;
+  if (updated === undefined || (!fresh && second(updated) !== second(version))) return undefined;
   // GitLab falls back to updatedAt when there is no editor.
   if (note.lastEditedBy === null) return note.lastEditedAt === null || edited === updated ? null : undefined;
   if (edited !== undefined && edited <= updated) return gitlabUserId(note.lastEditedBy);
@@ -161,6 +173,7 @@ export async function gitlabFacts(
   repository: string,
   delivery: RepositoryDelivery,
   unavailable: () => void,
+  fresh = false,
 ): Promise<RepositoryFacts | undefined> {
   const { event } = delivery;
   const api = host.connect(address, token, unavailable);
@@ -183,24 +196,43 @@ export async function gitlabFacts(
     authors: [],
     lastEditors: {},
     texts: [],
+    textRevisions: {},
+    names: new Map(),
   };
-  if (pr && sourceRepositoryId !== project.id) return facts;
-  if (event.subject && (!parentVerified || (parent.description !== null && !event.texts.some((text) => text.name === "body")))) return facts;
-  const [lastEditors, note] = parentVerified ? await Promise.all([editorsOf(api, repository, delivery, parent), noteOf(api, delivery, project.id, parent)]) : [{}, {}];
+  if (event.subject && (!parentVerified || (!fresh && parent.description !== null && !event.texts.some((text) => text.name === "body")))) return facts;
+  const [lastEditors, note] = parentVerified ? await Promise.all([editorsOf(api, repository, delivery, parent, facts.textRevisions, fresh), noteOf(api, delivery, project.id, parent)]) : [{}, {}];
   if (event.kind === "comment" && note.internal !== false) facts.confidential = true;
+  if (fresh) facts.subjectRevision = date(parent.updated_at);
+  if (subjectPath && event.kind === "comment" && event.objectId && typeof note.body === "string") {
+    // REST supplies the milliseconds that GraphQL omits.
+    const rest = await ask(`${subjectPath}/notes/${event.objectId}`);
+    const revision = date(rest.updated_at);
+    if (rest.id !== event.objectId || rest.body !== note.body || record(rest.author).id !== gitlabUserId(note.author) || revision === undefined || second(revision) !== second(date(note.updatedAt)))
+      return fresh ? undefined : facts;
+    facts.commentRevision = revision;
+  }
   const ids = new Set([event.sender.id]);
   const texts: EventText[] = [];
-  for (const saved of event.texts) {
+  const expected =
+    fresh && event.subject && !event.texts.some((text) => text.name === "body")
+      ? [...event.texts, { name: "body" as const, authorId: event.texts.find((text) => text.name === "title")?.authorId ?? 0, value: "" }]
+      : event.texts;
+  for (const saved of expected) {
     const comment = saved.name === "comment";
     const item = comment ? note : parent;
     if (!parentVerified) continue;
     const text = comment ? item.body : saved.name === "title" ? item.title : item.description;
     const author = comment ? gitlabUserId(item.author) : record(item.author).id;
-    if (author !== saved.authorId || typeof text !== "string" || !(await sameText(text, saved.value, address, project.id, repository))) continue;
+    if (fresh && saved.name === "body" && text === null) continue;
+    if (author !== saved.authorId || typeof text !== "string" || (!fresh && !(await sameText(text, saved.value, address, project.id, repository)))) {
+      if (fresh) return undefined;
+      continue;
+    }
     texts.push({ name: saved.name, value: text, authorId: saved.authorId });
     ids.add(saved.authorId);
-    const editor = comment ? noteEditor(note, delivery) : lastEditors[saved.name];
+    const editor = comment ? noteEditor(note, delivery, fresh) : lastEditors[saved.name];
     if (editor !== undefined && !(saved.edited && editor === null)) facts.lastEditors[saved.name] = editor;
+    if (comment && editor !== undefined) facts.textRevisions.comment = facts.commentRevision;
     if (typeof editor === "number") ids.add(editor);
   }
   facts.texts = texts;
@@ -208,6 +240,7 @@ export async function gitlabFacts(
     [...ids].map(async (id): Promise<AuthorAnswer> => {
       const [membership, user] = await Promise.all([api.get(`${projectPath}/members/all/${id}`), ask(`/api/v4/users/${id}`)]);
       if (user.id !== id || typeof user.bot !== "boolean" || typeof user.username !== "string") return { id, permission: "unknown" };
+      facts.names.set(id, user.username);
       if (id === event.sender.id) facts.sender = { id, login: user.username, bot: user.bot };
       if (user.bot) return { id, permission: "bot" };
       if (membership.status === 404) return { id, permission: "read" };

@@ -69,6 +69,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "skill.save": { files: [] },
   "skill.switch": { id, on: false },
   "skill.delete": { id },
+  "trigger.text_review": { id: `github:trigger:${"0".repeat(64)}` },
+  "trigger.decide_text": { id: `github:trigger:${"0".repeat(64)}` },
   "trigger.list": {},
   "trigger.save": { pipeline: id, kind: "http", on: true, settings: {} },
   "trigger.check": { id },

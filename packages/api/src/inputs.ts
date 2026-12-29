@@ -43,6 +43,11 @@ const name = z.string().trim().min(1).max(100);
 const settings = z.record(z.string(), z.unknown());
 const connectionKind = z.enum(["github", "gitlab", "gmail", "telegram", "slack", "tool", "secret"]);
 
+const textReviewId = z
+  .string()
+  .regex(/^(github|gitlab):[\w-]+:[\da-f]{64}$/)
+  .max(256);
+
 /** The question of every operation. The server checks each request against it. */
 export const inputs = {
   "project.list": none,
@@ -76,7 +81,7 @@ export const inputs = {
   ]),
   "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
   "pipeline.delete": z.strictObject({ id: pipeline }),
-  "pipeline.examples": none,
+  "pipeline.examples": z.strictObject({ project: project.optional() }),
   "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable() }),
   "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional(), version: z.int().positive().optional() }),
   "start.get": z.strictObject({ id: z.string().min(1) }),
@@ -138,6 +143,8 @@ export const inputs = {
   }),
   "skill.switch": z.strictObject({ id: z.uuid(), on: z.boolean() }),
   "skill.delete": z.strictObject({ id: z.uuid() }),
+  "trigger.text_review": z.strictObject({ id: textReviewId, refresh: z.boolean().optional() }),
+  "trigger.decide_text": z.strictObject({ id: textReviewId, basis: z.string().max(2048).optional() }),
   "trigger.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), kind: z.enum(["http", "schedule", "github", "gitlab", "run"]).optional() }),
   "trigger.save": z
     .strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule", "run"]), on: z.boolean().optional(), settings })

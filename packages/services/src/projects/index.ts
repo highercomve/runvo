@@ -123,6 +123,7 @@ export const makeProjects: Make<Projects> = (ports, all) => {
             tx.table("settings").remove(savedInputsKey(pipeline.id));
           }
         }
+        for (const text of tx.table("confirmed_texts").find({ project: id })) tx.table("confirmed_texts").remove(text.id);
         removeSchedulesForProject(tx, id, now);
         changed(tx, now, "projects", who.actor);
         changed(tx, now, "pipelines", who.actor);

@@ -24,6 +24,7 @@ import {
   openTrustedRepos,
   scheduleAt,
   showHiddenChars,
+  showReviewText,
   summarizeGroup,
   words,
   workLimitButtons,
@@ -701,6 +702,10 @@ test("openPipelineView sends displayed version on start, flags changed_meanwhile
   expect(checkRes.ok).toBe(true);
   expect(checkingIds).toEqual(["chk-1"]);
   screen.close();
+});
+
+test("review text marks unusual spaces, tabs and ANSI bytes while keeping its lines", () => {
+  expect(showReviewText("a\u00a0\u2800\t\n\u001b[31mb")).toBe("a[U+00A0][U+2800][U+0009]\n[U+001B][31mb");
 });
 
 test("showHiddenChars makes bidi, zero-width and control chars visible, keeps tab/newline, omits ANSI colours", () => {

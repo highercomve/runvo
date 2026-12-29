@@ -91,6 +91,8 @@ export type PostingAccounts = {
   mappedTexts?: readonly EventText[];
   /** Provider answers for the exact text versions in this event. */
   lastEditors?: LastEditors;
+  /** The owner answered for this label event and its subject. */
+  confirmedLabel?: boolean;
   /** Starts on this repository and branch in the preceding hour, using server time. */
   startsInLastHour?: number;
 };

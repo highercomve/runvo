@@ -100,7 +100,7 @@ test("a project with a run that isn't over stays", async () => {
 });
 
 test("every example is a good pipeline", () => {
-  for (const { yaml } of examples) {
+  for (const { yaml } of examples({ agent: "claude" }, "public", () => false)) {
     const read = pipelineText.read(yaml);
     expect(read.ok && pipelineText.compile(read.value).ok).toBe(true);
   }

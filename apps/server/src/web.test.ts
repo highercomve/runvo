@@ -606,3 +606,15 @@ test("external agents use stdio against the server with a limited, revocable key
     await cli.exited;
   }
 }, 15_000);
+
+test("opening a text review requires POST, the app origin and CSRF", async () => {
+  const session = await signIn();
+  const input = { id: `github:trigger:${"0".repeat(64)}` };
+  const headers = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
+  expect((await get(`/api/trigger.text_review?input=${encodeURIComponent(JSON.stringify(input))}`, headers)).status).toBe(404);
+  expect((await post("trigger.text_review", input, { ...headers, origin: "http://evil.example" })).status).toBe(403);
+  expect((await post("trigger.text_review", input, { ...headers, [CSRF_HEADER]: "wrong" })).status).toBe(403);
+  const response = await post("trigger.text_review", input, headers);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toMatchObject({ problems: [{ code: "unavailable", text: "The master key is unavailable." }] });
+});

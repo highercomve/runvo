@@ -3,6 +3,7 @@ import type { Make, Starts } from "../interfaces";
 import { telegramChange } from "../notifications/telegram/decisions";
 import { savedInputsOf } from "../pipelines";
 import { discardOrStart } from "../triggers/http";
+import { isTextReview } from "../triggers/text-review";
 import { checkStart } from "./check";
 import { byOwner, startKeyOf, startRun } from "./request";
 
@@ -65,7 +66,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
           .filter(
             (row) =>
               (row.httpTrigger || row.runTrigger) &&
-              (!recovered || (row.githubRecoveryHold && !row.githubTapped)) &&
+              (!recovered || (row.githubRecoveryHold && !row.githubTapped && !isTextReview(row))) &&
               (!next || row.id < next) &&
               (!project || tx.table("pipelines").get(row.pipeline)?.project === project),
           );
