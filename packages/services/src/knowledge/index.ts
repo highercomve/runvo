@@ -61,6 +61,7 @@ function view(tx: ReadTx, item: Item): Memory {
     state: item.state,
     kind: item.kind,
     ...(item.topic && { topic: item.topic }),
+    ...(item.from_internet && { fromInternet: true }),
     sources: sourcesOf(tx, item).map(({ kind, ref, at_commit: atCommit, quote }) => ({ kind, ref, atCommit, quote })),
     ...(proposal && {
       proposal: {

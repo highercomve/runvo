@@ -14,6 +14,7 @@ const memory: MemoryDetail = {
   kind: "lesson",
   state: "suggested",
   version: 1,
+  fromInternet: true,
   origin: { run, step: "review" },
   versions: [{ ...text, version: 1, createdAt: 1, actor: { service: "app", id: "review" } }],
   sources: [],
@@ -22,14 +23,39 @@ const memory: MemoryDetail = {
   decisions: [],
 };
 const other = { ...memory, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000103"), title: "Another memory" };
-const related: MemoryDetail = { ...other, title: "Test notes", body: "Notes about the test suite.", state: "in_use" };
+const owner = { user: id<"user">().parse("01900000-0000-7000-8000-000000000999") };
+const related: MemoryDetail = {
+  ...other,
+  title: "Test notes",
+  body: "Notes about the test suite.",
+  state: "in_use",
+  version: 2,
+  versions: [
+    { ...text, version: 2, createdAt: 9_000, actor: owner },
+    { ...text, body: "The first notes.", version: 1, createdAt: 1_000, actor: { service: "app", id: "review" }, run, step: "review" },
+  ],
+  sources: [
+    { id: "run", kind: "run", ref: run, seenAt: 1_000 },
+    { id: "commit", kind: "commit", ref: "abcdef0", seenAt: 2_000 },
+  ],
+  links: [{ id: memory.id, title: "Handwritten", relation: "supports", incoming: true }],
+  uses: [
+    { id: "3", run, step: "third", version: 2, how: "searched", at: 5_000, verdict: "wrong", sentence: "It is outdated." },
+    { id: "2", run, step: "second", version: 1, how: "searched", at: 4_000, verdict: "not_needed" },
+    { id: "1", run, step: "first", version: 1, how: "given", at: 3_000, verdict: "helped" },
+  ],
+  decisions: [
+    { id: "edit", decision: "edit", version: 2, at: 9_000, actor: owner },
+    { id: "approve", decision: "approve", version: 1, at: 2_000, actor: owner, reason: "Good notes." },
+  ],
+};
 
 test.each([360, 1400])(
   "Inbox and Knowledge at %i px",
   async (width) => {
     const browser = await chromium.launch();
     const calls: unknown[] = [];
-    const lines = new Set<ReadableStreamDefaultController<string>>();
+    const streams = new Set<ReadableStreamDefaultController<string>>();
     let number = 0;
     let suggestions = [memory, other];
     let saved: MemoryDetail | undefined;
@@ -37,7 +63,7 @@ test.each([360, 1400])(
     let refuseEdit = true;
     function changed() {
       number++;
-      for (const line of lines) line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "knowledge" })}\n\n`);
+      for (const line of streams) line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "knowledge" })}\n\n`);
     }
     const out = (value: unknown) => Response.json({ ok: true, value });
     const server = Bun.serve({
@@ -51,11 +77,11 @@ test.each([360, 1400])(
             const stream = new ReadableStream<string>({
               start(send) {
                 controller = send;
-                lines.add(send);
+                streams.add(send);
                 send.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "start_over" })}\n\n`);
               },
               cancel() {
-                lines.delete(controller);
+                streams.delete(controller);
               },
             });
             return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
@@ -161,6 +187,7 @@ test.each([360, 1400])(
       expect(await page.getByText("All clear").count()).toBe(0);
       await region.getByText("Project Site").first().waitFor();
       await region.getByText("Step review").first().waitFor();
+      expect(await region.getByText("From the internet", { exact: true }).count()).toBe(2);
       for (const checkbox of await region.getByRole("checkbox", { name: "Select" }).all()) await checkbox.check();
       await region.getByRole("button", { name: "Approve selected (2)" }).click();
       await region.getByText("A memory changed. Open it again before deciding.").waitFor();
@@ -270,6 +297,29 @@ test.each([360, 1400])(
       await details.getByText("Part of", { exact: false }).waitFor();
       await details.getByRole("button", { name: related.title }).click();
       await details.getByText(related.body).waitFor();
+      await details.getByText("From the internet", { exact: true }).waitFor();
+      const at = (ms: number) => page.evaluate((ms) => new Date(ms).toLocaleString(), ms);
+      const lines = async (heading: string) =>
+        (await details.locator(`h3:text-is("${heading}") + ul > li, h3:text-is("${heading}") + p + ul > li`).allInnerTexts()).map((line) => line.replace(/\s+/g, " "));
+      expect(await lines("Sources")).toEqual([`Run ${run} · ${await at(1_000)}`, `abcdef0 · ${await at(2_000)}`]);
+      expect(await details.getByRole("link").count()).toBe(0);
+      expect(await lines("Connected entries")).toEqual(["Supported by Handwritten"]);
+      await details.getByText("Helped 1 · Not needed 1 · Wrong 1", { exact: true }).waitFor();
+      expect(await lines("Use and feedback")).toEqual([
+        `Read by third · Run ${run} · ${await at(5_000)} Wrong · It is outdated.`,
+        `Read by second · Run ${run} · ${await at(4_000)} · Version 1 Not needed`,
+        `Given to first · Run ${run} · ${await at(3_000)} · Version 1 Helped`,
+      ]);
+      await details.getByText(`Edited by Owner · ${await at(9_000)}`, { exact: true }).waitFor();
+      await details.getByText(`Approved by Owner · ${await at(2_000)} · Good notes.`, { exact: true }).waitFor();
+      await details.getByText("Version 1", { exact: true }).last().click();
+      await details.getByText("The first notes.").waitFor();
+      await details
+        .getByRole("button", { name: `Run ${run}` })
+        .first()
+        .click();
+      await page.waitForURL(`**/runs/${run}`);
+      await page.goBack();
       await entry.click();
       await page.getByText("Version 1", { exact: true }).click();
       await page.getByRole("button", { name: "Restore this version" }).click();

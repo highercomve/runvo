@@ -291,7 +291,11 @@ test("Knowledge details include sources, both link directions, use, feedback, an
   const item = await save("Cache");
   const first = await save("First");
   const second = await save("Second");
+  expect(item.fromInternet).toBeUndefined();
   s.world.store.change((tx) => {
+    const items = tx.table("knowledge_items");
+    const saved = items.get(item.id);
+    if (saved) items.replace(saved, { ...saved, from_internet: 1 });
     for (const [kind, ref] of [
       ["link", "https://example.test/cache"],
       ["run", s.run],
@@ -328,6 +332,7 @@ test("Knowledge details include sources, both link directions, use, feedback, an
   take(await knowledge["knowledge.decide"](who, { items: [basis(edited)], decision: "retire", reason: "The cache is gone." }, s.next()));
   expect(take(await knowledge["knowledge.get"](who, { id: item.id }, s.next()))).toMatchObject({
     body: "New text",
+    fromInternet: true,
     sources: expect.arrayContaining(
       [
         { kind: "link", ref: "https://example.test/cache", quote: "From the source." },

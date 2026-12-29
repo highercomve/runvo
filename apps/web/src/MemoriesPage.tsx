@@ -40,12 +40,17 @@ export function MemoryQuote({ memory }: { memory: MemoryText }) {
 
 export function MemoryOrigin({ memory, onRun }: { memory: Memory; onRun: (id: RunId) => void }) {
   const origin = memory.origin;
-  return origin ? (
+  return origin || memory.fromInternet ? (
     <div className="flex flex-wrap gap-2 items-center text-sm">
-      <button className="btn" type="button" onClick={() => onRun(origin.run)}>
-        Open run
-      </button>
-      <span>Step {visibleText(origin.step)}</span>
+      {origin && (
+        <>
+          <button className="btn" type="button" onClick={() => onRun(origin.run)}>
+            Open run
+          </button>
+          <span>Step {visibleText(origin.step)}</span>
+        </>
+      )}
+      {memory.fromInternet && <strong>From the internet</strong>}
     </div>
   ) : null;
 }
@@ -82,6 +87,7 @@ function EntrySummary({ entry }: { entry: Memory }) {
         {kindName(entry.kind)}
         {entry.topic && ` · ${visibleText(entry.topic)}`}
         {entry.state !== "in_use" && ` · ${states[entry.state]}`}
+        {entry.fromInternet && " · From the internet"}
       </span>
       <span className="block text-sm">{visibleText(entry.appliesWhen)}</span>
     </>
