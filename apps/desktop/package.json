@@ -1,0 +1,5 @@
+{
+  "name": "@runvo/app-desktop",
+  "private": true,
+  "type": "module"
+}

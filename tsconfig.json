@@ -3,5 +3,6 @@
     "strict": true, "noEmit": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": false, "noImplicitOverride": true, "verbatimModuleSyntax": true, "skipLibCheck": true,
     "target": "es2023", "lib": ["es2023", "dom", "dom.iterable"], "types": ["bun"], "module": "esnext", "moduleResolution": "bundler", "jsx": "react-jsx"
   },
-  "include": ["packages", "apps", "tests"]
+  "include": ["packages", "apps", "tests"],
+  "exclude": ["**/node_modules", "apps/desktop/src/index.ts", "apps/desktop/*.config.ts", "apps/desktop/.hutch", "apps/desktop/build", "apps/desktop/artifacts"]
 }

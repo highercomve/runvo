@@ -9,3 +9,6 @@ m0/bin
 
 backups/
 **/screenshots
+**/.hutch
+apps/desktop/build
+apps/desktop/artifacts
