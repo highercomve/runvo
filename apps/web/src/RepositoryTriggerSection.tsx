@@ -247,8 +247,11 @@ export function RepositoryTriggerSection({
                       const selected = e.target.checked ? [...current, kind] : current.filter((value) => value !== kind);
                       const filter = { ...draft.filter, kinds: selected };
                       if (name === "GitLab" && filter.actions) {
+                        // Keep what was chosen. An added event brings its main action, or it would start nothing.
                         const actions = filter.actions.filter((action) => selected.some((event) => gitlabActions[event].includes(action)));
-                        filter.actions = actions.length && (!e.target.checked || actions.some((action) => gitlabActions[kind].includes(action))) ? actions : undefined;
+                        const main = gitlabActions[kind][0];
+                        if (e.target.checked && main && !actions.some((action) => gitlabActions[kind].includes(action))) actions.push(main);
+                        filter.actions = actions.length ? actions : undefined;
                       }
                       setDraft({ ...draft, filter });
                     }}
