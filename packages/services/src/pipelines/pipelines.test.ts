@@ -95,6 +95,9 @@ test("a project with a run that isn't over stays", async () => {
   expect(await services.pipelines["pipeline.list"](who, {}, request)).toMatchObject({ ok: true, value: { items: [{ lastRun: { state: "running" } }] } });
 
   store.change((tx) => tx.table("runs").remove("run" as never));
+  expect(await services.pipelines["pipeline.delete"](who, { id: saved.value.id }, request)).toMatchObject({ ok: true });
+  expect(await services.pipelines["pipeline.list"](who, {}, request)).toMatchObject({ ok: true, value: { items: [] } });
+  expect(store.read((tx) => tx.table("audit").find({ action: "pipeline.delete" }))).toEqual([expect.objectContaining({ about: `Build (${saved.value.id})`, by: who.actor, allowed: true })]);
   expect(await services.projects["project.delete"](who, { id: project }, request)).toMatchObject({ ok: true });
   expect(await services.pipelines["pipeline.list"](who, {}, request)).toMatchObject({ ok: true, value: { items: [] } });
 });
