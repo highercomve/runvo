@@ -1,13 +1,23 @@
 import type { PipelineProposal } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { PipelineId, Problem } from "@runvo/core";
-import { showHiddenChars, simpleDiff } from "@runvo/screens";
+import { findHiddenChars, showHiddenChars, simpleDiff } from "@runvo/screens";
 import { useEffect, useMemo, useState } from "react";
 import { ProblemsList } from "./components";
 import { useWatch } from "./useScreen";
 
+/** A pipeline can look different from what it does. */
+export function HiddenYamlChars({ yaml }: { yaml: string }) {
+  const lines = useMemo(() => findHiddenChars(yaml), [yaml]);
+  return lines.length ? (
+    <div role="alert" className="ed-banner ed-banner-asks text-xs">
+      Hidden or direction-changing characters found on {lines.map(({ line, codes }) => `line ${line} (${codes.join(", ")})`).join("; ")}.
+    </div>
+  ) : null;
+}
+
 export function ProposalDifference({ before, after }: { before: string; after: string }) {
-  const lines = useMemo(() => simpleDiff(before, after, 400, true), [before, after]);
+  const lines = useMemo(() => simpleDiff(before, after, 2000, true), [before, after]);
   // Adjacent lines with the same marker share one text node.
   const groups: { mark: string; text: string; start: number }[] = [];
   let position = 0;
@@ -86,6 +96,7 @@ function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: 
           ))}
         </ul>
       ) : null}
+      <HiddenYamlChars yaml={proposal.yaml} />
       {problems.length > 0 ? <ProblemsList problems={problems} /> : null}
       <details className="space-y-2">
         <summary className="cursor-pointer text-sm font-medium">YAML difference</summary>

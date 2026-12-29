@@ -1,13 +1,13 @@
 import type { PipelineProposal } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, findHiddenChars, openEditor, showHiddenChars } from "@runvo/screens";
+import { type Device, openEditor, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList, ProjectName } from "./components";
 import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep, uniqueStepId } from "./EditorCanvas";
 import { EditorFields } from "./EditorFields";
-import { ProposalDifference } from "./PipelineProposals";
+import { HiddenYamlChars, ProposalDifference } from "./PipelineProposals";
 import { AgentDefinition } from "./SavedAgentsPage";
 import { useScreen, useWatched } from "./useScreen";
 
@@ -135,8 +135,6 @@ export function EditorPage({ client, device, projectId, pipelineId, copyId, prop
     allowNextNavigateRef.current = true;
     next();
   };
-
-  const hiddenYamlLines = useMemo(() => findHiddenChars(state?.yaml ?? ""), [state?.yaml]);
 
   if (!state || !screen || state.loading) {
     return (
@@ -526,11 +524,7 @@ export function EditorPage({ client, device, projectId, pipelineId, copyId, prop
                       screen.typeYaml(e.target.value);
                     }}
                   />
-                  {hiddenYamlLines.length > 0 ? (
-                    <div role="alert" className="ed-banner ed-banner-asks text-xs">
-                      Hidden or direction-changing characters found on {hiddenYamlLines.map((h) => `line ${h.line} (${h.codes.join(", ")})`).join("; ")}.
-                    </div>
-                  ) : null}
+                  <HiddenYamlChars yaml={state.yaml} />
                   {state.yamlBroken ? (
                     <div role="alert" className="ed-banner ed-banner-bad text-xs">
                       <span>

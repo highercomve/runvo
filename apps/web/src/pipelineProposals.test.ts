@@ -6,8 +6,9 @@ import { id } from "@runvo/core";
 
 const project = id<"project">().parse("01900000-0000-7000-8000-000000000100");
 const pipeline = id<"pipeline">().parse("01900000-0000-7000-8000-000000000101");
-const baseYaml = "version: 1\nname: Demo\nsteps:\n  - { id: example, type: script, image: alpine, run: echo hi }\n";
-const yaml = `${baseYaml.replace("echo hi", `echo ${"goodbye".repeat(100)}`)}${"# more context\n".repeat(60)}`;
+const baseYaml =
+  "version: 1\nname: Demo\nsteps:\n  - { id: example, type: script, image: alpine, run: echo hi }\n" + Array.from({ length: 450 }, (_, i) => `# context ${i}\n`).join("") + "# the end\n";
+const yaml = baseYaml.replace("echo hi", `echo ${"goodbye".repeat(100)}`).replace("# the end", "# the \u202Eend");
 const proposal: PipelineProposal = {
   id: id<"proposal">().parse("01900000-0000-7000-8000-000000000102"),
   project,
@@ -107,6 +108,7 @@ for (const width of [360, 1400]) {
     });
     try {
       const page = await browser.newPage({ viewport: { width, height: 840 } });
+      page.setDefaultTimeout(5000);
       await page.goto(`http://127.0.0.1:${server.port}/inbox?proposal=${proposal.id}`);
       const card = page.getByRole("article").filter({ hasText: "Build laptop" });
       await card.waitFor({ timeout: 4500 });
@@ -125,6 +127,9 @@ for (const width of [360, 1400]) {
       await page.keyboard.press("End");
       await page.waitForFunction(() => (document.activeElement?.scrollTop ?? 0) > 0);
       expect(await diff.textContent()).toContain("-   - { id: example");
+      // Two changes far apart: what lies between them isn't shown as changed.
+      expect((await diff.textContent())?.split("\n").filter((line) => /^[-+]/.test(line)).length).toBeLessThan(10);
+      await card.getByRole("alert").filter({ hasText: "Hidden or direction-changing characters found on line 455 ([U+202E])." }).waitFor();
       expect(await diff.textContent()).toContain("+   - { id: example");
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       expect(await card.getByRole("button", { name: "Save it" }).isDisabled()).toBe(true);

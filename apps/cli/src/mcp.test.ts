@@ -122,3 +122,28 @@ test("artifact download reports a key revoked after the artifact was listed", as
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a refusal names the page where the owner can change it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "runvo-mcp-pages-"));
+  let text = "";
+  const server = Bun.serve({ port: 0, fetch: () => Response.json({ ok: false, problems: [{ code: "not_allowed", text }] }, { status: 403 }) });
+  const address = `http://127.0.0.1:${server.port}`;
+  try {
+    await saveConnection(dir, { address, key: KEY });
+    for (const [refusal, page] of [
+      ["You aren't allowed to do this.", "/keys"],
+      ["The owner can allow proposals on the Keys page.", "/keys"],
+      ["This key has 20 open proposals. The owner can review them in the Inbox.", "/inbox"],
+      ["The owner must review this untrusted run before starting it again.", `/runs/${RUN}`],
+    ] as const) {
+      text = refusal;
+      const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_run", arguments: { id: RUN } } });
+      const cli = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts"), "mcp"], { env: { ...process.env, RUNVO_CONFIG_DIR: dir }, stdin: new Blob([`${request}\n`]), stdout: "pipe" });
+      expect(JSON.parse(await new Response(cli.stdout).text()).result.content[0].text).toBe(`${refusal} The owner can review this in Runvo at ${address}${page}.`);
+      await cli.exited;
+    }
+  } finally {
+    server.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
