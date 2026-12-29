@@ -1,4 +1,4 @@
-# Checks that a pull request does what its definition asks for. It judges the result, not the style: two makers check every requirement on their own.
+# Checks that a pull request does what its definition asks for. It judges the result, not the style: two makers check every requirement on their own, and a third look settles only what they don't agree on.
 # The definition is the text of the pull request up to "## Report". What the builder says about its own work comes after that and is left out on purpose.
 # Merges the pull request if every requirement is proved and every check passes (owner's decision, 2026-12-28). Anything unclear is left for a person.
 # Docker is missing in a step, so tests that need it run elsewhere. Whoever ran them for the pull request's last commit says so with a commit status "docker-tests" on GitHub.
@@ -113,6 +113,8 @@ steps:
           - not_met: you saw it fail, or it is missing. Say what happens instead, and when.
           - docker_test: only Docker can show it, and a test in the repository that needs Docker does. Read that test: it must fail if this requirement didn't hold. Name its file and title.
           - unclear: it can't be proved here and no test shows it. Say exactly what somebody must run.
+          What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in. Say so.
+          If CONTRACTS.md or PLAN.md decides how something behaves, that decision is what was asked.
           Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
           Don't judge style, and don't report what wasn't asked. Don't fix anything.
           Run tests with TMPDIR=/dev/shm, so that their files stay in memory. Never write gigabytes to the disk.
@@ -147,6 +149,34 @@ steps:
         continue_on_error: true
         prompt: *validate
         output_schema: *results
+  - id: settle
+    type: agent
+    pick_from: building
+    timeout: 1h
+    continue_on_error: true
+    prompt: |
+      Two makers checked separately whether the change in /workspace does what was asked. The change is `git diff pr-base pr-head`. Read CLAUDE.md first.
+      Look only at the requirements where their verdicts differ, and settle each one. Leave out the others. If they agree on all, answer with an empty list.
+      Don't count votes and don't trust either text: look at the code, and run what proves it. One maker may have seen a real fault that the other missed, or may ask for more than was asked.
+      - met: it does what the requirement says, read together with the definition, plan/CONTRACTS.md and plan/PLAN.md.
+      - not_met: something that was asked is missing or wrong. Say what happens instead, and when.
+      - docker_test: only Docker can show it, and a test in the repository that needs Docker does. Name its file and title.
+      - unclear: it can't be settled here. Say exactly what somebody must run.
+      What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
+      Fix nothing. Run tests with TMPDIR=/dev/shm, and never write gigabytes to the disk.
+
+      The requirements:
+      ${{ steps.requirements.output }}
+
+      The first maker:
+      ${{ steps.claude.output }}
+
+      The second maker:
+      ${{ steps.codex.output }}
+
+      The definition:
+      ${{ steps.fetch.output.definition }}
+    output_schema: *results
   # Again, because main may have moved since the pull request was built.
   - id: checks
     parallel:
@@ -188,20 +218,26 @@ steps:
       REQUIREMENTS: "${{ steps.requirements.output }}"
       CLAUDE: "${{ steps.claude.output }}"
       CODEX: "${{ steps.codex.output }}"
+      SETTLED: "${{ steps.settle.output }}"
       CHECKS: "types ${{ steps.types.status }}, tests ${{ steps.tests.status }}, laws untouched ${{ steps.laws.status }}"
     run: |
       set -eu
       node -e '
-        const { PR, MERGE, HEAD, MAIN, STATE, DOCKER, REQUIREMENTS, CLAUDE, CODEX, CHECKS, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+        const { PR, MERGE, HEAD, MAIN, STATE, DOCKER, REQUIREMENTS, CLAUDE, CODEX, SETTLED, CHECKS, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
         const read = (text) => { try { return JSON.parse(text).results; } catch { return []; } };
         const makers = { Claude: read(CLAUDE), Codex: read(CODEX) };
+        const settled = read(SETTLED);
         // Agents wrote these texts: they may neither call a person nor break the table.
         const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 700);
         const words = { met: "yes", not_met: "**NO**", docker_test: `by a Docker test (${DOCKER})`, unclear: "unclear" };
         const proved = ({ verdict }) => verdict === "met" || (verdict === "docker_test" && DOCKER === "passed");
         const rows = JSON.parse(REQUIREMENTS).requirements.map(({ id, text }) => {
           const found = Object.entries(makers).map(([maker, results]) => ({ maker, ...(results.find((one) => one.id === id) ?? { verdict: "unclear", evidence: "Gave no answer." }) }));
-          const verdict = found.some((one) => one.verdict === "not_met") ? "not_met" : found.every(proved) ? "met" : "unclear";
+          // Only a difference can be settled: what both saw stays as it is.
+          const last = new Set(found.map((one) => one.verdict)).size > 1 && settled.find((one) => one.id === id);
+          if (last) found.push({ maker: "Settled", ...last });
+          const deciding = last ? [last] : found;
+          const verdict = deciding.some((one) => one.verdict === "not_met") ? "not_met" : deciding.every(proved) ? "met" : "unclear";
           return { id, text, found, verdict };
         });
         const of = (verdict) => rows.filter((row) => row.verdict === verdict);
