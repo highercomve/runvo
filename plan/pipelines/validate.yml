@@ -22,6 +22,7 @@ steps:
     type: script
     image: "node:24"
     env:
+      NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
       GIVEN: "${{ inputs.definition }}"
     run: |
@@ -172,6 +173,7 @@ steps:
     secrets: [GITHUB_TOKEN]
     network: [api.github.com]
     env:
+      NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
       MERGE: "${{ inputs.merge }}"
       HEAD: "${{ steps.fetch.output.head }}"
