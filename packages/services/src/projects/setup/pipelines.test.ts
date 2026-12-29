@@ -17,6 +17,8 @@ const github = `
   const command = (...args) => git.execFileSync(process.env.TEST_GIT, ["-C", origin, ...args], { encoding: "utf8" }).trim();
   const load = () => JSON.parse(fs.readFileSync(statePath, "utf8"));
   const save = (state) => fs.writeFileSync(statePath, JSON.stringify(state));
+  const delay = globalThis.setTimeout;
+  globalThis.setTimeout = (done, ms, ...args) => delay(done, ms === 20_000 ? 0 : ms, ...args);
   const head = (branch) => command("rev-parse", "refs/heads/" + branch);
   const updatePullRef = (sha) => command("update-ref", "refs/pull/42/head", sha);
   globalThis.catchUp = () => {
@@ -60,6 +62,7 @@ const github = `
     } else if (path.endsWith("/status")) {
       state.statusReads += 1;
       result = { statuses: [{ context: process.env.TEST_STATUS, state: state.status }] };
+      if (state.status === "pending") state.status = "success";
     } else if (path === "pulls/42/merge" && method === "PUT") {
       if (state.pull.head.sha !== input.sha || head(state.pull.head.ref) !== input.sha) return new Response(null, { status: 409 });
       command("merge", "--quiet", "--no-ff", "-m", "Merge feature", input.sha);
@@ -76,7 +79,7 @@ const github = `
 
 type Pull = { body: string | null; state: string; head: { sha: string; ref: string; repo: { full_name: string } }; base: { ref: string; sha: string } };
 type GitHub = { pull?: Pull; comments: { body: string; author_association: string; user?: { id: number } }[]; lag: number; status: string; statusReads: number; merged?: string };
-type Agent = (step: string) => unknown;
+type Agent = (step: string, prompt: string) => unknown;
 const directories: string[] = [];
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { force: true, recursive: true });
@@ -162,7 +165,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
     merge,
   });
   const repo = take(repositoryOf("https://github.com/" + repository));
-  const run = (role: SetupPipeline, inputs: Record<string, Value>, agent: Agent, agree = false) => {
+  const run = (role: SetupPipeline, inputs: Record<string, Value>, agent: Agent, agree = false, beforeScript?: (step: string) => void) => {
     const useWorkingValidator = role === "validate" && runvo === "model";
     const yaml = useWorkingValidator ? readFileSync("plan/pipelines/validate.yml", "utf8") : pipelineYaml(role, repo, workingRecipe);
     const source = take(pipelineText.read(yaml));
@@ -191,11 +194,12 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated")
           continue;
         }
         if (step.type === "agent" || step.type === "approval") {
-          const answer = step.type === "agent" ? agent(step.id) : { answer: agree ? "approved" : "rejected" };
+          const answer = step.type === "agent" ? agent(step.id, take(pipelineText.fill(step.prompt ?? "", known))) : { answer: agree ? "approved" : "rejected" };
           known.steps[step.id] = { status: "succeeded", output: typeof answer === "string" ? answer : JSON.stringify(answer ?? {}), tolerated: false };
           continue;
         }
         if (step.type !== "script") throw Error("Expected a generated script.");
+        beforeScript?.(step.id);
         const variables = Object.fromEntries(Object.entries(step.env ?? {}).map(([name, value]) => [name, take(pipelineText.fill(value, known))]));
         const cwd = step.workspace === "none" ? root : workspace;
         rmSync(output, { force: true });
@@ -242,8 +246,12 @@ function evaluator(first: string, second: string): Agent {
 
 test("the generated scripts build, validate, repair twice, honor the owner and merge the exact commit", () => {
   const f = fixture();
-  const built = f.run("build", buildInputs, (step) => {
-    if (step === "build") f.writeChange("broken first attempt\n");
+  const built = f.run("build", buildInputs, (step, prompt) => {
+    if (step === "plan") return "Exercise both widget modes.";
+    if (step === "build") {
+      expect(prompt).toContain("Exercise both widget modes.");
+      f.writeChange("broken first attempt\n");
+    }
     if (step === "checks-fix-1") {
       f.writeChange("first attempt repaired\n");
       return { fixed: true, why: "Repaired the failed check." };
@@ -262,7 +270,11 @@ test("the generated scripts build, validate, repair twice, honor the owner and m
   writeFileSync(join(f.origin, "new-base.txt"), "new base\n");
   f.git(f.origin, "add", "new-base.txt");
   f.git(f.origin, "commit", "-m", "Advance the target branch");
-  const check = (commit: string, r1: string, r2: string) => f.run("validate", { pull_request: 42, commit }, evaluator(r1, r2));
+  const check = (commit: string, r1: string, r2: string) =>
+    f.run("validate", { pull_request: 42, commit }, (step, prompt) => {
+      if (step === "requirements") expect(prompt).toContain(buildInputs.task);
+      return evaluator(r1, r2)(step, prompt);
+    });
   expect(check(first, "not_met", "not_met")).toMatchObject({ failed: "verdict", log: expect.stringContaining("Does not do what was asked") });
   const after = f.read();
   expect(after.comments).toContainEqual({ body: expect.stringContaining("## Validation:"), author_association: "OWNER", user: { id: 17 } });
@@ -271,8 +283,12 @@ test("the generated scripts build, validate, repair twice, honor the owner and m
   after.comments.push({ author_association: "OWNER", user: { id: 18 }, body: "## Started a fix after a validation (round 2)" });
   after.comments.push({ author_association: "OWNER", user: { id: 18 }, body: `## Validation: Does what was asked\n<!-- validated ${first} -->` });
   f.save(after);
-  const fixed = f.run("fix", { pull_request: 42, commit: first }, (step) => {
-    if (step === "repair") f.writeChange("repaired\n");
+  const fixed = f.run("fix", { pull_request: 42, commit: first }, (step, prompt) => {
+    if (step === "repair") {
+      expect(prompt).toContain("## Validation: Does not do what was asked");
+      expect(prompt).toContain(`<!-- validated ${first} -->`);
+      f.writeChange("repaired\n");
+    }
     return { fixed: "R1: repaired", disputed: false, open: "", unresolved: "R2: still open" };
   });
   expect(fixed.failed ?? fixed.log).toBeUndefined();
@@ -343,6 +359,11 @@ test("pull requests from forks, stale commits and protected updates cannot publi
   data.pull.body = null;
   f.save(data);
   expect(f.run("validate", { pull_request: 42, commit: head }, buildAgent)).toMatchObject({ failed: "fetch", log: expect.stringContaining("no definition") });
+  const event = { pull_request: 42, commit: head, event_repository: "https://github.com/team/widget", event_body: "", merge: false };
+  expect(f.run("validate", event, buildAgent)).toMatchObject({ failed: "fetch", log: expect.stringContaining("no definition") });
+  data.pull.body = "The description was edited after GitHub sent the event.";
+  f.save(data);
+  expect(f.run("validate", event, buildAgent)).toMatchObject({ failed: "fetch", log: expect.stringContaining("text changed") });
   expect(f.read().statusReads).toBe(0);
   expect(f.read().merged).toBeUndefined();
 });
@@ -482,6 +503,100 @@ test("both Runvo validators report on a manual run for a closed pull request", (
     expect(f.read().comments).toContainEqual({ body: expect.stringContaining("<!-- validated " + state.pull.head.sha + " -->"), author_association: "OWNER", user: { id: 17 } });
     expect(f.read().merged).toBeUndefined();
   }
+});
+
+test("both Runvo validators report and merge the checked commit after a description edit", () => {
+  for (const working of ["model", "generated"] as const) {
+    const f = fixture(true, true, working);
+    expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+    const commit = f.pushHead();
+    const result = f.run("validate", { pull_request: 42, merge: true }, (step, prompt) => {
+      if (step === "requirements") {
+        const state = f.read();
+        if (!state.pull) throw Error("No pull request.");
+        state.pull.body = "Requirements edited during review.";
+        f.save(state);
+      }
+      return evaluator("met", "met")(step, prompt);
+    });
+    expect(result.failed ?? result.log).toBeUndefined();
+    expect(f.read().comments.at(-1)?.body).toContain(`<!-- validated ${commit} -->`);
+    expect(f.read().merged).toBe(commit);
+  }
+});
+
+test("validation uses the settler's answer and waits for a pending commit status", () => {
+  const f = fixture();
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  const commit = f.pushHead();
+  f.save({ ...f.read(), status: "pending" });
+  const result = f.run("validate", { pull_request: 42, merge: true }, (step, prompt) => {
+    if (step === "settle") return { results: [{ id: "R1", verdict: "met", evidence: "Checked the disputed point." }] };
+    return evaluator(step === "second" ? "not_met" : "met", "met")(step, prompt);
+  });
+  expect(result.failed ?? result.log).toBeUndefined();
+  expect(f.read().statusReads).toBe(2);
+  expect(f.read().comments.at(-1)?.body).toContain("Settled, yes: Checked the disputed point.");
+  expect(f.read().merged).toBe(commit);
+});
+
+test("validation reports failed project checks and refuses to publish after the head changes", () => {
+  const f = fixture(false);
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  const original = f.read();
+  const failed = f.run("validate", { pull_request: 42, merge: true }, (step, prompt) => {
+    if (step === "first") f.writeChange("broken\n");
+    return evaluator("met", "met")(step, prompt);
+  });
+  expect(failed).toMatchObject({ failed: "verdict", known: { steps: { "check-unit": { status: "failed" } } } });
+  expect(f.read().comments.at(-1)?.body).toContain("unit failed");
+  expect(f.read().merged).toBeUndefined();
+  f.save(original);
+  const stale = f.run("validate", { pull_request: 42, merge: true }, (step, prompt) => {
+    if (step === "first") {
+      const state = f.read();
+      if (!state.pull) throw Error("No pull request.");
+      f.git(f.origin, "switch", state.pull.head.ref);
+      writeFileSync(join(f.origin, "bug.txt"), "updated\n");
+      f.git(f.origin, "commit", "-am", "Push during validation");
+      state.pull.head.sha = f.pushHead();
+      f.git(f.origin, "update-ref", "refs/pull/42/head", state.pull.head.sha);
+      f.git(f.origin, "switch", state.pull.base.ref);
+      f.save(state);
+    }
+    return evaluator("met", "met")(step, prompt);
+  });
+  expect(stale).toMatchObject({ failed: "verdict", log: expect.stringContaining("changed during validation") });
+  expect(f.read().comments).toEqual([]);
+  expect(f.read().merged).toBeUndefined();
+});
+
+test("the fixer rejects protected edits before making a patch and before pushing a supplied patch", () => {
+  const f = fixture(false);
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  const commit = f.pushHead();
+  expect(f.run("validate", { pull_request: 42 }, evaluator("not_met", "met")).failed).toBe("verdict");
+  const state = f.read();
+  const answer = { fixed: "R1: Edited the widget", disputed: false, open: "", unresolved: "" };
+  const blocked = f.run("fix", { pull_request: 42, commit }, (step) => {
+    if (step === "repair") writeFileSync(join(f.workspace, "LOCKED"), "changed\n");
+    return answer;
+  });
+  expect(blocked).toMatchObject({ failed: "patch", log: expect.stringContaining("protected paths") });
+  f.save(state);
+  const supplied = f.run(
+    "fix",
+    { pull_request: 42, commit },
+    () => answer,
+    false,
+    (step) => {
+      if (step === "update") {
+        writeFileSync(join(f.workspace, "change.patch"), "diff --git a/LOCKED b/LOCKED\n--- a/LOCKED\n+++ b/LOCKED\n@@ -1 +1 @@\n-original\n+changed\n");
+      }
+    },
+  );
+  expect(supplied).toMatchObject({ failed: "update", log: expect.stringContaining("protected paths") });
+  expect(f.pushHead()).toBe(commit);
 });
 
 test("generated agent prompts preserve the working models' disk safety rules", () => {

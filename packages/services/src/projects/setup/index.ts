@@ -74,8 +74,19 @@ function pipelineFor(tx: ReadTx, project: ProjectId, role: SetupPipeline, marker
   const head = tx.table("pipeline_versions").get(`${row.id}/${row.version}`);
   if (!head) return;
   const original = row.id === remembered && typeof marker.version === "number" ? tx.table("pipeline_versions").get(`${row.id}/${marker.version}`) : undefined;
-  return { row, edited: !original || original.yaml !== head.yaml, yaml: head.yaml, definition: head, workspace: head.compiled.pipeline.workspace, inputs: head.compiled.pipeline.inputs ?? {} };
+  const accepted = row.id === remembered && typeof marker.proposal === "string" && marker.proposal === proposalDigest(head.yaml);
+  return {
+    row,
+    edited: !accepted && original?.yaml !== head.yaml,
+    accepted,
+    yaml: head.yaml,
+    definition: head,
+    workspace: head.compiled.pipeline.workspace,
+    inputs: head.compiled.pipeline.inputs ?? {},
+  };
 }
+
+const proposalDigest = (yaml: string) => Bun.CryptoHasher.hash("sha256", yaml, "hex");
 
 function triggerFor(
   tx: ReadTx,
@@ -238,7 +249,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
   }
 
   function state(tx: ReadTx, project: ProjectId): SetupState {
-    const data = inventory(tx, project, knownSecretIn(tx, vault));
+    const hasSecret = knownSecretIn(tx, vault);
+    const data = inventory(tx, project, hasSecret);
     const { defaults: choices } = data;
     const { repo, connection } = getRepo(tx, choices);
     const ready = repo?.ok && listedRepo(repoEntry(tx, project, repo.value.url));
@@ -267,7 +279,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const pipelines: SetupState["pipelines"] = {};
     for (const role of setupPipelines) {
       const current = data[role];
-      const edited = !!current?.edited && (!repo?.ok || current.yaml !== pipelineYaml(role, repo.value, choices, list?.levels));
+      const edited = current?.edited ?? false;
       if (current)
         pipelines[role] = {
           id: current.row.id,
@@ -286,9 +298,12 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       );
     }
     const validation = githubSettings.safeParse(data.validationTrigger?.settings).data;
+    const branch = data.validate?.workspace?.ref ?? choices.baseBranch;
+    const branchMatches = !validation?.filter.baseBranch || validation.filter.baseBranch === branch;
     const receivesCommits = !!(
       data.validationTrigger?.on &&
       data.validate?.row.on &&
+      branchMatches &&
       validation?.filter.kinds.includes("pr") &&
       (validation.filter.actions ?? ["opened", "updated"]).includes("opened") &&
       (validation.filter.actions ?? ["opened", "updated"]).includes("updated") &&
@@ -306,7 +321,14 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       fix.value.source === data.validate.row.id &&
       Bun.deepEquals(fix.value.inputs.commit, { from: "steps.fetch.output.head" })
     );
-    need("validationTrigger", receivesCommits, "Runs for opened, reopened, and updated pull requests. Shared-account text may need the owner's confirmation.", "Project → Triggers");
+    need(
+      "validationTrigger",
+      receivesCommits,
+      branchMatches
+        ? "Runs for opened, reopened, and updated pull requests. Shared-account text may need the owner's confirmation."
+        : `Set the trigger to accept pull requests targeting ${branch}, the validator's base branch.`,
+      "Project → Triggers",
+    );
     need("fixTrigger", followsValidation, "Runs after a failed validation that checked a commit.", "Project → Triggers");
     need("idea", data.build?.row.on === true, "Choose Build a feature when starting a run from an idea.", "Knowledge → Ideas");
     const bot = tx.table("telegram_bot").get("telegram");
@@ -340,7 +362,12 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       modelLists,
       endings: setupEndings,
     };
-    return { choices, options, needs, pipelines, provider, ...(webhook && { webhook }) };
+    const triggers: SetupState["triggers"] = {};
+    for (const part of ["validationTrigger", "fixTrigger"] as const) {
+      const row = data[part];
+      if (row && !hasSecret(JSON.stringify(row.settings))) triggers[part] = { id: row.id, on: row.on, settings: row.settings };
+    }
+    return { choices, options, needs, pipelines, triggers, provider, ...(webhook && { webhook }) };
   }
 
   function plan(
@@ -380,8 +407,6 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     report("credentials", writing ? "unchanged" : "skipped", writing ? undefined : ownerCredential);
     const list = modelListOf(tx, recipe.modelList);
     report("models", list ? "unchanged" : "skipped", list ? undefined : "Choose a saved list in Agents.");
-    const previousRepo = getRepo(tx, data.defaults).repo;
-    const previousList = modelListOf(tx, data.defaults.modelList);
     const hasSecret = knownSecretIn(tx, vault);
     const differs = (name: keyof SetupChoices) => !Bun.deepEquals(recipe[name], data.defaults[name]);
     const pipelines = { build: data.build?.row, validate: data.validate?.row, fix: data.fix?.row };
@@ -393,7 +418,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         report(role, "skipped", "Left out of setup.", saved?.row.id);
         continue;
       }
-      const edited = !!saved?.edited && (!previousRepo?.ok || saved.yaml !== pipelineYaml(role, previousRepo.value, data.defaults, previousList?.levels));
+      const edited = saved?.edited ?? false;
       let effective = recipe;
       if (repository) {
         const settings = saved && !edited && !hasSecret(saved.yaml) ? pipelineChoices(role, saved.definition.compiled, saved.definition.modelLists) : {};
@@ -421,6 +446,10 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       const draft = answer.pipelines[role];
       if (saved && edited && draft?.yaml !== saved.yaml) {
         report(role, "skipped", "This pipeline was edited by hand. Compare the proposed YAML in the pipeline editor.", saved.row.id);
+        if (apply && draft) {
+          const marker = record(markers[role]);
+          markers[role] = { id: saved.row.id, version: marker.id === saved.row.id ? marker.version : undefined, proposal: proposalDigest(draft.yaml) };
+        }
         if (
           writing &&
           saved.row.on &&
@@ -453,18 +482,22 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         if (!row) throw Error("The pipeline was not saved.");
         pipelines[role] = row;
         markers[role] = { id: row.id, version: row.version };
-      } else if (apply && saved?.edited) {
+      } else if (apply && saved?.accepted) {
         markers[role] = { id: saved.row.id, version: saved.row.version };
       }
     }
 
     const triggerMarkers = { ...data.triggerMarkers };
+    let webhookStatus: SetupChange["status"] = "unchanged";
     const triggers = (part: TriggerPart) => {
       const validation = part === "validationTrigger";
       const role = validation ? "validate" : "fix";
       const prior = data[part];
       const on = recipe[part] && recipe.pipelines.includes(role) && (validation || recipe.pipelines.includes("validate"));
       const priorSettings = prior?.settings;
+      const { source: priorSource, ...fixSettings } = priorSettings ?? {};
+      const priorSourceRow = prior?.runSource && tx.table("pipelines").get(prior.runSource);
+      const source = priorSourceRow && priorSourceRow.removedAt === undefined ? priorSource : data.validate?.row.id;
       const repositoryChanged = recipe.repository !== data.defaults.repository;
       const connectionChanged = recipe.connection !== data.defaults.connection;
       const branchChanged = recipe.baseBranch !== data.defaults.baseBranch;
@@ -480,8 +513,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
             paths: priorSettings?.paths ?? validationPaths,
           }
         : {
-            ...priorSettings,
-            ...(!priorSettings && data.validate && { source: data.validate.row.id }),
+            ...fixSettings,
+            ...(source !== undefined && { source }),
             endings: priorSettings?.endings ?? ["failed"],
             inputs: priorSettings?.inputs ?? {
               pull_request: { from: "inputs.pull_request" },
@@ -515,6 +548,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       const status = !prior ? "made" : !moveHook && prior.on === on && (!on || Bun.deepEquals(prior.settings, settings)) ? "unchanged" : "changed";
       report(part, status, undefined, prior?.id);
       if (validation && on) {
+        webhookStatus = moveHook ? "changed" : prior ? "unchanged" : "made";
         answer.webhook =
           prior && status === "unchanged"
             ? hookView(ports, tx, prior)
@@ -558,7 +592,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         continue;
       }
       const endings = [...new Set(recipe.notifications[channel])].sort();
-      const status = !before ? "made" : Bun.deepEquals(before, endings) ? "unchanged" : "changed";
+      const effective = [...new Set(data.defaults.notifications[channel])].sort();
+      const status = Bun.deepEquals(effective, endings) ? "unchanged" : before ? "changed" : "made";
       report(channel, status);
       if (apply && status !== "unchanged") {
         saveProjectNotices(apply, project, channel, endings);
@@ -569,7 +604,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     if (recipe.pipelines.length) answer.permissions.push(writePermissions);
     if (recipe.statusContext && recipe.pipelines.includes("validate")) answer.permissions.push("Pipeline GitHub credential: Commit statuses read");
     if (recipe.validationTrigger && recipe.pipelines.includes("validate")) answer.permissions.push(webhookPermissions);
-    if (answer.webhook) report("webhook", answer.webhook.state === "manual" ? "skipped" : data.validationTrigger ? "unchanged" : "made", answer.webhook.reason);
+    if (answer.webhook) report("webhook", answer.webhook.state === "manual" ? "skipped" : webhookStatus, answer.webhook.reason);
     else report("webhook", "skipped", "Set up the GitHub validation trigger first.");
     if (apply) {
       // Store generated version references and preferences only for parts without saved settings.

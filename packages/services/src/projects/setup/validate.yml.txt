@@ -229,7 +229,6 @@ __CHECKS__
       MERGE_ENABLED: "__MERGE__"
       HEAD: "${{ steps.fetch.output.head }}"
       MAIN: "${{ steps.fetch.output.main }}"
-      BODY: "${{ steps.fetch.output.body }}"
       STATE: "${{ steps.fetch.output.state }}"
       REQUIREMENTS: "${{ steps.requirements.output }}"
       FIRST: "${{ steps.first.output }}"
@@ -240,7 +239,7 @@ __CHECKS__
       set -eu
       __LOGIN__
       node -e '
-        const { PR, MERGE, MERGE_ENABLED, HEAD, MAIN, BODY, STATE, STATUS_CONTEXT, REQUIREMENTS, FIRST, SECOND, SETTLED, CHECKS, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
+        const { PR, MERGE, MERGE_ENABLED, HEAD, MAIN, STATE, STATUS_CONTEXT, REQUIREMENTS, FIRST, SECOND, SETTLED, CHECKS, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
         const read = (text) => { try { return JSON.parse(text).results; } catch { return []; } };
         const makers = { "First maker": read(FIRST), "Second maker": read(SECOND) };
         const settled = read(SETTLED);
@@ -287,7 +286,7 @@ __CHECKS__
           docker = await dockerTests(hopeful);
           const rows = judge();
           const pull = await ask(`pulls/${PR}`);
-          if ((pull.body ?? "") !== BODY || pull.state !== STATE || pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
+          if (pull.state !== STATE || pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
             throw Error("The pull request changed during validation.");
           }
           const of = (verdict) => rows.filter((row) => row.verdict === verdict);
