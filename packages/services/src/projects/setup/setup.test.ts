@@ -725,7 +725,7 @@ test("setup reports each live prerequisite and rejects GitLab for these pipeline
   expect(get.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/repos/owner/example"]);
 });
 
-test("builder review and validation settlement require enough distinct makers", async () => {
+test("one maker can build, two can check each other, and a third settles if there is one", async () => {
   const {
     services: { agents, projects },
     project,
@@ -738,22 +738,25 @@ test("builder review and validation settlement require enough distinct makers", 
   await list([one], 1);
   const save = async () => take(await projects["project.setup_save"](who, { project, choices }, request("save")));
   const initial = await save();
-  expect(initial.changes.find(({ part }) => part === "build")).toMatchObject({ status: "skipped", reason: expect.stringContaining("two different makers") });
+  expect(initial.changes.find(({ part }) => part === "build")).toMatchObject({ status: "made" });
+  expect(initial.pipelines.build?.yaml).not.toContain("other_maker_than");
+  expect(initial.changes.find(({ part }) => part === "validate")).toMatchObject({ status: "skipped", reason: expect.stringContaining("two different makers") });
   const state = take(await projects["project.setup"](who, { project }, request("state")));
   expect(state.needs.find(({ part }) => part === "models")).toMatchObject({ ready: false, detail: expect.stringContaining("two different makers") });
   expect(state.needs.find(({ part }) => part === "validate")).toMatchObject({
     ready: false,
-    detail: expect.stringContaining("third"),
+    detail: expect.stringContaining("two different makers"),
     where: "Agents → Model lists",
   });
   await list([two], 2);
   const partial = await save();
-  expect(partial.changes.find(({ part }) => part === "build")).toMatchObject({ status: "made" });
+  expect(partial.changes.find(({ part }) => part === "build")).toMatchObject({ status: "changed" });
   expect(partial.pipelines.build?.yaml.match(/other_maker_than: build/g)).toHaveLength(3);
-  expect(partial.changes.find(({ part }) => part === "validate")).toMatchObject({ status: "skipped", reason: expect.stringContaining("third") });
+  expect(partial.changes.find(({ part }) => part === "validate")).toMatchObject({ status: "made" });
+  expect(partial.pipelines.validate?.yaml).toMatch(/id: settle\n\s+type: agent\n\s+agent: "claude"/);
   await list([two, [{ agent: "agy", model: "gemini" }]], 3);
   const finished = await save();
-  expect(finished.changes.find(({ part }) => part === "validate")).toMatchObject({ status: "made" });
+  expect(finished.changes.find(({ part }) => part === "validate")).toMatchObject({ status: "changed" });
   const yaml = finished.pipelines.validate?.yaml;
   expect(yaml).toMatch(/id: first\n\s+type: agent\n\s+agent: "claude"/);
   expect(yaml).toMatch(/id: second\n\s+type: agent\n\s+agent: "codex"/);

@@ -116,23 +116,16 @@ function validationTeam(recipe: Recipe, levels: ModelList["levels"]) {
   const choices = levels.flat();
   const first = recipe.validationReviewers?.[0] ?? choices[0];
   const second = recipe.validationReviewers?.[1] ?? choices.find(({ agent }) => agent !== first?.agent);
-  const third = choices.find(({ agent }) => agent !== first?.agent && agent !== second?.agent);
+  // With two makers the first looks again: it sees both answers then, and what they differ in.
+  const third = choices.find(({ agent }) => agent !== first?.agent && agent !== second?.agent) ?? first;
   return { first, second, third };
 }
 
 export function makerNeed(role: SetupPipeline, recipe: Recipe, list: ModelList | undefined) {
   if (!list) return "Choose a saved model list.";
-  if (role === "build") {
-    const agents = new Set(list.levels.flat().map(({ agent }) => agent));
-    if (agents.size < 2 && (!recipe.buildReviewers || recipe.buildReviewers.some(({ agent }) => agents.has(agent)))) {
-      return "The build model list needs two different makers, one to build and another to review.";
-    }
-  }
   if (role === "validate") {
-    const { first, second, third } = validationTeam(recipe, list.levels);
-    if (!first || !second || first.agent === second.agent || !third) {
-      return "Validation needs two different reviewers and a third maker in the model list to settle disagreements.";
-    }
+    const { first, second } = validationTeam(recipe, list.levels);
+    if (!first || !second || first.agent === second.agent) return "Validation needs two different makers in the model list, so that they check each other.";
   }
 }
 
@@ -158,13 +151,16 @@ export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, le
     choice
       ? [`agent: ${json(choice.agent)}`, ...(choice.model ? [`model: ${json(choice.model)}`] : []), ...(choice.effort ? [`effort: ${json(choice.effort)}`] : [])].join("\n        ")
       : `pick_from: ${json(recipe.modelList)}`;
-  const review = `pick_from: ${json(recipe.modelList)}\n        other_maker_than: build`;
+  // Somebody with a single maker can still build: then the same one reviews, in a fresh conversation.
+  const alone = levels.length > 0 && new Set(levels.flat().map(({ agent }) => agent)).size === 1;
+  const notTheBuilder = alone ? "" : "\n        other_maker_than: build";
+  const review = `pick_from: ${json(recipe.modelList)}${notTheBuilder}`;
   const { first, second, third } = validationTeam(recipe, levels);
   const buildReviews = recipe.buildReviewers?.map((choice) => {
     const preferred = levels.flat().find(({ agent }) => agent === choice.agent);
     if (!preferred) return maker(choice);
     const alternatives = levels.map((level) => level.filter(({ agent }) => agent !== choice.agent));
-    return "pick_from: " + JSON.stringify([[{ ...preferred, ...choice }], ...alternatives]) + "\n        other_maker_than: build";
+    return "pick_from: " + JSON.stringify([[{ ...preferred, ...choice }], ...alternatives.filter((level) => level.length)]) + notTheBuilder;
   });
   const api = githubApi(repo.origin);
   const verifyLogin = recipe.ownerAccountId
