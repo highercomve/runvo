@@ -57,8 +57,9 @@ steps:
               if (round) rounds.push(Number(round[1]));
               if (!text.startsWith("## Validation: ")) continue;
               latest = text;
-              const [, unmet, unclear, checks] = /^\d+ of \d+ requirements met, (\d+) not met, (\d+) unclear\.(.*)$/m.exec(text) ?? [];
-              if (unmet) left.push(Number(unmet) + Number(unclear) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
+              // Unclear ones may only wait for a check that runs elsewhere: no repair changes that.
+              const [, unmet, checks] = /^\d+ of \d+ requirements met, (\d+) not met, \d+ unclear\.(.*)$/m.exec(text) ?? [];
+              if (unmet) left.push(Number(unmet) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
             }
             if (more.length < 100) break;
           }
@@ -132,6 +133,7 @@ steps:
       - If it isn't a fault, because the definition, plan/PLAN.md or plan/CONTRACTS.md decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
       - If a real fault or a failed check remains unresolved, say why in "unresolved". Only "open" goes to the owner for a no-fault decision.
       - A point under "Unclear" that only waits for a Docker test which can't run here is neither: read that test, and if it proves the point, say under "unresolved" which test it waits for. The owner is never asked about it.
+      - Make the smallest change that repairs the point. If a rare case would need much new code, leave it out and say so in "unresolved".
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
       Never make a test weaker, and never change the definition, LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Do nothing beyond the points and their like. Don't commit.
       Docker isn't available here: name the tests that you couldn't run.

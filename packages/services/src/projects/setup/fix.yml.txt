@@ -64,8 +64,9 @@ steps:
               if (round) rounds.push(Number(round[1]));
               if (!text.startsWith("## Validation: ")) continue;
               if (text.split(/\r?\n/)[2] === validated) latest = text;
-              const [, unmet, unclear, checks] = /^\d+ of \d+ requirements met, (\d+) not met, (\d+) unclear\.(.*)$/m.exec(text) ?? [];
-              if (unmet) left.push(Number(unmet) + Number(unclear) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
+              // Unclear ones may only wait for a check that runs elsewhere: no repair changes that.
+              const [, unmet, checks] = /^\d+ of \d+ requirements met, (\d+) not met, \d+ unclear\.(.*)$/m.exec(text) ?? [];
+              if (unmet) left.push(Number(unmet) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
             }
             if (more.length < 100) break;
           }
@@ -148,6 +149,7 @@ __INSTALL__
       - If it isn't a fault, because the definition or the project documentation decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
       - If a real fault or a failed check remains unresolved, say why in "unresolved". Only "open" goes to the owner for a no-fault decision.
       - A point under "Unclear" that only waits for an external check which can't run here is neither: read that test, and if it proves the point, say under "unresolved" which test it waits for. The owner is never asked about it.
+      - Make the smallest change that repairs the point. If a rare case would need much new code, leave it out and say so in "unresolved".
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
       Keep these paths untouched: __PROTECTED_PROMPT__. Keep the definition and tests intact. Leave changes uncommitted.
       Run the relevant project tests and name any checks you could not run.

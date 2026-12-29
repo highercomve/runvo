@@ -54,7 +54,7 @@ steps:
           const comments = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments?per_page=100&page=${page}`, { headers: { accept: "application/vnd.github+json" } });
           if (!comments.ok) throw Error(`GitHub answered ${comments.status} for the comments of pull request ${PR}.`);
           const more = await comments.json();
-          for (const { author_association, body: text } of more) if (author_association === "OWNER" && String(text).startsWith("## Validation: ")) said.push(text.replace(/\r/g, ""));
+          for (const { author_association, body: text } of more) if (author_association === "OWNER" && /^## Validation: .*\n\n<!-- validated /.test(String(text).replace(/\r/g, ""))) said.push(text.replace(/\r/g, ""));
           if (more.length < 100) break;
         }
         const number = (id) => Number(id.slice(1));

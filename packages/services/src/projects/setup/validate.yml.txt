@@ -58,7 +58,7 @@ steps:
           const comments = await fetch(`__API__/issues/${PR}/comments?per_page=100&page=${page}`, { redirect: "error", headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
           if (!comments.ok) throw Error(`GitHub answered ${comments.status} for the comments of pull request ${PR}.`);
           const more = await comments.json();
-          for (const { user, body: text } of more) if (String(user?.id) === process.env.OWNER_ACCOUNT && String(text).startsWith("## Validation: ")) said.push(text.replace(/\r/g, ""));
+          for (const { user, body: text } of more) if (String(user?.id) === process.env.OWNER_ACCOUNT && /^## Validation: .*\n\n<!-- validated /.test(String(text).replace(/\r/g, ""))) said.push(text.replace(/\r/g, ""));
           if (more.length < 100) break;
         }
         const number = (id) => Number(id.slice(1));

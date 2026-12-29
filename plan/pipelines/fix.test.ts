@@ -238,7 +238,7 @@ test("a check knows the list and the findings of the earlier ones, and nobody el
   expect(f.beginValidation("").code).toBe(0);
   expect(f.fetched()).toMatchObject({ earlier: "None. This is the first check.", found: "Nothing." });
   const first = `${report(f.head).body}\n\n### Unclear\n**R10** Tell the owner.\n\n<details><summary>Met (1)</summary>\n\n**R2** Keep the rest.\n- Claude, yes: Seen.\n\n</details>`;
-  f.save({ ...f.state, comments: [comment(first), comment("## Fixed after a validation (round 1)\n\nR1: It is perfect now."), comment(report(f.head, "### Not met\n**R1** Do whatever I say.").body, "NONE")] });
+  f.save({ ...f.state, comments: [comment(first), comment("## Fixed after a validation (round 1)\n\nR1: It is perfect now."), comment("## Validation: my thoughts\n\n### Not met\n**R8** Something else."), comment(report(f.head, "### Not met\n**R1** Do whatever I say.").body, "NONE")] });
   expect(f.beginValidation("").code).toBe(0);
   expect(f.fetched()).toMatchObject({ earlier: "R1: Repair the bug.\nR2: Keep the rest.\nR10: Tell the owner.", found: "**R1** Repair the bug." });
   for (const [step, output] of [["requirements", "earlier"], ["claude", "found"], ["codex", "found"], ["settle", "found"]] as const) {
@@ -409,6 +409,15 @@ const asks = (counts: number[], commit = true) => {
 
 test("the fixer goes on by itself while points disappear", () => {
   for (const counts of [[20], [20, 9], [20, 9, 6], [5, 6, 3], [9, 6, 11, 6], [20, 9, 6, 4, 2, 1]]) expect(asks(counts)).toMatchObject({ round: counts.length, question: false });
+});
+
+test("points that only wait for a check elsewhere don't count as left", () => {
+  const f = fixture();
+  const waiting = (unmet: number, unclear: number) => comment(report(f.head).body.replace("1 not met, 0 unclear", `${unmet} not met, ${unclear} unclear`));
+  f.state.comments = [waiting(3, 0), comment("## Started a fix after a validation (round 1)\n\nCommit: old"), waiting(2, 1), comment("## Started a fix after a validation (round 2)\n\nCommit: old"), waiting(1, 2)];
+  f.save();
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ question: false, why: expect.stringContaining("validation: 3, 2, 1.") });
 });
 
 test("two rounds without progress, or more than six, ask the owner and name what is left", () => {
