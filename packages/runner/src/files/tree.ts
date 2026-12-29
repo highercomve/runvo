@@ -27,17 +27,38 @@ export async function syncDirectory(path: Path): Promise<void> {
   }
 }
 
+/** One flush of the whole volume costs far less than one for each of many files. It also writes what other steps have in their scratch folders at that moment, which only matters if it happens often. */
+const FEW = 100;
+
 export async function syncTree(path: string): Promise<void> {
-  // A filesystem-wide sync would also write dirty scratch data from other steps.
+  const changed: { path: Buffer; directory: boolean }[] = [];
+  let count = 0;
+  // A folder is synced after everything inside it.
+  const add = (entry: Buffer, directory: boolean) => {
+    // The walk names the deepest folders by a descriptor that is closed afterwards.
+    count += entry.indexOf("/proc/self/fd/") === 0 ? FEW + 1 : 1;
+    if (count <= FEW) changed.push({ path: entry, directory });
+  };
   await walkFiles(
     path,
     async (entry, _, info) => {
-      if (!info.isFile()) return;
-      await using file = await open(entry, noFollow);
-      await file.sync();
+      if (info.isFile()) add(entry, false);
     },
-    syncDirectory,
+    async (entry) => add(entry, true),
   );
+  if (count > FEW) {
+    // The caller passes a trusted directory on the files volume.
+    const sync = Bun.spawn(["sync", "-f", "--", path], { stdout: "ignore", stderr: "ignore" });
+    if ((await sync.exited) !== 0) throw Object.assign(new Error("The files volume could not be synced."), { code: "EIO" });
+    return;
+  }
+  for (const entry of changed) {
+    if (entry.directory) await syncDirectory(entry.path);
+    else {
+      await using file = await open(entry.path, noFollow);
+      await file.sync();
+    }
+  }
 }
 
 // Only call while the execution is quiet. Repair access without following links.
