@@ -12,6 +12,7 @@ import { HomePage } from "./HomePage";
 import { InboxPage } from "./InboxPage";
 import { KeysPage } from "./KeysPage";
 import { MemoriesPage } from "./MemoriesPage";
+import { NotificationsPage } from "./NotificationsPage";
 import { PipelinePage } from "./PipelinePage";
 import { ProjectPage } from "./ProjectPage";
 import { RecoveryPage } from "./RecoveryPage";
@@ -71,6 +72,7 @@ function buildRouter(client: Client, device: Device) {
           onOpenKeys={() => void navigate({ to: "/keys" })}
           onOpenSecrets={() => void navigate({ to: "/connections-and-secrets" })}
           onOpenRecovery={() => void navigate({ to: "/recovery-key" })}
+          onOpenNotifications={() => void navigate({ to: "/notifications" })}
         />
       );
     },
@@ -107,6 +109,15 @@ function buildRouter(client: Client, device: Device) {
     component: function GoLiveRoute() {
       const navigate = useNavigate();
       return <GoLivePage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+
+  const notificationsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/notifications",
+    component: function NotificationsRoute() {
+      const navigate = useNavigate();
+      return <NotificationsPage client={client} device={device} onHome={() => void navigate({ to: "/" })} />;
     },
   });
 
@@ -441,6 +452,7 @@ function buildRouter(client: Client, device: Device) {
       recoveryRoute,
       goLiveRoute,
       inboxRoute,
+      notificationsRoute,
       agentsRoute,
       savedAgentsRoute,
       savedAgentRoute,

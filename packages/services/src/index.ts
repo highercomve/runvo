@@ -5,6 +5,7 @@ export * from "./inbox";
 export * from "./interfaces";
 export * from "./jobs";
 export * from "./live";
+export { pollTelegram } from "./notifications/telegram/poll";
 export * from "./people";
 export * from "./pipelines";
 export * from "./projects";

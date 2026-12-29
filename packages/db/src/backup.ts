@@ -866,6 +866,27 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       db.run(`PRAGMA application_id = ${mark}`);
 
       // Keys & recovery settings
+      if (tableExists(db, "telegram_messages")) db.run("DELETE FROM telegram_messages");
+      if (tableExists(db, "telegram_updates")) db.run("DELETE FROM telegram_updates");
+      if (tableExists(db, "telegram_questions")) db.run("DELETE FROM telegram_questions");
+      if (tableExists(db, "telegram_bot")) {
+        const bot = readJsonRow<import("@runvo/ports").Row<"telegram_bot">>(db, "telegram_bot", "telegram");
+        if (bot) {
+          const { id, generation, projects, notices, sealed } = bot;
+          runSql(
+            "UPDATE telegram_bot SET body = ? WHERE id = ?",
+            JSON.stringify({
+              id,
+              generation,
+              projects,
+              notices,
+              on: false,
+              ...(recoveryMissing ? {} : { sealed }),
+            }),
+            id,
+          );
+        }
+      }
       if (tableExists(db, "push_batches")) db.run("DELETE FROM push_batches");
       if (tableExists(db, "push_subscriptions")) {
         if (recoveryMissing) db.run("DELETE FROM push_subscriptions");

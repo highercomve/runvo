@@ -343,6 +343,17 @@ describe("backup format, verification and restore", () => {
         }
         tx.table("sessions").add({ id: "sess-1", user: "u1" as never, listener: "local", csrf: "c", createdAt: 1000, lastUsed: 1000, until: 999999 });
         tx.table("settings").add({ id: "push_vapid", value: { publicKey: "public", sealed: "sealed-vapid" } });
+        tx.table("telegram_bot").add({
+          id: "telegram",
+          generation: "original",
+          sealed: "sealed fixture",
+          on: true,
+          projects: "all",
+          notices: ["failed"],
+          account: { id: "41", name: "Sam", user: subscriber },
+        });
+        tx.table("telegram_updates").add({ id: id<"request">().parse(Bun.randomUUIDv7()), generation: "original", remote: 30, at: 1000, text: "/runs" });
+        tx.table("telegram_messages").add({ id: "notice", generation: "original", at: 1000, text: "Run failed" });
         tx.table("push_subscriptions").add({ id: "sub-1", user: subscriber, session: "sess-1", device: "device-1", endpoint: "https://push.apple.com/endpoint", p256dh: "public", auth: "fixture" });
         tx.table("push_batches").add({ id: "batch-1", user: subscriber, nextAt: 3000, pending: [{ test: "sub-1" }] });
         tx.jobs.add({ key: "push:batch-1", job: { do: "push", batch: "batch-1" } });
@@ -448,6 +459,17 @@ describe("backup format, verification and restore", () => {
       expect(checkDb1.query("SELECT count(*) AS count FROM push_batches").get()).toEqual({ count: 0 });
       expect(checkDb1.query("SELECT json_extract(body, '$.session') AS session FROM push_subscriptions").get()).toEqual({ session: "" });
       expect(checkDb1.query("SELECT json_extract(body, '$.value.sealed') AS sealed FROM settings WHERE id = 'push_vapid'").get()).toEqual({ sealed: "sealed-vapid" });
+      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM telegram_bot").get()?.body ?? "{}")).toEqual({
+        id: "telegram",
+        generation: "original",
+        projects: "all",
+        notices: ["failed"],
+        on: false,
+        sealed: "sealed fixture",
+      });
+      expect(checkDb1.query("SELECT id FROM telegram_questions").all()).toEqual([]);
+      expect(checkDb1.query("SELECT id FROM telegram_updates").all()).toEqual([]);
+      expect(checkDb1.query("SELECT id FROM telegram_messages").all()).toEqual([]);
       expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM skills").get()?.body ?? "{}")).toEqual(skill);
       expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM skill_revisions").get()?.body ?? "{}").files).toEqual(files);
       expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM saved_agents").get()?.body ?? "{}")).toEqual(agent);
@@ -490,6 +512,13 @@ describe("backup format, verification and restore", () => {
       const checkDb2 = new Database(join(extract2, "app", "app.db"), { readonly: true });
       expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
       expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM connections WHERE id = 'c1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
+      expect(JSON.parse(checkDb2.query<{ body: string }, []>("SELECT body FROM telegram_bot").get()?.body ?? "{}")).toEqual({
+        id: "telegram",
+        generation: "original",
+        projects: "all",
+        notices: ["failed"],
+        on: false,
+      });
       expect(checkDb2.query("SELECT count(*) AS count FROM push_subscriptions").get()).toEqual({ count: 0 });
       expect(checkDb2.query("SELECT id FROM settings WHERE id = 'push_vapid'").get()).toBeNull();
       expect(checkDb2.query("SELECT json_extract(body, '$.webhooks[0].sealed') AS sealed FROM projects").get()).toEqual({ sealed: "" });

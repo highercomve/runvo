@@ -1,0 +1,870 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Operations } from "@runvo/api";
+import { telegramConnect } from "@runvo/connectors";
+import { type Action, type AgentSpoolEvent, id, onPoint, type Point, pipelineText, type Result, type Trust } from "@runvo/core";
+import { createStore, openStore, openVault } from "@runvo/db";
+import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeTelegram } from "@runvo/fakes";
+import type { Ports } from "@runvo/ports";
+import { makeServices, pollTelegram } from "@runvo/services";
+
+const reserve = 1024 * 1024;
+const minute = 60_000;
+const waitStep = '  - { id: gate, type: approval, message: "Ship this?" }';
+const lastStep = '  - { id: ship, type: script, image: "alpine:3", run: echo shipped }';
+const cleanups: (() => Promise<void>)[] = [];
+const use = <T>(reply: Result<T>): T => {
+  if (!reply.ok) throw new Error(reply.problems.map(({ text }) => text).join(" "));
+  return reply.value;
+};
+
+afterEach(async () => {
+  onPoint(() => {});
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "runvo-telegram-"));
+  const file = join(root, "app.db");
+  createStore(file, undefined, reserve);
+  const timer = fakeClock();
+  let jump = 0;
+  const clock = { ...timer, now: () => timer.now() + jump };
+  const remote = fakeTelegram();
+  const backend = fakeBackend();
+  const shared = {
+    clock,
+    backend,
+    agents: fakeAgents,
+    files: fakeFiles(),
+    logs: fakeLogs(),
+    telegram: { connect: telegramConnect((url, init) => remote.fetch(url, init, clock.now())), address: "https://runvo.example" },
+  };
+  let store = openStore(file, undefined, reserve);
+  const open = () => ({ ...shared, store, vault: use(openVault(store, root)) });
+  let ports = open();
+  let services = makeServices(ports);
+  let worker: ReturnType<typeof services.runs.work> | undefined;
+  let polling: ReturnType<typeof pollTelegram> | undefined;
+  let stopped: Promise<unknown> | undefined;
+  let handedOff = false;
+  let writes = 0;
+  const pollStore = (): Ports => ({
+    ...ports,
+    store: {
+      ...store,
+      change(work) {
+        writes++;
+        return store.change(work);
+      },
+    },
+  });
+  const start = () => {
+    void services.runs.reconcile().then(() => {
+      if (polling) worker = services.runs.work();
+    });
+    polling = pollTelegram(pollStore(), () => services.system.locked() !== undefined);
+  };
+  const stop = () => {
+    stopped = Promise.all([worker?.stop(), polling?.stop()]);
+    worker = undefined;
+    polling = undefined;
+  };
+  cleanups.push(async () => {
+    stop();
+    await stopped;
+    if (!handedOff) store.close();
+    rmSync(root, { force: true, recursive: true });
+  });
+  const signedIn = use(await services.people.open({ code: services.people.setUpCode() ?? "", password: "fake test password", name: "Sam" }, "local", "127.0.0.1"));
+  const caller = use(services.people.callerOf({ cookie: signedIn.cookie, write: false }, "local"));
+  if (!("user" in caller.actor)) throw new Error("No owner");
+  const who = { caller, session: signedIn.cookie, listener: "local" as const, address: "local" };
+  const call = <A extends Action>(action: A, input: Operations[A]["in"]) => services.door.handle(who, action, input, id<"request">().parse(clock.newId()));
+  const project = use(await call("project.save", { name: "Our project" })).id;
+  const token = `10000:${clock.secret()}`;
+  const tick = async (milliseconds = 500) => {
+    clock.pass(milliseconds);
+    await Bun.sleep(0);
+  };
+  const until = async (check: () => unknown, label: string) => {
+    for (let i = 0; i < 75; i++) {
+      if (await check()) return;
+      await tick();
+    }
+    throw new Error(`Did not see ${label}`);
+  };
+  const status = async () => use(await call("notification.telegram_status", {}));
+  async function pair() {
+    use(await call("notification.telegram_save", { token, projects: "all", notices: ["waiting", "failed", "unclear"] }));
+    const pairing = use(await call("person.pair", { with: "telegram" }));
+    remote.text(pairing.code);
+    await until(() => remote.sent.length === 1, "pairing message");
+  }
+  async function launch(steps = waitStep, options: { trust?: Trust; stranger?: boolean; name?: string; project?: typeof project } = {}) {
+    const yaml = `version: 1\nname: ${options.name ?? "Build"}\nsteps:\n${steps}\n`;
+    const compiled = use(pipelineText.compile(use(pipelineText.read(yaml))));
+    const pipeline = id<"pipeline">().parse(clock.newId());
+    const startKey = clock.newId();
+    const where = options.project ?? project;
+    const origin = { starter: options.stranger ? ("stranger" as const) : ("owner" as const), code: { none: true as const }, text: [] };
+    const run = store.change((tx) => {
+      tx.table("pipelines").add({ id: pipeline, project: where, name: compiled.pipeline.name, on: true, version: 1 });
+      const images = Object.fromEntries(compiled.steps.flatMap(({ step }) => (step.type === "script" ? [[step.image, { digest: `alpine@sha256:${"a".repeat(64)}` }]] : [])));
+      tx.table("pipeline_versions").add({ id: `${pipeline}/1`, pipeline, version: 1, compiled, yaml, images, by: caller.actor, at: clock.now() });
+      tx.table("start_requests").add({ id: startKey, pipeline, version: 1, inputs: {}, by: caller.actor, startKey, origin, state: "checking", at: clock.now() });
+      const run = services.runs.create(tx, { pipeline, inputs: {}, by: caller.actor, startKey, origin, tapped: true }, compiled, options.trust ?? "trusted");
+      use(services.runs.apply(tx, run, { is: "time" }));
+      return run;
+    });
+    const attempt = store.read((tx) => tx.table("runs").get(run)?.facts.attempts[0]?.id);
+    if (!attempt) throw new Error("No attempt");
+    const ask = () => store.read((tx) => tx.table("asks").find({ run })[0]);
+    const launchVersion = () =>
+      store.read(
+        (tx) =>
+          tx
+            .table("runs")
+            .get(run)
+            ?.facts.attempts.find((item) => item.id === attempt)?.launchVersion ?? 0,
+      );
+    return { run, attempt, ask, launchVersion };
+  }
+  const tap = (label: string, index = remote.sent.length - 1) => {
+    const source = remote.sent[index];
+    const button = source?.reply_markup.inline_keyboard.flat().find(({ text }) => text === label);
+    if (!source || !button) throw new Error(`No button named ${label}`);
+    return remote.tap(button.callback_data, { message: source.id });
+  };
+  return {
+    remote,
+    clock,
+    token,
+    call,
+    start,
+    stop,
+    tick,
+    until,
+    status,
+    pair,
+    tap,
+    launch,
+    backend,
+    project,
+    writes: () => writes,
+    jump: (milliseconds: number) => {
+      jump += milliseconds;
+    },
+    get services() {
+      return services;
+    },
+    get store() {
+      return store;
+    },
+    pollStore,
+    async handOff() {
+      stop();
+      await stopped;
+      store.close();
+      handedOff = true;
+      return { root, cookie: signedIn.cookie, now: clock.now() };
+    },
+    async restart() {
+      if (!stopped) stop();
+      await stopped;
+      stopped = undefined;
+      // Let callbacks from the stopped worker finish before opening the same SQLite file.
+      await Bun.sleep(0);
+      store.close();
+      store = openStore(file, undefined, reserve);
+      ports = open();
+      services = makeServices(ports);
+      start();
+    },
+  };
+}
+
+test("Telegram tests a sealed token, reports plain errors and switches, replaces, removes and unlinks immediately", async () => {
+  const f = await fixture();
+  f.start();
+  expect((await f.status()).notices).toEqual(["failed", "unclear", "waiting"]);
+  expect(await f.call("notification.telegram_test", {})).toMatchObject({ ok: false });
+  await f.pair();
+  expect(use(await f.call("notification.telegram_test", {}))).toEqual({ name: "runvo_test_bot" });
+  expect(JSON.stringify(await f.status()).includes(f.token)).toBe(false);
+  expect(f.store.read((tx) => JSON.stringify(tx.table("telegram_bot").find()).includes(f.token))).toBe(false);
+  expect(JSON.stringify(use(await f.call("system.audit", {}))).includes(f.token)).toBe(false);
+  f.remote.testError(401);
+  expect(await f.call("notification.telegram_test", {})).toMatchObject({ problems: [{ text: "Telegram rejected the bot token. Check it with BotFather." }] });
+  use(await f.call("notification.telegram_unlink", {}));
+  expect((await f.status()).account).toBeUndefined();
+  f.remote.text("/help");
+  await f.tick(3000);
+  expect(f.remote.sent).toHaveLength(1);
+  use(await f.call("notification.telegram_switch", { on: false }));
+  expect((await f.status()).on).toBe(false);
+  const pollCalls = f.remote.polled.length;
+  await f.tick(10_000);
+  expect(f.remote.polled).toHaveLength(pollCalls);
+  use(await f.call("notification.telegram_save", { token: `22:${f.clock.secret()}`, projects: "all", notices: [] }));
+  expect(await f.status()).toMatchObject({ saved: true, on: false, notices: [] });
+  use(await f.call("notification.telegram_remove", {}));
+  expect(await f.status()).toMatchObject({ saved: false, on: false });
+});
+
+test("Telegram pairing expires, locks after five wrong attempts, uses the code once and only serves the numeric account in DMs", async () => {
+  const f = await fixture();
+  f.start();
+  use(await f.call("notification.telegram_save", { token: f.token, projects: "all", notices: [] }));
+  const make = async () => use(await f.call("person.pair", { with: "telegram" }));
+  const old = await make();
+  expect(old.code.length).toBeGreaterThanOrEqual(8);
+  expect(old.until - f.clock.now()).toBe(10 * minute);
+  await f.tick(10 * minute);
+  f.remote.text(old.code);
+  await f.tick();
+  expect((await f.status()).account).toBeUndefined();
+
+  const chosen = await make();
+  for (let i = 0; i < 5; i++) f.remote.text("wrong code");
+  f.remote.text(chosen.code);
+  await f.tick();
+  expect((await f.status()).account).toBeUndefined();
+  expect(f.remote.sent).toHaveLength(0);
+
+  const fresh = await make();
+  f.remote.text(fresh.code, { type: "group" });
+  f.remote.text(fresh.code, { type: "channel" });
+  f.remote.text(fresh.code, { account: 41, name: "Sam Owner", username: "first_name" });
+  f.remote.text(fresh.code, { account: 42, username: "first_name" });
+  await f.until(() => f.remote.sent.length === 1, "paired private message");
+  expect((await f.status()).account).toEqual({ id: "41", name: "Sam Owner" });
+  const saved = f.store.read((tx) => tx.table("telegram_updates").find());
+  expect(saved).toHaveLength(1);
+  expect(JSON.stringify(saved).includes(fresh.code)).toBe(false);
+  f.remote.text("/help", { account: 42, username: "first_name" });
+  f.remote.text("/help", { account: 41, type: "supergroup" });
+  f.remote.text("/help", { account: 41, username: "changed_name" });
+  await f.until(() => f.remote.sent.length === 2, "help for same numeric account");
+  expect(f.remote.sent[1]?.text).toContain("/runs");
+  expect(f.store.read((tx) => tx.table("telegram_updates").find())).toHaveLength(2);
+});
+
+test("Telegram batches waits and endings, honors selected projects and step notify, and excludes text from untrusted runs and strangers", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  use(await f.call("notification.telegram_save", { projects: [f.project], notices: ["failed", "unclear"] }));
+  const other = use(await f.call("project.save", { name: "Excluded project" })).id;
+  await f.launch(waitStep, { name: "Waiting skipped" });
+  await f.launch(waitStep.replace("Ship this?", "Other project").replace(" }", ", interaction: { notify: [telegram] } }"), { project: other });
+  await f.launch(waitStep.replace("Ship this?", "Explicitly enabled").replace(" }", ", interaction: { notify: [telegram] } }"));
+  const script = lastStep.replace("ship", "build");
+  const unclear = await f.launch(script);
+  const failed = await f.launch(script);
+  const bad = await f.launch(script, { trust: "untrusted", name: "Untrusted title" });
+  const stranger = await f.launch(script, { stranger: true, name: "Stranger title" });
+  f.store.change((tx) => {
+    use(f.services.runs.apply(tx, unclear.run, { is: "admitted", attempt: unclear.attempt }));
+    use(f.services.runs.apply(tx, unclear.run, { is: "ended", attempt: unclear.attempt, ending: { known: false } }));
+    for (const item of [failed, bad, stranger])
+      use(f.services.runs.apply(tx, item.run, { is: "refused", attempt: item.attempt, again: false, reason: `problem **plain** ${f.token}\u202e ${Buffer.from(f.token).toString("base64")}` }));
+  });
+  await f.until(() => f.remote.sent.length === 2, "batched Telegram notice");
+  const notice = f.remote.sent[1]?.text ?? "";
+  expect(notice).toContain("Explicitly enabled");
+  expect(notice).toContain("The step\x27s result is unclear.");
+  expect(notice).toContain("Run stopped as unclear");
+  expect(notice).toContain("Run failed");
+  expect(notice).toContain("problem **plain** ***[U+202E]");
+  expect(notice.match(/problem/g)).toHaveLength(1);
+  expect(notice).toContain(`https://runvo.example/runs/${stranger.run}`);
+  for (const excluded of ["Waiting skipped", "Other project", "Untrusted title", "Stranger title", f.token, Buffer.from(f.token).toString("base64")]) expect(notice.includes(excluded)).toBe(false);
+  expect(f.remote.sent[1]).toMatchObject({ link_preview_options: { is_disabled: true } });
+  await f.tick(5000);
+  expect(f.remote.sent).toHaveLength(2);
+});
+
+test("Telegram uses full approval results, only links for long approvals, and edits buttons away when a request closes", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const first = await f.launch();
+  const long = await f.launch(waitStep.replace("Ship this?", "x".repeat(4500)));
+  await f.until(() => f.remote.sent.length === 2, "approval message");
+  const message = f.remote.sent[1];
+  expect(message?.text).toContain("Approval: Ship this?");
+  expect(message?.text).toContain(`Open in the app\nhttps://runvo.example/inbox?ask=${long.ask()?.id}`);
+  expect(message?.reply_markup.inline_keyboard.flat().map(({ text }) => text)).toEqual(["1. Approve", "1. Reject"]);
+  const ask = first.ask();
+  if (!ask || !message) throw new Error("No request");
+  f.remote.text("approve", { replyTo: message.id });
+  await f.until(() => f.remote.sent.length === 3, "no approval by text");
+  expect(first.ask()?.state).toBe("open");
+  use(await f.call("inbox.approve", { id: ask.id, basis: ask.basis, approve: true }));
+  await f.until(() => f.remote.edited.length === 1, "edited approval");
+  expect(f.remote.edited[0]).toMatchObject({ message_id: message.id, reply_markup: { inline_keyboard: [] } });
+  expect(f.remote.edited[0]?.text).toContain("This was already answered.");
+  f.tap("1. Approve", 1);
+  await f.until(() => f.remote.feedback.length === 1, "already answered");
+  expect(f.remote.feedback[0]?.text).toBe("This was already answered.");
+  f.remote.tap("old-button");
+  await f.until(() => f.remote.feedback.length === 2, "old button");
+  expect(f.remote.feedback[1]?.text).toContain("old");
+});
+
+test.each(["server.telegram_before_answer", "server.telegram_answer_saved"] as const)("row 64: app and Telegram decide at the same time across %s", async (crash) => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const first = await f.launch(`${waitStep}\n${lastStep}`);
+  await f.until(() => f.remote.sent.length === 2, "approval");
+  const ask = first.ask();
+  if (!ask) throw new Error("No request");
+  let app: Promise<Result<null>> | undefined;
+  let hit = false;
+  onPoint((point) => {
+    if (hit || point !== crash) return;
+    hit = true;
+    app = f.call("inbox.approve", { id: ask.id, basis: ask.basis, approve: true });
+    f.stop();
+    throw new Error("Restart test");
+  });
+  f.tap("Approve");
+  await f.until(() => hit, crash);
+  expect((await app)?.ok).toBe(crash === "server.telegram_before_answer");
+  await f.restart();
+  await f.until(() => f.remote.feedback.length === 1, "acknowledgement after restart");
+  expect(f.remote.feedback[0]?.text).toBe(crash === "server.telegram_before_answer" ? "This was already answered." : "Done.");
+  expect(first.ask()?.answer).toBe("approved");
+  const followed = () => [...f.backend.executions.values()].filter(({ spec }) => spec.script === "echo shipped").length;
+  await f.until(() => followed() === 1, "follower");
+  await f.tick(60_000);
+  expect(followed()).toBe(1);
+  const audit = use(await f.call("system.audit", {})).items.filter(({ action, who }) => action === "inbox.approve" && who.includes("Telegram"));
+  expect(audit).toHaveLength(crash === "server.telegram_before_answer" ? 0 : 1);
+});
+
+test.each(["server.telegram_update_saved", "server.telegram_before_send", "server.telegram_sent"] as Point[])("Telegram retry survives %s", async (crash) => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  let hit = false;
+  onPoint((point) => {
+    if (hit || point !== crash) return;
+    hit = true;
+    f.stop();
+    throw new Error("Restart test");
+  });
+  const remote = f.remote.text("/help");
+  await f.until(() => hit, crash);
+  if (crash === "server.telegram_update_saved") {
+    expect(f.remote.polled.at(-1)).toBeLessThanOrEqual(remote);
+    expect(f.store.read((tx) => tx.table("telegram_updates").find({ remote }))).toHaveLength(1);
+  }
+  await f.restart();
+  await f.until(() => f.remote.sent.length >= 2, "response after restart");
+  await f.tick(60_000);
+  expect(f.remote.sent).toHaveLength(crash === "server.telegram_sent" ? 3 : 2);
+  expect(f.store.read((tx) => tx.table("telegram_updates").find({ remote }))).toHaveLength(1);
+});
+
+test("Telegram retries offline with growing delays, obeys retry_after, and shows a missed delivery after one day", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  f.remote.sendError("offline");
+  f.remote.text("/help");
+  await f.until(() => f.remote.sendTimes.length >= 4, "offline retries");
+  const times = f.remote.sendTimes.slice(1);
+  expect((times[2] ?? 0) - (times[1] ?? 0)).toBeGreaterThan((times[1] ?? 0) - (times[0] ?? 0));
+  f.remote.sendError(429, 31);
+  await f.until(() => f.remote.sendTimes.length >= 5, "rate limited send");
+  const last = f.remote.sendTimes.at(-1) ?? 0;
+  f.remote.sendError(0);
+  await f.tick(30_000);
+  expect(f.remote.sendTimes.at(-1)).toBe(last);
+  await f.until(() => f.remote.sent.length === 2, "delivery after rate limit");
+  f.remote.sendError(503);
+  f.remote.text("/help");
+  await f.until(() => f.remote.sendTimes.length >= 7, "second offline request");
+  f.jump(24 * 60 * minute + 500);
+  await f.tick();
+  await f.until(async () => Boolean((await f.status()).delivery), "visible failure");
+});
+
+test("Telegram doesn't poll in development or standby, stays quiet on idle polls, and reports a conflicting poller", async () => {
+  const f = await fixture();
+  use(await f.call("notification.telegram_save", { token: f.token, projects: "all", notices: [] }));
+  const dev = pollTelegram({ ...f.pollStore(), telegram: { connect: telegramConnect(f.remote.fetch), development: true } }, () => false);
+  await f.tick(3000);
+  await dev.stop();
+  expect(f.remote.polled).toEqual([]);
+  f.store.change((tx) => tx.table("settings").add({ id: "standby", value: { originals: [] } }));
+  f.start();
+  await f.tick(3000);
+  expect(f.remote.polled).toEqual([]);
+  f.store.change((tx) => tx.table("settings").remove("standby"));
+  await f.until(() => f.remote.polled.length === 1, "live poll");
+  f.remote.idle();
+  await f.until(() => f.remote.polled.length === 2, "quiet poll");
+  expect(f.writes()).toBe(0);
+  f.remote.pollError(409);
+  await f.until(async () => (await f.status()).problem, "conflict in settings");
+  expect((await f.status()).problem).toBe("Another program is polling Telegram with this token.");
+  const polls = f.remote.polled.length;
+  f.remote.pollError(0);
+  await f.tick(120_000);
+  expect(f.remote.polled.length).toBeGreaterThan(polls);
+  f.remote.idle();
+  await f.until(async () => !(await f.status()).problem, "conflict clears after a successful poll");
+});
+
+test("Telegram commands show live and recent runs, require confirmation for start and stop, and refuse required inputs", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const save = (name: string, inputs = "") => f.call("pipeline.save", { project: f.project, yaml: `version: 1\nname: ${name}\n${inputs}steps:\n${waitStep}\n` });
+  use(await save("Ready to go"));
+  use(await save("Needs input", "inputs:\n  title: { type: string, required: true }\n"));
+  f.remote.text("/run Needs input");
+  await f.until(() => f.remote.sent.length === 2, "required inputs");
+  expect(f.remote.sent[1]?.text).toContain("needs inputs");
+  f.remote.text("/run Ready to go");
+  await f.until(() => f.remote.sent.length === 3, "start confirmation");
+  expect(use(await f.call("run.list", {})).items).toHaveLength(0);
+  f.tap("Start run");
+  await f.until(() => f.remote.feedback.length === 1, "start reply");
+  const run = use(await f.call("run.list", {})).items[0];
+  expect(run?.name).toBe("Ready to go");
+  f.tap("Start run", 2);
+  await f.until(() => f.remote.feedback.length === 2, "old start button");
+  expect(use(await f.call("run.list", {})).items).toHaveLength(1);
+  f.remote.text("/stop");
+  await f.until(() => f.remote.sent.some(({ text }) => text.startsWith("Confirm which run")), "stop confirmation");
+  const stop = f.remote.sent.findIndex(({ text }) => text.startsWith("Confirm which run"));
+  expect(use(await f.call("run.list", {})).items[0]?.state).toBe("waiting");
+  f.tap("Stop run", stop);
+  await f.until(() => f.remote.feedback.length === 3, "stop reply");
+  expect(use(await f.call("run.list", {})).items[0]?.state).toBe("stopped");
+  f.remote.text("/runs");
+  await f.until(() => f.remote.sent.some(({ text }) => text.includes("Last ended")), "recent runs");
+  expect(f.remote.sent.find(({ text }) => text.includes("Last ended"))?.text).toContain("Ready to go");
+  f.remote.text("/new");
+  await f.until(() => f.remote.sent.some(({ text }) => text.startsWith("Use /runs")), "supported commands");
+  expect(f.remote.sent.find(({ text }) => text.startsWith("Use /runs"))?.text.split("\n")).toHaveLength(1);
+  const entries = use(await f.call("system.audit", {})).items.filter(({ who }) => who.includes("Telegram"));
+  expect(entries.map(({ action }) => action)).toEqual(expect.arrayContaining(["start.now", "run.press"]));
+});
+
+test("Telegram routes agent choices, a numbered free reply, and a permission through the inbox", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  f.store.change((tx) => tx.table("logins").add({ id: id<"login">().parse(f.clock.newId()), agent: "claude", folder: "fixture-login", account: "Test" }));
+  const run = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Ask something", interaction: { notify: [telegram] } }');
+  const choice = id<"ask">().parse(f.clock.newId());
+  const question = id<"ask">().parse(f.clock.newId());
+  const permission = id<"ask">().parse(f.clock.newId());
+  const at = f.clock.now();
+  const events: AgentSpoolEvent[] = [
+    { is: "ready", number: 1, at },
+    { is: "asks", kind: "question", ask: choice, choices: ["Try", "Skip"], text: "**Pick one**", number: 2, at },
+    { is: "asks", kind: "question", ask: question, text: "Type something", number: 3, at },
+    { is: "asks", kind: "permission", ask: permission, text: "May I read the result?", number: 4, at },
+  ];
+  const launchVersion = run.launchVersion();
+  f.store.change((tx) => {
+    use(f.services.runs.apply(tx, run.run, { is: "admitted", attempt: run.attempt }));
+    for (const event of events) use(f.services.runs.apply(tx, run.run, { is: "agent", attempt: run.attempt, launchVersion, event: { is: "spool", event } }));
+  });
+  await f.until(() => f.remote.sent.length === 2, "agent questions");
+  const message = f.remote.sent[1];
+  if (!message) throw new Error("No agent question message");
+  expect(message.text).toContain("Agent: **Pick one**");
+  expect(message.text).toContain("Reply with 2:");
+  f.remote.text("allow", { replyTo: message.id });
+  await f.until(() => f.remote.sent.length === 3, "no permission by text");
+  expect(f.store.read((tx) => tx.table("asks").get(permission)?.state)).toBe("open");
+  f.remote.text("2: the reply", { replyTo: message.id });
+  f.tap("1. Skip", 1);
+  f.tap("3. Deny", 1);
+  await f.until(() => f.remote.feedback.length === 2, "choice and permission");
+  const rows = f.store.read((tx) => [choice, question, permission].map((id) => tx.table("asks").get(id)?.state));
+  expect(rows).toEqual(["answered", "answered", "answered"]);
+  const recorded = f.store.read((tx) =>
+    tx
+      .table("runs")
+      .get(run.run)
+      ?.facts.attempts[0]?.agent?.messages.map(({ text }) => text),
+  );
+  expect(recorded).toEqual(expect.arrayContaining(["the reply", "Skip"]));
+});
+
+test("Telegram buttons grant more work and finish interactive agent steps", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  f.store.change((tx) => tx.table("logins").add({ id: id<"login">().parse(f.clock.newId()), agent: "claude", folder: "fixture-login", account: "Test" }));
+  const run = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Check our work", interactive: true }');
+  const spool = (target: typeof run, how: "work_limit" | "normal") => {
+    const launchVersion = target.launchVersion();
+    return f.store.change((tx) => {
+      const at = f.clock.now();
+      const event = (event: AgentSpoolEvent) => use(f.services.runs.apply(tx, target.run, { is: "agent", attempt: target.attempt, launchVersion, event: { is: "spool", event } }));
+      use(f.services.runs.apply(tx, target.run, { is: "admitted", attempt: target.attempt }));
+      event({ is: "ready", number: 1, at });
+      const prompt = tx.table("runs").get(target.run)?.facts.attempts[0]?.agent?.command?.wire.id;
+      if (!prompt) throw new Error("No agent prompt.");
+      event({ is: "turn_began", number: 2, at, turn: 1, message: prompt });
+      event({ is: "turn_ended", number: 3, at, turn: 1, how, calls: { total: 1, open: [], failed: [] } });
+    });
+  };
+  spool(run, "work_limit");
+  await f.until(() => f.remote.sent.length === 2, "work limit");
+  f.tap("Allow more work");
+  await f.until(() => f.remote.feedback.length === 1, "more work decision");
+  expect(f.remote.feedback[0]?.text).toBe("Done.");
+  const next = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Review this", interactive: true }');
+  spool(next, "normal");
+  await f.until(() => f.remote.sent.length === 3, "finish interaction");
+  f.tap("Finish");
+  await f.until(() => f.remote.feedback.length === 2, "finish decision");
+  expect(f.remote.feedback[1]?.text).toBe("Done.");
+  const audit = use(await f.call("system.audit", {})).items.filter(({ who }) => who.includes("Telegram"));
+  expect(audit.map(({ action }) => action)).toEqual(expect.arrayContaining(["inbox.allow_more_work", "inbox.finish"]));
+});
+
+test("Telegram run success is opt-in and an approval includes its complete saved result", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const launched = await f.launch(`${lastStep}\n${waitStep.replace("Ship this?", "Review the result").replace(" }", ", show: [steps.ship.output] }")}`);
+  const executing = () => [...f.backend.executions.values()].find(({ spec }) => spec.run === launched.run)?.spec.execution;
+  await f.until(executing, "first step");
+  const execution = executing();
+  if (!execution) throw new Error("No first execution");
+  f.backend.end(execution, { success: true, output: "Entire result\nwith two lines" });
+  await f.until(() => f.remote.sent.length === 2, "approval with result");
+  expect(f.remote.sent[1]?.text).toContain("steps.ship.output\nEntire result\nwith two lines");
+  const ask = launched.ask();
+  if (!ask) throw new Error("No request");
+  use(await f.call("inbox.approve", { id: ask.id, basis: ask.basis, approve: true }));
+  await f.tick(8000);
+  expect(f.remote.sent).toHaveLength(2);
+  use(await f.call("notification.telegram_save", { projects: "all", notices: ["waiting", "succeeded"] }));
+  const next = await f.launch();
+  const open = next.ask();
+  if (!open) throw new Error("No request");
+  use(await f.call("inbox.approve", { id: open.id, basis: open.basis, approve: true }));
+  await f.until(() => f.remote.sent.length === 3, "successful ending");
+  expect(f.remote.sent[2]?.text).toContain("Run succeeded");
+});
+
+test("Telegram keeps its cursor after an idle poll", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const ignored = f.remote.text("Stranger", { account: 42 });
+  await f.until(() => f.remote.polled.at(-1) === ignored + 1, "skipped update cursor");
+  f.remote.idle();
+  await f.tick();
+  expect(f.remote.polled.at(-1)).toBe(ignored + 1);
+});
+
+test("Telegram numbers batched approvals and shows their facts", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  await f.launch(`${waitStep}\n${lastStep}`, { name: "First" });
+  await f.launch(waitStep, { name: "Second" });
+  await f.until(() => f.remote.sent.length === 2, "batched approvals");
+  const message = f.remote.sent[1];
+  expect(message?.text).toContain("1. Our project · First");
+  expect(message?.text).toContain("2. Our project · Second");
+  expect(message?.text).toContain("Started by: Sam");
+  expect(message?.text).toContain("Next: ship");
+  expect(message?.reply_markup.inline_keyboard.flat().map(({ text }) => text)).toEqual(["1. Approve", "1. Reject", "2. Approve", "2. Reject"]);
+});
+
+test("Telegram closes an approval answered while the bot is switched off", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const run = await f.launch();
+  await f.until(() => f.remote.sent.length === 2, "approval");
+  use(await f.call("notification.telegram_switch", { on: false }));
+  const ask = run.ask();
+  if (!ask) throw new Error("No approval");
+  use(await f.call("inbox.approve", { id: ask.id, basis: ask.basis, approve: true }));
+  use(await f.call("notification.telegram_switch", { on: true }));
+  await f.until(() => f.remote.edited.length === 1, "closed approval");
+  expect(f.remote.edited[0]?.text).toContain("This was already answered.");
+  expect(f.remote.edited[0]?.reply_markup.inline_keyboard).toEqual([]);
+});
+
+test("Telegram refuses a Stop confirmation for a run that has since ended", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const run = await f.launch();
+  f.remote.text("/stop");
+  await f.until(() => f.remote.sent.some(({ text }) => text.startsWith("Confirm which run")), "stop confirmation");
+  const confirmation = f.remote.sent.findIndex(({ text }) => text.startsWith("Confirm which run"));
+  const ask = run.ask();
+  if (!ask) throw new Error("No approval");
+  use(await f.call("inbox.approve", { id: ask.id, basis: ask.basis, approve: true }));
+  expect(use(await f.call("run.get", { id: run.run })).state).toBe("succeeded");
+  f.tap("Stop run", confirmation);
+  await f.until(() => f.remote.feedback.length === 1, "stale confirmation");
+  expect(f.remote.feedback[0]?.text).toContain("old");
+  expect(use(await f.call("run.get", { id: run.run })).state).toBe("succeeded");
+});
+
+test("Telegram keeps retrying timeouts, connection resets and non-JSON gateway errors", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  f.remote.sendError("timeout");
+  f.remote.text("/help");
+  await f.until(() => f.remote.sendTimes.length === 3, "two timeouts");
+  f.remote.sendError("reset");
+  await f.until(() => f.remote.sendTimes.length === 4, "reset");
+  f.remote.sendError("proxy");
+  await f.until(() => f.remote.sendTimes.length === 5, "gateway error");
+  expect((await f.status()).delivery).toBeUndefined();
+  f.remote.sendError(0);
+  await f.until(() => f.remote.sent.length === 2, "reply after reconnecting");
+});
+
+test("Telegram resumes a delivery aborted by the lock", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  f.remote.holdSend();
+  f.remote.text("/help");
+  await f.until(() => f.remote.sendTimes.length === 2, "in-flight request");
+  let locked = true;
+  f.services.system.locked = () => (locked ? "Test lock" : undefined);
+  f.store.change((tx) => tx.events.add({ at: f.clock.now(), about: {}, is: "changed", data: { what: "system" } }));
+  await f.tick();
+  expect(f.remote.sent).toHaveLength(1);
+  locked = false;
+  f.store.change((tx) => tx.events.add({ at: f.clock.now(), about: {}, is: "changed", data: { what: "system" } }));
+  await f.tick(minute);
+  await f.until(() => f.remote.sent.length === 2, "delivery after the lock clears");
+});
+
+test("Telegram saves preferences and replaces the token after selected projects disappear", async () => {
+  const f = await fixture();
+  const deleted = use(await f.call("project.save", { name: "Deleted" })).id;
+  const archived = use(await f.call("project.save", { name: "Archived" })).id;
+  const projects = [f.project, deleted, archived];
+  use(await f.call("notification.telegram_save", { token: f.token, projects, notices: ["failed"] }));
+  use(await f.call("project.delete", { id: archived }));
+  f.store.change((tx) => tx.table("projects").remove(deleted));
+  expect((await f.status()).projects).toEqual([f.project]);
+  use(await f.call("notification.telegram_save", { token: `10001:${f.clock.secret()}`, projects, notices: ["unclear"] }));
+  expect(await f.status()).toMatchObject({ projects: [f.project], notices: ["unclear"], saved: true });
+});
+
+test("Telegram paginates /runs and /stop", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  use(await f.call("notification.telegram_save", { projects: "all", notices: [] }));
+  const oldest = await f.launch(waitStep, { name: "First active run" });
+  for (let i = 0; i < 8; i++) await f.launch(waitStep, { name: `Another run ${i}` });
+  f.remote.text("/runs");
+  await f.until(() => f.remote.sent.length === 2, "first page");
+  expect(f.remote.sent[1]?.text).toContain("/runs 2");
+  f.remote.text("/runs 2");
+  await f.until(() => f.remote.sent.length === 3, "second page");
+  expect(f.remote.sent[2]?.text).toContain("First active run");
+  f.remote.text("/stop");
+  await f.until(() => f.remote.sent.length === 4, "stop page");
+  expect(f.remote.sent[3]?.text).toContain("/stop 2");
+  f.remote.text("/stop 2");
+  await f.until(() => f.remote.sent.length === 5, "second stop page");
+  f.tap("Stop run");
+  await f.until(() => f.remote.feedback.length === 1, "stop reply");
+  expect(use(await f.call("run.get", { id: oldest.run })).state).toBe("stopped");
+});
+
+test("Telegram reports no runs when the last one ends while /stop is being prepared", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const run = await f.launch();
+  const ask = run.ask();
+  if (!ask) throw new Error("No approval");
+  const handle = f.services.door.handle;
+  f.services.door.handle = async (who, action, data, request) => {
+    if (action === "run.get" && who.caller?.entry === "telegram") use(await f.call("inbox.approve", { id: ask.id, basis: ask.basis, approve: true }));
+    return handle(who, action, data, request);
+  };
+  f.remote.text("/stop");
+  await f.until(() => f.remote.sent.length === 2, "stop response");
+  expect(f.remote.sent[1]?.text).toBe("No runs to stop.");
+});
+
+async function waitForWorker(check: () => unknown, label: string) {
+  for (let i = 0; i < 350; i++) {
+    if (await check()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error(`Did not see ${label}`);
+}
+
+async function withCrashWorker(f: Awaited<ReturnType<typeof fixture>>, ask?: { id: string; basis: string }) {
+  const { root, cookie, now } = await f.handOff();
+  const api = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (request) =>
+      f.remote.fetch(request.url, {
+        body: await request.text(),
+        signal: request.signal,
+      }),
+  });
+  cleanups.push(() => api.stop(true));
+  const arm = join(root, "arm");
+  let time = now;
+
+  return async (point?: Point, appFirst = false, waitForReady = true) => {
+    if (point) writeFileSync(arm, point);
+    const messages: unknown[] = [];
+    const crashTests = join(import.meta.dir, "../../../tests/crash");
+    const child = Bun.spawn([process.execPath, "--preload", join(crashTests, "point.ts"), join(crashTests, "telegram-worker.ts")], {
+      env: {
+        ...process.env,
+        RUNVO_C1_ARM: arm,
+        RUNVO_TEST_TELEGRAM_ROOT: root,
+        RUNVO_TEST_TELEGRAM_REMOTE: api.url.href,
+        RUNVO_TEST_TELEGRAM_COOKIE: cookie,
+        RUNVO_TEST_TELEGRAM_TIME: String(time),
+        RUNVO_TEST_TELEGRAM_ASK: ask?.id,
+        RUNVO_TEST_TELEGRAM_BASIS: ask?.basis,
+        RUNVO_TEST_TELEGRAM_HOLD_APP: point && ask ? "yes" : undefined,
+        RUNVO_TEST_TELEGRAM_APP_FIRST: appFirst ? "yes" : undefined,
+      },
+      ipc(message) {
+        messages.push(message);
+      },
+      stderr: "inherit",
+    });
+    time += 30_000;
+    cleanups.push(async () => {
+      child.kill("SIGKILL");
+      await child.exited;
+    });
+    if (!waitForReady) return { url: "", messages, child };
+    await waitForWorker(() => messages.length || child.exitCode !== null || child.signalCode !== null, "crash worker start");
+    const url = messages[0];
+    if (typeof url !== "string") throw new Error("Crash worker didn't start.");
+    return { url, messages, child };
+  };
+}
+
+test.each(["server.telegram_before_answer", "server.telegram_answer_saved"] as const)(
+  "row 64 kills the worker at %s while approval is in flight from both channels",
+  async (point) => {
+    const f = await fixture();
+    f.start();
+    await f.pair();
+    const run = await f.launch(`${waitStep}\n${lastStep}`);
+    await f.until(() => f.remote.sent.length === 2, "approval");
+    const ask = run.ask();
+    if (!ask) throw new Error("No approval");
+    const boot = await withCrashWorker(f, ask);
+    const first = await boot(point);
+    const app = fetch(first.url, { method: "POST" }).catch(() => undefined);
+    await waitForWorker(() => first.messages.includes("app waiting"), "app request in flight");
+    f.tap("Approve");
+    await first.child.exited;
+    expect(first.child.signalCode).toBe("SIGKILL");
+    expect(await app).toBeUndefined();
+
+    const before = point === "server.telegram_before_answer";
+    const second = await boot(undefined, before);
+    expect(await (await fetch(second.url, { method: "POST" })).json()).toMatchObject({ ok: before });
+    await waitForWorker(() => f.remote.feedback.length === 1, "Telegram acknowledgement after SIGKILL");
+    expect(f.remote.feedback[0]?.text).toBe(before ? "This was already answered." : "Done.");
+    await waitForWorker(async () => (await (await fetch(second.url)).json()).launches === 1, "one follower launch");
+    await f.tick();
+    expect(await (await fetch(second.url)).json()).toEqual({ launches: 1, answer: "approved" });
+  },
+  10_000,
+);
+
+test.each(["server.telegram_before_send", "server.telegram_sent"] as const)(
+  "Telegram survives SIGKILL at %s",
+  async (point) => {
+    const f = await fixture();
+    f.start();
+    await f.pair();
+    const boot = await withCrashWorker(f);
+    for (let i = 0; i < 2; i++) {
+      if (i === 1 && point === "server.telegram_sent") break;
+      const { child } = await boot(point, false, i === 0);
+      if (i === 0) f.remote.text("/help");
+      await child.exited;
+      expect(child.signalCode).toBe("SIGKILL");
+    }
+    expect(f.remote.sent).toHaveLength(point === "server.telegram_sent" ? 2 : 1);
+    await boot();
+    await waitForWorker(() => f.remote.sent.length === (point === "server.telegram_sent" ? 3 : 2), "reply after SIGKILL");
+  },
+  10_000,
+);
+
+test("A reply to the first copy still answers the question after Telegram loses the send response", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  f.store.change((tx) => tx.table("logins").add({ id: id<"login">().parse(f.clock.newId()), agent: "claude", folder: "fixture-login", account: "Test" }));
+  const run = await f.launch('  - { id: agent, type: agent, agent: claude, prompt: "Ask something" }');
+  const ask = id<"ask">().parse(f.clock.newId());
+  const at = f.clock.now();
+  const launchVersion = run.launchVersion();
+  f.remote.sendError("lost response");
+  f.store.change((tx) => {
+    use(f.services.runs.apply(tx, run.run, { is: "admitted", attempt: run.attempt }));
+    const events: AgentSpoolEvent[] = [
+      { is: "ready", number: 1, at },
+      { is: "asks", kind: "question", ask, text: "Type something", number: 2, at },
+    ];
+    for (const event of events) use(f.services.runs.apply(tx, run.run, { is: "agent", attempt: run.attempt, launchVersion, event: { is: "spool", event } }));
+  });
+  await f.until(() => f.remote.sent.length === 2, "first copy");
+  f.remote.sendError(0);
+  await f.until(() => f.remote.sent.length === 3, "second copy");
+  const [first, second] = f.remote.sent.slice(1);
+  if (!first || !second) throw new Error("Missing copies");
+  f.remote.text("my answer", { replyTo: first.id });
+  await f.until(() => f.remote.edited.length === 2, "both copies edited");
+  expect(f.remote.edited.map(({ message_id }) => message_id).sort()).toEqual([first.id, second.id].sort());
+  expect(f.remote.edited.every(({ text }) => text.includes("This was already answered."))).toBe(true);
+  expect(f.store.read((tx) => tx.table("asks").get(ask)?.state)).toBe("answered");
+  f.jump(24 * 60 * minute);
+  await f.tick();
+  await f.until(() => f.store.read((tx) => tx.table("telegram_questions").find({ ask })).length === 0, "closed question delivery expires");
+});
+
+test("Telegram preserves the reason and step from the ending that queued the notice", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const run = await f.launch(lastStep);
+  f.store.change((tx) => {
+    use(f.services.runs.apply(tx, run.run, { is: "refused", attempt: run.attempt, again: false, reason: "Original failure" }));
+    const table = tx.table("runs");
+    const saved = table.get(run.run);
+    if (!saved) throw new Error("No run");
+    table.replace(saved, { ...saved, facts: { ...saved.facts, attempts: [] } });
+  });
+  await f.until(() => f.remote.sent.length === 2, "original ending");
+  expect(f.remote.sent[1]?.text).toContain(" · ship\nRun failed\nOriginal failure");
+});

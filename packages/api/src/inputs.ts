@@ -1,5 +1,20 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
-import { buttonName, id, knowledgeKind, memoryState, memoryText, modelLevels, runState, savedAgentDefinition, skillFile, stepName, toolName, values, webhookEndings } from "@runvo/core";
+import {
+  buttonName,
+  id,
+  knowledgeKind,
+  memoryState,
+  memoryText,
+  modelLevels,
+  runState,
+  savedAgentDefinition,
+  skillFile,
+  stepName,
+  telegramNotices,
+  toolName,
+  values,
+  webhookEndings,
+} from "@runvo/core";
 import { z } from "zod";
 import type { Outputs } from "./views";
 
@@ -172,6 +187,20 @@ export const inputs = {
   "notification.webhook_switch": z.strictObject({ project, id: z.uuid(), on: z.boolean() }),
   "notification.webhook_delete": z.strictObject({ project, id: z.uuid() }),
   "notification.webhook_test": z.strictObject({ project, id: z.uuid() }),
+  "notification.telegram_status": none,
+  "notification.telegram_save": z.strictObject({
+    token: z
+      .string()
+      .trim()
+      .regex(/^\d{1,20}:[A-Za-z0-9_-]{20,100}$/)
+      .optional(),
+    projects: z.union([z.literal("all"), z.array(project).max(1000)]),
+    notices: z.array(z.enum(telegramNotices)).max(telegramNotices.length),
+  }),
+  "notification.telegram_switch": z.strictObject({ on: z.boolean() }),
+  "notification.telegram_remove": none,
+  "notification.telegram_unlink": none,
+  "notification.telegram_test": none,
   "notification.status": z.strictObject({ device: z.uuid() }),
   "notification.prepare": none,
   "notification.enable": z.strictObject({

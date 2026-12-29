@@ -22,6 +22,8 @@ import { jobsOfServices } from "../jobs";
 import { launchMemories, memorySnapshot } from "../knowledge";
 import { ageKnowledge, fittingKnowledge } from "../knowledge/tools";
 import { sendPush } from "../notifications";
+import { sendTelegram } from "../notifications/telegram/messages";
+import { handleTelegramUpdate } from "../notifications/telegram/updates";
 import { sendWebhook } from "../notifications/webhooks";
 import { sendAllowedImages } from "../pipelines";
 import { DAY_MS, isPinned, syncPins, tidyUp } from "../retention";
@@ -43,6 +45,8 @@ const LEASE_SECONDS = 10;
 const PLACES = 50;
 const AT_ONCE: Taken["job"]["do"][] = [
   "push",
+  "telegram_message",
+  "telegram_update",
   "look_again",
   "pick_model",
   "expire_resume",
@@ -668,6 +672,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     });
   }
 
+  const telegramSending = new Set<string>();
   async function perform({ run, job, key, tries }: Taken, task: Task): Promise<void> {
     switch (job.do) {
       case "explain_failure":
@@ -680,6 +685,17 @@ export function makeWork(ports: Ports, all: () => Services) {
       }
       case "webhook":
         return sendWebhook(ports, job, task);
+      case "telegram_update":
+        return handleTelegramUpdate(ports, all(), job.update, task);
+      case "telegram_message": {
+        if (telegramSending.has(job.message)) return task.again(TICK);
+        telegramSending.add(job.message);
+        try {
+          return await sendTelegram(ports, job.message, task, () => life.over || all().system.locked() !== undefined, job.expire);
+        } finally {
+          telegramSending.delete(job.message);
+        }
+      }
       case "push":
         return sendPush(ports, job.batch, task);
       case "pick_model":

@@ -2,6 +2,8 @@ import { ok, type PushItem, type PushNotice, refuse, notificationRules as rules,
 import type { Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Handles } from "../interfaces";
 import { unfinished } from "../projects";
+import { telegramAsk } from "./telegram/messages";
+import { telegramSettings } from "./telegram/settings";
 import { runWebhook, webhookHandlers } from "./webhooks";
 
 const KEY = "push_vapid";
@@ -39,6 +41,7 @@ function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushI
 
 export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Row<"runs">) {
   if (standby(tx)) return;
+  if (run) telegramAsk(tx, clock, ask, run);
   if (run && unfinished(run.state) && ask.attempt && rules.waits(ask.state, ask.until, clock.now())) {
     const others = tx.table("asks").find({ run: run.id, state: "open" });
     if (!others.some((row) => row.id !== ask.id && row.attempt && rules.waits(row.state, row.until, clock.now()))) runWebhook(tx, clock, run, "waiting");
@@ -65,6 +68,7 @@ export function notificationHandlers(ports: Ports, session: string): Handles<"no
   };
   const signedOut = () => refuse("signed_out", "Please sign in.");
   return {
+    ...telegramSettings(ports),
     ...webhookHandlers(ports, session),
     async "notification.status"(_who, { device }) {
       return store.read((tx) => {

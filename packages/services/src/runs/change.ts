@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type AgentName, type AskId, type Attempt, type AttemptId, type ExecutionId, id, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
 import { askNotification, failureNotification } from "../notifications";
+import { telegramClosed } from "../notifications/telegram/messages";
 import { unfinished } from "../projects";
 import { syncPins } from "../retention";
 import { saveRun } from "./ending";
@@ -87,6 +88,7 @@ function closeAsk(tx: Tx, clock: Clock, ask: AskId, state: "answered" | "expired
   const row = tx.table("asks").get(ask);
   if (row?.state !== "open") return;
   tx.table("asks").replace(row, { ...row, state });
+  telegramClosed(tx, clock, ask);
   tx.events.add({ at: clock.now(), about: { ...(row.run && { run: row.run }), ...(row.project && { project: row.project }) }, is: "asks", data: null });
 }
 
@@ -202,12 +204,14 @@ function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
         ...(approval?.by && { by: approval.by }),
         ...(approval?.at !== undefined && { at: approval.at }),
       });
+      telegramClosed(tx, clock, before.id);
       tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "asks", data: null });
     }
   }
   for (const ask of tx.table("asks").find({ run: run.id, state: "open" })) {
     if (current.some((attempt) => attempt.id === ask.attempt)) continue;
     tx.table("asks").replace(ask, { ...ask, state: "cancelled" });
+    telegramClosed(tx, clock, ask.id);
     tx.events.add({ at: clock.now(), about: { run: run.id, project: run.project }, is: "asks", data: null });
   }
 }

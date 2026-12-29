@@ -1,7 +1,9 @@
-import { type Action, type AgentEvent, type AskId, accessRules, type Caller, id, notificationRules, ok, type Result, refuse } from "@runvo/core";
+import { type Action, type AgentEvent, type AskId, accessRules, type Caller, id, notificationRules, ok, type RequestId, type Result, reached, refuse } from "@runvo/core";
 import type { Row } from "@runvo/ports";
 import type { Inbox, Make } from "../interfaces";
 import { askNotification } from "../notifications";
+import { telegramChange } from "../notifications/telegram/decisions";
+import { telegramClosed } from "../notifications/telegram/messages";
 
 const PAGE = 50;
 /** Characters of a question in a list. */
@@ -12,8 +14,9 @@ type Answer = Extract<AgentEvent, { ask: unknown }>;
 
 export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
   /** The first valid answer counts. It becomes a message for the agent in the same transaction. */
-  function answer(who: Caller, action: Action, ask: AskId, kinds: Kind[], event: Exclude<Answer, { is: "decision_taken" }>, basis?: string): Result<null> {
-    return store.change((tx) => {
+  function answer(who: Caller, action: Action, ask: AskId, kinds: Kind[], request: RequestId, event: Exclude<Answer, { is: "decision_taken" }>, basis?: string): Result<null> {
+    if (who.entry === "telegram") reached("server.telegram_before_answer");
+    const result = telegramChange(store, clock, who, request, action, ask, (tx) => {
       const row = tx.table("asks").get(ask);
       const owner = tx.table("users").find()[0]?.id;
       if (!row || !kinds.includes(row.kind)) return refuse("not_found", "There is no such question.");
@@ -30,6 +33,8 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
       tx.table("asks").replace(now, { ...now, by: who.actor, at: clock.now() });
       return ok(null);
     });
+    if (result.ok && who.entry === "telegram") reached("server.telegram_answer_saved");
+    return result;
   }
 
   return {
@@ -60,6 +65,7 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
       const row = tx.table("asks").get(id);
       if (!row || row.state !== "open") return;
       tx.table("asks").replace(row, { ...row, state: why });
+      telegramClosed(tx, clock, id);
       tx.events.add({ at: clock.now(), about: { ...(row.run && { run: row.run }), ...(row.project && { project: row.project }) }, is: "asks", data: null });
     },
     async "inbox.list"(who, { project, next, focus, group }) {
@@ -116,16 +122,16 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
         return ok({ message: row.parts.message, shown: row.parts.results });
       });
     },
-    async "inbox.approve"(who, { id, approve, comment, basis }) {
-      return store.change((tx) => {
+    async "inbox.approve"(who, { id, approve, comment, basis }, request) {
+      if (who.entry === "telegram") reached("server.telegram_before_answer");
+      const decided = telegramChange(store, clock, who, request, "inbox.approve", id, (tx) => {
         const row = tx.table("asks").get(id);
         if (!row || row.kind !== "approval") return refuse("not_found", "There is no such approval.");
         const owner = tx.table("users").find()[0]?.id;
         if (!owner || accessRules.can(who, "inbox.approve", { owner }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
           return refuse("not_allowed", "You can't decide this approval.");
         if (row.basis !== basis) return refuse("changed_meanwhile", "This approval changed. Open it again.");
-        if (row.state === "answered")
-          return row.answer === (approve ? "approved" : "rejected") && row.comment === comment ? ok(null) : refuse("changed_meanwhile", "This approval was already decided.");
+        if (row.state === "answered") return refuse("changed_meanwhile", "This was already answered.");
         if (row.state !== "open" || !row.run || !row.attempt) return refuse("changed_meanwhile", "This approval is closed.");
         if (row.until !== undefined && clock.now() >= row.until) {
           all().runs.apply(tx, row.run, { is: "approval_expired", attempt: row.attempt });
@@ -134,18 +140,20 @@ export const makeInbox: Make<Inbox> = ({ store, clock }, all) => {
         const result = all().runs.apply(tx, row.run, { is: "approval_decided", attempt: row.attempt, approve, by: who.actor, ...(comment !== undefined && { comment }) });
         return result.ok ? ok(null) : result;
       });
+      if (decided.ok && who.entry === "telegram") reached("server.telegram_answer_saved");
+      return decided;
     },
-    async "inbox.answer"(who, { id: ask, text }) {
-      return answer(who, "inbox.answer", ask, ["question", "finish"], { is: "answer", ask, text });
+    async "inbox.answer"(who, { id: ask, text }, request) {
+      return answer(who, "inbox.answer", ask, who.entry === "telegram" ? ["question"] : ["question", "finish"], request, { is: "answer", ask, text });
     },
-    async "inbox.permit"(who, { id: ask, allow, basis }) {
-      return answer(who, "inbox.permit", ask, ["permission"], { is: "permission", ask, allow }, basis);
+    async "inbox.permit"(who, { id: ask, allow, basis }, request) {
+      return answer(who, "inbox.permit", ask, ["permission"], request, { is: "permission", ask, allow }, basis);
     },
-    async "inbox.allow_more_work"(who, { id: ask, goOn }) {
-      return answer(who, "inbox.allow_more_work", ask, ["work_limit"], { is: "work", ask, goOn });
+    async "inbox.allow_more_work"(who, { id: ask, goOn }, request) {
+      return answer(who, "inbox.allow_more_work", ask, ["work_limit"], request, { is: "work", ask, goOn });
     },
-    async "inbox.finish"(who, { id: ask }) {
-      return answer(who, "inbox.finish", ask, ["finish"], { is: "finish", ask });
+    async "inbox.finish"(who, { id: ask }, request) {
+      return answer(who, "inbox.finish", ask, ["finish"], request, { is: "finish", ask });
     },
   };
 };

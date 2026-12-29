@@ -339,9 +339,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       return ok(
         store.read((tx) => {
           const rows = tx.table("audit").find({}, { limit: PAGE + 1, ...(next && { next }) });
-          const items = rows
-            .slice(0, PAGE)
-            .map((row) => ({ at: row.at, who: row.key === undefined ? nameOf(tx, row.by) : `${nameOf(tx, row.by)}, key "${row.key}"`, action: row.action, about: row.about }));
+          const items = rows.slice(0, PAGE).map((row) => ({
+            at: row.at,
+            who: row.key !== undefined ? `${nameOf(tx, row.by)}, key "${row.key}"` : row.entry === "telegram" ? `${nameOf(tx, row.by)} (Telegram)` : nameOf(tx, row.by),
+            action: row.action,
+            about: row.about,
+          }));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
