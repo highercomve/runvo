@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type ExecutionId, id, type LogLine, type Point } from "@runvo/core";
 import type { LaunchSpec } from "../../packages/protocol/src";
 import { closeOpenLabs, docker, Lab, labs, until, value } from "./lab";
@@ -302,6 +302,8 @@ row("row 39 · a copied installation cannot start on the same Docker", () =>
     if (process.env.RUNVO_C1_MUTATION === "copy-guard") {
       writeFileSync(copied, readFileSync(original, "utf8").replace('if [ "$home" != "$ROOT" ]; then', "if false; then"));
     } else copyFileSync(original, copied);
+    mkdirSync(join(copy, "docker"));
+    copyFileSync(join(dirname(original), "docker/backup-folder.sh"), join(copy, "docker/backup-folder.sh"));
     cpSync(lab.env.RUNVO_STATE_DIR, join(copy, ".runvo"), { recursive: true });
     writeFileSync(join(copy, ".runvo.env"), `RUNVO_INSTALLATION=${lab.installation}\n`);
     // A fall-through to compose cannot start services: this fixture has no compose file.

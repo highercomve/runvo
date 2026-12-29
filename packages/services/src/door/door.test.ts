@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Operations } from "@runvo/api";
 import type { Action, Caller, ok as Ok, RequestId, UserId } from "@runvo/core";
-import { ok } from "@runvo/core";
+import { accessRules, ok } from "@runvo/core";
 import { fakeClock, fakeStore } from "@runvo/fakes";
 import type { Ports } from "@runvo/ports";
 import { makeServices } from "..";
@@ -117,6 +117,9 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "system.free_up_space": { id, basis: "1" },
   "system.settings": {},
   "system.save_settings": {},
+  "system.backups": {},
+  "system.backup_settings": { frequency: "daily", hour: 4, timeZone: "UTC", limitBytes: 2000000000 },
+  "system.backup_now": {},
   "system.backup": {},
   "system.standby": {},
   "system.go_live": { confirmOriginalOff: true },
@@ -323,4 +326,33 @@ test("subscription usage is available in the app and refused for keys and servic
     expect(code(await door.handle({ ...app, caller }, "agent.usage", { login: id }))).toBe("not_allowed");
     expect(code(await door.handle({ ...app, caller }, "agent.refresh_usage", { login: id, refresh: "now" }))).toBe("not_allowed");
   }
+});
+
+test("backup actions require a signed-in owner and take no filenames", async () => {
+  const w = await start();
+  const visitor = w.visitor(w.owner);
+  const caller: Caller = { actor: { user: w.owner }, entry: "cli", key: { id: "key", name: "Program", projects: "all", may: "read" } };
+  for (const action of ["system.backups", "system.backup_settings", "system.backup_now"] as const) {
+    expect(accessRules.can({ actor: { service: "main_agent", id: "agent", setUpBy: w.owner }, entry: "main_agent" }, action, { owner: w.owner })).toBe("no");
+    expect(code(await w.door.handle({ ...visitor, caller }, action, good[action], request(1)))).toBe("not_allowed");
+    expect(code(await w.door.handle({ listener: "local", address: "1.1.1.1", caller: { actor: { service: "app", id: "agent" }, entry: "app" } }, action, good[action], request(1)))).toBe(
+      "not_allowed",
+    );
+    expect(code(await w.door.handle(visitor, action, { ...good[action], path: "../app.db" }, request(1)))).toBe("invalid");
+  }
+  expect(code(await w.door.handle(visitor, "system.backups", {}))).toBe("ok");
+  expect(code(await w.door.handle(visitor, "system.backup_settings", good["system.backup_settings"], request(2)))).toBe("ok");
+  expect(w.audit().some((row) => row.action === "system.backup_settings" && row.allowed)).toBe(true);
+});
+
+test("every completed Back up now request is audited once, including early refusals", async () => {
+  const w = await start();
+  const visitor = w.visitor(w.owner);
+  for (const id of [1, 1, 2]) {
+    expect(await w.door.handle(visitor, "system.backup_now", {}, request(id))).toMatchObject({ ok: false, problems: [{ text: "The backup folder is not configured." }] });
+  }
+  expect(w.audit().filter((row) => row.action === "system.backup_now")).toMatchObject([
+    { allowed: false, about: "The backup folder is not configured." },
+    { allowed: false, about: "The backup folder is not configured." },
+  ]);
 });

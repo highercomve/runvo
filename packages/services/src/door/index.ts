@@ -10,7 +10,7 @@ const DAY = 24 * 60 * 60_000;
 const OPEN: readonly Action[] = ["person.set_up", "person.sign_in", "system.status"];
 
 /** What still works while the app is locked (CONTRACTS 11.2): looking, signing in and out, and a backup. */
-const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign_in", "person.sign_out", "notification.disable", "system.backup"];
+const WHILE_LOCKED: readonly Action[] = [...READS, "person.set_up", "person.sign_in", "person.sign_out", "notification.disable", "system.backup", "system.backup_now"];
 
 /** Kept instead of the answer with a new key, which is shown once and never stored. */
 const KEY_SHOWN = refuse("changed_meanwhile", "This key was already made and is shown only once. Revoke it and make a new one.");
@@ -139,6 +139,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
       button === "explain_failure" ||
       button === "stop_explanation" ||
       button === "fix_failure" ||
+      action.startsWith("system.backup") ||
       action === "system.space_to_free" ||
       action === "system.free_up_space" ||
       action.startsWith("notification.") ||
@@ -205,14 +206,26 @@ export const makeDoor: Make<Door> = (ports, all) => {
         action === "agent.archive" ||
         action === "agent.delete" ||
         action === "system.free_up_space" ||
+        action === "system.backup_settings" ||
         (action === "run.press" && "button" in input && (input.button === "explain_failure" || input.button === "fix_failure"));
-      if (!audited || !result.ok) record(caller, action, input, true);
-      store.change((tx) =>
+      const manualBackup = action === "system.backup_now" || action === "system.backup";
+      if (!manualBackup && (!audited || !result.ok)) record(caller, action, input, true);
+      store.change((tx) => {
+        if (manualBackup)
+          tx.table("audit").add({
+            id: clock.newId(),
+            at: clock.now(),
+            by: caller.actor,
+            entry: caller.entry,
+            action,
+            allowed: result.ok,
+            about: result.ok ? "" : (result.problems[0]?.text ?? ""),
+          });
         tx.table("requests").replace(begun, {
           ...begun,
           answer: shownOnce(action, result) ? KEY_SHOWN : action === "notification.webhook_save" && result.ok ? ok({}) : result,
-        }),
-      );
+        });
+      });
       return result;
     })().finally(() => running.delete(id));
     running.set(id, {

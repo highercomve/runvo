@@ -42,11 +42,17 @@ You can run more than one Runvo installation on the same Docker host. Each gets 
 
 ## Back up and restore
 
-Run `./backup` to save this installation in `backups/`, or `./backup <folder>` to choose a folder. The command works while Runvo is running or stopped and reports whether the file is sealed. Keep the file and your recovery key somewhere safe.
+Open **Backups** from the overview to see the last attempt, disk space, and the command to restore each file. Runvo backs up daily at 04:00 in your time zone once you confirm a recovery key. Choose **Off**, **Daily**, or **Weekly on Monday**, or use **Back up now**. Runvo catches up once after downtime and skips writing another archive when the contents are the same.
 
-Backups include the skills saved in the app. They leave out agent logins and the runner’s `agent-shared` cache.
+Backups are compressed with zstd, checked and saved in `backups/` beside the installation. Runvo keeps the newest three automatic backups and one from each of the previous two weeks when available. The automatic limit is 2 GB by default and at most one tenth of the disk’s free space. If the newest automatic backup alone exceeds the limit, Runvo keeps it and pauses automatic backups. The overview links to a failed or overdue backup. Devices with notifications enabled get one alert while the problem persists.
 
-To restore, use a fresh copy of the project folder and run `./setup --from <backup-file>`. Enter the recovery key when asked. For a backup without a seal, read the warning before continuing. Then run `./start`. The restored copy starts in standby, so it cannot start steps or schedules yet. Turn off the original with `./setup stop <installation-id>`, then open **Go live** in the restored copy and confirm the original is off.
+To put the folder on another disk, create the directory and run `./setup backup-folder /path/to/backups`, then `./start` to use it. The server gets access to that directory. Existing backup files stay where they are. For an older shell backup already in the chosen folder, give Runvo read access with `sudo chgrp 2000 -- /path/to/backup.rvb && chmod g+r -- /path/to/backup.rvb` if the page shows “Seal unknown.”
+
+Run `./backup` to save to `backups/`, or `./backup <folder>` to choose a destination for that command. It works while Runvo is running or stopped and reports whether the file is sealed. After a successful update, `./update` keeps its newest three backups in the configured folder. Runvo keeps manual backups until you remove them.
+
+Backups include the skills saved in the app. They leave out agent logins and the runner’s `agent-shared` cache. Keep the backup file and your recovery key somewhere safe.
+
+To restore, copy the file to a fresh Runvo folder and run the command from **Backups**, or use `./setup --from <backup-file>`. Enter the recovery key when asked. For a backup without a seal, read the warning before continuing. Then run `./start`. The restored copy starts in standby, with schedules and automatic backups paused. Turn off the original with `./setup stop <installation-id>`, then open **Go live** in the restored copy and confirm the original is off.
 
 ## Steps and the internet
 

@@ -60,7 +60,7 @@ describe("system backup, standby and go live", () => {
   test("system.backup works even when the app is locked and passes backup details back", async () => {
     const w = makeWorld();
     await w.services.system.lock("mismatch");
-    const res = await w.services.door.handle({ caller: w.owner, listener: "local", address: "127.0.0.1" }, "system.backup", {}, "req-backup-1" as RequestId);
+    const res = await w.services.door.handle({ caller: w.owner, listener: "local", address: "127.0.0.1", session: "owner-session" }, "system.backup", {}, "req-backup-1" as RequestId);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.value.sealed).toBe(true);

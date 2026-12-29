@@ -26,6 +26,7 @@ describe("setup and start guards", () => {
       cpSync(join(REPO, "start"), join(base, "start"));
       cpSync(join(REPO, "setup"), join(base, "setup"));
       cpSync(join(REPO, "docker/agent-home.sh"), join(base, "docker/agent-home.sh"));
+      cpSync(join(REPO, "docker/backup-folder.sh"), join(base, "docker/backup-folder.sh"));
       chmodSync(join(base, "start"), 0o755);
       chmodSync(join(base, "setup"), 0o755);
       expect(Bun.spawnSync([join(base, "setup")], { env: { ...process.env, RUNVO_SKIP_DOCKER: "1" } }).exitCode).toBe(0);
@@ -71,6 +72,7 @@ describe("setup and start guards", () => {
       mkdirSync(copied, { recursive: true });
       cpSync(join(REPO, "setup"), join(first, "setup"));
       cpSync(join(REPO, "docker/agent-home.sh"), join(first, "docker/agent-home.sh"));
+      cpSync(join(REPO, "docker/backup-folder.sh"), join(first, "docker/backup-folder.sh"));
       cpSync(join(REPO, "start"), join(first, "start"));
       chmodSync(join(first, "setup"), 0o755);
       chmodSync(join(first, "start"), 0o755);
@@ -83,6 +85,7 @@ describe("setup and start guards", () => {
 
       cpSync(join(first, "setup"), join(copied, "setup"));
       cpSync(join(first, "docker/agent-home.sh"), join(copied, "docker/agent-home.sh"));
+      cpSync(join(first, "docker/backup-folder.sh"), join(copied, "docker/backup-folder.sh"));
       cpSync(join(first, "start"), join(copied, "start"));
       cpSync(join(first, ".runvo.env"), join(copied, ".runvo.env"));
       mkdirSync(join(copied, ".runvo"), { recursive: true });
@@ -200,6 +203,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
 
       const envFile1 = join(install1, ".runvo.env");
       const env1 = parseEnv(envFile1);
+      expect(env1.RUNVO_BACKUP_FOLDER).toBe(`'${join(install1, "backups")}'`);
       expect(env1.RUNVO_TOOL_GH_IMAGE).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(env1.RUNVO_TOOL_GLAB_IMAGE).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(env1.RUNVO_HELPER_IMAGE).toMatch(/^sha256:/);
@@ -229,6 +233,12 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
         }
       }
       expect(start1.exitCode).toBe(0);
+      const serverId = Bun.spawnSync(["docker", "compose", "-p", env1.RUNVO_PROJECT ?? "", "-f", compose1, "--env-file", envFile1, "ps", "-q", "server"])
+        .stdout.toString()
+        .trim();
+      const binds = Bun.spawnSync(["docker", "inspect", "-f", '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source .Destination}}{{end}}{{end}}', serverId]);
+      expect(binds.exitCode).toBe(0);
+      expect(binds.stdout.toString().trim()).toBe(`${join(install1, "backups")} /backups`);
       expect(start1.stdout.toString()).toContain("Runvo is running at http://localhost:");
       expect(start1.stdout.toString()).toContain("./start logs server");
 
