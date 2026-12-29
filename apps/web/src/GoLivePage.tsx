@@ -87,6 +87,7 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
                 Nothing runs until you go live.
                 {view.value.backupAt !== undefined ? ` Backup from ${new Date(view.value.backupAt).toLocaleString()}.` : ""}
               </p>
+              <p>Sign in to the main agent again on the Agents page to continue chatting.</p>
               {view.value.recoveryMissing ? <p className="font-medium">Restored without the recovery key. Secrets and connections must be entered again.</p> : null}
             </div>
 

@@ -122,11 +122,12 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
     for (const wake of wakes) wake();
   };
   const requests: Partial<Backend> = {
-    async auth_session({ login }) {
+    async auth_session(spec) {
+      const { login } = spec;
       const open = [...terminals].find(([, one]) => one.login === login && !one.removed && current.get(login) !== one.folder);
       if (open) return ok({ execution: open[0], folder: open[1].folder });
       const execution = id<"execution">().parse(clock.newId());
-      const folder = `folder-${terminals.size + 1}`;
+      const folder = "main" in spec && spec.main ? `main/login/${execution}` : `folder-${terminals.size + 1}`;
       terminals.set(execution, { login, folder, facts: facts(execution), typed: "" });
       return ok({ execution, folder });
     },
@@ -184,7 +185,8 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
       const folder = spec.login?.folder;
       if (spec.login && folder !== undefined) {
         const made = [...terminals.values()].find((one) => one.folder === folder);
-        if ((spec.kind === "agent" && current.get(spec.login.id) !== folder) || (made && (made.removed || made.facts.state !== "over"))) return { admitted: false, why: "login_changed", again: true };
+        if (((spec.kind === "agent" || spec.kind === "main_agent") && current.get(spec.login.id) !== folder) || (made && (made.removed || made.facts.state !== "over")))
+          return { admitted: false, why: "login_changed", again: true };
       }
       const known = runner.executions.has(spec.execution);
       const answer = await runner.launch(spec);

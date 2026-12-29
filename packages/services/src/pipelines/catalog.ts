@@ -7,7 +7,7 @@ export function catalogOf(tx: ReadTx, project: ProjectId): PipelineCatalog {
     agents: tx
       .table("logins")
       .find()
-      .flatMap(({ id, agent, folder, expired, models }) => (folder && !expired ? [{ login: id, agent, models: models ?? [] }] : [])),
+      .flatMap(({ id, agent, main, folder, expired, models }) => (folder && !expired && !main ? [{ login: id, agent, models: models ?? [] }] : [])),
     modelLists: tx
       .table("model_lists")
       .find()

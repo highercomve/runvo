@@ -125,7 +125,7 @@ export const inputs = {
   "agent.usage": z.strictObject({ login }),
   "agent.refresh_usage": z.strictObject({ login, refresh: z.enum(["stale", "now"]) }),
   "agent.choices": z.strictObject({ login, askAgain: z.boolean().optional() }),
-  "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional() }),
+  "agent.sign_in": z.strictObject({ agent: z.string(), login: login.optional(), main: z.literal(true).optional() }),
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.model_lists": none,
@@ -237,12 +237,23 @@ export const inputs = {
     edit: memoryText.optional(),
   }),
   "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: z.string() }),
+  "chat.settings": z.strictObject({}),
+  "chat.configure": z.strictObject({ agent: z.enum(["claude", "codex"]), model: z.string().min(1), effort: z.string().min(1).optional() }),
+  "chat.get": z.strictObject({ id: conversation }),
+  "chat.pending": z.strictObject({ id: conversation, message: z.string().min(1), action: z.enum(["send", "remove"]) }),
+  "chat.delete": z.strictObject({ id: conversation }),
   "chat.list": z.strictObject(page),
   "chat.open": z.union([
     z.strictObject({ id: conversation }),
     z.strictObject({ kind: z.enum(["normal", "closed"]), about: z.strictObject({ run: run.optional(), pipeline: pipeline.optional() }).optional() }),
   ]),
-  "chat.send": z.strictObject({ to: conversation, text: z.string().min(1) }),
+  "chat.send": z.strictObject({
+    to: conversation,
+    text: z
+      .string()
+      .max(64_000)
+      .refine((text) => text.trim().length > 0),
+  }),
   "chat.stop_turn": z.strictObject({ id: conversation }),
   "chat.decide_proposal": z.strictObject({ id: id<"proposal">() satisfies z.ZodType<ProposalId>, approve: z.boolean(), basis: z.string() }),
   "notification.webhook_list": z.strictObject({ project }),

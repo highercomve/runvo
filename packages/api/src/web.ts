@@ -53,6 +53,8 @@ export const READS: readonly Action[] = [
   "knowledge.ideas",
   "knowledge.idea_compare",
   "chat.list",
+  "chat.get",
+  "chat.settings",
   "notification.webhook_list",
   "notification.status",
   "notification.telegram_status",

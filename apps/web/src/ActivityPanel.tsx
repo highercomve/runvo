@@ -1,7 +1,7 @@
 import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, formatDuration, type InlinePart, openActivity, parseSafeMarkdown, safeActivityKind, showHiddenChars, simpleDiff } from "@runvo/screens";
+import { buildTree, type Device, formatDuration, type InlinePart, openActivity, parseSafeMarkdown, safeActivityKind, showHiddenChars, simpleDiff } from "@runvo/screens";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useScreen } from "./useScreen";
 
@@ -85,8 +85,8 @@ function partKey(parts: InlinePart[]): string {
   return parts.map((p) => (p.kind === "link" ? `${p.href}:${p.label}` : p.text)).join("|");
 }
 
-export function SafeMarkdown({ text }: { text: string }) {
-  const blocks = useMemo(() => parseSafeMarkdown(text), [text]);
+export function SafeMarkdown({ text, scrollCode, webLinksOnly }: { text: string; scrollCode?: boolean; webLinksOnly?: boolean }) {
+  const blocks = useMemo(() => parseSafeMarkdown(text, webLinksOnly), [text, webLinksOnly]);
   return (
     <div className="space-y-2 text-sm break-words">
       {blocks.map((block, idx) => {
@@ -101,7 +101,11 @@ export function SafeMarkdown({ text }: { text: string }) {
         }
         if (block.kind === "code") {
           return (
-            <pre key={key} className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
+            <pre
+              key={key}
+              className={`font-mono text-xs p-2 rounded border overflow-x-auto ${scrollCode ? "whitespace-pre" : "whitespace-pre-wrap break-words"}`}
+              style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}
+            >
               {block.text}
             </pre>
           );
@@ -294,6 +298,39 @@ function ActivityDetail({ activity }: { activity: c.Activity }) {
         </p>
       ) : null}
     </div>
+  );
+}
+
+function ActivityRow({ activity, depth, open, toggle }: { activity: c.Activity; depth: number; open: boolean; toggle(): void }) {
+  const kind = safeActivityKind(activity.kind);
+  const status = statusStyle(activity.status);
+  const paddingLeft = 12 + depth * 18;
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        className="w-full min-h-[44px] px-3 flex items-center gap-2 text-left cursor-pointer hover:opacity-90"
+        style={{ paddingLeft, backgroundColor: open ? "var(--surface)" : "transparent" }}
+        onClick={toggle}
+      >
+        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded border shrink-0" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface)", color: "var(--muted)" }}>
+          {KIND_LABELS[kind]}
+        </span>
+        <span className="text-sm truncate flex-1 min-w-0">{showHiddenChars(activity.title || KIND_LABELS[kind])}</span>
+        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0" style={{ backgroundColor: status.bg, color: status.color, borderColor: status.border }}>
+          {status.label}
+        </span>
+        <span className="text-[11px] tabular-nums shrink-0" style={{ color: "var(--muted)" }}>
+          {formatItemTime(activity)}
+        </span>
+      </button>
+      {open ? (
+        <div className="px-3 pb-3 pt-1" style={{ paddingLeft, backgroundColor: "var(--surface)" }}>
+          <ActivityDetail activity={activity} />
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -495,9 +532,6 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
             {visible.map((entry, offsetIdx) => {
               const index = startIndex + offsetIdx;
               const top = offsets[index] ?? 0;
-              const kind = safeActivityKind(entry.activity.kind);
-              const status = statusStyle(entry.activity.status);
-              const indent = entry.depth * 18;
               const rowKey = `${entry.activity.id}:${entry.open ? "open" : "closed"}`;
               return (
                 <div
@@ -506,29 +540,7 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
                   ref={(el) => measureRow(rowKey, el)}
                   style={{ position: "absolute", top, left: 0, right: 0, borderBottom: "1px solid var(--line)" }}
                 >
-                  <button
-                    type="button"
-                    aria-expanded={entry.open}
-                    className="w-full min-h-[44px] px-3 flex items-center gap-2 text-left cursor-pointer hover:opacity-90"
-                    style={{ paddingLeft: 12 + indent, backgroundColor: entry.open ? "var(--surface)" : "transparent" }}
-                    onClick={() => screen?.toggle(entry.activity.id)}
-                  >
-                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded border shrink-0" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface)", color: "var(--muted)" }}>
-                      {KIND_LABELS[kind]}
-                    </span>
-                    <span className="text-sm truncate flex-1 min-w-0">{showHiddenChars(entry.activity.title || KIND_LABELS[kind])}</span>
-                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0" style={{ backgroundColor: status.bg, color: status.color, borderColor: status.border }}>
-                      {status.label}
-                    </span>
-                    <span className="text-[11px] tabular-nums shrink-0" style={{ color: "var(--muted)" }}>
-                      {formatItemTime(entry.activity)}
-                    </span>
-                  </button>
-                  {entry.open ? (
-                    <div className="px-3 pb-3 pt-1" style={{ paddingLeft: 12 + indent, backgroundColor: "var(--surface)" }}>
-                      <ActivityDetail activity={entry.activity} />
-                    </div>
-                  ) : null}
+                  <ActivityRow activity={entry.activity} depth={entry.depth} open={entry.open} toggle={() => screen?.toggle(entry.activity.id)} />
                 </div>
               );
             })}
@@ -536,5 +548,22 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
         )}
       </section>
     </section>
+  );
+}
+
+export function ChatActivity({ items }: { items: c.Activity[] }) {
+  const [opened, setOpened] = useState<string[]>([]);
+  return (
+    <details className="card min-w-0 text-sm">
+      <summary className="p-2 cursor-pointer">Activity ({items.length})</summary>
+      {buildTree(items).map(({ activity, depth }) => {
+        const open = opened.includes(activity.id);
+        return (
+          <div key={activity.id} className="border-t border-[var(--line)] min-w-0">
+            <ActivityRow activity={activity} depth={depth} open={open} toggle={() => setOpened(open ? opened.filter((id) => id !== activity.id) : [...opened, activity.id])} />
+          </div>
+        );
+      })}
+    </details>
   );
 }

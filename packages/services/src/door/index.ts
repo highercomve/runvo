@@ -8,6 +8,7 @@ import {
   type PipelineId,
   type ProjectId,
   type ProposalId,
+  id as parseId,
   type RequestId,
   type Result,
   type RunId,
@@ -66,6 +67,7 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
     run: services.runs,
     inbox: services.inbox,
     agent: services.agents,
+    chat: services.chat,
     skill: services.skills,
     knowledge: services.knowledge,
     person: services.people,
@@ -184,6 +186,13 @@ export const makeDoor: Make<Door> = (ports, all) => {
     const subjectTarget = store.read((tx) => ({
       owner: ownerOf(tx)?.id,
       ...targetOf(tx, action, parsed.data as object),
+      mainLogin:
+        action.startsWith("agent.") &&
+        "login" in (parsed.data as object) &&
+        (() => {
+          const login = parseId<"login">().safeParse(Reflect.get(parsed.data as object, "login")).data;
+          return login && tx.table("logins").get(login)?.main;
+        })(),
     }));
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
     if (who.caller.key && action === "run.press" && typeof parsed.data === "object" && parsed.data && "sendAgain" in parsed.data && parsed.data.sendAgain !== undefined) {
@@ -199,6 +208,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
     const verdict = accessRules.can(who.caller, action, subject);
     const needsSession =
       privateRun ||
+      subjectTarget.mainLogin ||
       button === "explain_failure" ||
       button === "stop_explanation" ||
       button === "accept_explanation" ||
@@ -207,6 +217,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
       action === "system.space_to_free" ||
       action === "system.free_up_space" ||
       action.startsWith("notification.") ||
+      action.startsWith("chat.") ||
+      (action === "agent.sign_in" && "main" in (parsed.data as object)) ||
       action.startsWith("skill.") ||
       action.startsWith("knowledge.") ||
       action === "project.setup_save" ||
@@ -328,6 +340,11 @@ export const makeDoor: Make<Door> = (ports, all) => {
       if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
       if (!request) return refuse("invalid", "This request has no id.");
       // Opening a review may queue a check, but its provider text must never enter request history.
+      if (action === "chat.send" || action === "chat.open" || action === "chat.pending" || action === "chat.delete") {
+        const answer = await call(who, action, checked.value, request);
+        if (who.caller) record(who.caller, action, checked.value, answer.ok);
+        return answer;
+      }
       if (action === "trigger.text_review") return call(who, action, checked.value, request);
       if (who.caller?.entry === "telegram" && (action.startsWith("inbox.") || action === "start.now" || action === "run.press")) return call(who, action, checked.value, request);
       if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);

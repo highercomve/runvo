@@ -1,5 +1,6 @@
 import type {
   Actor,
+  ConversationId,
   ExecutionId,
   FileId,
   Given,
@@ -71,6 +72,7 @@ export type Job = {
     | { do: "webhook"; project: ProjectId; address: string; revision: number; message: WebhookMessage; failures: number }
     | { do: "tidy_up"; spaceCleanup?: SpaceCleanup[] }
     | { do: "lock_runner" }
+    | { do: "chat_work"; conversation: ConversationId }
     | { do: "sign_in"; login: LoginId }
     | { do: "end_tool_check"; execution: ExecutionId; stopped?: string }
     | { do: "tool_sign_in" | "tool_test"; login: LoginId }

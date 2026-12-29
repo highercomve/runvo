@@ -1,5 +1,6 @@
-export { openActivity, safeActivityKind } from "./activity";
+export { buildTree, openActivity, safeActivityKind } from "./activity";
 export { type AgentChoicesState, type AgentsScreen, openAgents } from "./agents";
+export { chatStatus, chatTitle, openChat, openMainAgent } from "./chat";
 export {
   artifactPreviewKind,
   artifactUrl,

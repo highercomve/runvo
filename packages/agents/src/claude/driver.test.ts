@@ -416,3 +416,48 @@ test("the learner starts Claude without any tools", async () => {
   expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]));
   await session.close();
 });
+
+test("Claude streams main-agent text and completes the same activity", async () => {
+  const { turn, shown } = await talk({ main: true, tools: undefined });
+  const raw = (event: object) => `raw ${JSON.stringify({ type: "stream_event", event })}`;
+  expect(
+    await turn(
+      [
+        raw({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+        raw({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Partial" } }),
+        "say Partial reply",
+      ].join("\n"),
+    ),
+  ).toMatchObject({ how: "normal", text: "Partial reply" });
+  const replies = shown().filter(({ kind }) => kind === "message");
+  expect(replies).toEqual([expect.objectContaining({ status: "running", result: "Partial" }), expect.objectContaining({ id: replies[0]?.id, status: "done", result: "Partial reply" })]);
+});
+
+test("streamed text completes its own activity when the answer began with thinking, and an empty block leaves nothing behind", async () => {
+  const { turn, shown } = await talk({ main: true, tools: undefined });
+  const raw = (event: object) => `raw ${JSON.stringify({ type: "stream_event", event })}`;
+  const text = (index: number, text: string) => [
+    raw({ type: "content_block_start", index, content_block: { type: "text" } }),
+    ...(text ? [raw({ type: "content_block_delta", index, delta: { type: "text_delta", text } })] : []),
+  ];
+  await turn(
+    [
+      raw({ type: "message_start" }),
+      raw({ type: "content_block_start", index: 0, content_block: { type: "thinking" } }),
+      "think Let me see",
+      raw({ type: "content_block_stop", index: 0 }),
+      ...text(1, "First"),
+      "say First text",
+      raw({ type: "content_block_stop", index: 1 }),
+      ...text(2, ""),
+      "say ",
+      ...text(3, "Second"),
+      "say Second text",
+    ].join("\n"),
+  );
+  const last = new Map(shown().flatMap((one) => (one.kind === "message" ? [[one.id, one]] : [])));
+  expect([...last.values()].map(({ status, result }) => [status, result])).toEqual([
+    ["done", "First text"],
+    ["done", "Second text"],
+  ]);
+});

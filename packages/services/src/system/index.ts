@@ -1,5 +1,5 @@
 import { API, type Operations } from "@runvo/api";
-import { type Actor, type ExecutionId, type FileId, id, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
+import { type Actor, type ExecutionId, type FileId, id, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, reached, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { resumeLearningSchedules, stopLearning } from "../knowledge/learner";
@@ -18,7 +18,7 @@ const MAX_PAUSE_HISTORY = 200;
 const STOP_ALL_KEY = "stop_all";
 type Pause = { since?: Time; until?: Time; note?: string };
 type PauseEntry = Pause & { endedAt?: Time };
-type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[]; explainers?: ExecutionId[]; learning?: ExecutionId[] };
+type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[]; explainers?: ExecutionId[]; learning?: ExecutionId[]; chat?: ExecutionId[] };
 const pauseId = (project?: ProjectId): string => (project ? `pause:${project}` : "pause");
 const pauseHistoryId = (project?: ProjectId): string => (project ? `pause_history:${project}` : "pause_history");
 
@@ -26,6 +26,10 @@ const isPauseActive = (entry: PauseEntry, at: Time): boolean =>
   (entry.since === undefined || at >= entry.since) && (entry.until === undefined || at < entry.until) && (entry.endedAt === undefined || at < entry.endedAt);
 
 const isPauseClosed = (entry: PauseEntry, now: Time): boolean => entry.endedAt !== undefined || (entry.until !== undefined && entry.until <= now);
+
+export function globalPaused(tx: ReadTx, at: Time) {
+  return scopePausedAt((key) => tx.table("settings").get(key)?.value, undefined, at);
+}
 
 function scopePausedAt(get: (key: string) => unknown, project: ProjectId | undefined, at: Time): boolean {
   const active = get(pauseId(project)) as Pause | undefined;
@@ -102,6 +106,8 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
     if (execution && !execution.cleaned) left++;
   }
   for (const id of record.learning ?? []) if (tx.table("learning_sessions").get(id)?.active) left++;
+  const conversations = tx.table("conversations").find();
+  for (const id of record.chat ?? []) if (conversations.some(({ box }) => box?.id === id)) left++;
   return { left, done: left === 0, unclear };
 }
 
@@ -253,6 +259,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         // The first reason stays: it is what went wrong.
         if (tx.table("settings").get("locked")) return;
         put(tx, "locked", reason);
+        all().chat.stopAll(tx);
         changed(tx, clock.now(), "system");
       });
       // At once if possible; if the runner can't be reached, the job tells it later.
@@ -310,9 +317,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
     },
     async "system.stop_everything"(who) {
       const now = clock.now();
+      let chatStopped = false;
       change((tx) => {
         recordPauseOn(tx, undefined, now);
         all().runs.stopAll(tx);
+        const chat = all().chat.stopAll(tx);
+        chatStopped = chat.length > 0;
         stopLearning(tx, clock, "Learning was stopped.");
         stopCheckingStarts(tx, clock);
         const earlier = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
@@ -342,11 +352,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
           .table("learning_sessions")
           .find({ active: true })
           .map(({ id }) => id);
-        const record: StopAllRecord = { at: now, learning, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns], explainers };
+        const record: StopAllRecord = { at: now, learning, chat, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns], explainers };
         put(tx, STOP_ALL_KEY, record);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);
       });
+      if (chatStopped) reached("server.chat_stop_saved");
       return ok(null);
     },
     async "system.space_to_free"(_who, { id }) {

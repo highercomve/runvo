@@ -4,7 +4,7 @@ import { knownSecretIn, maskFor } from "../connections";
 import { memoryRequests, saveSuggestion } from "../knowledge";
 import { knowledgeCall, knowledgeHistoryCall, recordGivenKnowledge } from "../knowledge/tools";
 import { apply, mark } from "../runs/change";
-import { askUsage, changeLogin, signedIn } from "./logins";
+import { askUsage, signedOut } from "./logins";
 
 const TRY_AGAIN = 1000;
 /** Activities decide nothing, so this many, or as many characters, or what came in this time is saved together. */
@@ -166,20 +166,10 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
         if (event) tell(event, event !== last || (event === doing && activity?.calls === row.activity?.calls));
       }
       if (last.is === "turn_ended" && row.login) {
-        if (last.how === "sign_in") signedOut(tx, row.login);
+        if (last.how === "sign_in") signedOut(tx, clock, agents, row.login);
         if (last.how === "quota" && agents) askUsage(tx, clock, row.login.id, "limit", row.login.folder);
       }
     });
-  }
-
-  function signedOut(tx: Tx, { id, folder }: NonNullable<Row<"executions">["login"]>) {
-    const login = tx.table("logins").get(id);
-    if (!login) return;
-    // Somebody signed in while this step still had the folder of before.
-    if (login.folder !== undefined && login.folder !== folder && !login.expired) return signedIn(tx, clock, login.agent);
-    if (login.folder !== folder) return;
-    const name = agents?.facts(login.agent).name ?? login.agent;
-    changeLogin(tx, clock, id, { expired: true, problem: `${name} doesn't accept this sign-in any more. Sign in again.` });
   }
 
   /** Saves what comes after the last saved event: what decides something at once, activities together. A gap means that this source can't be right. */

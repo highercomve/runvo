@@ -2,9 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, chown, mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
+import { type ConversationId, type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
 import { AGENT_HOMES, AGENT_USER, explainerCredential, isolatedHelper, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
-import { stepEnvironment } from "../files";
+import { stepEnvironment, stepWorkingDirectory } from "../files";
 import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tree";
 import type { RunnerSettings } from "../interfaces";
 import type { Mount } from "./containers";
@@ -12,10 +12,11 @@ import { Refused } from "./docker";
 import { skillFiles } from "./skill-files";
 
 const executionId = id<"execution">();
-export const loginPath = (execution: ExecutionId) => `steps/login-1/${execution}`;
+export const loginPath = (execution: ExecutionId, main?: true) => (main ? "main/login/" : "steps/login-1/") + execution;
+const loginRoot = (folder: string) => (folder.startsWith("main/login/") ? "main/login" : "steps/login-1");
 export function loginExecution(folder: string) {
-  if (!folder.startsWith("steps/login-1/")) return undefined;
-  return executionId.safeParse(folder.slice("steps/login-1/".length)).data;
+  const prefix = loginRoot(folder) + "/";
+  return folder.startsWith(prefix) ? executionId.safeParse(folder.slice(prefix.length)).data : undefined;
 }
 
 export async function directory(path: string, mode: number, uid = 0, gid = 0) {
@@ -78,6 +79,7 @@ export function agentFiles(settings: RunnerSettings) {
   const steps = join(runFolder, "steps");
   const runPath = (execution: ExecutionId) => join(steps, executionId.parse(execution));
   const privatePath = (execution: ExecutionId) => `steps/private/${executionId.parse(execution)}`;
+  const mainPath = (conversation: ConversationId) => `main/private/${id<"conversation">().parse(conversation)}`;
   async function safeDirectory(path: string) {
     const info = await statIfPresent(path);
     return info?.isDirectory() === true;
@@ -86,6 +88,8 @@ export function agentFiles(settings: RunnerSettings) {
     const root = runPath(execution);
     return (await safeDirectory(steps)) && (await safeDirectory(root)) ? root : undefined;
   }
+  /** The last event that was read from each spool, and where the next one begins. A spool only grows, so nobody reads the rest again. */
+  const places = new Map<ExecutionId, { number: number; offset: number }>();
   async function* spool(execution: ExecutionId, from: number): AsyncGenerator<ShimEvent> {
     const root = await checkRun(execution);
     if (!root) throw new Error("The agent record is unavailable.");
@@ -96,8 +100,11 @@ export function agentFiles(settings: RunnerSettings) {
       const decoder = new TextDecoder();
       const buffer = Buffer.alloc(65_536);
       let rest = "";
-      let previous = 0;
-      for (let offset = 0; offset < info.size; ) {
+      const place = places.get(execution);
+      const known = place && place.number <= from && place.offset <= info.size ? place : { number: 0, offset: 0 };
+      let previous = known.number;
+      let end = known.offset;
+      for (let offset = end; offset < info.size; ) {
         const { bytesRead } = await file.read(buffer, 0, Math.min(info.size - offset, buffer.length), offset);
         if (!bytesRead) throw new Error("The agent record was cut short.");
         offset += bytesRead;
@@ -113,7 +120,9 @@ export function agentFiles(settings: RunnerSettings) {
           }
           if (event?.number !== previous + 1 || typeof event.is !== "string") throw new Error("The agent record has a gap.");
           previous = event.number;
+          end += Buffer.byteLength(line) + 1;
           if (event.number > from) yield event;
+          else places.set(execution, { number: previous, offset: end });
         }
       }
     } finally {
@@ -137,11 +146,13 @@ export function agentFiles(settings: RunnerSettings) {
       const folder = spec.login?.folder;
       if (!folder || !loginExecution(folder)) throw new Refused(400, "This login folder is invalid.");
       const login = join(homeFolder, folder);
+      const rootOfLogin = loginRoot(folder);
+      const branch = folder.startsWith("main/") ? "main" : "steps";
       if (signIn) {
-        await directory(join(homeFolder, "steps"), 0o700);
-        await directory(join(homeFolder, "steps/login-1"), 0o700);
+        await directory(join(homeFolder, branch), 0o700);
+        await directory(join(homeFolder, rootOfLogin), 0o700);
         await directory(login, 0o700, AGENT_USER, AGENT_USER);
-      } else if (!(await safeDirectory(join(homeFolder, "steps"))) || !(await safeDirectory(join(homeFolder, "steps/login-1"))) || !(await safeDirectory(login))) {
+      } else if (!(await safeDirectory(join(homeFolder, branch))) || !(await safeDirectory(join(homeFolder, rootOfLogin))) || !(await safeDirectory(login))) {
         throw new Refused(400, "The login folder is missing.");
       }
       const isolatedLogin = isolatedHelper(spec.kind) && session ? privatePath(session) : undefined;
@@ -177,7 +188,7 @@ export function agentFiles(settings: RunnerSettings) {
       const set = useSkills && shared ? await shared.prepare(useSkills) : undefined;
       const sharedMount = (subpath: string, at: string): Mount => ({ volume: `${settings.installation}-agent-shared`, subpath, at, readOnly: true });
       if (!isolatedLogin && layout.empty?.length) {
-        const empty = "steps/empty";
+        const empty = `${branch}/empty`;
         await directory(join(homeFolder, empty), 0o755);
         for (const name of layout.empty) {
           await checkTarget(name);
@@ -194,9 +205,17 @@ export function agentFiles(settings: RunnerSettings) {
         for (const folder of folders) mounts.push(sharedMount(`${memorySet}/memories/${folder}`, `${MEMORY_FOLDER}/${folder}`));
       }
       if (!spec.agent || !session) return mounts;
-      const privateFolder = privatePath(session);
-      await directory(join(homeFolder, "steps/private"), 0o700);
+      const privateFolder = spec.conversation ? mainPath(spec.conversation) : privatePath(session);
+      await directory(join(homeFolder, spec.conversation ? "main/private" : "steps/private"), 0o700);
       if (!isolatedLogin) await directory(join(homeFolder, privateFolder), 0o700);
+      if (spec.conversation) {
+        const workspace = `${privateFolder}/workspace`;
+        await directory(join(runFolder, "main"), 0o700);
+        await directory(join(runFolder, "main/private"), 0o700);
+        await directory(join(runFolder, privateFolder), 0o700);
+        await directory(join(runFolder, workspace), 0o700, AGENT_USER, AGENT_USER);
+        mounts.push({ volume: `${settings.installation}-run`, subpath: workspace, at: stepWorkingDirectory, readOnly: false });
+      }
       for (const name of isolatedLogin ? [] : layout.private) {
         // Docker must not resolve a symlink supplied by a sign-in CLI at a mount target.
         await checkTarget(name);
@@ -275,13 +294,21 @@ export function agentFiles(settings: RunnerSettings) {
     },
     async removeRun(execution: ExecutionId) {
       const root = await checkRun(execution);
+      places.delete(execution);
       if (root) await removeTree(root);
     },
     async removeLogin(cli: string, folder: string) {
       const homeFolder = home(cli)?.homeFolder;
       if (!homeFolder) return;
       if (!loginExecution(folder)) throw new Error("This login folder is invalid.");
-      if ((await safeDirectory(join(homeFolder, "steps"))) && (await safeDirectory(join(homeFolder, "steps/login-1")))) await removeTree(join(homeFolder, folder));
+      const branch = folder.startsWith("main/") ? "main" : "steps";
+      if ((await safeDirectory(join(homeFolder, branch))) && (await safeDirectory(join(homeFolder, loginRoot(folder))))) await removeTree(join(homeFolder, folder));
+    },
+    async removeConversation(cli: string, conversation: ConversationId) {
+      const homeFolder = home(cli)?.homeFolder;
+      const folder = mainPath(conversation);
+      if (homeFolder && (await safeDirectory(join(homeFolder, "main"))) && (await safeDirectory(join(homeFolder, "main/private")))) await removeTree(join(homeFolder, folder));
+      if ((await safeDirectory(join(runFolder, "main"))) && (await safeDirectory(join(runFolder, "main/private")))) await removeTree(join(runFolder, folder));
     },
     async removeSession(cli: string, session: ExecutionId) {
       const homeFolder = home(cli)?.homeFolder;

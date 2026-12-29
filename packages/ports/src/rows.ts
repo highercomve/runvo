@@ -9,6 +9,7 @@ import type {
   AttemptId,
   AuditAction,
   Compiled,
+  ConversationId,
   Entry,
   ExecutionId,
   FileId,
@@ -32,6 +33,7 @@ import type {
   RunFacts,
   RunId,
   RunState,
+  SessionCheck,
   SkillContent,
   SkillInfo,
   Source,
@@ -59,6 +61,56 @@ export type TelegramAction =
 export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; agent?: true };
 
 export interface Tables {
+  conversations: {
+    id: ConversationId;
+    title: string;
+    titleMessage?: string;
+    updated?: string;
+    request: string;
+    at: Time;
+    deleted?: true;
+    restored?: true;
+    generation?: number;
+    box?: {
+      generation: number;
+      id: ExecutionId;
+      agent: string;
+      login: LoginId;
+      folder: string;
+      model: string;
+      effort?: string;
+      attempted?: true;
+      resumed?: true;
+      ready?: true;
+      stop?: true;
+      fenced?: true;
+      checkpoint?: Time;
+      cursor: number;
+      turn: number;
+      idleAt: Time;
+      message?: string;
+      deadline?: Time;
+      handed?: true;
+    };
+    sessions?: Record<string, ExecutionId>;
+    resume?: { id: string; check: SessionCheck; agent: string; folder: string; model: string; effort?: string };
+  };
+  chat_messages: {
+    id: string;
+    conversation: ConversationId;
+    request: string;
+    at: Time;
+    text: string;
+    via: import("@runvo/core").Entry;
+    state: "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
+    order: string;
+    retried?: string[];
+    removed?: true;
+    answer?: string;
+    activities?: Activity[];
+    problem?: string;
+  };
+
   idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };
   idea_answers: IdeaAnswer & { item_id: KnowledgeId };
   idea_merges: { id: string; at: Time };
@@ -436,6 +488,7 @@ export interface Tables {
   logins: {
     id: LoginId;
     agent: AgentName;
+    main?: true;
     folder?: string;
     /** The sign-in that made `folder`. Cleaning it up deletes the folder too. */
     madeBy?: ExecutionId;

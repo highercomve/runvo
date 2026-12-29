@@ -7,6 +7,7 @@ import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, red
 import { useEffect, useMemo, useState } from "react";
 import { AgentsPage } from "./AgentsPage";
 import { BackupsPage } from "./BackupsPage";
+import { ChatPage } from "./ChatPage";
 import { BrandLogo, browserTimers, PageShell, PauseContext, ProblemsList } from "./components";
 import { EditorPage, type EditorPageProps } from "./EditorPage";
 import { GoLivePage } from "./GoLivePage";
@@ -172,6 +173,26 @@ function buildRouter(client: Client, device: Device) {
           group={inboxRoute.useSearch().group}
           proposal={inboxRoute.useSearch().proposal}
           event={inboxRoute.useSearch().event}
+        />
+      );
+    },
+  });
+
+  const chatRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/chat",
+    validateSearch: (search: Record<string, unknown>) => ({ conversation: id<"conversation">().safeParse(search.conversation).data }),
+    component: function ChatRoute() {
+      const navigate = useNavigate();
+      const { conversation } = chatRoute.useSearch();
+      return (
+        <ChatPage
+          key={conversation ?? ""}
+          client={client}
+          id={conversation}
+          onHome={() => void navigate({ to: "/" })}
+          onAgents={() => void navigate({ to: "/agents" })}
+          onOpen={(next) => void navigate({ to: "/chat", search: { conversation: next } })}
         />
       );
     },
@@ -572,6 +593,7 @@ function buildRouter(client: Client, device: Device) {
       backupsRoute,
       goLiveRoute,
       inboxRoute,
+      chatRoute,
       notificationsRoute,
       agentsRoute,
       savedAgentsRoute,
@@ -629,6 +651,7 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
     ...(locked !== undefined && { locked }),
     ...(standby !== undefined && { standby }),
     onOpenGoLive: () => void router.navigate({ to: "/go-live" }),
+    onOpenChat: () => void router.navigate({ to: "/chat", search: {} }),
     onOpenInbox: () => void router.navigate({ to: "/inbox" }),
     openAsks,
     onOpenAgents: () => void router.navigate({ to: "/agents" }),

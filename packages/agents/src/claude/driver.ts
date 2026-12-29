@@ -49,6 +49,7 @@ function conversation(options: StartOptions): AgentSession {
   const cli = options.spawn(
     [
       ...["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages"],
+      ...(options.main ? ["--include-partial-messages"] : []),
       // Only our settings count, at every start (M0: the managed settings alone aren't enough). In "allow" the answer comes from below.
       ...["--permission-prompt-tool", "stdio", "--setting-sources", "", "--strict-mcp-config"],
       ...[
@@ -75,6 +76,7 @@ function conversation(options: StartOptions): AgentSession {
   const asks = new Map<AskId, Ask>();
   const completed = new Map<string, SessionCheck["turns"][number]>();
   let turn = newTurn();
+  const partial = new Map<number, { activity: Activity; emitted: number }>();
 
   const write = (value: unknown) => cli.write(`${JSON.stringify(value)}\n`);
   const show = (activity: Activity, savedCall?: string) => said.push({ is: "activity", activity: { ...activity }, ...(savedCall && { savedCall }) });
@@ -128,10 +130,14 @@ function conversation(options: StartOptions): AgentSession {
     const parent = from.parent_tool_use_id;
     const child = parent ? { parent } : {};
     if (part.type === "text") {
+      // The stream numbers the blocks of the whole answer, but a message holds only one of them. They end in the order they began.
+      const [index, draft] = (!parent && partial.entries().next().value) || [];
+      if (index !== undefined) partial.delete(index);
       if (!part.text) return;
       if (from.is_api_error_message) return once("error", part.text, { ...child, status: "failed" });
       if (!parent) turn.text = part.text;
-      once("message", part.text, { ...child, result: short(part.text) });
+      if (draft) show({ ...draft.activity, status: "done", end: Date.now(), result: short(part.text) });
+      else once("message", part.text, { ...child, result: short(part.text) });
     } else if (part.type === "thinking") {
       if (part.thinking) once("thinking", part.thinking, { ...child, result: short(part.thinking) });
     } else if (part.type === "tool_use" && part.id && part.name) {
@@ -241,6 +247,26 @@ function conversation(options: StartOptions): AgentSession {
   function on(from: Message) {
     const parts = from.message?.content ?? [];
     switch (from.type) {
+      case "stream_event": {
+        if (!options.main || from.parent_tool_use_id) return;
+        const event = from.event;
+        const index = event?.index ?? 0;
+        if (event?.type === "message_start") partial.clear();
+        if (event?.type === "content_block_start" && event.content_block?.type === "text") {
+          partial.set(index, { activity: { id: randomUUID(), kind: "message", title: "Message", status: "running", begin: Date.now(), result: "" }, emitted: 0 });
+        }
+        const draft = partial.get(index);
+        if (draft && event?.type === "content_block_delta" && event.delta?.type === "text_delta" && event.delta.text) {
+          draft.activity.result = (String(draft.activity.result) + event.delta.text).slice(0, 96_000);
+          const now = Date.now();
+          if (now - draft.emitted >= 180) {
+            draft.emitted = now;
+            show(draft.activity);
+          }
+        }
+        if (draft && event?.type === "content_block_stop") show(draft.activity);
+        return;
+      }
       case "assistant":
         begin();
         if (!from.parent_tool_use_id && from.uuid) turn.entry = from.uuid;

@@ -40,6 +40,7 @@ export async function updateStatus({ store, clock, backend }: Pick<Ports, "store
   });
   if (!on) return [];
   await services.agents.rest();
+  await services.chat.rest();
   const pending = await backend.list();
   const work = store.read((tx) =>
     pending.flatMap(({ execution, state }) => {
@@ -68,6 +69,11 @@ export async function updateStatus({ store, clock, backend }: Pick<Ports, "store
           .table("start_requests")
           .find({ state: "checking" })
           .find((entry) => entry.checkExecution === execution);
+      const chat = tx
+        .table("conversations")
+        .find()
+        .some(({ box }) => box?.id === execution);
+      if (chat) return [{ execution, run: undefined, active, name: "Chat with the main agent" }];
       const pipeline = start ? tx.table("pipelines").get(start.pipeline) : undefined;
       return [{ execution, run, active, name: run?.facts.compiled.pipeline.name ?? pipeline?.name ?? execution }];
     }),

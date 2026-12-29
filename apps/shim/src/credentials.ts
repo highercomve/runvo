@@ -36,6 +36,14 @@ export function maskCredentials(path: string) {
       if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key.replace(pattern, "***"), hide(item)]));
       return value;
     };
-    return { text: (value: string) => (pattern ? value.replace(pattern, "***") : value), hide };
+    /** For a text that is still being written: its end may be the beginning of a credential. */
+    const unfinished = (value: string): string => {
+      for (let from = Math.max(0, value.length - (forms[0]?.length ?? 0)); from < value.length; from++) {
+        const end = value.slice(from);
+        if (forms.some((form) => form.startsWith(end))) return unfinished(value.slice(0, from));
+      }
+      return pattern ? value.replace(pattern, "***") : value;
+    };
+    return { unfinished, text: (value: string) => (pattern ? value.replace(pattern, "***") : value), hide };
   };
 }

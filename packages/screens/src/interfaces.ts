@@ -217,11 +217,26 @@ export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: 
   allowMoreWork(goOn: boolean): Promise<c.Result<null>>;
   finish(): Promise<c.Result<null>>;
 }
-export interface ChatScreen extends Screen<{ conversation: Loaded<api.Conversation>; messages: api.Message[]; draft: string; working: boolean; notSent: string[] }> {
+export interface ChatScreen
+  extends Screen<{
+    conversations: Loaded<api.Page<api.Conversation>>;
+    conversation?: Loaded<api.OpenConversation>;
+    setup?: string;
+    available: boolean;
+    draft: string;
+    busy: boolean;
+    stopping: boolean;
+    confirmDelete: boolean;
+    problems: c.Problem[];
+  }> {
   type(text: string): void;
+  create(): Promise<c.ConversationId | undefined>;
+  more(): void;
   send(): Promise<void>;
   stop(): Promise<void>;
-  decide(proposal: c.ProposalId, yes: boolean): Promise<c.Result<null>>;
+  pending(message: string, action: "send" | "remove"): Promise<void>;
+  askDelete(show: boolean): void;
+  remove(): Promise<boolean>;
 }
 export interface KnowledgeScreen extends Screen<{ entries: Loaded<c.KnowledgeEntry[]>; picked?: c.KnowledgeEntry; marked: c.KnowledgeId[] }> {
   search(words: string, state?: c.KnowledgeState): void;

@@ -89,7 +89,7 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
   if (spec.kind === "checkout" || spec.kind === "source_check") return checkoutTemplate(spec, network, mounts, labels, proxy);
   const cli = spec.agent?.agent ?? spec.ask?.agent;
   const home = cli && Object.hasOwn(AGENT_HOMES, cli) ? AGENT_HOMES[cli] : undefined;
-  const agent = (spec.kind === "agent" || isolatedHelper(spec.kind)) && home !== undefined;
+  const agent = (spec.kind === "agent" || spec.kind === "main_agent" || isolatedHelper(spec.kind)) && home !== undefined;
   if (!home && !tools?.length && (spec.kind !== "script" || spec.script === undefined)) throw new Refused(501, "This kind of step isn't supported.");
   if (spec.tools.length !== (tools?.length ?? 0) || (!home && spec.login)) throw new Refused(501, "This step can't use these tools or logins.");
   const marker = `echo '${markerOf(spec.execution)}'`;
