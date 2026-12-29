@@ -38,6 +38,7 @@ export const githubSettings = z.strictObject({
     authors: list(number),
     commentBeginsWith: z.string().max(250).regex(/^\S+$/u).optional(),
   }),
+  holdAfterMinutes: z.number().int().positive().max(10080).or(z.literal("never")).optional(),
   paths: z.record(text, z.enum(githubInputs)),
 });
 

@@ -1,5 +1,9 @@
 import type { EventProvider, WebhookEvent } from "@runvo/core";
 
+export async function repositoryReceipt(kind: EventProvider, id: string, delivery: string) {
+  return `${kind}:${id}:${await fingerprint(JSON.stringify(["delivery", id, delivery]))}`;
+}
+
 export async function minimize(event: WebhookEvent) {
   return { ...event, deliveryId: await fingerprint(event.deliveryId), texts: await Promise.all(event.texts.map(async (item) => ({ ...item, value: await fingerprint(item.value) }))) };
 }

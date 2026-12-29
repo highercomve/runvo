@@ -31,7 +31,7 @@ export function githubEvent(headers: Record<string, unknown>, body: Record<strin
   };
 }
 
-function githubApi(address: string) {
+export function githubApi(address: string) {
   return address === "https://github.com" ? "https://api.github.com" : `${address}/api/v3`;
 }
 

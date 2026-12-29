@@ -71,6 +71,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "skill.delete": { id },
   "trigger.list": {},
   "trigger.save": { pipeline: id, kind: "http", on: true, settings: {} },
+  "trigger.check": { id },
+  "trigger.ack_gap": { id, from: 0, to: 1 },
   "trigger.delete": { id },
   "trigger.switch": { id, on: true },
   "connection.list": {},
