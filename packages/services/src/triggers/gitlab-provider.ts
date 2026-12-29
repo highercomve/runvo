@@ -1,4 +1,4 @@
-import { type AuthorAnswer, type EventText, isCommitSha, isValidGitRef, type LastEditors, type WebhookEvent } from "@runvo/core";
+import { type AuthorAnswer, type EventText, isCommitSha, isValidGitRef, type LastEditors, type ProviderId, providerId, type WebhookEvent } from "@runvo/core";
 import type { GitLabApi, GitLabCodeHost } from "@runvo/ports";
 import type { RepositoryDelivery, RepositoryEvent, RepositoryFacts } from "../interfaces";
 import { fingerprint, numericId, record } from "./provider";
@@ -35,7 +35,7 @@ export function gitlabEvent(headers: Record<string, unknown>, body: Record<strin
 export async function gitlabRepositoryId(host: GitLabCodeHost | undefined, address: string, path: string, token?: string) {
   const answer = await host?.connect(address, token).get(`/api/v4/projects/${encodeURIComponent(path.replace(/^\//, ""))}`);
   const id = answer?.data.id;
-  return numericId(id) ? id : undefined;
+  return providerId(id) ? id : undefined;
 }
 
 function gitlabUserId(value: unknown) {
@@ -113,7 +113,7 @@ async function editorsOf(
   return {};
 }
 
-async function noteOf(api: GitLabApi, delivery: RepositoryDelivery, project: number, parent: Record<string, unknown>) {
+async function noteOf(api: GitLabApi, delivery: RepositoryDelivery, project: ProviderId, parent: Record<string, unknown>) {
   const { event } = delivery;
   if (event.kind !== "comment" || !event.objectId || !numericId(parent.id)) return {};
   const query = `query($note: NoteID!) {
@@ -129,7 +129,7 @@ async function noteOf(api: GitLabApi, delivery: RepositoryDelivery, project: num
   if (
     answer.errors ||
     !id ||
-    Number(id[1]) !== event.objectId ||
+    id[1] !== String(event.objectId) ||
     note.noteableId !== parent.id ||
     note.noteableType !== type ||
     record(note.project).id !== `gid://gitlab/Project/${project}` ||
@@ -151,7 +151,7 @@ function noteEditor(note: Record<string, unknown>, delivery: RepositoryDelivery,
   return undefined;
 }
 
-async function sameText(text: string, expected: string, address: string, project: number, repository: string) {
+async function sameText(text: string, expected: string, address: string, project: ProviderId, repository: string) {
   if ((await fingerprint(text)) === expected) return true;
   const image = /(!\[[^[\]\n]*\]\()(\/uploads\/[\da-f]{32}\/[^\s)]+)(?=\))/gi;
   for (const base of [`${address}/-/project/${project}`, `${address}/${repository}`]) {
@@ -179,13 +179,13 @@ export async function gitlabFacts(
   const api = host.connect(address, token, unavailable);
   const ask = async (path: string) => (await api.get(path)).data;
   const [project, login] = await Promise.all([ask(`/api/v4/projects/${encodeURIComponent(repository)}`), ask("/api/v4/user")]);
-  if (project.id !== event.repository.id) return undefined;
+  if (!providerId(project.id) || project.id !== event.repository.id) return undefined;
   const projectPath = `/api/v4/projects/${project.id}`;
   const pr = event.subject?.kind === "pr";
   const subjectPath = event.subject && `${projectPath}/${pr ? "merge_requests" : "issues"}/${event.subject.number}`;
   const parent = subjectPath ? await ask(subjectPath) : {};
   const parentVerified = event.subject && parent.iid === event.subject.number && (pr ? parent.target_project_id : parent.project_id) === project.id;
-  const sourceRepositoryId = parentVerified && numericId(parent.source_project_id) ? parent.source_project_id : undefined;
+  const sourceRepositoryId = parentVerified && providerId(parent.source_project_id) ? parent.source_project_id : undefined;
   const facts: RepositoryFacts = {
     sourceRepositoryId,
     branch: parentVerified && typeof parent.source_branch === "string" && isValidGitRef(parent.source_branch) ? parent.source_branch : undefined,

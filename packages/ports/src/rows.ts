@@ -25,6 +25,7 @@ import type {
   Origin,
   PipelineId,
   ProjectId,
+  ProviderId,
   PushQueue,
   PushSubscription,
   RequestId,
@@ -247,7 +248,7 @@ export interface Tables {
     httpPaths?: Record<string, string>;
     httpPaused?: true;
     githubEvent?: string;
-    githubRepositoryId?: number;
+    githubRepositoryId?: ProviderId;
     idea?: KnowledgeId;
     githubRevision?: number;
     githubObject?: string;
@@ -262,7 +263,7 @@ export interface Tables {
     textReview?: true;
     outsideEvent?: true;
     outside?: { reason: string; overflow?: true };
-    pull?: { repository: number; number: number; commit: string; fork: boolean; push?: true; deliveryCommit?: string };
+    pull?: { repository: ProviderId; number: number; commit: string; fork: boolean; push?: true; deliveryCommit?: string };
     pullRef?: string;
     outsideAgain?: { run: RunId; commit?: string; step?: StepName; button?: "restart_step" | "resume_run" | "resume_step"; basis: number };
     outsideApproved?: true;
@@ -576,7 +577,27 @@ export interface Tables {
       hook?: { scope: number; id: number };
       lastAt?: Time;
       fetched?: number;
-      pending?: Record<string, { at: Time; id: string; retryAt: Time; attempts?: number; oversized?: boolean; destination: string; hold?: true; restore?: true }>;
+      publicAt?: Time;
+      resendRefused?: { connection: string; until: Time };
+      fetchedOnly?: { since: Time; count: number; firstAt?: Time; lastAt?: Time; rejected?: boolean };
+      fastChecks?: { firstAt: Time; lastAt: Time };
+      pending?: Record<
+        string,
+        {
+          at: Time;
+          attemptAt?: Time;
+          original?: true;
+          id: string;
+          event?: string;
+          retryAt: Time;
+          attempts?: number;
+          fetchFailures?: number;
+          oversized?: boolean;
+          destination: string;
+          hold?: true;
+          restore?: true;
+        }
+      >;
       testFrom?: Time;
       testUntil?: Time;
       refused?: { connection: string; until: Time };

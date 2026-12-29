@@ -267,7 +267,14 @@ export type TriggerView = {
   address?: string;
   calls?: WebCall[];
   connected?: boolean;
-  recovery?: { lastAt?: c.Time; fetched: number; problem?: string; gap?: { from: c.Time; to: c.Time } };
+  recovery?: {
+    lastAt?: c.Time;
+    fetched: number;
+    problem?: string;
+    missing?: { since: c.Time; oversized?: boolean };
+    fetchedOnly?: { since: c.Time; count: number; rejected?: boolean };
+    gap?: { from: c.Time; to: c.Time };
+  };
   runStarts?: RunStart[];
   credential?: string;
   nextAt?: c.Time;

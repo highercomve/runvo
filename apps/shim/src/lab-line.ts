@@ -44,7 +44,13 @@ export function lab(more: Partial<ShimStart> = {}) {
     const shim = Bun.spawn([process.execPath, join(import.meta.dir, "lab.ts")], { env: { ...process.env, LAB: folder, ...env }, stdout: "inherit", stderr: "pipe" });
     clean.push(() => {
       shim.kill("SIGKILL");
-      for (const pid of agents()) process.kill(pid, "SIGKILL");
+      for (const pid of agents()) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // It ended by itself between the look and the signal.
+        }
+      }
     });
     return shim;
   };

@@ -101,6 +101,13 @@ function Setup({ kind, item, secret, done }: { kind: EventProvider; item: Pick<T
   );
 }
 
+/** The time alone today, with the date for any other day. */
+function sinceWords(at: number) {
+  const date = new Date(at);
+  const today = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString(undefined, { ...(!today && { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
 export function RepositoryTriggerSection({
   kind,
   client,
@@ -409,6 +416,17 @@ export function RepositoryTriggerSection({
               {item.recovery?.fetched ?? 0}.
             </p>
             {item.recovery?.problem && <p role="status">{item.recovery.problem}</p>}
+            {item.recovery?.missing && (
+              <p role="status">
+                Webhook messages have been missing since {new Date(item.recovery.missing.since).toLocaleString()}.{item.recovery.missing.oversized && " A message was too large."}
+              </p>
+            )}
+            {item.recovery?.fetchedOnly && (
+              <p role="status">
+                {name} couldn't deliver {item.recovery.fetchedOnly.count} {item.recovery.fetchedOnly.count === 1 ? "message" : "messages"} since {sinceWords(item.recovery.fetchedOnly.since)}. Runvo
+                fetched {item.recovery.fetchedOnly.count === 1 ? "it" : "them"}. {item.recovery.fetchedOnly.rejected ? "Check the webhook URL and secret." : "Check the public address."}
+              </p>
+            )}
             {item.recovery?.gap && (
               <div role="status">
                 <p>

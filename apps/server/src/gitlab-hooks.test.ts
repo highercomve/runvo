@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -943,6 +943,54 @@ test.each(["never", undefined] as const)("webhook recovery tests a GitLab group 
   }),
 );
 
+test.each(["complete", "oversize", "non_object", "missing", "other address", "length"])("GitLab recovery reads hook history (%s)", (kind) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const delivery = f.clock.newId();
+    const body = f.mr(23);
+    const posts: string[] = [];
+    const requestData = ["complete", "other address", "length"].includes(kind) ? body : kind === "missing" ? undefined : { [kind]: true };
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (request.method === "POST") posts.push(pathname);
+      if (pathname === groupHooks) return Response.json([{ id: 12, url: trigger.address, alert_status: "executable" }]);
+      if (pathname === `${groupHooks}/12/events`)
+        return Response.json([
+          {
+            id: 2,
+            url: kind === "other address" ? "https://another.example" : trigger.address,
+            trigger: "merge_request_hooks",
+            created_at: new Date(f.clock.now()).toISOString(),
+            request_headers: {
+              "Idempotency-Key": delivery,
+              "X-Gitlab-Event": "Merge Request Hook",
+              ...(kind === "length" && { "Content-Length": String(5 * 1024 * 1024 + 1) }),
+            },
+            response_status: kind === "missing" ? "internal error" : "504",
+            request_data: requestData,
+          },
+        ]);
+      return Response.json([]);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toEqual([]);
+    const first = f.store.read((tx) => tx.table("start_requests").find()[0]);
+    if (kind !== "complete") {
+      expect(first).toBeUndefined();
+      expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 0, gap: { from: f.clock.now() } });
+      if (kind === "length") expect((await f.list()).items[0]?.recovery?.missing?.oversized).toBe(true);
+      return;
+    }
+    if (!first) throw new Error("The missed delivery was not saved.");
+    await f.dispatch(first.id);
+    expect(f.row(first.id)?.reason ?? f.row(first.id)?.problem).toBeUndefined();
+    expect(f.runs()).toHaveLength(1);
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 1, fetchedOnly: { count: 1, since: f.clock.now() }, gap: undefined });
+    expect(await f.accept(trigger.id, trigger.credential, body, "Merge Request Hook", delivery)).toBe(first.id);
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetchedOnly: undefined, gap: undefined });
+  }),
+);
+
 test("webhook recovery reports when GitLab does not log failures, even with no events", () =>
   use(async (f) => {
     const trigger = await f.save();
@@ -1150,4 +1198,129 @@ test("a GitLab outside card shows safe inputs and hosts when its text can no lon
     const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
     expect(card).toMatchObject({ outside: true, texts: [], inputs: { number: 7 }, hosts: { build: [] } });
     expect(card.basis).toBeUndefined();
+  }));
+
+test("GitLab looks up an older pending delivery when its history gains a complete body", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const hook = { id: 12, url: trigger.address, alert_status: "executable" };
+    const original = f.clock.now();
+    const key = f.clock.newId();
+    let complete = false;
+    let resends = 0;
+    f.setRecovery((request) => {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === groupHooks) return Response.json([hook]);
+      if (pathname === `${groupHooks}/12`) return Response.json(hook);
+      if (request.method === "POST") {
+        resends++;
+        return Response.json({ response_status: 504 });
+      }
+      if (pathname === `${groupHooks}/12/events`) {
+        if (searchParams.get("page") === "2") {
+          return Response.json([
+            {
+              id: 2,
+              url: trigger.address,
+              created_at: new Date(original).toISOString(),
+              request_headers: { "Idempotency-Key": key, "X-Gitlab-Event": "Merge Request Hook" },
+              response_status: "504",
+              request_data: complete ? f.mr(23) : undefined,
+            },
+          ]);
+        }
+        return Response.json([{ id: 3, created_at: new Date(original + 30_000).toISOString(), response_status: "202" }], { headers: { "x-next-page": "2" } });
+      }
+      return Response.json([]);
+    });
+    f.clock.pass(5 * 60_000);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(resends).toBe(1);
+    expect((await f.list()).items[0]?.recovery?.fetched).toBe(0);
+    f.clock.pass(10 * 60_000);
+    complete = true;
+    await f.services.triggers.checkRepositoryHooks();
+    expect(resends).toBe(1);
+    expect((await f.list()).items[0]?.recovery?.fetched).toBe(1);
+  }));
+
+test.each(["oversize", "non_object", "internal error", "504"])("GitLab reports the full check gap for unavailable data (%s)", (kind) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const from = f.clock.now();
+    const at = from + 5 * 60_000;
+    const delivery = f.clock.newId();
+    const posts: string[] = [];
+    f.clock.pass(9 * 60_000);
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (request.method === "POST") {
+        posts.push(pathname);
+        return new Response(null, { status: 202 });
+      }
+      if (pathname === groupHooks) return Response.json([{ id: 12, url: trigger.address, alert_status: "executable" }]);
+      if (pathname === `${groupHooks}/12/events`) {
+        return Response.json([
+          {
+            id: 2,
+            url: trigger.address,
+            created_at: new Date(at).toISOString(),
+            request_headers: { "Idempotency-Key": delivery, "X-Gitlab-Event": "Merge Request Hook" },
+            response_status: kind === "internal error" ? kind : "504",
+            request_data: kind === "oversize" || kind === "non_object" ? { [kind]: true } : undefined,
+          },
+        ]);
+      }
+      return Response.json([]);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toEqual(kind === "504" ? [`${groupHooks}/12/events/2/resend`] : []);
+    expect(f.store.read((tx) => tx.table("start_requests").find())).toHaveLength(0);
+    expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from, to: f.clock.now() });
+  }),
+);
+
+test("GitLab recovers a held delivery during a pause without logging the request", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    value(await f.services.system["system.pause"](f.who, { on: true, project: f.project }, f.req()));
+    f.clock.pass(60_000);
+    const body = { ...f.mr(23), sample: "GitLab recovery body canary" };
+    const headers = { "Idempotency-Key": f.clock.newId(), "X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": "GitLab recovery header canary" };
+    const posts: string[] = [];
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (request.method === "POST") posts.push(pathname);
+      if (pathname === groupHooks) return Response.json([{ id: 12, url: trigger.address, alert_status: "executable" }]);
+      if (pathname === `${groupHooks}/12/events`) {
+        return Response.json([
+          {
+            id: 2,
+            url: trigger.address,
+            created_at: new Date(f.clock.now()).toISOString(),
+            response_status: "504",
+            request_headers: headers,
+            request_data: body,
+          },
+        ]);
+      }
+      return Response.json([]);
+    });
+    const spies = (["log", "warn", "error", "info", "debug"] as const).map((name) => spyOn(console, name).mockImplementation(() => {}));
+    try {
+      await f.services.triggers.checkRepositoryHooks();
+      const saved = f.store.read((tx) => tx.table("start_requests").find()[0]);
+      if (!saved) throw new Error("The API delivery was not saved during the pause.");
+      const beforeDispatch = f.reads();
+      await f.dispatch(saved.id);
+      expect(f.reads()).toBe(beforeDispatch);
+      expect(f.row(saved.id)).toMatchObject({ state: "held", reason: "Runvo was paused." });
+      expect(posts).toEqual([]);
+      expect(f.runs()).toHaveLength(0);
+      const reported = JSON.stringify([await f.list(), spies.map((spy) => spy.mock.calls)]);
+      expect(reported.includes(body.sample)).toBe(false);
+      expect(reported.includes(headers["X-Gitlab-Token"])).toBe(false);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   }));

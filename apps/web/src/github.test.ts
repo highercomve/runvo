@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import type { TriggerView } from "@runvo/api";
 
 const project = "01900000-0000-7000-8000-000000000001";
 const pipeline = "01900000-0000-7000-8000-000000000002";
@@ -23,10 +24,10 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
   let settings: Record<string, unknown> | undefined;
   let connected = false;
   let released = false;
-  const recoveredAt = Date.UTC(2026, 11, 20, 9);
+  const recoveredAt = Date.UTC(2026, 11, 20, 19, 16);
   let sequence = 0;
   const gap = { from: Date.UTC(2026, 11, 20), to: Date.UTC(2026, 11, 21) };
-  let recovery: { lastAt: number; fetched: number; gap?: typeof gap } | undefined;
+  let recovery: TriggerView["recovery"];
   const listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const encoder = new TextEncoder();
   const server = Bun.serve({
@@ -143,8 +144,8 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       connected = false;
       released = false;
       recovery = undefined;
-      const page = await browser.newPage({ viewport: { width, height: 900 } });
-      await page.clock.install();
+      const page = await browser.newPage({ viewport: { width, height: 900 }, timezoneId: "America/New_York" });
+      await page.clock.install({ time: recoveredAt + 2 * 3_600_000 });
       const url = `http://127.0.0.1:${server.port}/projects/${project}/pipelines/${pipeline}`;
       await page.goto(url, { waitUntil: "domcontentloaded" });
       const section = page.getByRole("region", { name: "GitHub" });
@@ -185,10 +186,16 @@ test("GitHub setup and delivery history fit phone and wide layouts", async () =>
       expect(await section.getByRole("button", { name: "Start held call" }).count()).toBe(0);
       expect(await section.getByRole("link", { name: "View run" }).getAttribute("href")).toBe(`/runs/${run}`);
       const nextCheckAt = gap.to + 60_000;
-      recovery = { lastAt: nextCheckAt, fetched: 2 };
+      recovery = { lastAt: nextCheckAt, fetched: 3, missing: { since: gap.from }, fetchedOnly: { since: recoveredAt, count: 3 } };
       await page.clock.fastForward(31_000);
       const checkedTime = await page.evaluate((at) => new Date(at).toLocaleString(), nextCheckAt);
       await section.getByText(`Last checked ${checkedTime}.`, { exact: false }).waitFor({ timeout: 3000 });
+      const missingSince = await page.evaluate((at) => new Date(at).toLocaleString(), gap.from);
+      await section.getByText(`Webhook messages have been missing since ${missingSince}.`, { exact: true }).waitFor();
+      await section.getByText("GitHub couldn't deliver 3 messages since 14:16. Runvo fetched them. Check the public address.", { exact: true }).waitFor({ timeout: 3000 });
+      recovery = { lastAt: nextCheckAt, fetched: 2, fetchedOnly: { since: recoveredAt, count: 1, rejected: true } };
+      await page.clock.fastForward(24 * 3_600_000);
+      await section.getByText("GitHub couldn't deliver 1 message since Dec 20, 14:16. Runvo fetched it. Check the webhook URL and secret.", { exact: true }).waitFor({ timeout: 3000 });
       await page.goto(`http://127.0.0.1:${server.port}/inbox`, { waitUntil: "domcontentloaded" });
       const recovered = page.getByRole("region", { name: "Recovered messages" });
       const localTime = await page.evaluate((at) => new Date(at).toLocaleString(), recoveredAt);

@@ -1,4 +1,4 @@
-import type { ProjectId } from "@runvo/core";
+import { type ProjectId, type ProviderId, providerId } from "@runvo/core";
 import type { Ports, Row } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { githubRepositoryId } from "../triggers/github-provider";
@@ -8,7 +8,7 @@ import { providerOfStart } from "../triggers/provider";
 /** Setting key for repository approvals. */
 export const trustedReposKey = (project: ProjectId): string => `trusted_repos:${project}`;
 
-export function listedRepo(item: unknown): item is { url: string; origin: string; id: number; provider?: "gitlab" } {
+export function listedRepo(item: unknown): item is { url: string; origin: string; id: ProviderId; provider?: "gitlab" } {
   return (
     typeof item === "object" &&
     item !== null &&
@@ -17,7 +17,7 @@ export function listedRepo(item: unknown): item is { url: string; origin: string
     "origin" in item &&
     typeof item.origin === "string" &&
     "id" in item &&
-    typeof item.id === "number" &&
+    providerId(item.id) &&
     (!("provider" in item) || item.provider === "gitlab")
   );
 }

@@ -19,7 +19,10 @@ import type {
 import type { Value } from "../types/pipeline";
 import { timestamp } from "./read";
 
+export { exactJson, providerId } from "./ids";
 export { readEvent } from "./read";
+
+export const WEBHOOK_BODY_LIMIT = 5 * 1024 * 1024;
 
 /** verifiedUpdatedAt is the provider's update time for this exact event version. */
 export function startKeysOf(trigger: string, event: WebhookEvent, verifiedUpdatedAt?: string): StartKeys {

@@ -119,9 +119,9 @@ export function discardOrStart(ports: Ports, services: Services, who: Caller, { 
   });
 }
 
-export function jsonObject(body: string): Record<string, unknown> | undefined {
+export function jsonObject(body: string, parse: (text: string) => unknown = JSON.parse): Record<string, unknown> | undefined {
   try {
-    const value: unknown = JSON.parse(body);
+    const value = parse(body);
     return object(value) ? value : undefined;
   } catch {
     return undefined;
