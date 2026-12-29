@@ -513,6 +513,10 @@ function FieldRow({
         client={client}
         field={field}
         onChange={set}
+        onLimit={(value) => {
+          onMutate();
+          screen.set(field.name.replace(/pick_from$/, "on_limit"), value);
+        }}
         onDraft={(draft) => {
           onMutate();
           screen.set(field.name.replace(/pick_from$/, "model_levels"), draft);

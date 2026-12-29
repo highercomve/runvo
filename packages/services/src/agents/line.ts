@@ -157,13 +157,14 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
       const tell = (event: ShimEvent, quiet: boolean) => {
         if (event.is === "remember") return;
         const input = event.is === "asks" ? { ...event, memories: memoryRequests(tx, attempt) } : event;
-        return apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion, event: { is: "spool", event: input } }, quiet);
+        return apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion, quotaLogin: row.login?.id, event: { is: "spool", event: input } }, quiet);
       };
       const doing = fresh.findLast((event) => event.is === "activity");
       const result = fresh.findLast((event) => event.is === "activity" && event.savedCall !== undefined);
-      if (result && result !== doing) tell(result, true);
-      if (doing) tell(doing, doing !== last || activity?.calls === row.activity?.calls);
-      if (doing !== last) tell(last, false);
+      const work = fresh.findLast((event) => event.is === "activity" && isCall(event.activity));
+      for (const event of [...new Set([result, work, doing, last])].sort((a, b) => (a?.number ?? 0) - (b?.number ?? 0))) {
+        if (event) tell(event, event !== last || (event === doing && activity?.calls === row.activity?.calls));
+      }
       if (last.is === "turn_ended" && row.login) {
         if (last.how === "sign_in") signedOut(tx, row.login);
         if (last.how === "quota" && agents) askUsage(tx, clock, row.login.id, "limit", row.login.folder);

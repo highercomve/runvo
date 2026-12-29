@@ -182,3 +182,134 @@ for (const width of [360, 1400]) {
     }
   }, 20_000);
 }
+
+for (const width of [360, 1400]) {
+  test(`change models from the keyboard and read both attempts at ${width} px`, async () => {
+    const run = "01900000-0000-7000-8000-000000000100";
+    const before = "01900000-0000-7000-8000-000000000200";
+    const after = "01900000-0000-7000-8000-000000000201";
+    const project = "01900000-0000-7000-8000-000000000400";
+    const pipeline = "01900000-0000-7000-8000-000000000500";
+    const model = { agent: "codex", model: "gpt" };
+    const step = { id: "review", type: "agent", pick_from: "building" };
+    const dist = join(import.meta.dir, "../dist");
+    const sent: unknown[] = [];
+    const asked: unknown[] = [];
+    let switched = false;
+    let started = false;
+    let live: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const snapshot = () => ({
+      id: run,
+      pipeline,
+      project,
+      name: "Review",
+      state: switched ? "running" : "waiting",
+      startedBy: "Sam",
+      begin: 1,
+      version: 1,
+      trust: "trusted",
+      compiled: { pipeline: { name: "Review", version: 1, steps: [step] }, steps: [{ step, after: [] }] },
+      inputs: {},
+      basis: switched ? "2" : "1",
+      buttons: switched
+        ? []
+        : [
+            { name: "try_now", step: step.id, runsAgain: [] },
+            { name: "next_model", step: step.id, runsAgain: [], models: [model] },
+          ],
+      steps: [
+        {
+          name: step.id,
+          attempt: switched ? after : before,
+          state: switched ? "running" : "waiting_input",
+          continuedAnyway: false,
+          executions: [],
+          ...(switched ? { quotaChanges: [{ attempt: before, from: "Opus", to: "gpt", started, files: true }] } : { quotaUntil: Date.now() + 3_600_000 }),
+        },
+      ],
+    });
+    const ok = (value: unknown) => Response.json({ ok: true, value });
+    const browser = await chromium.launch();
+    const server = Bun.serve({
+      port: 0,
+      idleTimeout: 0,
+      async fetch(request) {
+        const url = new URL(request.url);
+        switch (url.pathname) {
+          case "/api/live":
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  live = controller;
+                  controller.enqueue(new TextEncoder().encode(": keepalive\n\n"));
+                },
+              }),
+              { headers: { "content-type": "text/event-stream" } },
+            );
+          case "/api/system.status":
+            return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+          case "/api/person.me":
+            return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
+          case "/api/run.get":
+            return ok(snapshot());
+          case "/api/run.press":
+            sent.push((await request.json()).input);
+            switched = true;
+            live?.enqueue(new TextEncoder().encode(`id: 2\ndata: ${JSON.stringify({ number: 2, is: "run", run: snapshot() })}\n\n`));
+            return ok(snapshot());
+          case "/api/run.given": {
+            const input = JSON.parse(url.searchParams.get("input") ?? "{}");
+            asked.push(input);
+            return ok(
+              input.attempt === before
+                ? { type: "agent", agent: "claude", model: "opus", timeout: "2h", callLimit: 500, text: { state: "recorded", prompt: "Old prompt", messages: [] } }
+                : {
+                    type: "agent",
+                    agent: "codex",
+                    model: "gpt",
+                    timeout: "2h",
+                    callLimit: 500,
+                    pickReasons: ["Opus reached its usage limit.", "GPT was picked by the owner."],
+                    text: { state: "recorded", prompt: "Work on this step", messages: [] },
+                  },
+            );
+          }
+          case "/api/run.files":
+            return ok([]);
+          default:
+            if (url.pathname.startsWith("/api/")) return ok({ items: [] });
+            if (url.pathname.startsWith("/assets/")) return new Response(Bun.file(join(dist, url.pathname)));
+            return new Response(Bun.file(join(dist, "index.html")));
+        }
+      },
+    });
+    try {
+      const page = await browser.newPage({ viewport: { width, height: 840 } });
+      await page.goto(`http://127.0.0.1:${server.port}/runs/${run}?step=review`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Try again" }).waitFor({ timeout: 3000 });
+      await page.getByRole("button", { name: "Go on with another model" }).press("Enter");
+      await page.getByText("The step starts again on clean files and may repeat earlier work.").waitFor({ timeout: 3000 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const next = page.getByRole("button", { name: /Go on with gpt.*on clean files/ });
+      await next.press("Enter");
+      await page.getByText("Opus reached its usage limit. gpt was selected for a new attempt on clean files.").waitFor({ timeout: 3000 });
+      started = true;
+      live?.enqueue(new TextEncoder().encode(`id: 3\ndata: ${JSON.stringify({ number: 3, is: "run", run: snapshot() })}\n\n`));
+      await page.getByText("Opus reached its usage limit. gpt went on in a new attempt on clean files.").waitFor({ timeout: 3000 });
+      expect(sent).toEqual([{ id: run, step: "review", basis: "1", button: "next_model", nextModel: model }]);
+      await page.getByRole("tab", { name: "Activity" }).press("End");
+      await page.getByText("GPT was picked by the owner.").waitFor({ timeout: 3000 });
+      await page.getByLabel("Read an attempt").press("ArrowDown");
+      await page.getByText("Old prompt", { exact: true }).waitFor({ timeout: 3000 });
+      expect(await page.getByRole("link", { name: "Download this attempt’s workspace" }).getAttribute("href")).toBe(`/api/workspace/${run}/${before}`);
+      expect(asked).toEqual([
+        { id: run, attempt: after },
+        { id: run, attempt: before },
+      ]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    } finally {
+      await browser.close();
+      await server.stop(true);
+    }
+  }, 15_000);
+}

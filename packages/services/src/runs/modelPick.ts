@@ -1,4 +1,4 @@
-import { type AgentStep, type Compiled, type ModelChoiceStatus, pickModel } from "@runvo/core";
+import { type AgentStep, type Attempt, type Compiled, type LoginId, type ModelChoice, type ModelChoiceStatus, pickModel } from "@runvo/core";
 import type { AgentCatalog, Ports, ReadTx, Row } from "@runvo/ports";
 import { askUsage } from "../agents/logins";
 import { lastThatRan, loginOf } from "./change";
@@ -35,13 +35,13 @@ function candidates(step: AgentStep, agents: AgentCatalog | undefined) {
   return [...new Set(Array.isArray(step.pick_from) ? step.pick_from.flat().map(({ agent }) => agent) : [])].filter((agent) => agents?.list().includes(agent));
 }
 
-export async function refreshPickUsage({ store, clock, agents }: Ports, run: Row<"runs">, step: AgentStep, wanted: () => boolean) {
+export async function refreshPickUsage({ store, clock, agents }: Ports, run: Row<"runs">, step: AgentStep, wanted: () => boolean, excluded: ReadonlyMap<LoginId, { resetAt?: number }> = new Map()) {
   const restricted = run.trust === "run_as_trusted" || step.network !== undefined;
   const due = store.change((tx) =>
     (approvalLoginChanged(tx, run) ? [] : candidates(step, agents)).flatMap((agent) => {
       if (restricted && !canDisableWebSearch(agent)) return [];
       const row = loginOf(tx, agent);
-      if (!row?.folder || row.expired || !allowsAgentLogin(run, row) || (row.usageFailedAt === undefined && row.usage && clock.now() - row.usage.at <= 600_000)) return [];
+      if (!row?.folder || excluded.has(row.id) || row.expired || !allowsAgentLogin(run, row) || (row.usageFailedAt === undefined && row.usage && clock.now() - row.usage.at <= 600_000)) return [];
       askUsage(tx, clock, row.id, "now", row.folder);
       const check = tx.table("logins").get(row.id)?.usageAsk;
       return check && !check.stopping ? [{ login: row.id, execution: check.execution }] : [];
@@ -53,9 +53,35 @@ export async function refreshPickUsage({ store, clock, agents }: Ports, run: Row
   }
 }
 
-export function pickForAttempt(tx: ReadTx, run: Row<"runs">, step: AgentStep, agents: AgentCatalog | undefined, now: number) {
+export function quotaLogins(run: Row<"runs">, step: string, now: number, switching?: Attempt) {
+  const limited = new Map<LoginId, { resetAt?: number }>();
+  for (const { id, step: name, quotaReached: quota } of run.facts.attempts) {
+    if (name !== step || !quota) continue;
+    const resetAt = quota.resetAt ?? quota.until;
+    if (id !== switching?.id && resetAt <= now) continue;
+    const previous = limited.get(quota.login)?.resetAt;
+    limited.set(quota.login, { resetAt: Math.max(previous ?? 0, resetAt) });
+  }
+  return limited;
+}
+
+export function pickAfterQuota(tx: ReadTx, run: Row<"runs">, attempt: Attempt, agents: AgentCatalog | undefined, now: number, preferred?: ModelChoice) {
+  const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
+  if (step?.type !== "agent") return { reasons: [] };
+  return pickForAttempt(tx, run, step, agents, now, { excluded: quotaLogins(run, attempt.step, now, attempt), preferred });
+}
+
+export function pickForAttempt(
+  tx: ReadTx,
+  run: Row<"runs">,
+  step: AgentStep,
+  agents: AgentCatalog | undefined,
+  now: number,
+  switching?: { excluded: ReadonlyMap<LoginId, { resetAt?: number }>; preferred?: ModelChoice },
+) {
   const status = new Map<string, ModelChoiceStatus>();
   const changed = approvalLoginChanged(tx, run);
+  const limited = switching?.excluded ?? quotaLogins(run, step.id, now);
   for (const agent of candidates(step, agents)) {
     const login = loginOf(tx, agent);
     const name = agents?.facts(agent).name ?? agent;
@@ -68,7 +94,7 @@ export function pickForAttempt(tx: ReadTx, run: Row<"runs">, step: AgentStep, ag
           : !allowsAgentLogin(run, login)
             ? "login needs approval"
             : undefined;
-    status.set(agent, { name, unavailable, models: login?.models, windows: login?.usageFailedAt === undefined ? login?.usage?.windows : undefined });
+    status.set(agent, { name, unavailable, reachedLimit: login && limited.get(login.id), models: login?.models, windows: login?.usageFailedAt === undefined ? login?.usage?.windows : undefined });
   }
   const maker = run.facts.attempts.findLast(({ step: id }) => id === step.other_maker_than);
   let other = lastThatRan(tx, maker?.id)?.agent;
@@ -79,5 +105,10 @@ export function pickForAttempt(tx: ReadTx, run: Row<"runs">, step: AgentStep, ag
   }
   const value = tx.table("settings").get("app")?.value;
   const limit = value && typeof value === "object" && "modelPickUsageLimit" in value ? value.modelPickUsageLimit : undefined;
-  return pickModel(Array.isArray(step.pick_from) ? step.pick_from : [], status, now, typeof limit === "number" && limit > 0 && limit <= 100 ? limit : 90, other);
+  return pickModel(Array.isArray(step.pick_from) ? step.pick_from : [], status, now, typeof limit === "number" && limit > 0 && limit <= 100 ? limit : 90, other, switching);
+}
+
+export async function refreshQuotaChoice(ports: Ports, run: Row<"runs">, attempt: Attempt, wanted: () => boolean) {
+  const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
+  if (step?.type === "agent") await refreshPickUsage(ports, run, step, wanted, quotaLogins(run, step.id, ports.clock.now(), attempt));
 }

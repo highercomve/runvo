@@ -211,6 +211,7 @@ export interface RunnerRequests {
   use_login(login: c.LoginId, folder: string): Promise<null>;
   read_log(execution: c.ExecutionId, from: number): AsyncIterable<c.LogLine>;
   /** Base64 pieces, one JSON string per line. */
+  read_workspace(execution: c.ExecutionId): AsyncIterable<string>;
   read_artifact(file: c.FileId): AsyncIterable<string>;
   read_spool(execution: c.ExecutionId, from: number): AsyncIterable<ShimEvent>;
   connect_shim(execution: c.ExecutionId): Promise<ShimLine>;
@@ -250,6 +251,7 @@ export const runnerInputs = {
   clean_login: z.tuple([login, z.string()]),
   use_login: z.tuple([login, z.string()]),
   read_log: z.tuple([execution, z.int().min(0)]),
+  read_workspace: z.tuple([execution]),
   read_artifact: z.tuple([file]),
   read_spool: z.tuple([execution, z.int().min(0)]),
   connect_shim: z.tuple([execution]),
@@ -261,4 +263,4 @@ export const runnerInputs = {
 export const RUNNER_SOCKET = "/run/runvo/runner.sock";
 export const RUNNER_PROTOCOL_VERSION = 5;
 export const RUNNER_PROTOCOL_HEADER = "x-runvo-protocol";
-export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_spool"];
+export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_workspace", "read_spool"];

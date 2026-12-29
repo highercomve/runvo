@@ -3,7 +3,7 @@ import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time, typ
 import { AGENT_HOMES, AGENT_USER, LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
-import type { ContainerFacts, Containers, Mount, RunnerSettings, StartHelper } from "../interfaces";
+import type { ArchiveWorkspace, ContainerFacts, Containers, Mount, RunnerSettings, StartHelper } from "../interfaces";
 import { isGone, isLeftover, labelsOf, openDocker, Refused, removeOurs, withContainer } from "./docker";
 import { attachTerminal } from "./terminal";
 import { toolCheck, toolEnvironment, toolPath } from "./tool-files";
@@ -145,7 +145,7 @@ type Listed = { Id: string; Names: string[]; Labels: Record<string, string> }[];
 const filter = (labels: string[]) => encodeURIComponent(JSON.stringify({ label: labels }));
 
 /** `helperImage`: what helper containers run, the runner's own image. */
-export function makeContainers(settings: RunnerSettings, helperImage?: string): RunnerContainers & { helper: StartHelper } {
+export function makeContainers(settings: RunnerSettings, helperImage?: string): RunnerContainers & { helper: StartHelper; archiveWorkspace: ArchiveWorkspace } {
   const docker = openDocker(settings.dockerSocket);
   const labels = labelsOf(settings);
   const inspect = (id: string) => docker.ask<Inspected>("GET", `/containers/${id}/json`);
@@ -301,6 +301,21 @@ export function makeContainers(settings: RunnerSettings, helperImage?: string): 
       const facts = await Promise.all(services.map((one) => look(one.Id)));
       const alive = facts.flatMap((one) => (one.state === "running" && one.startedAt ? [`${one.id}@${one.startedAt}`] : [])).sort();
       return alive.length ? `${boot.trim()} ${alive.join(",")}` : undefined;
+    },
+    async archiveWorkspace(mount, output) {
+      if (!helperImage) throw new Error("No image for helper containers is set.");
+      const body = {
+        ...locked(["sleep", "1800"]),
+        Image: helperImage,
+        Labels: labels,
+        HostConfig: { ...closed, NetworkMode: "none", Mounts: mountsFor([mount]), LogConfig: { Type: "none" } },
+      };
+      await withContainer(docker, body, async (id) => {
+        await docker.ask("POST", `/containers/${id}/start`);
+        const response = await docker.open("GET", `/containers/${id}/archive?path=${encodeURIComponent(mount.at)}`, undefined, AbortSignal.timeout(1_800_000));
+        if (!response.body) throw new Error("The workspace archive is empty.");
+        await response.body.pipeTo(output);
+      });
     },
     helper: async ({ command, mounts, seconds, overlayMaintenance }) => {
       if (!helperImage) throw new Error("No image for helper containers is set.");

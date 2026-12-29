@@ -14,6 +14,7 @@ const KIND_LABELS: Record<api.Ask["kind"], string> = {
   finish: "Finish",
   knowledge: "Knowledge",
   start: "Start",
+  quota_switch: "Usage limit",
   model_pick: "Waiting for a model",
   sign_in: "Sign in",
   unclear: "Unclear",
@@ -90,6 +91,7 @@ export function AskCard({
   const messageText = whole?.message ?? ask.text;
   const kindLabel = ask.kind === "work_limit" && ask.choices ? "Usage limit" : KIND_LABELS[ask.kind];
   const work = workLimitButtons(ask);
+  const waitNotice = ask.kind === "quota_switch" ? (ask.waitLeavesUnclear ? "The step is unclear and still needs your decision after the reset." : "Waiting for the reset.") : "Stopped.";
 
   return (
     <section id={`ask-${ask.id}`} tabIndex={-1} className="card p-4 space-y-3" aria-label={`${kindLabel}: ${ask.title}`}>
@@ -196,11 +198,11 @@ export function AskCard({
             Refuse
           </button>
         </div>
-      ) : ask.kind === "work_limit" ? (
+      ) : ask.kind === "work_limit" || ask.kind === "quota_switch" ? (
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            className="btn btn-primary min-h-[44px]"
+            className="btn btn-primary min-h-[44px] max-w-full break-words"
             disabled={busy}
             onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: true }), work.accepted)}
           >
@@ -210,7 +212,7 @@ export function AskCard({
             type="button"
             className="btn btn-danger min-h-[44px]"
             disabled={busy}
-            onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: false }), "Stopped.")}
+            onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: false }), waitNotice)}
           >
             {work.stop}
           </button>

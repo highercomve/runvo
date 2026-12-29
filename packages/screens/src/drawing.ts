@@ -243,3 +243,7 @@ export function artifactPreviewKind(file: { name: string; preview: "text" | "ima
 export function artifactUrl(fileId: c.FileId): string {
   return `/api/files/${encodeURIComponent(fileId)}`;
 }
+
+export function workspaceUrl(run: c.RunId, attempt: c.AttemptId): string {
+  return `/api/workspace/${encodeURIComponent(run)}/${encodeURIComponent(attempt)}`;
+}

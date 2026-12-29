@@ -117,6 +117,7 @@ function fakeFiles(calls: string[]): StepFiles {
     async copy() {
       return { ok: true, value: null };
     },
+    async *workspace() {},
     async *artifact() {},
     async remove(what) {
       if ("execution" in what) {

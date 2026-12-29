@@ -1509,3 +1509,26 @@ dockerTest(
   },
   90_000,
 );
+
+test("a retained workspace download uses its read-only mount and ends when the files are gone", async () => {
+  const { execution } = launch();
+  const workspace = join("attempts", execution, "copy", "workspace");
+  await mkdir(join(root, workspace), { recursive: true });
+  await writeFile(join(root, workspace, "old.txt"), "old attempt");
+  const files = makeStepFiles(
+    settings,
+    async () => {
+      throw new Error("A workspace download should not stage a copy.");
+    },
+    async (mount, output) => {
+      expect(mount).toEqual({ volume: settings.filesVolume, subpath: workspace, at: "/workspace", readOnly: true });
+      const writer = output.getWriter();
+      await writer.write(await readFile(join(root, mount.subpath, "old.txt")));
+      await writer.close();
+    },
+  );
+  const downloaded = await Array.fromAsync(files.workspace(execution));
+  expect(Buffer.concat(downloaded.map((part) => Buffer.from(part, "base64"))).toString()).toBe("old attempt");
+  await rm(join(root, workspace), { recursive: true });
+  await expect(Array.fromAsync(files.workspace(execution))).rejects.toThrow("The workspace is no longer available.");
+});
