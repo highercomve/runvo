@@ -127,6 +127,7 @@ export const approvalStep = z.strictObject({
   message: z.string().min(1),
   show: z.array(z.string()).optional(),
   on_reject: z.enum(["fail", "continue"]).optional(),
+  on_expire: z.enum(["fail", "continue"]).optional(),
   interaction: interaction.optional(),
 });
 export const step = z.discriminatedUnion("type", [scriptStep, agentStep, approvalStep]);

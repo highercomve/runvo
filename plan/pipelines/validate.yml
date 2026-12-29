@@ -32,7 +32,9 @@ steps:
       COMMIT: "${{ inputs.commit }}"
     run: |
       set -eu
-      cat > /tmp/facts.js <<'SCRIPT'
+      work=$(mktemp -d)
+      trap 'rm -rf "$work"' EXIT
+      cat > "$work/facts.cjs" <<'SCRIPT'
       const { PR, GIVEN, COMMIT, RUNVO_OUTPUT } = process.env;
       const fs = require("fs");
       (async () => {
@@ -44,9 +46,8 @@ steps:
         // A message can arrive hours late. By hand a closed one can still be checked.
         if (COMMIT && state !== "open") throw Error("The pull request is closed already. There is nothing to check.");
         const definition = (GIVEN || (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0]).trim();
-        if (!definition) throw Error("The pull request has no definition. Start again with one in the input.");
-        fs.writeFileSync("/tmp/base", base.sha);
-        fs.writeFileSync("/tmp/head", head.sha);
+        fs.writeFileSync(process.argv[3] + "/base", base.sha);
+        fs.writeFileSync(process.argv[3] + "/head", head.sha);
         fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, head: head.sha, main: process.argv[2], state }));
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
@@ -54,9 +55,9 @@ steps:
       [ "$(git rev-parse --is-shallow-repository)" = false ] || git fetch --quiet --unshallow "$url" main
       # GitHub tells about a push a moment before all its answers know the new commit.
       for wait in 5 10 15 30 0; do
-        node /tmp/facts.js "$(git rev-parse HEAD)"
-        git fetch --quiet "$url" "$(cat /tmp/base)" "+refs/pull/$PR/head:refs/tags/pr-head"
-        head=$(cat /tmp/head)
+        node "$work/facts.cjs" "$(git rev-parse HEAD)" "$work"
+        git fetch --quiet "$url" "$(cat "$work/base")" "+refs/pull/$PR/head:refs/tags/pr-head"
+        head=$(cat "$work/head")
         if [ "$(git rev-parse pr-head)" = "$head" ]; then
           # An old message can be about an earlier commit: then the newest one is checked.
           [ -n "$COMMIT" ] && [ "$COMMIT" != "$head" ] && [ "$wait" != 0 ] || break
@@ -64,7 +65,19 @@ steps:
         [ "$wait" != 0 ] || { echo "The pull request keeps changing. Start again." >&2; exit 1; }
         sleep "$wait"
       done
-      git tag --force pr-base "$(git merge-base "$(cat /tmp/base)" pr-head)" > /dev/null
+      git tag --force pr-base "$(git merge-base "$(cat "$work/base")" pr-head)" > /dev/null
+      # Design review appends approved points to an existing PR in its commit.
+      git log --first-parent --reverse --format='%(trailers:key=Runvo-Design-Definition,valueonly,unfold)' pr-base..pr-head |
+        node -e '
+          const fs = require("node:fs");
+          const output = JSON.parse(fs.readFileSync(process.env.RUNVO_OUTPUT, "utf8"));
+          const additions = process.env.GIVEN.trim() ? [] : fs.readFileSync(0, "utf8").split("\n")
+            .filter((line) => /^[A-Za-z0-9_-]{1,16000}$/.test(line))
+            .map((line) => Buffer.from(line, "base64url").toString("utf8").trim());
+          output.definition = [output.definition, ...additions].filter(Boolean).join("\n\n");
+          if (!output.definition) throw Error("The pull request has no definition. Start again with one in the input.");
+          fs.writeFileSync(process.env.RUNVO_OUTPUT, JSON.stringify(output));
+        '
       main=$(git rev-parse HEAD)
       git checkout --quiet --detach pr-head
       if ! git merge-base --is-ancestor pr-head "$main"; then
