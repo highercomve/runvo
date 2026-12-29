@@ -48,19 +48,43 @@ steps:
         fs.writeFileSync("/tmp/base", base.sha);
         fs.writeFileSync("/tmp/head", head.sha);
         // What earlier validations of this pull request listed and found. Only their own reports count, not what a fixer says about itself.
+        const readValidation = (text, parts) => {
+          const piece = /^<!-- validation continuation ([a-f0-9-]+) (\d+) -->\n/.exec(text);
+          if (piece) {
+            const [, key, index] = piece;
+            if (!parts.has(key)) parts.set(key, []);
+            parts.get(key)[Number(index)] = text.slice(piece[0].length);
+            return;
+          }
+          if (!/^## Validation: (?:Does not do what was asked|Does what was asked|Nothing wrong found, but not everything could be proved)\n\n<!-- validated [a-f0-9]{40} -->\n/.test(text)) return;
+          const continuation = /\n\n<!-- validation parts ([a-f0-9-]+) (\d+) -->$/.exec(text);
+          if (!continuation) return text;
+          const [, key, count] = continuation;
+          const rest = parts.get(key) ?? [];
+          if (rest.filter((piece) => piece !== undefined).length !== Number(count)) throw Error("A validation report is missing part of its text.");
+          return text.slice(0, continuation.index) + "\n" + rest.join("\n");
+        };
         const said = [];
-        for (let page = 1; !GIVEN; page++) {
+        const parts = new Map();
+        for (let page = 1; ; page++) {
           const comments = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments?per_page=100&page=${page}`, { headers: { accept: "application/vnd.github+json" } });
           if (!comments.ok) throw Error(`GitHub answered ${comments.status} for the comments of pull request ${PR}.`);
           const more = await comments.json();
-          for (const { author_association, body: text } of more) if (author_association === "OWNER" && String(text).startsWith("## Validation: ")) said.push(text.replace(/\r/g, ""));
+          for (const entry of more) {
+            if (!(entry.author_association === "OWNER" && entry.user?.login?.toLowerCase() === "highercomve") || typeof entry.body !== "string") continue;
+            const text = entry.body.replace(/\r/g, "");
+            const report = readValidation(text, parts);
+            if (report) said.push(report);
+          }
           if (more.length < 100) break;
         }
         const number = (id) => Number(id.slice(1));
-        const listed = [...(said.at(-1) ?? "").matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].sort(([, a], [, b]) => number(a) - number(b));
-        const earlier = listed.map(([, id, text]) => `${id}: ${text}`).join("\n") || "None. This is the first check.";
-        const found = said.slice(-3).flatMap((text) => text.split("### Not met\n")[1]?.split(/\n\n(?:### Unclear|### For later|<details>)/)[0].slice(0, 8000) ?? []).join("\n\n---\n\n") || "Nothing.";
-        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, earlier, found, head: head.sha, main: process.argv[2], state }));
+        const latestList = said.findLast((text) => /^\*\*R[1-9]\d*\*\* /m.test(text)) ?? "";
+        const listed = new Map([...latestList.matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].map(([, id, text]) => [id, text]));
+        const earlier = [...listed].sort(([a], [b]) => number(a) - number(b)).map(([id, text]) => `${id}: ${text}`).join("\n") || (said.length ? "None listed." : "None. This is the first check.");
+        const found = said.map((text) => text.split(/\n\n<details><summary>Met \(/)[0].trim()).join("\n\n---\n\n") || "Nothing.";
+        const review = `This is validation ${said.length + 1}.`;
+        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, earlier, found, review, head: head.sha, main: process.argv[2], state }));
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
       url=https://github.com/highercomve/runvo
@@ -151,7 +175,8 @@ steps:
           Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it in the evidence.
           Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
           From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
-          What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
+          ${{ steps.fetch.output.review }} Apply the rule for later validations whenever this is validation 2 or higher.
+          What earlier checks found is below. See whether points that blocked an earlier validation are repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
           A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is a remark in the evidence. Whether the detail itself works is judged where it was asked.
           Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
           Don't judge style, and don't report what wasn't asked. Don't fix anything.
@@ -190,7 +215,7 @@ steps:
         continue_on_error: true
         prompt: *validate
         output_schema: *results
-  # It may try things in its own copy. A group passes no files on, so the checks see the pull request and nothing else.
+  # The settler can run tests in its own copy. Its work is only used for its verdict.
   - id: settlement
     parallel:
       - id: settle
@@ -209,7 +234,8 @@ steps:
           Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
           Not met is only what does harm: somebody who uses it as asked gets a wrong result, loses something, is misled, or can't go on. If it works and could only be said, shown or tested better, it is met, with a remark.
           From the second check on, newly found points must not go on for ever. Not met is then only what an earlier check found and still fails, what a change since then broke, and what does real harm in normal use: it fails, loses something, tells a secret, or merges or writes something wrong. Any other new find, such as a rare combination or one more missing test, is met: write "Later:" and then what it is in one sentence. The owner reads these apart.
-          What earlier checks found is below, and the work was changed because of it. See whether each is repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
+          ${{ steps.fetch.output.review }} Apply the rule for later validations whenever this is validation 2 or higher.
+          What earlier checks found is below. See whether points that blocked an earlier validation are repaired. Never ask for the opposite of what an earlier check asked: where the definition leaves both open, both are met.
           A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
           What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
           Fix nothing. Run tests with TMPDIR=/dev/shm, and never write gigabytes to the disk.
@@ -229,6 +255,12 @@ steps:
           The definition:
           ${{ steps.fetch.output.definition }}
         output_schema: *results
+  # A workspace-free step prevents the next step from receiving the settler as a sibling mount.
+  - id: start_checks
+    type: script
+    image: "node:24"
+    workspace: none
+    run: ":"
   # Again, because main may have moved since the pull request was built.
   - id: checks
     parallel:
@@ -282,7 +314,7 @@ steps:
         const makers = { Claude: read(CLAUDE), Codex: read(CODEX) };
         const settled = read(SETTLED);
         // Agents wrote these texts: they may neither call a person nor break the table.
-        const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 700);
+        const clean = (text, limit = Infinity) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, limit);
         let docker = "not run";
         const words = () => ({ met: "yes", not_met: "**NO**", docker_test: `by a Docker test (${docker})`, unclear: "unclear" });
         const proved = ({ verdict }) => verdict === "met" || (verdict === "docker_test" && docker === "passed");
@@ -325,8 +357,8 @@ steps:
           const of = (verdict) => rows.filter((row) => row.verdict === verdict);
           const bad = of("not_met").length > 0 || broken || docker === "failed";
           const head = bad ? "Does not do what was asked" : of("unclear").length ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
-          const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
-          const later = of("met").flatMap(({ id, found }) => found.flatMap(({ evidence }) => /\bLater: *(.+)/s.exec(evidence)?.slice(1).map((text) => `- **${clean(id)}** ${clean(text)}`) ?? []));
+          const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence, 700)}`).join("\n")}`).join("\n\n");
+          const later = of("met").flatMap(({ id, found }) => found.flatMap(({ evidence }) => /\bLater: *(.+)/s.exec(evidence)?.slice(1).map((text) => `- **${clean(id)}** ${clean(text, 700)}`) ?? []));
           const report = [
             `## Validation: ${head}`,
             // plan/pipelines/fix.yml takes only a report about the commit that the pull request has now.
@@ -336,10 +368,26 @@ steps:
             of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,
             later.length && `### For later\n${later.join("\n")}`,
             of("met").length && `<details><summary>Met (${of("met").length})</summary>\n\n${detail(of("met"))}\n\n</details>`,
-          ].filter(Boolean).join("\n\n").slice(0, 60000);
+          ].filter(Boolean).join("\n\n");
           console.log(report);
           require("fs").writeFileSync(RUNVO_OUTPUT, report);
-          await ask(`issues/${PR}/comments`, "POST", { body: report });
+          const chunks = [];
+          let rest = report;
+          while (rest.length > 59_000) {
+            const cut = rest.lastIndexOf("\n", 59_000);
+            if (cut <= 0) throw Error("A line in the validation report is too long.");
+            chunks.push(rest.slice(0, cut));
+            rest = rest.slice(cut + 1);
+          }
+          chunks.push(rest);
+          if (chunks.length > 1) {
+            const key = require("crypto").randomUUID();
+            for (let i = 1; i < chunks.length; i++) {
+              await ask(`issues/${PR}/comments`, "POST", { body: `<!-- validation continuation ${key} ${i - 1} -->\n${chunks[i]}` });
+            }
+            chunks[0] += `\n\n<!-- validation parts ${key} ${chunks.length - 1} -->`;
+          }
+          await ask(`issues/${PR}/comments`, "POST", { body: chunks[0] });
           if (!rows.length) throw Error("The definition gave no requirement to check.");
           if (bad) throw Error(head);
           if (of("unclear").length || docker !== "passed" || MERGE !== "true" || STATE !== "open") return console.log("Not merged.");

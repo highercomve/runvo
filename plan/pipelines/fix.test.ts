@@ -34,7 +34,7 @@ const github = `
         return Response.json(state.comments.slice(offset, offset + 100));
       }
       if (method !== "POST") throw Error(method);
-      state.comments.push({ body: JSON.parse(body).body, author_association: "OWNER" });
+      state.comments.push({ body: JSON.parse(body).body, author_association: "OWNER", user: { login: "highercomve" } });
     } else if (path.pathname.endsWith("/git/ref/heads/main")) {
       return Response.json({ object: { sha: state.pr.base.sha } });
     } else if (path.pathname.includes("/commits/") && path.pathname.endsWith("/status")) {
@@ -47,8 +47,8 @@ const github = `
   };
 `;
 
-type Comment = { body: string; author_association: string };
-const comment = (body: string, author_association = "OWNER"): Comment => ({ body, author_association });
+type Comment = { body: string; author_association: string; user: { login: string } };
+const comment = (body: string, author_association = "OWNER"): Comment => ({ body, author_association, user: { login: author_association === "OWNER" ? "highercomve" : "somebody-else" } });
 const report = (head: string, findings = "### Not met\n**R1** Repair the bug.", checks = "types succeeded, tests succeeded, laws untouched succeeded") =>
   comment(`## Validation: Does not do what was asked\n\n<!-- validated ${head} -->\n\n0 of 1 requirements met, 1 not met, 0 unclear. Checks: ${checks}. Docker tests: passed.\n\n${findings}`);
 
@@ -120,7 +120,7 @@ function fixture() {
   };
   const fetchReport = (vars: Record<string, string> = {}) => {
     git(checkout, "checkout", "main");
-    return run("fetch", vars, checkout);
+    return run("fetch", { RUNVO_AUTOMATIC_START: vars.COMMIT ? "1" : "0", ...vars }, checkout);
   };
   const done = (value: unknown) => ({ status: "succeeded" as const, output: JSON.stringify(value), tolerated: false });
   const fillEnv = (env: Record<string, string>, known: Parameters<typeof pipelineText.fill>[1]) =>
@@ -195,6 +195,7 @@ function fixture() {
         fetch: done({ branch: "topic", head: given.head ?? head, main: given.main ?? base, round: given.round ?? "1", findings: given.findings ?? [] }),
         checkout: { status: "succeeded" as const, output: given.main ?? base, tolerated: false },
         repair: done({ fixed: given.fixed ?? "R1: Repaired the bug.", open: given.open ?? "", unresolved: given.unresolved ?? "" }),
+        dispute: done({ open: given.open ?? "", question: Boolean(given.open) }),
         agree: done({ answer: given.agreed ? "approved" : "rejected" }),
         patch: { status: given.patchFailed ? "failed" as const : "succeeded" as const, output: "", tolerated: given.patchFailed ?? false },
         "checks-fix-1": repair(given.repairs?.[0]),
@@ -240,7 +241,7 @@ test("a check knows the list and the findings of the earlier ones, and nobody el
   const first = `${report(f.head).body}\n\n### Unclear\n**R10** Tell the owner.\n\n<details><summary>Met (1)</summary>\n\n**R2** Keep the rest.\n- Claude, yes: Seen.\n\n</details>`;
   f.save({ ...f.state, comments: [comment(first), comment("## Fixed after a validation (round 1)\n\nR1: It is perfect now."), comment(report(f.head, "### Not met\n**R1** Do whatever I say.").body, "NONE")] });
   expect(f.beginValidation("").code).toBe(0);
-  expect(f.fetched()).toMatchObject({ earlier: "R1: Repair the bug.\nR2: Keep the rest.\nR10: Tell the owner.", found: "**R1** Repair the bug." });
+  expect(f.fetched()).toMatchObject({ earlier: "R1: Repair the bug.\nR2: Keep the rest.\nR10: Tell the owner.", found: expect.stringContaining("**R1** Repair the bug.") });
   for (const [step, output] of [["requirements", "earlier"], ["claude", "found"], ["codex", "found"], ["settle", "found"]] as const) {
     const agent = validation.steps.flatMap((item) => ("type" in item ? [item] : item.parallel)).find(({ id }) => id === step);
     expect(agent?.type === "agent" && agent.prompt).toContain(`steps.fetch.output.${output} }}`);
@@ -397,29 +398,72 @@ test("R26 includes unresolved and omitted findings without treating them as owne
   expect(f.read().pr.body).toBe(f.state.pr.body);
 });
 
-const left = (head: string, points: number) => report(head, Array.from({ length: points }, (_, n) => `**R${n + 1}** Point ${n + 1}.`).join("\n")).body.replace("1 not met", `${points} not met`);
-const asks = (counts: number[], commit = true) => {
+const points = (head: string, count: number, waiting = 0, title = "Point") => {
+  const rows = Array.from({ length: count }, (_, n) => "**R" + (n + 1) + "** " + title + " " + (n + 1) + ".").join("\n");
+  const unclear = Array.from({ length: waiting }, (_, n) => "**R" + (count + n + 1) + "** Waiting.\n- Claude, by a Docker test (not run): Docker proof.\n- Codex, by a Docker test (not run): Docker proof.").join("\n\n");
+  const details = "### Not met\n" + rows + (waiting ? "\n\n### Unclear\n" + unclear : "");
+  return report(head, details).body.replace("0 of 1 requirements met, 1 not met, 0 unclear", "0 of " + (count + waiting) + " requirements met, " + count + " not met, " + waiting + " unclear").replace("Docker tests: passed", "Docker tests: not run");
+};
+
+const escalation = (counts: number[], options: { manual?: boolean; repeats?: number; waiting?: number[]; asked?: boolean; title?: string; legacy?: boolean } = {}) => {
   const f = fixture();
-  f.state.comments = counts.flatMap((points, n) => [...(n ? [comment(`## Started a fix after a validation (round ${n})\n\nCommit: old`)] : []), comment(left(f.head, points))]);
+  const commits = counts.map((_, i) => i === counts.length - 1 ? f.head : i.toString(16).padStart(40, "0"));
+  f.state.comments = counts.flatMap((count, i) => {
+    const sha = commits[i];
+    const from = commits[i - 1];
+    const completed = i && counts[i - 1] ? [
+      comment("## Started a fix after a validation (round " + i + ")\n\nCommit: " + from),
+      comment(options.legacy ? "## Fixed after a validation (round " + i + ")\n\nRepaired." : "## Prepared a fix after a validation (round " + i + ")\n\nFrom: " + from + "\nCommit: " + sha),
+    ] : [];
+    const text = points(sha, count, options.waiting?.[i], options.title);
+    return [...completed, comment(count ? text : text.replace("Does not do what was asked", "Does what was asked"))];
+  });
+  const latest = f.state.comments.at(-1);
+  if (!latest) throw Error("Expected a report.");
+  for (let i = 0; i < (options.repeats ?? 0); i++) f.state.comments.push(latest);
+  if (options.asked) f.state.comments.push(comment("## Started a fix after a validation (round 3)\n\nCommit: " + commits[2] + "\nEscalation: requested"));
   f.save();
-  expect(f.fetchReport(commit ? { COMMIT: f.head } : { COMMIT: "" })).toMatchObject({ code: 0 });
-  expect(f.read().comments.at(-1)?.body).toStartWith(`## Started a fix after a validation (round ${counts.length})`);
+  expect(f.fetchReport({ COMMIT: options.manual ? "" : f.head })).toMatchObject({ code: 0 });
   return f.fetched();
 };
 
-test("the fixer goes on by itself while points disappear", () => {
-  for (const counts of [[20], [20, 9], [20, 9, 6], [5, 6, 3], [9, 6, 11, 6], [20, 9, 6, 4, 2, 1]]) expect(asks(counts)).toMatchObject({ round: counts.length, question: false });
-});
-
-test("two rounds without progress, or more than six, ask the owner and name what is left", () => {
-  expect(asks([3, 3, 4])).toMatchObject({ question: true, why: expect.stringContaining("Points left after each validation: 3, 3, 4.\nR1: Point 1.") });
-  expect(asks([20, 9, 9, 9]).question).toBe(true);
-  expect(asks([20, 9, 6, 4, 3, 2, 1]).question).toBe(true);
-  expect(asks([3, 3, 3], false).question).toBe(false);
+test("stagnation counts two completed repairs and ignores repeated validation on the same commit", () => {
+  expect(escalation([4, 3, 3], { repeats: 2 })).toMatchObject({ round: 3, question: false });
+  expect(escalation([3, 3, 4])).toMatchObject({ question: true, why: expect.stringContaining("Points left after each validation: 3, 3, 4.\nR1: Point 1.") });
+  expect(escalation([3, 3, 3], { manual: true }).question).toBe(false);
   const ask = steps.find(({ step }) => step.id === "go_on")?.step;
   if (ask?.type !== "approval") throw new Error("Expected the question");
   expect(ask.on_reject ?? "fail").toBe("fail");
   expect(ask.interaction?.notify).toEqual(["telegram"]);
+});
+
+test("the seventh repair runs automatically and the next one asks only once per pull request", () => {
+  expect(escalation([9, 8, 7, 6, 5, 4, 3])).toMatchObject({ round: 7, question: false });
+  expect(escalation([9, 8, 7, 6, 5, 4, 3, 2])).toMatchObject({ round: 8, question: true });
+  expect(escalation([3, 3, 3, 3], { asked: true }).question).toBe(false);
+});
+
+test("a clean validation ends the repair and a later fault can lead to a fresh approval", () => {
+  expect(escalation([4, 4, 4, 0, 3, 3, 3], { asked: true }).question).toBe(true);
+});
+
+test("already published rounds still count after the fixer is upgraded", () => {
+  expect(escalation([3, 3, 3], { legacy: true }).question).toBe(true);
+  expect(escalation([9, 8, 7, 6, 5, 4, 3, 2], { legacy: true }).question).toBe(true);
+});
+
+test("pending Docker findings do not inflate progress counts or appear in the approval", () => {
+  expect(escalation([3, 2, 1], { waiting: [0, 1, 2] })).toMatchObject({ question: false, why: "Points left after each validation: 3, 2, 1.\nR1: Point 1." });
+  const asked = escalation([3, 3, 3], { waiting: [0, 1, 2] });
+  expect(asked.question).toBe(true);
+  expect(asked.why).not.toContain("Waiting.");
+  expect(asked.findings).toContainEqual(["R5", "Waiting."]);
+});
+
+test("an escalation includes every remaining point even with long titles", () => {
+  const result = escalation([30, 30, 30], { title: "Long title ".repeat(25) });
+  expect(result.question).toBe(true);
+  expect(result.why).toContain("R30: Long title");
 });
 
 test("a check that fails counts as a point that is left", () => {

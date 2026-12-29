@@ -194,6 +194,10 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   if (program === "wait" || !program.ok) return program;
   const env = environment(step, facts);
   if (!env.ok) return env;
+  if (step.type === "script") {
+    const { by } = run;
+    env.value.RUNVO_AUTOMATIC_START = "service" in by && (by.service === "trigger" || by.service === "schedule") ? "1" : "0";
+  }
   delete env.value.RUNVO_FAILED_SIBLINGS;
   const { files, failed } = stepFiles(facts, step, checkoutFile);
   if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.join(",");

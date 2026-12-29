@@ -93,6 +93,8 @@ test("a follow-up maps all inputs and links both runs, even when dispatch is del
   world.store.change((tx) => tx.jobs.add({ key: "redelivered", job: { do: "run_dispatch", start: key } }));
   await finish();
   expect(world.launched("validate")).toHaveLength(1);
+  expect(world.launched("pr")[0]?.spec.env.RUNVO_AUTOMATIC_START).toBe("0");
+  expect(world.launched("validate")[0]?.spec.env.RUNVO_AUTOMATIC_START).toBe("1");
   const runs = restarted.services.runs;
   const followed = value(await runs["run.get"](who, { id: parent }, request("parent")));
   const child = followed.startedRuns?.[0];
