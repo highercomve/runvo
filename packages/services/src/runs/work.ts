@@ -16,12 +16,13 @@ import {
   reached,
   stepFooter,
 } from "@runvo/core";
-import { type Ports, type ReadTx, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
+import { type Mask, type Ports, type ReadTx, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
 import { outputFits } from "../agents/schema";
 import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { launchMemories, memorySnapshot } from "../knowledge";
+import { changeAddress, savePublishedChanges } from "../knowledge/idea-links";
 import { ageKnowledge, fittingKnowledge } from "../knowledge/tools";
 import { sendPush } from "../notifications";
 import { sendTelegram } from "../notifications/telegram/messages";
@@ -41,6 +42,32 @@ import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec, reuseCandidates } from "./launch";
 import { allowsAgentLogin, approvalLoginChanged, pickAfterQuota, pickForAttempt, quotaLogins, refreshPickUsage } from "./modelPick";
+
+function* outputAddresses(output: string): Iterable<string> {
+  let value: unknown = output.trim();
+  if (/^\s*[{"[]/.test(output)) {
+    try {
+      value = JSON.parse(output);
+    } catch {
+      return;
+    }
+  }
+  const pending = [value];
+  while (pending.length) {
+    const part = pending.pop();
+    if (typeof part === "string" && /^\s*https?:\/\//i.test(part)) yield part;
+    if (part && typeof part === "object") {
+      const children = Object.values(part);
+      for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+    }
+  }
+}
+
+function publicChange(tx: ReadTx, mask: Mask, text: string): string | undefined {
+  if (mask.text(text) !== text) return;
+  const url = changeAddress(tx, text);
+  if (url && mask.text(url) === url) return url;
+}
 
 const TICK = 500;
 const LEASE_SECONDS = 10;
@@ -387,20 +414,26 @@ export function makeWork(ports: Ports, all: () => Services) {
     for (const { id } of old) void follow(id);
   }
 
-  /** False if the file can't be read or written. A broken connection throws, so that the job is tried again. */
-  async function copyArtifact({ id, size }: { id: FileId; size: number }): Promise<boolean> {
+  /** A broken connection throws, so that the job is tried again. */
+  async function copyArtifact({ id, size }: { id: FileId; size: number }, lookForAddress: boolean) {
     for (let left = 3; left > 0; left--) {
       const { connection } = life;
+      const small = lookForAddress && size <= 4096 ? new Uint8Array(size) : undefined;
+      let written = 0;
       async function* pieces() {
-        for await (const piece of backend.read_artifact(id)) yield new Uint8Array(Buffer.from(piece, "base64"));
+        for await (const piece of backend.read_artifact(id)) {
+          const bytes = Buffer.from(piece, "base64");
+          if (small && written + bytes.length <= small.length) small.set(bytes, written);
+          written += bytes.length;
+          yield bytes;
+        }
       }
       try {
-        if ((await files.save(id, pieces())).size === size) return true;
+        if ((await files.save(id, pieces())).size === size) return { text: small && new TextDecoder().decode(small) };
       } catch (error) {
         if (!life.ready || life.connection !== connection) throw error;
       }
     }
-    return false;
   }
 
   async function collect({ run, attempt, execution }: Step, task: Task) {
@@ -415,17 +448,27 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!problem && reuseWithResults) problem = "A step with reuse cannot write output or artifacts.";
     const fits = checkOutput(run, attempt, attempt.output ?? "");
     if (!problem && !fits.ok) problem = fits.problems[0]?.text;
-    for (const artifact of artifacts) if (!problem && !(await copyArtifact(artifact))) problem = `The file ${artifact.name} can't be saved.`;
+    const forIdea = store.read((tx) => !!tx.table("idea_runs").get(run.id));
+    const addresses = new Map<FileId, string>();
+    for (const artifact of artifacts) {
+      if (problem) break;
+      const copied = await copyArtifact(artifact, forIdea);
+      if (!copied) problem = `The file ${artifact.name} can't be saved.`;
+      else if (copied.text) {
+        const address = store.read((tx) => publicChange(tx, mask, copied.text ?? ""));
+        if (address) addresses.set(artifact.id, address);
+      }
+    }
     reached("server.result_copied");
     task.done((tx) => {
       const about = { run: run.id, step: attempt.step, execution: execution.id, at: clock.now() };
       if (problem) {
         // Failed collection: note artifacts as removed and schedule tidy_up so both copies are deleted.
-        for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about, removedAt: about.at });
+        for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about, removedAt: about.at, ...(forIdea && { published: false }) });
         if (artifacts.length > 0) tx.jobs.add({ key: "tidy_up_now", notBefore: about.at, job: { do: "tidy_up" } });
         return void apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: problem });
       }
-      for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about });
+      for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about, changeRef: addresses.get(id), ...(forIdea && { published: false }) });
       apply(tx, clock, run.id, { is: "publishing", attempt: attempt.id });
       const file = tx
         .table("runs")
@@ -496,6 +539,23 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
   }
 
+  function recordPublishedChanges(tx: Tx, run: Row<"runs">, attempt: Attempt, execution: ExecutionId, mask?: Mask, output?: string) {
+    if (!tx.table("idea_runs").get(run.id)) return;
+    const current = tx
+      .table("runs")
+      .get(run.id)
+      ?.facts.attempts.find(({ id }) => id === attempt.id);
+    if (current?.publication !== "publishing") return;
+    const refs = mask && output ? [...outputAddresses(output)].map((text) => publicChange(tx, mask, text)) : [];
+    const artifacts = tx.table("artifacts");
+    for (const file of artifacts.find({ run: run.id, execution })) {
+      if (file.removedAt !== undefined) continue;
+      artifacts.replace(file, { ...file, published: true });
+      refs.push(file.changeRef);
+    }
+    savePublishedChanges(tx, run.id, refs);
+  }
+
   async function publishFiles({ run, attempt, execution }: Step, task: Task, tries: number, reusable = false) {
     if (attempt.publication !== "publishing") return task.done();
     if (!execution) return task.done((tx) => void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files are missing." }));
@@ -510,6 +570,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       task.done((tx) => {
         if (!moved?.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files can't be saved." });
         markFiles(tx, file, { state: "published", hash: moved.value.hash, lower: moved.value.lower });
+        recordPublishedChanges(tx, run, attempt, execution.id);
         apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: "", files: file });
       });
       reached("server.result_saved");
@@ -523,10 +584,12 @@ export function makeWork(ports: Ports, all: () => Services) {
       markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash, lower: moved.value.lower }) });
       const reuse = moved?.ok && moved.value.reuse;
       const note = file && reusable && reuse ? recordReuse(tx, run, attempt, file, execution.id, reuse) : undefined;
+      const output = attempt.agent ? (attempt.output ?? "") : mask.text(result.value.output);
+      recordPublishedChanges(tx, run, attempt, execution.id, mask, attempt.agent ? attempt.output : result.value.output);
       apply(tx, clock, run.id, {
         is: "saved",
         attempt: attempt.id,
-        output: attempt.agent ? (attempt.output ?? "") : mask.text(result.value.output),
+        output,
         ...(file && { files: file }),
         ...(note && { note }),
       });

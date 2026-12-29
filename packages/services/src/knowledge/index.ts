@@ -30,6 +30,7 @@ import {
 import type { Backend, Clock, ReadTx, Row, ShimEvent, Tx } from "@runvo/ports";
 import type { Handles, Make } from "../interfaces";
 import { projectOf } from "../projects";
+import { ideaAnswers, makeIdeas } from "./ideas";
 
 export type Item = Row<"knowledge_items">;
 type Version = Row<"knowledge_versions">;
@@ -49,7 +50,7 @@ export const audit = (tx: Tx, clock: Clock, who: Caller, action: Action | "knowl
 };
 
 export const sourcesOf = (tx: ReadTx, item: Item) => tx.table("knowledge_sources").find({ item_id: item.id, version: item.version }, { limit: 12 });
-function view(tx: ReadTx, item: Item): Memory {
+export function memoryView(tx: ReadTx, item: Item): Memory {
   const first = versionOf(tx, item.id, 1);
   const reason = item.state === "rejected" ? tx.table("knowledge_decisions").find({ item_id: item.id, decision: "reject" }, { limit: 1 })[0]?.reason : undefined;
   const proposal = tx.table("knowledge_proposals").get(item.id);
@@ -76,6 +77,7 @@ function view(tx: ReadTx, item: Item): Memory {
     ...textOf(versionOf(tx, item.id, item.version)),
     ...(first.run_id && first.step_id && { origin: { run: first.run_id, step: first.step_id } }),
     ...(reason !== undefined && { reason }),
+    ...(first.reason && !proposal && { suggestionReason: first.reason }),
   };
 }
 
@@ -211,6 +213,7 @@ export function saveSuggestion(
   event: Extract<ShimEvent, { is: "remember" }>,
   known: (text: string) => boolean,
   metadata?: { kind: Item["kind"]; topic: string; from_internet: number; always_given: number },
+  reason?: string,
 ): string | undefined {
   if (tx.table("knowledge_items").get(event.call)) return;
   const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
@@ -236,14 +239,17 @@ export function saveSuggestion(
   const item: Item = { id: event.call, kind: "lesson", project_id: project, state: "suggested", version: 1, created_at: clock.now(), attempt_id: attempt.id, ...metadata };
   const actor = { service: "app", id: row.id } as const;
   tx.table("knowledge_items").add(item);
-  addVersion(tx, clock, item, text, actor, { run: run.id, step: row.step });
+  addVersion(tx, clock, item, text, actor, { run: run.id, step: row.step }, reason);
   audit(tx, clock, { actor, entry: "service" }, "knowledge.suggest", item);
 }
 
-export const makeKnowledge: Make<Handles<"knowledge">> = ({ store, clock }) => {
-  const allowed = (tx: ReadTx, who: Caller, action: Action) => !who.key && accessRules.can(who, action, { owner: tx.table("users").find()[0]?.id }) === "yes";
-  const denied = () => refuse("not_allowed", "Sign in as the owner to manage knowledge.");
+export const allowed = (tx: ReadTx, who: Caller, action: Action) => !who.key && accessRules.can(who, action, { owner: tx.table("users").find()[0]?.id }) === "yes";
+export const denied = () => refuse("not_allowed", "Sign in as the owner to manage knowledge.");
+
+export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
+  const { store, clock } = ports;
   return {
+    ...makeIdeas(ports, all),
     async "knowledge.search"(who, { project, global, state, next, words, kind, topic }) {
       return store.read((tx) => {
         if (!allowed(tx, who, "knowledge.search")) return denied();
@@ -274,7 +280,7 @@ export const makeKnowledge: Make<Handles<"knowledge">> = ({ store, clock }) => {
           }
         }
         const topics = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([topic, count]) => ({ topic, count }));
-        return ok({ items: rows.slice(0, 50).map((item) => view(tx, item)), topics, ...(rows.length > 50 && { next: rows[49]?.id }) });
+        return ok({ items: rows.slice(0, 50).map((item) => memoryView(tx, item)), topics, ...(rows.length > 50 && { next: rows[49]?.id }) });
       });
     },
     async "knowledge.get"(who, { id }) {
@@ -292,7 +298,8 @@ export const makeKnowledge: Make<Handles<"knowledge">> = ({ store, clock }) => {
             .map(({ id, version, decision, actor, at, reason }) => ({ id, version, decision, actor, at, reason }));
         const proposals = tx.table("knowledge_proposals");
         return ok({
-          ...view(tx, item),
+          ...memoryView(tx, item),
+          ...(item.kind === "idea" && { ideaAnswers: ideaAnswers(tx, id) }),
           sources: tx
             .table("knowledge_sources")
             .find({ item_id: id, version: item.version })
@@ -356,7 +363,7 @@ export const makeKnowledge: Make<Handles<"knowledge">> = ({ store, clock }) => {
         }
         tx.table("knowledge_decisions").add({ id: clock.newId(), item_id: after.id, version: after.version, decision: before ? "edit" : "approve", actor: who.actor, at: clock.now() });
         audit(tx, clock, who, "knowledge.save", after);
-        return ok(view(tx, after));
+        return ok(memoryView(tx, after));
       });
     },
     async "knowledge.decide"(who, { items, decision, reason, edit }) {

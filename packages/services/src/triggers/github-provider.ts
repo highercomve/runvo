@@ -1,7 +1,7 @@
 import { type AuthorAnswer, type EventText, isCommitSha, isValidGitRef, type LastEditors, type WebhookEvent } from "@runvo/core";
 
 import { responseObject } from "@runvo/ports";
-import type { RepositoryDelivery, RepositoryEvent } from "../interfaces";
+import type { RepositoryDelivery, RepositoryEvent, RepositoryFacts } from "../interfaces";
 import { fingerprint, numericId, record } from "./provider";
 
 function nodeOf(value: unknown) {
@@ -31,7 +31,7 @@ export function githubEvent(headers: Record<string, unknown>, body: Record<strin
   };
 }
 
-function githubApi(address: string) {
+export function githubApi(address: string) {
   return address === "https://github.com" ? "https://api.github.com" : `${address}/api/v3`;
 }
 
@@ -63,23 +63,23 @@ const contentQuery = `query($subject: ID!, $comment: ID!) {
   }
 }`;
 
-function editorOf(node: Record<string, unknown>, item: EventText, version: number | undefined): { valid: boolean; actor?: unknown } {
+function editorOf(node: Record<string, unknown>, item: EventText, version: number | undefined): { valid: boolean; actor?: unknown; edit?: number | null } {
   const inVersion = (at: unknown) => {
     const editedAt = date(at);
-    return editedAt !== undefined && version !== undefined && editedAt <= version;
+    return editedAt !== undefined && (version === undefined || editedAt <= version);
   };
   if (item.name === "title") {
     const nodes = record(node.timelineItems).nodes;
     if (!Array.isArray(nodes)) return { valid: false };
-    if (!nodes.length) return { valid: true };
+    if (!nodes.length) return { valid: true, edit: null };
     const rename = record(nodes[0]);
-    return { valid: rename.currentTitle === item.value && inVersion(rename.createdAt) && !!rename.actor, actor: rename.actor };
+    return { valid: rename.currentTitle === item.value && inVersion(rename.createdAt) && !!rename.actor, actor: rename.actor, edit: date(rename.createdAt) };
   }
-  if (node.lastEditedAt === null && node.editor === null) return { valid: true };
-  return { valid: inVersion(node.lastEditedAt) && !!node.editor, actor: node.editor };
+  if (node.lastEditedAt === null && node.editor === null) return { valid: true, edit: null };
+  return { valid: inVersion(node.lastEditedAt) && !!node.editor, actor: node.editor, edit: date(node.lastEditedAt) };
 }
 
-export async function githubFacts(address: string, token: string, repository: string, delivery: RepositoryDelivery, unavailable: () => void) {
+export async function githubFacts(address: string, token: string, repository: string, delivery: RepositoryDelivery, unavailable: () => void, fresh = false): Promise<RepositoryFacts | undefined> {
   const prefix = githubApi(address);
   const graphql = address === "https://github.com" ? `${prefix}/graphql` : `${address}/api/graphql`;
   const repoPath = `${prefix}/repos/${repository}`;
@@ -115,19 +115,36 @@ export async function githubFacts(address: string, token: string, repository: st
   const resolvedCommit = typeof head.sha === "string" && isCommitSha(head.sha) ? head.sha : undefined;
   const graphAnswer = record(graph);
   const nodes = graphAnswer.errors ? {} : record(graphAnswer.data);
+  if (fresh && event.texts.length > 0 && (!nodes.subject || (event.kind === "review" && (!commentNode || !nodes.comment)))) return undefined;
   const lastEditors: LastEditors = {};
+  const textRevisions: RepositoryFacts["textRevisions"] = {};
   const accounts = new Map<number, string>([[event.sender.id, event.sender.login]]);
   const texts: EventText[] = [];
-  for (const saved of event.texts) {
+  const expected: (Pick<EventText, "name"> & Partial<EventText>)[] = [...event.texts];
+  if (event.subject && !expected.some((text) => text.name === "body")) expected.push({ name: "body", authorId: event.texts.find((text) => text.name === "title")?.authorId });
+  if (event.kind === "review" && commentNode && !expected.some((text) => text.name === "comment")) expected.push({ name: "comment" });
+  for (const saved of expected) {
     const node = record(saved.name === "comment" ? nodes.comment : nodes.subject);
     const value = saved.name === "title" ? node.title : node.body;
     const author = record(node.author);
-    if (typeof value !== "string" || author.databaseId !== saved.authorId || typeof author.login !== "string" || (await fingerprint(value)) !== saved.value) continue;
-    const item = { ...saved, value };
+    // Hooks send no text for an empty description or review; GraphQL answers "".
+    if (!value && saved.value === undefined) continue;
+    if (
+      typeof value !== "string" ||
+      !numericId(author.databaseId) ||
+      (saved.authorId !== undefined && author.databaseId !== saved.authorId) ||
+      typeof author.login !== "string" ||
+      (!fresh && saved.value !== undefined && (await fingerprint(value)) !== saved.value)
+    ) {
+      if (fresh) return undefined;
+      continue;
+    }
+    const item: EventText = { ...(fresh ? {} : saved), name: saved.name, authorId: author.databaseId, value };
     texts.push(item);
-    accounts.set(saved.authorId, author.login);
-    const editor = editorOf(node, item, saved.name === "comment" ? delivery.commentVersion : delivery.subjectVersion);
-    if (!editor.valid) continue;
+    accounts.set(item.authorId, author.login);
+    const editor = editorOf(node, item, fresh ? undefined : ((saved.name === "comment" ? delivery.commentVersion : delivery.subjectVersion) ?? -Infinity));
+    if (!editor.valid || (saved.edited && editor.edit === null)) continue;
+    textRevisions[item.name] = editor.edit;
     const actor = record(editor.actor);
     if (!editor.actor) lastEditors[item.name] = null;
     else if (typeof actor.databaseId === "number" && typeof actor.login === "string") {
@@ -152,6 +169,8 @@ export async function githubFacts(address: string, token: string, repository: st
     resolvedCommit,
     authors,
     lastEditors,
+    textRevisions,
+    names: accounts,
     texts,
     identity: numericId(login.id) ? login.id : undefined,
   };

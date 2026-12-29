@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitlabCodeHost } from "@runvo/connectors";
+import { gitlabCodeHost, webhookHistory } from "@runvo/connectors";
 import { DEFAULT_FOOTER, footerLine, id, type Result } from "@runvo/core";
 import { createBackup, createStore, openStore, openVault, prepareRestoredStore, verifyBackup } from "@runvo/db";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs } from "@runvo/fakes";
@@ -39,6 +39,7 @@ async function fixture(root: string, workspace: boolean) {
     authorRole: 30,
     editorRole: 30,
     available: true,
+    graphAvailable: true,
     editor: undefined as number | undefined,
     editorAt: time,
     editors: undefined as number[] | undefined,
@@ -51,9 +52,11 @@ async function fixture(root: string, workspace: boolean) {
     noteId: 88,
     noteEditor: undefined as number | undefined,
     noteTime: time,
+    noteRestTime: restTime,
   };
   let hold: Promise<void> | undefined;
   let reads = 0;
+  let recoveryApi: ((request: Request) => Response | Promise<Response>) | undefined;
   const clock = { ...fakeClock(), secret: realClock.secret };
   const token = clock.secret();
   const gitlab = Bun.serve({
@@ -64,10 +67,12 @@ async function fixture(root: string, workspace: boolean) {
       await hold;
       if (!facts.available || request.headers.get("private-token") !== token) return new Response(null, { status: 503 });
       const url = new URL(request.url);
+      if (url.pathname.includes("/hooks") && recoveryApi) return recoveryApi(request);
       const project = "/api/v4/projects/5";
       const subject = { id: 42, iid: 7, title, description: facts.description, author: alice, updated_at: restTime };
       if (url.pathname === "/api/v4/user") return Response.json(connected);
       if (url.pathname === `/api/v4/projects/${encodeURIComponent(path)}`) return Response.json({ id: facts.project });
+      if (url.pathname === `${project}/merge_requests/7/notes/${facts.noteId}`) return Response.json({ id: facts.noteId, body: facts.comment, author: alice, updated_at: facts.noteRestTime });
       if (url.pathname === `${project}/merge_requests/7`) return Response.json({ ...subject, target_project_id: 5, source_project_id: facts.source, source_branch: "feature", sha: facts.head });
       if (url.pathname === `${project}/issues/7`) return Response.json({ ...subject, project_id: 5, confidential: facts.confidential, web_url: `${url.origin}/${path}/-/issues/7` });
       if (url.pathname === `${project}/members/all/1`) return facts.authorRole ? Response.json({ ...alice, access_level: facts.authorRole }) : new Response(null, { status: 404 });
@@ -75,6 +80,7 @@ async function fixture(root: string, workspace: boolean) {
       if (url.pathname === "/api/v4/users/1") return Response.json(alice);
       if (url.pathname === "/api/v4/users/2") return Response.json(bob);
       if (url.pathname === "/api/graphql") {
+        if (!facts.graphAvailable) return new Response(null, { status: 503 });
         const { query, variables }: { query: string; variables: Record<string, unknown> } = await request.json();
         if (/\bnode\s*\(/.test(query)) return Response.json({ errors: [{ message: "Field 'node' doesn't exist on type 'Query'" }] });
         if (/\bnote\s*\(/.test(query)) {
@@ -141,6 +147,9 @@ async function fixture(root: string, workspace: boolean) {
     files: fakeFiles(),
     logs: fakeLogs(),
     hooksAddress: "https://hooks.example",
+    publicHooksAddress: () => "https://hooks.example",
+    repositoryRecovery: true,
+    webhookHistory,
   };
   const services = makeServices(ports);
   const opened = value(await services.people.open({ code: services.people.setUpCode(), name: "Owner", password: clock.secret() }, "local", host));
@@ -261,6 +270,7 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
     facts,
     clock,
     services,
+    visitor,
     who,
     req,
     project,
@@ -282,6 +292,9 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
     row,
     dispatch: services.triggers.dispatchGitHub,
     reads: () => reads,
+    setRecovery: (api: NonNullable<typeof recoveryApi>) => {
+      recoveryApi = api;
+    },
     setHold: (pending: Promise<void>) => {
       hold = pending;
     },
@@ -725,4 +738,349 @@ test("GitLab verifies the editor of the exact edited comment text", () =>
     f.facts.comment = "A different revision";
     await f.dispatch(stale);
     expect(f.row(stale)).toMatchObject({ state: "held", reason: "GitLab did not verify the text in this delivery." });
+  }));
+
+test("GitLab uses fresh text and editor facts, including a REST revision within one GraphQL second", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/2", account: "bob", host: new URL(f.address).host }));
+    f.facts.noteEditor = 2;
+    const trigger = await f.save({ paths: {}, filter: { kinds: ["comment"] } });
+    const start = await f.accept(trigger.id, trigger.credential, f.note(), "Note Hook");
+    await f.dispatch(start);
+    const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+    const decide = (basis: string | undefined) => f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req());
+    const card = await open();
+    expect(card.texts).toEqual([{ name: "comment", value: comment, author: "alice (#1)", editor: "bob (#2)" }]);
+    expect(card.original).toBe(`${f.address}/${path}/-/merge_requests/7#note_88`);
+    expect(card.basis).toBeDefined();
+    f.facts.noteRestTime = "2026-12-28T12:00:00.593Z";
+    expect(await decide(card.basis)).toMatchObject({ ok: false, problems: [expect.objectContaining({ code: "changed_meanwhile" })] });
+    expect(f.runs()).toHaveLength(0);
+
+    f.facts.editor = 2;
+    f.facts.editorRole = 20;
+    expect(await open()).toMatchObject({ reason: "The text includes content from a stranger." });
+    expect((await open()).basis).toBeUndefined();
+    f.facts.editorRole = 30;
+    f.facts.source = 6;
+    expect(await open()).toMatchObject({ reason: "This merge request is from a fork." });
+    expect((await open()).basis).toBeUndefined();
+    f.facts.source = 5;
+    f.facts.available = false;
+    expect(await open()).toMatchObject({ reason: "Runvo could not reach GitLab. Try again." });
+    f.facts.available = true;
+    const latest = await open();
+    expect(latest.basis).toBeDefined();
+    value(await decide(latest.basis));
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("Only the signed-in owner can answer a GitLab event", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/1", account: "alice", host: new URL(f.address).host }));
+    const trigger = await f.save({ paths: {}, filter: { kinds: ["comment"] } });
+    const start = await f.accept(trigger.id, trigger.credential, f.note(), "Note Hook");
+    await f.dispatch(start);
+    const { basis } = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(basis).toBeDefined();
+    for (const caller of [
+      undefined,
+      f.who,
+      { ...f.who, entry: "telegram" as const },
+      { ...f.who, entry: "main_agent" as const },
+      { ...f.who, entry: "cli" as const, key: { id: "key", name: "Automation", may: "read_and_run" as const, projects: "all" as const } },
+    ]) {
+      const visitor = { ...f.visitor, caller, session: caller === f.who ? undefined : f.visitor.session };
+      expect(await f.services.door.handle(visitor, "trigger.decide_text", { id: start, basis }, f.req())).toMatchObject({ ok: false });
+    }
+    expect(f.runs()).toHaveLength(0);
+    expect(f.row(start)?.state).toBe("held");
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req()));
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("GitLab retries a temporary GraphQL-only outage for a trusted issue", () =>
+  use(async (f) => {
+    const trigger = await f.save({ filter: { kinds: ["issue"] }, paths: {} });
+    f.facts.graphAvailable = false;
+    const start = await f.accept(trigger.id, trigger.credential, f.issue(), "Issue Hook");
+    await f.dispatch(start);
+    expect(f.row(start)?.state).toBe("pending");
+    f.facts.graphAvailable = true;
+    f.clock.pass(10_000);
+    await f.dispatch(start);
+    expect(f.runs()).toHaveLength(1);
+  }));
+
+test("GitLab cannot reuse a confirmation after another edit within the same GraphQL second", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/2", account: "bob", host: new URL(f.address).host }));
+    f.facts.noteEditor = 2;
+    const trigger = await f.save({ paths: {}, filter: { kinds: ["comment"] } });
+    const start = await f.accept(trigger.id, trigger.credential, f.note(), "Note Hook");
+    await f.dispatch(start);
+    const open = (id: string) => f.services.door.handle(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
+    const card = await open(start);
+    expect(card.basis).toBeDefined();
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()));
+    f.facts.noteRestTime = "2026-12-28T12:00:00.593Z";
+    const body = f.note();
+    const edited = await f.accept(trigger.id, trigger.credential, { ...body, object_attributes: { ...body.object_attributes, action: "update" } }, "Note Hook");
+    await f.dispatch(edited);
+    expect(f.runs()).toHaveLength(1);
+    expect((await open(edited)).texts.map(({ name }) => name)).toEqual(["comment"]);
+  }));
+
+test("GitLab reviews a mapped merge request text-only update", () =>
+  use(async (f) => {
+    f.store.change((tx) => tx.table("tool_accounts").add({ id: "glab/1", account: "alice", host: new URL(f.address).host }));
+    f.facts.editor = 1;
+    const trigger = await f.save({ paths: { text: "pr.body" }, filter: { kinds: ["pr"], actions: ["updated"] } });
+    const body = f.mr(23, "update");
+    const start = await f.accept(trigger.id, trigger.credential, {
+      ...body,
+      object_attributes: { ...body.object_attributes, oldrev: undefined },
+      changes: { description: { previous: "Old", current: description } },
+    });
+    await f.dispatch(start);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card.texts.map(({ name }) => name)).toContain("body");
+    expect(card.basis).toBeDefined();
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+const groupHooks = "/api/v4/groups/group%2Fnested/hooks";
+
+test.each(["never", undefined] as const)("webhook recovery tests a GitLab group hook first, holds what arrives meanwhile, then fetches what was missed (hold after: %s)", (holdAfterMinutes) =>
+  use(async (f) => {
+    const trigger = await f.save({ holdAfterMinutes });
+    f.facts.head = sha(23);
+    const from = f.clock.now();
+    f.clock.pass(2 * hour);
+    const delivery = f.clock.newId();
+    const posts: string[] = [];
+    let tested: string | undefined;
+    let received: string | undefined;
+    let enabled = false;
+    const hook = () => ({
+      id: 12,
+      url: trigger.address,
+      alert_status: enabled ? "executable" : "disabled",
+      disabled_until: null,
+      merge_requests_events: true,
+      log_failed_deliveries: true,
+    });
+    f.setRecovery(async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith("/api/v4/projects/")) return Response.json([]);
+      if (url.pathname === groupHooks) return Response.json([hook()]);
+      if (url.pathname === `${groupHooks}/12`) return Response.json(hook());
+      if (url.pathname === `${groupHooks}/12/events`) {
+        if (url.searchParams.get("page") === "2") {
+          return Response.json([
+            {
+              id: 2,
+              created_at: new Date(from + 1000).toISOString().replace("Z", "+00:00"),
+              request_headers: { "Idempotency-Key": delivery },
+              response_status: "internal error",
+              request_data: f.mr(23),
+            },
+          ]);
+        }
+        return Response.json(
+          [
+            {
+              id: 3,
+              created_at: new Date(f.clock.now() - 1000).toISOString(),
+              request_headers: { "Idempotency-Key": f.clock.newId() },
+              response_status: "202",
+              request_data: f.mr(24),
+            },
+          ],
+          { headers: { "x-next-page": "2" } },
+        );
+      }
+      if (request.method !== "POST") return new Response(null, { status: 404 });
+      posts.push(url.pathname);
+      if (url.pathname === `${groupHooks}/12/test/merge_requests_events`) {
+        enabled = true;
+      } else if (url.pathname === `${groupHooks}/12/events/2/resend`) {
+        received = await f.accept(trigger.id, trigger.credential, f.mr(23), "Merge Request Hook", delivery);
+      }
+      return url.pathname.includes("/test/") ? Response.json({ message: "201 Created" }, { status: 201 }) : Response.json({ response_status: 202 });
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toEqual([`${groupHooks}/12/test/merge_requests_events`]);
+    tested = await f.accept(trigger.id, trigger.credential, f.mr(24));
+    await f.dispatch(tested);
+    expect(f.row(tested)).toMatchObject({ state: "held", reason: "This arrived while Runvo was testing the GitLab hook. Start it?" });
+    expect(f.runs()).toHaveLength(0);
+    f.clock.pass(30_000);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toHaveLength(1);
+    f.clock.pass(31_000);
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts.slice(1)).toEqual([`${groupHooks}/12/events/2/resend`]);
+    if (!received) throw new Error("GitLab did not send the recovery delivery.");
+    await f.dispatch(received);
+    // Two hours old: held with its time, unless the owner said never.
+    expect(f.row(received)).toMatchObject(holdAfterMinutes ? { state: "started" } : { state: "held", reason: "This arrived while Runvo was away. Start it?", githubRecoveredAt: from + 1000 });
+    expect(await f.accept(trigger.id, trigger.credential, f.mr(23), "Merge Request Hook", delivery)).toBe(received);
+    expect(f.runs()).toHaveLength(holdAfterMinutes ? 1 : 0);
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ fetched: 1, gap: { from } });
+  }),
+);
+
+test("webhook recovery reports when GitLab does not log failures, even with no events", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const from = f.clock.now();
+    let logging = true;
+    let posts = 0;
+    const scope = `/api/v4/projects/${encodeURIComponent(path)}/hooks`;
+    f.setRecovery((request) => {
+      if (request.method !== "GET") posts++;
+      const url = new URL(request.url);
+      const hook = { id: 12, url: trigger.address, alert_status: "executable", log_failed_deliveries: logging };
+      if (url.pathname === scope) return Response.json([hook]);
+      if (url.pathname === `${scope}/12`) return Response.json(hook);
+      return Response.json([]);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    f.clock.pass(10 * 60_000);
+    logging = false;
+    await f.services.triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from, to: f.clock.now() });
+    expect(posts).toBe(0);
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test("webhook recovery waits on GitLab Retry-After and explains the api scope after a refusal", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const check = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req()).then(value);
+    let response = new Response(null, { status: 429, headers: { "retry-after": new Date(f.clock.now() + 60_000).toUTCString() } });
+    f.setRecovery(() => response.clone());
+    const deferred = () => f.services.triggers["trigger.check"](f.who, { id: trigger.id }, f.req());
+    expect(await deferred()).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("can try again after") }] });
+    f.clock.pass(59_000);
+    expect((await deferred()).ok).toBe(false);
+    expect(f.reads()).toBe(1);
+    f.clock.pass(1000);
+    response = Response.json([{ id: 12, url: trigger.address, alert_status: "executable" }]);
+    const scope = `/api/v4/projects/${encodeURIComponent(path)}/hooks`;
+    f.setRecovery((request) => (new URL(request.url).pathname === scope ? response.clone() : new Response(null, { status: 401 })));
+    expect((await check()).recovery?.problem).toContain("api scope");
+    const reads = f.reads();
+    expect((await deferred()).ok).toBe(false);
+    expect(f.reads()).toBe(reads);
+    const other = await f.save();
+    f.setRecovery(() => new Response(null, { status: 401 }));
+    expect(value(await f.services.triggers["trigger.check"](f.who, { id: other.id }, f.req())).recovery?.problem).toContain("api scope");
+    expect(f.reads()).toBe(reads + 1);
+  }));
+
+test("webhook recovery reports GitLab downtime even when the hook is already working again", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const from = f.clock.now();
+    const scope = `/api/v4/projects/${encodeURIComponent(path)}/hooks`;
+    f.setRecovery((request) => {
+      const url = new URL(request.url);
+      const hook = { id: 12, url: trigger.address, alert_status: "executable", log_failed_deliveries: true };
+      return Response.json(url.pathname === scope ? [hook] : url.pathname === `${scope}/12` ? hook : []);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    f.clock.pass(60_000);
+    const rebooted = makeServices(f.ports);
+    await rebooted.triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from, to: f.clock.now() });
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test("webhook recovery finds a newly installed project hook after optional group discovery is refused", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const scope = `/api/v4/projects/${encodeURIComponent(path)}/hooks`;
+    let installed = false;
+    f.setRecovery((request) => {
+      const pathname = new URL(request.url).pathname;
+      if (pathname.startsWith("/api/v4/groups/")) return new Response(null, { status: 403 });
+      return Response.json(pathname === scope && installed ? [{ id: 12, url: trigger.address, alert_status: "executable" }] : []);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery?.problem).not.toContain("api scope");
+    installed = true;
+    f.clock.pass(10 * 60_000);
+    await f.services.triggers.checkRepositoryHooks();
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ lastAt: f.clock.now() });
+    expect((await f.list()).items[0]?.recovery?.problem).toBeUndefined();
+  }));
+
+test("an acknowledged GitLab logging gap stays dismissed while logging is off", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const scope = `/api/v4/projects/${encodeURIComponent(path)}/hooks`;
+    f.clock.pass(60_000);
+    f.setRecovery((request) => {
+      const url = new URL(request.url);
+      const hook = { id: 12, url: trigger.address, alert_status: "executable", log_failed_deliveries: false };
+      return Response.json(url.pathname === scope ? [hook] : url.pathname === `${scope}/12` ? hook : []);
+    });
+    const tick = f.services.triggers.checkRepositoryHooks;
+    await tick();
+    const gap = (await f.list()).items[0]?.recovery?.gap;
+    if (!gap) throw new Error("No gap was reported.");
+    value(await f.services.triggers["trigger.ack_gap"](f.who, { id: trigger.id, ...gap }, f.req()));
+    f.clock.pass(10 * 60_000);
+    await tick();
+    const recovery = (await f.list()).items[0]?.recovery;
+    expect(recovery?.gap).toBeUndefined();
+    expect(recovery?.problem).toContain("log failed deliveries");
+    expect(f.store.read((tx) => tx.table("triggers").get(trigger.id)?.recovery?.lastAt)).toBe(gap.to);
+  }));
+
+test("GitLab recovery tests another enabled event if the project has no data for the first", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const scope = `/api/v4/projects/${encodeURIComponent(path)}/hooks`;
+    const posts: string[] = [];
+    f.setRecovery((request) => {
+      const pathname = new URL(request.url).pathname;
+      if (request.method === "POST") {
+        posts.push(pathname);
+        if (pathname.endsWith("/issues_events")) return Response.json({ message: "Ensure the project has issues" }, { status: 422 });
+        return Response.json({ message: "201 Created" }, { status: 201 });
+      }
+      return Response.json(pathname === scope ? [{ id: 12, url: trigger.address, alert_status: "disabled", issues_events: true, merge_requests_events: true }] : []);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toEqual([`${scope}/12/test/issues_events`, `${scope}/12/test/merge_requests_events`]);
+  }));
+
+test("a long Runvo pause preserves GitLab history coverage until the hook disappears", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const scope = `/api/v4/projects/${encodeURIComponent(path)}/hooks`;
+    let installed = true;
+    f.setRecovery((request) => {
+      const url = new URL(request.url);
+      const hook = { id: 12, url: trigger.address, alert_status: "executable" };
+      if (url.pathname === `${scope}/12`) return installed ? Response.json(hook) : new Response(null, { status: 404 });
+      return Response.json(url.pathname === scope && installed ? [hook] : []);
+    });
+    const tick = f.services.triggers.checkRepositoryHooks;
+    await tick();
+    const pause = (on: boolean) => f.services.system["system.pause"](f.who, { project: f.project, on }, f.req()).then(value);
+    await pause(true);
+    f.clock.pass(21 * 60_000);
+    await tick();
+    await pause(false);
+    await tick();
+    expect((await f.list()).items[0]?.recovery?.gap).toBeUndefined();
+    const lastGood = f.clock.now();
+    f.clock.pass(10 * 60_000);
+    installed = false;
+    await tick();
+    expect((await f.list()).items[0]?.recovery).toMatchObject({ gap: { from: lastGood, to: f.clock.now() }, lastAt: lastGood });
   }));

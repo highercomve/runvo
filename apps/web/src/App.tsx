@@ -11,6 +11,7 @@ import { BrandLogo, browserTimers, PageShell, PauseContext, ProblemsList } from 
 import { EditorPage, type EditorPageProps } from "./EditorPage";
 import { GoLivePage } from "./GoLivePage";
 import { HomePage } from "./HomePage";
+import { IdeasPage } from "./IdeasPage";
 import { InboxPage } from "./InboxPage";
 import { KeysPage } from "./KeysPage";
 import { MemoriesPage } from "./MemoriesPage";
@@ -150,10 +151,10 @@ function buildRouter(client: Client, device: Device) {
   const inboxRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/inbox",
-    validateSearch(search): { ask?: c.AskId; group?: c.AskId; proposal?: c.ProposalId } {
+    validateSearch(search): { ask?: c.AskId; group?: c.AskId; proposal?: c.ProposalId; event?: string } {
       const parsed = id<"ask">().safeParse(search.ask);
       const group = id<"ask">().safeParse(search.group);
-      return { ...proposalSearch(search), ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
+      return { ...proposalSearch(search), ...(typeof search.event === "string" && { event: search.event }), ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
     },
     component: function InboxRoute() {
       const navigate = useNavigate();
@@ -168,6 +169,7 @@ function buildRouter(client: Client, device: Device) {
           focus={inboxRoute.useSearch().ask}
           group={inboxRoute.useSearch().group}
           proposal={inboxRoute.useSearch().proposal}
+          event={inboxRoute.useSearch().event}
         />
       );
     },
@@ -265,6 +267,7 @@ function buildRouter(client: Client, device: Device) {
         <MemoriesPage
           client={client}
           filters={globalKnowledgeRoute.useSearch()}
+          onIdeas={() => void navigate({ to: "/agents/ideas" })}
           onFilters={(search) => void navigate({ search })}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/agents" })}
@@ -287,9 +290,52 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           project={id<"project">().parse(projectId)}
           filters={projectKnowledgeRoute.useSearch()}
+          onIdeas={() => void navigate({ to: "/projects/$projectId/ideas", params: { projectId } })}
           onFilters={(search) => void navigate({ search })}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
+          onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
+        />
+      );
+    },
+  });
+
+  const ideaSearch = (search: Record<string, unknown>) => ({ idea: id<"knowledge">().safeParse(search.idea).data });
+  const globalIdeasRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/agents/ideas",
+    validateSearch: ideaSearch,
+    component: function GlobalIdeasRoute() {
+      const navigate = globalIdeasRoute.useNavigate();
+      return (
+        <IdeasPage
+          client={client}
+          project={null}
+          picked={globalIdeasRoute.useSearch().idea}
+          show={(idea) => void navigate({ search: { idea } })}
+          onKnowledge={() => void navigate({ to: "/agents/knowledge" })}
+          onHome={() => void navigate({ to: "/" })}
+          onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
+        />
+      );
+    },
+  });
+  const projectIdeasRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/projects/$projectId/ideas",
+    validateSearch: ideaSearch,
+    component: function ProjectIdeasRoute() {
+      const navigate = projectIdeasRoute.useNavigate();
+      const { projectId } = projectIdeasRoute.useParams();
+      return (
+        <IdeasPage
+          key={projectId}
+          client={client}
+          project={id<"project">().parse(projectId)}
+          picked={projectIdeasRoute.useSearch().idea}
+          show={(idea) => void navigate({ search: { idea } })}
+          onKnowledge={() => void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })}
+          onHome={() => void navigate({ to: "/" })}
           onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
         />
       );
@@ -483,6 +529,10 @@ function buildRouter(client: Client, device: Device) {
           onHome={() => void navigate({ to: "/" })}
           onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onOpenPipeline={(projectId, pipelineId) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+          onOpenIdea={({ id: idea, project: projectId }) => {
+            if (projectId) void navigate({ to: "/projects/$projectId/ideas", params: { projectId }, search: { idea } });
+            else void navigate({ to: "/agents/ideas", search: { idea } });
+          }}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
           onOpenAgents={() => void navigate({ to: "/agents" })}
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
@@ -512,6 +562,8 @@ function buildRouter(client: Client, device: Device) {
       projectMemoriesRoute,
       globalKnowledgeRoute,
       projectKnowledgeRoute,
+      globalIdeasRoute,
+      projectIdeasRoute,
       terminalSignInRoute,
       projectRoute,
       newPipelineRoute,
@@ -529,7 +581,7 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
-  const openAsks = inbox.is === "ready" ? inbox.value.items.length : 0;
+  const openAsks = inbox.is === "ready" ? inbox.value.items.length + (inbox.value.textReviews?.length ?? 0) : 0;
   const needsBackupZone = status.is === "ready" && status.value.backupTimeZoneNeeded === true;
   useEffect(() => {
     if (needsBackupZone) void client.call("system.backup_settings", { browserTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });

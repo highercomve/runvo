@@ -63,6 +63,7 @@ const relations = {
   replaces: ["Replaces", "Replaced by"],
   led_to: ["Led to", "Resulted from"],
 };
+export const ideaAnswerLabels = { yes: "Yes", no: "No", not_sure: "Not sure" };
 const verdicts = { helped: "Helped", not_needed: "Not needed", wrong: "Wrong" };
 const decisions = { approve: "Approved", reject: "Rejected", still_true: "Confirmed it is still true", retire: "Retired", edit: "Edited" };
 const proposalActions = {
@@ -75,7 +76,7 @@ const proposalActions = {
   contradicts: "Suggested a contradicts connection",
   part_of: "Suggested a part of connection",
 };
-const time = (at: number) => new Date(at).toLocaleString();
+export const time = (at: number) => new Date(at).toLocaleString();
 const actorName = (actor: Actor) => ("user" in actor ? "Owner" : actor.service === "app" ? "Runvo" : visibleText(actor.service.replaceAll("_", " ")));
 const kindName = (kind: Memory["kind"]) => kind[0]?.toUpperCase() + kind.slice(1);
 
@@ -134,7 +135,7 @@ function HistoryDecision({ decision: { decision, actor, at, reason } }: { decisi
   );
 }
 
-function EntryDetails({ entry, onRun, show, restore }: { entry: MemoryDetail; onRun: (id: RunId) => void; show: (id: Memory["id"]) => void; restore?: (version: number) => void }) {
+export function EntryDetails({ entry, onRun, show, restore }: { entry: MemoryDetail; onRun: (id: RunId) => void; show: (id: Memory["id"]) => void; restore?: (version: number) => void }) {
   const runButton = (run: RunId) => (
     <button type="button" className="underline text-left" onClick={() => onRun(run)}>
       Run {run}
@@ -144,6 +145,7 @@ function EntryDetails({ entry, onRun, show, restore }: { entry: MemoryDetail; on
     <>
       <MemoryQuote memory={entry} />
       <MemoryOrigin memory={entry} onRun={onRun} />
+      {entry.suggestionReason && <p className="break-words whitespace-pre-wrap">Suggested because {visibleText(entry.suggestionReason)}</p>}
       <h3 className="font-semibold">Sources</h3>
       {entry.sources.length ? (
         <ul className="list-disc pl-5 space-y-2">
@@ -207,6 +209,11 @@ function EntryDetails({ entry, onRun, show, restore }: { entry: MemoryDetail; on
         <p>No steps have used this entry.</p>
       )}
       <h3 className="font-semibold">History</h3>
+      {entry.ideaAnswers?.map(({ id, at, verdict, sentence }) => (
+        <p className="break-words whitespace-pre-wrap" key={id}>
+          Did it help? {ideaAnswerLabels[verdict]} · {time(at)} · {visibleText(sentence)}
+        </p>
+      ))}
       {entry.versions.map((version) => (
         <div key={version.version} className="space-y-1">
           <details>
@@ -314,6 +321,7 @@ export function MemoriesPage({
   project,
   filters,
   onFilters,
+  onIdeas,
   onHome,
   onBack,
   onRun,
@@ -322,6 +330,7 @@ export function MemoriesPage({
   project?: ProjectId;
   filters: KnowledgeFilters;
   onFilters: (filters: KnowledgeFilters) => void;
+  onIdeas: () => void;
   onHome: () => void;
   onBack: () => void;
   onRun: (id: RunId) => void;
@@ -395,18 +404,23 @@ export function MemoriesPage({
             <h1 className="text-2xl font-bold">Knowledge</h1>
             <p className="text-sm text-[var(--muted)]">{project ? "Project entries" : "Global entries"}</p>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            ref={addButton}
-            disabled={busy}
-            onClick={() => {
-              returnFocus.current = "add";
-              screen.add();
-            }}
-          >
-            Add entry
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn" onClick={onIdeas}>
+              Ideas
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              ref={addButton}
+              disabled={busy}
+              onClick={() => {
+                returnFocus.current = "add";
+                screen.add();
+              }}
+            >
+              Add entry
+            </button>
+          </div>
         </div>
         <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start">
           <section className="min-w-0 space-y-3" aria-label="Knowledge entries">

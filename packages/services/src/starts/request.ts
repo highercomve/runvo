@@ -9,7 +9,7 @@ import { scheduleOf } from "../triggers";
 import { providerOfStart } from "../triggers/provider";
 
 /** The start key of a request. Each key has its own, so that it never gets the start of another caller. */
-export const startKeyOf = (what: "page" | "again", { key }: Caller, request: RequestId): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
+export const startKeyOf = (what: "page" | "again" | "idea", { key }: Caller, request: RequestId): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
 
 /** A start by the person who asks, with nobody else's code or text. A key is a program and no tap: a pause refuses it. */
 export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "origin" | "tapped"> => ({
@@ -32,7 +32,7 @@ function notYet(compiled: Compiled): Result<null> {
   return ok(null);
 }
 
-function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Result<{ repo: string; ref: string } | undefined> {
+export function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Result<{ repo: string; ref: string } | undefined> {
   const workspace = compiled.pipeline.workspace;
   if (!workspace) return ok(undefined);
   const values = { inputs, steps: {} };
@@ -75,6 +75,7 @@ export function startRun(
   const trust = trustRules.of(origin);
   const workspaceConfig = saved.compiled.pipeline.workspace;
   const keep = (row: Row<"start_requests">) => {
+    if (start.idea) row.idea = start.idea;
     if (start.endedStates?.length) row.endedStates = start.endedStates;
     if (pending) tx.table("start_requests").replace(pending, { ...pending, untapped: undefined, ...row, at: pending.at });
     else tx.table("start_requests").add(row);

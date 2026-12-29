@@ -135,6 +135,7 @@ export type RunDrawing = {
 };
 /** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
 export type RunView = RunLine & {
+  idea?: { id: c.KnowledgeId; project: c.ProjectId | null };
   version: number;
   compiled: RunDrawing;
   follows?: c.RunId;
@@ -229,6 +230,16 @@ export type WebCall = {
   reason?: string;
   inputs?: Record<string, c.Value>;
   canStart?: boolean;
+  textReview?: true;
+};
+export type TextReviewSummary = { id: string; event: string; pipeline: string; reason?: string; checking?: true; checkRound?: number };
+export type TextReview = TextReviewSummary & {
+  repository: string;
+  original?: string;
+  commit?: string;
+  pipelineVersion: number;
+  texts: { name: c.EventTextName; value: string; author: string; editor: string | null }[];
+  basis?: string;
 };
 export type RunStart = Omit<WebCall, "inputs"> & { follows: c.RunId };
 export type ExampleNeed = { kind: "agent" | "connection" | "secret" | "tool" | "repository"; name: string; missing: boolean };
@@ -249,6 +260,7 @@ export type TriggerView = {
   address?: string;
   calls?: WebCall[];
   connected?: boolean;
+  recovery?: { lastAt?: c.Time; fetched: number; problem?: string; gap?: { from: c.Time; to: c.Time } };
   runStarts?: RunStart[];
   credential?: string;
   nextAt?: c.Time;
@@ -324,7 +336,7 @@ export interface Outputs {
   "pipeline.save_inputs": PipelineView;
   "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
   "start.get": StartCheck;
-  "start.held": Page<{ id: string; trigger: c.TriggerId; about: string; at: c.Time }>;
+  "start.held": Page<{ id: string; trigger: c.TriggerId; about: string; at: c.Time; event?: string; canStart?: boolean; recoveredAt?: c.Time }>;
   "start.release": null;
   "run.list": Page<RunLine>;
   "run.get": RunView;
@@ -340,7 +352,7 @@ export interface Outputs {
   "run.activity": Page<c.Activity>;
   "run.given": StepGiven;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
-  "inbox.list": Page<Ask>;
+  "inbox.list": Page<Ask> & { textReviews?: TextReviewSummary[] };
   /** An approval with its whole texts, exactly as they were asked. */
   "inbox.get": { message: string; shown: { name: string; value: string }[] };
   "inbox.answer": null;
@@ -368,8 +380,12 @@ export interface Outputs {
   "skill.save": { id: string };
   "skill.switch": null;
   "skill.delete": null;
+  "trigger.text_review": TextReview;
+  "trigger.decide_text": null;
   "trigger.list": Page<TriggerView>;
   "trigger.save": TriggerView;
+  "trigger.check": TriggerView;
+  "trigger.ack_gap": null;
   "trigger.delete": null;
   "trigger.switch": TriggerView;
   "connection.list": ConnectionView[];
@@ -396,6 +412,12 @@ export interface Outputs {
   "tool.delete": null;
   "knowledge.search": Page<c.Memory> & { topics: { topic: string; count: number }[] };
   "knowledge.get": c.MemoryDetail;
+  "knowledge.ideas": c.Idea[];
+  "knowledge.idea_start": Outputs["start.now"];
+  "knowledge.idea_link": null;
+  "knowledge.idea_done": null;
+  "knowledge.idea_answer": null;
+  "knowledge.idea_compare": { before: c.IdeaNumbers; after: c.IdeaNumbers; enough: boolean; comparedMs: number };
   "knowledge.save": c.Memory;
   "knowledge.decide": null;
   "knowledge.link": null;
