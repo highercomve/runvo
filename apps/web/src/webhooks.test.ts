@@ -85,7 +85,7 @@ test.each([360, 1400])("the project notification settings work at %i px", async 
     const save = settings.getByRole("button", { name: "Save address" });
     expect(await save.isDisabled()).toBe(true);
     await settings.getByLabel("Replacement", { exact: true }).check();
-    await save.click();
+    await Promise.all([page.waitForResponse((answer) => answer.url().endsWith("webhook_save")), save.click()]);
     expect(writes[1]).toMatchObject({ input: { id: hook, pipelines: [replacement] } });
     await settings.getByRole("button", { name: "Send a test" }).click();
     await settings.getByText(/Refused: 401/).waitFor();

@@ -222,7 +222,8 @@ for (const { cli, config, privateFolder } of layouts) {
           expect(await quiet(unsafe.execution)).toMatchObject({ state: "never_started", final: true, why: "A mount folder in this login is invalid." });
         }
       } finally {
-        for (const { id, execution } of await containers.list()) await containers.remove(id, execution);
+        // Docker may still be removing one. Then a second try finds it gone.
+        for (const { id, execution } of await containers.list()) await containers.remove(id, execution).catch(() => Bun.sleep(3000).then(() => containers.remove(id, execution)));
         for (const volume of volumes.reverse()) await docker(["volume", "rm", volume]);
         await docker(["image", "rm", tag], true);
         await rm(folder, { recursive: true, force: true });
