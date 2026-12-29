@@ -335,11 +335,11 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
           remember(receipt, item);
         }
         foundDelivery = true;
-        const postpone = (oversized = item.oversized, noLaterThan = Infinity) => {
+        const postpone = (pending = item, noLaterThan = Infinity) => {
           if (!loadPending()?.[receipt]) return;
-          const fetchFailures = (item.fetchFailures ?? 0) + 1;
+          const fetchFailures = (pending.fetchFailures ?? 0) + 1;
           const retryAt = clock.now() + Math.min(60 * MINUTE, CHECK_EVERY * 2 ** (fetchFailures - 1));
-          remember(receipt, { ...item, oversized, fetchFailures, retryAt: Math.min(retryAt, noLaterThan) });
+          remember(receipt, { ...pending, fetchFailures, retryAt: Math.min(retryAt, noLaterThan) });
         };
         let message: ReturnType<typeof githubMessage | typeof gitlabMessage>;
         let unreadable = false;
@@ -385,21 +385,27 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
           return;
         }
         if (unreadable || oversized || !resendId) {
-          postpone(item.oversized || oversized);
+          postpone({ ...item, oversized: item.oversized || oversized });
           return;
         }
-        if (!loadPending()?.[receipt] || paused(trigger)) return;
+        if (!loadPending()?.[receipt]) return;
+        if (paused(trigger)) {
+          if (kind === "github") postpone();
+          return;
+        }
         const resendRefused = store.read(current)?.recovery?.resendRefused;
         if ((item.attempts ?? 0) >= 3) {
           postpone();
           return;
         }
         if (kind === "github" && resendRefused?.connection === key && resendRefused.until > clock.now()) {
-          postpone(item.oversized, resendRefused.until);
+          postpone(item, resendRefused.until);
           return;
         }
         gitlabPost("resend");
-        remember(receipt, { ...item, attempts: (item.attempts ?? 0) + 1, retryAt: clock.now() + CHECK_EVERY });
+        const sending = { ...item, attempts: (item.attempts ?? 0) + 1 };
+        if (kind === "github") postpone(sending);
+        else remember(receipt, { ...sending, retryAt: clock.now() + CHECK_EVERY });
         const endpoint = kind === "github" ? `${events}/${resendId}/attempts` : `${events}/${resendId}/resend`;
         let answer: Awaited<ReturnType<typeof api.request>>;
         try {
@@ -414,7 +420,8 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
                 postpone();
                 return;
               }
-              if (loadPending()?.[receipt]) remember(receipt, item);
+              if (kind === "github") postpone();
+              else if (loadPending()?.[receipt]) remember(receipt, item);
             }
           }
           throw error;

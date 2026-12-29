@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -1589,6 +1590,10 @@ test("webhook recovery remembers GitHub hooks, checks every ten minutes and on r
     const start = f.clock.now();
     await tick();
     expect(paths).toEqual([recoveryPath, `${recoveryPath}/8/deliveries`]);
+    using database = new Database(join(f.root, "app.db"));
+    database.run("CREATE TABLE observed_trigger_updates (updated INTEGER)");
+    database.run("CREATE TRIGGER observe_trigger_update AFTER UPDATE ON triggers BEGIN INSERT INTO observed_trigger_updates VALUES (1); END");
+    const writes = database.query("SELECT count(*) AS count FROM observed_trigger_updates");
     f.clock.pass(10 * minute - 1);
     await tick();
     expect(paths).toHaveLength(2);
@@ -1596,6 +1601,7 @@ test("webhook recovery remembers GitHub hooks, checks every ten minutes and on r
     await tick();
     expect(paths).toHaveLength(3);
     expect(updated()).toBe(start);
+    expect(writes.get()).toEqual({ count: 0 });
     expect((await f.list()).items[0]?.recovery?.lastAt).toBe(f.clock.now());
     f.setPublic(undefined);
     await tick();
@@ -1606,6 +1612,7 @@ test("webhook recovery remembers GitHub hooks, checks every ten minutes and on r
     f.clock.pass(hour);
     await tick();
     expect(updated()).toBe(f.clock.now());
+    expect(writes.get()).toEqual({ count: 1 });
     const reboot = makeServices(f.ports);
     await reboot.triggers.checkRepositoryHooks();
     expect(paths.slice(2)).toEqual(Array(4).fill(`${recoveryPath}/8/deliveries`));
@@ -1894,7 +1901,7 @@ test.each(["available again", "expired"])("webhook recovery keeps fetching after
       if (payloadAvailable) return Response.json(githubDetail(delivery, trigger.address, f.pr(1)));
       return new Response(null, { status: 404 });
     });
-    for (let i = 0; i < 6; i++) {
+    for (let elapsed = 0; elapsed <= 130; elapsed += 10) {
       await f.services.triggers.checkRepositoryHooks();
       f.clock.pass(10 * minute);
     }
@@ -1904,6 +1911,7 @@ test.each(["available again", "expired"])("webhook recovery keeps fetching after
     expect(f.runs()).toHaveLength(0);
     if (outcome === "available again") {
       payloadAvailable = true;
+      f.clock.pass(50 * minute);
       await makeServices(f.ports).triggers.checkRepositoryHooks();
       expect(reads).toBe(6);
       expect(resends).toBe(3);
@@ -2842,27 +2850,40 @@ test.each([403, 404])("GitHub fallback reports a refused resend and waits a day 
   }),
 );
 
-test.each([403, 502])("GitHub increases the wait between reads of an unfetchable detail (%s)", (status) =>
+test.each<{ status: number; paused: boolean; resends: number[]; rateLimited?: boolean }>([
+  { status: 403, paused: false, resends: [] },
+  { status: 502, paused: false, resends: [] },
+  { status: 404, paused: true, resends: [] },
+  { status: 404, paused: false, resends: [0, 10, 30] },
+  { status: 404, paused: false, resends: [0, 10, 30, 70], rateLimited: true },
+])("GitHub increases the wait between reads of an unfetchable detail (%j)", ({ status, paused, resends, rateLimited }) =>
   use(async (f) => {
     const trigger = await f.save();
+    if (paused) value(await f.services.system["system.pause"](f.who, { on: true, project: f.project }, f.req()));
     const start = f.clock.now();
     const delivery = githubDelivery(40, f.clock.newId(), start);
     const hook = { id: 8, config: { url: trigger.address } };
     const reads: number[] = [];
+    const posts: number[] = [];
     f.setRecovery((request) => {
       const { pathname } = new URL(request.url);
       if (pathname === recoveryPath) return Response.json([hook]);
       if (pathname === `${recoveryPath}/8`) return Response.json(hook);
       if (pathname.endsWith("/deliveries")) return Response.json([delivery]);
-      expect(request.method).toBe("GET");
+      if (request.method === "POST") {
+        posts.push((f.clock.now() - start) / minute);
+        if (rateLimited && posts.length === 2) return new Response(null, { status: 429, headers: { "retry-after": "60" } });
+        return new Response(null, { status: 202 });
+      }
       reads.push((f.clock.now() - start) / minute);
       return new Response(null, { status });
     });
-    for (let elapsed = 0; elapsed <= 70; elapsed += 10) {
+    for (let elapsed = 0; elapsed <= 190; elapsed += 10) {
       await f.services.triggers.checkRepositoryHooks();
       f.clock.pass(10 * minute);
     }
-    expect(reads).toEqual([0, 10, 30, 70]);
+    expect(reads).toEqual([0, 10, 30, 70, 130, 190]);
+    expect(posts).toEqual(resends);
     expect((await f.list()).items[0]?.recovery?.missing?.since).toBe(start);
   }),
 );
