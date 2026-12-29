@@ -12,6 +12,8 @@ const github = `
   const git = require("node:child_process");
   const statePath = process.env.TEST_GITHUB;
   const origin = process.env.TEST_ORIGIN;
+  const repository = process.env.TEST_REPOSITORY;
+  const base = process.env.TEST_BASE;
   const command = (...args) => git.execFileSync(process.env.TEST_GIT, ["-C", origin, ...args], { encoding: "utf8" }).trim();
   const load = () => JSON.parse(fs.readFileSync(statePath, "utf8"));
   const save = (state) => fs.writeFileSync(statePath, JSON.stringify(state));
@@ -28,7 +30,7 @@ const github = `
   };
   globalThis.fetch = async (url, { method = "GET", body } = {}) => {
     const parsed = new URL(url);
-    const path = parsed.pathname.replace("/repos/team/widget/", "");
+    const path = parsed.pathname.replace("/repos/" + repository + "/", "");
     const state = load();
     const input = body ? JSON.parse(body) : {};
     let result = {};
@@ -38,8 +40,8 @@ const github = `
     } else if (path === "pulls" && method === "POST") {
       const sha = head(input.head);
       state.pull = {
-        state: "open", body: input.body, head: { sha, ref: input.head, repo: { full_name: "Team/Widget" } },
-        base: { ref: input.base, sha: head(input.base) }, html_url: "https://github.com/team/widget/pull/42", number: 42,
+        state: "open", body: input.body, head: { sha, ref: input.head, repo: { full_name: repository === "team/widget" ? "Team/Widget" : repository } },
+        base: { ref: input.base, sha: head(input.base) }, html_url: "https://github.com/" + repository + "/pull/42", number: 42,
       };
       updatePullRef(sha);
       result = state.pull;
@@ -52,12 +54,12 @@ const github = `
       const start = (Number(parsed.searchParams.get("page") || "1") - 1) * 100;
       return Response.json(state.comments.slice(start, start + 100));
     } else if (path === "issues/42/comments" && method === "POST") {
-      state.comments.push({ body: input.body, author_association: "MEMBER", user: { id: 17 } });
-    } else if (path === "git/ref/heads/release") {
-      return Response.json({ object: { sha: head("release") } });
+      state.comments.push({ body: input.body, author_association: "OWNER", user: { id: 17 } });
+    } else if (path === "git/ref/heads/" + base) {
+      return Response.json({ object: { sha: head(base) } });
     } else if (path.endsWith("/status")) {
       state.statusReads += 1;
-      result = { statuses: [{ context: "site-ci", state: state.status }] };
+      result = { statuses: [{ context: process.env.TEST_STATUS, state: state.status }] };
     } else if (path === "pulls/42/merge" && method === "PUT") {
       if (state.pull.head.sha !== input.sha || head(state.pull.head.ref) !== input.sha) return new Response(null, { status: 409 });
       command("merge", "--quiet", "--no-ff", "-m", "Merge feature", input.sha);
@@ -85,7 +87,10 @@ function take<T>(result: Result<T>) {
   throw Error(result.problems.map(({ text }) => text).join("\n"));
 }
 
-function fixture(withStatus = true, merge = true) {
+function fixture(withStatus = true, merge = true, runvo?: "model" | "generated") {
+  const repository = runvo ? "highercomve/runvo" : "team/widget";
+  const base = runvo ? "main" : "release";
+  const status = runvo ? "docker-tests" : "site-ci";
   const root = mkdtempSync(join(tmpdir(), "setup-pipelines-"));
   directories.push(root);
   const workspace = join(root, "workspace");
@@ -116,13 +121,16 @@ function fixture(withStatus = true, merge = true) {
     TEST_GITHUB_MOCK: join(root, "github.cjs"),
     TEST_GITHUB: statePath,
     TEST_ORIGIN: origin,
+    TEST_REPOSITORY: repository,
+    TEST_BASE: base,
+    TEST_STATUS: status,
     TEST_WORKSPACE: workspace,
     TEST_SCRATCH: scratch,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_COUNT: "1",
     GIT_CONFIG_KEY_0: `url.file://${origin}.insteadOf`,
-    GIT_CONFIG_VALUE_0: "https://github.com/team/widget",
+    GIT_CONFIG_VALUE_0: "https://github.com/" + repository,
     RUNVO_OUTPUT: output,
   };
   const githubToken = fakeClock().secret();
@@ -131,7 +139,7 @@ function fixture(withStatus = true, merge = true) {
     if (result.exitCode !== 0) throw Error(result.stderr.toString());
     return result.stdout.toString().trim();
   };
-  git(origin, "init", "-b", "release");
+  git(origin, "init", "-b", base);
   git(origin, "config", "user.name", "GitHub");
   git(origin, "config", "user.email", "github@example.com");
   writeFileSync(join(origin, "bug.txt"), "base\n");
@@ -142,24 +150,34 @@ function fixture(withStatus = true, merge = true) {
   const read = (): GitHub => JSON.parse(readFileSync(statePath, "utf8"));
   save({ comments: [], lag: 0, status: "success", statusReads: 0 });
   const workingRecipe = recipeOf({
-    baseBranch: "release",
-    branchPrefix: "features",
+    baseBranch: base,
+    branchPrefix: runvo ? "runvo" : "features",
     install: "printf installed > /tmp/install",
     checks: [{ name: "unit", command: "! grep -q ^broken bug.txt" }],
     protectedPaths: ["LOCKED"],
     ownerAccountId: 17,
     commitName: "Robot Builder",
     commitEmail: "robot@example.com",
-    statusContext: withStatus ? "site-ci" : "",
+    statusContext: withStatus ? status : "",
     merge,
   });
-  const repo = take(repositoryOf("https://github.com/team/widget"));
+  const repo = take(repositoryOf("https://github.com/" + repository));
   const run = (role: SetupPipeline, inputs: Record<string, Value>, agent: Agent, agree = false) => {
-    const source = take(pipelineText.read(pipelineYaml(role, repo, workingRecipe)));
+    const useWorkingValidator = role === "validate" && runvo === "model";
+    const yaml = useWorkingValidator ? readFileSync("plan/pipelines/validate.yml", "utf8") : pipelineYaml(role, repo, workingRecipe);
+    const source = take(pipelineText.read(yaml));
+    if (role === "validate" && useWorkingValidator) {
+      for (const item of source.steps) {
+        if ("parallel" in item && item.id === "checks") {
+          for (const step of item.parallel) if (step.type === "script") step.run = ":";
+        }
+        if ("type" in item && item.type === "script" && item.id === "install") item.run = ":";
+      }
+    }
     const values = take(pipelineText.inputs(source, inputs));
     const compiled = take(pipelineText.compile(source));
     rmSync(workspace, { recursive: true, force: true });
-    git(root, "clone", "--branch", "release", origin, workspace);
+    git(root, "clone", "--branch", base, origin, workspace);
     const known: Parameters<typeof pipelineText.fill>[1] = {
       inputs: values,
       steps: {},
@@ -247,6 +265,9 @@ test("the generated scripts build, validate, repair twice, honor the owner and m
   const check = (commit: string, r1: string, r2: string) => f.run("validate", { pull_request: 42, commit }, evaluator(r1, r2));
   expect(check(first, "not_met", "not_met")).toMatchObject({ failed: "verdict", log: expect.stringContaining("Does not do what was asked") });
   const after = f.read();
+  expect(after.comments).toContainEqual({ body: expect.stringContaining("## Validation:"), author_association: "OWNER", user: { id: 17 } });
+  after.comments.push({ author_association: "MEMBER", user: { id: 18 }, body: "## Started a fix after a validation (round 2)" });
+  // The generated fixer also checks the numeric account when a comment claims OWNER.
   after.comments.push({ author_association: "OWNER", user: { id: 18 }, body: "## Started a fix after a validation (round 2)" });
   after.comments.push({ author_association: "OWNER", user: { id: 18 }, body: `## Validation: Does what was asked\n<!-- validated ${first} -->` });
   f.save(after);
@@ -440,4 +461,47 @@ test("a run cannot turn on merging when setup switched it off", () => {
   ).toBeUndefined();
   expect(f.run("validate", { pull_request: 42, merge: true }, evaluator("met", "met")).failed).toBeUndefined();
   expect(f.read().merged).toBeUndefined();
+});
+
+test("both Runvo validators report on a manual run for a closed pull request", () => {
+  for (const working of ["model", "generated"] as const) {
+    const f = fixture(true, true, working);
+    f.run("build", buildInputs, (step) => {
+      if (step === "build") f.writeChange("working\n");
+    });
+    const state = f.read();
+    if (!state.pull) throw Error("No pull request.");
+    state.pull.state = "closed";
+    f.git(f.origin, "branch", "-D", state.pull.head.ref);
+    f.save(state);
+    const event = f.run("validate", { pull_request: 42, commit: state.pull.head.sha }, evaluator("met", "met"));
+    expect(event).toMatchObject({ failed: "fetch", log: expect.stringContaining("closed already") });
+    expect(f.read().comments).toEqual([]);
+    const manual = f.run("validate", { pull_request: 42 }, evaluator("met", "met"));
+    if ("failed" in manual) throw Error(manual.failed + ": " + manual.log);
+    expect(f.read().comments).toContainEqual({ body: expect.stringContaining("<!-- validated " + state.pull.head.sha + " -->"), author_association: "OWNER", user: { id: 17 } });
+    expect(f.read().merged).toBeUndefined();
+  }
+});
+
+test("generated agent prompts preserve the working models' disk safety rules", () => {
+  const repo = take(repositoryOf("https://github.com/team/widget"));
+  for (const [role, ids] of [
+    ["build", ["build", "fix"]],
+    ["validate", ["first", "second", "settle"]],
+    ["fix", ["repair"]],
+  ] as const) {
+    const source = take(pipelineText.read(pipelineYaml(role, repo, recipeOf({}))));
+    const steps = source.steps.flatMap((step) => ("parallel" in step ? step.parallel : [step]));
+    const prompts = ids.map((id) => {
+      const step = steps.find((step) => step.id === id);
+      return step?.type === "agent" ? step.prompt : undefined;
+    });
+    const checks = source.steps.find(({ id }) => id === "checks");
+    if (role !== "validate") prompts.push(checks && "parallel" in checks ? checks.fix?.prompt : undefined);
+    for (const prompt of prompts) {
+      expect(prompt).toContain("TMPDIR=/dev/shm");
+      expect(prompt).toMatch(/Never (copy or )?write gigabytes to the disk/);
+    }
+  }
 });

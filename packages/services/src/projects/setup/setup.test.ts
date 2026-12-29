@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { type Caller, pipelineText, type Result, refuse } from "@runvo/core";
+import { type Caller, id, pipelineText, type Result, refuse } from "@runvo/core";
 import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore, fakeVault } from "@runvo/fakes";
 import type { Tx } from "@runvo/ports";
 import { makeServices } from "../../index";
@@ -53,6 +53,21 @@ test("inspection suggestions come from the root markers and declared scripts", (
     expect(suggestion.checks?.[0]?.command).toContain(target);
   }
   expect(suggestSetup(["random"], undefined)).toEqual({});
+  expect(suggestSetup(["bun.lock"], { scripts: { test: "vitest" } })).toEqual({
+    image: "oven/bun:1",
+    install: "bun install --frozen-lockfile",
+    checks: [{ name: "test", command: "bun run test" }],
+  });
+  expect(suggestSetup(["package.json", "package-lock.json"], { scripts: { test: "vitest" } })).toEqual({
+    image: "node:24",
+    install: "npm ci",
+    checks: [{ name: "test", command: "npm test" }],
+  });
+  expect(suggestSetup(["composer.json", "phpunit.xml"], undefined)).toEqual({
+    image: "composer:2",
+    install: "composer install",
+    checks: [{ name: "test", command: "vendor/bin/phpunit" }],
+  });
   // Each of these was looked up on Docker Hub. Look a new one up too: denoland/deno has no tag "2".
   const markers = ["bun.lock", "deno.json", "package.json", "pytest.ini", "go.mod", "Cargo.toml", "build.zig", "composer.json", "Gemfile", "pom.xml", "build.gradle", "Makefile"];
   expect([...new Set(markers.map((name) => suggestSetup([name], undefined).image))]).toEqual([
@@ -74,7 +89,7 @@ async function projectFixture() {
   const ports = {
     store: fakeStore(),
     clock: fakeClock(),
-    agents: fakeAgents,
+    agents: { ...fakeAgents, list: () => [...fakeAgents.list(), "agy"] },
     backend: fakeBackend(),
     files: fakeFiles(),
     logs: fakeLogs(),
@@ -96,6 +111,7 @@ async function projectFixture() {
           [
             { agent: "claude", model: "opus" },
             { agent: "codex", model: "gpt" },
+            { agent: "agy", model: "gemini" },
           ],
         ],
       },
@@ -136,8 +152,10 @@ test("preview and save agree, and repeating save keeps the pipeline versions, tr
   parse.mockRestore();
   const storedFix = store.read((tx) => tx.table("triggers").find({ kind: "run" })[0]);
   expect(proposed.triggers.find(({ part }) => part === "fixTrigger")?.sourcePipeline).toBe("validate");
-  expect(saved.triggers.find(({ part }) => part === "fixTrigger")?.settings).toEqual(storedFix?.settings);
-  expect({ ...saved, triggers: proposed.triggers }).toEqual(proposed);
+  const validator = store.read((tx) => tx.table("pipelines").find({ project, name: "Validate a pull request" })[0]);
+  expect(validator).toBeDefined();
+  expect(storedFix?.settings).toEqual({ ...proposed.triggers.find(({ part }) => part === "fixTrigger")?.settings, source: validator?.id });
+  expect(saved).toEqual(proposed);
   expect(saved.changes.filter(({ status }) => status === "made").map(({ part }) => part)).toEqual(
     expect.arrayContaining(["repository", "build", "validate", "fix", "validationTrigger", "fixTrigger"]),
   );
@@ -213,11 +231,55 @@ test("project-scoped read keys can read and preview, and only an owner session c
   const get = mockGithub(async () => Response.json({ id: 17, type: "User" }));
   expect(await door.handle(key, "project.setup", { project })).toMatchObject({ ok: true });
   expect(await door.handle(key, "project.setup", { project: other })).toMatchObject({ ok: false });
-  expect(await door.handle(key, "project.setup_preview", { project, choices })).toMatchObject({ ok: true });
-  expect(get).not.toHaveBeenCalled();
+  const preview = await door.handle(key, "project.setup_preview", { project, choices });
+  expect(preview).toMatchObject({ ok: true });
+  expect(get.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/repos/owner/example", "/user"]);
   expect(await door.handle(key, "project.setup_save", { project, choices }, request("key"))).toMatchObject({ ok: false });
   expect(await door.handle(owner, "project.setup_save", { project, choices }, request("no session"))).toMatchObject({ ok: false });
-  expect(await door.handle({ ...owner, session: "app-session" }, "project.setup_save", { project, choices }, request("session"))).toMatchObject({ ok: true });
+  const saved = await door.handle({ ...owner, session: "app-session" }, "project.setup_save", { project, choices }, request("session"));
+  expect(saved).toMatchObject({ ok: true });
+  expect(preview).toEqual(saved);
+  get.mockClear();
+  const known = await door.handle(key, "project.setup_preview", { project, choices });
+  expect(known).toMatchObject({ ok: true });
+  expect(get).not.toHaveBeenCalled();
+});
+
+test("Enterprise preview and save verify the repository without sending the writing secret from setup", async () => {
+  const {
+    ports,
+    services: { connections, projects },
+    project,
+    choices,
+  } = await projectFixture();
+  const origin = "https://github.example";
+  const connected = { name: "Enterprise", address: origin };
+  take(
+    await connections["connection.save"](
+      who,
+      {
+        kind: "github",
+        name: connected.name,
+        settings: { address: connected.address, token: ports.clock.secret() },
+      },
+      request("enterprise connection"),
+    ),
+  );
+  const lookups: string[] = [];
+  mockGithub(async (url) => {
+    lookups.push(String(url));
+    return Response.json({ id: 17, type: "User" });
+  });
+  const input = { project, choices: { ...choices, repository: origin + "/owner/example", connection: connected.name } };
+  const key: Caller = { ...who, entry: "cli", key: { id: "reader", name: "reader", may: "read", projects: [project] } };
+  const before = ports.store.everything();
+  const preview = take(await projects["project.setup_preview"](key, input, request("enterprise preview")));
+  expect(ports.store.everything()).toEqual(before);
+  const saved = take(await projects["project.setup_save"](who, input, request("enterprise save")));
+  expect(saved).toEqual(preview);
+  expect(saved.changes.find(({ part }) => part === "validate")?.status).toBe("made");
+  expect(saved.pipelines.validate?.yaml).toContain(origin + "/api/v3/user");
+  expect(lookups).toEqual(Array(2).fill(origin + "/api/v3/repos/owner/example"));
 });
 
 test("the job sets the GitHub hook secret, reconciles a retry, and reports missing permission without returning the secret", async () => {
@@ -573,6 +635,7 @@ test("validation uses each maker's first level and setup checks the writing acco
           [
             { agent: "claude", model: "opus" },
             { agent: "codex", model: "gpt" },
+            { agent: "agy", model: "gemini" },
           ],
           [{ agent: "claude", model: "haiku" }],
         ],
@@ -592,4 +655,193 @@ test("validation uses each maker's first level and setup checks the writing acco
   expect(matched.changes.find(({ part }) => part === "fix")?.status).toBe("made");
   expect(matched.pipelines.validate?.yaml).toContain('model: "opus"');
   expect(matched.pipelines.validate?.yaml).not.toContain('model: "haiku"');
+});
+
+test("setup reports each live prerequisite and rejects GitLab for these pipelines", async () => {
+  const {
+    services: { projects },
+    ports,
+    project,
+    choices,
+    other,
+  } = await projectFixture();
+  const get = mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const read = async () => take(await projects["project.setup"](who, { project }, request("state")));
+  const initial = await read();
+  expect(initial.provider).toContain("GitLab merge requests are not supported");
+  expect(initial.needs.map(({ part, ready }) => [part, ready])).toEqual([
+    ["repository", false],
+    ["connection", true],
+    ["credentials", false],
+    ["models", true],
+    ["build", false],
+    ["validate", false],
+    ["fix", false],
+    ["validationTrigger", false],
+    ["fixTrigger", false],
+    ["idea", false],
+    ["telegram", false],
+    ["browser", false],
+    ["webhook", false],
+  ]);
+  for (const { detail, where } of initial.needs) {
+    expect(detail.trim().length).toBeGreaterThan(0);
+    expect(where).toContain(" → ");
+  }
+  expect(await projects["project.setup_look"](who, { project: other, repository: "https://gitlab.com/team/widget" }, request("GitLab"))).toMatchObject({
+    ok: false,
+    problems: [{ text: expect.stringContaining("GitLab merge requests are not supported") }],
+  });
+  expect(get).not.toHaveBeenCalled();
+  ports.store.change((tx) =>
+    tx.table("tool_logins").add({
+      id: id<"login">().parse(ports.clock.newId()),
+      revision: 1,
+      tool: "gh",
+      name: "Writer",
+      enabled: true,
+      folder: "writer",
+      accountId: "17",
+      projects: [project],
+      defaults: [project],
+    }),
+  );
+  const saved = take(await projects["project.setup_save"](who, { project, choices: { ...choices, credentials: { kind: "login", name: "Writer" } } }, request("login")));
+  expect(saved.pipelines.validate?.yaml).toContain('tools: [{ use: gh, login: "Writer" }]');
+  const configured = await read();
+  expect(configured.options.credentials).toContainEqual({ kind: "login", name: "Writer" });
+  expect(configured.needs.filter(({ ready }) => ready).map(({ part }) => part)).toEqual([
+    "repository",
+    "connection",
+    "credentials",
+    "models",
+    "build",
+    "validate",
+    "fix",
+    "validationTrigger",
+    "fixTrigger",
+    "idea",
+  ]);
+  expect(get.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/repos/owner/example"]);
+});
+
+test("builder review and validation settlement require enough distinct makers", async () => {
+  const {
+    services: { agents, projects },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const one = [{ agent: "claude", model: "opus" }];
+  const two = [...one, { agent: "codex", model: "gpt" }];
+  const list = async (levels: (typeof one)[], basedOn?: number) => take(await agents["agent.save_model_list"](who, { name: "building", levels, basedOn }, request("models")));
+  await list([one], 1);
+  const save = async () => take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const initial = await save();
+  expect(initial.changes.find(({ part }) => part === "build")).toMatchObject({ status: "skipped", reason: expect.stringContaining("two different makers") });
+  const state = take(await projects["project.setup"](who, { project }, request("state")));
+  expect(state.needs.find(({ part }) => part === "models")).toMatchObject({ ready: false, detail: expect.stringContaining("two different makers") });
+  expect(state.needs.find(({ part }) => part === "validate")).toMatchObject({
+    ready: false,
+    detail: expect.stringContaining("third"),
+    where: "Agents → Model lists",
+  });
+  await list([two], 2);
+  const partial = await save();
+  expect(partial.changes.find(({ part }) => part === "build")).toMatchObject({ status: "made" });
+  expect(partial.pipelines.build?.yaml.match(/other_maker_than: build/g)).toHaveLength(3);
+  expect(partial.changes.find(({ part }) => part === "validate")).toMatchObject({ status: "skipped", reason: expect.stringContaining("third") });
+  await list([two, [{ agent: "agy", model: "gemini" }]], 3);
+  const finished = await save();
+  expect(finished.changes.find(({ part }) => part === "validate")).toMatchObject({ status: "made" });
+  const yaml = finished.pipelines.validate?.yaml;
+  expect(yaml).toMatch(/id: first\n\s+type: agent\n\s+agent: "claude"/);
+  expect(yaml).toMatch(/id: second\n\s+type: agent\n\s+agent: "codex"/);
+  expect(yaml).toMatch(/id: settle\n\s+type: agent\n\s+agent: "agy"/);
+});
+
+test("an explicit council keeps its preferred makers and excludes whichever maker built the feature", async () => {
+  const {
+    services: { projects },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const saved = take(
+    await projects["project.setup_save"](
+      who,
+      {
+        project,
+        choices: { ...choices, buildReviewers: [{ agent: "claude" }, { agent: "codex" }, { agent: "agy" }] },
+      },
+      request("council"),
+    ),
+  );
+  expect(saved.changes.find(({ part }) => part === "build")).toMatchObject({ status: "made" });
+  const build = saved.pipelines.build;
+  if (!build) throw Error("Missing builder.");
+  const parsed = take(pipelineText.read(build.yaml));
+  const council = parsed.steps.find(({ id }) => id === "council");
+  if (!council || !("parallel" in council)) throw Error("Missing council.");
+  for (const [index, preferred] of ["claude", "codex", "agy"].entries()) {
+    const step = council.parallel[index];
+    if (step?.type !== "agent" || !Array.isArray(step.pick_from)) throw Error("Missing council model list.");
+    expect(step.other_maker_than).toBe("build");
+    expect(step.pick_from[0]?.map(({ agent }) => agent)).toEqual([preferred]);
+    expect(new Set(step.pick_from.flat().map(({ agent }) => agent))).toEqual(new Set(["claude", "codex", "agy"]));
+  }
+  expect(take(await projects["project.setup_save"](who, { project, choices }, request("again"))).changes.find(({ part }) => part === "build")?.status).toBe("unchanged");
+});
+
+test("setup reads hand edits and removed triggers from the live records", async () => {
+  const {
+    services: { projects, pipelines, triggers },
+    ports,
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const read = async () => take(await projects["project.setup"](who, { project }, request("state")));
+  const validator = (await read()).pipelines.validate;
+  if (!validator) throw Error("Missing validator.");
+  const before = take(await pipelines["pipeline.get"](who, { id: validator.id }, request("yaml")));
+  const yaml = before.yaml.replace(/(id: install\n {4}type: script\n {4}image: )"node:24"/, '$1"node:22"').replace('MERGE_ENABLED: "false"', 'MERGE_ENABLED: "true"');
+  take(await pipelines["pipeline.save"](who, { id: validator.id, project, basedOn: before.version, yaml }, request("edit")));
+  const rows = ports.store.read((tx) => tx.table("triggers").find({ project }));
+  for (const row of rows) take(await triggers["trigger.delete"](who, { id: row.id }, request("delete")));
+  expect((await read()).choices).toMatchObject({ image: "node:22", merge: true, validationTrigger: false, fixTrigger: false });
+  const afterEdit = take(await projects["project.setup_save"](who, { project, choices: { notifications: { telegram: [], browser: [] } } }, request("notifications")));
+  for (const role of ["build", "fix"]) expect(afterEdit.changes.find(({ part }) => part === role)?.status).toBe("unchanged");
+  expect(
+    ports.store.read((tx) =>
+      tx
+        .table("triggers")
+        .find({ project })
+        .filter(({ removedAt }) => removedAt === undefined),
+    ),
+  ).toEqual([]);
+  const setup = ports.store.read((tx) => tx.table("settings").get(`project_setup:${project}`)?.value);
+  expect(JSON.stringify(setup)).not.toContain('"choices"');
+  expect(JSON.stringify(setup)).not.toContain('"baseBranch"');
+});
+
+test("saving only notifications preserves hand-edited validation actions and fixer endings", async () => {
+  const {
+    services: { projects, triggers },
+    ports,
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const rows = () => ports.store.read((tx) => tx.table("triggers").find({ project }));
+  for (const row of rows()) {
+    const settings = row.kind === "run" ? { ...row.settings, endings: ["failed", "unclear"] } : { ...row.settings, filter: { ...Object(row.settings.filter), actions: ["opened", "updated"] } };
+    take(await triggers["trigger.save"](who, { id: row.id, pipeline: row.pipeline, kind: row.kind, settings, on: true }, request("edit")));
+  }
+  const before = rows();
+  const result = take(await projects["project.setup_save"](who, { project, choices: { notifications: { telegram: [], browser: [] } } }, request("notifications")));
+  expect(result.changes.filter(({ part }) => part === "validationTrigger" || part === "fixTrigger").map(({ status }) => status)).toEqual(["unchanged", "unchanged"]);
+  expect(rows()).toEqual(before);
 });

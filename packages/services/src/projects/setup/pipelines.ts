@@ -1,5 +1,5 @@
 import type { SetupChoices, SetupPipeline } from "@runvo/api";
-import { isValidGitRef, type ModelChoice, ok, refuse } from "@runvo/core";
+import { type Compiled, isValidGitRef, type ModelList, ok, refuse } from "@runvo/core";
 import { githubApi } from "../../triggers/github-provider";
 import feature from "./feature.yml.txt" with { type: "text" };
 import fix from "./fix.yml.txt" with { type: "text" };
@@ -101,7 +101,7 @@ function checksOf(role: SetupPipeline, recipe: Recipe) {
     role === "validate"
       ? []
       : [
-          `    fix: { pick_from: ${json(recipe.modelList)}, rounds: 2, prompt: ${json(`Fix the checks. Keep these paths untouched: ${recipe.protectedPaths.join(", ")}. Leave changes uncommitted.`)} }`,
+          `    fix: { pick_from: ${json(recipe.modelList)}, rounds: 2, prompt: ${json(`Fix the checks. Keep these paths untouched: ${recipe.protectedPaths.join(", ")}. Leave changes uncommitted. Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.`)} }`,
         ];
   const ids = commands.length ? commands.map(({ id }) => id) : ["no-checks"];
   const statuses = ids.map((id) => `${id} \${{ steps.${id}.status }}`);
@@ -112,7 +112,31 @@ function checksOf(role: SetupPipeline, recipe: Recipe) {
   };
 }
 
-export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, validationMakers: readonly ModelChoice[] = []) {
+function validationTeam(recipe: Recipe, levels: ModelList["levels"]) {
+  const choices = levels.flat();
+  const first = recipe.validationReviewers?.[0] ?? choices[0];
+  const second = recipe.validationReviewers?.[1] ?? choices.find(({ agent }) => agent !== first?.agent);
+  const third = choices.find(({ agent }) => agent !== first?.agent && agent !== second?.agent);
+  return { first, second, third };
+}
+
+export function makerNeed(role: SetupPipeline, recipe: Recipe, list: ModelList | undefined) {
+  if (!list) return "Choose a saved model list.";
+  if (role === "build") {
+    const agents = new Set(list.levels.flat().map(({ agent }) => agent));
+    if (agents.size < 2 && (!recipe.buildReviewers || recipe.buildReviewers.some(({ agent }) => agents.has(agent)))) {
+      return "The build model list needs two different makers, one to build and another to review.";
+    }
+  }
+  if (role === "validate") {
+    const { first, second, third } = validationTeam(recipe, list.levels);
+    if (!first || !second || first.agent === second.agent || !third) {
+      return "Validation needs two different reviewers and a third maker in the model list to settle disagreements.";
+    }
+  }
+}
+
+export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, levels: ModelList["levels"] = []) {
   const credentials = recipe.credentials;
   const credential = credentials.kind === "secret" ? `secrets: [${json(credentials.name)}]` : `tools: [${credentials.name ? `{ use: gh, login: ${json(credentials.name)} }` : "gh"}]`;
   const login =
@@ -135,8 +159,13 @@ export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, va
       ? [`agent: ${json(choice.agent)}`, ...(choice.model ? [`model: ${json(choice.model)}`] : []), ...(choice.effort ? [`effort: ${json(choice.effort)}`] : [])].join("\n        ")
       : `pick_from: ${json(recipe.modelList)}`;
   const review = `pick_from: ${json(recipe.modelList)}\n        other_maker_than: build`;
-  const [first, second] = recipe.validationReviewers ?? validationMakers;
-  const buildReviews = recipe.buildReviewers?.map(maker);
+  const { first, second, third } = validationTeam(recipe, levels);
+  const buildReviews = recipe.buildReviewers?.map((choice) => {
+    const preferred = levels.flat().find(({ agent }) => agent === choice.agent);
+    if (!preferred) return maker(choice);
+    const alternatives = levels.map((level) => level.filter(({ agent }) => agent !== choice.agent));
+    return "pick_from: " + JSON.stringify([[{ ...preferred, ...choice }], ...alternatives]) + "\n        other_maker_than: build";
+  });
   const api = githubApi(repo.origin);
   const verifyLogin = recipe.ownerAccountId
     ? [
@@ -176,6 +205,7 @@ export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, va
     CHECKS: checks.section,
     CHECK_STATUS: checks.status,
     MODELS: json(recipe.modelList),
+    SETTLER: maker(third).replaceAll("\n        ", "\n    "),
     MERGE: String(recipe.merge),
     STATUS_CONTEXT: json(recipe.statusContext),
     OWNER_ACCOUNT: json(String(recipe.ownerAccountId ?? "")),
@@ -189,4 +219,79 @@ export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, va
     if (value === undefined) throw Error(`Missing project setup template value ${word}`);
     return value;
   });
+}
+
+export function pipelineChoices(role: SetupPipeline, compiled: Compiled, modelLists?: readonly ModelList[]): SetupChoices {
+  const step = (id: string) => compiled.steps.find((entry) => entry.step.id === id)?.step;
+  const script = (id: string) => {
+    const item = step(id);
+    return item?.type === "script" ? item : undefined;
+  };
+  const maker = (id: string) => {
+    const item = step(id);
+    if (item?.type !== "agent") return;
+    if (item.agent) return { agent: item.agent, ...(item.model && { model: item.model }), ...(item.effort && { effort: item.effort }) };
+    // Explicit council reviews put their preferred model first in an inline list.
+    if (item.other_maker_than === "build" && Array.isArray(item.pick_from) && !modelLists?.some((list) => Bun.deepEquals(list.levels, item.pick_from))) {
+      return item.pick_from[0]?.[0];
+    }
+  };
+  const install = script("install");
+  const publish = script(role === "build" ? "pull_request" : role === "validate" ? "verdict" : "update");
+  const checks = compiled.pipeline.steps.find(({ id }) => id === "checks");
+  const commands =
+    checks && "parallel" in checks
+      ? checks.parallel.flatMap((item) =>
+          item.type === "script" && item.id.startsWith("check-")
+            ? [
+                {
+                  name: item.id.slice(6),
+                  command: item.run,
+                  ...(item.image !== install?.image && { image: item.image }),
+                  ...(item.resources?.memory && { memory: item.resources.memory }),
+                  ...(item.workspace === "read_only" && { readOnly: true }),
+                },
+              ]
+            : [],
+        )
+      : undefined;
+  const secret = publish?.secrets?.[0];
+  const login = publish?.tools?.find((tool) => tool === "gh" || (typeof tool === "object" && tool.use === "gh"));
+  const account = script("fetch")?.env?.OWNER_ACCOUNT ?? publish?.run.match(/\/user' (\d+)$/m)?.[1];
+  const author = role === "validate" ? script("fetch") : publish;
+  const shellWord = /'[^'\n]*'(?:"'"'[^'\n]*')*/g;
+  const unquote = (word: string) => word.slice(1, -1).replaceAll("'\"'\"'", "'");
+  const setting = (name: string) => {
+    const argument = author?.run.match(new RegExp("user\\." + name + "[= ](.+)"))?.[1];
+    const quoted = argument?.match(shellWord)?.[0];
+    return quoted && unquote(quoted);
+  };
+  const patch = script("patch") ?? script("fetch");
+  const protectedLine = patch?.run.split("\n").find((line) => line.includes("git --literal-pathspecs diff") && line.includes(" -- "));
+  const protectedPaths = (protectedLine?.split(" -- ")[1]?.match(shellWord) ?? []).map(unquote);
+  const first = maker("first");
+  const second = maker("second");
+  const council = [maker("correctness"), maker("security"), maker("simplicity")] as const;
+  const branchPrefix = publish?.run.match(/git check-ref-format "refs\/heads\/([\w-]+)\/\$BRANCH"/)?.[1];
+  return {
+    ...(install && { image: install.image, install: install.run.replace(/^set -eu\n/, "").replace(/^:$/, ""), installFiles: install.reuse?.files ?? [] }),
+    ...(commands && (role === "validate" ? { validationChecks: commands } : { checks: commands })),
+    ...(secret && { credentials: { kind: "secret", name: secret } }),
+    ...(login && { credentials: { kind: "login", ...(typeof login === "object" && { name: login.login }) } }),
+    ...(account && { ownerAccountId: Number(account) }),
+    ...(modelLists?.[0] && { modelList: modelLists[0].name }),
+    ...(setting("name") !== undefined && { commitName: setting("name") }),
+    ...(setting("email") !== undefined && { commitEmail: setting("email") }),
+    ...(protectedPaths.length && { protectedPaths }),
+    ...(branchPrefix && { branchPrefix }),
+    ...(role === "validate" && { merge: publish?.env?.MERGE_ENABLED === "true", statusContext: publish?.env?.STATUS_CONTEXT ?? "" }),
+    ...(first?.model &&
+      second?.model && {
+        validationReviewers: [
+          { ...first, model: first.model },
+          { ...second, model: second.model },
+        ],
+      }),
+    ...(council[0] && council[1] && council[2] && { buildReviewers: [council[0], council[1], council[2]] }),
+  };
 }

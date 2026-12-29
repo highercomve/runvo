@@ -13,7 +13,7 @@ import { numericId, record } from "../../triggers/provider";
 import { runTriggerLoops, saveRunTrigger } from "../../triggers/run";
 import { projectOf } from "..";
 import { lookAtRepository } from "./look";
-import { checkRecipe, pipelineNames, pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
+import { checkRecipe, makerNeed, pipelineChoices, pipelineNames, pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
 import { hookEvents, hookView, publicHookOrigin, queueHook } from "./webhook";
 
 type Actions = Pick<Projects, "project.setup" | "project.setup_look" | "project.setup_preview" | "project.setup_save">;
@@ -74,7 +74,7 @@ function pipelineFor(tx: ReadTx, project: ProjectId, role: SetupPipeline, marker
   const head = tx.table("pipeline_versions").get(`${row.id}/${row.version}`);
   if (!head) return;
   const original = row.id === remembered && typeof marker.version === "number" ? tx.table("pipeline_versions").get(`${row.id}/${marker.version}`) : undefined;
-  return { row, edited: !original || original.yaml !== head.yaml, yaml: head.yaml, workspace: head.compiled.pipeline.workspace, inputs: head.compiled.pipeline.inputs ?? {} };
+  return { row, edited: !original || original.yaml !== head.yaml, yaml: head.yaml, definition: head, workspace: head.compiled.pipeline.workspace, inputs: head.compiled.pipeline.inputs ?? {} };
 }
 
 function triggerFor(
@@ -112,46 +112,56 @@ function triggerFor(
   return { row: matching.length === 1 ? matching[0] : undefined, ambiguous: matching.length > 1 };
 }
 
-function inventory(tx: ReadTx, project: ProjectId) {
+function inventory(tx: ReadTx, project: ProjectId, containsSecret: (text: string) => boolean) {
   const saved = record(tx.table("settings").get(key(project))?.value);
   const markers = record(saved.pipelines);
   const triggerMarkers = record(saved.triggers);
   const build = pipelineFor(tx, project, "build", markers);
   const validate = pipelineFor(tx, project, "validate", markers);
   const fix = pipelineFor(tx, project, "fix", markers);
-  const chosen = setupChoices.safeParse(saved.choices).data;
+  const pending = setupChoices.safeParse(saved.pending ?? saved.choices).data;
   const repos = trusted(tx, project).flatMap((entry) => (listedRepo(entry) && !entry.provider ? [entry.url] : []));
   const active = connections(tx);
   const workspace = validate?.workspace ?? build?.workspace ?? fix?.workspace;
-  const repository = chosen?.repository ?? workspace?.repo ?? repos[0];
+  const selected = trusted(tx, project).find((entry) => listedRepo(entry) && !entry.provider && entry.id === saved.trustedId);
+  const repository = workspace?.repo ?? (listedRepo(selected) ? selected.url : repos[0]);
   const validationTarget = validate?.workspace?.repo ?? repository;
   const targetOrigin = validationTarget && URL.parse(validationTarget)?.origin;
   const targetRepo = validationTarget && repositoryOf(validationTarget, targetOrigin || undefined);
   const validation = triggerFor(tx, project, "validationTrigger", validate?.row, undefined, triggerMarkers, targetRepo && targetRepo.ok ? targetRepo.value.name : undefined, targetOrigin || undefined);
   const { row: validationTrigger } = validation;
   const { row: fixTrigger } = triggerFor(tx, project, "fixTrigger", fix?.row, validate?.row, triggerMarkers);
-  const candidate = chosen?.connection ?? (workspace?.repo === repository ? (validationTrigger?.settings.connection ?? workspace?.connection) : undefined);
+  const candidate = workspace?.connection ?? validationTrigger?.settings.connection ?? pending?.connection;
   const connection = candidate === "public" ? undefined : candidate;
+  const read = (role: SetupPipeline, current: typeof build) =>
+    current && !containsSecret(current.yaml) ? pipelineChoices(role, current.definition.compiled, current.definition.modelLists) : undefined;
+  const buildChoices = read("build", build);
+  const validationChoices = read("validate", validate);
+  const fixChoices = read("fix", fix);
+  const live: SetupChoices = { ...fixChoices, ...buildChoices, ...validationChoices };
+  if (validationChoices && Bun.deepEquals(live.checks, live.validationChecks)) delete live.validationChecks;
   const bot = tx.table("telegram_bot").get("telegram");
   const defaults = recipeOf({
-    ...chosen,
-    ...(repository && { repository }),
-    connection:
-      typeof connection === "string" && connection !== "public" ? connection : active.find(({ address }) => address === (repository ? URL.parse(repository)?.origin : "https://github.com"))?.name,
-    ...(chosen?.baseBranch === undefined && workspace?.ref && { baseBranch: workspace.ref }),
-    ...(chosen?.credentials === undefined &&
+    ...pending,
+    ...live,
+    repository,
+    connection: typeof connection === "string" ? connection : active.find(({ address }) => address === (repository ? URL.parse(repository)?.origin : "https://github.com"))?.name,
+    ...(workspace?.ref && { baseBranch: workspace.ref }),
+    ...(!live.credentials &&
+      !pending?.credentials &&
       !credentialReady(tx, project, { kind: "secret", name: "GITHUB_TOKEN" }) &&
       credentialReady(tx, project, { kind: "login" }, repository ? URL.parse(repository)?.hostname : undefined) && { credentials: { kind: "login" as const } }),
     modelList:
-      chosen?.modelList ??
+      live.modelList ??
+      pending?.modelList ??
       (modelListOf(tx, "building")
         ? "building"
         : (tx
             .table("model_lists")
             .find()
             .find(({ deleted }) => !deleted)?.id ?? "building")),
-    ...(validationTrigger && { validationTrigger: validationTrigger.on }),
-    ...(fixTrigger && { fixTrigger: fixTrigger.on }),
+    validationTrigger: validationTrigger?.on ?? (triggerMarkers.validationTrigger ? false : (pending?.validationTrigger ?? true)),
+    fixTrigger: fixTrigger?.on ?? (triggerMarkers.fixTrigger ? false : (pending?.fixTrigger ?? true)),
     notifications: {
       telegram: projectNotices(tx, project, "telegram") ?? (bot?.on && (bot.projects === "all" || bot.projects.includes(project)) ? bot.notices : []),
       browser: projectNotices(tx, project, "browser") ?? ["failed", "waiting"],
@@ -196,11 +206,6 @@ async function githubAccount(origin: string, token: string) {
 }
 
 const ownerCredential = "Choose the GitHub owner account ID and a writing credential signed in to that account. For an organisation repository, enter the ID of the owner’s GitHub user account.";
-function reviewersOf(list: ReturnType<typeof modelListOf>) {
-  const candidates = list?.levels.flat() ?? [];
-  return candidates.filter((item, index) => candidates.findIndex(({ agent }) => agent === item.agent) === index);
-}
-
 const webhookPermissions = "GitHub connection: Webhooks write to install the webhook";
 const writePermissions = "Pipeline GitHub credential: Contents and Pull requests write";
 const readPermissions = "GitHub connection: Metadata, Contents and Pull requests read, with access to verify collaborators and text editors";
@@ -216,7 +221,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
   function getRepo(tx: ReadTx, recipe: Recipe) {
     const connection = connections(tx).find(({ name }) => name === recipe.connection);
     const repo = recipe.repository ? repositoryOf(recipe.repository, connection?.address) : undefined;
-    return { repo, connection: repo?.ok && connection?.address === repo.value.origin ? connection : undefined };
+    return { repo, connection: !repo || (repo.ok && connection?.address === repo.value.origin) ? connection : undefined };
   }
 
   function writer(tx: ReadTx, project: ProjectId, recipe: Recipe, host?: string, open = false) {
@@ -226,14 +231,14 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     }
     const secret = writingSecret(tx, project, recipe.credentials.name);
     if (!secret || !vault) return {};
-    const proof = { id: secret.id, version: secret.version, repository: recipe.repository, owner: recipe.ownerAccountId };
+    const proof = { id: secret.id, version: secret.version, host, owner: recipe.ownerAccountId };
     const remembered = tx.table("settings").get(key(project))?.value;
     if (recipe.ownerAccountId && Bun.deepEquals(record(remembered).writer, proof)) return { account: String(recipe.ownerAccountId), proof };
     return { proof, token: open ? openSecrets(tx, vault, [{ id: secret.id, as: secret.name, version: secret.version }])?.[0]?.value : undefined };
   }
 
   function state(tx: ReadTx, project: ProjectId): SetupState {
-    const data = inventory(tx, project);
+    const data = inventory(tx, project, knownSecretIn(tx, vault));
     const { defaults: choices } = data;
     const { repo, connection } = getRepo(tx, choices);
     const ready = repo?.ok && listedRepo(repoEntry(tx, project, repo.value.url));
@@ -241,20 +246,28 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const need = (part: SetupNeed["part"], ready: boolean, detail: string, where: string) => needs.push({ part, ready, detail, where });
     need("repository", !!ready, ready ? "This repository is trusted." : "Choose and verify a GitHub repository.", "Project → Trusted repositories");
     need("connection", !!connection, connection ? connection.name : "Add an active GitHub connection for this repository.", "Settings → Connections");
-    const writing = !!choices.ownerAccountId && writer(tx, project, choices, repo?.ok ? repo.value.host : undefined).account === String(choices.ownerAccountId);
-    need("credentials", writing, writing ? writePermissions : ownerCredential, "Settings → Secrets or Tool logins");
+    const credential = writer(tx, project, choices, repo?.ok ? repo.value.host : undefined);
+    const checkedInPipeline = !!repo?.ok && repo.value.origin !== "https://github.com" && !!credential.proof;
+    const writing = !!choices.ownerAccountId && (credential.account === String(choices.ownerAccountId) || checkedInPipeline);
+    need(
+      "credentials",
+      writing,
+      writing ? (checkedInPipeline ? writePermissions + ". The pipeline checks the GitHub account before using the credential." : writePermissions) : ownerCredential,
+      "Settings → Secrets or Tool logins",
+    );
     const modelLists = tx
       .table("model_lists")
       .find()
       .filter(({ deleted }) => !deleted)
       .map(({ id }) => id);
     const list = modelListOf(tx, choices.modelList);
-    need("models", !!list, list ? list.name : "Choose a model list for the makers.", "Agents → Model lists");
-    const makers = reviewersOf(list);
+    const makerNeeds = Object.fromEntries(choices.pipelines.map((role) => [role, makerNeed(role, choices, list)]));
+    const missingMakers = [...new Set(Object.values(makerNeeds).filter(Boolean))];
+    need("models", !!list && missingMakers.length === 0, missingMakers.length ? missingMakers.join(" ") : (list?.name ?? "Choose a model list for the makers."), "Agents → Model lists");
     const pipelines: SetupState["pipelines"] = {};
     for (const role of setupPipelines) {
       const current = data[role];
-      const edited = !!current?.edited && (!repo?.ok || current.yaml !== pipelineYaml(role, repo.value, choices, makers));
+      const edited = !!current?.edited && (!repo?.ok || current.yaml !== pipelineYaml(role, repo.value, choices, list?.levels));
       if (current)
         pipelines[role] = {
           id: current.row.id,
@@ -264,7 +277,13 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           connection: current.workspace?.connection,
           baseBranch: current.workspace?.ref,
         };
-      need(role, current?.row.on === true, current ? (edited ? "This pipeline has its own edits." : pipelineNames[role]) : "Save this pipeline from project setup.", "Project → Pipelines");
+      const needed = !current && makerNeeds[role];
+      need(
+        role,
+        current?.row.on === true,
+        current ? (edited ? "This pipeline has its own edits." : pipelineNames[role]) : needed || "Save this pipeline from project setup.",
+        needed ? "Agents → Model lists" : "Project → Pipelines",
+      );
     }
     const validation = githubSettings.safeParse(data.validationTrigger?.settings).data;
     const receivesCommits = !!(
@@ -330,12 +349,12 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     recipe: Recipe,
     verifiedId: number | undefined,
     who: Caller,
-    explicitNotifications: boolean,
+    input: SetupChoices,
     writing: boolean,
     proof: ReturnType<typeof writer>["proof"],
     apply?: Tx,
   ): Result<SetupSave> {
-    const data = inventory(tx, project);
+    const data = inventory(tx, project, knownSecretIn(tx, vault));
     const { repo, connection } = getRepo(tx, recipe);
     if (repo && !repo.ok) return repo;
     const repository = repo?.value;
@@ -345,7 +364,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       changes.push({ part, status, ...(reason && { reason }), ...(target && { id: target }) });
     const answer: SetupSave = { choices, changes, pipelines: {}, triggers: [], permissions: [] };
     const exists = repository && repoEntry(tx, project, repository.url);
-    const repoReady = !!(listedRepo(exists) || verifiedId !== undefined);
+    const trustedId = listedRepo(exists) ? exists.id : verifiedId;
+    const repoReady = trustedId !== undefined;
     if (listedRepo(exists)) report("repository", "unchanged");
     else if (repository && verifiedId !== undefined) {
       const before = trusted(tx, project);
@@ -360,10 +380,10 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     report("credentials", writing ? "unchanged" : "skipped", writing ? undefined : ownerCredential);
     const list = modelListOf(tx, recipe.modelList);
     report("models", list ? "unchanged" : "skipped", list ? undefined : "Choose a saved list in Agents.");
-    const makers = reviewersOf(list);
     const previousRepo = getRepo(tx, data.defaults).repo;
-    const previousMakers = reviewersOf(modelListOf(tx, data.defaults.modelList));
-    const reviewerCount = new Set((recipe.validationReviewers ?? makers).map(({ agent }) => agent)).size;
+    const previousList = modelListOf(tx, data.defaults.modelList);
+    const hasSecret = knownSecretIn(tx, vault);
+    const differs = (name: keyof SetupChoices) => !Bun.deepEquals(recipe[name], data.defaults[name]);
     const pipelines = { build: data.build?.row, validate: data.validate?.row, fix: data.fix?.row };
     const usable = new Set<SetupPipeline>();
     const markers = { ...data.markers };
@@ -373,11 +393,30 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         report(role, "skipped", "Left out of setup.", saved?.row.id);
         continue;
       }
-      const edited = !!saved?.edited && (!previousRepo?.ok || saved.yaml !== pipelineYaml(role, previousRepo.value, data.defaults, previousMakers));
+      const edited = !!saved?.edited && (!previousRepo?.ok || saved.yaml !== pipelineYaml(role, previousRepo.value, data.defaults, previousList?.levels));
+      let effective = recipe;
       if (repository) {
-        const yaml = pipelineYaml(role, repository, recipe, makers);
+        const settings = saved && !edited && !hasSecret(saved.yaml) ? pipelineChoices(role, saved.definition.compiled, saved.definition.modelLists) : {};
+        const workspace = saved && !edited ? saved.workspace : undefined;
+        const savedRepository = workspace?.repo && repositoryOf(workspace.repo, configuredOrigin(tx, workspace.connection));
+        const target = !differs("repository") && savedRepository && savedRepository.ok ? savedRepository.value : repository;
+        const unchanged = Object.fromEntries(
+          Object.entries(settings).filter(([key]) => {
+            const name = setupChoices.keyof().parse(key);
+            if (name === "validationChecks" && data.defaults.validationChecks === undefined && differs("checks")) return false;
+            return !differs(name);
+          }),
+        );
+        effective = recipeOf({
+          ...recipe,
+          ...unchanged,
+          ...(workspace?.ref && !differs("baseBranch") && { baseBranch: workspace.ref }),
+          ...(workspace?.connection && !differs("connection") && { connection: workspace.connection }),
+        });
+        const effectiveList = effective.modelList === recipe.modelList ? list : modelListOf(tx, effective.modelList);
+        const yaml = pipelineYaml(role, target, effective, effectiveList?.levels);
         answer.pipelines[role] = { yaml };
-        if (saved && edited && saved.yaml !== yaml && !knownSecretIn(tx, vault)(saved.yaml)) answer.pipelines[role].existingYaml = saved.yaml;
+        if (saved && edited && saved.yaml !== yaml && !hasSecret(saved.yaml)) answer.pipelines[role].existingYaml = saved.yaml;
       }
       const draft = answer.pipelines[role];
       if (saved && edited && draft?.yaml !== saved.yaml) {
@@ -394,21 +433,9 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           usable.add(role);
         continue;
       }
-      if (!draft || !repoReady || !writing || !list || (recipe.connection && !connection) || (role === "validate" && reviewerCount < 2)) {
-        report(
-          role,
-          "skipped",
-          !repoReady
-            ? "Verify a GitHub repository first."
-            : !writing
-              ? ownerCredential
-              : !list
-                ? "Add the selected model list first."
-                : role === "validate" && reviewerCount < 2
-                  ? "The validation model list needs two different makers."
-                  : "Choose an active GitHub connection.",
-          saved?.row.id,
-        );
+      const needed = makerNeed(role, effective, effective.modelList === recipe.modelList ? list : modelListOf(tx, effective.modelList));
+      if (!draft || !repoReady || !writing || needed || (recipe.connection && !connection)) {
+        report(role, "skipped", !repoReady ? "Verify a GitHub repository first." : !writing ? ownerCredential : (needed ?? "Choose an active GitHub connection."), saved?.row.id);
         continue;
       }
       const checked = all().pipelines.prepareSave(tx, project, draft.yaml, saved?.row);
@@ -438,21 +465,25 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       const prior = data[part];
       const on = recipe[part] && recipe.pipelines.includes(role) && (validation || recipe.pipelines.includes("validate"));
       const priorSettings = prior?.settings;
+      const repositoryChanged = recipe.repository !== data.defaults.repository;
+      const connectionChanged = recipe.connection !== data.defaults.connection;
+      const branchChanged = recipe.baseBranch !== data.defaults.baseBranch;
       const settings: Record<string, unknown> = validation
         ? {
             ...priorSettings,
             name: priorSettings?.name ?? triggerName,
-            repository: repository?.name ?? "",
-            connection: recipe.connection ?? "",
-            filter: { ...record(priorSettings?.filter), kinds: ["pr"], actions: validationActions, sameRepository: true, baseBranch: recipe.baseBranch },
-            paths: { ...record(priorSettings?.paths), ...validationPaths },
+            repository: !priorSettings || repositoryChanged ? (repository?.name ?? "") : priorSettings.repository,
+            connection: !priorSettings || connectionChanged ? (recipe.connection ?? "") : priorSettings.connection,
+            filter: priorSettings
+              ? { ...record(priorSettings.filter), ...(branchChanged && { baseBranch: recipe.baseBranch }) }
+              : { kinds: ["pr"], actions: validationActions, sameRepository: true, baseBranch: recipe.baseBranch },
+            paths: priorSettings?.paths ?? validationPaths,
           }
         : {
             ...priorSettings,
-            ...(data.validate && { source: data.validate.row.id }),
-            endings: ["failed"],
-            inputs: {
-              ...record(priorSettings?.inputs),
+            ...(!priorSettings && data.validate && { source: data.validate.row.id }),
+            endings: priorSettings?.endings ?? ["failed"],
+            inputs: priorSettings?.inputs ?? {
               pull_request: { from: "inputs.pull_request" },
               commit: { from: "steps.fetch.output.head" },
               validation_body: { from: "steps.fetch.output.body" },
@@ -480,7 +511,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         return report(part, "skipped", "This trigger would make a loop between pipelines.", prior?.id);
       const oldWorkspace = data.validate?.workspace?.repo;
       const oldConnection = (oldWorkspace && URL.parse(oldWorkspace)?.origin) || (prior && configuredOrigin(tx, prior.settings.connection));
-      const moveHook = !!(validation && prior && on && (prior.settings.repository !== repository?.name || (oldConnection && oldConnection !== connection?.address)));
+      const moveHook = !!(validation && prior && on && (prior.settings.repository !== settings.repository || (connectionChanged && oldConnection && oldConnection !== connection?.address)));
       const status = !prior ? "made" : !moveHook && prior.on === on && (!on || Bun.deepEquals(prior.settings, settings)) ? "unchanged" : "changed";
       report(part, status, undefined, prior?.id);
       if (validation && on) {
@@ -506,14 +537,12 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           pipeline: target.id,
           kind: validation ? ("github" as const) : ("run" as const),
           on,
-          settings: validation ? settings : { ...settings, source: pipelines.validate?.id },
+          settings: validation ? settings : { ...settings, source: settings.source ?? pipelines.validate?.id },
         };
         const saved = validation ? all().triggers.saveRepositoryIn(apply, who, input) : saveRunTrigger(apply, clock, who, input);
         if (!saved.ok) throw new SetupRefusal(saved);
         if (moveHook && prior) apply.table("triggers").replace(prior, { ...prior, on: false, removedAt: clock.now() });
         row = "row" in saved.value ? saved.value.row : saved.value;
-        trigger.settings = row.settings;
-        delete trigger.sourcePipeline;
       }
       if (row) triggerMarkers[part] = row.id;
       if (validation && row) queueHook(ports, apply, row);
@@ -524,7 +553,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     report("idea", usable.has("build") ? "unchanged" : "skipped", usable.has("build") ? "Start the build from a saved idea." : "Set up the builder first.");
     for (const channel of ["telegram", "browser"] as const) {
       const before = projectNotices(tx, project, channel);
-      if (!explicitNotifications) {
+      if (!input.notifications) {
         report(channel, "unchanged", before ? undefined : "Follows notification defaults.");
         continue;
       }
@@ -543,9 +572,36 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     if (answer.webhook) report("webhook", answer.webhook.state === "manual" ? "skipped" : data.validationTrigger ? "unchanged" : "made", answer.webhook.reason);
     else report("webhook", "skipped", "Set up the GitHub validation trigger first.");
     if (apply) {
-      // These references record which version setup wrote. The live rows are the source of status.
-      const { notifications: _notifications, ...preferences } = choices;
-      put(apply, key(project), { choices: preferences, pipelines: markers, triggers: triggerMarkers, ...(writing && proof && { writer: proof }) });
+      // Store generated version references and preferences only for parts without saved settings.
+      const pending: SetupChoices = {};
+      const represented: SetupChoices = {};
+      for (const role of setupPipelines) {
+        const row = pipelines[role];
+        const version = row && apply.table("pipeline_versions").get(`${row.id}/${row.version}`);
+        if (version)
+          Object.assign(
+            represented,
+            pipelineChoices(role, version.compiled, version.modelLists),
+            version.compiled.pipeline.workspace?.connection && { connection: version.compiled.pipeline.workspace.connection },
+            version.compiled.pipeline.workspace?.ref && { baseBranch: version.compiled.pipeline.workspace.ref },
+          );
+      }
+      for (const name of setupChoices.keyof().options) {
+        if (["repository", "notifications", "pipelines", "validationTrigger", "fixTrigger"].includes(name)) continue;
+        if (represented[name] === undefined && choices[name] !== undefined && !Bun.deepEquals(choices[name], recipeOf({})[name])) {
+          Object.assign(pending, { [name]: choices[name] });
+        }
+      }
+      if (recipe.pipelines.length !== setupPipelines.length) pending.pipelines = recipe.pipelines;
+      if (!triggerMarkers.validationTrigger && !recipe.validationTrigger) pending.validationTrigger = false;
+      if (!triggerMarkers.fixTrigger && !recipe.fixTrigger) pending.fixTrigger = false;
+      put(apply, key(project), {
+        ...(Object.keys(pending).length && { pending }),
+        pipelines: markers,
+        triggers: triggerMarkers,
+        ...(trustedId !== undefined && { trustedId }),
+        ...(writing && proof && { writer: proof }),
+      });
       for (const change of changes.filter(({ status }) => status === "made" || status === "changed")) {
         apply
           .table("audit")
@@ -562,7 +618,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       if (!allowed(tx, who, action, project)) return denied();
       if (!projectOf(tx, project)) return missing();
       if (knownSecretIn(tx, vault)(JSON.stringify(input))) return refuse("invalid", "Use credential names in setup choices.");
-      const current = inventory(tx, project);
+      const current = inventory(tx, project, knownSecretIn(tx, vault));
       const origin = input.repository && URL.parse(input.repository)?.origin;
       const previous = current.active.find(({ name }) => name === current.defaults.connection);
       const connectionName = input.connection ?? (origin && previous?.address !== origin ? current.active.find(({ address }) => address === origin)?.name : current.defaults.connection);
@@ -577,30 +633,29 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       if (!checked.ok) return checked;
       const { repo, connection: connected } = getRepo(tx, recipe);
       if (repo && !repo.ok) return repo;
-      const canVerify = !dry || (who.entry === "app" && !who.key);
-      const policy = canVerify && connected && repo?.ok ? all().connections.forCheckout(tx, connected.name, repo.value.origin) : undefined;
+      const policy = connected && repo?.ok ? all().connections.forCheckout(tx, connected.name, repo.value.origin) : undefined;
       return ok({
         recipe: { ...recipe, ...(repo?.ok && { repository: repo.value.url }) },
         repo: repo?.value,
-        canVerify,
-        readable: canVerify && (!connected || policy?.ok),
+        readable: !connected || policy?.ok,
         token: policy?.ok ? policy.value.value : undefined,
         connected,
         pinned: repo?.ok && repoEntry(tx, project, repo.value.url),
       });
     });
     if (!prepared.ok) return prepared;
-    const { recipe, repo, readable, pinned, connected, token, canVerify } = prepared.value;
+    const { recipe, repo, readable, pinned, connected, token } = prepared.value;
     const metadata = repo && readable && (!pinned || (!recipe.ownerAccountId && recipe.pipelines.length)) ? await githubRepository(repo.origin, "/" + repo.name, token) : undefined;
     const actual = numericId(metadata?.id) ? metadata.id : undefined;
     const owner = record(metadata?.owner);
     if (!recipe.ownerAccountId && owner.type === "User" && numericId(owner.id) && (!listedRepo(pinned) || pinned.id === actual)) recipe.ownerAccountId = owner.id;
-    const candidate = store.read((tx) => writer(tx, project, recipe, repo?.host, canVerify));
+    // A connection is bound to its configured host. Writing secrets have no host
+    // binding. For Enterprise, the generated scripts check the account at execution.
+    const enterprise = !!repo && repo.origin !== "https://github.com";
+    const candidate = store.read((tx) => writer(tx, project, recipe, repo?.host, !enterprise));
     const checkedAccount =
       candidate.account ??
-      (canVerify && repo && (pinned || actual !== undefined) && recipe.ownerAccountId && recipe.pipelines.length && candidate.token
-        ? String(await githubAccount(repo.origin, candidate.token))
-        : undefined);
+      (repo && (pinned || actual !== undefined) && recipe.ownerAccountId && recipe.pipelines.length && candidate.token ? String(await githubAccount(repo.origin, candidate.token)) : undefined);
     const perform = (tx: ReadTx, apply?: Tx) => {
       if (!allowed(tx, who, action, project)) return denied();
       if (!projectOf(tx, project)) return missing();
@@ -609,9 +664,9 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         if (!latest?.on || latest.version !== connected.version || latest.removedAt !== undefined) return refuse("changed_meanwhile", "The GitHub connection changed. Try setup again.");
       }
       const latestWriter = writer(tx, project, recipe, repo?.host);
-      const writing =
-        !!recipe.ownerAccountId && (latestWriter.account ?? (latestWriter.proof && Bun.deepEquals(latestWriter.proof, candidate.proof) ? checkedAccount : undefined)) === String(recipe.ownerAccountId);
-      return plan(tx, project, recipe, actual, who, input.notifications !== undefined, writing, latestWriter.proof, apply);
+      const matched = latestWriter.account ?? (latestWriter.proof && Bun.deepEquals(latestWriter.proof, candidate.proof) ? checkedAccount : undefined);
+      const writing = !!recipe.ownerAccountId && (matched === String(recipe.ownerAccountId) || (enterprise && !!latestWriter.proof));
+      return plan(tx, project, recipe, actual, who, input, writing, enterprise ? undefined : latestWriter.proof, apply);
     };
     if (dry) return store.read(perform);
     if (all().system.standby() || all().system.locked()) return refuse("paused", "Go live and unlock Runvo before saving setup.");
@@ -631,7 +686,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       const prepared = store.read((tx) => {
         if (!allowed(tx, who, "project.setup_look", project)) return denied();
         if (!projectOf(tx, project)) return missing();
-        const recipe = recipeOf({ repository, connection: connection ?? inventory(tx, project).defaults.connection });
+        const recipe = recipeOf({ repository, connection: connection ?? inventory(tx, project, knownSecretIn(tx, vault)).defaults.connection });
         const selected = getRepo(tx, recipe);
         if (!selected.repo?.ok) return selected.repo ?? refuse("invalid", "Choose a GitHub repository.");
         const repo = selected.repo.value;

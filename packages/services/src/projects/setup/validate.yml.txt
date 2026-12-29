@@ -37,14 +37,16 @@ steps:
       chmod 700 /tmp/askpass
       export GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0
       cat > /tmp/facts.js <<'SCRIPT'
-      const { PR, GIVEN, RUNVO_OUTPUT } = process.env;
+      const { PR, GIVEN, COMMIT, RUNVO_OUTPUT } = process.env;
       const fs = require("fs");
       (async () => {
         if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
         const answer = await fetch(`__API__/pulls/${PR}`, { redirect: "error", headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
         if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
         const { body, base, head, state } = await answer.json();
-        if (head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || base.ref !== process.env.BASE_BRANCH || state !== "open") throw Error("Only pull requests from a branch of this repository into the chosen target branch are checked.");
+        if (head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || base.ref !== process.env.BASE_BRANCH) throw Error("Only pull requests from a branch of this repository into the chosen target branch are checked.");
+        if (COMMIT && state !== "open") throw Error("The pull request is closed already. There is nothing to check.");
+        fs.writeFileSync("/tmp/pr-state", state);
         const definition = (GIVEN || (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0]).trim();
         if (!/^[a-f0-9]{40}$/.test(head.sha)) throw Error("GitHub did not verify the commits.");
         fs.writeFileSync("/tmp/branch", head.ref);
@@ -63,6 +65,7 @@ steps:
         git -c http.followRedirects=false fetch --quiet "$url" "+refs/pull/$PR/head:refs/tags/pr-head"
         head=$(cat /tmp/head)
         if [ "$(git rev-parse pr-head)" = "$head" ]; then
+          [ "$(cat /tmp/pr-state)" = open ] || break
           branch=$(cat /tmp/branch)
           git check-ref-format "refs/heads/$branch"
           git -c http.followRedirects=false fetch --quiet "$url" "+refs/heads/$branch:refs/tags/pr-branch"
@@ -76,7 +79,7 @@ steps:
       unset GITHUB_TOKEN GIT_ASKPASS
       git tag --force pr-base "$(git merge-base pr-target pr-head)" > /dev/null
       git -c core.hooksPath=/dev/null checkout --quiet --detach pr-head
-      if ! git merge-base --is-ancestor pr-target pr-head; then
+      if ! git merge-base --is-ancestor pr-target pr-head && ! git merge-base --is-ancestor pr-head pr-target; then
         git -c core.hooksPath=/dev/null -c user.name=__NAME_SHELL__ -c user.email=__EMAIL_SHELL__ merge --quiet --no-edit pr-target || { echo "The pull request conflicts with the target branch." >&2; exit 1; }
       fi
       protected=succeeded
@@ -148,7 +151,7 @@ __INSTALL__
           A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is a remark in the evidence. Whether the detail itself works is judged where it was asked.
           Follow each one from the start to its last effect. Code that exists, a test's name and a comment prove nothing: read what the test really checks. If a number is asked for, measure it.
           Don't judge style, and don't report what wasn't asked. Don't fix anything.
-          Run the relevant project tests.
+          Run the relevant project tests. Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
           Evidence is short: file and line, or the command and what it printed.
 
           The requirements:
@@ -180,7 +183,7 @@ __INSTALL__
         output_schema: *results
   - id: settle
     type: agent
-    pick_from: __MODELS__
+    __SETTLER__
     timeout: 1h
     continue_on_error: true
     prompt: |
@@ -194,7 +197,7 @@ __INSTALL__
       Judge what can happen to somebody who uses it. A difference that nobody could notice, such as milliseconds on a limit of minutes, or a state that only an invented stand-in can reach, is still met: mention it.
       A requirement that asks for a test is met if a test fails once what it names stops working. A detail that it could check in addition is only a remark.
       What only a real outside service such as GitHub can show counts as met if every part up to it was seen to work with a stand-in.
-      Fix nothing. Run the relevant project tests.
+      Fix nothing. Run the relevant project tests. Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
 
       The requirements:
       ${{ steps.requirements.output }}
@@ -284,7 +287,7 @@ __CHECKS__
           docker = await dockerTests(hopeful);
           const rows = judge();
           const pull = await ask(`pulls/${PR}`);
-          if ((pull.body ?? "") !== BODY || pull.state !== "open" || pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
+          if ((pull.body ?? "") !== BODY || pull.state !== STATE || pull.head.sha !== HEAD || pull.head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || pull.base.ref !== process.env.BASE_BRANCH) {
             throw Error("The pull request changed during validation.");
           }
           const of = (verdict) => rows.filter((row) => row.verdict === verdict);

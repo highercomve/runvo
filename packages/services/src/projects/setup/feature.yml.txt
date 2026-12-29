@@ -34,6 +34,7 @@ __INSTALL__
       ${{ steps.plan.output }}
 
       Keep these paths untouched: __PROTECTED_PROMPT__.
+      Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
       Leave the changes uncommitted and report what you tested.
   # Without a change there is nothing to review, and "fix" would build it with nobody looking.
   - id: changed
@@ -86,6 +87,7 @@ __INSTALL__
     prompt: |
       The uncommitted change in /workspace was reviewed. Read the repository instructions. Check each finding and fix those that are right.
       Keep these paths untouched: __PROTECTED_PROMPT__. Leave changes uncommitted.
+      Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
       End with one line for each finding: fixed, or why not.
 
       The task was: ${{ inputs.task }}
