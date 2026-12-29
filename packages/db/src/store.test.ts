@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id } from "@runvo/core";
 import { storeContract } from "@runvo/fakes/store.contract";
-import { createStore, migrateApp, openStore } from "./store";
+import { createStore, migrateApp, openStore, unusedKnowledgePage } from "./store";
 
 const small = 1024 * 1024;
 
@@ -752,6 +752,146 @@ test("the comparison reads one pipeline and two indexed time windows out of 50,0
   } finally {
     spy.mockRestore();
     raw.close();
+    store.close();
+  }
+});
+
+test("the 90-day page uses the scope and last-use indexes with 50,000 entries", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  const db = new Database(file);
+  const day = 24 * 60 * 60 * 1000;
+  const cutoff = 90 * day;
+  const project = id<"project">().parse("01890000-0000-7000-8000-000000000071");
+  const key = (i: number) => id<"knowledge">().parse(`01900000-0000-7000-8000-${String(i).padStart(12, "0")}`);
+  try {
+    db.run(
+      `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 50000)
+      INSERT INTO knowledge_items (id, project_id, kind, state, version, created_at, confirmed_at, topic)
+      SELECT printf('01900000-0000-7000-8000-%012d', i), CASE WHEN i <= 45000 THEN ? ELSE 'other' END, 'lesson', 'in_use', 1, 0, 0, 'Build' FROM n`,
+      [project],
+    );
+    db.run(`INSERT INTO knowledge_versions(item_id, version, title, applies_when, body, actor, created_at)
+      SELECT id, version, 'Cache', 'Build', 'Use a cache.', '{}', 0 FROM knowledge_items`);
+    db.run(
+      `INSERT INTO knowledge_uses (id, item_id, version, run_id, step_id, attempt_id, how, at)
+      SELECT 'a' || id, id, version, 'run', 'step', 'attempt', 'given', CASE WHEN id = ? THEN ? ELSE ? END FROM knowledge_items WHERE id >= ?`,
+      [key(3), cutoff + 1, cutoff + day, key(3)],
+    );
+    db.run(
+      `INSERT INTO knowledge_uses (id, item_id, version, run_id, step_id, attempt_id, how, at)
+      SELECT 'b' || id, id, version, 'run', 'step', 'attempt', 'searched', ? FROM knowledge_items WHERE id BETWEEN ? AND ?`,
+      [cutoff - 1, key(2), key(3)],
+    );
+    const plan = db
+      .query<{ detail: string }, [string, string, null, null, null, null, number, number, number, number]>(`EXPLAIN QUERY PLAN ${unusedKnowledgePage(true, false, true)}`)
+      .all(project, key(40000), null, null, null, null, cutoff, cutoff, cutoff, 51)
+      .map(({ detail }) => detail);
+    expect(plan.some((line) => line.includes("SEARCH i USING INDEX knowledge_unused_by_scope") && line.includes("unused_since<?"))).toBe(true);
+    expect(plan.some((line) => line.includes("SEARCH u USING COVERING INDEX knowledge_last_use"))).toBe(true);
+    expect(plan.some((line) => /SCAN [iu]\b/.test(line))).toBe(false);
+  } finally {
+    db.close();
+  }
+  const store = openStore(file, small);
+  try {
+    const page = (unusedBefore: number, words = "", next?: string, limit = 51) =>
+      store.read((tx) => ({
+        entries: tx.searchKnowledge?.({ words, owner: { project, unusedBefore, next }, limit })?.map(({ id, last_used }) => [id, last_used]),
+        topics: tx.knowledgeTopics?.(project),
+      }));
+    const topics = [{ topic: "Build", count: 45_000 }];
+    expect(page(-1)).toEqual({ entries: [], topics });
+    expect(page(cutoff)).toEqual({
+      entries: [
+        [key(2), cutoff - 1],
+        [key(1), null],
+      ],
+      topics,
+    });
+    expect(page(cutoff, "cache", undefined, 1)).toEqual({ entries: [[key(2), cutoff - 1]], topics });
+    expect(page(cutoff, "", key(2), 1)).toEqual({ entries: [[key(1), null]], topics });
+    store.change((tx) => {
+      for (const item of [key(1), key(2)]) {
+        for (const at of [0, cutoff + 1]) {
+          tx.table("knowledge_decisions").add({ id: `${item}/${at}`, item_id: item, version: 1, decision: "approve", actor: { service: "app", id: "test" }, at });
+        }
+      }
+    });
+    expect(page(cutoff)).toEqual({ entries: [], topics });
+  } finally {
+    store.close();
+  }
+});
+
+test("migration preserves a pending wrong-feedback review and its two reports", () => {
+  const file = fresh();
+  const memory = id<"knowledge">().parse("01900000-0000-7000-8000-000000000010");
+  const review = id<"knowledge">().parse("01900000-0000-7000-8000-000000000011");
+  const old = oldSchema(file, "033.sql");
+  try {
+    old.run("INSERT INTO knowledge_items(id, kind, state, version, created_at) VALUES (?, 'lesson', 'still_true', 1, 0), (?, 'lesson', 'suggested', 1, 1)", [memory, review]);
+    old.run("INSERT INTO knowledge_versions(item_id, version, title, applies_when, body, actor, created_at) VALUES (?, 1, 'Cache', 'Build', 'Use a cache.', '{}', 0)", [memory]);
+    old.run(`INSERT INTO runs VALUES ('r1', '{"trust":"trusted"}'), ('r2', '{"trust":"trusted"}')`);
+    old.run(
+      `INSERT INTO knowledge_uses(id, item_id, version, run_id, step_id, attempt_id, how, verdict, sentence, at)
+      VALUES ('u1', ?, 1, 'r1', 'test', 'a1', 'given', 'wrong', 'The cache was removed.', 1),
+      ('u2', ?, 1, 'r2', 'test', 'a2', 'searched', 'wrong', 'This cache no longer exists.', 2)`,
+      [memory, memory],
+    );
+    old.run(
+      `INSERT INTO knowledge_proposals(id, target_id, target_version, action, reason)
+      VALUES (?, ?, 1, 'confirm', 'Two different runs reported that this entry was wrong.')`,
+      [review, memory],
+    );
+  } finally {
+    old.close();
+  }
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    expect(store.read((tx) => tx.table("knowledge_items").get(memory)?.state)).toBe("still_true");
+    expect(store.read((tx) => tx.table("knowledge_proposals").get(review))).toMatchObject({
+      action: "feedback",
+      feedback: [
+        { id: "u2", run: "r2", sentence: "This cache no longer exists." },
+        { id: "u1", run: "r1", sentence: "The cache was removed." },
+      ],
+    });
+  } finally {
+    store.close();
+  }
+});
+
+test("migration leaves one new wrong report after an earlier owner confirmation", () => {
+  const file = fresh();
+  const memory = "01900000-0000-7000-8000-000000000010";
+  const old = oldSchema(file, "033.sql");
+  try {
+    old.run("INSERT INTO knowledge_items(id, kind, state, version, created_at, confirmed_at) VALUES (?, 'lesson', 'in_use', 1, 0, 20)", [memory]);
+    old.run(`INSERT INTO knowledge_decisions (id, item_id, version, decision, actor, at) VALUES ('confirm', ?, 1, 'still_true', '{}', 20)`, [memory]);
+    old.run(
+      `INSERT INTO knowledge_uses(id, item_id, version, run_id, step_id, attempt_id, how, verdict, sentence, at, feedback_at)
+      VALUES ('answered', ?, 1, 'r1', 'test', 'a1', 'given', 'wrong', 'Already answered.', 1, 10),
+      ('new', ?, 1, 'r2', 'test', 'a2', 'searched', 'wrong', 'A new report.', 2, 30)`,
+      [memory, memory],
+    );
+  } finally {
+    old.close();
+  }
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    expect(
+      store.read((tx) =>
+        tx
+          .table("knowledge_uses")
+          .find({ verdict: "wrong" })
+          .filter(({ reviewed }) => !reviewed)
+          .map(({ sentence }) => sentence),
+      ),
+    ).toEqual(["A new report."]);
+  } finally {
     store.close();
   }
 });

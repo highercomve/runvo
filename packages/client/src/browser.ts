@@ -1,3 +1,5 @@
+import { problem } from "@runvo/core";
+import { DownloadRefused } from "./client";
 import type { Platform } from "./interfaces";
 
 /** The server sends a line every 15 seconds; this much silence means the connection is dead. */
@@ -36,11 +38,23 @@ export async function* events(url: URL, headers: Record<string, string>, after: 
 export async function bytes(url: URL, headers: Record<string, string>): Promise<AsyncIterable<Uint8Array>> {
   const abort = new AbortController();
   const slow = setTimeout(() => abort.abort(), 60_000);
-  const response = await fetch(url, { headers, signal: abort.signal, cache: "no-store", redirect: "error" }).finally(() => clearTimeout(slow));
-  if (!response.ok) {
-    abort.abort();
-    throw new Error(`the file can't be downloaded: ${response.status}`);
-  }
+  const response = await fetch(url, { headers, signal: abort.signal, cache: "no-store", redirect: "error" })
+    .then(async (response) => {
+      if (response.ok) return response;
+      try {
+        if (response.headers.get("content-type")?.startsWith("application/json")) {
+          const body: unknown = await response.json().catch(() => undefined);
+          if (typeof body === "object" && body !== null && "ok" in body && body.ok === false && "problems" in body) {
+            const parsed = problem.array().min(1).safeParse(body.problems);
+            if (parsed.success) throw new DownloadRefused(parsed.data);
+          }
+        }
+        throw new Error(`the file can't be downloaded: ${response.status}`);
+      } finally {
+        abort.abort();
+      }
+    })
+    .finally(() => clearTimeout(slow));
   return (async function* () {
     const reader = response.body?.getReader();
     try {

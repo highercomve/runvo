@@ -516,6 +516,7 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
 
     // Item 7 & 11: Save on /pipelines/new goes to /pipelines/<id> with saved note
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Empty pipeline" }).click();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.waitForURL(`**/pipelines/${pipe1}`);
     await page.getByText("Saved.").waitFor();

@@ -164,7 +164,8 @@ export type Compiled = {
 export type Known = { inputs: Record<string, Value>; steps: Record<StepName, { status: "succeeded" | "failed" | "lost" | "skipped"; output: string; tolerated: boolean }> };
 /** YAML in and out, and every check that needs no outside knowledge. The editor, the CLI and the server give the same messages. */
 export interface PipelineText {
-  read(yaml: string): Result<Pipeline>;
+  /** A draft allows missing agent choices so the editor can draw steps that still need them. */
+  read(yaml: string, options?: { draft: true }): Result<Pipeline>;
   /** Keeps comments and order of `previous` where it can, and says which comments would be lost. */
   write(pipeline: Pipeline, previous?: string): { yaml: string; lostComments: string[] };
   compile(pipeline: Pipeline): Result<Compiled>;

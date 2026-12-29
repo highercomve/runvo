@@ -1,6 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import type { Operations } from "@runvo/api";
 import { shots } from "./shots";
 
 // Starting a browser can take long while the computer is busy.
@@ -114,7 +115,8 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
           return ok(row);
         }
         if (action === "pipeline.list") return ok({ items: pipelines });
-        if (action === "pipeline.examples") return ok([{ name: "Hello", about: "One script step that prints a line.", yaml: helloYaml }]);
+        if (action === "pipeline.examples")
+          return ok([{ name: "Hello", about: "One script step that prints a line.", group: "Start small", needs: [], yaml: helloYaml }] satisfies Operations["pipeline.examples"]["out"]);
         if (action === "pipeline.save") {
           pipelineSaves++;
           const row = { id: pipe1, project: p1, name: "Hello", on: true, version: 1, images: [] as [], savedInputs: [] as [] };

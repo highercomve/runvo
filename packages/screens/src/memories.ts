@@ -1,14 +1,19 @@
 import type { Operations } from "@runvo/api";
-import type { Client, Loaded } from "@runvo/client";
+import { type Client, DownloadRefused, type Loaded } from "@runvo/client";
 import { type KnowledgeKind, type Memory, type MemoryBasis, type MemoryDetail, type MemoryText, mayMoveMemory, type Problem, type ProjectId } from "@runvo/core";
 import { box } from "./box";
 
 export const memoryFields = ({ title, appliesWhen, body }: MemoryText): MemoryText => ({ title, appliesWhen, body });
 export const memoryBasis = ({ id, version }: Memory): MemoryBasis => ({ id, version });
 
+export const canSelectSuggestion = (memory: Memory) => !memory.fromInternet && !memory.proposal;
+const onPage = (selected: MemoryBasis[], items: Memory[]) => selected.filter(({ id }) => items.some((item) => item.id === id));
+const choose = (selected: MemoryBasis[], memory: Memory, checked: boolean) =>
+  checked && !selected.some(({ id }) => id === memory.id) ? [...selected, memoryBasis(memory)] : checked ? selected : selected.filter(({ id }) => id !== memory.id);
+
 type Review = {
   selected: MemoryBasis[];
-  editing?: { basis: MemoryBasis; text: MemoryText };
+  editing?: { basis: MemoryBasis; text: MemoryText; action?: string };
   rejecting?: MemoryBasis[];
   reason: string;
   problems: Problem[];
@@ -23,20 +28,24 @@ export function openMemoryReview(client: Client) {
     ...state,
     clear,
     reconcile(items: Memory[]) {
-      const current = ({ id, version }: MemoryBasis) => items.some((item) => item.id === id && item.version === version);
       const { selected, editing, rejecting } = state.now();
+      const remaining = rejecting && onPage(rejecting, items);
       update({
-        selected: selected.filter(current),
-        editing: editing && current(editing.basis) ? editing : undefined,
-        rejecting: rejecting?.every(current) ? rejecting : undefined,
+        selected: onPage(selected, items.filter(canSelectSuggestion)),
+        editing: editing && items.some((item) => item.id === editing.basis.id && item.proposal?.action === editing.action) ? editing : undefined,
+        rejecting: remaining?.length ? remaining : undefined,
       });
     },
     select(memory: Memory, checked: boolean) {
-      const selected = state.now().selected.filter(({ id }) => id !== memory.id);
-      update({ selected: checked ? [...selected, memoryBasis(memory)] : selected });
+      if (canSelectSuggestion(memory)) update({ selected: choose(state.now().selected, memory, checked) });
+    },
+    selectAll(items: Memory[]) {
+      const eligible = items.filter(canSelectSuggestion);
+      const project = eligible[0]?.project;
+      update({ selected: eligible.filter((item) => item.project === project).reduce((selected, memory) => choose(selected, memory, true), onPage(state.now().selected, eligible)) });
     },
     edit(memory?: Memory) {
-      update({ editing: memory && { basis: memoryBasis(memory), text: memoryFields(memory) } });
+      update({ editing: memory && { basis: memoryBasis(memory), text: memoryFields(memory), action: memory.proposal?.action } });
     },
     type(text: MemoryText) {
       const { editing } = state.now();
@@ -48,7 +57,7 @@ export function openMemoryReview(client: Client) {
     reason(reason: string) {
       update({ reason });
     },
-    async decide(items: MemoryBasis[], decision: "approve" | "reject", edit?: MemoryText) {
+    async decide(items: MemoryBasis[], decision: "approve" | "reject" | "keep" | "retire", edit?: MemoryText) {
       if (state.now().busy) return false;
       const { reason } = state.now();
       update({ busy: true, problems: [] });
@@ -76,6 +85,7 @@ const scope = (project: ProjectId | null) => (project ? { project } : { global: 
 
 type Memories = {
   items: SearchResults;
+  selected: MemoryBasis[];
   connection?: ConnectionSearch;
   draftTopics?: SearchResults;
   picked?: MemoryDetail;
@@ -85,7 +95,7 @@ type Memories = {
 };
 
 export function openMemories(client: Client, project?: ProjectId) {
-  const state = box<Memories>({ items: { is: "loading" }, busy: false, problems: [] });
+  const state = box<Memories>({ items: { is: "loading" }, selected: [], busy: false, problems: [] });
   let closed = false;
   const update = (patch: Partial<Memories>) => {
     if (!closed) state.set({ ...state.now(), ...patch });
@@ -149,7 +159,11 @@ export function openMemories(client: Client, project?: ProjectId) {
     page(filters: KnowledgeFilters) {
       if (closed) return;
       stopPage?.();
-      stopPage = watch({ ...filters, ...scope(project ?? null) }, (items) => update({ items }));
+      update({ selected: [] });
+      stopPage = watch({ ...filters, ...scope(project ?? null) }, (items) => {
+        const eligible = items.is === "ready" ? items.value.items.filter((item) => (filters.unused ? item.state === "in_use" : item.state === "still_true")) : [];
+        update({ items, selected: onPage(state.now().selected, eligible) });
+      });
     },
     add() {
       searchConnection();
@@ -170,11 +184,24 @@ export function openMemories(client: Client, project?: ProjectId) {
         edit();
         update({ picked: undefined });
       }),
-    decide: (memory: MemoryDetail, decision: "still_true" | "retire") =>
+    select(memory: Memory, checked: boolean) {
+      update({ selected: choose(state.now().selected, memory, checked) });
+    },
+    decide: (items: MemoryBasis[], decision: "still_true" | "retire" | "restore", reason?: string) =>
       work(async () => {
-        const result = await client.call("knowledge.decide", { items: [memoryBasis(memory)], decision });
-        if (result.ok) await readEntry(memory.id);
-        else update({ problems: result.problems });
+        const result = await client.call("knowledge.decide", { items, decision, reason });
+        update({ selected: [] });
+        const picked = state.now().picked;
+        if (picked && items.some(({ id }) => id === picked.id)) await readEntry(picked.id);
+        if (!result.ok) update({ problems: result.problems });
+      }),
+    download: (includeArchived: boolean, save: (parts: AsyncIterable<Uint8Array>) => Promise<void>) =>
+      work(async () => {
+        try {
+          await save(await client.transfers.downloadKnowledge({ project: project ?? null, includeArchived }));
+        } catch (error) {
+          update({ problems: error instanceof DownloadRefused ? error.problems : [{ code: "unavailable", text: "The knowledge download could not be completed." }] });
+        }
       }),
     link: (input: Operations["knowledge.link"]["in"]) =>
       work(async () => {

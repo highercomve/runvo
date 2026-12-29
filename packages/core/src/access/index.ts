@@ -102,6 +102,7 @@ const table: AccessTable = {
   "knowledge.get": owner,
   "knowledge.save": owner,
   "knowledge.decide": owner,
+  "knowledge.export": owner,
   "knowledge.link": inApp,
   "knowledge.ideas": owner,
   "knowledge.idea_start": owner,

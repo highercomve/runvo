@@ -1,6 +1,6 @@
 import type { Client } from "@runvo/client";
 import { type Actor, id, knowledgeKind, knowledgeRelation, knowledgeVerdict, type Memory, type MemoryDetail, type MemoryText, type ProjectId, type RunId } from "@runvo/core";
-import { editableMemory, type KnowledgeFilters, memoryScopes, openMemories, safeHref, showHiddenChars } from "@runvo/screens";
+import { editableMemory, type KnowledgeFilters, memoryBasis, memoryScopes, openMemories, safeHref, showHiddenChars } from "@runvo/screens";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 import { useScreen, useWatch } from "./useScreen";
@@ -68,6 +68,7 @@ const verdicts = { helped: "Helped", not_needed: "Not needed", wrong: "Wrong" };
 const decisions = { approve: "Approved", reject: "Rejected", still_true: "Confirmed it is still true", retire: "Retired", edit: "Edited" };
 const proposalActions = {
   confirm: "Asked to check again",
+  feedback: "Marked wrong by two agents",
   edit: "Suggested an edit",
   wrong: "Suggested retirement",
   double: "Marked as a duplicate",
@@ -344,10 +345,11 @@ export function MemoriesPage({
   const error = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const draftHeading = useRef<HTMLHeadingElement>(null);
-  const { kind, topic, state: filterState, words, next } = filters;
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const { kind, topic, state: filterState, words, next, unused } = filters;
   useEffect(() => {
-    screen?.page({ kind, topic, state: filterState, words, next });
-  }, [screen, kind, topic, filterState, words, next]);
+    screen?.page({ kind, topic, state: filterState, words, next, unused });
+  }, [screen, kind, topic, filterState, words, next, unused]);
   const pickedId = state?.picked?.id;
   useEffect(() => {
     if (pickedId) heading.current?.focus();
@@ -368,11 +370,14 @@ export function MemoriesPage({
     if (problems?.length) error.current?.focus();
   }, [problems]);
   if (!screen || !state) return null;
-  const { picked, draft, busy, connection, draftTopics, items: entries } = state;
+  const { picked, draft, busy, connection, draftTopics, selected, items: entries } = state;
   const scopes = draft && projects.is === "ready" ? memoryScopes(projects.value, draft) : [];
   const topics = entries.is === "ready" ? entries.value.topics : [];
   const suggestedTopics = draftProject === (project ?? null) ? topics : draftTopics?.is === "ready" ? draftTopics.value.topics : [];
   const filter = (patch: Partial<KnowledgeFilters>) => onFilters({ ...filters, words: searchField.current?.value.trim() || undefined, ...patch, next: undefined });
+  const selectedFor = (state: Memory["state"]) => (entries.is === "ready" ? selected.filter(({ id }) => entries.value.items.some((entry) => entry.id === id && entry.state === state)) : []);
+  const toRetire = unused ? selectedFor("in_use") : [];
+  const toConfirm = selectedFor("still_true");
   const show = (id: Memory["id"]) => {
     if (id === pickedId) heading.current?.focus();
     void screen.show(id);
@@ -422,6 +427,31 @@ export function MemoriesPage({
             </button>
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)} />
+            Include retired and rejected entries
+          </label>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void screen.download(includeArchived, async (parts) => {
+                const bytes: BlobPart[] = [];
+                for await (const part of parts) bytes.push(new Uint8Array(part));
+                const url = URL.createObjectURL(new Blob(bytes, { type: "application/zip" }));
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = project ? "project-knowledge.zip" : "global-knowledge.zip";
+                link.click();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+              })
+            }
+          >
+            Download as files
+          </button>
+        </div>
         <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start">
           <section className="min-w-0 space-y-3" aria-label="Knowledge entries">
             <WordSearch field={searchField} label="Search knowledge" words={words} search={(words) => filter({ words })} />
@@ -454,13 +484,14 @@ export function MemoriesPage({
                 <select
                   className="input block w-full"
                   aria-label="Filter by state"
-                  value={filterState ?? ""}
+                  value={unused ? "unused" : (filterState ?? "")}
                   onChange={(event) => {
                     const state = event.target.value;
-                    filter({ state: state === "in_use" || state === "still_true" || state === "rejected" || state === "retired" ? state : undefined });
+                    filter({ unused: state === "unused" ? true : undefined, state: state === "in_use" || state === "still_true" || state === "rejected" || state === "retired" ? state : undefined });
                   }}
                 >
                   <option value="">All states</option>
+                  <option value="unused">Not used for 90 days</option>
                   {(["in_use", "still_true", "rejected", "retired"] as const).map((state) => (
                     <option key={state} value={state}>
                       {states[state]}
@@ -469,6 +500,20 @@ export function MemoriesPage({
                 </select>
               </label>
             </div>
+            {!!(toRetire.length || toConfirm.length) && (
+              <div className="flex flex-wrap gap-2">
+                {!!toRetire.length && (
+                  <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void screen.decide(toRetire, "retire", "Not used for 90 days.")}>
+                    Retire selected ({toRetire.length})
+                  </button>
+                )}
+                {!!toConfirm.length && (
+                  <button type="button" className="btn" disabled={busy} onClick={() => void screen.decide(toConfirm, "still_true")}>
+                    Still true for selected ({toConfirm.length})
+                  </button>
+                )}
+              </div>
+            )}
             {!picked && !draft && actionProblems}
             {entries.is === "loading" && <p role="status">Loading entries…</p>}
             {entries.is === "failed" && <ProblemsList problems={entries.problems} />}
@@ -486,13 +531,20 @@ export function MemoriesPage({
                           onClick={() => show(entry.id)}
                         >
                           <EntrySummary entry={entry} />
+                          {unused && <span className="block text-sm">{entry.lastUsed == null ? "Never used" : `Last used ${new Date(entry.lastUsed).toLocaleDateString()}`}</span>}
                         </button>
+                        {(entry.state === "still_true" || (unused && entry.state === "in_use")) && (
+                          <label className="flex items-center gap-2 p-2">
+                            <input type="checkbox" disabled={busy} checked={selected.some(({ id }) => id === entry.id)} onChange={(event) => screen.select(entry, event.target.checked)} />
+                            Select {visibleText(entry.title)}
+                          </label>
+                        )}
                       </li>
                     ))}
                   </ul>
                 ) : (
                   <p role="status">
-                    {words || kind || topic || filterState || next
+                    {words || kind || topic || filterState || next || unused
                       ? "No matching entries on this page. Try changing the search or filters."
                       : "No entries yet. Add an entry or approve one in the Inbox."}
                   </p>
@@ -612,8 +664,13 @@ export function MemoriesPage({
                       </button>
                     </>
                   )}
+                  {picked.state === "retired" && (
+                    <button type="button" className="btn" disabled={busy} onClick={() => void screen.decide([memoryBasis(picked)], "restore")}>
+                      Restore to use
+                    </button>
+                  )}
                   {picked.state === "still_true" && (
-                    <button type="button" className="btn" disabled={busy} onClick={() => void screen.decide(picked, "still_true")}>
+                    <button type="button" className="btn" disabled={busy} onClick={() => void screen.decide([memoryBasis(picked)], "still_true")}>
                       Still true
                     </button>
                   )}
@@ -623,9 +680,9 @@ export function MemoriesPage({
                       className="btn btn-danger"
                       disabled={busy}
                       onClick={() => {
-                        if (!window.confirm("Retire this entry? It will be removed from future attempts. This cannot be undone.")) return;
+                        if (!window.confirm("Retire this entry? It will be removed from future attempts.")) return;
                         screen.searchConnection();
-                        void screen.decide(picked, "retire");
+                        void screen.decide([memoryBasis(picked)], "retire");
                       }}
                     >
                       Retire

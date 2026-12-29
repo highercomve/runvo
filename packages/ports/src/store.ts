@@ -81,9 +81,11 @@ export interface ReadTx {
   searchKnowledge?(
     search: { words: string; kind?: KnowledgeKind; topic?: string; limit: number } & (
       | { project: ProjectId; rejected?: boolean; exclude?: readonly string[]; owner?: never }
-      | { owner: { project?: ProjectId | null; state?: KnowledgeState; next?: string }; project?: never; rejected?: never; exclude?: never }
+      | { owner: { project?: ProjectId | null; state?: KnowledgeState; next?: string; unusedBefore?: Time }; project?: never; rejected?: never; exclude?: never }
     ),
-  ): Tables["knowledge_items"][];
+  ): (Tables["knowledge_items"] & { last_used?: Time | null })[];
+  knowledgeVersionRuns?(item: Tables["knowledge_items"]["id"]): RunId[];
+  knowledgeTopics?(project: ProjectId | null | undefined): { topic: string; count: number }[];
   knowledgeHistory?(query: {
     project: ProjectId;
     pipeline?: string;

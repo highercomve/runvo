@@ -7,6 +7,7 @@ import {
   type Caller,
   containsMemorySecret,
   id,
+  KNOWLEDGE_REVIEW_AGE,
   type KnowledgeDecision,
   knowledgeRelation,
   type Memory,
@@ -30,6 +31,7 @@ import {
 import type { Backend, Clock, ReadTx, Row, ShimEvent, Tx } from "@runvo/ports";
 import type { Handles, Make } from "../interfaces";
 import { projectOf } from "../projects";
+import { makeKnowledgeExport } from "./export";
 import { ideaAnswers, makeIdeas } from "./ideas";
 
 export type Item = Row<"knowledge_items">;
@@ -73,6 +75,7 @@ export function memoryView(tx: ReadTx, item: Item): Memory {
         ...(other && proposal.other_version !== undefined && { otherTitle: versionOf(tx, other.id, proposal.other_version).title }),
       },
     }),
+    ...(proposal?.feedback && { wrongReports: proposal.feedback }),
     version: item.version,
     ...textOf(versionOf(tx, item.id, item.version)),
     ...(first.run_id && first.step_id && { origin: { run: first.run_id, step: first.step_id } }),
@@ -113,7 +116,7 @@ function proposalTarget(tx: ReadTx, proposal: Proposal) {
   const target = table.get(proposal.target_id);
   const other = proposal.other_id && table.get(proposal.other_id);
   if (!target || target.version !== proposal.target_version || (proposal.other_id && (!other || other.version !== proposal.other_version || other.state !== "in_use"))) return;
-  if (target.state !== (proposal.action === "confirm" ? "still_true" : "in_use")) return;
+  if (target.state !== (proposal.action === "confirm" ? "still_true" : "in_use") && !(proposal.action === "feedback" && target.state === "still_true")) return;
   return { target, other: other || undefined };
 }
 
@@ -123,9 +126,11 @@ function decideEntry(tx: Tx, clock: Clock, who: Caller, decision: KnowledgeDecis
   audit(tx, clock, who, "knowledge.decide", after);
 }
 
-function closeConfirmation(tx: Tx, before: Item) {
-  if (before.state !== "still_true") return;
-  for (const proposal of tx.table("knowledge_proposals").find({ target_id: before.id, action: "confirm" })) {
+function closeReviews(tx: Tx, before: Item, after: Item) {
+  for (const proposal of tx.table("knowledge_proposals").find({ target_id: before.id })) {
+    const closeConfirmation = before.state === "still_true" && proposal.action === "confirm";
+    const closeFeedback = proposal.action === "feedback" && (after.version !== before.version || after.state === "retired");
+    if (!closeConfirmation && !closeFeedback) continue;
     const table = tx.table("knowledge_items");
     const item = table.get(proposal.id);
     if (item?.state === "suggested") table.replace(item, { ...item, state: "retired" });
@@ -200,7 +205,10 @@ export function suggestionsFull(tx: ReadTx, project: ProjectId) {
     tx
       .table("knowledge_items")
       .find({ project_id: project, state: "suggested" })
-      .filter(({ id }) => proposals.get(id)?.action !== "confirm").length >= REQUEST_LIMIT.open
+      .filter(({ id }) => {
+        const action = proposals.get(id)?.action;
+        return action !== "confirm" && action !== "feedback";
+      }).length >= REQUEST_LIMIT.open
   );
 }
 
@@ -250,16 +258,19 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
   const { store, clock } = ports;
   return {
     ...makeIdeas(ports, all),
-    async "knowledge.search"(who, { project, global, state, next, words, kind, topic }) {
+    "knowledge.export": makeKnowledgeExport(ports),
+    async "knowledge.search"(who, { project, global, state, next, words, kind, topic, unused }) {
       return store.read((tx) => {
         if (!allowed(tx, who, "knowledge.search")) return denied();
+        if (unused) state = "in_use";
+        const unusedBefore = unused ? clock.now() - KNOWLEDGE_REVIEW_AGE : undefined;
         const table = tx.table("knowledge_items");
         const project_id = global ? null : project;
         const proposals = tx.table("knowledge_proposals");
         const limit = 51;
-        const rows =
+        const rows: (Item & { last_used?: number | null })[] =
           state !== "suggested" && tx.searchKnowledge
-            ? tx.searchKnowledge({ words: words ?? "", kind, topic, owner: { project: project_id, state, next }, limit })
+            ? tx.searchKnowledge({ words: words ?? "", kind, topic, owner: { project: project_id, state, next, unusedBefore }, limit })
             : words
               ? []
               : table
@@ -270,17 +281,31 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
                       (topic === undefined || item.topic?.toLowerCase() === topic.toLowerCase()) &&
                       (state === "suggested" ? item.project_id === null || projectOf(tx, item.project_id) : item.state !== "suggested" && !proposals.get(item.id)),
                   )
+                  .flatMap((item) => {
+                    if (unusedBefore === undefined) return [item];
+                    const last_used = tx
+                      .table("knowledge_uses")
+                      .find({ item_id: item.id })
+                      .reduce<number | null>((last, { at }) => Math.max(last ?? at, at), null);
+                    const approval = tx
+                      .table("knowledge_decisions")
+                      .find({ item_id: item.id, decision: "approve" })
+                      .reduce<number | undefined>((latest, { at }) => Math.max(latest ?? at, at), undefined);
+                    const since = approval ?? item.confirmed_at ?? item.created_at;
+                    return Math.max(last_used ?? since, since) <= unusedBefore ? [{ ...item, last_used }] : [];
+                  })
                   .slice(0, limit);
         const counts = new Map<string, number>();
-        if (state !== "suggested") {
+        const grouped = state === "suggested" ? [] : tx.knowledgeTopics?.(project_id);
+        if (!grouped) {
           for (const item of table.find({ project_id })) {
             const { topic, state } = item;
             if (!topic || state === "suggested" || (state !== "in_use" && proposals.get(item.id))) continue;
             counts.set(topic, (counts.get(topic) ?? 0) + Number(state === "in_use"));
           }
         }
-        const topics = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([topic, count]) => ({ topic, count }));
-        return ok({ items: rows.slice(0, 50).map((item) => memoryView(tx, item)), topics, ...(rows.length > 50 && { next: rows[49]?.id }) });
+        const topics = (grouped ?? [...counts].map(([topic, count]) => ({ topic, count }))).sort((a, b) => a.topic.localeCompare(b.topic));
+        return ok({ items: rows.slice(0, 50).map((item) => ({ ...memoryView(tx, item), lastUsed: item.last_used })), topics, ...(rows.length > 50 && { next: rows[49]?.id }) });
       });
     },
     async "knowledge.get"(who, { id }) {
@@ -359,7 +384,7 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
         addVersion(tx, clock, after, earlier ? textOf(earlier) : entry, who.actor);
         if (before) {
           copySources(tx, clock, earlier ? { ...before, version: earlier.version } : before, after);
-          closeConfirmation(tx, before);
+          closeReviews(tx, before, after);
         }
         tx.table("knowledge_decisions").add({ id: clock.newId(), item_id: after.id, version: after.version, decision: before ? "edit" : "approve", actor: who.actor, at: clock.now() });
         audit(tx, clock, who, "knowledge.save", after);
@@ -369,72 +394,95 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
     async "knowledge.decide"(who, { items, decision, reason, edit }) {
       return store.change((tx) => {
         if (!allowed(tx, who, "knowledge.decide")) return denied();
-        if (edit && (decision !== "approve" || items.length !== 1)) return refuse("invalid", "Edit and approve one memory at a time.");
+        if ((edit || decision === "keep" || decision === "restore") && items.length !== 1) return refuse("invalid", "Choose one entry for this action.");
+        if (edit && decision !== "approve" && decision !== "keep") return refuse("invalid", "Choose Edit and approve or Edit.");
+        if (new Set(items.map(({ id }) => id)).size !== items.length) return refuse("invalid", "Select each memory once.");
         const table = tx.table("knowledge_items");
-        const seen = new Set<string>();
-        const adding = new Map<ProjectId | null, number>();
-        const moves: { before: Item; after: Item }[] = [];
-        const proposals: { item: Item; proposal: Proposal; target?: Item; other?: Item }[] = [];
-        const touching = new Set<string>();
-        const changing = new Set<string>();
-        for (const shown of items) {
-          if (seen.has(shown.id)) return refuse("invalid", "Select each memory once.");
-          seen.add(shown.id);
-          const before = table.get(shown.id);
-          if (!before || before.version !== shown.version) return changed();
-          if (before.state === "suggested" && before.project_id && !projectOf(tx, before.project_id)) return changed();
-          const proposal = tx.table("knowledge_proposals").get(before.id);
+        const proposals = tx.table("knowledge_proposals");
+        const shown = items.map((basis) => ({ basis, before: table.get(basis.id) }));
+        if (items.length > 1 && decision === "reject" && !reason?.trim()) return refuse("invalid", "Give one reason for the selected suggestions.");
+        const matching = shown.flatMap(({ basis, before }) => (before?.version === basis.version ? [before] : []));
+        if (
+          items.length > 1 &&
+          (new Set(matching.map(({ project_id }) => project_id)).size > 1 || matching.some((item) => proposals.get(item.id) || (item.state === "suggested" && item.from_internet)))
+        ) {
+          return refuse("invalid", "Choose entries from one project or Global. Review internet suggestions and changes one at a time.");
+        }
+        let skipped = items.length - matching.length;
+        let overLimit = 0;
+        for (const before of matching) {
+          const proposal = proposals.get(before.id);
+          if (decision === "keep" && proposal?.action !== "feedback") return refuse("invalid", "Keep is only available for a wrong-feedback review.");
           if (proposal) {
-            if (before.state !== "suggested" || edit || (decision !== "approve" && decision !== "reject")) return changed();
             const basis = proposalTarget(tx, proposal);
-            if (!basis && decision === "approve") return changed();
-            if (basis && (decision === "approve" || proposal.action === "confirm")) {
-              const affected = [basis.target.id, ...(basis.other ? [basis.other.id] : [])];
-              const changesTarget = !["supports", "contradicts", "part_of"].includes(proposal.action);
-              if (affected.some((id) => changing.has(id)) || (changesTarget && touching.has(basis.target.id))) return changed();
-              for (const id of affected) touching.add(id);
-              if (changesTarget) changing.add(basis.target.id);
+            if (before.state !== "suggested" || (before.project_id && !projectOf(tx, before.project_id))) return changed();
+            if (proposal.action === "feedback") {
+              if (!basis || (decision !== "keep" && decision !== "retire")) return changed();
+              const { target } = basis;
+              // Older feedback reviews held the entry until the owner answered.
+              const heldForFeedback = target.state === "still_true" && proposal.reason === "Two different runs reported that this entry was wrong.";
+              if (edit) {
+                const after: Item = { ...target, version: target.version + 1, state: "in_use", confirmed_at: clock.now() };
+                addVersion(tx, clock, after, edit, who.actor);
+                copySources(tx, clock, target, after);
+                decideEntry(tx, clock, who, "edit", target, after);
+              } else if (decision === "retire") {
+                decideEntry(tx, clock, who, "retire", target, { ...target, state: "retired" }, reason ?? proposal.reason);
+              } else {
+                const uses = tx.table("knowledge_uses");
+                for (const { id } of proposal.feedback ?? []) {
+                  const use = uses.get(id);
+                  if (use && !use.reviewed) uses.replace(use, { ...use, reviewed: 1 });
+                }
+                if (heldForFeedback) decideEntry(tx, clock, who, "still_true", target, { ...target, state: "in_use", confirmed_at: clock.now() });
+              }
+              decideEntry(tx, clock, who, decision === "keep" ? "approve" : "retire", before, { ...before, state: "retired" });
+              const updated = table.get(target.id);
+              if (updated && (edit || decision === "retire")) closeReviews(tx, target, updated);
+              continue;
             }
-            proposals.push({ item: before, proposal, ...basis });
+            if (edit || (decision !== "approve" && decision !== "reject") || (!basis && decision === "approve")) return changed();
+            if (basis) applyProposal(tx, clock, who, before, proposal, basis.target, basis.other, decision === "approve");
+            decideEntry(tx, clock, who, decision, before, { ...before, state: decision === "approve" ? "retired" : "rejected" }, reason);
+            const updated = basis && table.get(basis.target.id);
+            if (basis && updated && (updated.state !== basis.target.state || updated.version !== basis.target.version)) closeReviews(tx, basis.target, updated);
             continue;
           }
-          const state = memoryMove(before.state, decision);
-          if (!state) return changed();
-          if (state === "in_use" && before.always_given !== 0) {
-            const used = adding.get(before.project_id) ?? count(tx, before.project_id);
-            if (memoryScopeFull(used)) return full();
-            adding.set(before.project_id, used + 1);
+          const restoring = decision === "restore" && before.state === "retired";
+          const state = restoring ? "in_use" : decision === "restore" || decision === "keep" ? undefined : memoryMove(before.state, decision);
+          if (!state || (before.state === "suggested" && before.project_id && !projectOf(tx, before.project_id))) {
+            skipped++;
+            continue;
           }
-          moves.push({ before, after: { ...before, state, version: before.version + (edit ? 1 : 0), ...(state === "in_use" && { confirmed_at: clock.now() }) } });
-        }
-        for (const { before, after } of moves.filter(({ after }) => after.state === "rejected")) {
-          const text = textOf(versionOf(tx, before.id, before.version));
-          for (const item of table.find({ project_id: before.project_id, state: "suggested" })) {
-            if (
-              seen.has(item.id) ||
-              tx.table("knowledge_proposals").get(item.id) ||
-              tx.table("knowledge_proposals").get(before.id) ||
-              !sameSuggestion(text, textOf(versionOf(tx, item.id, item.version)))
-            )
-              continue;
-            seen.add(item.id);
-            moves.push({ before: item, after: { ...item, state: after.state } });
+          if (state === "in_use" && before.always_given !== 0 && memoryScopeFull(count(tx, before.project_id))) {
+            overLimit++;
+            continue;
           }
-        }
-        if (moves.some(({ before }) => touching.has(before.id))) return changed();
-        for (const { before, after } of moves) {
-          if (edit) {
-            addVersion(tx, clock, after, edit, who.actor);
+          const copy = edit ?? (restoring ? textOf(versionOf(tx, before.id, before.version)) : undefined);
+          const after: Item = { ...before, state, version: before.version + Number(!!copy), ...(state === "in_use" && { confirmed_at: clock.now() }) };
+          if (copy) {
+            addVersion(tx, clock, after, copy, who.actor);
             copySources(tx, clock, before, after);
           }
-          decideEntry(tx, clock, who, decision, before, after, reason);
-          closeConfirmation(tx, before);
+          decideEntry(tx, clock, who, decision === "keep" || decision === "restore" ? "approve" : decision, before, after, reason);
+          closeReviews(tx, before, after);
         }
-        for (const { item, proposal, target, other } of proposals) {
-          if (target) applyProposal(tx, clock, who, item, proposal, target, other, decision === "approve");
-          decideEntry(tx, clock, who, decision, item, { ...item, state: decision === "approve" ? "retired" : "rejected" }, reason);
+        if (items.length === 1) return skipped ? changed() : overLimit ? full() : ok(null);
+        if (!skipped && !overLimit) return ok(null);
+        const problems = [];
+        if (overLimit) {
+          const applied = items.length - skipped - overLimit;
+          const done = decision === "approve" ? "approved" : "put back in use";
+          const summary = applied ? `${applied} ${applied === 1 ? "entry was" : "entries were"} ${done}. ` : "";
+          const remaining = overLimit === 1 ? "1 entry stayed" : `${overLimit} entries stayed`;
+          const where = decision === "approve" ? " in the Inbox" : " put aside";
+          problems.push(...refuse("invalid", `${summary}${remaining}${where} because this scope has 200 entries in use.`).problems);
         }
-        return ok(null);
+        if (skipped) {
+          const summary = skipped === 1 ? "One entry changed and was skipped." : `${skipped} entries changed and were skipped.`;
+          problems.push(...refuse("changed_meanwhile", `${summary} Open the changed entries again.`).problems);
+        }
+        return { ok: false, problems };
       });
     },
     async "knowledge.link"(who, { from, to, how }) {

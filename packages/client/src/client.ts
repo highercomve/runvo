@@ -1,10 +1,16 @@
-import { API, filePath, type Operations, terminalPath } from "@runvo/api";
-import { type Action, ok, refuse } from "@runvo/core";
+import { API, filePath, type Operations, pathOf, terminalPath } from "@runvo/api";
+import { type Action, ok, type Problem, refuse } from "@runvo/core";
 import { headersOf, makeCalls, type Proof } from "./calls";
 import type { Calls, MakeClient, Session, Transfers } from "./interfaces";
 import { makeLiveLine } from "./live";
 import { makeViews } from "./views";
 import { box } from "./watched";
+
+export class DownloadRefused extends Error {
+  constructor(readonly problems: Problem[]) {
+    super("The server refused the download.");
+  }
+}
 
 /** The name under which a key is kept. A platform without cookies reads it for its streams and sockets. */
 export const KEY = "key";
@@ -110,6 +116,10 @@ export const makeClient: MakeClient = (address, platform) => {
     async download(file) {
       await ready;
       return platform.download(server + filePath(file), headersOf(proof));
+    },
+    async downloadKnowledge(input) {
+      await ready;
+      return platform.download(`${server}${pathOf("knowledge.export")}?input=${encodeURIComponent(JSON.stringify(input))}`, headersOf(proof));
     },
     async terminal(id) {
       const socket = await platform.socket(`${server}${terminalPath(id)}`);

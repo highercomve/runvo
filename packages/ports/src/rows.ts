@@ -160,6 +160,7 @@ export interface Tables {
     verdict?: "helped" | "not_needed" | "wrong";
     sentence?: string;
     feedback_at?: Time;
+    reviewed?: number;
     at: Time;
   };
   knowledge_proposals: {
@@ -168,7 +169,8 @@ export interface Tables {
     target_version: number;
     other_id?: KnowledgeId;
     other_version?: number;
-    action: "edit" | "wrong" | "double" | "replaces" | "supports" | "contradicts" | "part_of" | "confirm";
+    action: "edit" | "wrong" | "double" | "replaces" | "supports" | "contradicts" | "part_of" | "confirm" | "feedback";
+    feedback?: NonNullable<import("@runvo/core").Memory["wrongReports"]>;
     reason: string;
   };
   knowledge_calls: { id: string; project_id: ProjectId; result: string };
