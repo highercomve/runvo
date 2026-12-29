@@ -641,6 +641,17 @@ test("GitLab saves a delivery and its job together or not at all", () =>
     expect(f.row(start)?.state).toBe("started");
   }));
 
+test("GitLab starts only for the chosen actions", () =>
+  use(async (f) => {
+    const t = await f.save({ filter: { kinds: ["pr", "comment"], actions: ["opened", "updated", "created"] } });
+    const closed = await f.accept(t.id, t.credential, f.mr(23, "close"));
+    await f.dispatch(closed);
+    expect(f.row(closed)).toMatchObject({ state: "skipped", problem: "The event did not match the trigger filters." });
+    const opened = await f.accept(t.id, t.credential, f.mr(23));
+    await f.dispatch(opened);
+    expect(f.row(opened)?.state).toBe("started");
+  }));
+
 test("GitLab skips a merge request on another branch, also during a pause and without asking GitLab", () =>
   use(async (f) => {
     const t = await f.save({ filter: { kinds: ["pr"], branches: ["release"] } });
