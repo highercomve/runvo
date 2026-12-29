@@ -34,6 +34,7 @@ function value<T>(result: Result<T>): T {
 
 async function fixture(root: string, workspace: boolean) {
   const facts = {
+    subjectAvailable: true,
     project: 5,
     source: 5,
     authorRole: 30,
@@ -73,7 +74,10 @@ async function fixture(root: string, workspace: boolean) {
       if (url.pathname === "/api/v4/user") return Response.json(connected);
       if (url.pathname === `/api/v4/projects/${encodeURIComponent(path)}`) return Response.json({ id: facts.project });
       if (url.pathname === `${project}/merge_requests/7/notes/${facts.noteId}`) return Response.json({ id: facts.noteId, body: facts.comment, author: alice, updated_at: facts.noteRestTime });
-      if (url.pathname === `${project}/merge_requests/7`) return Response.json({ ...subject, target_project_id: 5, source_project_id: facts.source, source_branch: "feature", sha: facts.head });
+      if (url.pathname === `${project}/merge_requests/7`)
+        return facts.subjectAvailable
+          ? Response.json({ ...subject, target_project_id: 5, source_project_id: facts.source, source_branch: "feature", sha: facts.head })
+          : new Response(null, { status: 404 });
       if (url.pathname === `${project}/issues/7`) return Response.json({ ...subject, project_id: 5, confidential: facts.confidential, web_url: `${url.origin}/${path}/-/issues/7` });
       if (url.pathname === `${project}/members/all/1`) return facts.authorRole ? Response.json({ ...alice, access_level: facts.authorRole }) : new Response(null, { status: 404 });
       if (url.pathname === `${project}/members/all/2`) return Response.json({ ...bob, access_level: facts.editorRole });
@@ -421,7 +425,7 @@ test("GitLab verifies slug, permissions, edit history and comment commit before 
     expect(f.row(mismatched)).toMatchObject({ state: "skipped", problem: "The event did not match the trigger filters." });
   }));
 
-test("GitLab holds forks for discard and applies the branch brake to a shared account", () =>
+test("GitLab reviews forks and applies the branch brake to a shared account", () =>
   use(async (f) => {
     const t = await f.save();
     f.facts.source = 6;
@@ -429,7 +433,7 @@ test("GitLab holds forks for discard and applies the branch brake to a shared ac
     await f.dispatch(fork);
     expect(f.row(fork)).toMatchObject({ state: "held", reason: "This merge request is from a fork." });
     expect((await f.release(fork, true)).ok).toBe(false);
-    expect((await f.release(fork, false)).ok).toBe(true);
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: fork }, f.req()));
     f.facts.source = 5;
     const address = new URL(f.mr(2).project.web_url);
     f.store.change((tx) => tx.table("tool_accounts").add({ id: `glab/${address.host}/1`, host: address.host, account: "alice" }));
@@ -757,15 +761,6 @@ test("GitLab uses fresh text and editor facts, including a REST revision within 
     expect(await decide(card.basis)).toMatchObject({ ok: false, problems: [expect.objectContaining({ code: "changed_meanwhile" })] });
     expect(f.runs()).toHaveLength(0);
 
-    f.facts.editor = 2;
-    f.facts.editorRole = 20;
-    expect(await open()).toMatchObject({ reason: "The text includes content from a stranger." });
-    expect((await open()).basis).toBeUndefined();
-    f.facts.editorRole = 30;
-    f.facts.source = 6;
-    expect(await open()).toMatchObject({ reason: "This merge request is from a fork." });
-    expect((await open()).basis).toBeUndefined();
-    f.facts.source = 5;
     f.facts.available = false;
     expect(await open()).toMatchObject({ reason: "Runvo could not reach GitLab. Try again." });
     f.facts.available = true;
@@ -847,6 +842,23 @@ test("GitLab reviews a mapped merge request text-only update", () =>
     expect(card.texts.map(({ name }) => name)).toContain("body");
     expect(card.basis).toBeDefined();
     expect(f.runs()).toHaveLength(0);
+  }));
+
+test("an outside GitLab editor needs review when the merge request text is not mapped", () =>
+  use(async (f) => {
+    f.facts.editor = 2;
+    f.facts.editorRole = 20;
+    const trigger = await f.save({ paths: {}, filter: { kinds: ["pr"], actions: ["updated"] } });
+    const body = f.mr(23, "update");
+    const start = await f.accept(trigger.id, trigger.credential, {
+      ...body,
+      object_attributes: { ...body.object_attributes, oldrev: undefined },
+      changes: { description: { previous: "Old", current: description } },
+    });
+    await f.dispatch(start);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card).toMatchObject({ outside: true, texts: expect.arrayContaining([expect.objectContaining({ name: "body", editor: "bob (#2)" })]) });
+    expect(card.basis).toBeDefined();
   }));
 
 const groupHooks = "/api/v4/groups/group%2Fnested/hooks";
@@ -1083,4 +1095,59 @@ test("a long Runvo pause preserves GitLab history coverage until the hook disapp
     installed = false;
     await tick();
     expect((await f.list()).items[0]?.recovery).toMatchObject({ gap: { from: lastGood, to: f.clock.now() }, lastAt: lastGood });
+  }));
+
+test("GitLab outside approval binds the fresh editor, REST millisecond revision and MR ref", () =>
+  use(async (f) => {
+    const repo = f.mr(1).project.web_url;
+    value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [repo] }, f.req()));
+    const trigger = await f.save({ filter: { kinds: ["comment"] } });
+    f.facts.source = 6;
+    f.facts.noteEditor = 2;
+    f.facts.editorRole = 20;
+    const event = await f.accept(trigger.id, trigger.credential, f.note(), "Note Hook");
+    await f.dispatch(event);
+    const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: event }, f.req()).then(value);
+    const decide = (basis?: string) => f.services.door.handle(f.visitor, "trigger.decide_text", { id: event, basis }, f.req());
+    const card = await open();
+    expect(card).toMatchObject({
+      outside: true,
+      fork: true,
+      commit: sha(23),
+      original: `${repo}/-/merge_requests/7#note_88`,
+      texts: expect.arrayContaining([{ name: "comment", value: comment, author: "alice (#1)", editor: "bob (#2)" }]),
+    });
+    expect(card.basis).toBeDefined();
+    f.facts.noteRestTime = "2026-12-28T12:00:00.593Z";
+    expect((await decide(card.basis)).ok).toBe(false);
+    const updated = await open();
+    expect(updated.basis).toBeDefined();
+    const refs: (string | undefined)[] = [];
+    const backend = f.ports.backend;
+    const launch = backend.launch;
+    backend.launch = async (spec) => {
+      const result = await launch(spec);
+      if (spec.kind === "source_check") {
+        refs.push(spec.env.RUNVO_GIT_REF);
+        backend.say(spec.execution, JSON.stringify({ commit: sha(23), onBranch: false }));
+      } else if (spec.kind === "checkout") refs.push(spec.env.RUNVO_GIT_PULL_REF);
+      backend.end(spec.execution, { success: true });
+      return result;
+    };
+    value(await decide(updated.basis));
+    for (let i = 0; i < 4; i++) await f.services.starts.check(event);
+    expect(refs).toEqual(["refs/merge-requests/7/head", "refs/merge-requests/7/head"]);
+    expect(f.runs()).toEqual([expect.objectContaining({ trust: "untrusted", commit: sha(23) })]);
+  }, true));
+
+test("a GitLab outside card shows safe inputs and hosts when its text can no longer be verified", () =>
+  use(async (f) => {
+    const trigger = await f.save({ paths: { number: "pr.number" } });
+    f.facts.source = 6;
+    const start = await f.accept(trigger.id, trigger.credential, f.mr(23));
+    await f.dispatch(start);
+    f.facts.subjectAvailable = false;
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card).toMatchObject({ outside: true, texts: [], inputs: { number: 7 }, hosts: { build: [] } });
+    expect(card.basis).toBeUndefined();
   }));

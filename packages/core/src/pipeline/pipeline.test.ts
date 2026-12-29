@@ -664,6 +664,23 @@ describe("PolicyRules", () => {
       expect(bad.problems.some((x) => x.at?.step === "a1" && x.at.field === "type")).toBe(true);
     }
   });
+
+  test("outside runs refuse generated repairs and approval steps", () => {
+    const compiled = pipelineText.compile(
+      basePipeline({
+        steps: [
+          { id: "check", type: "script", image: "oven/bun:1", run: "exit 1", fix: { agent: "claude", rounds: 1 } },
+          { id: "permission", type: "approval", message: "Continue?" },
+        ],
+      }),
+    );
+    if (!compiled.ok) throw new Error("The pipeline did not compile.");
+    expect(policyRules.check(compiled.value, { project, trust: "untrusted", images: ["oven/bun:1"] })).toMatchObject({
+      ok: false,
+      problems: expect.arrayContaining([expect.objectContaining({ at: { step: "check-fix-1", field: "type" } }), expect.objectContaining({ at: { step: "permission", field: "type" } })]),
+    });
+    expect(pipelineText.read("version: 1\nname: Caller\nsteps: [{id: child, type: pipeline, pipeline: release}]")).toMatchObject({ ok: false });
+  });
 });
 
 describe("Round-trip property test", () => {

@@ -29,7 +29,7 @@ export function TextReviewCard({ client, item, focused, onResolved }: { client: 
   useEffect(() => {
     const previous = summary.current;
     summary.current = item;
-    if (!item.checking && (previous.checking || previous.checkRound !== item.checkRound || previous.reason !== item.reason)) {
+    if (!item.checking && (previous.checking || previous.checkRound !== item.checkRound || previous.reason !== item.reason || previous.outside !== item.outside)) {
       setRequest((current) => current && { refresh: false });
     }
   }, [item]);
@@ -74,7 +74,8 @@ export function TextReviewCard({ client, item, focused, onResolved }: { client: 
   if (closed) return null;
   return (
     <section ref={section} tabIndex={-1} className="card p-4 space-y-3 min-w-0" aria-label={item.event}>
-      <h2 className="font-semibold break-all">{showHiddenChars(item.event)}</h2>
+      <h2 className="font-semibold break-all">{item.outside || view?.outside ? "From outside" : showHiddenChars(item.event)}</h2>
+      {item.outside || view?.outside ? <p className="text-sm break-all">{showHiddenChars(item.event)}</p> : null}
       <p className="text-sm break-all">
         {showHiddenChars(view?.pipeline ?? item.pipeline)}
         {view?.pipelineVersion !== undefined ? ` · Version ${view.pipelineVersion}` : null}
@@ -118,6 +119,36 @@ export function TextReviewCard({ client, item, focused, onResolved }: { client: 
                 </a>
               ) : null}
               <p className="text-sm">{showHiddenChars(view.reason ?? confirmPostingText)}</p>
+              {view.outside && view.fork !== undefined ? <p className="text-sm">{view.fork ? "From a fork" : "From the trigger repository"}</p> : null}
+              {view.outsideReason && view.outsideReason !== view.reason ? <p className="text-sm break-words">{showHiddenChars(view.outsideReason)}</p> : null}
+              {view.blocked ? <p className="text-sm font-semibold break-words">{showHiddenChars(view.blocked)}</p> : null}
+              {view.inputs && view.hosts ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold">Inputs</h3>
+                    <dl className="text-sm break-all">
+                      {Object.entries(view.inputs).map(([name, value]) => (
+                        <div key={name}>
+                          <dt className="font-medium">{showHiddenChars(name)}</dt>
+                          <dd className="whitespace-pre-wrap">{showReviewText(String(value))}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {Object.keys(view.inputs).length === 0 ? <p className="text-sm">None</p> : null}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold">Allowed hosts by step</h3>
+                    <dl className="text-sm break-all">
+                      {Object.entries(view.hosts).map(([step, hosts]) => (
+                        <div key={step}>
+                          <dt className="font-medium">{showHiddenChars(step)}</dt>
+                          <dd>{hosts.length ? hosts.map(showHiddenChars).join(", ") : "None"}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                </div>
+              ) : null}
               {view.texts.map((text) => (
                 <div key={text.name} className="space-y-1">
                   <h3 className="text-sm font-semibold">{names[text.name]}</h3>
@@ -140,9 +171,9 @@ export function TextReviewCard({ client, item, focused, onResolved }: { client: 
           <div className="flex flex-wrap gap-2">
             {!loading && view?.basis ? (
               <button className={`${button} btn-primary`} type="button" disabled={busy} onClick={() => void decide(view.basis)}>
-                I wrote this. Start it
+                {view.outside ? "Run it" : "I wrote this. Start it"}
               </button>
-            ) : (
+            ) : !view?.blocked ? (
               <button
                 className={button}
                 type="button"
@@ -154,7 +185,7 @@ export function TextReviewCard({ client, item, focused, onResolved }: { client: 
               >
                 Try again
               </button>
-            )}
+            ) : null}
             <button className={button} type="button" disabled={busy} onClick={() => void decide()}>
               Discard
             </button>

@@ -1,15 +1,13 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { connect, createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import type { ExecutionId, RunId } from "@runvo/core";
-import { docker, until } from "./lab";
+import { docker, passOn, until } from "./lab";
 import { WebLab } from "./web-lab";
 
 const repo = resolve(import.meta.dir, "../..");
+const DOCKER = "/var/run/docker.sock";
 const BUN = "oven/bun:1.5.0-slim";
 const SERVER_USER = 2000;
-const DOCKER = "/var/run/docker.sock";
-const ATTACH = /^POST \/v1\.48\/containers\/([a-f0-9]{64})\/attach\?/;
 const WAIT = 20_000;
 
 /**
@@ -21,7 +19,6 @@ export class AgentLab extends WebLab {
   private readonly home = join(this.root, "claude");
   private readonly codexHome = join(this.root, "codex");
   private readonly front = join(this.root, "front.sock");
-  private readonly connections = new Set<Socket>();
   private readonly cut = join(this.root, "before-decision");
   private readonly clock = join(this.root, "clock");
   private readonly helper = `agent-crash-helper-${this.installation}`;
@@ -30,42 +27,12 @@ export class AgentLab extends WebLab {
   private readonly group = process.getgid?.() ?? 1000;
   private login = "";
   private readonly line = join(this.env.RUNVO_RUN_DIR, "agent-lab.sock");
-  /** The only door to Docker is the relay of the lab. It can't carry a terminal, so a terminal of our own sign-in goes past it. */
-  private readonly door = this.passOn(async (first) => {
-    const container = ATTACH.exec(first.toString("latin1"))?.[1];
-    const ours = container !== undefined && (await this.detached("container", ["--no-trunc"])).includes(container);
-    return ours ? DOCKER : super.env.RUNVO_DOCKER_SOCKET;
-  });
+  private readonly door = this.terminalDoor();
   /** The runner answers only its server's user, which is ours here. When the runner dies, the server sees the connection break. */
-  private readonly toRunner = this.passOn(async () => this.socket);
+  private readonly toRunner = passOn(async () => this.socket);
 
   constructor() {
     super("agent-crash");
-  }
-
-  /** Passes each connection on, to the socket that its first bytes ask for. */
-  private passOn(where: (first: Buffer) => Promise<string>) {
-    return createServer((from) => {
-      from.on("error", () => from.destroy());
-      from.once("data", async (first: Buffer) => {
-        from.pause();
-        const to = connect(await where(first));
-        for (const [one, other] of [
-          [from, to],
-          [to, from],
-        ] as const) {
-          this.connections.add(one);
-          one.on("error", () => other.destroy());
-          one.on("close", () => {
-            this.connections.delete(one);
-            other.destroy();
-          });
-        }
-        to.write(first);
-        from.pipe(to);
-        to.pipe(from);
-      });
-    });
   }
 
   override get env() {
@@ -81,8 +48,8 @@ export class AgentLab extends WebLab {
 
   override async openDocker() {
     await super.openDocker();
-    await new Promise<void>((done) => this.door.listen(this.front, done));
-    await new Promise<void>((done) => this.toRunner.listen(this.line, done));
+    await new Promise<void>((done) => this.door.server.listen(this.front, done));
+    await new Promise<void>((done) => this.toRunner.server.listen(this.line, done));
     chmodSync(this.line, 0o666);
     this.reply = (request, forward) => {
       // A step with hosts needs the addresses of this computer. Here the reader sees only its own.
@@ -194,7 +161,6 @@ console.log(JSON.stringify(answer[process.argv[2]]));
 
   override async close() {
     try {
-      for (const socket of this.connections) socket.destroy();
       this.door.close();
       this.toRunner.close();
       // First they end: afterwards nobody makes files of root any more.

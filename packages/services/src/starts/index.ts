@@ -88,7 +88,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
       }),
     );
   },
-  async "start.release"(_who, input) {
-    return discardOrStart(ports, all(), input);
+  async "start.release"(who, input) {
+    return discardOrStart(ports, all(), who, input);
   },
 });

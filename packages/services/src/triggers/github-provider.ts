@@ -49,7 +49,7 @@ export async function githubRepositoryId(address: string, path: string, token?: 
   }
 }
 
-const loginFields = "login __typename ... on User { databaseId }";
+const loginFields = "login __typename ... on User { databaseId } ... on Bot { databaseId }";
 const edits = `body lastEditedAt editor { ${loginFields} } author { ${loginFields} }`;
 const parent = `${edits} title timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {
   nodes { ... on RenamedTitleEvent { currentTitle createdAt actor { ${loginFields} } } }
@@ -120,6 +120,7 @@ export async function githubFacts(address: string, token: string, repository: st
   const textRevisions: RepositoryFacts["textRevisions"] = {};
   const accounts = new Map<number, string>([[event.sender.id, event.sender.login]]);
   const texts: EventText[] = [];
+  const bots = new Set(event.sender.bot ? [event.sender.id] : []);
   const expected: (Pick<EventText, "name"> & Partial<EventText>)[] = [...event.texts];
   if (event.subject && !expected.some((text) => text.name === "body")) expected.push({ name: "body", authorId: event.texts.find((text) => text.name === "title")?.authorId });
   if (event.kind === "review" && commentNode && !expected.some((text) => text.name === "comment")) expected.push({ name: "comment" });
@@ -128,7 +129,7 @@ export async function githubFacts(address: string, token: string, repository: st
     const value = saved.name === "title" ? node.title : node.body;
     const author = record(node.author);
     // Hooks send no text for an empty description or review; GraphQL answers "".
-    if (!value && saved.value === undefined) continue;
+    if (!value && saved.value === undefined && !(value === "" && node.lastEditedAt)) continue;
     if (
       typeof value !== "string" ||
       !numericId(author.databaseId) ||
@@ -142,6 +143,7 @@ export async function githubFacts(address: string, token: string, repository: st
     const item: EventText = { ...(fresh ? {} : saved), name: saved.name, authorId: author.databaseId, value };
     texts.push(item);
     accounts.set(item.authorId, author.login);
+    if (author.__typename === "Bot") bots.add(item.authorId);
     const editor = editorOf(node, item, fresh ? undefined : ((saved.name === "comment" ? delivery.commentVersion : delivery.subjectVersion) ?? -Infinity));
     if (!editor.valid || (saved.edited && editor.edit === null)) continue;
     textRevisions[item.name] = editor.edit;
@@ -150,10 +152,12 @@ export async function githubFacts(address: string, token: string, repository: st
     else if (typeof actor.databaseId === "number" && typeof actor.login === "string") {
       lastEditors[item.name] = actor.databaseId;
       accounts.set(actor.databaseId, actor.login);
+      if (actor.__typename === "Bot") bots.add(actor.databaseId);
     }
   }
   const authors = await Promise.all(
     [...accounts].map(async ([id, name]): Promise<AuthorAnswer> => {
+      if (bots.has(id)) return { id, permission: "bot" };
       if (!/^[\w-]{1,100}$/.test(name)) return { id, permission: "unknown" };
       const answer = await ask(`${repoPath}/collaborators/${encodeURIComponent(name)}/permission`);
       const user = record(answer.user);

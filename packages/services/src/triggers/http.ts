@@ -2,6 +2,7 @@ import type { Operations, WebCall } from "@runvo/api";
 import { type Caller, maskToolTokens, ok, pipelineText, reached, refuse, type TriggerId, trustRules, type Value } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import type { Services } from "../interfaces";
+import { ownerOf } from "../people";
 import { projectOf } from "../projects";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
@@ -56,13 +57,15 @@ function canRelease(row: Row<"start_requests">, trigger: Row<"triggers"> | undef
   return row.httpPaused === true && trigger?.settings.outside === false && trustRules.of(row.origin).trust === "trusted";
 }
 
-export function discardOrStart(ports: Ports, services: Services, { ids, start }: Operations["start.release"]["in"]) {
+export function discardOrStart(ports: Ports, services: Services, who: Caller, { ids, start }: Operations["start.release"]["in"]) {
   const { store, clock } = ports;
   return store.change((tx) => {
     const requests = [...new Set(ids)].map((id) => tx.table("start_requests").get(id));
     for (const row of requests) {
       const triggerId = row?.httpTrigger ?? row?.runTrigger;
       if (!triggerId || row?.state !== "held") return refuse("not_found", "This request is no longer held.");
+      if (row.outside && (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app")))
+        return refuse("not_allowed", "Answer this event in the app.");
       if (isTextReview(row)) return refuse("not_allowed", "Answer this event in the Inbox.");
       const trigger = tx.table("triggers").get(triggerId);
       if (start && !trigger?.on) return refuse("not_allowed", "Switch on the trigger first.");

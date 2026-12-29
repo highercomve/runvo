@@ -1,7 +1,7 @@
 // What the app does. Pages, triggers, bots, the CLI and the main agent all end up here, so a rule holds for all of them.
 import type { LiveEvent, Operations, Topic } from "@runvo/api";
 import type * as c from "@runvo/core";
-import type { Incoming, Job, Listener, Ports, ReadTx, ShimAnswer, ShimCommand, Tx } from "@runvo/ports";
+import type { Incoming, Job, Listener, Ports, ReadTx, Row, ShimAnswer, ShimCommand, Tx } from "@runvo/ports";
 
 type Of<Group extends string> = Extract<c.Action, `${Group}.${string}`>;
 /** A module answers all operations of its groups. A missing one doesn't compile. */
@@ -41,6 +41,7 @@ export interface Runs extends Handles<"run"> {
   workspace(who: c.Caller, run: string, attempt: string): c.Result<AsyncIterable<string>>;
   /** For a run as trusted, pass the exact login folders named in the approval. */
   create(tx: Tx, start: StartRequest, compiled: c.Compiled, trust: c.Trust, approvedAgentLogins?: { id: c.LoginId; folder: string }[], approvedHosts?: string[]): c.RunId;
+  repeatOutside(tx: Tx, run: Row<"runs">, target: NonNullable<Row<"start_requests">["outsideAgain"]>, by: c.Actor): c.Result<null>;
   apply(tx: Tx, run: c.RunId, event: c.RunEvent): c.Result<null> /** At boot, regularly, and after losing the runner. */;
   reconcile(): Promise<void> /** Takes jobs until stopped. */;
   work(): { stop(): Promise<void> };

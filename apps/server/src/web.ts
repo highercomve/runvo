@@ -327,11 +327,12 @@ export async function serve({ services, store, files, pages, clock, backend }: W
 
   function download(who: Caller, file: string): Response {
     const id = fileId.safeParse(file);
-    const { artifact, project, pipeline, owner } = store.read((tx) => {
+    const { artifact, project, pipeline, owner, trust } = store.read((tx) => {
       const found = id.success ? tx.table("artifacts").get(id.data) : undefined;
       const run = found && tx.table("runs").get(found.run);
-      return { artifact: found, project: run?.project, pipeline: run?.pipeline, owner: ownerOf(tx)?.id };
+      return { artifact: found, project: run?.project, pipeline: run?.pipeline, owner: ownerOf(tx)?.id, trust: run?.trust };
     });
+    if (trust === "untrusted" && (who.key || (who.entry !== "app" && who.entry !== "public_app"))) return answer(beyondKey());
     if (accessRules.can(who, "run.files", { ...(owner && { owner }), ...(project && { project }), ...(pipeline && { pipeline }) }) !== "yes")
       return answer(who.key ? beyondKey() : refuse("not_allowed", "You aren't allowed to do this."));
     if (!artifact || artifact.removedAt !== undefined) return answer(refuse("not_found", "There is no such file."));

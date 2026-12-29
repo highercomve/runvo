@@ -5,7 +5,7 @@ export const policyRules: PolicyRules = {
     const problems: Problem[] = [];
     const allowedImages = new Set(context.images);
 
-    for (const { step } of compiled.steps) {
+    for (const { step, repair } of compiled.steps) {
       if (step.type === "script" && !allowedImages.has(step.image)) {
         problems.push({
           code: "not_allowed",
@@ -15,10 +15,10 @@ export const policyRules: PolicyRules = {
       }
 
       if (context.trust === "untrusted") {
-        if (step.type === "agent") {
+        if (step.type !== "script" || repair) {
           problems.push({
             code: "not_allowed",
-            text: `Untrusted runs can't use agent step "${step.id}"`,
+            text: repair ? `Step "${repair.of}" uses an agent to fix failures.` : `Step "${step.id}" cannot run from outside. Only script steps are allowed.`,
             at: { step: step.id, field: "type" },
           });
         }
@@ -26,14 +26,14 @@ export const policyRules: PolicyRules = {
           if (step.secrets && step.secrets.length > 0) {
             problems.push({
               code: "not_allowed",
-              text: `Untrusted runs can't use secrets`,
+              text: `Step "${step.id}" uses secrets.`,
               at: { step: step.id, field: "secrets" },
             });
           }
           if (step.tools && step.tools.length > 0) {
             problems.push({
               code: "not_allowed",
-              text: `Untrusted runs can't use tools or logins`,
+              text: `Step "${step.id}" uses a tool or login.`,
               at: { step: step.id, field: "tools" },
             });
           }

@@ -48,6 +48,8 @@ export function InboxPage({
   const reviews = useWatch(() => client.watch("inbox.list", {}), [client]);
   const events = reviews.is === "ready" ? (reviews.value.textReviews ?? []) : [];
 
+  const overflow = reviews.is === "ready" ? (reviews.value.outsideOverflow ?? 0) : 0;
+
   const asks = state?.asks;
   const ready = asks?.is === "ready";
   const target = focus ?? (group && asks?.is === "ready" ? asks.value[0]?.id : undefined);
@@ -134,6 +136,12 @@ export function InboxPage({
           </section>
         ) : null}
 
+        {overflow > 0 ? (
+          <p className="text-sm">
+            {overflow} more outside {overflow === 1 ? "event is" : "events are"} held.
+          </p>
+        ) : null}
+
         {events.map((item) => (
           <TextReviewCard key={item.id} client={client} item={item} focused={item.id === event} onResolved={setResolved} />
         ))}
@@ -158,7 +166,7 @@ export function InboxPage({
           </p>
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
-        ) : asks.value.length === 0 && (events.length || memories?.items.length || pending !== 0 || recovered.length > 0) ? null : asks.value.length === 0 ? (
+        ) : asks.value.length === 0 && (events.length || overflow || memories?.items.length || pending !== 0 || recovered.length > 0) ? null : asks.value.length === 0 ? (
           <div className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>

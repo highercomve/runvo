@@ -3,6 +3,7 @@ import type { Caller, ExecutionId, RequestId, RunId } from "@runvo/core";
 import type { SavedEvent } from "@runvo/ports";
 import type { Live, Make } from "../interfaces";
 import { allowsPipeline, allowsProject } from "../people";
+import { canReadOutside } from "../triggers/text-review";
 
 /** A client that is further behind asks for everything again. */
 const TOO_FAR = 1000;
@@ -46,6 +47,7 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
         const exec = tx.table("executions").get(execution);
         if (exec?.logMissing) return undefined;
         const run = exec && tx.table("runs").get(exec.run);
+        if (run?.trust === "untrusted" && !canReadOutside(who)) return undefined;
         return { project: about.project ?? run?.project, pipeline: run?.pipeline };
       });
       if (who.key?.pipelines && (!meta?.pipeline || !allowsPipeline(who, meta.pipeline))) return undefined;
@@ -57,6 +59,7 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
       if (!attempt || !data?.row) return undefined;
       const { row } = data;
       const { run, found } = store.read((tx) => ({ run: about.run && tx.table("runs").get(about.run), found: tx.table("activities").get(row) }));
+      if (run?.trust === "untrusted" && !canReadOutside(who)) return undefined;
       if (who.key?.pipelines && (!run || !allowsPipeline(who, run.pipeline))) return undefined;
       const project = run?.project;
       if (!found || (who.key && who.key.projects !== "all" && (!project || !allowsProject(who, project)))) return undefined;

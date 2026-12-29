@@ -1,10 +1,14 @@
 import type { TextReviewSummary } from "@runvo/api";
-import type { EventTextName, WebhookEvent } from "@runvo/core";
+import type { Caller, EventTextName, WebhookEvent } from "@runvo/core";
 import type { ReadTx, Row, Tx } from "@runvo/ports";
 import type { RepositoryFacts } from "../interfaces";
 import { fingerprint } from "./provider";
 
 export const eventLifetime = 14 * 24 * 60 * 60_000;
+
+export function canReadOutside(who: Caller) {
+  return !who.key && (who.entry === "app" || who.entry === "public_app");
+}
 
 export function reviewSummary(row: Row<"start_requests">, pipeline: Pick<Row<"pipelines">, "name">): TextReviewSummary {
   return {
@@ -13,8 +17,19 @@ export function reviewSummary(row: Row<"start_requests">, pipeline: Pick<Row<"pi
     pipeline: pipeline.name,
     ...(row.state === "checking" && { checking: true }),
     checkRound: row.checkRound,
-    reason: row.reason === "Text from an account shared with Runvo needs confirmation." ? undefined : (row.problem ?? row.reason),
+    ...(row.outside && { outside: true }),
+    reason: row.reason === "Text from an account shared with Runvo needs confirmation." ? row.outside?.reason : (row.problem ?? row.reason ?? row.outside?.reason),
   };
+}
+
+export function outsideHold(tx: ReadTx, row: Row<"start_requests">, now: number, reason: string): Partial<Row<"start_requests">> {
+  if (!row.outsideEvent || !row.httpTrigger) return {};
+  const count = tx
+    .table("start_requests")
+    .find({ httpTrigger: row.httpTrigger })
+    .filter((item) => item.id !== row.id && item.outside && openTextReview(tx, item, now)).length;
+  const overflow = !row.outside && count >= 20;
+  return { outside: { reason, ...((row.outside?.overflow || overflow) && { overflow: true }) }, textReview: overflow || row.outside?.overflow ? undefined : true, githubPaused: undefined };
 }
 
 export function saveTextConfirmations(tx: Tx, texts: Row<"confirmed_texts">[]) {
@@ -52,7 +67,7 @@ export async function reviewVersions(event: WebhookEvent, facts: RepositoryFacts
 }
 
 export function isTextReview(row: Row<"start_requests">) {
-  return row.textReview === true || row.reason === "Text from an account shared with Runvo needs confirmation.";
+  return (row.outside !== undefined && !row.outside.overflow) || row.textReview === true || row.reason === "Text from an account shared with Runvo needs confirmation.";
 }
 
 export function openTextReview(tx: ReadTx, row: Row<"start_requests">, now: number) {
@@ -67,6 +82,7 @@ export async function textSnapshot(facts: RepositoryFacts, versions: Awaited<Ret
     JSON.stringify([
       facts.resolvedCommit,
       facts.branch,
+      facts.texts.map(({ name, value, authorId }) => [name, value, authorId, facts.lastEditors[name], facts.textRevisions[name]]),
       [...versions],
       facts.sourceRepositoryId,
       facts.subjectRevision,
@@ -75,6 +91,8 @@ export async function textSnapshot(facts: RepositoryFacts, versions: Awaited<Ret
       [...facts.authors].sort((a, b) => a.id - b.id),
       facts.identity,
       facts.confidential,
+      facts.subjectUrl,
+      facts.sender,
     ]),
   );
 }
