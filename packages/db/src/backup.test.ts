@@ -314,6 +314,16 @@ describe("backup format, verification and restore", () => {
             attempts: [{ id: "att-1" as never, step: "build" as never, epoch: 1, state: "running", held: false, tries: 1, quiet: false, resumeUntil: 999999 }],
           },
         });
+        const queued = tx.table("runs").get("run-active" as RunId);
+        if (!queued) throw new Error("Missing run");
+        tx.table("runs").add({
+          ...queued,
+          id: "run-cleanup" as RunId,
+          startKey: "sk-cleanup",
+          state: "failed",
+          facts: { ...queued.facts, id: "run-cleanup" as RunId, state: "failed", attempts: [], restartsExpired: true, spaceReleasedAt: 1100 },
+        });
+        tx.jobs.add({ key: "tidy_up:queued", job: { do: "tidy_up", spaceCleanup: [{ run: "run-cleanup" as RunId, generations: [], executions: [finished] }] } });
         for (const execution of [finished, active]) {
           const done = execution === finished;
           tx.table("executions").add({
@@ -423,6 +433,9 @@ describe("backup format, verification and restore", () => {
       const runRow1 = JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-active'").get()?.body ?? "{}");
       expect(runRow1.state).toBe("interrupted");
       expect(runRow1.facts.restartsExpired).toBe(true);
+      const pendingCleanup = JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-cleanup'").get()?.body ?? "{}");
+      expect(pendingCleanup).toMatchObject({ spaceCleanupEnded: true, facts: { restartsExpired: true, spaceReleasedAt: 1100 } });
+      expect(pendingCleanup.spaceFreedAt).toBeUndefined();
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions").get()?.c).toBe(0);
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM logins").get()?.c).toBe(0);
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM api_keys").get()?.c).toBe(0);

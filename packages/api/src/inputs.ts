@@ -190,6 +190,8 @@ export const inputs = {
   "system.status": none,
   "system.pause": z.strictObject({ project: project.optional(), on: z.boolean(), until: z.number().optional(), note: z.string().optional() }),
   "system.stop_everything": none,
+  "system.space_to_free": z.strictObject({ id: run.optional() }),
+  "system.free_up_space": z.strictObject({ id: run.optional(), basis: z.string().max(64) }),
   "system.settings": none,
   "system.save_settings": settings,
   "system.backup": none,

@@ -685,7 +685,27 @@ function tick(facts: RunFacts, given: Given, jobs: RunJob[]) {
   else start(facts, attempt, given, jobs);
 }
 
-function expireRestart(facts: RunFacts, now: number, jobs: RunJob[]) {
+export function canExpireRestartEarly(facts: RunFacts): boolean {
+  return (
+    !facts.restartsExpired &&
+    isTerminal(state(facts)) &&
+    current(facts).every((attempt) => attempt.state !== "lost" || attempt.toleratedBy !== undefined) &&
+    facts.attempts.every((attempt) => attempt.quiet && !active(attempt) && attempt.epochConfirmed !== false && !attempt.publication)
+  );
+}
+
+function expireRestart(facts: RunFacts, now: number, jobs: RunJob[], freeSpace?: true) {
+  if (freeSpace) {
+    if (!canExpireRestartEarly(facts)) return;
+    facts.restartsExpired = true;
+    facts.spaceReleasedAt = now;
+    // No attempt in this finished run can start again, including blocked pending steps.
+    for (const attempt of facts.attempts) {
+      delete attempt.resumeFrom;
+      if (attempt.resumeUntil !== undefined || attempt.mayHaveRun || attempt.keptFiles) releaseCopy(facts, attempt, jobs, true);
+    }
+    return;
+  }
   if (facts.restartsExpired || !isTerminal(state(facts))) return;
   if (facts.endedAt !== undefined && now < facts.endedAt + retention) return;
   facts.restartsExpired = true;
@@ -703,9 +723,9 @@ function expireRestart(facts: RunFacts, now: number, jobs: RunJob[]) {
   }
 }
 
-function releaseCopy(facts: RunFacts, event: Extract<RunEvent, { is: "release_copy" }>, jobs: RunJob[]) {
-  const attempt = facts.attempts.find((entry) => entry.id === event.attempt);
+function releaseCopy(facts: RunFacts, attempt: Attempt | undefined, jobs: RunJob[], expired = false) {
   if (!attempt || attempt.filesReleased || attempt.publication) return;
+  if (expired) return release(attempt, jobs);
   if (!failed(attempt) && attempt.state !== "stopped") return;
   const resumedBy = facts.attempts.some((other) => other.resumeFrom === attempt.id && (other.state === "pending" || active(other) || !other.quiet));
   if (resumedBy || hasReader(facts, attempt)) return;
@@ -944,8 +964,13 @@ export const runRules: RunRules = {
     } else if (event.is === "time") tick(next, given, jobs);
     else if (event.is === "model_login_ready") modelLoginReady(next, event.attempt, given, jobs);
     else if (event.is === "model_picked") modelPicked(next, event, given, jobs);
-    else if (event.is === "expire_restart") expireRestart(next, given.now, jobs);
-    else if (event.is === "release_copy") releaseCopy(next, event, jobs);
+    else if (event.is === "expire_restart") expireRestart(next, given.now, jobs, event.freeSpace);
+    else if (event.is === "release_copy")
+      releaseCopy(
+        next,
+        next.attempts.find(({ id }) => id === event.attempt),
+        jobs,
+      );
     else observe(next, event, given, jobs);
     if (
       next.wantStop === facts.wantStop &&

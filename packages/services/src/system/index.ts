@@ -3,6 +3,7 @@ import { type Actor, type ExecutionId, nextScheduleTime, ok, type ProjectId, par
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { ownerOf } from "../people";
+import { freeUpSpace, spaceToFree } from "../retention";
 import { stopCheckingStarts } from "../starts/check";
 import { endToolCheck } from "../tools";
 import { type BackupRuntimeOptions, beginBackupHold, isBackupHoldActive, type StandbyInfo, waitForRetention } from "./backup";
@@ -314,6 +315,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         changed(tx, now, "projects", who.actor);
       });
       return ok(null);
+    },
+    async "system.space_to_free"(_who, { id }) {
+      return store.read((tx) => spaceToFree(tx, clock.now(), id));
+    },
+    async "system.free_up_space"(who, { id, basis }) {
+      return freeUpSpace(store, clock, who, basis, id);
     },
     async "system.settings"() {
       return ok((saved.get("app") ?? {}) as Record<string, unknown>);

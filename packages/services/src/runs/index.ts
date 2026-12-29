@@ -122,6 +122,8 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       const pressed = store.change((tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
+        if (row.facts.spaceReleasedAt !== undefined && (button.startsWith("restart_") || button.startsWith("resume_")))
+          return refuse("not_allowed", "This run's saved files were released to free up space. You can start the pipeline as a new run.");
         if (button === "explain_failure" || button === "stop_explanation") {
           if (button === "explain_failure" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
           const answer = pressExplanation(tx, ports, row, who, step, failedAttempt, button === "stop_explanation", explanation);

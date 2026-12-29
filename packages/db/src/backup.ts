@@ -946,6 +946,8 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
 
       // Invalidate everything given out before
       db.run("DELETE FROM jobs");
+      db.run(`UPDATE runs SET body = json_set(body, '$.spaceCleanupEnded', json('true'))
+        WHERE json_type(body, '$.facts.spaceReleasedAt') IS NOT NULL AND json_type(body, '$.spaceFreedAt') IS NULL`);
       db.run("DELETE FROM sessions");
       if (tableExists(db, "api_keys")) db.run("DELETE FROM api_keys");
       if (tableExists(db, "logins")) db.run("DELETE FROM logins");

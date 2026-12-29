@@ -63,6 +63,7 @@ export type RunFacts = {
   groupWhen?: Record<string, Record<number, { run: boolean; saw: Record<string, unknown>; reason?: string }>>;
   endedAt?: Time;
   restartsExpired?: boolean;
+  spaceReleasedAt?: Time;
 };
 export const buttonName = z.enum(["stop_run", "resume_run", "restart_run", "stop_step", "resume_step", "restart_step", "continue_anyway", "try_now", "fix_failure"]);
 export type ButtonName = z.infer<typeof buttonName>;
@@ -86,7 +87,7 @@ export type RunEvent =
   | { is: "never_started"; attempt: AttemptId; keepFiles?: boolean }
   | { is: "resume_expired"; attempt: AttemptId }
   | { is: "release_copy"; attempt: AttemptId; reason: "retention" | "disk_full" }
-  | { is: "expire_restart" }
+  | { is: "expire_restart"; freeSpace?: true }
   | { is: "approval_decided"; attempt: AttemptId; approve: boolean; comment?: string; by: Actor }
   | { is: "approval_expired"; attempt: AttemptId }
   | { is: "publishing"; attempt: AttemptId }

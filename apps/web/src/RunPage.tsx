@@ -16,12 +16,13 @@ import {
   showHiddenChars,
   words,
 } from "@runvo/screens";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityPanel } from "./ActivityPanel";
 import { AskCard } from "./AskCard";
-import { AskPill, breakableName, CheckingBanner, DrawingView, localTime, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
+import { AskPill, breakableName, CheckingBanner, ConfirmBox, DrawingView, localTime, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
 import { FailureExplanation } from "./FailureExplanation";
 import { FailureRepair } from "./FailureRepair";
+import { FreeUpSpace } from "./FreeUpSpace";
 import { GivenPanel } from "./GivenPanel";
 import { RunRelations } from "./RunRelations";
 import { StartedWith } from "./StartedWith";
@@ -486,63 +487,6 @@ function DiskUseCard({ run, files }: { run: api.RunView; files: RunFile[] }) {
   );
 }
 
-function ConfirmBox({
-  text,
-  label,
-  disabled,
-  sendAgainChoice,
-  onConfirm,
-  onCancel,
-}: {
-  text: string;
-  label: string;
-  disabled?: boolean;
-  sendAgainChoice?: boolean;
-  onConfirm: (sendAgain?: boolean) => void;
-  onCancel: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const descId = useId();
-  useEffect(() => {
-    ref.current?.scrollIntoView({ block: "nearest" });
-    ref.current?.focus();
-  }, []);
-  return (
-    <div
-      ref={ref}
-      tabIndex={-1}
-      role="alertdialog"
-      aria-label="Confirm action"
-      aria-describedby={descId}
-      className="rounded-lg border p-4 space-y-3"
-      style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
-    >
-      <p id={descId} className="text-sm font-semibold break-words">
-        {showHiddenChars(text)}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {sendAgainChoice ? (
-          <>
-            <button type="button" className="btn btn-primary min-h-[44px]" disabled={disabled} onClick={() => onConfirm(true)}>
-              Send my answer again
-            </button>
-            <button type="button" className="btn min-h-[44px]" disabled={disabled} onClick={() => onConfirm(false)}>
-              Go on without it
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn btn-primary max-w-full break-words min-h-[44px]" disabled={disabled} onClick={() => onConfirm()}>
-            <span className="min-w-0 break-words">Confirm: {breakableName(label)}</span>
-          </button>
-        )}
-        <button type="button" className="btn min-h-[44px]" disabled={disabled} onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export function RunPage({
   client,
   device,
@@ -550,6 +494,7 @@ export function RunPage({
   step,
   onHome,
   onOpenProject,
+  onOpenPipeline,
   onOpenRun,
   onOpenAgents,
   onOpenTools,
@@ -561,6 +506,7 @@ export function RunPage({
   step?: c.StepName | undefined;
   onHome: () => void;
   onOpenProject?: (id: c.ProjectId) => void;
+  onOpenPipeline?: (project: c.ProjectId, pipeline: c.PipelineId) => void;
   onOpenRun?: (id: c.RunId) => void;
   onOpenAgents?: () => void;
   onOpenTools?: () => void;
@@ -1051,6 +997,7 @@ export function RunPage({
 
             <ArtifactsPanel filesView={filesView} />
             <DiskUseCard run={run} files={files} />
+            <FreeUpSpace key={runId} client={client} run={run} disabled={offline} onOpenPipeline={onOpenPipeline && (() => onOpenPipeline(run.project, run.pipeline))} />
           </section>
         </div>
       </div>

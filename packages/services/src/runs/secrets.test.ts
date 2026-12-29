@@ -10,7 +10,12 @@ const withSecret = "    secrets: [HIDDEN]\n";
 /** A pipeline whose step "one" gets a secret. Its scripts run until the test ends them, unless `play` says something else. */
 async function begin(
   value: string,
-  { play = () => "never", change, steps = [script("one", withSecret)] }: { play?: Play; change?: (backend: Backend, clock: Clock) => Partial<Backend>; steps?: string[] } = {},
+  {
+    play = () => "never",
+    change,
+    inputs,
+    steps = [script("one", withSecret)],
+  }: { inputs?: { title: string }; play?: Play; change?: (backend: Backend, clock: Clock) => Partial<Backend>; steps?: string[] } = {},
 ) {
   const vault = fakeVault();
   const world = makeWorld(play, change, vault);
@@ -23,10 +28,10 @@ async function begin(
     return saved.value.id;
   };
   const secret = await save(value);
-  const id = await savePipeline(program, pipeline(...steps));
+  const id = await savePipeline(program, pipeline(...steps) + (inputs ? "inputs:\n  title: { type: string }\n" : ""));
   world.boot(program);
   const start = async (): Promise<RunId> => {
-    const started = await starts["start.now"](who, { pipeline: id, inputs: {} }, request(`start ${++asked}`));
+    const started = await starts["start.now"](who, { pipeline: id, inputs: inputs ?? {} }, request(`start ${++asked}`));
     if (!started.ok || !started.value.run) throw new Error("not started");
     return started.value.run;
   };
@@ -152,6 +157,23 @@ test("a step that waited for a slot gets the newest value; the old one is forgot
   await until(second, "succeeded");
   await tidyAfter(13);
   expect(row()?.old).toHaveLength(1);
+  await tidyAfter(15);
+  expect(row()?.old).toEqual([]);
+});
+
+test("freeing a script run keeps its inputs readable until the usual cutoff", async () => {
+  const { tidyAfter, world, program, start, running, until, save, row } = await begin("first-value", { inputs: { title: "release notes" } });
+  const run = await start();
+  const one = await running();
+  world.runner.end(one, { success: true });
+  await until(run, "succeeded");
+  await save("second-value");
+  const { system, runs } = program.services;
+  const preview = await system["system.space_to_free"](who, { id: run }, request("preview"));
+  if (!preview.ok) throw new Error("No preview");
+  expect(await system["system.free_up_space"](who, { id: run, basis: preview.value.basis }, request("free"))).toMatchObject({ ok: true, value: { runs: 1 } });
+  await tidyAfter(1);
+  expect(await runs["run.get"](who, { id: run }, request("read"))).toMatchObject({ ok: true, value: { inputs: { title: "release notes" } } });
   await tidyAfter(15);
   expect(row()?.old).toEqual([]);
 });

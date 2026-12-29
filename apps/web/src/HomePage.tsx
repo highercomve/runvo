@@ -3,6 +3,7 @@ import type * as c from "@runvo/core";
 import { type Device, describeLive, endedRuns, liveRuns, openHome, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
 import { browserTimers, LiveSign, PageShell, ProblemsList, useStartChecking } from "./components";
+import { FreeUpSpace } from "./FreeUpSpace";
 import { Arrow, InLine, LastRun, RecentRuns, RunningNow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
 import { useScreen, useWatch } from "./useScreen";
 
@@ -233,6 +234,7 @@ export function HomePage({
           Sign out
         </button>
       </div>
+      <FreeUpSpace client={client} disabled={isOffline} />
     </section>
   );
 
