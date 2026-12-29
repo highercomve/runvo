@@ -417,8 +417,8 @@ export function RepositoryTriggerSection({
             {item.recovery?.fetchedOnly && (
               <p role="status">
                 {name} couldn't deliver {item.recovery.fetchedOnly.count} {item.recovery.fetchedOnly.count === 1 ? "message" : "messages"} since{" "}
-                {new Date(item.recovery.fetchedOnly.since).toLocaleString()}. Runvo fetched {item.recovery.fetchedOnly.count === 1 ? "it" : "them"}.{" "}
-                {item.recovery.fetchedOnly.rejected ? "Check the webhook URL and secret." : "Check the public address."}
+                {new Date(item.recovery.fetchedOnly.since).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}. Runvo fetched{" "}
+                {item.recovery.fetchedOnly.count === 1 ? "it" : "them"}. {item.recovery.fetchedOnly.rejected ? "Check the webhook URL and secret." : "Check the public address."}
               </p>
             )}
             {item.recovery?.gap && (

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1242,4 +1242,85 @@ test("GitLab looks up an older pending delivery when its history gains a complet
     await f.services.triggers.checkRepositoryHooks();
     expect(resends).toBe(1);
     expect((await f.list()).items[0]?.recovery?.fetched).toBe(1);
+  }));
+
+test.each(["oversize", "non_object", "internal error", "504"])("GitLab reports the full check gap for unavailable data (%s)", (kind) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const from = f.clock.now();
+    const at = from + 5 * 60_000;
+    const delivery = f.clock.newId();
+    const posts: string[] = [];
+    f.clock.pass(9 * 60_000);
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (request.method === "POST") {
+        posts.push(pathname);
+        return new Response(null, { status: 202 });
+      }
+      if (pathname === groupHooks) return Response.json([{ id: 12, url: trigger.address, alert_status: "executable" }]);
+      if (pathname === `${groupHooks}/12/events`) {
+        return Response.json([
+          {
+            id: 2,
+            url: trigger.address,
+            created_at: new Date(at).toISOString(),
+            request_headers: { "Idempotency-Key": delivery, "X-Gitlab-Event": "Merge Request Hook" },
+            response_status: kind === "internal error" ? kind : "504",
+            request_data: kind === "oversize" || kind === "non_object" ? { [kind]: true } : undefined,
+          },
+        ]);
+      }
+      return Response.json([]);
+    });
+    await f.services.triggers.checkRepositoryHooks();
+    expect(posts).toEqual(kind === "504" ? [`${groupHooks}/12/events/2/resend`] : []);
+    expect(f.store.read((tx) => tx.table("start_requests").find())).toHaveLength(0);
+    expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from, to: f.clock.now() });
+  }),
+);
+
+test("GitLab recovers a held delivery during a pause without logging the request", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    value(await f.services.system["system.pause"](f.who, { on: true, project: f.project }, f.req()));
+    f.clock.pass(60_000);
+    const body = { ...f.mr(23), sample: "GitLab recovery body canary" };
+    const headers = { "Idempotency-Key": f.clock.newId(), "X-Gitlab-Event": "Merge Request Hook", "X-Gitlab-Token": "GitLab recovery header canary" };
+    const posts: string[] = [];
+    f.setRecovery((request) => {
+      const { pathname } = new URL(request.url);
+      if (request.method === "POST") posts.push(pathname);
+      if (pathname === groupHooks) return Response.json([{ id: 12, url: trigger.address, alert_status: "executable" }]);
+      if (pathname === `${groupHooks}/12/events`) {
+        return Response.json([
+          {
+            id: 2,
+            url: trigger.address,
+            created_at: new Date(f.clock.now()).toISOString(),
+            response_status: "504",
+            request_headers: headers,
+            request_data: body,
+          },
+        ]);
+      }
+      return Response.json([]);
+    });
+    const spies = (["log", "warn", "error", "info", "debug"] as const).map((name) => spyOn(console, name).mockImplementation(() => {}));
+    try {
+      await f.services.triggers.checkRepositoryHooks();
+      const saved = f.store.read((tx) => tx.table("start_requests").find()[0]);
+      if (!saved) throw new Error("The API delivery was not saved during the pause.");
+      const beforeDispatch = f.reads();
+      await f.dispatch(saved.id);
+      expect(f.reads()).toBe(beforeDispatch);
+      expect(f.row(saved.id)).toMatchObject({ state: "held", reason: "Runvo was paused." });
+      expect(posts).toEqual([]);
+      expect(f.runs()).toHaveLength(0);
+      const reported = JSON.stringify([await f.list(), spies.map((spy) => spy.mock.calls)]);
+      expect(reported.includes(body.sample)).toBe(false);
+      expect(reported.includes(headers["X-Gitlab-Token"])).toBe(false);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   }));

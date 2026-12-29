@@ -579,7 +579,8 @@ export interface Tables {
       fetched?: number;
       publicAt?: Time;
       resendRefused?: { connection: string; until: Time };
-      fetchedOnly?: { since: Time; count: number; firstAt: Time; lastAt?: Time; rejected?: boolean };
+      fetchedOnly?: { since: Time; count: number; firstAt?: Time; lastAt?: Time; rejected?: boolean };
+      fastChecks?: { firstAt: Time; lastAt: Time };
       pending?: Record<
         string,
         {

@@ -8,6 +8,8 @@ export const DAY = 24 * 60 * MINUTE;
 export const CHECK_EVERY = 10 * MINUTE;
 export const TEST_WINDOW = MINUTE;
 
+const numberStrings = new WeakMap<object, Set<string>>();
+
 export class CheckStopped extends Error {
   constructor(
     readonly why: "paused" | "rate" | "refused" | "missing" | "unavailable",
@@ -51,7 +53,14 @@ export function deliveryOf(kind: EventProvider, value: unknown) {
 function webhookBody(value: unknown, headers: unknown) {
   if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.keys(value).length) return;
   const length = header(headers, "content-length");
-  if ((typeof length === "string" && Number(length) > WEBHOOK_BODY_LIMIT) || utf8Length(JSON.stringify(value)) > WEBHOOK_BODY_LIMIT) return "oversized";
+  if (typeof length === "string" && Number(length) > WEBHOOK_BODY_LIMIT) return "oversized";
+  // Lossless parsing kept these digits in strings, but the provider sent JSON numbers.
+  let addedQuotes = 0;
+  const json = JSON.stringify(value, function (this: object, key, field: unknown) {
+    if (numberStrings.get(this)?.has(key)) addedQuotes += 2;
+    return field;
+  });
+  if (utf8Length(json) - addedQuotes > WEBHOOK_BODY_LIMIT) return "oversized";
   return record(value);
 }
 
@@ -144,7 +153,7 @@ export function recoveryProvider(send: WebhookHistory, kind: EventProvider, toke
       let data: unknown;
       try {
         if (status === 206 && deliveryDetail) await response.body?.cancel();
-        else data = exactJson(await response.text());
+        else data = exactJson(await response.text(), numberStrings);
       } catch {
         if (!deliveryDetail) throw new CheckStopped("unavailable");
       }

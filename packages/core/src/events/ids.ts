@@ -5,16 +5,22 @@ export function providerId(value: unknown): value is ProviderId {
 }
 
 /** Keep the original digits of JSON numbers that JavaScript cannot represent exactly. */
-export function exactJson(text: string): unknown {
-  return JSON.parse(text, (_key, value, context?: { source?: string }) => {
+export function exactJson(text: string, numberStrings?: WeakMap<object, Set<string>>): unknown {
+  return JSON.parse(text, function (this: object, key, value, context?: { source?: string }) {
     if (typeof value !== "number" || !context?.source) return value;
     const digits =
       context.source
         .split(/[eE]/)[0]
         ?.replace(/\D/g, "")
         .replace(/^0+|0+$/g, "") ?? "";
-    return !Number.isFinite(value) || (value === 0 && digits.length > 0) || (Number.isInteger(value) && !Number.isSafeInteger(value)) || (digits.length > 15 && String(value) !== context.source)
-      ? context.source
-      : value;
+    const needsString =
+      !Number.isFinite(value) || (value === 0 && digits.length > 0) || (Number.isInteger(value) && !Number.isSafeInteger(value)) || (digits.length > 15 && String(value) !== context.source);
+    if (!needsString) return value;
+    if (numberStrings) {
+      const keys = numberStrings.get(this) ?? new Set<string>();
+      keys.add(key);
+      numberStrings.set(this, keys);
+    }
+    return context.source;
   });
 }
