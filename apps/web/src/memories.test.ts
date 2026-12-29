@@ -255,6 +255,7 @@ test.each([360, 1400])(
       await details.getByText("javascript:alert(1)", { exact: true }).waitFor();
       expect(await details.getByRole("link", { name: "javascript:alert(1)" }).count()).toBe(0);
       expect(await details.getByRole("link", { name: "https://example.test/" }).getAttribute("rel")).toContain("noreferrer");
+      expect(await details.getByRole("link", { name: "https://example.test/" }).getAttribute("target")).toBe("_blank");
       expect(await details.getByRole("link").count()).toBe(1);
       await details.getByText("A quote[U+202E][U+001B][8mhidden[U+001B][0m").waitFor();
       await details.getByText("This saved time.", { exact: false }).waitFor();
