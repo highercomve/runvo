@@ -100,10 +100,11 @@ steps:
       await section.getByLabel("GitLab connection").selectOption("GitLab work");
       await section.getByRole("checkbox", { name: "Issues", exact: true }).press("Space");
       await section.getByRole("checkbox", { name: "Comments", exact: true }).press("Space");
+      for (const name of ["opened", "updated", "created"]) expect(await section.getByRole("checkbox", { name, exact: true }).isChecked()).toBe(true);
+      for (const name of ["closed", "edited"]) expect(await section.getByRole("checkbox", { name, exact: true }).isChecked()).toBe(false);
       await section.getByRole("checkbox", { name: "Merge requests", exact: true }).press("Space");
       await section.getByRole("checkbox", { name: "Issues", exact: true }).press("Space");
       expect(await section.getByRole("checkbox", { name: "opened", exact: true }).count()).toBe(0);
-      await section.getByRole("checkbox", { name: "created", exact: true }).press("Space");
       await section.getByLabel("pull_request").selectOption("pr.number");
       await section.getByRole("button", { name: "Save GitLab trigger" }).press("Enter");
       const setup = section.getByRole("status");
