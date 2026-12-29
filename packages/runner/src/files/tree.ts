@@ -27,7 +27,7 @@ export async function syncDirectory(path: Path): Promise<void> {
   }
 }
 
-/** One flush of the whole volume costs far less than one for each of many files, but it also waits for what others write. */
+/** One flush of the whole volume costs far less than one for each of many files. It also writes what other steps have in their scratch folders at that moment, which only matters if it happens often. */
 const FEW = 100;
 
 export async function syncTree(path: string): Promise<void> {

@@ -176,6 +176,23 @@ test.concurrent("a script that handles a child's OOM still succeeds and keeps it
   expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: true }, result: "complete" });
 });
 
+test.concurrent("throwaway folders are deleted before the step's files are saved to the disk", async () => {
+  const lab = setUp();
+  const order: string[] = [];
+  const { sync, remove } = lab.files;
+  lab.files.sync = async (execution) => {
+    order.push("save");
+    await sync.call(lab.files, execution);
+  };
+  lab.files.remove = async (what) => {
+    if ("privateOnly" in what && what.privateOnly) order.push("delete");
+    await remove.call(lab.files, what);
+  };
+  const execution = lab.left("start_sent", "exited", {}, 0);
+  await over(await lab.boot(), execution);
+  expect(order.slice(0, 2)).toEqual(["delete", "save"]);
+});
+
 // The table "Journal, Docker, Action", line by line.
 test.concurrent("fenced, no start sent: quiet, and removed also when it appears later", async () => {
   const t = setUp();
@@ -256,6 +273,41 @@ test.concurrent("start sent, Docker refused: removed, failed with Docker's messa
   expect(await over(runner, spec.execution)).toMatchObject({ state: "over", why: "no space left on device", ending: { known: true, success: false, reason: "no space left on device" } });
   expect(t.boxes.size).toBe(0);
 });
+test.concurrent("only a definitive scratch mount refusal can start a replacement with plain mounts", async () => {
+  for (const refused of [true, false]) {
+    const t = setUp();
+    const spec = specOf();
+    const volume = `runvo-installation-1-workspace-${spec.execution}-private-0`;
+    let fallbacks = 0;
+    t.files.prepare = async () => ({
+      ok: true,
+      value: {
+        mounts: [{ volume, subpath: "", at: "/tmp", readOnly: false }],
+        scratch: {
+          volumes: [volume],
+          async fallback() {
+            expect(t.boxes.size).toBe(0);
+            fallbacks++;
+            return [{ volume: "files", subpath: "scratch", at: "/tmp", readOnly: false }];
+          },
+        },
+      },
+    });
+    t.docker.start = async (id) => {
+      if (t.asked.filter((call) => call === "start").length === 1) {
+        const message = `error while mounting volume '/var/lib/docker/volumes/${volume}/_data'`;
+        throw refused ? new Refused(500, message) : new Error(message);
+      }
+      t.boxes.set(id, { state: "exited", exit: 0 });
+    };
+    const runner = await t.boot();
+    await runner.launch(spec);
+    expect(await over(runner, spec.execution)).toMatchObject({ ending: refused ? { known: true, success: true } : { known: false } });
+    expect(fallbacks).toBe(refused ? 1 : 0);
+    expect(t.asked.filter((call) => call === "start")).toHaveLength(refused ? 2 : 1);
+  }
+});
+
 test.concurrent("start sent, id unknown: unclear, and quiet", async () => {
   const t = setUp();
   const execution = t.left("start_sent");
@@ -1086,6 +1138,7 @@ test.concurrent("a sign-in that already exited successfully at restart keeps its
   mkdirSync(join(home, candidate), { recursive: true });
   const runner = await t.boot(agents);
   expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: true } });
+  await until(() => !t.boxes.has(nameOf(execution)));
   expect((await Bun.file(join(home, candidate)).stat()).isDirectory()).toBe(true);
   await runner.use_login(login, candidate);
   expect(t.journal.noted(`login/${login}`)).toBe(candidate);

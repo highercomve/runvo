@@ -301,10 +301,8 @@ for (const gitlab of [false, true])
           return login;
         })();
         const script = gitlab ? check + "\n" + glabCheck : check;
-        const stepFiles = makeStepFiles(config, async () => {
-          throw new Error("Unexpected helper");
-        });
-        const engine = makeContainers(config);
+        const engine = makeContainers(config, agentTag);
+        const stepFiles = makeStepFiles(config, engine.helper);
         for (const base of ["alpine:3.23", "debian:trixie-slim", agentTag]) {
           const isAgent = base === agentTag;
           const work = isAgent ? { kind: "agent", image: "agent", agent: { agent: "claude", permissions: "allow", callLimit: 5 }, login: { id: loginId(), folder: "agent-login" } } : { script };
@@ -314,15 +312,17 @@ for (const gitlab of [false, true])
           const body = template(launch, "none", [...prepared.value.mounts, ...loginMounts], { "runvo.test": installation }, undefined, undefined, mounted);
           const engineApi = openDocker("/var/run/docker.sock");
           const entry = ["/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "/bin/sh", "-ec", script];
-          const { Id } = await engineApi.ask<{ Id: string }>("POST", "/containers/create", isAgent ? { ...body, Entrypoint: entry } : body);
+          let container: string | undefined;
           try {
-            await engine.start(Id);
-            expect(await docker(["wait", Id])).toBe("0");
-            const output = await docker(["logs", Id]);
+            container = (await engineApi.ask<{ Id: string }>("POST", "/containers/create", isAgent ? { ...body, Entrypoint: entry } : body)).Id;
+            await engine.start(container);
+            expect(await docker(["wait", container])).toBe("0");
+            const output = await docker(["logs", container]);
             expect(output).toContain("gh version 2.85.0");
             if (gitlab) expect(output).toContain("glab 1.105.0");
           } finally {
-            await docker(["rm", "-f", Id], true);
+            if (container) await docker(["rm", "-f", container], true);
+            await stepFiles.remove({ execution: launch.execution, privateOnly: false });
           }
         }
       } finally {

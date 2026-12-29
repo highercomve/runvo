@@ -416,7 +416,7 @@ export class Lab {
         "debian:stable-slim",
         "sh",
         "-ec",
-        "rm -rf -- /files/attempts/*/work",
+        "rm -rf -- /files/attempts/*/work /files/attempts/*/private-work",
       );
       rmSync(this.root, { recursive: true, force: true });
     }

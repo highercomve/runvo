@@ -3,7 +3,7 @@ import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time, typ
 import { AGENT_HOMES, AGENT_USER, LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
-import type { ContainerFacts, Containers, RunnerSettings, StartHelper } from "../interfaces";
+import type { ContainerFacts, Containers, Mount, RunnerSettings, StartHelper } from "../interfaces";
 import { isGone, isLeftover, labelsOf, openDocker, Refused, removeOurs, withContainer } from "./docker";
 import { attachTerminal } from "./terminal";
 import { toolCheck, toolEnvironment, toolPath } from "./tool-files";
@@ -51,7 +51,7 @@ export interface RunnerContainers extends Omit<Containers, "signal" | "create"> 
 
 export type SignIn = { command: string[]; method?: "device" | "token" };
 export type ToolImage = { tool: ToolName; image: string; path?: string };
-export type Mount = { volume: string; subpath: string; at: string; readOnly: boolean };
+export type { Mount } from "../interfaces";
 export const mountsFor = (mounts: Mount[]) =>
   mounts.map((mount) => ({ Type: "volume", Source: mount.volume, Target: mount.at, ReadOnly: mount.readOnly, VolumeOptions: { ...(mount.subpath && { Subpath: mount.subpath }), NoCopy: true } }));
 /** What every container gets that runs something: no rights, no writable system, nothing of the image's own start. */

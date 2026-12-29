@@ -5,7 +5,7 @@ import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type Run
 import { chooseVictim } from "../disk";
 import type { AttemptUsage, DiskLevel, RunnerParts } from "../interfaces";
 import { type agentFiles, loginExecution, loginPath } from "./agent-files";
-import { nameOf, type RunnerContainers, type SignIn } from "./containers";
+import { type Mount, nameOf, type RunnerContainers, type SignIn } from "./containers";
 import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
 import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal, written } from "./journal";
@@ -52,11 +52,16 @@ export function factsOf(row: Entry): ExecutionFacts {
 
 /** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
 export function makeRunner({ journal, gate, containers, images, networks, files, disk, helperImage, agents, tools }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
-  const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents });
-  const explainerUsage = (rows: Entry[]) =>
-    new Map(
-      rows.flatMap((row) => (row.explainerDiskMb === undefined ? [] : [[row.execution, { bytes: row.explainerDiskMb * 1_000_000 - 2 * (row.logMb ?? 0) * 1_048_576, cli: rowCli(row) }] as const])),
-    );
+  const follow = makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents, removeScratch });
+  const diskLimits = (rows: Entry[]) => {
+    const limits = new Map<ExecutionId, { bytes: number; explainerCli?: string }>();
+    for (const row of rows) {
+      if (row.explainerDiskMb !== undefined) {
+        limits.set(row.execution, { bytes: row.explainerDiskMb * 1_000_000 - 2 * (row.logMb ?? 0) * 1_048_576, explainerCli: rowCli(row) });
+      } else if (row.diskMb !== undefined) limits.set(row.execution, { bytes: row.diskMb * 1_000_000 });
+    }
+    return limits;
+  };
   const cleanups = new Map<ExecutionId, Promise<null>>();
   const deletingSessions = new Set<ExecutionId>();
   const terminals = new Map<ExecutionId, SignInTerminal>();
@@ -179,6 +184,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         ...((spec.login || (signIn && tool)) && { loginFolder: spec.login?.folder ?? tool?.folder }),
         ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
         logMb: spec.limits.logMb,
+        diskMb: spec.limits.diskMb,
         ...(spec.kind === "explainer" && { explainerDiskMb: spec.limits.diskMb }),
       });
     });
@@ -193,7 +199,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return images.look(image);
     }
   }
-  async function prepare(spec: LaunchSpec, signIn?: SignIn): Promise<string | undefined> {
+  async function prepare(spec: LaunchSpec, signIn?: SignIn) {
     const isHelper = spec.image === "helper";
     if (isHelper && spec.kind !== "checkout" && spec.kind !== "source_check" && !spec.toolCheck) throw new Refused(400, 'Image "helper" is only allowed for checkout and source_check.');
     if (isHelper && !helperImage) throw new Refused(500, "No image for helper containers is set.");
@@ -244,27 +250,30 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const extra = cli ? await agents?.prepare(cli, spec, row.session, !!signIn, spec.tools.length ? toolEnvironment(spec.tools, path, true, spec.footer) : undefined) : undefined;
     if (journal.row(spec.execution)?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     reached("runner.before_create");
-    const id = await containers.create(
-      resolvedSpec,
-      connected.name,
-      [...prepared.value.mounts, ...(extra ?? []), ...mountedTools.flat()],
-      connected.proxy,
-      signIn,
-      toolFilesForStep.map(({ tool, configured }) => ({ tool: tool.tool, image: configured.image, path })),
-    );
+    const create = (mounts: Mount[]) =>
+      containers.create(
+        resolvedSpec,
+        connected.name,
+        [...mounts, ...(extra ?? []), ...mountedTools.flat()],
+        connected.proxy,
+        signIn,
+        toolFilesForStep.map(({ tool, configured }) => ({ tool: tool.tool, image: configured.image, path })),
+      );
+    const id = await create(prepared.value.mounts);
     reached("runner.created");
-    return id;
+    const scratch = prepared.value.scratch;
+    return { id, scratch, create };
   }
   /** At most one `start` is ever sent for a container: the row says so before it is sent. */
-  const start = (spec: LaunchSpec, id: string): Promise<void> =>
+  const start = (spec: LaunchSpec, id: string, scratchVolumes: string[]): Promise<boolean> =>
     gate.through(async () => {
       const row = journal.row(spec.execution);
       // A Stop that couldn't be written may be about this one.
       if (journalBroken) throw new Error("The runner couldn't write its journal.");
-      if (row?.state !== "created") return;
+      if (row?.state !== "created") return false;
       if (diskLevelNow !== undefined) {
         journal.write(fenced(row, "disk"));
-        return;
+        return false;
       }
       const sent: Entry = { ...row, state: "start_sent", sentAt: Date.now() };
       journal.write(sent);
@@ -273,24 +282,45 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         await containers.start(id);
         reached("runner.started");
       } catch (error) {
+        if (
+          error instanceof Refused &&
+          error.status === 500 &&
+          scratchVolumes.some((volume) => error.message.includes(`/volumes/${volume}/_data`)) &&
+          error.message.includes("error while mounting volume") &&
+          (await containers.look(id).catch(() => undefined))?.state === "created"
+        ) {
+          // Docker refused to mount scratch before running the program. A crash now fences the replacement.
+          journal.write({ ...row, state: "unknown", containerId: undefined, witness: undefined });
+          return true;
+        }
         // Without a reply it may have started: `follow` finds out. After a refusal it looks once more too, before that counts.
         if (error instanceof Refused && !isGone(error)) journal.write({ ...fenced(sent, sent.signIn ? "The sign-in could not start." : wordsOf(error, spec)), refused: true });
       }
+      return false;
     });
   async function begin(spec: LaunchSpec, signIn?: SignIn): Promise<void> {
     const { execution } = spec;
-    try {
-      const id = await prepare(spec, signIn);
-      if (!id) return;
+    async function send(id: string, scratchVolumes: string[]) {
       const witness = await containers.witness();
       const row = journal.row(execution);
-      if (row?.state === "unknown") {
-        journal.write({ ...row, state: "created", containerId: id, witness });
-        if (signIn) {
-          if (!containers.attach) throw new Error("The sign-in terminal is unavailable.");
-          terminals.set(execution, await containers.attach(id, signIn.method === "token" ? TOKEN_PROMPT : undefined));
-        }
-        await start(spec, id);
+      if (row?.state !== "unknown") return false;
+      journal.write({ ...row, state: "created", containerId: id, witness });
+      if (signIn) {
+        if (!containers.attach) throw new Error("The sign-in terminal is unavailable.");
+        terminals.set(execution, await containers.attach(id, signIn.method === "token" ? TOKEN_PROMPT : undefined));
+      }
+      return start(spec, id, scratchVolumes);
+    }
+    try {
+      const prepared = await prepare(spec, signIn);
+      if (!prepared) return;
+      const { id, scratch, create } = prepared;
+      if ((await send(id, scratch?.volumes ?? [])) && scratch) {
+        terminals.get(execution)?.close();
+        terminals.delete(execution);
+        await containers.remove(id, execution);
+        const mounts = await scratch.fallback();
+        if (journal.row(execution)?.state === "unknown") await send(await create(mounts), []);
       }
     } catch (error) {
       const row = journal.row(execution);
@@ -342,6 +372,12 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     return beginning;
   }
 
+  async function removeScratch(execution: ExecutionId): Promise<void> {
+    await files.remove({ execution, privateOnly: true });
+    const row = journal.row(execution);
+    if (row?.outcome !== undefined && !row.cleaned && !row.scratchCleared) journal.write({ ...row, scratchCleared: true });
+  }
+
   async function sweep(): Promise<void> {
     // When the journal couldn't be written for a moment, a row may be left that nobody takes care of any more.
     await gate.through(async () => {
@@ -350,7 +386,8 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
     for (const row of journal.uncleaned()) {
       if (row.state === "fenced_never" && !beginnings.has(row.execution)) await tidy(row).catch(() => {});
-      else if (row.toolLogin && row.signIn && row.outcome !== undefined) await cleanup(row.execution, "nothing").catch(() => {});
+      else if (row.signIn && row.outcome !== undefined) await cleanup(row.execution, "nothing").catch(() => {});
+      else if (row.outcome !== undefined && !row.scratchCleared) await removeScratch(row.execution).catch(() => {});
     }
     await cleanLogins();
     for (const [execution, terminal] of terminals) {
@@ -365,6 +402,12 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       const row = execution && journal.row(execution);
       if (!row || row.cleaned) await containers.remove(id, execution).catch(() => {});
     }
+    await files
+      .sweepPrivate?.((execution) => {
+        const row = journal.row(execution);
+        return !row || row.cleaned === true;
+      })
+      .catch(() => {});
     const level = await disk.level().catch(() => diskLevelNow);
     if (level !== undefined) await handleDisk(level);
     else {
@@ -386,7 +429,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         lastUsage = undefined;
         return;
       }
-      const { usage, overLimit } = await disk.pickVictim(running, lastUsage, undefined, explainerUsage(rows));
+      const { usage, overLimit } = await disk.pickVictim(running, lastUsage, undefined, diskLimits(rows));
       previousUsage = lastUsage;
       lastUsage = usage;
       if (overLimit.length) await forbid(() => overLimit.flatMap((id) => journal.row(id) ?? []), "disk");
@@ -405,7 +448,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     diskLevelNow = level;
     // Never await file removals here: a queued collect helper must not block ballast drop or stopping a step.
     for (const row of journal.uncleaned()) {
-      if (row.outcome !== undefined) void files.remove({ execution: row.execution, privateOnly: true }).catch(() => {});
+      if (row.outcome !== undefined && !row.scratchCleared) void removeScratch(row.execution).catch(() => {});
     }
     if (level !== "emergency") {
       emergencySince = undefined;
@@ -444,7 +487,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       victim = lastUsage ? chooseVictim(ids, lastUsage, previousUsage) : ids[0];
     } else {
       measuring = (async () => {
-        const result = await disk.pickVictim(ids, lastUsage, Date.now() + EMERGENCY_WALK_MS, explainerUsage(running));
+        const result = await disk.pickVictim(ids, lastUsage, Date.now() + EMERGENCY_WALK_MS, diskLimits(running));
         if (result.timedOut) {
           victim = lastUsage ? chooseVictim(ids, lastUsage, previousUsage) : ids[0];
         } else {
