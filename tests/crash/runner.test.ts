@@ -427,14 +427,19 @@ row("row 42 · a hung script times out while the server is absent", () =>
   }),
 );
 
-row("row 45 · runner dies after the atomic rename, then repeats publish and take-back", () =>
+row("row 45 · runner dies after renaming an overlay layer, then repeats publish and take-back", () =>
   withLab(async (lab) => {
     await lab.prepare();
-    const script = lab.spec("echo complete > /workspace/result");
+    const checkout = lab.spec("echo checkout > /workspace/base");
+    await quiet(lab, checkout);
+    const base = id<"file">().parse(Bun.randomUUIDv7());
+    value(await lab.ask("publish", checkout.execution, base, { owner: checkout.owner, epoch: checkout.epoch }));
+    const script = lab.spec("test -f /workspace/base && echo complete > /workspace/result");
+    script.files.from = base;
     await quiet(lab, script);
     const file = id<"file">().parse(Bun.randomUUIDv7());
-    const copy = lab.workspace(script, "result");
-    const generation = join(lab.env.RUNVO_FILES_FOLDER, "generations", file, "workspace", "result");
+    const copy = join(lab.env.RUNVO_FILES_FOLDER, "attempts", script.execution, "copy", "upper", "result");
+    const generation = join(lab.env.RUNVO_FILES_FOLDER, "generations", file, "upper", "result");
     const epoch = { owner: script.owner, epoch: script.epoch };
 
     lab.arm("runner", "runner.renamed");
@@ -453,6 +458,9 @@ row("row 45 · runner dies after the atomic rename, then repeats publish and tak
     value(await lab.ask("take_back", file, script.execution));
     expect(existsSync(generation)).toBe(false);
     expect(readFileSync(copy, "utf8")).toBe("complete\n");
-    expect(lab.starts).toEqual([script.execution]);
+    const resumed = lab.spec('test "$(cat /workspace/result)" = complete && test "$(cat /workspace/base)" = checkout');
+    resumed.files.goOnWith = script.execution;
+    await quiet(lab, resumed);
+    expect(lab.starts).toEqual([checkout.execution, script.execution, resumed.execution]);
   }),
 );

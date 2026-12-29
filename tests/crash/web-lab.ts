@@ -1,10 +1,9 @@
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Action, RunId, StepName } from "@runvo/core";
 import type { Operations } from "../../packages/api/src";
 import { makeClient } from "../../packages/client/src";
 import { bunPlatform } from "../../packages/client/src/bun";
-import { Lab, until, value } from "./lab";
+import { docker, Lab, until, value } from "./lab";
 
 export const waitForRelease = "while [ ! -f /workspace/c1-release ]; do sleep 0.1; done; rm /workspace/c1-release";
 
@@ -100,14 +99,11 @@ export class WebLab extends Lab {
   }
   async release(execution: string | undefined) {
     if (!execution) throw new Error("The runner did not expose an execution.");
-    const path = join(this.env.RUNVO_FILES_FOLDER, "attempts", execution, "copy", "workspace", "c1-release");
-    await until("the script workspace", () => {
-      try {
-        writeFileSync(path, "");
-        return true;
-      } catch (error) {
-        if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error;
-      }
+    await until("the script workspace", async () => {
+      const [container] = await this.detached("container", ["--filter", `label=runvo.execution=${execution}`, "--filter", "status=running"]);
+      if (!container) return undefined;
+      await docker("exec", container, "touch", "/workspace/c1-release");
+      return true;
     });
   }
   get(run: RunId) {
