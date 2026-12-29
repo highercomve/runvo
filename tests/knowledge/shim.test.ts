@@ -332,6 +332,8 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
     await review("keep");
     expect((await inbox()).some(({ wrongReports }) => wrongReports)).toBe(false);
     reportFromNewAttempt();
+    expect((await inbox()).some(({ wrongReports }) => wrongReports)).toBe(false);
+    reportFromNewAttempt();
     const followUp = (await inbox()).find(({ wrongReports }) => wrongReports);
     expect(followUp?.wrongReports).toHaveLength(2);
     expect(followUp?.wrongReports?.some(({ id }) => report.wrongReports?.some((prior) => prior.id === id))).toBe(false);

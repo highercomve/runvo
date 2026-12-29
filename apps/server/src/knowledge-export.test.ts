@@ -71,6 +71,8 @@ function readZip(bytes: ArrayBuffer) {
   for (let n = 0; n < count; n++) {
     const central = new DataView(bytes, offset);
     if (central.getUint32(0, true) !== 0x02014b50) throw new Error("Invalid ZIP directory");
+    // Debian's unzip garbles names unless the archive says that it was made on Unix.
+    expect([central.getUint8(5), central.getUint32(38, true) >>> 16]).toEqual([3, 0o100644]);
     const localAt = central.getUint32(42, true);
     const local = new DataView(bytes, localAt);
     if (local.getUint32(0, true) !== 0x04034b50 || local.getUint16(8, true) !== 0) throw new Error("Invalid stored ZIP entry");
@@ -134,7 +136,7 @@ test("owner downloads deterministic Markdown by scope, with safe paths, sources,
       ] as const) {
         tx.table("knowledge_decisions").add({ id: clock.newId(), item_id, version: 1, decision, actor, reason, at: clock.now() });
       }
-      for (const ref of ["https://example.test/a_(b)", "javascript:alert(1)", "https://user:pass@example.test/", `https://example.test/${fixture}`]) {
+      for (const ref of ["https://example.test/a_(b)", "mailto:owner@example.test", "javascript:alert(1)", "https://user:pass@example.test/", `https://example.test/${fixture}`]) {
         tx.table("knowledge_sources").add({ id: clock.newId(), item_id: active, version: 1, kind: "link", ref, seen_at: clock.now() });
       }
     });
@@ -166,6 +168,7 @@ test("owner downloads deterministic Markdown by scope, with safe paths, sources,
     expect(rendered).toContain("- State: In use");
     expect(rendered).toContain("2026-11-15");
     expect(rendered).toContain("<https://example.test/a_(b)>");
+    expect(rendered).toContain("<mailto:owner@example.test>");
     expect(rendered).toContain("javascript\\:alert");
     expect(rendered).not.toContain("user");
     expect(rendered).not.toContain(fixture);
