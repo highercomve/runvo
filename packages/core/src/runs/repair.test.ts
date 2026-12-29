@@ -43,6 +43,11 @@ test("a tap inserts one repair with an ordinary result and fences work behind it
   expect(next.facts.basis).toBe(run.basis + 1);
 });
 
+test("the name of a run reads the repaired step after a tap", () => {
+  const run = facts(`${script("check")}title: "On \${{ steps.check.output }}"\n`, { check: "failed" });
+  expect(value(tap(run, "check")).facts.compiled.pipeline.title).toBe("On ${{ steps.check|check-2.output }}");
+});
+
 const group = (second: string) => `  - id: checks\n    parallel:\n      - { id: check, type: script, image: alpine, run: check }\n      - ${second}\n`;
 test("all scripts in a parallel group are repeated behind the repair", () => {
   const run = facts(group("{ id: other, type: script, image: alpine, run: check }"), { check: "failed", other: "failed" });

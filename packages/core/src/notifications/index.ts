@@ -54,8 +54,10 @@ export const notificationRules = {
     const { kind } = first;
     if (kind === "backup") return { title, body: first.text, path: "/backups", tag };
     if (kind === "test") return { title, body: "Test notification", path: "/inbox", tag };
-    if (kind === "failed") return { title, body: "Run failed", path: `/runs/${first.run}`, tag };
-    if (kind === "ending") return { title, body: first.ending === "unclear" ? "Run ended unclear" : `Run ${first.ending}`, path: `/runs/${first.run}`, tag };
+    if (kind === "failed" || kind === "ending") {
+      const state = kind === "failed" ? "Run failed" : first.ending === "unclear" ? "Run ended unclear" : `Run ${first.ending}`;
+      return { title, body: first.why ? `${state}\n${first.why}` : state, path: `/runs/${first.run}`, tag };
+    }
     if (items.length === 1) {
       const body = step ? `${name(step)} ${wording[kind].action}` : wording[kind].one;
       return { title, body, path: `/inbox?ask=${first.ask}`, tag };

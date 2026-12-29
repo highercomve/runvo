@@ -286,6 +286,27 @@ test("a failed run links to the run without an error, output or log line", async
   expect(f.remote.seen[0]?.message).toEqual({ title: "Build a feature", body: "Run failed", path: `/runs/${run}`, tag: expect.any(String) });
 });
 
+test("a failed script's last words are in the notification, but not those of a run from outside", async () => {
+  const f = await fixture();
+  const fail = (words: string, trust: "trusted" | "untrusted" = "trusted") => {
+    const { run, attempt } = f.launch("type: script, image: alpine:3, run: echo hello");
+    f.store.change((tx) => {
+      const row = tx.table("runs").get(run);
+      if (row) tx.table("runs").replace(row, { ...row, trust });
+      takeValue(f.services.runs.apply(tx, run, { is: "admitted", attempt }));
+      takeValue(f.services.runs.apply(tx, run, { is: "ended", attempt, ending: { known: true, success: false, endedBeforeSignal: true, reason: "exit code 1" }, words }));
+    });
+  };
+  f.work();
+  fail("main moved.\u202e");
+  await f.saw(1);
+  expect(f.remote.seen[0]?.message).toMatchObject({ title: "Build a feature", body: "Run failed\nbuild: “main moved.[U+202E]”" });
+  f.clock.pass(MINUTE);
+  fail("words of a stranger", "untrusted");
+  await f.saw(2);
+  expect(f.remote.seen[1]?.message).toMatchObject({ body: "Run failed" });
+});
+
 test("requests in the next minute are grouped without losing their kinds while paused", async () => {
   const f = await fixture();
   const about = f.launch("type: script, image: alpine:3, run: echo hello");

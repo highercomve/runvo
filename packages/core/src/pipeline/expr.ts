@@ -166,6 +166,33 @@ export function fillTemplate(text: string, known: Known, empty = ""): Result<str
   return problems.length > 0 ? { ok: false, problems } : ok(out);
 }
 
+function knownValue(raw: string, known: Known): string | undefined {
+  const parsed = parseRef(raw, true);
+  if (!parsed.ok || parsed.value.kind === "status") return undefined;
+  const ref = parsed.value;
+  if (ref.kind === "input") return Object.hasOwn(known.inputs, ref.name) ? String(known.inputs[ref.name]) : undefined;
+  const step = stepValue(ref, known);
+  if (step?.status !== "succeeded") return undefined;
+  // A step that wrote no output has an empty one.
+  if (ref.path.length === 0) return step.output || undefined;
+  const fields = readJsonObject(step.output);
+  const hit = fields && readPath(fields, ref.path);
+  return hit?.found && hit.value !== null ? formatValue(hit.value) : undefined;
+}
+
+/** Like `fillTemplate`, but only once every value is there. A step that failed or was skipped has none. */
+export function fillKnown(text: string, known: Known): string | undefined {
+  const scanned = scanTemplate(text);
+  if (!scanned.ok) return undefined;
+  let out = "";
+  for (const token of scanned.value) {
+    const value = token.kind === "text" ? token.value : knownValue(token.raw, known);
+    if (value === undefined) return undefined;
+    out += value;
+  }
+  return out;
+}
+
 type Matcher = Value | Value[] | { not: Value };
 
 function matchesValue(actual: unknown, matcher: Matcher): boolean {

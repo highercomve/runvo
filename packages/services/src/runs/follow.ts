@@ -1,9 +1,10 @@
 import type { AgentEvent, AgentHistory, Attempt, ExecutionId, LogLine, RunEvent } from "@runvo/core";
 import type { MaskStream, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import { isCall, NO_MORE_KEY } from "../agents/line";
-import { maskFor } from "../connections";
+import { maskFor, maskRunText } from "../connections";
 import type { Services } from "../interfaces";
 import { apply, type ExecutionFacts, logEnded, mark } from "./change";
+import { type LastLine, lastWords, noteLine } from "./words";
 
 const LOOK_AGAIN = 500;
 const TRY_AGAIN = 1000;
@@ -23,7 +24,7 @@ export const GAP = "Some lines may be missing: the runner was interrupted while 
 export type Life = { over: boolean; connection: number; ready: boolean };
 
 /** How far a log was read and masked. The lines in `waiting` aren't saved yet. */
-type Copy = { next: number; streams: Record<LogLine["stream"], MaskStream>; waiting: LogLine[]; since: number };
+type Copy = { next: number; streams: Record<LogLine["stream"], MaskStream>; waiting: LogLine[]; since: number; last: LastLine };
 
 const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | undefined =>
   tx
@@ -128,7 +129,7 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
   /** Begins a copy. It reads from the first line on, since one may have begun long before the saved position. */
   function beginCopy({ run }: Row<"executions">): Copy {
     const mask = store.read((tx) => maskFor(tx, vault, run));
-    return { next: 0, streams: { out: mask.stream(), err: mask.stream() }, waiting: [], since: clock.now() };
+    return { next: 0, streams: { out: mask.stream(), err: mask.stream() }, waiting: [], since: clock.now(), last: { open: { out: "", err: "" }, text: "" } };
   }
 
   /** Saves the lines as fast as they come. `over`: no more can come, so nothing has to wait. False if some are missing. */
@@ -155,10 +156,11 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     const save = async () => {
       const ready: LogLine[] = [];
       let count = 0;
-      for (const { lineEnd: _, ...line } of waiting) {
+      for (const { lineEnd, ...line } of waiting) {
         const text = streams[line.stream].take();
         if (text === undefined) break;
         count++;
+        noteLine(copy.last, line.stream, text, lineEnd);
         if (line.position >= saved) ready.push({ ...line, text });
       }
       if (!count) return;
@@ -238,6 +240,7 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     const mask = store.read((tx) => maskFor(tx, vault, row.run));
     if (facts.why) facts.why = mask.text(facts.why);
     if (facts.logGap) facts.logGap = mask.text(facts.logGap);
+    const exited = facts.ending?.known && !facts.ending.success && /^exit code \d+$/.test(facts.ending.reason ?? "");
     if (facts.ending?.known && facts.ending.reason) facts.ending.reason = mask.text(facts.ending.reason);
     const tell = (event: RunEvent, fields: Partial<Row<"executions">> = {}) =>
       change((tx) => {
@@ -292,7 +295,9 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
       });
       return true;
     }
-    tell({ is: "ended", attempt, ending: powerCut ? { known: false } : ending, powerCut, ...(filesUnsafe && { filesUnsafe }) }, over);
+    // Only what the script itself ended has words: the reasons of Runvo say more.
+    const words = exited && !missing ? store.read((tx) => lastWords(copy.last, maskRunText(tx, vault, row.run))) : undefined;
+    tell({ is: "ended", attempt, ending: powerCut ? { known: false } : ending, powerCut, ...(filesUnsafe && { filesUnsafe }), ...(words && { words }) }, over);
     return true;
   }
 

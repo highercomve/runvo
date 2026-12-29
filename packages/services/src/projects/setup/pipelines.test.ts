@@ -52,7 +52,7 @@ const github = `
     } else if (path === "pulls" && method === "POST") {
       const sha = head(input.head);
       state.pull = {
-        state: "open", body: input.body, head: { sha, ref: input.head, repo: { full_name: repository === "team/widget" ? "Team/Widget" : repository } },
+        state: "open", title: input.title, body: input.body, head: { sha, ref: input.head, repo: { full_name: repository === "team/widget" ? "Team/Widget" : repository } },
         draft: input.draft, base: { ref: input.base, sha: head(input.base) }, html_url: "https://github.com/" + repository + "/pull/42", number: 42,
       };
       updatePullRef(sha);
@@ -87,7 +87,7 @@ const github = `
   };
 `;
 
-type Pull = { draft?: boolean; body: string | null; state: string; head: { sha: string; ref: string; repo: { full_name: string } }; base: { ref: string; sha: string } };
+type Pull = { draft?: boolean; title: string; body: string | null; state: string; head: { sha: string; ref: string; repo: { full_name: string } }; base: { ref: string; sha: string } };
 type GitHub = { pull?: Pull; comments: { body: string; author_association: string; user?: { id: number } }[]; lag: number; status: string; statusReads: number; merged?: string };
 type Agent = (step: string, prompt: string) => unknown;
 const directories: string[] = [];
@@ -264,7 +264,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
         if (result.exitCode !== 0 && !step.continue_on_error) return { failed: step.id, log, order, known };
       }
     }
-    return { order, known };
+    return { order, known, name: pipelineText.fillKnown(compiled.pipeline.title ?? "", known) };
   };
   const writeChange = (text: string) => writeFileSync(join(workspace, "bug.txt"), text);
   const pushHead = () => {
@@ -327,6 +327,7 @@ test("the generated scripts build, validate, repair until all is met, honor the 
     return step === "build" ? "@reviewer has a note." : "Done.";
   });
   expect(built.failed ?? built.log).toBeUndefined();
+  expect(built.name).toBe("Repair the widget");
   expect(built.order).toEqual(expect.arrayContaining(["plan", "build", "correctness", "security", "simplicity", "check-unit", "pull_request"]));
   expect(built.known.steps["check-unit"]?.status).toBe("failed");
   expect(built.known.steps["check-unit-2"]?.status).toBe("succeeded");
@@ -366,6 +367,7 @@ test("the generated scripts build, validate, repair until all is met, honor the 
     return { fixed: "R1: repaired", disputed: false, open: "", unresolved: "R2: still open" };
   });
   expect(fixed.failed ?? fixed.log).toBeUndefined();
+  expect(fixed.name).toBe("#42 Repair the widget");
   expect(f.read().comments.at(-1)?.body).toContain("round 1");
   const second = f.pushHead();
   expect(f.git(f.origin, "show", second + ":new-base.txt")).toBe("new base");
@@ -410,6 +412,7 @@ test("the generated scripts build, validate, repair until all is met, honor the 
   f.save({ ...f.read(), lag: 2 });
   const validated = check(fourth, "met", "met");
   expect(validated.failed ?? validated.log).toBeUndefined();
+  expect(validated.name).toBe("#42 Repair the widget");
   expect(f.read().merged).toBe(fourth);
   expect(f.read().statusReads).toBeGreaterThan(0);
   expect(f.git(f.origin, "show", "release:bug.txt")).toBe("both modes");

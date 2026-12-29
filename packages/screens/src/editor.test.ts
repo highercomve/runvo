@@ -789,3 +789,29 @@ steps:
     screen.close();
   }
 });
+
+test("the editor shows, changes and keeps what the runs are called, also when a step or an input is renamed", async () => {
+  const title = "#${{ inputs.number }} ${{ steps.build.output }}";
+  const api = fakeClient({
+    "pipeline.get": () =>
+      ok({ id, project, name: "Example", on: true, version: 4, yaml: yaml.replace("steps:", `title: "${title}"\ninputs:\n  number: { type: number }\nsteps:`), images: [], savedInputs: [] }),
+    "agent.list": () => ok([]),
+  });
+  const screen = openEditor(api, device(), { project, pipeline: id });
+  await flush();
+  const field = () => screen.now().fields.find(({ name }) => name === "title");
+  expect(field()).toMatchObject({ label: "Runs are called", value: title });
+  screen.set("name", "Other");
+  expect(field()?.value).toBe(title);
+  screen.edit({ do: "rename", step: "build", to: "make" });
+  screen.edit({ do: "rename_input", input: "number", to: "pull" });
+  screen.pick(undefined);
+  expect(field()?.value).toBe("#${{ inputs.pull }} ${{ steps.make.output }}");
+  expect(screen.now().yaml).toContain("# keep me");
+  screen.set("title", "${{ steps.gone.output }}");
+  expect(field()?.problem ?? JSON.stringify(screen.now().problems)).toContain("gone");
+  expect(screen.now().canSave).toBe(false);
+  screen.set("title", undefined);
+  expect(screen.now().yaml).not.toContain("title:");
+  expect(screen.now().canSave).toBe(true);
+});

@@ -60,3 +60,10 @@ test("a continued check result is neither counted twice nor blamed for a later f
   expect(of("succeeded", lint, result)).toMatchObject({ broken: ["lint"], done: 2 });
   expect(of("failed", lint, result, { name: "publish", state: "failed" })).toMatchObject({ broken: ["publish"], note: "publish: It failed." });
 });
+
+test("a failed script is told in its own words, and they can't pass for a reason of Runvo", () => {
+  const verdict: StepLine = { name: "verdict", state: "failed", reason: "exit code 1", words: "main moved during the validation. Start it again." };
+  expect(of("failed", verdict).note).toBe("verdict: “main moved during the validation. Start it again.”");
+  expect(of("failed", { ...verdict, words: "timeout" }).note).toBe("verdict: “timeout”");
+  expect(of("succeeded", { ...verdict, words: "3 warnings", continuedAnyway: true }).note).toBe("verdict (“3 warnings”) failed, and the run went on");
+});

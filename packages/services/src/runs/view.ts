@@ -1,5 +1,5 @@
 import type { RunDrawing, RunLine, RunView, StepLine, StepView } from "@runvo/api";
-import { type Actor, type Attempt, type Caller, type Compiled, fixAnswer, id, repairPlan, resolveTools, runRules, type Step } from "@runvo/core";
+import { type Actor, type Attempt, type Caller, type Compiled, fixAnswer, id, isCommitSha, pipelineText, repairPlan, resolveTools, runRules, type Step } from "@runvo/core";
 import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
 import { maskRunText } from "../connections";
@@ -10,6 +10,7 @@ import { formatStartedBy } from "../triggers";
 import { canReadOutside } from "../triggers/text-review";
 import { approvalResults, lastThatRan } from "./change";
 import { explanationView, knownFailure, repairDefault } from "./explainer";
+import { known } from "./launch";
 
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
 const SHOWN = 20_000;
@@ -28,13 +29,31 @@ export function runLineFor(who: Caller, tx: ReadTx, run: Run, vault: Vault | und
 
 const oneLine = (text: string) => text.trim().split("\n", 1)[0]?.slice(0, IN_LIST) ?? "";
 
-export function titleOf({ compiled, inputs }: Run["facts"], mask: (text: string) => string): string | undefined {
+/** What the pipeline calls its runs, as soon as everything in it is known. Until then the first text that was given: a commit id says nothing to a person. */
+export function titleOf(facts: Run["facts"], mask: (text: string) => string): string | undefined {
+  const { compiled, inputs } = facts;
+  const { title } = compiled.pipeline;
+  const made = title && pipelineText.fillKnown(title, known(facts));
+  if (made?.trim())
+    return oneLine(
+      mask(made)
+        .trim()
+        .replace(/\s*[\r\n]\s*/g, " "),
+    );
   for (const name of ["title", ...Object.keys(compiled.pipeline.inputs ?? {})]) {
     const text = inputs[name];
-    if (typeof text === "string" && text.trim()) return oneLine(mask(text));
+    if (typeof text === "string" && text.trim() && !isCommitSha(text.trim().toLowerCase())) return oneLine(mask(text));
   }
   return undefined;
 }
+
+/** What this person or program sees a run called. */
+export function runNameFor(who: Caller, tx: ReadTx, { id, facts, trust }: Run, vault: Vault | undefined): string {
+  const title = trust === "untrusted" && !canReadOutside(who) ? undefined : titleOf(facts, (text) => maskRunText(tx, vault, id)(text));
+  return title ?? facts.compiled.pipeline.name;
+}
+
+const wordsOf = (attempt: Attempt | undefined) => (attempt?.state === "failed" ? attempt.words : undefined);
 
 /** Every id is a UUIDv7, which begins with the time it was made. */
 const madeAt = (id: string) => Number.parseInt(id.replace("-", "").slice(0, 12), 16);
@@ -42,6 +61,7 @@ const madeAt = (id: string) => Number.parseInt(id.replace("-", "").slice(0, 12),
 function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[], executions: Row<"executions">[], asks: Row<"asks">[]): StepLine {
   const attempt = attempts.findLast((entry) => entry.step === step.id);
   const reason = attempt && (attempt.reason ?? pauseOf(attempt, undefined));
+  const words = wordsOf(attempt);
   const own = executions.filter((entry) => entry.attempt === attempt?.id).sort((a, b) => a.begin - b.begin);
   const end = own.at(-1)?.end;
   const ask = asks.find((entry) => entry.attempt === attempt?.id);
@@ -51,6 +71,7 @@ function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[
     state: stateOf(attempt),
     ...(attempt?.toleratedBy && { continuedAnyway: true as const }),
     ...(reason && { reason: oneLine(reason) }),
+    ...(words && { words }),
     ...(attempt?.state === "running" &&
       attempt.agent && { attempt: attempt.id, ...(attempt.agent.lastActivity && { doing: { title: oneLine(attempt.agent.lastActivity), ...attempt.agent.lastTold } }) }),
     ...(own[0] && { begin: own[0].begin }),
@@ -206,6 +227,7 @@ function stepView(
       },
     ];
   });
+  const words = wordsOf(attempt);
   const reason =
     (signIn && signIn.tool ? signIn.text : undefined) ??
     (signIn && cli ? `Sign in to ${agents?.facts(cli).name ?? cli}. Then this step starts.` : undefined) ??
@@ -227,6 +249,7 @@ function stepView(
     state,
     ...(tools.length && { tool: tools[0], tools }),
     ...(reason && { reason }),
+    ...(words && { words }),
     ...(current && { begin: (own.find((entry) => entry.attempt === attempt?.id) ?? current).begin }),
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,

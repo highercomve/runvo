@@ -5,6 +5,7 @@
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
 version: 1
 name: Fix a pull request
+title: "#${{ inputs.pull_request }} ${{ steps.fetch.output.title }}"
 inputs:
   pull_request: { type: number, required: true }
   # The commit that was validated. A validation that stopped before it had one starts nothing here.
@@ -41,7 +42,7 @@ steps:
         };
         (async () => {
           if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
-          const { body, base, head, state } = await ask(`pulls/${PR}`);
+          const { title, body, base, head, state } = await ask(`pulls/${PR}`);
           if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main" || state !== "open") throw Error("Only open pull requests from a branch of this repository into main are fixed.");
           if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
           const path = `issues/${PR}/comments`;
@@ -79,7 +80,7 @@ steps:
           const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
-            definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
+            title, definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
             report, findings, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, base: base.sha, round,
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
