@@ -18,6 +18,7 @@ import {
 import type { AgentCatalog, Backend, ReadTx, Row } from "@runvo/ports";
 import { callLimitOf, modelOffered } from "../agents/steps";
 import { executionOf, lastThatRan, loginOf } from "./change";
+import { canDisableWebSearch } from "./modelPick";
 
 type LaunchSpec = Parameters<Backend["launch"]>[0];
 const LIMITS = { timeout: STEP_TIMEOUT, cpu: 2, memory: "4g", diskMb: 20_480, logMb: 200 };
@@ -121,18 +122,21 @@ export function filesForStep(facts: RunFacts, step: ScriptStep | AgentStep, chec
 }
 
 /** What differs between a script and an agent. */
-function programOf(tx: ReadTx, { pipeline, version }: Row<"runs">, step: ScriptStep | AgentStep, attempt: Attempt, agents: AgentCatalog | undefined) {
+function programOf(tx: ReadTx, { pipeline, version, trust, approvedHosts }: Row<"runs">, step: ScriptStep | AgentStep, attempt: Attempt, agents: AgentCatalog | undefined) {
+  const network = trust === "run_as_trusted" ? (approvedHosts ?? []) : trust === "untrusted" ? (step.network ?? []) : step.network;
   if (step.type === "script") {
     const image = tx.table("pipeline_versions").get(`${pipeline}/${version}`)?.images[step.image];
     if (!image) return refuse("not_found", `The image ${step.image} isn't part of this version.`);
     if (!image.digest) return image.problem ? refuse("unavailable", `The image ${step.image} can't be fetched: ${image.problem}`) : "wait";
-    return ok({ kind: "script" as const, image: image.digest, script: step.run, hosts: step.network ?? ("any_public" as const) });
+    return ok({ kind: "script" as const, image: image.digest, script: step.run, hosts: network ?? ("any_public" as const) });
   }
-  const { agent, model, effort } = step;
+  const settings = attempt.modelPick?.choice ?? step;
+  const { agent, model, effort } = settings;
   if (!agent || !agents?.list().includes(agent)) return refuse("unavailable", `There is no agent "${agent}".`);
   const { name, hosts } = agents.facts(agent);
+  if (network !== undefined && !canDisableWebSearch(agent)) return refuse("unavailable", `${name} cannot disable provider web search.`);
   const login = loginOf(tx, agent);
-  const offered = login ? modelOffered(step, name, login) : ok(null);
+  const offered = login ? modelOffered(settings, name, login) : ok(null);
   if (!offered.ok) return offered;
   const { session, sessionCheck } = attempt.agent ?? {};
   const callLimit = callLimitOf(step);
@@ -147,10 +151,11 @@ function programOf(tx: ReadTx, { pipeline, version }: Row<"runs">, step: ScriptS
         session,
         ...(sessionCheck && { sessionCheck: { ...sessionCheck, turns: sessionCheck.turns.filter(({ message, ended }) => message !== undefined || ended) } }),
       }),
+      ...(network !== undefined && { noProviderWebSearch: true as const }),
       permissions: step.interaction?.permissions ?? ("allow" as const),
       callLimit: attempt.agent ? Math.max(1, agentLeft(attempt.agent, { callLimit }).calls) : callLimit,
     },
-    hosts: step.network ? [...new Set([...hosts.run, ...step.network])] : ("any_public" as const),
+    hosts: network ? [...new Set([...hosts.run, ...network])] : ("any_public" as const),
   });
 }
 

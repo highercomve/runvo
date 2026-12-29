@@ -215,6 +215,8 @@ function renameConditionKeys(when: Record<string, unknown>, from: StepName, to: 
 }
 
 function renameRefsInStep(step: Step, from: StepName, to: StepName): void {
+  if (step.type === "agent" && step.other_maker_than === from) step.other_maker_than = to;
+  if (step.type === "script" && step.fix?.other_maker_than === from) step.fix.other_maker_than = to;
   if (step.when) {
     step.when = renameConditionKeys(step.when, from, to) as Step["when"];
   }
@@ -253,6 +255,7 @@ function renameRefsInPipeline(pipeline: Pipeline, from: StepName, to: StepName):
   }
   for (const item of pipeline.steps) {
     if (isGroup(item)) {
+      if (item.fix?.other_maker_than === from) item.fix.other_maker_than = to;
       if (item.fix?.prompt) item.fix.prompt = replaceStepRefInTemplate(item.fix.prompt, from, to);
       if (item.when) {
         item.when = renameConditionKeys(item.when, from, to) as Group["when"];

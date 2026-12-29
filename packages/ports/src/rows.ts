@@ -113,6 +113,7 @@ export interface Tables {
   projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen"; webhooks?: SavedWebhook[] };
   /** Pipelines */
   pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
+  model_lists: { id: string; levels: import("@runvo/core").ModelLevels; version: number; deleted?: true };
   saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };
   saved_agent_versions: import("@runvo/core").SavedAgentVersion & { id: string; name: string };
   /** Pipelines. Never changed, except `images`, where a name gets its approved digest. `id` is `<pipeline>/<version>`. */
@@ -122,6 +123,7 @@ export interface Tables {
     version: number;
     yaml: string;
     compiled: Compiled;
+    modelLists?: import("@runvo/core").ModelList[];
     savedAgents?: Record<string, { name: string; version: import("@runvo/core").SavedAgentVersion }>;
     images: Record<string, { digest?: string; problem?: string }>;
     by: Actor;
@@ -172,6 +174,8 @@ export interface Tables {
     by: Actor;
     scheduleId?: TriggerId;
     trust: Trust;
+    approvedHosts?: string[];
+    approvedAgentLogins?: { id: LoginId; folder: string }[];
     queueKey?: string;
     repo?: string;
     commit?: string;

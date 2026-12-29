@@ -194,7 +194,7 @@ Final answer line.`;
   const usageReset = Date.now() + 179 * 60_000;
   let termHits = 0;
   let use5k = false;
-  let quotaWait: "retry" | "expire" | "question" | undefined;
+  let quotaWait: "retry" | "expire" | "question" | "model" | undefined;
   let quotaPress: unknown;
   let quotaAnswer: unknown;
   const quotaUntil = Date.parse("2030-01-10T09:00:00Z");
@@ -238,7 +238,8 @@ Final answer line.`;
             steps: run.steps.map(({ inDoubt: _, ...step }) => ({
               ...step,
               state: "waiting_input",
-              ...(quotaWait === "retry" && { quotaUntil }),
+              ...((quotaWait === "retry" || quotaWait === "model") && { quotaUntil }),
+              ...(quotaWait === "model" && { modelPick: { reasons: ["Claude (opus): 95% used, left out"] } }),
               ...(quotaWait === "expire" && { quotaExpiresAt: quotaUntil }),
               ...(quotaWait === "question"
                 ? { waitsFor: [{ kind: "work_limit", ask: askW }], reason: "The usage limit was reached 5 times without a finished turn." }
@@ -460,6 +461,10 @@ Final answer line.`;
     await quotaPage.clock.setFixedTime(new Date("2030-01-09T15:00:00Z"));
     await quotaPage.reload();
     await quotaPage.getByText("Goes on at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
+
+    quotaWait = "model";
+    await quotaPage.reload();
+    await quotaPage.getByText("Checks usage again at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
 
     quotaWait = "expire";
     await quotaPage.reload();

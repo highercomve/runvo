@@ -51,7 +51,12 @@ function conversation(options: StartOptions): AgentSession {
       ...["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages"],
       // Only our settings count, at every start (M0: the managed settings alone aren't enough). In "allow" the answer comes from below.
       ...["--permission-prompt-tool", "stdio", "--setting-sources", "", "--strict-mcp-config"],
-      ...["--mcp-config", JSON.stringify({ mcpServers }), "--disallowedTools", [...OFF, ...(options.explainer ? ["WebSearch", "WebFetch", "mcp__*"] : [])].join(",")],
+      ...[
+        "--mcp-config",
+        JSON.stringify({ mcpServers }),
+        "--disallowedTools",
+        [...OFF, ...(options.explainer || options.noProviderWebSearch ? ["WebSearch", "WebFetch"] : []), ...(options.explainer ? ["mcp__*"] : [])].join(","),
+      ],
       ...(options.explainer ? ["--disable-slash-commands", "--permission-mode", "default", "--tools", "Read,Grep,Glob"] : []),
       ...(notes ? ["--append-system-prompt", notes] : []),
       ...(options.model ? ["--model", options.model] : []),

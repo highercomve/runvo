@@ -80,6 +80,7 @@ export const shimStart = z.strictObject({
     .optional(),
   permissions: z.enum(["allow", "ask"]),
   explainer: z.literal(true).optional(),
+  noProviderWebSearch: z.literal(true).optional(),
   remember: z.literal(true).optional(),
   knowledge: knowledgeMode.optional(),
   knowledgeNotes: z.string().max(8192).optional(),

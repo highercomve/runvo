@@ -36,9 +36,27 @@ export const interaction = z.strictObject({
   notify: z.array(z.string()).optional(),
 });
 export type Interaction = z.infer<typeof interaction>;
+export const modelChoice = z.strictObject({ agent: z.string().trim().min(1), model: z.string().trim().min(1), effort: z.string().trim().min(1).optional() });
+export const modelLevels = z.array(z.array(modelChoice)).superRefine((levels, ctx) => {
+  if (levels.every((level) => level.length === 0)) ctx.addIssue({ code: "custom", message: "Add at least one model choice." });
+  const seen = new Set<string>();
+  levels.forEach((level, i) => {
+    level.forEach(({ agent, model, effort }, j) => {
+      const key = JSON.stringify([agent, model, effort]);
+      if (seen.has(key)) ctx.addIssue({ code: "custom", message: "List each model choice only once.", path: [i, j] });
+      seen.add(key);
+    });
+  });
+});
+export type ModelChoice = z.infer<typeof modelChoice>;
+export type ModelLevels = z.infer<typeof modelLevels>;
+export type ModelList = { name: string; levels: ModelLevels; version: number };
+const pickFrom = z.union([stepName, modelLevels]).optional();
 const fix = z.strictObject({
   agent: z.string().min(1).optional(),
   use: z.string().min(1).optional(),
+  pick_from: pickFrom,
+  other_maker_than: stepName.optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
   timeout: z.string().optional(),
@@ -53,6 +71,8 @@ export const agentStep = z.strictObject({
   type: z.literal("agent"),
   agent: z.string().optional(),
   use: z.string().optional(),
+  pick_from: pickFrom,
+  other_maker_than: stepName.optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
   prompt: z.string().min(1).optional(),
@@ -63,7 +83,8 @@ export const agentStep = z.strictObject({
   knowledge: knowledgeMode.optional(),
 });
 export const savedAgentDefinition = z.strictObject({
-  cli: z.string().min(1),
+  cli: z.string().min(1).optional(),
+  pick_from: pickFrom,
   model: agentStep.shape.model,
   effort: agentStep.shape.effort,
   instructions: z.string().max(1_000_000).optional(),
@@ -75,7 +96,7 @@ export const savedAgentDefinition = z.strictObject({
 });
 export type SavedAgentDefinition = z.infer<typeof savedAgentDefinition>;
 export type SavedAgentVersion = { version: number; purpose: string; definition: SavedAgentDefinition };
-export const savedAgentFields = ["agent", "model", "effort", "tools", "output_schema", "interactive"] as const;
+export const savedAgentFields = ["agent", "model", "effort", "pick_from", "tools", "output_schema", "interactive"] as const;
 export const approvalStep = z.strictObject({
   ...common,
   type: z.literal("approval"),

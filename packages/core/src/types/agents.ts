@@ -154,3 +154,17 @@ export interface AgentRules {
   resume(facts: AgentFacts, sendAgain: boolean, given: Given): AgentFacts;
   state(facts: AgentFacts): AttemptState;
 }
+
+export type ModelChoiceStatus = {
+  name: string;
+  unavailable?: string;
+  models?: { id: string; efforts?: string[] }[];
+  windows?: UsageWindow[];
+};
+
+export type ModelPick = {
+  choice?: import("./pipeline").ModelChoice;
+  reasons: string[];
+  quota?: true;
+  retryAt?: Time;
+};

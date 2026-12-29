@@ -173,7 +173,7 @@ function checkRefs(ctx: CheckContext, refs: Ref[], at: Problem["at"], checkOutpu
           if (!required.includes(topField)) {
             ctx.problems.push({ code: "invalid", text: `Field "${topField}" isn't required by "${ref.step}" output_schema`, ...(at && { at }) });
           }
-        } else if (target.agent && !target.use) {
+        } else if ((target.agent || target.pick_from) && !target.use) {
           ctx.problems.push({
             code: "invalid",
             text: `Agent step "${ref.step}" has no output_schema, so it promises no field "${topField}"`,
@@ -241,6 +241,18 @@ function checkEnv(ctx: CheckContext, env: Record<string, string> | undefined, ba
   }
 }
 
+function checkPick(ctx: CheckContext, step: Pick<AgentStep, "other_maker_than" | "pick_from" | "agent" | "model" | "effort" | "use">, path: (string | number)[]) {
+  if (step.pick_from !== undefined && (step.agent !== undefined || step.model !== undefined || step.effort !== undefined || step.use !== undefined)) {
+    ctx.problems.push({ code: "invalid", text: "Use pick_from by itself, or choose an agent or saved agent.", at: ctx.locate([...path, "pick_from"]) });
+  }
+  if (step.other_maker_than && !ctx.earlierSteps.has(step.other_maker_than)) {
+    ctx.problems.push({ code: "invalid", text: `"${step.other_maker_than}" must be an earlier step.`, at: ctx.locate([...path, "other_maker_than"]) });
+  }
+  if (step.other_maker_than && !step.pick_from && !step.use) {
+    ctx.problems.push({ code: "invalid", text: "Use other_maker_than with a model list.", at: ctx.locate([...path, "other_maker_than"]) });
+  }
+}
+
 function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], inGroup: boolean): void {
   if (s.when) checkCondition(ctx, s.when, [...basePath, "when"]);
 
@@ -253,6 +265,7 @@ function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], in
   }
 
   if (s.type === "script") {
+    if (s.fix) checkPick(ctx, s.fix, [...basePath, "fix"]);
     if (s.fix?.prompt) checkTemplate(ctx, s.fix.prompt, [...basePath, "fix", "prompt"]);
     if (s.run.includes("${{")) {
       ctx.problems.push({
@@ -271,12 +284,13 @@ function checkStep(ctx: CheckContext, s: Step, basePath: (string | number)[], in
   }
 
   if (s.type === "agent") {
-    if (!s.agent && !s.use) {
-      ctx.problems.push({ code: "invalid", text: "Agent step must specify either agent or use", at: ctx.locate(basePath) });
+    checkPick(ctx, s, basePath);
+    if (!s.agent && !s.use && !s.pick_from) {
+      ctx.problems.push({ code: "invalid", text: "Choose an agent, a saved agent or pick_from", at: ctx.locate(basePath) });
     }
     if (s.use !== undefined) {
       for (const field of savedAgentFields) {
-        if (s[field] !== undefined) ctx.problems.push({ code: "invalid", text: `Agent step can't specify both ${field} and use`, at: ctx.locate([...basePath, "use"]) });
+        if (field !== "pick_from" && s[field] !== undefined) ctx.problems.push({ code: "invalid", text: `Agent step can't specify both ${field} and use`, at: ctx.locate([...basePath, "use"]) });
       }
     } else if (!s.prompt) {
       ctx.problems.push({ code: "invalid", text: '"prompt" is missing', at: ctx.locate([...basePath, "prompt"]) });
@@ -368,6 +382,7 @@ function validateAndCompile(data: Pipeline, locate: Locate): Result<Compiled> {
       const members = new Set<StepName>(item.parallel.map((s) => s.id));
       const groupCtx: CheckContext = { locate, declaredInputs, earlierSteps, allSteps, groupMembers: members, allGroupIds, problems };
       if (item.when) checkCondition(groupCtx, item.when, ["steps", i, "when"]);
+      if (item.fix) checkPick(groupCtx, item.fix, ["steps", i, "fix"]);
       if (item.fix?.prompt) checkTemplate(groupCtx, item.fix.prompt, ["steps", i, "fix", "prompt"]);
 
       let publishCount = 0;

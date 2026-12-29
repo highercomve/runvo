@@ -17,6 +17,7 @@ const templates = [
 
 const labels: Record<keyof SavedAgentDefinition, string> = {
   cli: "CLI",
+  pick_from: "Model choices",
   model: "Model",
   knowledge: "Knowledge",
   effort: "Effort",
@@ -205,12 +206,14 @@ function AgentForm({ client, name, latest, onSaved }: { client: Client; name?: s
         <span>Purpose</span>
         <input className="input w-full" required maxLength={100} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
       </label>
-      <AgentModelFields
-        client={client}
-        label="CLI"
-        choice={{ agent: definition.cli, model: definition.model, effort: definition.effort }}
-        onChange={({ agent, model, effort }) => setDefinition({ ...definition, cli: agent, model, effort })}
-      />
+      {definition.pick_from ? null : (
+        <AgentModelFields
+          client={client}
+          label="CLI"
+          choice={{ agent: definition.cli ?? "", model: definition.model, effort: definition.effort }}
+          onChange={({ agent, model, effort }) => setDefinition({ ...definition, cli: agent, model, effort })}
+        />
+      )}
       <label className="block space-y-1">
         <span>Knowledge</span>
         <select className="input w-full" value={definition.knowledge ?? "read"} onChange={(event) => set("knowledge", savedAgentDefinition.shape.knowledge.parse(event.target.value))}>

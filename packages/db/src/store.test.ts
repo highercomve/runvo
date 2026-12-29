@@ -556,3 +556,27 @@ test("search ranks 5,000 entries in under 100 ms", () => {
     store.close();
   }
 });
+
+test("migration adds the versioned building model list", () => {
+  const file = fresh();
+  oldSchema(file, "020.sql").close(true);
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    expect(store.read((tx) => tx.table("model_lists").find())).toEqual([
+      {
+        id: "building",
+        version: 1,
+        levels: [
+          [
+            { agent: "claude", model: "opus", effort: "medium" },
+            { agent: "codex", model: "gpt-6.2-sol", effort: "medium" },
+          ],
+          [{ agent: "agy", model: "gemini-4-neon", effort: "medium" }],
+        ],
+      },
+    ]);
+  } finally {
+    store.close();
+  }
+});

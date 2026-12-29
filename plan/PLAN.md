@@ -27,7 +27,7 @@ main agent in the app, Telegram or Slack. When an agent needs a person, the ques
 
 **Not in v1:** several users or hosts (planned for later, section 15); freezing a container; a shared writable workspace for parallel steps; automatic merging of branches;
 dragging nodes to edit the graph; polling GitHub/GitLab; the Gmail API; free-form `needs`; expressions in YAML; agent-written global
-memories; automatic switching to another agent when quota ends; importing skills from Git; chat attachments; API keys for agents.
+memories; importing skills from Git; chat attachments; API keys for agents.
 
 ## 2. Technology
 
@@ -280,7 +280,12 @@ quota works the same way and wakes by itself. A **permission** is different: the
 - **Models and effort levels always come from the CLI**, for the login in use; the app contains no list of its own (owner's decision, draft 60). *Tested in M0:* all five CLIs give one in under two seconds. The driver asks after each sign-in, once a day, after an update of the CLI, and with "Ask again" in the editor; the answer is stored with its time and used while the CLI can't be asked.
   - The editor shows names and descriptions as the CLI gives them, and for each model only the effort levels it names. A model without any shows no effort setting.
   - Without a choice, the app passes no model at all, so the CLI's own default applies, also when that changes. The run page shows which model really worked, as the CLI reports it.
-  - If a chosen model is no longer offered, the step shows it, saving needs another choice, and a run that comes to that step waits for the owner. The app never takes another model by itself.
+  - If a chosen model is no longer offered, the step shows it, saving needs another choice, and a run that comes to that step waits for the owner.
+  - The app chooses a model by itself only from a list that the owner made. A step can name a saved list or supply its own ranked levels and can exclude the CLI that ran an earlier step.
+    At the start of an attempt, Runvo gives a usage answer older than ten minutes up to 30 seconds to refresh. It leaves out choices with no usable login, unavailable settings or usage at or above the installation's limit, which defaults to 90%.
+    In the best available level, the most quota left wins, then unknown usage, with ties settled by list order. With no choice left, the step waits for the earliest reset or the owner’s Try again.
+    The attempt saves the pick and its reasons. Resume, answers and Try again in an existing conversation keep the pick. Restart and new attempts pick again.
+    A pipeline version keeps its copy of a named list. Save the pipeline again to use a newer list. A “run as trusted” approval names every login that could be picked.
 - The Agents page shows usage windows and their reset times when the signed-in CLI reports them. Runvo asks after sign-in, when the page opens with an answer older than ten minutes, when the owner taps “Ask again”, and when a step reaches a subscription limit. A failed check keeps the previous answer and its time, and a window past its reset has unknown usage until the CLI answers again.
 - **The same for everything from outside:** agents (only those signed in can be picked), saved agents, tools and their logins, secrets by name, repositories, branches and labels, chat channels. The editor offers what the app or the provider really has at that moment, never a built-in list.
 

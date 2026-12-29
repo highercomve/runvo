@@ -67,6 +67,7 @@ export type StepView = {
   tools?: { name: c.ToolName; login: string }[];
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
+  modelPick?: Pick<c.ModelPick, "choice" | "reasons">;
   calls?: number;
   callLimit?: number;
   quotaUntil?: c.Time;
@@ -127,6 +128,7 @@ export type StepGiven =
       model?: string;
       effort?: string;
       actualModel?: string;
+      pickReasons?: string[];
       saved?: { name: string; version: number };
       timeout: string;
       callLimit: number;
@@ -294,6 +296,9 @@ export interface Outputs {
   "agent.sign_in": { terminal: string };
   "agent.accept": null;
   "agent.sign_out": null;
+  "agent.model_lists": c.ModelList[];
+  "agent.save_model_list": c.ModelList;
+  "agent.delete_model_list": null;
   "agent.saved": SavedAgentView[];
   "agent.save": { name: string; version: number };
   "agent.archive": null;
