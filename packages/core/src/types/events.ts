@@ -3,6 +3,7 @@ import type { Result } from "./base";
 import type { Value } from "./pipeline";
 import type { Footer } from "./tools";
 
+export type ProviderId = number | string;
 export type EventProvider = "github" | "gitlab";
 export type EventKind = "push" | "pr" | "comment" | "review" | "issue" | "label";
 export type EventTextName = "title" | "body" | "comment";
@@ -21,15 +22,15 @@ export type WebhookEvent = {
   deliveryId: string;
   kind: EventKind;
   action: "pushed" | "opened" | "reopened" | "updated" | "closed" | "created" | "edited" | "submitted" | "dismissed" | "approved" | "unapproved" | "added";
-  repository: { id: number; url: string };
+  repository: { id: ProviderId; url: string };
   sender: { id: number; login: string; bot?: boolean };
   subject?: { kind: "pr" | "issue"; number: number; url?: string };
   branch?: string;
   /** Resolve the PR head branch before matching branch filters or mapping the branch input. */
   needsBranch?: true;
   commit?: string;
-  sourceRepositoryId?: number;
-  objectId?: number;
+  sourceRepositoryId?: ProviderId;
+  objectId?: ProviderId;
   commentOn?: "diff";
   submittedAt?: string;
   updatedAt?: string;
@@ -44,7 +45,7 @@ export type StartKeys = { delivery: string; objectVersion: string } | { delivery
 export type EventFilter = {
   kinds?: readonly EventKind[];
   actions?: readonly WebhookEvent["action"][];
-  repositories?: readonly number[];
+  repositories?: readonly ProviderId[];
   branches?: readonly string[];
   labels?: readonly string[];
   commentBeginsWith?: string;
@@ -76,7 +77,7 @@ export type OriginAnswers = {
   authors?: readonly AuthorAnswer[];
   lastEditors?: LastEditors;
   repositoryListed?: boolean;
-  sourceRepositoryId?: number;
+  sourceRepositoryId?: ProviderId;
   /** The exact commit resolved by the provider when the event has no commit. */
   resolvedCommit?: string;
   checkout?: "none" | { branchCheck?: { commit: string; onBranch: boolean } };
@@ -96,5 +97,5 @@ export type PostingAccounts = {
   /** Starts on this repository and branch in the preceding hour, using server time. */
   startsInLastHour?: number;
 };
-export type ConfirmedTexts = { provider: EventProvider; repositoryId: number; deliveryId: string; texts: readonly EventText[] };
+export type ConfirmedTexts = { provider: EventProvider; repositoryId: ProviderId; deliveryId: string; texts: readonly EventText[] };
 export type PostingDecision = { is: "ignore"; because: string } | { is: "wait"; because: string; texts: EventText[] } | { is: "continue"; withheld: EventText[] };

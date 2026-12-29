@@ -1,4 +1,4 @@
-import { type AuthorAnswer, type EventText, isCommitSha, isValidGitRef, type LastEditors, type WebhookEvent } from "@runvo/core";
+import { type AuthorAnswer, type EventText, exactJson, isCommitSha, isValidGitRef, type LastEditors, providerId, type WebhookEvent } from "@runvo/core";
 
 import { responseObject } from "@runvo/ports";
 import type { RepositoryDelivery, RepositoryEvent, RepositoryFacts } from "../interfaces";
@@ -42,7 +42,7 @@ export async function githubRepository(address: string, path: string, token?: st
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    return await responseObject(response);
+    return await responseObject(response, exactJson);
   } catch {
     return undefined;
   }
@@ -50,7 +50,7 @@ export async function githubRepository(address: string, path: string, token?: st
 
 export async function githubRepositoryId(address: string, path: string, token?: string) {
   const repo = await githubRepository(address, path, token);
-  return numericId(repo?.id) ? repo.id : undefined;
+  return providerId(repo?.id) ? repo.id : undefined;
 }
 
 const loginFields = "login __typename ... on User { databaseId } ... on Bot { databaseId }";
@@ -97,7 +97,7 @@ export async function githubFacts(address: string, token: string, repository: st
         ...(body && { method: "POST", body: JSON.stringify(body) }),
       });
       if (response.status >= 500 || response.status === 429) unavailable();
-      return await responseObject(response);
+      return await responseObject(response, exactJson);
     } catch {
       unavailable();
       return {};
@@ -115,7 +115,7 @@ export async function githubFacts(address: string, token: string, repository: st
   const head = record(record(pull).head);
   const base = record(record(pull).base);
   const source = record(head.repo).id;
-  const sourceRepositoryId = typeof source === "number" ? source : undefined;
+  const sourceRepositoryId = providerId(source) ? source : undefined;
   const branch = typeof head.ref === "string" && isValidGitRef(head.ref) ? head.ref : undefined;
   const resolvedCommit = typeof head.sha === "string" && isCommitSha(head.sha) ? head.sha : undefined;
   const graphAnswer = record(graph);

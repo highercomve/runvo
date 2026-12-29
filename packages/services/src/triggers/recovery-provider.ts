@@ -1,4 +1,4 @@
-import type { EventProvider } from "@runvo/core";
+import { type EventProvider, exactJson, utf8Length, WEBHOOK_BODY_LIMIT } from "@runvo/core";
 import type { WebhookHistory } from "@runvo/ports";
 import { githubApi } from "./github-provider";
 import { record } from "./provider";
@@ -7,6 +7,8 @@ export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
 export const CHECK_EVERY = 10 * MINUTE;
 export const TEST_WINDOW = MINUTE;
+
+const numberStrings = new WeakMap<object, Set<string>>();
 
 export class CheckStopped extends Error {
   constructor(
@@ -22,13 +24,10 @@ export function timeOf(value: unknown) {
   return Number.isFinite(time) ? time : undefined;
 }
 
-/** GitHub numbers its deliveries with 19 digits, more than a number can hold: those stay the digits they are. */
-function exactJson(text: string): unknown {
-  return JSON.parse(text, (_key, value, context?: { source?: string }) => (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) ? context?.source : value));
-}
-
 function header(headers: unknown, key: string) {
-  return Object.entries(record(headers)).find(([name]) => name.toLowerCase() === key)?.[1];
+  const entries = Object.entries(record(headers)).filter(([name]) => name.toLowerCase() === key);
+  if (entries.length > 1) throw new CheckStopped("unavailable");
+  return entries[0]?.[1];
 }
 
 export function deliveryOf(kind: EventProvider, value: unknown) {
@@ -42,11 +41,66 @@ export function deliveryOf(kind: EventProvider, value: unknown) {
     at,
     id: /^[1-9]\d{0,24}$/.test(String(item.id)) ? String(item.id) : undefined,
     key: typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? key : undefined,
+    event: kind === "github" && typeof item.event === "string" && /^[a-z_]{1,100}$/.test(item.event) ? item.event : undefined,
     failed: !(status >= 200 && status < 300),
     oversized: status === 413,
+    rejected: status === 401 || status === 403,
     retried: kind === "github" && item.redelivery === true,
     missing: kind === "gitlab" && (body.oversize === true || body.non_object === true || (item.response_status === "internal error" && !Object.keys(body).length)),
   };
+}
+
+function webhookBody(value: unknown, headers: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.keys(value).length) return;
+  const length = header(headers, "content-length");
+  if (typeof length === "string" && Number(length) > WEBHOOK_BODY_LIMIT) return "oversized";
+  // Lossless parsing kept these digits in strings, but the provider sent JSON numbers.
+  let addedQuotes = 0;
+  const json = JSON.stringify(value, function (this: object, key, field: unknown) {
+    if (numberStrings.get(this)?.has(key)) addedQuotes += 2;
+    return field;
+  });
+  if (utf8Length(json) - addedQuotes > WEBHOOK_BODY_LIMIT) return "oversized";
+  return record(value);
+}
+
+export function githubMessage(value: unknown, id: string, event: string | undefined, hookId: number, address: string) {
+  const delivery = record(value);
+  const request = record(delivery.request);
+  const key = header(request.headers, "x-github-delivery");
+  const name = header(request.headers, "x-github-event");
+  const hook = header(request.headers, "x-github-hook-id");
+  if (
+    (delivery.id !== undefined && String(delivery.id) !== id) ||
+    (delivery.url != null && delivery.url !== address) ||
+    (hook !== undefined && String(hook) !== String(hookId)) ||
+    (key !== undefined && key !== delivery.guid) ||
+    (event !== undefined && delivery.event !== undefined && event !== delivery.event) ||
+    (name !== undefined && name !== delivery.event)
+  )
+    return "mismatch";
+  const body = webhookBody(request.payload, request.headers);
+  if (!body || body === "oversized") return body;
+  if (String(delivery.id) !== id || typeof key !== "string" || typeof name !== "string" || !/^[a-z_]{1,100}$/.test(name)) return "mismatch";
+  return { key, headers: { "x-github-delivery": key, "x-github-event": name }, body, ...deliveryStatus("github", delivery) };
+}
+
+export function gitlabMessage(value: unknown, key: string, address: string) {
+  const item = record(value);
+  const primary = header(item.request_headers, "webhook-id");
+  const fallback = header(item.request_headers, "idempotency-key");
+  const name = header(item.request_headers, "x-gitlab-event");
+  if ((item.url !== undefined && item.url !== address) || (primary !== undefined && fallback !== undefined && primary !== fallback)) return "mismatch";
+  const body = webhookBody(item.request_data, item.request_headers);
+  if (!body || body === "oversized") return body;
+  if ((primary ?? fallback) !== key || typeof name !== "string" || !name) return;
+  const headers = { "x-gitlab-event": name, ...(primary !== undefined && { "webhook-id": primary }), ...(fallback !== undefined && { "idempotency-key": fallback }) };
+  return { key, headers, body, ...deliveryStatus("gitlab", item) };
+}
+
+function deliveryStatus(kind: EventProvider, item: unknown) {
+  const { failed, rejected } = deliveryOf(kind, item);
+  return { failed, rejected };
 }
 
 export function hookScopes(kind: EventProvider, address: string, repository: string) {
@@ -68,7 +122,7 @@ function retryTime(headers: Headers, now: number) {
 }
 
 export function recoveryProvider(send: WebhookHistory, kind: EventProvider, token: string, before: () => void, clock: () => number, limit: (until: number) => void) {
-  async function request(url: string, method: "GET" | "POST" = "GET") {
+  async function request(url: string, method: "GET" | "POST" = "GET", deliveryDetail = false) {
     before();
     try {
       const response = await send(kind, url, token, method);
@@ -96,7 +150,13 @@ export function recoveryProvider(send: WebhookHistory, kind: EventProvider, toke
         if (status >= 500) throw new CheckStopped("unavailable");
         return { status, headers: response.headers, data: undefined };
       }
-      const data = exactJson(await response.text());
+      let data: unknown;
+      try {
+        if (status === 206 && deliveryDetail) await response.body?.cancel();
+        else data = exactJson(await response.text(), numberStrings);
+      } catch {
+        if (!deliveryDetail) throw new CheckStopped("unavailable");
+      }
       return { status, headers: response.headers, data };
     } catch (error) {
       if (error instanceof CheckStopped) throw error;

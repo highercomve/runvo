@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { isCommitSha, isValidGitRef } from "../trust";
 import { ok, refuse } from "../types/base";
-import type { EventProvider, EventText, EventTextName, ReadEvent, WebhookEvent } from "../types/events";
+import type { EventProvider, EventText, EventTextName, ProviderId, ReadEvent, WebhookEvent } from "../types/events";
 
+import { providerId } from "./ids";
+
+const exactId = z.custom<ProviderId>(providerId);
 const id = z.number().int().positive();
 const token = z.string().regex(/^[^\s\p{C},]+$/u);
 const address = /^https?:\/\/(\[[\da-f:.]+\]|[a-z\d.-]+)(?::(\d+))?\/[^\s\p{C}\\]+$/iu;
@@ -26,7 +29,7 @@ const glUser = z.object({ id, username: token });
 const ghLabels = z.array(z.object({ name: z.string().min(1) }));
 const glLabels = z.array(z.object({ id, title: z.string().min(1) }));
 const ghSubject = times.extend({
-  id,
+  id: exactId,
   number: id,
   html_url: url,
   title: z.string(),
@@ -35,11 +38,11 @@ const ghSubject = times.extend({
   labels: ghLabels.optional(),
 });
 const ghPR = ghSubject.extend({
-  head: z.object({ ref: branch, sha, repo: z.object({ id }).nullable() }),
+  head: z.object({ ref: branch, sha, repo: z.object({ id: exactId }).nullable() }),
 });
 const glSubject = times.extend({
   ...edited.shape,
-  id,
+  id: exactId,
   iid: id,
   url: url.optional(),
   title: z.string(),
@@ -49,7 +52,7 @@ const glSubject = times.extend({
 });
 const glPR = glSubject.extend({
   source_branch: branch,
-  source_project_id: id.nullable(),
+  source_project_id: exactId.nullable(),
   last_commit: z.object({ id: sha }).nullish(),
 });
 type Details = Omit<WebhookEvent, "provider" | "deliveryId" | "repository" | "sender" | "labels" | "texts" | "ownTexts"> & Partial<Pick<WebhookEvent, "labels" | "texts" | "ownTexts">>;
@@ -176,7 +179,7 @@ function github(hook: string, body: unknown): Details | ReturnType<typeof ignore
   }
   if (hook === "issue_comment" || hook === "pull_request_review_comment") {
     if (action !== "created" && action !== "edited") return ignored("This GitHub comment action isn't supported.");
-    const { comment } = z.object({ comment: times.extend({ id, body: z.string(), user: ghUser }) }).parse(body);
+    const { comment } = z.object({ comment: times.extend({ id: exactId, body: z.string(), user: ghUser }) }).parse(body);
     const details = hook === "issue_comment" ? ghIssueComment(body) : ghPull(z.object({ pull_request: ghPR }).parse(body).pull_request, false, false);
     return {
       ...details,
@@ -196,7 +199,7 @@ function github(hook: string, body: unknown): Details | ReturnType<typeof ignore
   const { pull_request: pr, review } = z
     .object({
       pull_request: ghPR,
-      review: times.extend({ id, body: text, user: ghUser, commit_id: sha.nullish(), submitted_at: z.string().nullish() }),
+      review: times.extend({ id: exactId, body: text, user: ghUser, commit_id: sha.nullish(), submitted_at: z.string().nullish() }),
     })
     .parse(body);
   const details = ghPull(pr);
@@ -297,7 +300,7 @@ function glNote(body: unknown): Details | ReturnType<typeof ignored> {
   if (note.action && note.action !== "create" && note.action !== "update") return ignored("This GitLab comment action isn't supported.");
   const { object_attributes: item } = z
     .object({
-      object_attributes: times.extend({ ...edited.shape, id, author_id: id, note: z.string(), url: url.optional() }),
+      object_attributes: times.extend({ ...edited.shape, id: exactId, author_id: id, note: z.string(), url: url.optional() }),
     })
     .parse(body);
   const pr = note.noteable_type === "MergeRequest";
@@ -332,7 +335,7 @@ export function readEvent(provider: EventProvider, headers: Record<string, unkno
     const deliveryId = token.parse(delivery);
     const identity = gh
       ? z
-          .object({ repository: z.object({ id, html_url: url }), sender: ghUser })
+          .object({ repository: z.object({ id: exactId, html_url: url }), sender: ghUser })
           .transform(({ repository, sender }) => ({
             repository: { id: repository.id, url: repository.html_url },
             sender: ghSender(sender),
@@ -340,14 +343,14 @@ export function readEvent(provider: EventProvider, headers: Record<string, unkno
           .parse(body)
       : hook === "Push Hook"
         ? z
-            .object({ project: z.object({ id, web_url: url }), user_id: id, user_username: token })
+            .object({ project: z.object({ id: exactId, web_url: url }), user_id: id, user_username: token })
             .transform(({ project, user_id, user_username }) => ({
               repository: { id: project.id, url: project.web_url },
               sender: { id: user_id, login: user_username },
             }))
             .parse(body)
         : z
-            .object({ project: z.object({ id, web_url: url }), user: glUser })
+            .object({ project: z.object({ id: exactId, web_url: url }), user: glUser })
             .transform(({ project, user }) => ({
               repository: { id: project.id, url: project.web_url },
               sender: { id: user.id, login: user.username },

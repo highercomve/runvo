@@ -23,7 +23,7 @@ export interface Pipelines extends Handles<"pipeline"> {
 }
 export type StartRequest = {
   idea?: c.KnowledgeId;
-  eventCheckout?: { repo: string; commit?: string; repositoryId: number };
+  eventCheckout?: { repo: string; commit?: string; repositoryId: c.ProviderId };
   pipeline: c.PipelineId;
   inputs: Record<string, c.Value>;
   by: c.Actor;
@@ -92,7 +92,7 @@ export type RepositoryDelivery = {
 };
 
 export type RepositoryFacts = {
-  sourceRepositoryId?: number;
+  sourceRepositoryId?: c.ProviderId;
   baseBranch?: string;
   branch?: string;
   resolvedCommit?: string;

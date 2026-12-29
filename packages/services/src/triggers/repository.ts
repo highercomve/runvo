@@ -5,6 +5,7 @@ import {
   type ConfirmedTexts,
   confirmPostingText,
   type EventProvider,
+  exactJson,
   id,
   inputsOf,
   isCommitSha,
@@ -167,7 +168,14 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       return ok({ row, credential });
     },
 
-    async arrive(kind: EventProvider, triggerId: TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean) {
+    async accept(
+      kind: EventProvider,
+      triggerId: TriggerId,
+      headers: Record<string, unknown>,
+      readBody: () => Record<string, unknown> | undefined,
+      proofOfDelivery: ((secret: string) => boolean) | { current: (tx: ReadTx) => boolean; failed: boolean; rejected: boolean },
+    ) {
+      const fetched = typeof proofOfDelivery === "function" ? undefined : proofOfDelivery;
       const { system } = all();
       const accepted = store.read((tx) => {
         const found = active(tx, triggerId);
@@ -180,12 +188,13 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
             /* Use the same refusal. */
           }
         }
-        return verify(secret ?? DUMMY) && secret && found ? { ...found, secret } : undefined;
+        const authentic = typeof proofOfDelivery === "function" ? proofOfDelivery(secret ?? DUMMY) : proofOfDelivery.current(tx);
+        return authentic && secret && found ? { ...found, secret } : undefined;
       });
       if (!accepted || !vault) return undefined;
       const origin = (publicHooksAddress ? publicHooksAddress() : hooksAddress)?.replace(/\/$/, "");
+      const json = readBody();
       const provider = providers[kind];
-      const json = jsonObject(utf8(body));
       const parsed = readEvent(kind, headers, json);
       const parsedEvent = parsed.ok && parsed.value.is === "event" ? parsed.value.event : undefined;
       const { deliveryId, repository: repoName, test: ping, edit, details } = provider.event(headers, json, parsedEvent, accepted.trigger.settings.repository);
@@ -207,6 +216,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           found.trigger.kind !== kind ||
           found.trigger.githubRevision !== accepted.trigger.githubRevision ||
           found.pipeline.version !== accepted.pipeline.version ||
+          (fetched && !fetched.current(tx)) ||
           system.standby() ||
           system.locked()
         )
@@ -229,17 +239,26 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
               !gitlabProject.hash &&
               !gitlabProject.username &&
               !gitlabProject.password));
-        const proofVersion = trigger.httpProof?.version;
-        const githubDelivery = kind === "github" && origin && proofVersion !== undefined && (ping || event) ? { origin, proofVersion } : trigger.githubDelivery;
-        if (connected && (!trigger.githubConnected || !Bun.deepEquals(githubDelivery, trigger.githubDelivery))) {
-          tx.table("triggers").replace(trigger, { ...trigger, githubConnected: true, githubDelivery });
-          changed(tx, at, "triggers");
-        }
-        const recovery = trigger.recovery;
-        const recovered = recovery?.pending?.[receipt];
         const previous = requests.get(receipt);
+        let recovery = trigger.recovery;
+        let fastChecks = recovery?.fastChecks;
+        const savedNotice = recovery?.fetchedOnly;
+        if (!fastChecks && savedNotice?.firstAt !== undefined) fastChecks = { firstAt: savedNotice.firstAt, lastAt: savedNotice.lastAt ?? savedNotice.firstAt };
+        const throughPublicAddress = !fetched && connected && (ping || parsed.ok) && (!previous || recovery?.fetchedOnly);
+        const hadNotice = recovery?.fetchedOnly !== undefined;
+        if (throughPublicAddress && recovery) recovery = { ...recovery, publicAt: at, fetchedOnly: undefined, fastChecks };
+        const proofVersion = trigger.httpProof?.version;
+        const provesAddress = kind === "github" && !fetched && origin && proofVersion !== undefined && (ping || event);
+        const githubDelivery = provesAddress ? { origin, proofVersion } : trigger.githubDelivery;
+        const newDelivery = !Bun.deepEquals(githubDelivery, trigger.githubDelivery);
+        if (connected && (!trigger.githubConnected || newDelivery || recovery !== trigger.recovery)) {
+          tx.table("triggers").replace(trigger, { ...trigger, githubConnected: true, githubDelivery, recovery });
+          if (!trigger.githubConnected || newDelivery || hadNotice) changed(tx, at, "triggers");
+        }
+        const recovered = recovery?.pending?.[receipt];
+        if (fetched && !recovered) return undefined;
         if (previous) {
-          if (!(recovered?.restore && previous.githubRestoreRefetch && !previous.run)) return receipt;
+          if (!(recovered?.restore && previous.githubRestoreRefetch && !previous.run)) return { receipt, fetched: false };
           requests.remove(receipt);
         }
         const testing = kind === "gitlab" && (recovery?.testUntil ?? 0) > at;
@@ -260,7 +279,17 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           const pending = { ...recovery.pending };
           delete pending[receipt];
           const row = tx.table("triggers").get(triggerId) ?? trigger;
-          tx.table("triggers").replace(row, { ...row, recovery: { ...recovery, pending, fetched: (recovery.fetched ?? 0) + 1 } });
+          const notice = recovery.fetchedOnly;
+          if (fetched) fastChecks = { firstAt: fastChecks && at < fastChecks.lastAt + HOUR ? fastChecks.firstAt : at, lastAt: at };
+          const fetchedOnly =
+            fetched?.failed && (recovery.publicAt === undefined || recovered.at >= recovery.publicAt)
+              ? {
+                  since: Math.min(recovered.at, notice?.since ?? recovered.at),
+                  count: (notice?.count ?? 0) + 1,
+                  rejected: notice?.rejected || fetched.rejected,
+                }
+              : notice;
+          tx.table("triggers").replace(row, { ...row, recovery: { ...recovery, pending, fetched: (recovery.fetched ?? 0) + 1, fetchedOnly, fastChecks } });
         }
         let payload: string | undefined;
         let problem: string | undefined;
@@ -309,10 +338,18 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         tx.jobs.add({ key: `github_dispatch:${receipt}`, job: { do: "github_dispatch", start: receipt } });
         tx.jobs.add({ key: `github_expire:${receipt}`, notBefore: at + KEEP, job: { do: "github_expire", start: receipt } });
         changed(tx, at, "triggers");
-        return receipt;
+        return { receipt, fetched: Boolean(fetched) };
       });
       if (saved) reached("server.http_saved");
       return saved;
+    },
+
+    async arrive(kind: EventProvider, triggerId: TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean) {
+      return (await hooks.accept(kind, triggerId, headers, () => jsonObject(utf8(body), exactJson), verify))?.receipt;
+    },
+
+    async recover(kind: EventProvider, triggerId: TriggerId, headers: Record<string, unknown>, payload: Record<string, unknown>, current: (tx: ReadTx) => boolean, failed: boolean, rejected: boolean) {
+      return (await hooks.accept(kind, triggerId, headers, () => payload, { current, failed, rejected }))?.fetched ?? false;
     },
 
     async "trigger.text_review"(who: Caller, { id, refresh }: Operations["trigger.text_review"]["in"]): Promise<Result<TextReview>> {
@@ -440,9 +477,9 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         if (!checksPush && !matches({ ...filter, repositories: [incoming.repository.id], ...(!incoming.needsBranch && { branches }) }, incoming)) {
           return finish({ state: "skipped", problem: "The event did not match the trigger filters." });
         }
-        if (row.githubRecoveryHold && !row.githubTapped && !review && !checksPush) return finish({ state: "held", reason: row.githubRecoveryHold, githubPaused: true });
         const paused = !row.githubTapped && (row.httpPaused || services.system.pausedAt(found.trigger.project, row.at) || services.system.pausedAt(found.trigger.project, now));
         if (paused && !review && !checksPush) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
+        if (row.githubRecoveryHold && !row.githubTapped && !review && !checksPush) return finish({ state: "held", reason: row.githubRecoveryHold, githubPaused: true });
         const previous = review && row.outsideAgain ? tx.table("runs").get(row.outsideAgain.run) : undefined;
         return {
           ...details,
