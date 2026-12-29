@@ -14,7 +14,7 @@ import type { Client } from "@runvo/client";
 import type { EventProvider, InputRule, PipelineId, ProjectId } from "@runvo/core";
 import { openTriggerList, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
-import { ProblemsList } from "./components";
+import { ProblemsList, useTriggerTarget } from "./components";
 import { TriggerStart } from "./TriggerStart";
 import { useScreen } from "./useScreen";
 
@@ -126,6 +126,7 @@ export function RepositoryTriggerSection({
   const provider = providers[kind];
   const { name } = provider;
   const { screen, state } = useScreen(() => openTriggerList(client, { project, pipeline }, kind), [client, project, pipeline, kind]);
+  useTriggerTarget(state?.items);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [draft, setDraft] = useState<GitHubSettings>();
   const review = !!reviewOrigin && Object.hasOwn(inputRules, "pr_url");
@@ -359,7 +360,7 @@ export function RepositoryTriggerSection({
         </form>
       ) : null}
       {state?.items.map((item) => (
-        <div key={item.id} className="rounded-lg border p-3.5 space-y-3 min-w-0" style={border}>
+        <div key={item.id} id={`trigger-${item.id}`} tabIndex={-1} className="rounded-lg border p-3.5 space-y-3 min-w-0 scroll-mt-20" style={border}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold text-sm break-all">{showHiddenChars(String(item.settings.name))}</h3>
             <div className="flex flex-wrap gap-2">

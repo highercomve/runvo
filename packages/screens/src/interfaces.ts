@@ -244,9 +244,51 @@ export interface SignInScreen extends Screen<{ done: boolean; link?: string; pro
   resize(columns: number, rows: number): void;
   shown: AsyncIterable<Uint8Array>;
 }
-export interface SetupScreen extends Screen<{ steps: { name: string; state: "done" | "now" | "later" | "skipped" }[]; problem?: string }> {
-  next(answers: Record<string, unknown>): Promise<void>;
+export type SetupStep = "repository" | "work" | "checks" | "models" | "notifications" | "summary";
+export type SetupDraftStore = { get(): string | undefined; set(value: string): void };
+export type SetupDestination = "trusted" | "connection" | "secret" | "login" | "models" | "notifications";
+export type SetupChangeView = Omit<api.SetupChange, "id"> & {
+  label: string;
+  statusText: string;
+  pipeline?: c.PipelineId;
+  trigger?: c.TriggerId;
+};
+export type SetupScreenState = {
+  inventory: Loaded<api.SetupState>;
+  step: SetupStep;
+  steps: { id: SetupStep; name: string; question: string; state: "Done" | "Now" | "Missing" | "To do" }[];
+  choices: api.SetupChoices;
+  credentials: NonNullable<api.SetupChoices["credentials"]>[];
+  models: string[];
+  needs: { detail: string; destination: SetupDestination; label: string }[];
+  gitLab: boolean;
+  browserEnabled: boolean;
+  canStartFix: boolean;
+  canAddCheck: Record<"checks" | "validationChecks", boolean>;
+  unchanged: boolean;
+  looked: boolean;
+  /** Runvo looks only at repositories on the trusted list. */
+  trusted: boolean;
+  busy?: "look" | "preview" | "save";
+  problems: string[];
+  preview?: api.SetupSave;
+  saved?: api.SetupSave;
+  changes: SetupChangeView[];
+  webhook?: api.SetupWebhook;
+};
+export interface SetupScreen extends Screen<SetupScreenState> {
+  edit(answers: api.SetupChoices): void;
+  togglePipeline(role: api.SetupPipeline, on: boolean): void;
+  toggleNotice(channel: "telegram" | "browser", ending: api.SetupEnding, on: boolean): void;
+  go(step: SetupStep): Promise<void>;
+  next(): Promise<void>;
   skip(): void;
+  look(): Promise<void>;
+  save(): Promise<void>;
+  /** The page may go away: also keep the commands that the server hasn't answered for yet. */
+  leave(): void;
+  addCheck(field: "checks" | "validationChecks"): void;
+  editCheck(field: "checks" | "validationChecks", index: number, change?: Partial<NonNullable<api.SetupChoices["checks"]>[number]>): void;
 }
 
 /** The words and colours for states, the same everywhere: "unclear", never "lost". */

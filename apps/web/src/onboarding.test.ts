@@ -199,9 +199,11 @@ for (const width of [1200, 390]) {
         await page.getByRole("button", { name: "Runvo home" }).click();
         await page.getByText("1 of 3 done").waitFor();
 
-        // Make first project in place (stays on home page).
+        // Create the first project, then return from its setup.
         await page.getByLabel("First project name").fill("My first project");
         await page.getByRole("button", { name: "Create project" }).click();
+        await page.waitForURL(`**/projects/${p1}/setup`);
+        await page.getByRole("button", { name: "Runvo home" }).click();
         await page.getByText("2 of 3 done").waitFor();
         await page.waitForTimeout(200);
         await page.screenshot({ path: join(shots, `onboarding-${width}-${colorScheme}-2-project-done.png`), fullPage: true });

@@ -12,6 +12,7 @@ export function HomePage({
   client,
   device,
   onOpenProject,
+  onSetupProject,
   onOpenRun,
   onOpenKeys,
   onOpenSecrets,
@@ -20,6 +21,7 @@ export function HomePage({
 }: {
   client: Client;
   device: Device;
+  onSetupProject: (id: c.ProjectId) => void;
   onOpenProject: (id: c.ProjectId) => void;
   onOpenRun: (id: c.RunId, step?: c.StepName) => void;
   onOpenKeys: () => void;
@@ -62,7 +64,7 @@ export function HomePage({
       const result = await client.call("project.save", { name: trimmed });
       if (result.ok) {
         setNewName("");
-        onOpenProject(result.value.id);
+        onSetupProject(result.value.id);
       } else {
         setProblems(result.problems);
       }
@@ -81,6 +83,7 @@ export function HomePage({
       const result = await client.call("project.save", { name: trimmed });
       if (result.ok) {
         setFirstProjectName("");
+        onSetupProject(result.value.id);
       } else {
         setProblems(result.problems);
       }
