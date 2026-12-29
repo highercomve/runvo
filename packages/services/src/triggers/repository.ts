@@ -6,6 +6,7 @@ import {
   confirmPostingText,
   type EventProvider,
   exactJson,
+  type InputRule,
   id,
   inputsOf,
   isCommitSha,
@@ -70,6 +71,20 @@ export function configured(tx: ReadTx, kind: EventProvider, name: string) {
     .find((row) => row.removedAt === undefined);
 }
 
+export function repositoryTriggerSettings(tx: ReadTx, kind: EventProvider, raw: Record<string, unknown>, rules: Record<string, InputRule>, previousPaths?: unknown) {
+  const { rotate = false, ...value } = raw;
+  const { name, settings: schema } = providers[kind];
+  const parsed = schema.safeParse(value);
+  if (!parsed.success || typeof rotate !== "boolean") return refuse("invalid", `Check the ${kind === "github" ? "repository" : "project path"}, ${name} connection, filters and input mappings.`);
+  const settings = parsed.data;
+  if (!configured(tx, kind, settings.connection)) return refuse("invalid", `Choose a saved ${name} connection.`);
+  const previous = record(previousPaths);
+  if (Object.entries(settings.paths).some(([name, source]) => !Object.hasOwn(rules, name) && !(rotate && previous[name] === source))) {
+    return refuse("invalid", "Map only inputs that belong to this pipeline.");
+  }
+  return ok({ settings, rotate });
+}
+
 export function active(tx: ReadTx, triggerId: TriggerId) {
   const trigger = tx.table("triggers").get(triggerId);
   if (!trigger || !repositoryHook(trigger.kind) || !trigger.on || trigger.removedAt !== undefined) return undefined;
@@ -126,22 +141,16 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
 
   const hooks = {
     saveIn(tx: Tx, kind: EventProvider, who: Caller, { id: existing, pipeline: pipelineId, on, settings: raw }: Operations["trigger.save"]["in"]) {
-      const { rotate = false, ...value } = raw;
-      const { name, settings: schema } = providers[kind];
-      const parsed = schema.safeParse(value);
-      if (!parsed.success || typeof rotate !== "boolean") return refuse("invalid", `Check the ${kind === "github" ? "repository" : "project path"}, ${name} connection, filters and input mappings.`);
+      const { name } = providers[kind];
       if (!vault) return refuse("unavailable", "The master key is unavailable.");
-      const settings = parsed.data;
       const pipeline = tx.table("pipelines").get(pipelineId);
       if (!pipeline || pipeline.removedAt !== undefined || !projectOf(tx, pipeline.project)) return refuse("not_found", "There is no such pipeline.");
       const before = existing ? tx.table("triggers").get(existing) : undefined;
       if (existing && (!before || before.kind !== kind || before.pipeline !== pipelineId || before.removedAt !== undefined)) return refuse("not_found", `There is no such ${name} trigger.`);
-      if (!configured(tx, kind, settings.connection)) return refuse("invalid", `Choose a saved ${name} connection.`);
       const rules = tx.table("pipeline_versions").get(`${pipelineId}/${pipeline.version}`)?.compiled.pipeline.inputs ?? {};
-      const previous = record(before?.settings.paths);
-      if (Object.entries(settings.paths).some(([name, source]) => !Object.hasOwn(rules, name) && !(rotate && previous[name] === source))) {
-        return refuse("invalid", "Map only inputs that belong to this pipeline.");
-      }
+      const checked = repositoryTriggerSettings(tx, kind, raw, rules, before?.settings.paths);
+      if (!checked.ok) return checked;
+      const { settings, rotate } = checked.value;
       const triggerId = before?.id ?? id<"trigger">().parse(clock.newId());
       const credential = rotate || !before?.httpProof ? clock.secret() : undefined;
       const version = (before?.httpProof?.version ?? 0) + 1;

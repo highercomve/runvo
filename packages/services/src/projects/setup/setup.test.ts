@@ -1,10 +1,11 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { type Caller, id, pipelineText, type Result, refuse } from "@runvo/core";
 import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore, fakeVault } from "@runvo/fakes";
-import type { Tx } from "@runvo/ports";
+import type { Push, Tx } from "@runvo/ports";
 import { makeServices } from "../../index";
+import { sendPush } from "../../notifications";
 import { saveRun } from "../../runs/ending";
-import { addOwner, request, who } from "../../runs/world.test";
+import { addOwner, LOGIN, makeWorld, request, who } from "../../runs/world.test";
 import { suggestSetup } from "./look";
 import { pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
 import { syncHook } from "./webhook";
@@ -36,7 +37,11 @@ test("pipeline drafts compile and use the chosen repository and protected paths"
 });
 
 test("inspection suggestions come from the root markers and declared scripts", () => {
-  expect(suggestSetup(["package.json", "pnpm-lock.yaml"], { scripts: { test: "vitest" } })).toMatchObject({ image: "node:24", checks: [{ name: "test", command: "corepack pnpm test" }] });
+  expect(suggestSetup(["package.json", "pnpm-lock.yaml"], { scripts: { test: "vitest" } })).toEqual({
+    image: "node:24",
+    install: "corepack pnpm install --frozen-lockfile",
+    checks: [{ name: "test", command: "corepack pnpm test" }],
+  });
   expect(suggestSetup(["package.json", "yarn.lock", ".yarnrc.yml"], { scripts: { test: "vitest" } })).toMatchObject({
     install: "corepack yarn install --immutable",
     checks: [{ command: "corepack yarn test" }],
@@ -70,6 +75,13 @@ test("inspection suggestions come from the root markers and declared scripts", (
   });
   expect(suggestSetup(["deno.json"], undefined)).toMatchObject({ install: "deno install", checks: [{ name: "test", command: "deno test" }] });
   expect(suggestSetup(["Makefile"], undefined).checks).toEqual([{ name: "build", command: "make" }]);
+  expect(suggestSetup(["pom.xml"], undefined)).toEqual({
+    image: "maven:3-eclipse-temurin-21",
+    install: 'mvn -Dmaven.repo.local="$PWD/.git/runvo-maven" dependency:go-offline',
+    checks: [{ name: "test", command: 'mvn -Dmaven.repo.local="$PWD/.git/runvo-maven" test' }],
+  });
+  expect(suggestSetup(["build.gradle"], undefined).checks).toEqual([{ name: "test", command: "gradle test" }]);
+  expect(suggestSetup(["build.gradle.kts", "gradlew"], undefined).checks).toEqual([{ name: "test", command: "./gradlew test" }]);
   // Each of these was looked up on Docker Hub. Look a new one up too: denoland/deno has no tag "2".
   const markers = ["bun.lock", "deno.json", "package.json", "pytest.ini", "go.mod", "Cargo.toml", "build.zig", "composer.json", "Gemfile", "pom.xml", "build.gradle", "Makefile"];
   expect([...new Set(markers.map((name) => suggestSetup([name], undefined).image))]).toEqual([
@@ -145,6 +157,7 @@ test("preview and save agree, and repeating save keeps the pipeline versions, tr
   const before = store.everything();
   const proposed = take(await projects["project.setup_preview"](who, { project, choices }, request("preview")));
   expect(store.everything()).toEqual(before);
+  expect(proposed.permissions).toContain("Pipeline GitHub credential: Contents and Pull requests write");
   expect(proposed.permissions).toContain("GitHub connection: Webhooks write to install the webhook");
   expect(Object.keys(proposed.pipelines)).toEqual(["build", "validate", "fix"]);
   expect(proposed.triggers).toHaveLength(2);
@@ -407,13 +420,10 @@ test.each(["build", "validate", "fix"] as const)("a left-out pipeline is not mad
   expect(Object.keys(now.pipelines).sort()).toEqual([...pipelines].sort());
 });
 
-test("the saved validation trigger accepts new commits and refuses forks before checkout", async () => {
-  const {
-    ports: { store, clock },
-    services: { pipelines, projects, runs, triggers },
-    project,
-    choices,
-  } = await projectFixture();
+test("the saved validation trigger starts new commits, delivers a selected failure notice and refuses forks", async () => {
+  const { ports, services, project, choices } = await projectFixture();
+  const { store, clock, vault, backend } = ports;
+  const { pipelines, projects, starts, triggers } = services;
   const author = { id: 1, login: "author", type: "User" };
   const viewer = { id: 2, login: "viewer", type: "User" };
   let githubHead = "1".repeat(40);
@@ -438,7 +448,14 @@ test("the saved validation trigger accepts new commits and refuses forks before 
     if (path.endsWith("/pulls/42")) return Response.json({ head: { ref: "feature", sha: githubHead, repo: { id: source } }, base: { ref: "main" } });
     return Response.json({ id: 17, type: "User" });
   });
-  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const user = "user" in who.actor ? who.actor.user : undefined;
+  if (!user) throw Error("No owner.");
+  store.change((tx) => {
+    tx.table("settings").add({ id: "push_vapid", value: { publicKey: "test browser key", sealed: vault.seal(clock.secret(), "push_vapid", 1) } });
+    tx.table("push_subscriptions").add({ id: "browser", user, device: "browser", session: "session", endpoint: "https://push.example/device", p256dh: clock.secret(), auth: clock.secret() });
+  });
+  const { notifications } = take(await projects["project.setup"](who, { project }, request("defaults"))).choices;
+  take(await projects["project.setup_save"](who, { project, choices: { ...choices, notifications } }, request("save")));
   const hook = store.read((tx) => tx.table("triggers").find({ project, kind: "github" })[0]);
   if (!hook) throw Error("No validation trigger was saved.");
   let trigger = hook.id;
@@ -510,19 +527,54 @@ test("the saved validation trigger accepts new commits and refuses forks before 
   const pushed = await send("synchronize", next, "3862332101400000002");
   expect(pushed).toMatchObject({ state: "checking", ref: next, inputs: { commit: next } });
   if (!pushed) throw Error("No validation start was saved.");
-  const { compiled } = take(pipelines.compiled(pushed.pipeline));
-  const failed = store.change((tx) => {
-    const run = runs.create(tx, { ...pushed, tapped: true }, compiled, "trusted");
-    const row = tx.table("runs").get(run);
+  githubHead = next;
+  const launch = backend.launch;
+  backend.launch = async (spec) => {
+    const answer = await launch(spec);
+    if (spec.kind === "source_check") backend.say(spec.execution, JSON.stringify({ commit: next, onBranch: true }));
+    if (spec.kind === "source_check" || spec.kind === "checkout") backend.end(spec.execution, { success: true });
+    return answer;
+  };
+  const start = () => store.read((tx) => tx.table("start_requests").get(pushed.id));
+  for (let tick = 0; tick < 10 && start()?.state === "checking"; tick++) {
+    await starts.check(pushed.id);
+    clock.pass(1000);
+  }
+  expect(start()).toMatchObject({ state: "started", commit: next });
+  const failed = start()?.run;
+  if (!failed) throw Error("No validation run started.");
+  store.change((tx) => {
+    const row = tx.table("runs").get(failed);
     if (!row || !row.facts.attempts.some(({ step }) => step === "fetch")) throw Error("No validation fetch was started.");
     const attempts = row.facts.attempts.map((attempt) => (attempt.step === "fetch" ? { ...attempt, state: "succeeded" as const, output: JSON.stringify({ head: next, body: "" }) } : attempt));
     saveRun(tx, clock, row, { ...row, state: "failed", facts: { ...row.facts, attempts } });
-    return run;
   });
   expect(store.read((tx) => tx.table("start_requests").find({ follows: failed }))).toEqual([
     expect.objectContaining({ state: "pending", inputs: { pull_request: 42, commit: next, validated: true, validation_body: "" } }),
   ]);
-  githubHead = next;
+  const batch = store.read((tx) => tx.table("push_batches").find({ user })[0]);
+  expect(batch?.pending).toEqual([{ ended: failed, ending: "failed" }]);
+  if (!batch) throw Error("No browser notification was queued.");
+  const push: Push = {
+    makeKey: () => ({ publicKey: "test browser key", privateKey: clock.secret() }),
+    valid: () => true,
+    send: mock(async () => "sent" as const),
+  };
+  await sendPush({ ...ports, push }, batch.id, {
+    done: (work) => {
+      if (work) store.change(work);
+    },
+    again: (_, work) => {
+      if (work) store.change(work);
+    },
+  });
+  expect(push.send).toHaveBeenCalledTimes(1);
+  expect(push.send).toHaveBeenCalledWith(
+    expect.objectContaining({ endpoint: "https://push.example/device" }),
+    expect.objectContaining({ body: "Run failed", path: `/runs/${failed}` }),
+    expect.anything(),
+    expect.any(Number),
+  );
   source = 71;
   expect(await send("opened", next, "3862332101400000003")).toMatchObject({ state: "refused", problem: expect.stringContaining("forks") });
 });
@@ -600,7 +652,31 @@ test("an error saving a trigger rolls back the pipelines, trusted list, choices 
   expect(store.everything()).toEqual(before);
 });
 
-test("setup remembers declined triggers and keeps notification defaults live", async () => {
+test.each(["validate", "fix"] as const)("preview and save both reject an unmapped required input on an edited %s pipeline", async (role) => {
+  const {
+    ports: { store },
+    services: { projects, pipelines },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices: { ...choices, validationTrigger: false, fixTrigger: false } }, request("initial")));
+  const current = take(await projects["project.setup"](who, { project }, request("read"))).pipelines[role];
+  if (!current) throw Error("Missing pipeline.");
+  const head = take(await pipelines["pipeline.get"](who, { id: current.id }, request("head")));
+  const yaml = head.yaml.replace("inputs:\n", "inputs:\n  extra: { type: string, required: true }\n");
+  expect(yaml).not.toBe(head.yaml);
+  take(await pipelines["pipeline.save"](who, { project, id: current.id, basedOn: head.version, yaml }, request("add input")));
+  const before = store.everything();
+  const input = { project, choices: { validationTrigger: true, fixTrigger: true, merge: true } };
+  const preview = await projects["project.setup_preview"](who, input, request("preview"));
+  const saved = await projects["project.setup_save"](who, input, request("save"));
+  expect(saved).toMatchObject({ ok: false, problems: [{ text: 'Choose a value or source field for input "extra".' }] });
+  expect(preview).toEqual(saved);
+  expect(store.everything()).toEqual(before);
+});
+
+test("setup inherits omitted notification defaults and keeps explicitly saved defaults", async () => {
   const {
     ports: { store },
     services: { projects },
@@ -635,15 +711,19 @@ test("setup remembers declined triggers and keeps notification defaults live", a
   ).toEqual([]);
   take(await projects["project.setup_save"](who, { project, choices: {} }, request("repeat")));
   expect(store.read((tx) => tx.table("triggers").find({ project }))).toEqual([]);
-  const saved = take(await projects["project.setup_save"](who, { project, choices: { notifications: { telegram: ["succeeded"], browser: ["waiting"] } } }, request("browser only")));
-  expect(saved.changes.find(({ part }) => part === "telegram")?.status).toBe("unchanged");
+  const notices = { project, choices: { notifications: current.choices.notifications } };
+  const saved = take(await projects["project.setup_save"](who, notices, request("explicit notices")));
+  expect(saved.changes.find(({ part }) => part === "telegram")?.status).toBe("made");
+  expect(saved.changes.find(({ part }) => part === "browser")?.status).toBe("made");
   store.change((tx) => {
     const table = tx.table("telegram_bot");
     const bot = table.get("telegram");
     if (!bot) throw Error("No Telegram settings.");
     table.replace(bot, { ...bot, notices: ["failed"] });
   });
-  expect(take(await projects["project.setup"](who, { project }, request("new default"))).choices.notifications).toEqual({ telegram: ["failed"], browser: ["waiting"] });
+  expect(take(await projects["project.setup"](who, { project }, request("new default"))).choices.notifications).toEqual({ telegram: ["succeeded"], browser: ["failed", "waiting"] });
+  const repeated = take(await projects["project.setup_save"](who, notices, request("repeat explicit notices")));
+  expect(repeated.changes.filter(({ part }) => part === "telegram" || part === "browser").map(({ status }) => status)).toEqual(["unchanged", "unchanged"]);
 });
 
 test("builder edits leave the other pipelines on the selected base and accepting a proposal resumes setup updates", async () => {
@@ -786,6 +866,15 @@ test("setup reports each live prerequisite and rejects GitLab for these pipeline
     expect(detail.trim().length).toBeGreaterThan(0);
     expect(where).toContain(" → ");
   }
+  for (const role of ["build", "validate", "fix"] as const) {
+    expect(initial.needs.find(({ part }) => part === role)?.detail).toContain("GitHub owner account ID");
+    expect(initial.needs.find(({ part }) => part === role)?.detail).toContain("writing credential");
+  }
+  expect(initial.needs.find(({ part }) => part === "credentials")?.where).toContain("Settings → Connections and secrets");
+  expect(initial.needs.find(({ part }) => part === "credentials")?.where).toContain("Agents → Tools");
+  for (const channel of ["telegram", "browser"] as const) expect(initial.needs.find(({ part }) => part === channel)?.where).toBe("Settings → Notifications");
+  expect(initial.needs.find(({ part }) => part === "validationTrigger")?.where).toBe("Project → Validate a pull request → GitHub");
+  expect(initial.needs.find(({ part }) => part === "fixTrigger")?.where).toBe("Project → Fix a pull request → After another pipeline");
   expect(await projects["project.setup_look"](who, { project: other, repository: "https://gitlab.com/team/widget" }, request("GitLab"))).toMatchObject({
     ok: false,
     problems: [{ text: expect.stringContaining("GitLab merge requests are not supported") }],
@@ -861,6 +950,69 @@ test("one maker can build, two can check each other, and a third settles if ther
   expect(yaml).toMatch(/id: settle\n\s+type: agent\n\s+agent: "agy"/);
 });
 
+test("the sole maker builds and hears each council review in a fresh conversation", async () => {
+  const voices: { step: string; heard: string[] }[] = [];
+  const vault = fakeVault();
+  const commit = "1".repeat(40);
+  const world = makeWorld(
+    () => ({ success: true, output: commit }),
+    (runner) => ({
+      async launch(spec) {
+        const answer = await runner.launch(spec);
+        if (spec.kind === "source_check") world.runner.say(spec.execution, JSON.stringify({ commit, onBranch: true }));
+        if (spec.kind === "source_check" || spec.kind === "checkout") world.runner.end(spec.execution, { success: true });
+        return answer;
+      },
+    }),
+    vault,
+    (heard, step) => {
+      voices.push({ step, heard });
+      return { says: "Checked." };
+    },
+  );
+  addOwner(world);
+  world.store.change((tx) => {
+    const logins = tx.table("logins");
+    const login = logins.get(LOGIN);
+    if (!login) throw Error("No Claude login.");
+    logins.replace(login, { ...login, usage: { at: world.clock.now(), windows: [{ name: "Week", used: 0, counts: "all" }] } });
+  });
+  const program = world.live();
+  const { agents, connections, projects, starts } = program.services;
+  const project = take(await projects["project.save"](who, { name: "Widget" }, request("project"))).id;
+  take(await connections["secret.save"](who, { project, name: "GITHUB_TOKEN", value: world.clock.secret() }, request("secret")));
+  take(await agents["agent.save_model_list"](who, { name: "building", levels: [[{ agent: "claude", model: "opus" }]] }, request("models")));
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  const choices = { repository: "https://github.com/team/widget", ownerAccountId: 17, pipelines: ["build" as const] };
+  take(await projects["project.setup_save"](who, { project, choices }, request("setup")));
+  const build = take(await projects["project.setup"](who, { project }, request("state"))).pipelines.build;
+  if (!build) throw Error("Missing builder.");
+  const start = take(await starts["start.now"](who, { pipeline: build.id, inputs: { branch: "widget", title: "Widget", task: "Build the widget" } }, request("run")));
+  if (!start.checking) throw Error("The builder must check out the repository.");
+  const checking = start.checking;
+  const started = () => world.store.read((tx) => tx.table("start_requests").get(checking)?.run);
+  expect(
+    await world.pass(
+      30,
+      () => !!started(),
+      () => (started() ? undefined : starts.check(checking)),
+    ),
+  ).toBe(true);
+  const run = started();
+  if (!run) throw Error("No build started.");
+  world.boot(program);
+  expect(await world.pass(200, () => world.facts(run).state === "succeeded")).toBe(true);
+  const council = voices.filter(({ step }) => ["correctness", "security", "simplicity"].includes(step));
+  expect(council.map(({ step }) => step).sort()).toEqual(["correctness", "security", "simplicity"]);
+  for (const { heard } of council) expect(heard).toEqual([expect.stringContaining("Review the uncommitted change")]);
+  const maker = [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "agent" && /\/(build|correctness|security|simplicity)$/.test(spec.owner));
+  expect(maker).toHaveLength(4);
+  for (const { spec } of maker) {
+    expect(spec.agent?.agent).toBe("claude");
+    expect(spec.files.goOnWith).toBeUndefined();
+  }
+});
+
 test("an explicit council keeps its preferred makers and excludes whichever maker built the feature", async () => {
   const {
     services: { projects },
@@ -892,6 +1044,72 @@ test("an explicit council keeps its preferred makers and excludes whichever make
     expect(new Set(step.pick_from.flat().map(({ agent }) => agent))).toEqual(new Set(["claude", "codex", "agy"]));
   }
   expect(take(await projects["project.setup_save"](who, { project, choices }, request("again"))).changes.find(({ part }) => part === "build")?.status).toBe("unchanged");
+});
+
+test("setup names missing validation actions and the repository a retargeted trigger needs", async () => {
+  const {
+    ports: { store },
+    services: { projects, triggers },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const trigger = store.read((tx) => tx.table("triggers").find({ project, kind: "github" })[0]);
+  if (!trigger) throw Error("Missing validation trigger.");
+  const read = async () => take(await projects["project.setup"](who, { project }, request("state")));
+  const edit = async (settings: Record<string, unknown>) => take(await triggers["trigger.save"](who, { id: trigger.id, pipeline: trigger.pipeline, kind: "github", settings }, request("edit")));
+  const need = async () => (await read()).needs.find(({ part }) => part === "validationTrigger");
+  await edit({ ...trigger.settings, filter: { ...Object(trigger.settings.filter), actions: ["opened"] } });
+  expect(await need()).toMatchObject({ ready: false, detail: expect.stringContaining("updated") });
+  expect((await need())?.detail).not.toContain("Runs for opened");
+  await edit({ ...trigger.settings, repository: "owner/elsewhere" });
+  expect((await read()).triggers.validationTrigger?.settings.repository).toBe("owner/elsewhere");
+  expect(await need()).toMatchObject({ ready: false, detail: expect.stringContaining("owner/example") });
+  await edit({ ...trigger.settings, paths: { ...Object(trigger.settings.paths), commit: "pr.title" } });
+  expect(await need()).toMatchObject({ ready: false, detail: expect.stringContaining("commit") });
+});
+
+test("setup identifies what a manually changed follow-on trigger needs", async () => {
+  const {
+    ports: { store },
+    services: { projects, triggers },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices }, request("save")));
+  const trigger = store.read((tx) => tx.table("triggers").find({ project, kind: "run" })[0]);
+  const read = async () => take(await projects["project.setup"](who, { project }, request("state")));
+  const build = (await read()).pipelines.build;
+  if (!trigger || !build) throw Error("Missing setup.");
+  const edit = async (settings: Record<string, unknown>) => take(await triggers["trigger.save"](who, { id: trigger.id, pipeline: trigger.pipeline, kind: "run", settings }, request("edit")));
+  const need = async () => (await read()).needs.find(({ part }) => part === "fixTrigger");
+  await edit({ ...trigger.settings, source: build.id });
+  expect(await need()).toMatchObject({ ready: false, detail: expect.stringContaining("validation pipeline as the source") });
+  await edit({ ...trigger.settings, endings: ["succeeded"] });
+  expect(await need()).toMatchObject({ ready: false, detail: expect.stringContaining("Add failed") });
+  await edit({ ...trigger.settings, inputs: { ...Object(trigger.settings.inputs), validated: false } });
+  expect(await need()).toMatchObject({ ready: false, detail: expect.stringContaining("validated") });
+});
+
+test("setup reads independent choices from a hand-edited fixer", async () => {
+  const {
+    services: { projects, pipelines },
+    project,
+    choices,
+  } = await projectFixture();
+  mockGithub(async () => Response.json({ id: 17, type: "User" }));
+  take(await projects["project.setup_save"](who, { project, choices: { ...choices, install: "npm ci" } }, request("save")));
+  const read = async () => take(await projects["project.setup"](who, { project }, request("state")));
+  const fixer = (await read()).pipelines.fix;
+  if (!fixer) throw Error("Missing fixer.");
+  const head = take(await pipelines["pipeline.get"](who, { id: fixer.id }, request("head")));
+  take(await pipelines["pipeline.save"](who, { project, id: fixer.id, basedOn: head.version, yaml: head.yaml.replace("npm ci", "npm install") }, request("edit")));
+  expect(await read()).toMatchObject({
+    choices: { install: "npm ci" },
+    pipelines: { build: { choices: { install: "npm ci" } }, validate: { choices: { install: "npm ci" } }, fix: { edited: true, choices: { install: "npm install" } } },
+  });
 });
 
 test("setup reads hand edits and removed triggers from the live records", async () => {

@@ -89,7 +89,7 @@ function checksOf(role: SetupPipeline, recipe: Recipe) {
       ...(memory ? [`        resources: { memory: ${json(memory)} }`] : []),
       ...(readOnly ? ["        workspace: read_only"] : []),
       "        continue_on_error: true",
-      "        retry: 1",
+      ...(role === "validate" ? [] : ["        retry: 1"]),
       "        run: |-",
       block(command, 10),
     ].join("\n"),

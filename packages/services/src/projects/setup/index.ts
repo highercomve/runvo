@@ -1,5 +1,5 @@
 import { githubSettings, type SetupChange, type SetupChoices, type SetupNeed, type SetupPipeline, type SetupSave, type SetupState, setupChoices, setupEndings, setupPipelines } from "@runvo/api";
-import { accessRules, type Caller, id, ok, type ProjectId, type Result, readRunTrigger, refuse } from "@runvo/core";
+import { accessRules, type Caller, type InputRule, id, ok, type ProjectId, type Result, readRunTrigger, refuse } from "@runvo/core";
 import { type Ports, type ReadTx, type Row, responseObject, type Tx } from "@runvo/ports";
 import { modelListOf } from "../../agents/modelLists";
 import { knownSecretIn, openSecrets } from "../../connections";
@@ -10,7 +10,8 @@ import { listedRepo, trustedReposKey } from "../../starts/github-repository";
 import { changed } from "../../system";
 import { githubApi, githubRepository, githubRepositoryId } from "../../triggers/github-provider";
 import { numericId, record } from "../../triggers/provider";
-import { runTriggerLoops, saveRunTrigger } from "../../triggers/run";
+import { repositoryTriggerSettings } from "../../triggers/repository";
+import { missingTriggerInput, runTriggerLoops, saveRunTrigger } from "../../triggers/run";
 import { projectOf } from "..";
 import { lookAtRepository } from "./look";
 import { checkRecipe, makerNeed, pipelineChoices, pipelineNames, pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
@@ -23,6 +24,14 @@ const provider = "GitHub pull requests. GitLab merge requests are not supported.
 const triggerName = "Validate new pull request commits";
 const validationActions = ["opened", "reopened", "updated"];
 const validationPaths = { pull_request: "pr.number", commit: "commit", event_repository: "repository.url", event_body: "pr.body" };
+const fixInputs = { pull_request: { from: "inputs.pull_request" }, commit: { from: "steps.fetch.output.head" }, validation_body: { from: "steps.fetch.output.body" }, validated: true };
+const modelSettings = "Agents → Model lists";
+const connectionSettings = "Settings → Connections and secrets";
+const credentialSettings = connectionSettings + " → Secrets or Agents → Tools";
+const notificationSettings = "Settings → Notifications";
+const trustedRepositories = "Project → Repositories Runvo may use";
+const validationTriggerSettings = "Project → Validate a pull request → GitHub";
+const fixTriggerSettings = "Project → Fix a pull request → After another pipeline";
 const denied = () => refuse("not_allowed", "This project setup is unavailable to this caller.");
 const missing = () => refuse("not_found", "There is no such project.");
 const key = (project: ProjectId) => `project_setup:${project}`;
@@ -149,6 +158,7 @@ function inventory(tx: ReadTx, project: ProjectId, containsSecret: (text: string
   const buildChoices = read("build", build);
   const validationChoices = read("validate", validate);
   const fixChoices = read("fix", fix);
+  const pipelineSettings = { build: buildChoices, validate: validationChoices, fix: fixChoices };
   const live: SetupChoices = { ...fixChoices, ...buildChoices, ...validationChoices };
   if (validationChoices && Bun.deepEquals(live.checks, live.validationChecks)) delete live.validationChecks;
   const bot = tx.table("telegram_bot").get("telegram");
@@ -178,7 +188,49 @@ function inventory(tx: ReadTx, project: ProjectId, containsSecret: (text: string
       browser: projectNotices(tx, project, "browser") ?? ["failed", "waiting"],
     },
   });
-  return { defaults, active, repos, markers, triggerMarkers, build, validate, fix, validationTrigger, fixTrigger, validationAmbiguous: validation.ambiguous };
+  return { defaults, active, repos, markers, triggerMarkers, build, validate, fix, pipelineSettings, validationTrigger, fixTrigger, validationAmbiguous: validation.ambiguous };
+}
+
+function validationTriggerNeed(data: ReturnType<typeof inventory>) {
+  if (!data.validate?.row.on) return "Set up and enable the validation pipeline.";
+  if (data.validationAmbiguous) return "More than one trigger matches. Choose one to keep.";
+  if (!data.validationTrigger) return "Add a GitHub pull request trigger to the validation pipeline.";
+  if (!data.validationTrigger.on) return "Turn on the GitHub pull request trigger.";
+  const settings = githubSettings.safeParse(data.validationTrigger.settings).data;
+  if (!settings) return "Check the GitHub trigger's repository, connection, filters and input mappings.";
+  const url = data.validate.workspace?.repo ?? data.defaults.repository;
+  const origin = url && URL.parse(url)?.origin;
+  const repo = url && repositoryOf(url, origin || undefined);
+  const connection = data.active.find(({ name }) => name === settings.connection);
+  if (!connection) return "Choose an active GitHub connection for the trigger.";
+  if (repo && repo.ok && (settings.repository !== repo.value.name || connection.address !== repo.value.origin)) return `Set the trigger's repository and connection to match ${repo.value.url}.`;
+  const branch = data.validate.workspace?.ref ?? data.defaults.baseBranch;
+  if (settings.filter.baseBranch && settings.filter.baseBranch !== branch) return `Set the trigger to accept pull requests targeting ${branch}, the validator's base branch.`;
+  if (!settings.filter.kinds.includes("pr")) return "Add pull requests to the trigger's event kinds.";
+  if (settings.filter.commentBeginsWith) return "Remove the comment filter so the trigger accepts pull requests.";
+  const actions = settings.filter.actions;
+  const missing = ["opened", "updated"].filter((action) => actions && !actions.some((value) => value === action));
+  if (missing.length) return `Add the missing pull request actions to the trigger: ${missing.join(", ")}.`;
+  for (const [name, path] of Object.entries(validationPaths)) {
+    if (name === "event_repository" && settings.paths[name] === undefined) continue;
+    if (settings.paths[name] !== path) return `Map the trigger input "${name}" to "${path}".`;
+  }
+  return missingTriggerInput(data.validate.inputs, settings.paths);
+}
+
+function fixTriggerNeed(data: ReturnType<typeof inventory>) {
+  if (!data.fix?.row.on || !data.validate?.row.on) return "Set up and enable the validation and fixer pipelines.";
+  if (!data.fixTrigger) return "Add a run trigger to the fixer pipeline.";
+  if (!data.fixTrigger.on) return "Turn on the fixer's run trigger.";
+  const parsed = readRunTrigger(data.fixTrigger.settings);
+  if (!parsed.ok) return parsed.problems[0]?.text ?? "Check the fixer's run trigger settings.";
+  const { source, endings, inputs } = parsed.value;
+  if (source !== data.validate.row.id || data.fixTrigger.runSource !== source) return "Choose the validation pipeline as the source.";
+  if (!endings.includes("failed")) return "Add failed to the endings that start the fixer.";
+  for (const [name, binding] of Object.entries(fixInputs)) {
+    if (!Bun.deepEquals(inputs[name], binding)) return `Restore the fixer's trigger mapping for "${name}".`;
+  }
+  return missingTriggerInput(data.fix.inputs, inputs);
 }
 
 function writingSecret(tx: ReadTx, project: ProjectId, name: string) {
@@ -256,8 +308,8 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const ready = repo?.ok && listedRepo(repoEntry(tx, project, repo.value.url));
     const needs: SetupNeed[] = [];
     const need = (part: SetupNeed["part"], ready: boolean, detail: string, where: string) => needs.push({ part, ready, detail, where });
-    need("repository", !!ready, ready ? "This repository is trusted." : "Choose and verify a GitHub repository.", "Project → Trusted repositories");
-    need("connection", !!connection, connection ? connection.name : "Add an active GitHub connection for this repository.", "Settings → Connections");
+    need("repository", !!ready, ready ? "This repository is trusted." : "Choose and verify a GitHub repository.", trustedRepositories);
+    need("connection", !!connection, connection ? connection.name : "Add an active GitHub connection for this repository.", connectionSettings);
     const credential = writer(tx, project, choices, repo?.ok ? repo.value.host : undefined);
     const checkedInPipeline = !!repo?.ok && repo.value.origin !== "https://github.com" && !!credential.proof;
     const writing = !!choices.ownerAccountId && (credential.account === String(choices.ownerAccountId) || checkedInPipeline);
@@ -265,7 +317,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       "credentials",
       writing,
       writing ? (checkedInPipeline ? writePermissions + ". The pipeline checks the GitHub account before using the credential." : writePermissions) : ownerCredential,
-      "Settings → Secrets or Tool logins",
+      credentialSettings,
     );
     const modelLists = tx
       .table("model_lists")
@@ -275,7 +327,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const list = modelListOf(tx, choices.modelList);
     const makerNeeds = Object.fromEntries(choices.pipelines.map((role) => [role, makerNeed(role, choices, list)]));
     const missingMakers = [...new Set(Object.values(makerNeeds).filter(Boolean))];
-    need("models", !!list && missingMakers.length === 0, missingMakers.length ? missingMakers.join(" ") : (list?.name ?? "Choose a model list for the makers."), "Agents → Model lists");
+    need("models", !!list && missingMakers.length === 0, missingMakers.length ? missingMakers.join(" ") : (list?.name ?? "Choose a model list for the makers."), modelSettings);
     const pipelines: SetupState["pipelines"] = {};
     for (const role of setupPipelines) {
       const current = data[role];
@@ -288,60 +340,50 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           repository: current.workspace?.repo,
           connection: current.workspace?.connection,
           baseBranch: current.workspace?.ref,
+          choices: data.pipelineSettings[role],
         };
-      const needed = !current && makerNeeds[role];
-      need(
-        role,
-        current?.row.on === true,
-        current ? (edited ? "This pipeline has its own edits." : pipelineNames[role]) : needed || "Save this pipeline from project setup.",
-        needed ? "Agents → Model lists" : "Project → Pipelines",
-      );
+      const makers = makerNeeds[role];
+      const requirements = [!writing && ownerCredential, makers, !ready && "Verify a GitHub repository.", choices.connection && !connection && "Choose an active GitHub connection."].filter(Boolean);
+      const detail = current
+        ? !current.row.on
+          ? "Turn on this pipeline."
+          : edited
+            ? "This pipeline has its own edits."
+            : pipelineNames[role]
+        : requirements.join(" ") || "Save this pipeline from project setup.";
+      const where = current
+        ? "Project → Pipelines"
+        : [!writing && credentialSettings, makers && modelSettings, !ready && trustedRepositories, choices.connection && !connection && connectionSettings].filter(Boolean).join(". ") ||
+          "Project → Pipelines";
+      need(role, current?.row.on === true, detail, where);
     }
-    const validation = githubSettings.safeParse(data.validationTrigger?.settings).data;
-    const branch = data.validate?.workspace?.ref ?? choices.baseBranch;
-    const branchMatches = !validation?.filter.baseBranch || validation.filter.baseBranch === branch;
-    const receivesCommits = !!(
-      data.validationTrigger?.on &&
-      data.validate?.row.on &&
-      branchMatches &&
-      validation?.filter.kinds.includes("pr") &&
-      (validation.filter.actions ?? ["opened", "updated"]).includes("opened") &&
-      (validation.filter.actions ?? ["opened", "updated"]).includes("updated") &&
-      validation.paths.pull_request === "pr.number" &&
-      validation.paths.commit === "commit" &&
-      validation.paths.event_body === "pr.body"
-    );
-    const fix = data.fixTrigger && readRunTrigger(data.fixTrigger.settings);
-    const followsValidation = !!(
-      data.fixTrigger?.on &&
-      data.validate?.row.on &&
-      data.fix?.row.on &&
-      fix?.ok &&
-      fix.value.endings.includes("failed") &&
-      fix.value.source === data.validate.row.id &&
-      Bun.deepEquals(fix.value.inputs.commit, { from: "steps.fetch.output.head" })
-    );
+    const validationProblem = validationTriggerNeed(data);
+    const fixProblem = fixTriggerNeed(data);
     need(
       "validationTrigger",
-      receivesCommits,
-      branchMatches
-        ? "Runs for opened, reopened, and updated pull requests. Shared-account text may need the owner's confirmation."
-        : `Set the trigger to accept pull requests targeting ${branch}, the validator's base branch.`,
-      "Project → Triggers",
+      !validationProblem,
+      validationProblem ?? "Runs for matching pull requests on opening and on new commits. Shared-account text may need the owner's confirmation.",
+      validationTriggerSettings,
     );
-    need("fixTrigger", followsValidation, "Runs after a failed validation that checked a commit.", "Project → Triggers");
-    need("idea", data.build?.row.on === true, "Choose Build a feature when starting a run from an idea.", "Knowledge → Ideas");
-    const bot = tx.table("telegram_bot").get("telegram");
-    need("telegram", !!(bot?.on && bot.account), "Turn on Telegram and link an account to receive project notifications.", "Settings → Telegram");
-    const user = ownerOf(tx)?.id;
+    need("fixTrigger", !fixProblem, fixProblem ?? "Runs after a failed validation that checked a commit.", fixTriggerSettings);
     need(
-      "browser",
-      !!(user && tx.table("push_subscriptions").find({ user }, { limit: 1 }).length),
-      "Enable notifications on the browser that should receive them.",
-      "Settings → Browser notifications",
+      "idea",
+      data.build?.row.on === true,
+      data.build?.row.on ? "Choose Build a feature when starting a run from an idea." : "Set up and enable Build a feature to start it from an idea.",
+      "Project → Ideas",
     );
+    const bot = tx.table("telegram_bot").get("telegram");
+    need("telegram", !!(bot?.on && bot.account), "Turn on Telegram and link an account to receive project notifications.", notificationSettings);
+    const user = ownerOf(tx)?.id;
+    need("browser", !!(user && tx.table("push_subscriptions").find({ user }, { limit: 1 }).length), "Enable notifications on the browser that should receive them.", notificationSettings);
     const webhook = data.validationTrigger && hookView(ports, tx, data.validationTrigger);
-    need("webhook", webhook?.state === "connected", webhook?.reason ?? "GitHub sends pull request events to this address.", "GitHub → Repository settings → Webhooks");
+    need(
+      "webhook",
+      webhook?.state === "connected",
+      webhook?.reason ??
+        (webhook?.state === "pending" ? "Runvo is setting up the GitHub webhook." : webhook ? "GitHub sends pull request events to this address." : "Set up the GitHub validation trigger first."),
+      "GitHub → Repository settings → Webhooks",
+    );
     const names = [
       ...new Set(
         tx
@@ -410,7 +452,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     const hasSecret = knownSecretIn(tx, vault);
     const differs = (name: keyof SetupChoices) => !Bun.deepEquals(recipe[name], data.defaults[name]);
     const pipelines = { build: data.build?.row, validate: data.validate?.row, fix: data.fix?.row };
-    const usable = new Set<SetupPipeline>();
+    const usable = new Map<SetupPipeline, Record<string, InputRule>>();
     const markers = { ...data.markers };
     for (const role of setupPipelines) {
       const saved = data[role];
@@ -459,7 +501,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
           (role !== "validate" || Object.keys(validationPaths).every((input) => Object.hasOwn(saved.inputs, input))) &&
           (role !== "fix" || ["pull_request", "commit", "validation_body", "validated"].every((input) => Object.hasOwn(saved.inputs, input)))
         )
-          usable.add(role);
+          usable.set(role, saved.inputs);
         continue;
       }
       const needed = makerNeed(role, effective, effective.modelList === recipe.modelList ? list : modelListOf(tx, effective.modelList));
@@ -472,11 +514,11 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         report(role, "skipped", checked.problems[0]?.text, saved?.row.id);
         continue;
       }
-      if (!saved || saved.row.on) usable.add(role);
+      if (!saved || saved.row.on) usable.set(role, checked.value.compiled.pipeline.inputs ?? {});
       const status = !saved ? "made" : saved.yaml === draft.yaml ? "unchanged" : "changed";
       report(role, status, undefined, saved?.row.id);
       if (apply && status !== "unchanged") {
-        const result = checked.value(apply, who);
+        const result = checked.value.save(apply, who);
         if (!result.ok) throw new SetupRefusal(result);
         const row = apply.table("pipelines").get(result.value.id);
         if (!row) throw Error("The pipeline was not saved.");
@@ -495,9 +537,9 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       const prior = data[part];
       const on = recipe[part] && recipe.pipelines.includes(role) && (validation || recipe.pipelines.includes("validate"));
       const priorSettings = prior?.settings;
-      const { source: priorSource, ...fixSettings } = priorSettings ?? {};
+      const { source: _priorSource, ...fixSettings } = priorSettings ?? {};
       const priorSourceRow = prior?.runSource && tx.table("pipelines").get(prior.runSource);
-      const source = priorSourceRow && priorSourceRow.removedAt === undefined ? priorSource : data.validate?.row.id;
+      const source = priorSourceRow && priorSourceRow.removedAt === undefined ? priorSourceRow.id : data.validate?.row.id;
       const repositoryChanged = recipe.repository !== data.defaults.repository;
       const connectionChanged = recipe.connection !== data.defaults.connection;
       const branchChanged = recipe.baseBranch !== data.defaults.baseBranch;
@@ -516,12 +558,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
             ...fixSettings,
             ...(source !== undefined && { source }),
             endings: priorSettings?.endings ?? ["failed"],
-            inputs: priorSettings?.inputs ?? {
-              pull_request: { from: "inputs.pull_request" },
-              commit: { from: "steps.fetch.output.head" },
-              validation_body: { from: "steps.fetch.output.body" },
-              validated: true,
-            },
+            inputs: priorSettings?.inputs ?? fixInputs,
           };
       const trigger: SetupSave["triggers"][number] = {
         part,
@@ -531,7 +568,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         ...(!validation && settings.source === undefined && { sourcePipeline: "validate" as const }),
       };
       answer.triggers.push(trigger);
-      if (validation && on && data.validationAmbiguous) return report(part, "skipped", "More than one trigger matches. Choose one to keep in Project → Triggers.");
+      if (validation && on && data.validationAmbiguous) return report(part, "skipped", `More than one trigger matches. Choose one to keep in ${validationTriggerSettings}.`);
       if (!on && !prior) return report(part, "skipped", "Left out of setup.");
       if (on && (!usable.has(role) || (validation ? !connection : !usable.has("validate")))) {
         if (validation && prior?.on) {
@@ -540,12 +577,22 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         }
         return report(part, "skipped", "Set up the enabled pipelines and their connection first.", prior?.id);
       }
-      if (on && !validation && data.fix && data.validate && runTriggerLoops(tx, project, data.fix.row.id, data.validate.row.id, prior?.id))
+      if (on && !validation && data.fix && source && runTriggerLoops(tx, project, data.fix.row.id, source, prior?.id))
         return report(part, "skipped", "This trigger would make a loop between pipelines.", prior?.id);
       const oldWorkspace = data.validate?.workspace?.repo;
       const oldConnection = (oldWorkspace && URL.parse(oldWorkspace)?.origin) || (prior && configuredOrigin(tx, prior.settings.connection));
       const moveHook = !!(validation && prior && on && (prior.settings.repository !== settings.repository || (connectionChanged && oldConnection && oldConnection !== connection?.address)));
       const status = !prior ? "made" : !moveHook && prior.on === on && (!on || Bun.deepEquals(prior.settings, settings)) ? "unchanged" : "changed";
+      const rules = usable.get(role);
+      if (on && rules && status !== "unchanged") {
+        if (validation) {
+          if (!vault) throw new SetupRefusal(refuse("unavailable", "The master key is unavailable."));
+          const checked = repositoryTriggerSettings(tx, "github", settings, rules, priorSettings?.paths);
+          if (!checked.ok) throw new SetupRefusal(checked);
+        }
+        const missing = missingTriggerInput(rules, record(validation ? settings.paths : settings.inputs));
+        if (missing) throw new SetupRefusal(refuse("invalid", missing));
+      }
       report(part, status, undefined, prior?.id);
       if (validation && on) {
         webhookStatus = moveHook ? "changed" : prior ? "unchanged" : "made";
@@ -592,8 +639,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         continue;
       }
       const endings = [...new Set(recipe.notifications[channel])].sort();
-      const effective = [...new Set(data.defaults.notifications[channel])].sort();
-      const status = Bun.deepEquals(effective, endings) ? "unchanged" : before ? "changed" : "made";
+      const status = Bun.deepEquals(before, endings) ? "unchanged" : before ? "changed" : "made";
       report(channel, status);
       if (apply && status !== "unchanged") {
         saveProjectNotices(apply, project, channel, endings);
@@ -703,10 +749,9 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       const writing = !!recipe.ownerAccountId && (matched === String(recipe.ownerAccountId) || (enterprise && !!latestWriter.proof));
       return plan(tx, project, recipe, actual, who, input, writing, enterprise ? undefined : latestWriter.proof, apply);
     };
-    if (dry) return store.read(perform);
     if (all().system.standby() || all().system.locked()) return refuse("paused", "Go live and unlock Runvo before saving setup.");
     try {
-      return store.change((tx) => perform(tx, tx));
+      return dry ? store.read(perform) : store.change((tx) => perform(tx, tx));
     } catch (error) {
       if (error instanceof SetupRefusal) return error.answer;
       throw error;
