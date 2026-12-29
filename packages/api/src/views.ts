@@ -400,6 +400,12 @@ export interface Outputs {
   "notification.webhook_switch": null;
   "notification.webhook_delete": null;
   "notification.webhook_test": null;
+  "notification.telegram_status": c.TelegramSettings;
+  "notification.telegram_save": null;
+  "notification.telegram_switch": null;
+  "notification.telegram_remove": null;
+  "notification.telegram_unlink": null;
+  "notification.telegram_test": { name: string };
   "notification.status": { enabled: boolean; standby: boolean };
   "notification.prepare": { publicKey: string };
   "notification.enable": null;

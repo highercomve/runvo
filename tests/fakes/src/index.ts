@@ -5,4 +5,5 @@ export * from "./clock";
 export * from "./files";
 export * from "./runner";
 export * from "./store";
+export * from "./telegram";
 export * from "./vault";

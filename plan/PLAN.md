@@ -42,7 +42,7 @@ memories; importing skills from Git; chat attachments; API keys for agents.
 | Agent protocol | Our `AgentDriver` interface: ACP where it is native, the CLI's own stream elsewhere | One weak adapter can be replaced without touching the engine |
 | Docker | Engine API with Bun's `fetch` over the unix socket | Tested on Bun 1.3.5 with Engine 29. dockerode has stream problems reported on Bun |
 | Schedules | `croner` only to compute the next time | Timers in memory are lost on restart |
-| Telegram / Slack | grammY long polling / Slack Socket Mode (tested before M4b) | Neither needs a public URL |
+| Telegram / Slack | Telegram Bot API long polling with plain fetch (no grammY) / Slack Socket Mode (tested before M4b) | Neither needs a public URL |
 | Email | `imapflow` in, `nodemailer` out (*M0*) | Section 7 |
 | Passkeys | `@simplewebauthn/server` | Only for the option of section 9 |
 | Tests / lint | `bun test`, Playwright, Biome | |

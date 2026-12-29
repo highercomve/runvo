@@ -18,7 +18,24 @@ const browserAvailable = await chromium.launch().then(
 
 function appServer() {
   let enabled = false;
+  let bot = {
+    saved: false,
+    on: false,
+    standby: false,
+    development: false,
+    notices: ["failed", "unclear", "waiting"],
+    projects: "all" as "all" | string[],
+    account: undefined as { id: string; name: string } | undefined,
+  };
+  const project = "01900000-0000-7000-8000-000000000003";
   const writes: string[] = [];
+  const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  const encoder = new TextEncoder();
+  let number = 0;
+  const changed = () => {
+    number++;
+    for (const stream of streams) stream.enqueue(encoder.encode(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "system" })}\n\n`));
+  };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -27,8 +44,22 @@ function appServer() {
       const url = new URL(request.url);
       const ok = (value: unknown) => Response.json({ ok: true, value });
       switch (url.pathname) {
-        case "/api/live":
-          return new Response(new ReadableStream({ start: (stream) => stream.enqueue(new TextEncoder().encode(": open\n\n")) }), { headers: { "content-type": "text/event-stream" } });
+        case "/api/live": {
+          let current: ReadableStreamDefaultController<Uint8Array>;
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(stream) {
+                current = stream;
+                streams.add(stream);
+                stream.enqueue(encoder.encode(": open\n\n"));
+              },
+              cancel() {
+                streams.delete(current);
+              },
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        }
         case "/api/system.status":
           return ok({ version: "1", api: 1, needsSetUp: false, signedIn: true, problems: [] });
         case "/api/person.me":
@@ -37,6 +68,32 @@ function appServer() {
           const focus = new URLSearchParams(url.search).get("input")?.includes(ask);
           return ok({ items: focus ? [{ id: ask, kind: "question", title: "build", text: "Which branch?", basis: "basis" }] : [] });
         }
+        case "/api/project.list":
+          return ok([{ id: project, name: "Build project", paused: false, running: 0, asks: 0 }]);
+        case "/api/notification.telegram_status":
+          return ok(bot);
+        case "/api/notification.telegram_save": {
+          const { input } = await request.json();
+          bot = { ...bot, saved: true, on: true, notices: input.notices, projects: input.projects };
+          changed();
+          return ok(null);
+        }
+        case "/api/notification.telegram_test":
+          return ok({ name: "runvo_test_bot" });
+        case "/api/notification.telegram_switch":
+          bot = { ...bot, on: (await request.json()).input.on };
+          changed();
+          return ok(null);
+        case "/api/notification.telegram_remove":
+          bot = { ...bot, saved: false, on: false, account: undefined };
+          changed();
+          return ok(null);
+        case "/api/notification.telegram_unlink":
+          bot = { ...bot, account: undefined };
+          changed();
+          return ok(null);
+        case "/api/person.pair":
+          return ok({ code: "fixture-code", until: Date.now() + 600_000 });
         case "/api/notification.status":
           return ok({ enabled, standby: false });
         case "/api/notification.prepare":
@@ -61,7 +118,16 @@ function appServer() {
       }
     },
   });
-  return { server, writes, inbox: new URL("/inbox", server.url).href };
+  return {
+    server,
+    writes,
+    inbox: new URL("/inbox", server.url).href,
+    notifications: new URL("/notifications", server.url).href,
+    paired: () => {
+      bot = { ...bot, account: { id: "7304", name: "Sam" } };
+      changed();
+    },
+  };
 }
 
 test.skipIf(!browserAvailable)("Inbox notifications ask permission after a tap, send a test, and turn off on this device", async () => {
@@ -231,3 +297,44 @@ test("push worker displays a tagged notification and reuses an open window or op
   expect(opened).toEqual([origin + path]);
   expect(closed).toBe(3);
 });
+
+for (const width of [360, 1400]) {
+  test.skipIf(!browserAvailable)(`Telegram settings fit ${width}px and work by keyboard`, async () => {
+    const app = appServer();
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width, height: 850 } });
+      page.setDefaultTimeout(4000);
+      await page.goto(app.notifications);
+      const panel = page.getByRole("region", { name: "Telegram" });
+      await panel.getByText("Telegram is off.").waitFor();
+      expect(await panel.getByRole("checkbox", { name: "Run succeeded" }).isChecked()).toBe(false);
+      await panel.getByLabel("Bot token", { exact: true }).focus();
+      await page.keyboard.insertText("fixture-value");
+      expect(await panel.getByLabel("Bot token", { exact: true }).getAttribute("type")).toBe("password");
+      await panel.getByRole("checkbox", { name: "Run succeeded" }).press("Space");
+      await panel.getByRole("checkbox", { name: "All projects" }).press("Space");
+      await panel.getByRole("checkbox", { name: "Build project" }).press("Space");
+      await panel.getByRole("button", { name: "Save Telegram settings" }).press("Enter");
+      await panel.getByText("Telegram is on.").waitFor();
+      expect(await panel.getByLabel("Replace bot token").inputValue()).toBe("");
+      expect(await panel.getByRole("checkbox", { name: "Build project" }).isChecked()).toBe(true);
+      await panel.getByRole("button", { name: "Test", exact: true }).press("Enter");
+      await panel.getByText("Connected to runvo_test_bot.").waitFor();
+      await panel.getByRole("button", { name: "Get pairing code" }).press("Enter");
+      await panel.getByText("fixture-code", { exact: true }).waitFor();
+      app.paired();
+      await panel.getByText("Linked to Sam (ID 7304).").waitFor();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await panel.getByRole("button", { name: "Unlink" }).press("Enter");
+      await panel.getByRole("button", { name: "Get pairing code" }).waitFor();
+      await panel.getByRole("button", { name: "Turn off Telegram" }).press("Enter");
+      await panel.getByText("Telegram is off.").waitFor();
+      await panel.getByRole("button", { name: "Remove bot" }).press("Enter");
+      await panel.getByLabel("Bot token", { exact: true }).waitFor();
+    } finally {
+      await browser.close();
+      app.server.stop(true);
+    }
+  });
+}

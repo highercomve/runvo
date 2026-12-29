@@ -1,4 +1,4 @@
-import type { AskId, RunId, Time } from "./base";
+import type { AskId, ProjectId, RunId, Time } from "./base";
 
 export type AskKind = "approval" | "question" | "permission" | "work_limit" | "finish" | "knowledge" | "start" | "sign_in" | "quota_switch" | "model_pick" | "tool_busy" | "unclear";
 export type PushSubscription = { endpoint: string; p256dh: string; auth: string };
@@ -33,4 +33,17 @@ export type WebhookMessage = {
   project: string;
   state: WebhookEnding | "waiting" | "test";
   at: Time;
+};
+
+export const telegramNotices = ["failed", "unclear", "waiting", "succeeded"] as const;
+export type TelegramNotice = (typeof telegramNotices)[number];
+export type TelegramPreferences = { projects: "all" | ProjectId[]; notices: TelegramNotice[] };
+export type TelegramSettings = TelegramPreferences & {
+  saved: boolean;
+  on: boolean;
+  standby: boolean;
+  development: boolean;
+  account?: { id: string; name: string };
+  problem?: string;
+  delivery?: string;
 };

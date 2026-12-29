@@ -16,6 +16,7 @@ export function HomePage({
   onOpenKeys,
   onOpenSecrets,
   onOpenRecovery,
+  onOpenNotifications,
 }: {
   client: Client;
   device: Device;
@@ -24,6 +25,7 @@ export function HomePage({
   onOpenKeys: () => void;
   onOpenSecrets: () => void;
   onOpenRecovery: () => void;
+  onOpenNotifications: () => void;
 }) {
   const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
   const running = useWatch(() => client.watch("run.list", { state: "running" }), [client]);
@@ -228,6 +230,9 @@ export function HomePage({
         </Link>
         <button type="button" className="btn text-sm min-h-11" onClick={onOpenKeys}>
           Keys for programs
+        </button>
+        <button type="button" className="btn text-sm min-h-11" onClick={onOpenNotifications}>
+          Notifications
         </button>
         {showGettingStartedToggle ? (
           <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>

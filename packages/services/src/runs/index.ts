@@ -4,6 +4,7 @@ import { activityId } from "../agents/line";
 import { modelOffered } from "../agents/steps";
 import { explainerMask, maskRunText } from "../connections";
 import type { Make, Runs } from "../interfaces";
+import { telegramChange } from "../notifications/telegram/decisions";
 import { allowsPipeline, ownerOf } from "../people";
 import { unfinished } from "../projects";
 import { queueKeyOf } from "../queue";
@@ -195,9 +196,11 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         if (current && !all().system.locked() && !all().system.standby())
           await refreshQuotaChoice(ports, current.row, current.attempt, () => !!wanted() && !all().system.locked() && !all().system.standby());
       }
-      const pressed = store.change((tx) => {
+      const pressed = telegramChange(store, clock, who, request, "run.press", id, (tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
+        if (who.entry === "telegram" && button === "stop_run" && (!unfinished(row.state) || basis !== String(row.facts.basis)))
+          return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
         if (row.facts.spaceReleasedAt !== undefined && (button.startsWith("restart_") || button.startsWith("resume_")))
           return refuse("not_allowed", "This run's saved files were released to free up space. You can start the pipeline as a new run.");
         if (button === "explain_failure" || button === "stop_explanation") {
