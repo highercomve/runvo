@@ -260,6 +260,7 @@ export interface Tables {
     logOver: boolean;
     logMissing?: string;
     disposition?: "saved" | "dropped";
+    reuseCandidates?: FileId[];
     /** Container and network are gone. */
     cleaned: boolean;
     /** The step's own files are gone too. */
@@ -276,7 +277,18 @@ export interface Tables {
     end?: Time;
   };
   /** Runs. Published files of a step; a published one never changes. */
-  generations: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; state: "publishing" | "published" | "taken_back" | "removing" | "removed"; hash?: string; at: Time };
+  generations: {
+    id: FileId;
+    run: RunId;
+    step: StepName;
+    execution: ExecutionId;
+    state: "publishing" | "published" | "taken_back" | "removing" | "removed";
+    hash?: string;
+    at: Time;
+    lower?: FileId;
+    layer?: FileId;
+    reuse?: { project: ProjectId; pipeline: PipelineId; key: string; bytes: number; lastUsed: Time; savedAt: Time; usedBy: RunId[]; retired?: true };
+  };
   /** Runs. What may still need a folder. */
   pins: { id: string; run: RunId; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
   /** Runs */

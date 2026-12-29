@@ -44,6 +44,7 @@ export type Attempt = {
   failedAfterPublish?: string;
   resumeUntil?: Time;
   resumeFrom?: AttemptId;
+  refreshReuse?: true;
   filesReleased?: boolean;
   keptFiles?: boolean;
   releaseWhenUnused?: boolean;
@@ -91,7 +92,7 @@ export type RunEvent =
   | { is: "publishing"; attempt: AttemptId }
   | { is: "publish_failed"; attempt: AttemptId; reason: string }
   /** The log and result are durable. `files` is the generation reserved by `publishing`. */
-  | { is: "saved"; attempt: AttemptId; output: string; files?: FileId }
+  | { is: "saved"; attempt: AttemptId; output: string; files?: FileId; note?: string }
   | { is: "not_saved"; attempt: AttemptId; reason: string }
   | { is: "model_login_ready"; attempt: AttemptId }
   | { is: "model_picked"; attempt: AttemptId; at: Time; pick: ModelPick }

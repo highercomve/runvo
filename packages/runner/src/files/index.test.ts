@@ -7,6 +7,7 @@ import { launchSpec } from "@runvo/protocol";
 import type { RunnerSettings, StartHelper } from "../interfaces";
 import { makeContainers } from "../start/containers";
 import { Refused } from "../start/docker";
+import { helperCommand } from "./helper";
 import { makeStepFiles } from "./index";
 import * as tree from "./tree";
 
@@ -53,6 +54,19 @@ function launch(execution = executionId()) {
     limits: { seconds: 10, cpu: 1, memoryMb: 128, diskMb: 1, logMb: 1 },
   });
 }
+
+test("a reuse wildcard refuses symlinks even when an ordinary file matches", async () => {
+  await writeFile(join(root, "bun.lock"), "locked");
+  for (const target of ["bun.lock", "missing"]) {
+    const link = join(root, "other.lock");
+    await symlink(target, link);
+    const command = helperCommand("reuse", 1000, ["*.lock"]);
+    const run = Bun.spawnSync(command.map((arg, index) => (index === 2 ? arg.replaceAll("/source", root) : arg)));
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout.toString().trim()).toBe('"other.lock"');
+    await unlink(link);
+  }
+});
 
 async function prepareNext(files: ReturnType<typeof makeStepFiles>, from: ReturnType<typeof fileId>) {
   const spec = launch();
@@ -151,6 +165,95 @@ async function publishedInput() {
   await writeFile(join(workspace, "data"), "published");
   return file;
 }
+
+test("reuse publication keeps one upper without keeping the installer's input", async () => {
+  const { server, configured } = volumeServer();
+  const files = makeStepFiles(configured, async ({ command }) => {
+    const result = command[3] === "scan" ? "9 2" : command[3] === "delta" ? "1 1" : command[3] === "probe" ? "" : hash;
+    return { code: 0, output: `${result}\nRUNVO_FILES_DONE` };
+  });
+  try {
+    const project = id<"project">().parse(Bun.randomUUIDv7());
+    const install = async (name: string) => {
+      const input = await publishedInput();
+      const spec = launch();
+      spec.files.from = input;
+      spec.reuse = { project, trusted: true, definition: "install", candidates: {}, files: ["data"] };
+      expect(await files.prepare(spec, [])).toMatchObject({ ok: true, value: { mounts: expect.arrayContaining([expect.objectContaining({ at: "/runvo", readOnly: true })]) } });
+      const base = join(root, "attempts", spec.execution);
+      await writeFile(join(base, "results", "output"), "");
+      expect(await files.collect(spec.execution)).toMatchObject({ ok: false, problems: [{ text: "A step with reuse cannot write output or artifacts." }] });
+      await unlink(join(base, "results", "output"));
+      await writeFile(join(base, "copy", "upper", "package"), name);
+      await files.sync(spec.execution);
+      return { input, spec, file: fileId() };
+    };
+    const first = await install("first");
+    const second = await install("second");
+    const saved = await files.publish(first.spec.execution, first.file, {});
+    if (!saved.ok || !saved.value.reuse || !("key" in saved.value.reuse)) throw new Error("The first install did not save a layer.");
+    const source = id<"file">().parse(first.spec.execution);
+    const candidates = { [saved.value.reuse.key]: source };
+    const losing = await files.publish(second.spec.execution, second.file, candidates);
+    expect(losing).toMatchObject({ ok: true, value: { reuse: { from: source, installed: true } } });
+    expect(await files.publish(second.spec.execution, second.file, candidates)).toEqual(losing);
+    await expect(access(join(root, "generations", second.file, "upper"))).rejects.toMatchObject({ code: "ENOENT" });
+    const upper = join(root, "generations", source, "upper", "package");
+    await files.remove({ files: [first.input, first.file, source] });
+    expect(await files.hasWorkspace(first.input)).toBe(false);
+    expect(await readFile(upper, "utf8")).toBe("first");
+    await files.remove({ files: [second.file] });
+    await expect(access(upper)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("reuse in a first step names the file that is missing", async () => {
+  const { server, configured } = volumeServer();
+  try {
+    const spec = launch();
+    spec.reuse = { project: id<"project">().parse(Bun.randomUUIDv7()), definition: "install", files: ["bun.lock"], trusted: true, candidates: {} };
+    expect(
+      await makeStepFiles(configured, async () => {
+        throw new Error("Unexpected helper");
+      }).prepare(spec, []),
+    ).toMatchObject({ ok: false, problems: [{ text: 'Reuse file or pattern "bun.lock" did not match a file.' }] });
+  } finally {
+    server.stop(true);
+  }
+});
+
+test("a slow reuse hash pins its input and lets unrelated work prepare", async () => {
+  const { server, configured } = volumeServer();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const files = makeStepFiles(configured, async ({ command }) => {
+    if (command[3] === "reuse") {
+      started.resolve();
+      await finish.promise;
+      return { code: 7, output: '"bun.lock"' };
+    }
+    throw new Error("Unexpected helper");
+  });
+  try {
+    const spec = launch();
+    const input = await publishedInput();
+    spec.files.from = input;
+    spec.reuse = { project: id<"project">().parse(Bun.randomUUIDv7()), definition: "install", files: ["bun.lock"], trusted: true, candidates: {} };
+    const preparing = files.prepare(spec, []);
+    await started.promise;
+    expect((await files.prepare(launch(), [])).ok).toBe(true);
+    await files.remove({ files: [input] });
+    expect(await files.hasWorkspace(input)).toBe(true);
+    finish.resolve();
+    expect(await preparing).toMatchObject({ ok: false, problems: [{ code: "not_found" }] });
+    expect(await files.hasWorkspace(input)).toBe(false);
+  } finally {
+    finish.resolve();
+    server.stop(true);
+  }
+}, 2000);
 
 test("an explicit read-only workspace mounts the published input without copying its files", async () => {
   const spec = launch();
@@ -931,4 +1034,211 @@ dockerTest(
     });
   },
   30_000,
+);
+
+async function reuseLayers(
+  work: (fixture: {
+    checkout(lock?: string, name?: string, source?: string): Promise<ReturnType<typeof fileId>>;
+    install(input: ReturnType<typeof fileId>, candidates?: Record<string, ReturnType<typeof fileId>>): ReturnType<typeof launch> & { reuse: NonNullable<ReturnType<typeof launch>["reuse"]> };
+    run(spec: ReturnType<typeof launch>, command: string): Promise<void>;
+    save(
+      spec: ReturnType<typeof launch>,
+      as?: ReturnType<typeof fileId>,
+      candidates?: Record<string, ReturnType<typeof fileId>>,
+    ): Promise<{ file: ReturnType<typeof fileId>; key?: string; layer?: ReturnType<typeof fileId> }>;
+    files: ReturnType<typeof makeStepFiles>;
+  }) => Promise<void>,
+) {
+  await withDocker(async () => {
+    const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
+    const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+    const files = makeStepFiles(configured, helper);
+    const project = id<"project">().parse(Bun.randomUUIDv7());
+    const checkout = async (lock = "locked", name = "bun.lock", source = "first") => {
+      const spec = launch();
+      const generation = fileId();
+      expect((await files.prepare(spec, [])).ok).toBe(true);
+      const workspace = join(root, "attempts", spec.execution, "copy", "workspace");
+      await writeFile(join(workspace, name), lock);
+      await writeFile(join(workspace, "source"), source);
+      expect((await files.publish(spec.execution, generation)).ok).toBe(true);
+      return generation;
+    };
+    const install = (input: ReturnType<typeof fileId>, candidates = {}) => {
+      const spec = launch();
+      spec.files.from = input;
+      spec.limits.diskMb = 10;
+      spec.script = "install dependencies";
+      return { ...spec, reuse: { project, definition: "install definition", files: ["*.lock"], trusted: true, candidates } };
+    };
+    const run = async (spec: ReturnType<typeof launch>, command: string) => {
+      const prepared = await files.prepare(spec, []);
+      if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
+      expect(prepared.value.reused).toBeUndefined();
+      expect(await helper({ mounts: prepared.value.mounts, command: ["sh", "-ec", command], seconds: 20 })).toMatchObject({ code: 0 });
+      await files.sync(spec.execution);
+    };
+    const save = async (spec: ReturnType<typeof launch>, file = fileId(), candidates = {}) => {
+      const published = await files.publish(spec.execution, file, spec.reuse ? candidates : undefined);
+      if (!published.ok) throw new Error(published.problems[0]?.text);
+      const reuse = published.value.reuse;
+      return { file, ...(reuse && ("key" in reuse ? { key: reuse.key, layer: id<"file">().parse(spec.execution) } : { layer: reuse.from })) };
+    };
+    await work({ checkout, install, run, save, files });
+  });
+}
+
+dockerTest(
+  "reuse mounts the saved layer over a fresh checkout, adds at most 1 MB and isolates package edits",
+  async () => {
+    await reuseLayers(async ({ checkout, install, run, save, files }) => {
+      const firstInput = await checkout();
+      const first = install(firstInput);
+      await run(first, "cd /workspace; mkdir node_modules; dd if=/dev/zero of=node_modules/large bs=1000000 count=4; echo original > node_modules/package");
+      const saved = await save(first);
+      if (!saved.key || !saved.layer) throw new Error("Install did not save a key.");
+      const candidates = { [saved.key]: saved.layer };
+      await files.remove({ files: [saved.file, firstInput] });
+      expect(await files.hasWorkspace(firstInput)).toBe(false);
+      const allocated = () => Number(Bun.spawnSync(["du", "-sx", "-B1", root]).stdout.toString().split(/\s/)[0]);
+      const before = allocated();
+      expect(before).toBeGreaterThan(4_000_000);
+      const second = install(await checkout("locked", "bun.lock", "second"), candidates);
+      expect(await files.prepare(second, [])).toMatchObject({ ok: true, value: { reused: true, mounts: [] } });
+      const reused = (await save(second)).file;
+      expect(allocated() - before).toBeLessThanOrEqual(1_000_000);
+      const edit = launch();
+      edit.files.from = reused;
+      edit.limits.diskMb = 10;
+      await run(edit, 'cd /workspace; test "$(cat source)" = second; test "$(cat node_modules/package)" = original; echo edited > node_modules/package');
+      const changed = await save(edit);
+      const observer = launch();
+      observer.limits.diskMb = 10;
+      observer.files = { from: changed.file, readOnly: true, siblings: { original: reused } };
+      await run(
+        observer,
+        'test "$(cat /workspace/node_modules/package)" = edited; test "$(cat /siblings/original/node_modules/package)" = original; if touch /siblings/original/node_modules/extra; then exit 1; fi',
+      );
+      expect(await readFile(join(root, "generations", saved.layer, "upper", "node_modules", "package"), "utf8")).toBe("original\n");
+    });
+  },
+  60_000,
+);
+
+dockerTest(
+  "reuse misses when a key component changes and reports a missing glob",
+  async () => {
+    await reuseLayers(async ({ checkout, install, run, save, files }) => {
+      const input = await checkout();
+      const original = install(input);
+      await run(original, "echo dependency > /workspace/dependency");
+      const saved = await save(original);
+      if (!saved.key || !saved.layer) throw new Error("Install did not save a key.");
+      const candidates = { [saved.key]: saved.layer };
+      const same = () => install(input, candidates);
+      const variants = [
+        install(await checkout("changed"), candidates),
+        install(await checkout("locked", "renamed.lock"), candidates),
+        { ...same(), image: `test@sha256:${"b".repeat(64)}` },
+        { ...same(), script: "different script" },
+        { ...same(), env: { MODE: "different" } },
+        { ...same(), limits: { ...original.limits, cpu: 2 } },
+        { ...same(), reuse: { ...original.reuse, candidates, project: id<"project">().parse(Bun.randomUUIDv7()) } },
+        { ...same(), reuse: { ...original.reuse, candidates, trusted: false } },
+        { ...same(), reuse: { ...original.reuse, candidates, definition: "changed definition" } },
+      ];
+      for (const step of variants) {
+        await run(step, "test ! -e /workspace/dependency; echo changed > /workspace/dependency");
+        expect((await save(step)).key).not.toBe(saved.key);
+      }
+      const missing = install(await checkout("locked", "other.txt"), candidates);
+      expect(await files.prepare(missing, [])).toMatchObject({ ok: false, problems: [{ text: 'Reuse file or pattern "*.lock" did not match a file.' }] });
+    });
+  },
+  90_000,
+);
+
+dockerTest(
+  "attaching a reused upper compacts a long stack without dropping workspace edits",
+  async () => {
+    await reuseLayers(async ({ checkout, install, run, save, files }) => {
+      let input = await checkout();
+      const original = install(input);
+      await run(original, "echo installed > /workspace/dependency");
+      const saved = await save(original);
+      if (!saved.key || !saved.layer) throw new Error("Install did not save a layer.");
+      for (let i = 0; i < 19; i++) {
+        const edit = launch();
+        edit.files.from = input;
+        await run(edit, `echo ${i} >> /workspace/edits`);
+        input = (await save(edit)).file;
+      }
+      const hit = install(input, { [saved.key]: saved.layer });
+      expect(await files.prepare(hit, [])).toMatchObject({ ok: true, value: { reused: true } });
+      const published = await save(hit);
+      expect(await readdir(join(root, "generations", published.file, "squashed"))).toContain("edits");
+      const reader = launch();
+      reader.files = { from: published.file, readOnly: true, siblings: {} };
+      await run(reader, 'test "$(cat /workspace/dependency)" = installed; test "$(wc -l < /workspace/edits)" -eq 19');
+    });
+  },
+  120_000,
+);
+
+dockerTest(
+  "concurrent installs and a crash during publication leave old reuse readers safe through replacement and removal",
+  async () => {
+    await reuseLayers(async ({ checkout, install, run, save, files }) => {
+      const input = await checkout();
+      const first = install(input);
+      const second = install(input);
+      const allocated = () => Number(Bun.spawnSync(["du", "-sx", "-B1", root]).stdout.toString().split(/\s/)[0]);
+      const initial = allocated();
+      const addPackage = "dd if=/dev/zero of=/workspace/package bs=1000000 count=4";
+      await Promise.all([run(first, `${addPackage}; echo first > /workspace/dependency`), run(second, `${addPackage}; echo second > /workspace/dependency`)]);
+      const old = await save(first);
+      if (!old.key || !old.layer) throw new Error("Install did not save a key.");
+      const candidates = { [old.key]: old.layer };
+      const loser = await save(second, undefined, candidates);
+      expect(loser.layer).toBe(old.layer);
+      expect(allocated() - initial).toBeLessThanOrEqual(5_000_000);
+      const useOld = install(input, candidates);
+      expect(await files.prepare(useOld, [])).toMatchObject({ ok: true, value: { reused: true } });
+      const reader = await save(useOld);
+
+      const restarted = install(input);
+      await run(restarted, "echo second > /workspace/dependency");
+      const replacement = fileId();
+      onPoint((point) => {
+        if (point === "runner.renamed") throw new Error("crashed before the server saved success");
+      });
+      await expect(save(restarted, replacement)).rejects.toThrow("crashed before the server saved success");
+      onPoint(() => {});
+      const beforeRetry = install(input, candidates);
+      expect(await files.prepare(beforeRetry, [])).toMatchObject({ ok: true, value: { reused: true } });
+      await files.remove({ execution: beforeRetry.execution, privateOnly: false });
+      const newLayer = (await save(restarted, replacement)).layer;
+      if (!newLayer) throw new Error("Restart did not save a layer.");
+      expect(newLayer).not.toBe(old.layer);
+      const useNew = install(input, { [old.key]: newLayer });
+      expect(await files.prepare(useNew, [])).toMatchObject({ ok: true, value: { reused: true } });
+      const newest = await save(useNew);
+
+      await files.remove({ files: [old.layer, old.file] });
+      expect((await stat(join(root, "generations", old.layer, "upper"))).isDirectory()).toBe(true);
+      for (const [file, value] of [
+        [reader.file, "first"],
+        [newest.file, "second"],
+      ] as const) {
+        const step = launch();
+        step.files = { from: file, readOnly: true, siblings: {} };
+        step.limits.diskMb = 10;
+        await run(step, `test "$(cat /workspace/dependency)" = ${value}`);
+        await files.remove({ execution: step.execution, privateOnly: false });
+      }
+      await files.remove({ files: [reader.file, loser.file] });
+      await expect(access(join(root, "generations", old.layer, "upper"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  },
+  90_000,
 );

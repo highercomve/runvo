@@ -9,7 +9,7 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
   const { constants } = await import("node:fs");
   const { join } = await import("node:path");
   const { createHash } = await import("node:crypto");
-  const [, mode, byteLimit] = process.argv;
+  const [, mode, byteLimit, ...patterns] = process.argv;
   const limit = Number(byteLimit);
   const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const hash = createHash("sha256");
@@ -141,7 +141,34 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
     console.log(linked ? "full" : `${bytes} ${entries}`);
   };
   try {
-    if (mode === "collect") {
+    if (mode === "reuse") {
+      const names = new Set<string>();
+      for (const pattern of patterns) {
+        current = pattern;
+        const glob = new Bun.Glob(pattern);
+        let matched = false;
+        for await (const name of glob.scan({ cwd: "/source", dot: true, onlyFiles: false })) {
+          const info = await fs.lstat(join("/source", name));
+          if (info.isDirectory()) continue;
+          matched = true;
+          names.add(name);
+          if (names.size > 2_000_000) throw Object.assign(new Error(), { code: "ENTRIES" });
+        }
+        if (!matched) throw Object.assign(new Error(), { code: "MISSING" });
+      }
+      for (const name of [...names].sort()) {
+        current = name;
+        const path = join("/source", name);
+        if (!path.startsWith("/source/") || (await fs.realpath(path)) !== path) fail();
+        const size = (await fs.lstat(path)).size;
+        account(size);
+        hash.update(JSON.stringify([name, size]));
+        await read(path, size, (data) => {
+          hash.update(data);
+        });
+      }
+      console.log(hash.digest("hex"));
+    } else if (mode === "collect") {
       current = "output";
       const output = await fs.lstat("/source/output").catch((error: unknown) => {
         if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error;
@@ -191,10 +218,10 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
   } catch (error) {
     if (current) console.log(JSON.stringify(current));
     const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
-    process.exitCode = code === "ENOSPC" || code === "EDQUOT" ? 2 : code === "LIMIT" ? 3 : code === "COUNT" ? 4 : code === "OUTPUT_LIMIT" ? 5 : code === "ENTRIES" ? 6 : 1;
+    process.exitCode = code === "ENOSPC" || code === "EDQUOT" ? 2 : code === "LIMIT" ? 3 : code === "COUNT" ? 4 : code === "OUTPUT_LIMIT" ? 5 : code === "ENTRIES" ? 6 : code === "MISSING" ? 7 : 1;
   }
 }
 
-export function helperCommand(mode: "copy" | "collect" | "hash" | "scan" | "probe" | "delta" | "sanitize", limit: number): string[] {
-  return ["bun", "-e", `await (${stepFilesHelper.toString()})(${walkFiles.toString()}, ${JSON.stringify(helperDone)}, ${artifactCount});`, mode, String(limit)];
+export function helperCommand(mode: "copy" | "collect" | "hash" | "scan" | "probe" | "delta" | "sanitize" | "reuse", limit: number, patterns: string[] = []): string[] {
+  return ["bun", "-e", `await (${stepFilesHelper.toString()})(${walkFiles.toString()}, ${JSON.stringify(helperDone)}, ${artifactCount});`, mode, String(limit), ...patterns];
 }

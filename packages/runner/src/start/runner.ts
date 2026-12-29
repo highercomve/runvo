@@ -8,7 +8,7 @@ import { type agentFiles, loginExecution, loginPath } from "./agent-files";
 import { nameOf, type RunnerContainers, type SignIn } from "./containers";
 import { isGone, Refused } from "./docker";
 import { makeFollow, pause } from "./follow";
-import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal } from "./journal";
+import { type Entry, fenced, isWhole, outcomeOf, type RunnerJournal, written } from "./journal";
 import type { SignInTerminal } from "./terminal";
 import { TOKEN_PROMPT, toolEnvironment, type toolFiles, toolLoginExecution, toolSignIn } from "./tool-files";
 
@@ -193,7 +193,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
       return images.look(image);
     }
   }
-  async function prepare(spec: LaunchSpec, signIn?: SignIn): Promise<string> {
+  async function prepare(spec: LaunchSpec, signIn?: SignIn): Promise<string | undefined> {
     const isHelper = spec.image === "helper";
     if (isHelper && spec.kind !== "checkout" && spec.kind !== "source_check" && !spec.toolCheck) throw new Refused(400, 'Image "helper" is only allowed for checkout and source_check.');
     if (isHelper && !helperImage) throw new Refused(500, "No image for helper containers is set.");
@@ -222,12 +222,21 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const baseHosts = spec.tools.length && (signIn || spec.toolCheck) ? [] : spec.hosts;
     const hosts = baseHosts === "any_public" ? baseHosts : [...new Set([...baseHosts, ...toolHostsForStep])];
     const destinations = toolHostsForStep.some((host) => host.includes(":")) ? { hosts, toolHosts: toolHostsForStep } : hosts;
-    const network = await networks.make(resolvedSpec.execution, destinations);
+    const network = spec.reuse ? undefined : await networks.make(resolvedSpec.execution, destinations);
     const fileSpec = cli && !spec.agent ? { ...resolvedSpec, files: { from: "none" as const, siblings: {} } } : resolvedSpec;
     let prepared = await files.prepare(fileSpec, volumes);
     const checkoutMissing = spec.kind === "explainer" && spec.files.from !== "empty" && spec.files.from !== "none" && !prepared.ok && prepared.problems.some(({ code }) => code === "not_found");
     if (checkoutMissing) prepared = await files.prepare({ ...fileSpec, files: { from: "empty", siblings: {} } }, volumes);
     if (!prepared.ok) throw new Refused(400, prepared.problems.map((problem) => problem.text).join(" "));
+    if (prepared.value.reused) {
+      await gate.through(async () => {
+        const row = journal.row(spec.execution);
+        if (row?.state !== "unknown" || journalBroken) throw new Error("It was stopped meanwhile.");
+        journal.write({ ...row, outcome: written({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "complete" }) });
+      });
+      return undefined;
+    }
+    const connected = network ?? (await networks.make(resolvedSpec.execution, destinations));
     const row = journal.row(spec.execution);
     if (row?.state !== "unknown") throw new Error("It was stopped meanwhile.");
     if (checkoutMissing) journal.write({ ...row, checkoutMissing: true });
@@ -237,9 +246,9 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     reached("runner.before_create");
     const id = await containers.create(
       resolvedSpec,
-      network.name,
+      connected.name,
       [...prepared.value.mounts, ...(extra ?? []), ...mountedTools.flat()],
-      network.proxy,
+      connected.proxy,
       signIn,
       toolFilesForStep.map(({ tool, configured }) => ({ tool: tool.tool, image: configured.image, path })),
     );
@@ -272,6 +281,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     const { execution } = spec;
     try {
       const id = await prepare(spec, signIn);
+      if (!id) return;
       const witness = await containers.witness();
       const row = journal.row(execution);
       if (row?.state === "unknown") {
@@ -645,10 +655,10 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     },
 
     collect: async (execution) => (isOver(execution) ? files.collect(execution) : refuse("unavailable", "It is still running.")),
-    async publish(from, as, { owner, epoch }) {
+    async publish(from, as, { owner, epoch }, reuse) {
       if (!isOver(from)) return refuse("unavailable", "It is still running.");
       if (epoch < journal.epoch(owner)) return refuse("changed_meanwhile", "This step was restarted.");
-      return files.publish(from, as);
+      return files.publish(from, as, reuse);
     },
     take_back: (from, to) => files.takeBack(from, to),
     copy: (from, to) => files.copy(from, to),

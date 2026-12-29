@@ -132,7 +132,7 @@ ask_runner() {
         const usage = await ask("usage", []);
         if (usage.locked) fail("This installation is stopped or locked: " + usage.locked);
         // Every version so far answers what the update asks. Add a new one here, or no installation that has it can be updated.
-        if (![1, 2, 3, 4].includes(usage.protocolVersion)) fail("The runner and the update use different protocol versions.");
+        if (![1, 2, 3, 4, 5].includes(usage.protocolVersion)) fail("The runner and the update use different protocol versions.");
         break;
       }
       case "on": await ask("update_mode", [true]); break;
