@@ -2,6 +2,7 @@ import type { StepView } from "@runvo/api";
 import type { ExecutionId, Result } from "@runvo/core";
 import { type Device, showHiddenChars } from "@runvo/screens";
 import { type ReactNode, useState } from "react";
+import { HelperLogLines } from "./HelperLogLines";
 
 export function FailureExplanation({
   view,
@@ -16,15 +17,15 @@ export function FailureExplanation({
   busy: boolean;
   repair?: ReactNode;
   dialog?: ReactNode;
-  onPress(stop?: ExecutionId): Promise<Result<null>>;
+  onPress(stop?: ExecutionId, accept?: ExecutionId): Promise<Result<null>>;
 }) {
   const [notice, setNotice] = useState("");
   const { latest } = view;
   const answer = latest?.state === "done" ? latest.answer : undefined;
   const diff = answer?.suggestion?.diff;
-  const press = async (stop?: ExecutionId) => {
+  const press = async (stop?: ExecutionId, accept?: ExecutionId) => {
     setNotice("");
-    const result = await onPress(stop);
+    const result = await onPress(stop, accept);
     if (!result.ok) setNotice(result.problems[0]?.text ?? "The request failed. Try again.");
   };
   const transfer = async (text: string, download: boolean) => {
@@ -60,17 +61,18 @@ export function FailureExplanation({
         <>
           <h3 className="font-semibold">AI explanation · may be wrong</h3>
           <p className="whitespace-pre-wrap">{showHiddenChars(answer.cause)}</p>
+          {latest.accepted ? (
+            <p>Accepted for learning</p>
+          ) : (
+            latest.id && (
+              <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void press(undefined, latest.id)}>
+                Accept explanation
+              </button>
+            )
+          )}
           <p>Confidence: {answer.sure}</p>
           {latest.checkoutNote && <p>{showHiddenChars(latest.checkoutNote)}</p>}
-          {answer.lines.length > 0 && (
-            <ul aria-label="Quoted log lines" className="space-y-1">
-              {answer.lines.map((line) => (
-                <li key={line}>
-                  <code className="whitespace-pre-wrap">{showHiddenChars(line)}</code>
-                </li>
-              ))}
-            </ul>
-          )}
+          {answer.lines.length > 0 && <HelperLogLines label="Quoted log lines" lines={answer.lines.map((text) => ({ key: text, text }))} />}
           {answer.suggestion && (
             <>
               <h4 className="font-semibold">Suggested change</h4>

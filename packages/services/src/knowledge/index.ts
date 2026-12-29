@@ -33,6 +33,7 @@ import type { Handles, Make } from "../interfaces";
 import { projectOf } from "../projects";
 import { makeKnowledgeExport } from "./export";
 import { ideaAnswers, makeIdeas } from "./ideas";
+import { learnerActions } from "./learner";
 
 export type Item = Row<"knowledge_items">;
 type Version = Row<"knowledge_versions">;
@@ -58,8 +59,10 @@ export function memoryView(tx: ReadTx, item: Item): Memory {
   const proposal = tx.table("knowledge_proposals").get(item.id);
   const target = proposal && tx.table("knowledge_items").get(proposal.target_id);
   const other = proposal?.other_id && tx.table("knowledge_items").get(proposal.other_id);
+  const learning = item.learning_id && tx.table("learning_sessions").get(item.learning_id);
   return {
     id: item.id,
+    ...(learning && { learning: { id: learning.id, runs: learning.result.runs } }),
     project: item.project_id,
     state: item.state,
     kind: item.kind,
@@ -145,6 +148,7 @@ function applyProposal(tx: Tx, clock: Clock, who: Caller, item: Item, proposal: 
     return;
   }
   if (!approved) return;
+  if (item.learning_id && target.project_id !== item.project_id) return;
   if (action === "edit") {
     const after = { ...target, version: target.version + 1, confirmed_at: at };
     const proposed = versionOf(tx, item.id, item.version);
@@ -251,6 +255,26 @@ export function saveSuggestion(
   audit(tx, clock, { actor, entry: "service" }, "knowledge.suggest", item);
 }
 
+function inboxPage<T extends Item>(rows: T[], after?: string) {
+  const groups = new Map<string, T[]>();
+  for (const item of rows) {
+    const key = item.learning_id ?? item.id;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  const items: T[] = [];
+  let cursor: string | undefined;
+  for (const group of groups.values()) {
+    const first = group[0];
+    if (!first || (after && first.id >= after)) continue;
+    if (items.length >= 50) return { items, next: cursor };
+    items.push(...group);
+    cursor = first.id;
+  }
+  return { items };
+}
+
 export const allowed = (tx: ReadTx, who: Caller, action: Action) => !who.key && accessRules.can(who, action, { owner: tx.table("users").find()[0]?.id }) === "yes";
 export const denied = () => refuse("not_allowed", "Sign in as the owner to manage knowledge.");
 
@@ -258,6 +282,7 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
   const { store, clock } = ports;
   return {
     ...makeIdeas(ports, all),
+    ...learnerActions(ports, all),
     "knowledge.export": makeKnowledgeExport(ports),
     async "knowledge.search"(who, { project, global, state, next, words, kind, topic, unused }) {
       return store.read((tx) => {
@@ -277,7 +302,7 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
                   .find({ project_id, kind, state })
                   .filter(
                     (item) =>
-                      (!next || item.id < next) &&
+                      (state === "suggested" || !next || item.id < next) &&
                       (topic === undefined || item.topic?.toLowerCase() === topic.toLowerCase()) &&
                       (state === "suggested" ? item.project_id === null || projectOf(tx, item.project_id) : item.state !== "suggested" && !proposals.get(item.id)),
                   )
@@ -293,8 +318,7 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
                       .reduce<number | undefined>((latest, { at }) => Math.max(latest ?? at, at), undefined);
                     const since = approval ?? item.confirmed_at ?? item.created_at;
                     return Math.max(last_used ?? since, since) <= unusedBefore ? [{ ...item, last_used }] : [];
-                  })
-                  .slice(0, limit);
+                  });
         const counts = new Map<string, number>();
         const grouped = state === "suggested" ? [] : tx.knowledgeTopics?.(project_id);
         if (!grouped) {
@@ -305,7 +329,8 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
           }
         }
         const topics = (grouped ?? [...counts].map(([topic, count]) => ({ topic, count }))).sort((a, b) => a.topic.localeCompare(b.topic));
-        return ok({ items: rows.slice(0, 50).map((item) => ({ ...memoryView(tx, item), lastUsed: item.last_used })), topics, ...(rows.length > 50 && { next: rows[49]?.id }) });
+        const page = state === "suggested" ? inboxPage(rows, next) : { items: rows.slice(0, 50), next: rows.length > 50 ? rows[49]?.id : undefined };
+        return ok({ items: page.items.map((item) => ({ ...memoryView(tx, item), lastUsed: item.last_used })), topics, ...(page.next && { next: page.next }) });
       });
     },
     async "knowledge.get"(who, { id }) {

@@ -2,6 +2,7 @@ import { API, type Operations } from "@runvo/api";
 import { type Actor, type ExecutionId, type FileId, id, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
+import { resumeLearningSchedules, stopLearning } from "../knowledge/learner";
 import { ownerOf } from "../people";
 import { freeUpSpace, spaceToFree } from "../retention";
 import { stopCheckingStarts } from "../starts/check";
@@ -17,7 +18,7 @@ const MAX_PAUSE_HISTORY = 200;
 const STOP_ALL_KEY = "stop_all";
 type Pause = { since?: Time; until?: Time; note?: string };
 type PauseEntry = Pause & { endedAt?: Time };
-type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[]; explainers?: ExecutionId[] };
+type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[]; explainers?: ExecutionId[]; learning?: ExecutionId[] };
 const pauseId = (project?: ProjectId): string => (project ? `pause:${project}` : "pause");
 const pauseHistoryId = (project?: ProjectId): string => (project ? `pause_history:${project}` : "pause_history");
 
@@ -100,6 +101,7 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
     const execution = tx.table("executions").get(id);
     if (execution && !execution.cleaned) left++;
   }
+  for (const id of record.learning ?? []) if (tx.table("learning_sessions").get(id)?.active) left++;
   return { left, done: left === 0, unclear };
 }
 
@@ -297,8 +299,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       const now = clock.now();
       if (on && until !== undefined && until <= now) return refuse("invalid", "The end time must be in the future.");
       change((tx) => {
-        if (on) recordPauseOn(tx, project, now, until, note);
-        else recordPauseOff(tx, project, now);
+        if (on) {
+          recordPauseOn(tx, project, now, until, note);
+          stopLearning(tx, clock, "Runvo was paused before learning started.", { project, pendingOnly: true });
+        } else recordPauseOff(tx, project, now);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);
       });
@@ -309,6 +313,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       change((tx) => {
         recordPauseOn(tx, undefined, now);
         all().runs.stopAll(tx);
+        stopLearning(tx, clock, "Learning was stopped.");
         stopCheckingStarts(tx, clock);
         const earlier = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
         const signIns = new Set([...(earlier?.signIns ?? []), ...all().agents.stopSignIns(tx), ...all().tools.stopSignIns(tx)]);
@@ -333,7 +338,11 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
           .find({ logOver: false })
           .filter((row) => row.explanation)
           .map(({ id }) => id);
-        const record: StopAllRecord = { at: now, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns], explainers };
+        const learning = tx
+          .table("learning_sessions")
+          .find({ active: true })
+          .map(({ id }) => id);
+        const record: StopAllRecord = { at: now, learning, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns], explainers };
         put(tx, STOP_ALL_KEY, record);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);
@@ -425,6 +434,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       const now = clock.now();
       change((tx) => {
         tx.table("settings").remove("standby");
+        resumeLearningSchedules(tx, now);
         const schedules = tx
           .table("triggers")
           .find({ kind: "schedule", on: true })

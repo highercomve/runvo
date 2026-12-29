@@ -162,7 +162,7 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         setBusy(false);
       }
     },
-    async explain(step, failedAttempt, stop) {
+    async explain(step, failedAttempt, stop, accept) {
       if (stop ? stopping : busy) return ok(null);
       const watched = view.now();
       if (watched.is !== "ready") return ok(null);
@@ -175,8 +175,8 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
           step,
           failedAttempt,
           basis: watched.value.basis,
-          button: stop ? "stop_explanation" : "explain_failure",
-          ...(stop && { explanation: stop }),
+          button: accept ? "accept_explanation" : stop ? "stop_explanation" : "explain_failure",
+          ...(accept || stop ? { explanation: accept ?? stop } : {}),
         });
         return result.ok ? ok(null) : result;
       } finally {

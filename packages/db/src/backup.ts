@@ -1114,6 +1114,19 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
 
       db.run("DELETE FROM executions WHERE json_type(body, '$.explanation') = 'object' AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = json_extract(executions.body, '$.run'))");
 
+      if (tableExists(db, "learning_sessions") && tableExists(db, "learners")) {
+        db.run(`UPDATE learning_sessions SET body = json_set(
+          json_remove(body, '$.started', '$.input', '$.selection', '$.retryAt'), '$.active', json('false'),
+          '$.result', json(CASE WHEN json_extract(body, '$.result.state') = 'running'
+            THEN json_set(json_extract(body, '$.result'), '$.state', 'failed', '$.reason', 'Learning was interrupted by restore.')
+            ELSE json_extract(body, '$.result') END))
+          WHERE json_extract(body, '$.active') = 1`);
+        db.run(`UPDATE learners SET body = json_set(json_remove(body, '$.nextAt'), '$.last', json(
+          (SELECT json_extract(s.body, '$.result') FROM learning_sessions s WHERE s.id = json_extract(learners.body, '$.last.id'))))
+          WHERE json_extract(body, '$.last.id') IS NOT NULL`);
+        db.run("UPDATE learners SET body = json_remove(body, '$.nextAt')");
+      }
+
       // Invalidate everything given out before
       db.run("DELETE FROM jobs");
       db.run(`UPDATE runs SET body = json_set(body, '$.spaceCleanupEnded', json('true'))

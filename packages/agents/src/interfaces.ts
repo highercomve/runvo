@@ -13,6 +13,7 @@ export type Said =
   | { is: "settled"; ask: c.AskId };
 export type StartOptions = Omit<ShimStart, "execution" | "callLimit" | "seconds" | "env"> & {
   explainerWorkspace?: string;
+  learner?: true;
   folder: string;
   /** Our own tools for the agent (`ask_human`), as the command of an MCP server that speaks over its standard input and output. */
   tools?: { name: string; command: string[] };

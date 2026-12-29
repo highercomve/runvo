@@ -57,6 +57,7 @@ export type AgentMessage = {
   text: string;
   /** The question that this answers. */
   about?: string;
+  ask?: AskId;
   state: "due" | "handed" | "applied" | "in_doubt" | "withdrawn";
 };
 export type Wait = {

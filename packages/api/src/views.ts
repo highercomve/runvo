@@ -425,6 +425,10 @@ export interface Outputs {
   "tool.switch_off": null;
   "tool.delete": null;
   "knowledge.search": Page<c.Memory> & { topics: { topic: string; count: number }[] };
+  "knowledge.learning": c.LearningView;
+  "knowledge.learning_save": null;
+  "knowledge.learning_start": null;
+  "knowledge.learning_log": c.LearningLog;
   "knowledge.get": c.MemoryDetail;
   "knowledge.ideas": c.Idea[];
   "knowledge.idea_start": Outputs["start.now"];

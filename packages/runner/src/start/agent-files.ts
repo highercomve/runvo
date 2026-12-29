@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { chmod, chown, mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
-import { AGENT_HOMES, AGENT_USER, explainerCredential, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
+import { AGENT_HOMES, AGENT_USER, explainerCredential, isolatedHelper, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
 import { stepEnvironment } from "../files";
 import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tree";
 import type { RunnerSettings } from "../interfaces";
@@ -144,7 +144,7 @@ export function agentFiles(settings: RunnerSettings) {
       } else if (!(await safeDirectory(join(homeFolder, "steps"))) || !(await safeDirectory(join(homeFolder, "steps/login-1"))) || !(await safeDirectory(login))) {
         throw new Refused(400, "The login folder is missing.");
       }
-      const isolatedLogin = spec.kind === "explainer" && session ? privatePath(session) : undefined;
+      const isolatedLogin = isolatedHelper(spec.kind) && session ? privatePath(session) : undefined;
       if (isolatedLogin) {
         await directory(join(homeFolder, "steps/private"), 0o700);
         const isolated = join(homeFolder, isolatedLogin);

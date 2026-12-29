@@ -23,6 +23,7 @@ import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { launchMemories, memorySnapshot } from "../knowledge";
 import { changeAddress, savePublishedChanges } from "../knowledge/idea-links";
+import { learningDue, makeLearningWork, stopLearning } from "../knowledge/learner";
 import { ageKnowledge, fittingKnowledge } from "../knowledge/tools";
 import { sendPush } from "../notifications";
 import { sendTelegram } from "../notifications/telegram/messages";
@@ -83,6 +84,8 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "expire_approval",
   "stop",
   "stop_explanation",
+  "stop_learning",
+  "learning_due",
   "stop_usage",
   "raise_epoch",
   "lock_runner",
@@ -126,6 +129,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   const { store, files, backend, clock } = ports;
   const theirs = jobsOfServices(ports);
   const prepareTool = toolForStep(ports);
+  const learn = makeLearningWork(ports, all);
   const explain = makeExplainer(ports, () => all().connections);
   const life: Life = { over: false, connection: 0, ready: false };
   let compared = false;
@@ -789,6 +793,13 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   async function perform({ run, job, key, tries }: Taken, task: Task): Promise<void> {
     switch (job.do) {
+      case "learning_due":
+        return learningDue(ports, all, job.project, job.at, task, life.ready);
+      case "learn":
+        return learn(job.session, task, () => !life.over && life.ready);
+      case "stop_learning":
+        await backend.stop(job.execution, "stopped");
+        return task.done();
       case "explain_failure":
         return explain(job.execution, task, () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby());
       case "stop_explanation": {
@@ -1128,7 +1139,10 @@ export function makeWork(ports: Ports, all: () => Services) {
 
     const notSaved = store.saved(tick);
     try {
-      store.change((tx) => tx.jobs.add({ key: "tidy_up", job: { do: "tidy_up" } }));
+      store.change((tx) => {
+        stopLearning(tx, clock, "Learning was interrupted by a restart.");
+        tx.jobs.add({ key: "tidy_up", job: { do: "tidy_up" } });
+      });
     } catch {
       // A full disk or crash at start must not stop the worker loop; the next start adds it.
     }

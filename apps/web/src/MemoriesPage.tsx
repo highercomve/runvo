@@ -1,8 +1,9 @@
 import type { Client } from "@runvo/client";
-import { type Actor, id, knowledgeKind, knowledgeRelation, knowledgeVerdict, type Memory, type MemoryDetail, type MemoryText, type ProjectId, type RunId } from "@runvo/core";
+import { type Actor, type ExecutionId, id, knowledgeKind, knowledgeRelation, knowledgeVerdict, type Memory, type MemoryDetail, type MemoryText, type ProjectId, type RunId } from "@runvo/core";
 import { editableMemory, type KnowledgeFilters, memoryBasis, memoryScopes, openMemories, safeHref, showHiddenChars } from "@runvo/screens";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
+import { LearningCard } from "./Learning";
 import { useScreen, useWatch } from "./useScreen";
 
 export function MemoryFields({ text, onChange, label = "Memory" }: { text: MemoryText; onChange: (text: MemoryText) => void; label?: string }) {
@@ -323,6 +324,7 @@ export function MemoriesPage({
   filters,
   onFilters,
   onIdeas,
+  onLearningLog,
   onHome,
   onBack,
   onRun,
@@ -332,6 +334,7 @@ export function MemoriesPage({
   filters: KnowledgeFilters;
   onFilters: (filters: KnowledgeFilters) => void;
   onIdeas: () => void;
+  onLearningLog?: (execution: ExecutionId) => void;
   onHome: () => void;
   onBack: () => void;
   onRun: (id: RunId) => void;
@@ -427,6 +430,7 @@ export function MemoriesPage({
             </button>
           </div>
         </div>
+        {project && onLearningLog && <LearningCard client={client} project={project} onLog={onLearningLog} />}
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={includeArchived} onChange={(event) => setIncludeArchived(event.target.checked)} />

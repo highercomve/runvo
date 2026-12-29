@@ -71,7 +71,7 @@ export function fakeBackend(): Backend & {
       keys.set(key, spec.execution);
       startKeys.set(spec.startKey, spec.run);
       executions.set(spec.execution, { spec, log: [], output: "", fenced: false, files: "copy", facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 } });
-      if (spec.kind === "agent" || spec.kind === "explainer")
+      if (spec.agent)
         shims.set(
           spec.execution,
           fakeShim((event) => {
