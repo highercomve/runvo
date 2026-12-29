@@ -210,6 +210,58 @@ Stop Runvo:
 ./start stop
 ```
 
+## Make an image for your tool
+
+Build and push a Linux image for the runner's architecture. Put the static programs directly in `/tools`. In **Agents → Tools → Add a tool**, enter the registry image and command names. Runvo checks the programs offline and shows the digest for approval. To update a tag, check it again and approve the new digest.
+
+This Dockerfile provides `jq` without a login. The checksums are from the [jq 1.8.1 release](https://github.com/jqlang/jq/releases/tag/jq-1.8.1).
+
+```dockerfile
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS download
+ARG TARGETARCH
+RUN apk add --no-cache curl && mkdir /tools && \
+    case "$TARGETARCH" in \
+      amd64) checksum=020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d ;; \
+      arm64) checksum=6bc62f25981328edd3cfcfe6fe51b073f2d7e7710d7ef7fcdac28d4e384fc3d4 ;; \
+      *) exit 1 ;; \
+    esac && \
+    curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-$TARGETARCH" -o /tools/jq && \
+    echo "$checksum  /tools/jq" | sha256sum -c - && chmod 755 /tools/jq
+FROM scratch
+COPY --from=download /tools /tools
+```
+
+Push it as, for example, `registry.example.com/tools/jq:1`. Add it as `jq` with **No login** and empty host lists, then use `tools: [jq]` in a step.
+
+To see how a tool with a login is packaged, this example uses the GitHub CLI under the separate name `github-user`. The CLI's `api user` command uses the [authenticated user endpoint](https://docs.github.com/en/rest/users/users#get-the-authenticated-user).
+
+```dockerfile
+FROM --platform=$BUILDPLATFORM alpine:3.23 AS download
+ARG TARGETARCH
+RUN apk add --no-cache curl && mkdir /tools && \
+    case "$TARGETARCH" in \
+      amd64) checksum=5dcc4e282b9c22c0d31c217805976448c966cfc56c20157c78385a8a62c93cf0 ;; \
+      arm64) checksum=c554878f62506c88464ef94474322d899dfb30468bb234f23e2355e8e1613cb2 ;; \
+      *) exit 1 ;; \
+    esac && \
+    release="gh_2.85.0_linux_$TARGETARCH" && \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v2.85.0/$release.tar.gz" -o /tmp/gh.tgz && \
+    echo "$checksum  /tmp/gh.tgz" | sha256sum -c - && \
+    tar -xzf /tmp/gh.tgz -C /tools --strip-components=2 "$release/bin/gh" && \
+    mv /tools/gh /tools/github-user
+FROM scratch
+COPY --from=download /tools /tools
+```
+
+Use `github-user` for the name and command. Choose **Command in the terminal** and enter these two command lists.
+
+```json
+["github-user", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--skip-ssh-key", "--insecure-storage", "--with-token"]
+["github-user", "api", "user", "--jq", ".login"]
+```
+
+Use **Folder in the home** with `.config/gh`, leave **Login changes by itself** off, and enter `github.com api.github.com` in both host lists. After approving the image, add a named login. Paste the token, press Enter and Ctrl-D, then accept the displayed account. Use this example and the built-in `gh` in separate steps because both programs read GitHub CLI settings.
+
 ## License
 
 Runvo is free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, change and share it. Commercial use needs written permission from the owner.

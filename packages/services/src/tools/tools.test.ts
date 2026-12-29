@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type ExecutionId, id, type LoginId, type Result } from "@runvo/core";
+import { type ExecutionId, id, type LoginId, ok, type Result, type ToolDefinition } from "@runvo/core";
 import { addOwner, agent, makeWorld, pipeline, request, script, who } from "../runs/world.test";
 
 function value<T>(result: Result<T>) {
@@ -45,7 +45,7 @@ async function scenario() {
     for (const { spec, facts } of world.runner.executions.values()) {
       if (!spec.toolCheck || facts.state !== "running") continue;
       const tool = spec.tools[0];
-      if (!tool) throw new Error("No tool for the account check");
+      if (!tool?.id || !tool.folder) throw new Error("No login for the account check");
       const account = spec.toolCheck === "candidate" ? answers.get(tool.folder) : (current.get(tool.id) ?? "octocat");
       const error = spec.toolCheck === "current" && networkFaults > 0 ? "network unreachable" : account === "expired" ? "HTTP 401" : account === "forbidden" ? "HTTP 403" : undefined;
       if (error === "network unreachable") networkFaults--;
@@ -464,4 +464,242 @@ test("turning off the footer lets a waiting step start on an older runner", asyn
   s.world.clock.pass(60_000);
   await s.until(() => s.world.launched("one").length === 1);
   expect(s.world.launched("one")[0]?.spec.footer).toBeUndefined();
+});
+
+const customTool = { id: "probe", image: "registry.example.org/probe:1", commands: ["probe"], hosts: ["api.example.org"] };
+const customDigest = (digit: string) => `registry.example.org/probe@sha256:${digit.repeat(64)}`;
+
+test("the owner approves a checked digest, and a running script keeps its digest during a tool update", async () => {
+  let digest = customDigest("a");
+  const pulls: { name: string; kind?: "tool" | string[] }[] = [];
+  const world = makeWorld(
+    () => "never",
+    (runner) => ({
+      prepare_image: (name, kind) => {
+        pulls.push({ name, kind });
+        return Array.isArray(kind) ? Promise.resolve(ok({ digest, user: "", volumes: [] })) : runner.prepare_image(name, kind);
+      },
+    }),
+  );
+  const program = world.live();
+  addOwner(world);
+  world.boot(program);
+  const { tools, pipelines, projects, starts, system } = program.services;
+  value(await system["system.save_settings"](who, { maxScripts: 2 }, request("two slots")));
+  const project = value(await projects["project.save"](who, { name: "Custom tool project" }, request("project"))).id;
+  const yaml = pipeline(script("one", "    tools: [probe]\n    network: [pipeline.example.org]\n"));
+  const save = () => pipelines["pipeline.save"](who, { project, yaml }, request("save"));
+  const add = async () => value(await tools["tool.prepare"](who, customTool, request("prepare")));
+  expect(await save()).toMatchObject({ ok: false, problems: [{ text: 'There is no tool named "probe".' }] });
+  expect((await tools["tool.prepare"](who, { ...customTool, id: "gh" }, request("built-in"))).ok).toBe(false);
+  const first = await add();
+  expect(first).toMatchObject({ digest: customDigest("a") });
+  expect(pulls).toContainEqual({ name: customTool.image, kind: ["probe"] });
+  expect(value(await tools["tool.definitions"](who, {}, request("read")))).toEqual([]);
+  value(await tools["tool.install"](who, { tool: "probe", ticket: first.ticket }, request("install")));
+  const saved = value(await save()).id;
+  const start = () => starts["start.now"](who, { pipeline: saved, inputs: {} }, request(world.clock.newId()));
+  const run = value(await start()).run;
+  expect(await world.pass(120, () => !!world.launched("one").find(({ spec }) => spec.run === run))).toBe(true);
+  const old = world.launched("one").find(({ spec }) => spec.run === run);
+  expect(old?.spec.tools).toMatchObject([{ tool: "probe", definition: { digest: customDigest("a"), hosts: customTool.hosts } }]);
+  expect(old?.spec.tools[0]?.folder).toBeUndefined();
+  expect(old?.spec.footer).toBeUndefined();
+  digest = customDigest("b");
+  const second = await add();
+  expect(second).toMatchObject({ previous: customDigest("a"), digest: customDigest("b") });
+  expect(value(await tools["tool.definitions"](who, {}, request("read")))[0]?.digest).toBe(customDigest("a"));
+  expect(await tools["tool.install"](who, { tool: "probe", ticket: first.ticket }, request("stale"))).toMatchObject({ ok: false, problems: [{ code: "changed_meanwhile" }] });
+  value(await tools["tool.install"](who, { tool: "probe", ticket: second.ticket }, request("update")));
+  const later = value(await start()).run;
+  expect(await world.pass(120, () => !!world.launched("one").find(({ spec }) => spec.run === later))).toBe(true);
+  expect(world.launched("one").find(({ spec }) => spec.run === later)?.spec.tools[0]?.definition?.digest).toBe(customDigest("b"));
+  expect(old?.spec.tools[0]?.definition?.digest).toBe(customDigest("a"));
+  const queued = value(await start()).run;
+  expect(await world.pass(120, () => world.rows().some((entry) => entry.run === queued && entry.waitReason))).toBe(true);
+  const hosts = ["new.example.org"];
+  const settings = value(await tools["tool.prepare"](who, { ...customTool, hosts }, request("check hosts")));
+  expect(settings.previous).toBe(settings.digest);
+  value(await tools["tool.install"](who, { tool: "probe", ticket: settings.ticket }, request("approve hosts")));
+  if (!old) throw new Error("Missing first step.");
+  world.runner.end(old.spec.execution, { success: true });
+  expect(await world.pass(120, () => !!world.launched("one").find(({ spec }) => spec.run === queued))).toBe(true);
+  expect(world.launched("one").find(({ spec }) => spec.run === queued)?.spec.tools[0]?.definition?.hosts).toEqual(hosts);
+  value(await pipelines["pipeline.save"](who, { id: saved, basedOn: 1, project, yaml: pipeline(script("plain")) }, request("remove tool from current version")));
+  expect(await tools["tool.remove"](who, { tool: "probe" }, request("in-use"))).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("Build") }] });
+  value(await pipelines["pipeline.save"](who, { id: saved, basedOn: 2, project, yaml }, request("restore pipeline")));
+  value(await tools["tool.enable"](who, { tool: "probe", enabled: false }, request("off")));
+  expect(await start()).toMatchObject({ ok: false, problems: [{ text: 'The tool "probe" is switched off.' }] });
+  if (!run || !later || !queued) throw new Error("The runs did not start.");
+  for (const { spec, facts } of world.launched("one")) if (facts.state === "running") world.runner.end(spec.execution, { success: true });
+  expect(await world.pass(120, () => [run, later, queued].every((id) => world.facts(id).state === "succeeded"))).toBe(true);
+  value(await pipelines["pipeline.delete"](who, { id: saved }, request("delete pipeline")));
+  value(await tools["tool.remove"](who, { tool: "probe" }, request("remove")));
+  expect(value(await tools["tool.names"](who, {}, request("names")))).toEqual(["gh", "glab"]);
+  expect(
+    world.store.read((tx) =>
+      tx
+        .table("audit")
+        .find()
+        .filter(({ about }) => about === "probe")
+        .map(({ action }) => action)
+        .reverse(),
+    ),
+  ).toEqual(["tool.prepare", "tool.install", "tool.prepare", "tool.install", "tool.prepare", "tool.install", "tool.remove", "tool.enable", "tool.remove"]);
+});
+
+test("custom sign-in shows the account before accepting, then checks a renewing login after the step", async () => {
+  let refusal = false;
+  let holder: ExecutionId | undefined;
+  let busyOnLaunch = false;
+  const world = makeWorld(
+    () => "never",
+    (runner) => ({
+      launch: async (spec) => {
+        if (spec.toolCheckAfter && refusal) return { admitted: false, why: "disk_full", again: true };
+        if (holder && spec.tools.length && !spec.toolCheckAfter) {
+          if (!spec.toolCheck || !busyOnLaunch) {
+            busyOnLaunch = false;
+            return { admitted: false, why: "tool_busy", again: true, holder };
+          }
+        }
+        return runner.launch(spec);
+      },
+    }),
+  );
+  const program = world.live();
+  addOwner(world);
+  world.boot(program);
+  const { tools, pipelines, projects, starts, system, runs } = program.services;
+  const project = value(await projects["project.save"](who, { name: "Custom login project" }, request("project"))).id;
+  const definition: ToolDefinition = {
+    ...customTool,
+    login: { command: ["probe", "login"], account: ["probe", "whoami"], location: { variable: "PROBE_CONFIG_DIR" }, renews: true, hosts: ["login.example.org"] },
+  };
+  const { ticket } = value(await tools["tool.prepare"](who, definition, request("prepare")));
+  value(await tools["tool.install"](who, { tool: "probe", ticket }, request("install")));
+  const login = value(await tools["tool.save"](who, { tool: "probe", name: "work", projects: [project], defaults: [project] }, request("login")));
+  const personal = value(await tools["tool.save"](who, { tool: "probe", name: "personal", projects: [], defaults: [] }, request("personal")));
+  expect(personal).not.toBe(login);
+  const read = async () => value(await tools["tool.list"](who, {}, request("view"))).find(({ id }) => id === login);
+  const terminal = id<"execution">().parse(value(await tools["tool.sign_in"](who, { login, method: "device" }, request("terminal"))).terminal);
+  world.logins.signIn(terminal, "work-user");
+  let account = "work-user";
+  let networkFailures = 1;
+  const row = () => world.store.read((tx) => tx.table("tool_logins").get(login));
+  const checks = () => [...world.runner.executions.values()].filter(({ spec }) => spec.toolCheck);
+  const advance = async (done: () => boolean) =>
+    expect(
+      await world.pass(180, done, () => {
+        for (const { spec, facts } of checks()) {
+          if (facts.state !== "running") continue;
+          const success = networkFailures-- <= 0;
+          world.runner.say(spec.execution, success ? account : "network unreachable", success ? "out" : "err");
+          world.runner.end(spec.execution, { success });
+        }
+      }),
+    ).toBe(true);
+  await advance(() => row()?.signIn?.step === "accept");
+  expect(await read()).toMatchObject({ ready: false, otherAccount: { account, candidate: terminal } });
+  expect(world.store.read((tx) => tx.table("tool_accounts").find())).toEqual([]);
+  value(await tools["tool.accept"](who, { login, accept: true, candidate: terminal }, request("accept")));
+  await advance(() => !!row()?.folder);
+  expect(world.store.read((tx) => tx.table("projects").get(project)?.footerHint)).toBeUndefined();
+  value(await tools["tool.test"](who, { login }, request("test")));
+  await advance(() => row()?.problem === "probe confirmed this login.");
+  // An own tool can't say that a login has ended. After a while the owner is asked, and a good test lets the step go on.
+  const asking = value(await pipelines["pipeline.save"](who, { project, yaml: pipeline(script("ended", "    tools: [{use: probe, login: work}]\n")) }, request("save ended"))).id;
+  networkFailures = Number.POSITIVE_INFINITY;
+  value(await tools["tool.test"](who, { login }, request("test ended")));
+  await advance(() => row()?.problem?.includes("sign in again if it has ended") === true);
+  const ended = value(await starts["start.now"](who, { pipeline: asking, inputs: {} }, request("start ended"))).run;
+  const asked = () => world.store.read((tx) => tx.table("asks").find({ run: ended, kind: "sign_in", state: "open" }).length);
+  await advance(() => world.rows().some((entry) => entry.run === ended && entry.notStarted?.includes("Runvo will try again")));
+  expect(asked()).toBe(0);
+  world.clock.pass(2 * 60_000);
+  await advance(() => asked() === 1);
+  networkFailures = 0;
+  value(await tools["tool.test"](who, { login }, request("test back")));
+  await advance(() => world.launched("ended").length === 1);
+  expect(asked()).toBe(0);
+  world.runner.end(world.launched("ended")[0]?.spec.execution ?? terminal, { success: true });
+  await advance(() => world.rows().some((entry) => entry.run === ended && entry.cleaned));
+
+  const yaml = pipeline(script("one", "    tools: [{use: probe, login: work}]\n"));
+  const saved = value(await pipelines["pipeline.save"](who, { project, yaml }, request("save"))).id;
+  value(await system["system.save_settings"](who, { maxScripts: 2 }, request("two slots")));
+  const run = value(await starts["start.now"](who, { pipeline: saved, inputs: {} }, request("start"))).run;
+  networkFailures = 1;
+  await advance(() => !!world.launched("one").find(({ spec }) => spec.run === run));
+  const step = world.launched("one").find(({ spec }) => spec.run === run)?.spec;
+  if (!step) throw new Error("The script did not start.");
+  expect(step.tools).toMatchObject([{ tool: "probe", id: login, folder: row()?.folder, definition: { login: { renews: true } } }]);
+  holder = step.execution;
+  busyOnLaunch = true;
+  const busy = value(await starts["start.now"](who, { pipeline: saved, inputs: {} }, request("busy"))).run;
+  await advance(() => world.rows().some((entry) => entry.run === busy && entry.notStarted?.includes("Waiting for another execution")));
+  const plain = value(await pipelines["pipeline.save"](who, { project, yaml: pipeline(script("plain")) }, request("save plain"))).id;
+  value(await starts["start.now"](who, { pipeline: plain, inputs: {} }, request("start plain")));
+  await advance(() => world.launched("plain").length === 1);
+  value(await tools["tool.test"](who, { login }, request("test busy login")));
+  await advance(() => row()?.problem?.includes("login is in use") === true);
+  world.clock.pass(600_001);
+  await advance(() => world.rows().some((entry) => entry.run === busy && entry.notStarted?.includes('step "one" in run ' + run)));
+  expect(world.store.read((tx) => tx.table("asks").find({ run: busy, kind: "tool_busy", state: "open" }))).toHaveLength(1);
+  holder = undefined;
+  refusal = true;
+  world.runner.end(step.execution, { success: true });
+  await advance(() => row()?.problem?.includes("checking this login after") === true);
+  expect(row()).toMatchObject({ enabled: true, folder: step.tools[0]?.folder });
+  refusal = false;
+  networkFailures = 1;
+  await advance(() => checks().filter(({ spec, facts }) => spec.toolCheckAfter === step.execution && facts.state === "over").length >= 2);
+  await advance(() => world.rows().some((entry) => entry.id === step.execution && entry.cleaned));
+  expect(row()).toMatchObject({ enabled: true, folder: step.tools[0]?.folder });
+  await advance(() => !!world.launched("one").find(({ spec }) => spec.run === busy));
+  expect(world.store.read((tx) => tx.table("asks").find({ run: busy, kind: "tool_busy", state: "open" }))).toHaveLength(0);
+  const renewed = world.launched("one").find(({ spec }) => spec.run === busy)?.spec;
+  if (!renewed || !busy) throw new Error("The waiting script did not start.");
+  account = "different-account";
+  value(await runs["run.press"](who, { id: busy, button: "stop_step", step: "one", basis: String(world.facts(busy).basis) }, request("stop renewing step")));
+  await advance(() => row()?.enabled === false);
+  expect(checks().some(({ spec }) => spec.toolCheckAfter === renewed.execution)).toBe(true);
+  expect(await read()).toMatchObject({ ready: false, problem: expect.stringContaining("after it was used") });
+  const waitingRun = value(await starts["start.now"](who, { pipeline: saved, inputs: {} }, request("signed out"))).run;
+  await advance(() => world.store.read((tx) => tx.table("asks").find({ run: waitingRun, kind: "sign_in", state: "open" }).length) === 1);
+});
+
+test("Stop everything tracks a pending image check and discards its late approval", async () => {
+  const pulled = Promise.withResolvers<Result<{ digest: string; user: string; volumes: string[] }>>();
+  const fence = Promise.withResolvers<void>();
+  let checking: ExecutionId | undefined;
+  const world = makeWorld(
+    () => "never",
+    (runner) => ({
+      prepare_image: (name, kind, execution) => {
+        if (!Array.isArray(kind)) return runner.prepare_image(name, kind);
+        checking = execution;
+        return pulled.promise;
+      },
+      stop: async (execution, reason) => {
+        if (checking === execution) await fence.promise;
+        return runner.stop(execution, reason);
+      },
+    }),
+  );
+  const program = world.live();
+  addOwner(world);
+  world.boot(program);
+  const { tools, system } = program.services;
+  const check = tools["tool.prepare"](who, customTool, request("check image"));
+  const status = async () => value(await system["system.status"](who, {}, request("status"))).stopping;
+  expect(checking).toBeDefined();
+  value(await system["system.stop_everything"](who, {}, request("stop")));
+  expect(await status()).toMatchObject({ left: 1, done: false });
+  fence.resolve();
+  expect(await world.pass(120, () => world.runner.asked.some(({ request }) => request === "stop"))).toBe(true);
+  pulled.resolve(ok({ digest: customDigest("a"), user: "", volumes: [] }));
+  expect(await check).toMatchObject({ ok: false, problems: [{ text: "The image check was stopped." }] });
+  await world.pass(20, () => false);
+  expect(await status()).toMatchObject({ left: 0, done: true });
 });

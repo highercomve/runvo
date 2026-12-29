@@ -1010,10 +1010,11 @@ export function RunPage({
                     <strong>Memories</strong> {pickedStep.memories.map(showHiddenChars).join(", ")}
                   </p>
                 ) : null}
-                {stepKind === "agent" &&
+                {(stepKind === "agent" || stepKind === "script") &&
                   (pickedStep?.tools ?? (pickedStep?.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
                     <div key={name} className="text-sm">
-                      <strong>Tool</strong> {name} · {showHiddenChars(login)}
+                      <strong>Tool</strong> {name}
+                      {login && ` · ${showHiddenChars(login)}`}
                     </div>
                   ))}
                 {pickedStep?.skills?.length ? (

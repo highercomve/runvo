@@ -1,7 +1,7 @@
 import type * as api from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { modelChoiceKey, modelLevels, ok, pipelineEdit, pipelineText, refuse, savedAgentFields, WORKSPACE_LOGIN_WARNING, withSavedAgent } from "@runvo/core";
+import { builtInTool, modelChoiceKey, modelLevels, ok, pipelineEdit, pipelineText, refuse, savedAgentFields, toolReference, WORKSPACE_LOGIN_WARNING, withSavedAgent } from "@runvo/core";
 import { refreshStaleUsage } from "./agents";
 import { box } from "./box";
 import { agentFields, approvalFields, common, fixedChoices, fixFields, groupFields, pipelineFields, scriptFields } from "./editorFields";
@@ -97,6 +97,7 @@ function readDraft(raw: string | undefined): Draft | undefined {
 }
 
 export function openEditor(client: Client, device: Device, input: EditorInput): EditorScreen {
+  const tools = client.watch("tool.definitions", {});
   let yaml = input.yaml ?? (input.pipeline || input.copy ? "" : initialYaml);
   let pipeline: c.Pipeline | undefined;
   let picked: c.StepName | undefined;
@@ -220,7 +221,16 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
           (target === pipeline ? problems().find((p) => p.at?.field === d.name || p.at?.field?.startsWith(`${d.name}.`)) : undefined);
         const value =
           d.name === "workspace" && target !== pipeline ? atPath(target, d.name) === "none" : d.name === "fix" ? Boolean(fix) : d.name === "fix.rounds" ? (fix?.rounds ?? 2) : atPath(target, d.name);
-        const inherits = d.name === "tools" && Array.isArray(value) && value.length > 0 && atPath(target, "workspace") !== "none";
+        const inherits =
+          d.name === "tools" &&
+          Array.isArray(value) &&
+          value.some((entry) => {
+            const ref = toolReference.safeParse(entry).data;
+            const name = typeof ref === "string" ? ref : ref?.use;
+            const known = tools.now();
+            return builtInTool.safeParse(name).success || (known.is === "ready" && known.value.some(({ id, login }) => id === name && login));
+          }) &&
+          atPath(target, "workspace") !== "none";
         const help = inherits ? WORKSPACE_LOGIN_WARNING : d.help;
         const base = { name: d.name, label: d.label, help, inGroup: d.inGroup, ...(problem && { problem: problem.text }) };
         if (d.kind === "model-pick") {
@@ -304,6 +314,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
     update();
   };
   const stopLists = lists.changed(clearAvailableLists);
+  const stopTools = tools.changed(update);
   const rememberDraft = () => {
     const untouchedNew = !id && !input.copy && !input.yaml && yaml === initialYaml;
     device.remember.set(draftKey(input, id), yaml === savedYaml || untouchedNew ? "" : JSON.stringify({ yaml, ...(version !== undefined && { basedOn: version }) }));
@@ -892,6 +903,8 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       stopLists();
       catalog.close();
       lists.close();
+      stopTools();
+      tools.close();
     },
   };
 }

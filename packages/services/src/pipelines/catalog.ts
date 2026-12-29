@@ -23,11 +23,18 @@ export function catalogOf(tx: ReadTx, project: ProjectId): PipelineCatalog {
           .map(({ id: _id, name: _name, ...version }) => version);
         return [{ name: id, archived, versions }];
       }),
-    tools: tx
-      .table("tool_logins")
-      .find()
-      .filter(({ projects }) => projects.includes(project))
-      .map(({ tool, name, enabled, folder }) => ({ tool, name, ready: enabled && !!folder })),
+    tools: [
+      ...tx
+        .table("tool_logins")
+        .find()
+        .filter(({ projects }) => projects.includes(project))
+        .map(({ tool, name, enabled, folder }) => ({ tool, name, ready: enabled && !!folder && tx.table("tool_definitions").get(tool)?.enabled !== false })),
+      // Used by their name alone.
+      ...tx
+        .table("tool_definitions")
+        .find()
+        .flatMap(({ id, login, enabled }) => (login ? [] : [{ tool: id, ready: enabled }])),
+    ],
     secrets: tx
       .table("secrets")
       .find()

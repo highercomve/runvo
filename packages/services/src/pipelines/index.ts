@@ -18,8 +18,15 @@ const PAGE = 50;
 type Images = Row<"pipeline_versions">["images"];
 const versionId = (pipeline: PipelineId, version: number): string => `${pipeline}/${version}`;
 type Proposal = Row<"pipeline_proposals">;
-const warningsOf = (compiled: Compiled) =>
-  compiled.steps.flatMap(({ step }) => (step.type !== "approval" && step.tools?.length && step.workspace !== "none" ? [{ step: step.id, text: WORKSPACE_LOGIN_WARNING }] : []));
+function warningsOf(tx: ReadTx, compiled: Compiled) {
+  const hasLogin = (tool: string) => {
+    const own = tx.table("tool_definitions").get(tool);
+    return !own || own.login !== undefined;
+  };
+  return compiled.steps.flatMap(({ step }) =>
+    step.type !== "approval" && step.workspace !== "none" && step.tools?.some((ref) => hasLogin(typeof ref === "string" ? ref : ref.use)) ? [{ step: step.id, text: WORKSPACE_LOGIN_WARNING }] : [],
+  );
+}
 const proposalStatus = ({ key: _key, keyName: _keyName, yaml: _yaml, baseYaml: _baseYaml, why: _why, basedOn: _basedOn, ...status }: Proposal): PipelineProposalStatus => status;
 
 function proposalView(tx: ReadTx, { key: _key, ...row }: Proposal): PipelineProposal {
@@ -81,7 +88,7 @@ function imagesOf(tx: Tx, version: string, compiled: Compiled, before: Images): 
 
 /** Sends the full list of approved image digests with a version that only grows, saved in `settings`. */
 export async function sendAllowedImages({ store, backend }: Pick<Ports, "store" | "backend">): Promise<void> {
-  const { digests, version } = store.change((tx) => {
+  const { digests, version, tools } = store.change((tx) => {
     const current = Number((tx.table("settings").get("images_version")?.value as number | undefined) ?? 0);
     const next = current + 1;
     tx.table("settings").remove("images_version");
@@ -90,9 +97,14 @@ export async function sendAllowedImages({ store, backend }: Pick<Ports, "store" 
       .table("pipeline_versions")
       .find()
       .flatMap((row) => Object.values(row.images).flatMap(({ digest }) => digest ?? []));
-    return { digests: [...new Set(found)], version: next };
+    const tools = tx
+      .table("tool_definitions")
+      .find()
+      .map(({ id, digest, enabled }) => ({ name: id, digest, enabled }));
+    return { digests: [...new Set(found)], version: next, tools };
   });
-  await backend.set_allowed_images(digests, version);
+  if (tools.length) await backend.set_allowed_images(digests, version, tools);
+  else await backend.set_allowed_images(digests, version);
 }
 
 /** Works on the job `prepare_image`. Throws if the runner can't be reached, so that the job is tried again. */
@@ -244,7 +256,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         const before = id && pipelineOf(tx, id);
         if (id && (!before || before.project !== project)) return missing();
         const checked = parsed.ok ? check(tx, project, parsed.value, before) : parsed;
-        const warnings = checked.ok ? warningsOf(checked.value.compiled) : [];
+        const warnings = checked.ok ? warningsOf(tx, checked.value.compiled) : [];
         return ok({ problems: checked.ok ? [] : checked.problems, ...(warnings.length && { warnings }) });
       });
     },
@@ -277,7 +289,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         });
         if (!same && open.length >= 20) return refuse("not_allowed", "This key has 20 open proposals. The owner can review them in the Inbox.");
         if (same) table.replace(same, { ...same, state: "replaced" });
-        const warnings = checked.ok ? warningsOf(checked.value.compiled) : [];
+        const warnings = checked.ok ? warningsOf(tx, checked.value.compiled) : [];
         const row: Proposal = {
           id: clock.newId() as ProposalId,
           key: key.id,

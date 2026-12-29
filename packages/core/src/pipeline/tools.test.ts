@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { id } from "../types";
-import { maskToolTokens, readToolAccount, resolveTools, toolTokenStream } from "./tools";
+import { id, toolDefinition } from "../types";
+import { maskToolTokens, readToolAccount, resolveTools, toolHosts, toolTokenStream } from "./tools";
 
 const project = id<"project">().parse("01900000-0000-7000-8000-000000000001");
 const other = id<"project">().parse("01900000-0000-7000-8000-000000000002");
@@ -60,4 +60,84 @@ test("GitLab credential shapes keep punctuation hidden when the prefix and body 
     stream.end();
     expect(Array.from({ length: sample.length + 1 }, () => stream.take()).join("")).toBe(`${expected},ok`);
   }
+});
+
+test("custom tools can be selected without a login and disabled tools are refused", () => {
+  const probe = {
+    id: "probe",
+    image: "example.com/probe:1",
+    digest: `example.com/probe@sha256:${"a".repeat(64)}`,
+    commands: ["probe"],
+    hosts: ["example.com"],
+    enabled: true,
+  };
+  expect(resolveTools(["probe"], project, [], "test", [probe])).toMatchObject({ ok: true, value: [{ tool: "probe", definition: probe }] });
+  expect(resolveTools([{ use: "probe", login: "work" }], project, [], "test", [probe]).ok).toBe(false);
+  expect(resolveTools(["probe"], project, [], "test", [{ ...probe, enabled: false }])).toMatchObject({ ok: false, problems: [{ text: 'The tool "probe" is switched off.' }] });
+});
+
+test("tool commands are bounded argv and login locations and hosts are restricted", () => {
+  const settings = {
+    id: "probe",
+    image: "example.org/probe:1",
+    commands: ["probe"],
+    hosts: ["api.example.org:8443"],
+    login: { command: ["probe", "login", "two words; ${data}"], account: ["probe", "whoami"], location: { variable: "PROBE_CONFIG_DIR" }, renews: true, hosts: ["login.example.org"] },
+  };
+  const parsed = toolDefinition.parse(settings);
+  expect(parsed.login?.command).toEqual(["probe", "login", "two words; ${data}"]);
+  const definition = { ...parsed, digest: `example.org/probe@sha256:${"a".repeat(64)}`, enabled: true };
+  expect(toolHosts([{ tool: "probe", definition }])).toEqual(settings.hosts);
+  expect(toolHosts([{ tool: "probe", definition }], true)).toEqual(settings.login.hosts);
+  for (const location of [
+    { home: "/etc" },
+    { home: ".config/../probe" },
+    { home: ".config/git" },
+    { home: ".tcshrc" },
+    { variable: "PHP_INI_SCAN_DIR" },
+    { variable: "CARGO_HOME" },
+    { variable: "GRADLE_USER_HOME" },
+    { home: ".claude" },
+    { home: ".config" },
+    ...["PATH", "LD_PRELOAD", "NODE_OPTIONS", "HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "RUNVO_TOOL_DIR"].map((variable) => ({ variable })),
+  ])
+    expect(toolDefinition.safeParse({ ...settings, login: { ...settings.login, location } }).success).toBe(false);
+  for (const altered of [
+    { commands: ["../probe"] },
+    { commands: ["probe", "gh"] },
+    { commands: ["probe", "glab"] },
+    { commands: ["probe", "sh"] },
+    { commands: ["other"] },
+    { commands: ["probe", "probe"] },
+    { hosts: ["127.0.0.1"] },
+    { hosts: ["https://api.example.org"] },
+    { login: { ...settings.login, command: ["probe", ...Array.from({ length: 25 }, () => "arg")] } },
+    { login: { ...settings.login, command: ["probe", "x".repeat(257)] } },
+  ])
+    expect(toolDefinition.safeParse({ ...settings, ...altered }).success).toBe(false);
+});
+
+test("a custom account command failure can be retried and a built-in login cannot shadow the same CLI's custom login", () => {
+  expect(readToolAccount("", "unreachable", false, "github-user")).toBe("retry");
+  const definition = {
+    id: "github-user",
+    image: "registry.example.org/github-user:1",
+    digest: `registry.example.org/github-user@sha256:${"a".repeat(64)}`,
+    enabled: true,
+    commands: ["github-user"],
+    hosts: [],
+    login: {
+      command: ["github-user", "login"] satisfies [string, ...string[]],
+      account: ["github-user", "whoami"] satisfies [string, ...string[]],
+      location: { home: ".config/gh" },
+      renews: false,
+      hosts: [],
+    },
+  };
+  const custom = { ...work, tool: definition.id };
+  expect(resolveTools(["github-user"], project, [custom], "test", [definition]).ok).toBe(true);
+  expect(resolveTools(["github-user", "gh"], project, [custom, work], "test", [definition])).toMatchObject({
+    ok: false,
+    problems: [{ text: expect.stringContaining("separate steps") }],
+  });
 });

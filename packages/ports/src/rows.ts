@@ -248,7 +248,17 @@ export interface Tables {
     remember?: true;
     /** The login it was started with. */
     login?: { id: LoginId; folder: string };
-    tools?: (import("@runvo/core").ToolLoginRef & { folder?: string; check?: ExecutionId; checked?: boolean; waiting?: boolean; failedFolder?: string })[];
+    tools?: (import("@runvo/core").ToolSelection & {
+      folder?: string;
+      check?: ExecutionId;
+      checked?: boolean;
+      waiting?: boolean;
+      failedFolder?: string;
+      /** Since when the account check of an own tool fails. */
+      failingSince?: Time;
+      renewed?: boolean;
+      renewalCheck?: ExecutionId;
+    })[];
     /** Which launch of the attempt this is, so that what it says can't be taken for another one's. */
     launchVersion?: number;
     /** The number of the last event of the shim that is saved. */
@@ -284,6 +294,7 @@ export interface Tables {
     slotAt?: Time;
     /** Shown while this execution waits for a free script slot. */
     waitReason?: string;
+    toolWait?: { since: Time; holder?: ExecutionId; notice?: string };
     /** Why this execution has not started, apart from a script slot. */
     notStarted?: string;
     begin: Time;
@@ -331,6 +342,7 @@ export interface Tables {
     /** The CLI is being asked for its models by this execution. */
     asking?: ExecutionId;
   };
+  tool_definitions: import("@runvo/core").SavedTool;
   tool_accounts: { id: string; account: string; host?: string };
   tool_logins: import("@runvo/core").ToolLoginRef & {
     projects: ProjectId[];

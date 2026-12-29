@@ -90,6 +90,8 @@ export const shimStart = z.strictObject({
     .optional(),
   /** The step's own variables and secrets. Only for the CLI: they must not reach the shim itself, which is root. */
   env: z.record(z.string(), z.string()),
+  /** PATH assembled by the runner for the unprivileged CLI. */
+  toolPath: z.string().optional(),
   callLimit: z.int().positive(),
   /** Only turns count, and not while only a permission is open. */
   seconds: z.number().positive(),
