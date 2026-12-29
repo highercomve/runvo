@@ -73,6 +73,8 @@ export function startRun(
   const http = pending?.httpTrigger ? pending : undefined;
   if (!pending && (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length)) return refuse("unavailable", "Only you can start runs yet.");
   const trust = trustRules.of(origin);
+  const outside = pending?.outsideApproved === true && !!pending.outside && !!pending.githubEvent && tapped;
+  const runTrust = outside ? "untrusted" : "trusted";
   const workspaceConfig = saved.compiled.pipeline.workspace;
   const keep = (row: Row<"start_requests">) => {
     if (start.idea) row.idea = start.idea;
@@ -80,7 +82,7 @@ export function startRun(
     if (pending) tx.table("start_requests").replace(pending, { ...pending, untapped: undefined, ...row, at: pending.at });
     else tx.table("start_requests").add(row);
   };
-  if (pending && trust.trust !== "trusted") {
+  if (pending && trust.trust !== "trusted" && !outside) {
     recordTriggerTrust(tx, clock, pending, false);
     keep({ id: startKey, startKey, pipeline: id, version: saved.version, inputs: start.inputs, by, origin, state: "held", reason: trust.because, at: clock.now() });
     return ok({ checking: startKey });
@@ -106,16 +108,17 @@ export function startRun(
         "not_allowed",
         providerOfStart(startKey) === "gitlab" ? "The workspace repository must match the GitLab trigger project." : "The workspace repository must match the GitHub trigger repository.",
       );
-    if (eventCheckout.commit) workspace.value.ref = eventCheckout.commit;
+    if (pending?.pullRef && outside) workspace.value.ref = pending.pullRef;
+    else if (eventCheckout.commit) workspace.value.ref = eventCheckout.commit;
   }
   const connectionName = saved.compiled.pipeline.workspace?.connection;
   const connection = workspace.value && connectionName && connectionName !== "public" ? connections.forCheckout(tx, connectionName, new URL(workspace.value.repo).origin) : undefined;
   if (connection && !connection.ok) return connection;
   const broken = Object.entries(saved.images).find(([, image]) => !image.digest && image.problem);
-  if (broken && trust.trust === "trusted") return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
+  if (broken) return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
   // One that is still being fetched is fine: its step waits for the digest.
-  const allowed = policyRules.check(saved.compiled, { project: pipeline.project, trust: "trusted", images: Object.keys(saved.images) });
-  if (!allowed.ok && trust.trust === "trusted") return allowed;
+  const allowed = policyRules.check(saved.compiled, { project: pipeline.project, trust: runTrust, images: Object.keys(saved.images) });
+  if (!allowed.ok) return allowed;
 
   const scheduleId = scheduleOf(by);
   if (workspace.value) {
@@ -141,7 +144,7 @@ export function startRun(
     return ok({ checking: startKey });
   }
 
-  if (pending) recordTriggerTrust(tx, clock, pending, true);
+  if (pending) recordTriggerTrust(tx, clock, pending, !outside);
   const queueKey = queueKeyOf(id, saved.compiled, inputs.value);
   if (!queueKey.ok) return queueKey;
   if (queueKey.value !== undefined && saved.compiled.pipeline.concurrency?.on_conflict === "skip") {
@@ -173,7 +176,11 @@ export function startRun(
     at: clock.now(),
   };
   keep(request);
-  const run = runs.create(tx, { ...start, inputs: inputs.value }, saved.compiled, "trusted");
+  const run = runs.create(tx, { ...start, inputs: inputs.value }, saved.compiled, runTrust);
+  if (outside && pending.commit) {
+    const row = tx.table("runs").get(run);
+    if (row) tx.table("runs").replace(row, { ...row, commit: pending.commit });
+  }
   const current = tx.table("start_requests").get(startKey) ?? request;
   tx.table("start_requests").replace(current, { ...current, state: "started", run });
   return ok({ run });

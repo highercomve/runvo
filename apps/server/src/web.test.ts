@@ -538,6 +538,7 @@ test("external agents use stdio against the server with a limited, revocable key
       expect(hidden.inputs).toBeUndefined();
       expect(await tool("read_step", { id: run, execution })).toContain(url(["/runs", run].join("/")));
       expect(await tool("get_artifact", { id: run, name: "result.txt" })).not.toContain("output data");
+      if (trust === "untrusted") expect((await get(`/api/files/${artifact}`, asKey)).status).toBe(404);
     }
     store.change((tx) => {
       const row = tx.table("runs").get(run);

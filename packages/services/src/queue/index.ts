@@ -33,7 +33,8 @@ export function queueLine(tx: ReadTx, queueKey: string): { holder?: Row<"runs">;
   return { ...(holder && { holder }), waiting };
 }
 
-const nameOf = (tx: ReadTx, vault: Vault | undefined, holder: Row<"runs">) => titleOf(holder.facts, (text) => maskRunText(tx, vault, holder.id)(text)) ?? holder.facts.compiled.pipeline.name;
+const nameOf = (tx: ReadTx, vault: Vault | undefined, holder: Row<"runs">) =>
+  (holder.trust === "untrusted" ? undefined : titleOf(holder.facts, (text) => maskRunText(tx, vault, holder.id)(text))) ?? holder.facts.compiled.pipeline.name;
 
 /** Who this run is waiting for, if it is currently queued behind a holder. */
 export function waitingForOf(tx: ReadTx, run: Row<"runs">, vault: Vault | undefined, knownHolders?: Map<string, { id: RunId; name: string }>): { id: RunId; name: string } | undefined {

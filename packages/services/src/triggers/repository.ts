@@ -13,6 +13,7 @@ import {
   originOf,
   parseRepoUrl,
   pipelineText,
+  policyRules,
   postingRules,
   type Result,
   reached,
@@ -36,13 +37,15 @@ import { gitlabEvent, gitlabFacts } from "./gitlab-provider";
 import { bodyMask, jsonObject, maskedBody, utf8 } from "./http";
 import { fingerprint, minimize, providerName, providerOfStart, record, repositoryReceipt } from "./provider";
 
-import { isTextReview, eventLifetime as KEEP, openTextReview, originalOf, reviewSummary, reviewVersions, saveTextConfirmations, textSnapshot } from "./text-review";
+import { isTextReview, eventLifetime as KEEP, openTextReview, originalOf, outsideHold, reviewSummary, reviewVersions, saveTextConfirmations, textSnapshot } from "./text-review";
 
 const reviewNeeded = "Text from an account shared with Runvo needs confirmation.";
 const HOUR = 60 * 60_000;
 const DUMMY = "0".repeat(64);
 const openActions = ["opened", "updated", "reopened"];
 const names = { pr: "Pull request", issue: "Issue", push: "Push", label: "Label", review: "Review", comment: "Comment" };
+
+const samePull = (pull: Row<"start_requests">["pull"], event: WebhookEvent) => pull?.number === event.subject?.number && pull?.repository === event.repository.id;
 
 const providers = {
   github: { name: "GitHub", settings: githubSettings, event: githubEvent, facts: githubFacts, pull: "pull request", short: "PR" },
@@ -94,7 +97,8 @@ function compareSettings(tx: ReadTx, kind: EventProvider, trigger: Row<"triggers
 }
 
 export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, publicHooksAddress }: Ports, all: () => Services) {
-  const isOwner = (tx: ReadTx, who: Caller, action: "trigger.text_review" | "trigger.decide_text") => !who.key && accessRules.can(who, action, { owner: ownerOf(tx)?.id }) === "yes";
+  const isOwner = (tx: ReadTx, who: Caller, action: "trigger.text_review" | "trigger.decide_text") =>
+    !who.key && (who.entry === "app" || who.entry === "public_app") && accessRules.can(who, action, { owner: ownerOf(tx)?.id }) === "yes";
 
   async function readFacts(kind: EventProvider, credentials: Row<"connections">, repository: string, delivery: RepositoryDelivery, fresh: boolean) {
     const token = (() => {
@@ -183,8 +187,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       const parsedEvent = parsed.ok && parsed.value.is === "event" ? parsed.value.event : undefined;
       const { deliveryId, repository: repoName, test: ping, edit, details } = provider.event(headers, json, parsedEvent, accepted.trigger.settings.repository);
       if (typeof deliveryId !== "string" || !/^[\w-]{1,128}$/.test(deliveryId)) return undefined;
-      const mapped = Object.values(record(accepted.trigger.settings.paths)).some((path) => path === "pr.title" || path === "pr.body");
-      const event = edit && (!mapped || !parsedEvent?.ownTexts.length) ? undefined : parsedEvent;
+      const event = edit && !parsedEvent?.ownTexts.length ? undefined : parsedEvent;
       const keys = event && startKeysOf(triggerId, event);
       const receipt = await repositoryReceipt(kind, triggerId, deliveryId);
       const headKey =
@@ -290,6 +293,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           httpTrigger: triggerId,
           origin: { starter: "stranger", code: { none: true }, text: [] },
           githubEvent: label,
+          ...(event?.subject && ["pr", "issue", "comment", "label", "review"].includes(event.kind) && { outsideEvent: true }),
           githubRevision: trigger.githubRevision,
           githubRecoveryHold: recoveryHold,
           githubRecoveredAt: old && !testing && !recovered.hold && !recoveringRestore ? recovered.at : undefined,
@@ -328,7 +332,15 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           tx.table("start_requests").replace(row, { ...row, checkStopping: true, textReview: undefined, textConfirmed: undefined, problem: "Discarded." });
           tx.jobs.add({ key: `check_start:${id}`, job: { do: "check_start", start: id } });
         } else tx.table("start_requests").replace(row, { ...row, state: "refused", reason: undefined, problem: "Discarded.", textReview: undefined });
-        tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "trigger.decide_text", about: originalOf(delivery.event), allowed: true });
+        tx.table("audit").add({
+          id: clock.newId(),
+          at: clock.now(),
+          by: who.actor,
+          entry: who.entry,
+          action: "trigger.decide_text",
+          about: row.outside ? `Discard: ${originalOf(delivery.event)}` : originalOf(delivery.event),
+          allowed: true,
+        });
         changed(tx, clock.now(), "triggers", who.actor);
         return ok(null);
       });
@@ -339,12 +351,12 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         const row = tx.table("start_requests").get(start);
         const found = row?.httpTrigger && active(tx, row.httpTrigger);
         const payload = tx.table("trigger_events").get(start)?.payload;
-        if (!row?.textConfirmed || !found || !payload || found.pipeline.version !== row.version) return undefined;
+        if (!row?.textConfirmed || !found || !payload || (!row.outsideAgain && found.pipeline.version !== row.version)) return undefined;
         const saved = tx.table("pipeline_versions").get(`${row.pipeline}/${row.version}`);
         if (!saved) return undefined;
         const delivery: RepositoryDelivery = JSON.parse(payload);
         const details = compareSettings(tx, providerOfStart(start), found.trigger, delivery, saved);
-        return details && { ...details, expected: row.textConfirmed, project: found.trigger.project };
+        return details && { ...details, expected: row.textConfirmed, project: found.trigger.project, triggerChanged: !!row.outside && row.githubRevision !== found.trigger.githubRevision };
       });
       if (!loaded) return refuse("changed_meanwhile", "The pipeline or connection changed during the code check.");
       const kind = providerOfStart(start);
@@ -352,6 +364,16 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       const { facts, unavailable } = await readFacts(kind, credentials, repository, delivery, true);
       if (unavailable || !facts) return refuse("unavailable", `Runvo could not verify the event with ${providerName(kind)}. Try again.`);
       const snapshot = await textSnapshot(facts, await reviewVersions(delivery.event, facts));
+      if (loaded.triggerChanged) {
+        const event = {
+          ...delivery.event,
+          texts: facts.texts,
+          branch: delivery.event.subject?.kind === "pr" ? facts.branch : (delivery.event.branch ?? facts.branch),
+          sender: facts.sender ?? delivery.event.sender,
+        };
+        if (!matches({ ...loaded.filter, repositories: [event.repository.id] }, event, facts.branch)) return refuse("not_allowed", "The event no longer matches the trigger filters.");
+        return refuse("changed_meanwhile", "The trigger changed during the code check. Read it again.");
+      }
       return store.read((tx) => {
         const footer = tx.table("projects").get(loaded.project)?.footer;
         const posting = postingRules({ ...delivery.event, texts: facts.texts }, { footers: footer ? [footer] : [] });
@@ -379,7 +401,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         if (!row?.httpTrigger || !row.githubEvent || (review ? !openTextReview(tx, row, now) : row.state !== "pending")) return undefined;
         const found = active(tx, row.httpTrigger);
         const event = tx.table("trigger_events").get(start);
-        const saved = tx.table("pipeline_versions").get(`${row.pipeline}/${(review && found?.pipeline.version) || row.version}`);
+        const saved = tx.table("pipeline_versions").get(`${row.pipeline}/${(review && !row.outsideAgain && found?.pipeline.version) || row.version}`);
         const finish = (patch: Partial<Row<"start_requests">>) => {
           if (review) return refuse("unavailable", patch.problem ?? patch.reason ?? "This event cannot start.");
           tx.table("start_requests").replace(row, { ...row, ...patch });
@@ -401,18 +423,38 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         if (!details)
           return finish({ state: "held", reason: `Check the ${kind === "gitlab" ? "project path" : "repository"} and ${provider.name} connection.`, ...(kind === "gitlab" && { githubPaused: true }) });
         const { commentBeginsWith: _comment, branches, ...filter } = details.filter;
-        if (!matches({ ...filter, repositories: [delivery.event.repository.id], ...(!delivery.event.needsBranch && { branches }) }, delivery.event)) {
+        const { event: incoming } = delivery;
+        const related =
+          !review && incoming.kind === "pr" && !delivery.textEdit
+            ? tx
+                .table("start_requests")
+                .find({ httpTrigger: row.httpTrigger })
+                .filter((other) => samePull(other.pull, incoming))
+            : [];
+        const checksPush = incoming.action === "updated" && related.some((other) => other.outside && (other.state === "held" || other.state === "checking"));
+        if (!checksPush && !matches({ ...filter, repositories: [incoming.repository.id], ...(!incoming.needsBranch && { branches }) }, incoming)) {
           return finish({ state: "skipped", problem: "The event did not match the trigger filters." });
         }
-        if (row.githubRecoveryHold && !row.githubTapped && !review) return finish({ state: "held", reason: row.githubRecoveryHold, githubPaused: true });
+        if (row.githubRecoveryHold && !row.githubTapped && !review && !checksPush) return finish({ state: "held", reason: row.githubRecoveryHold, githubPaused: true });
         const paused = !row.githubTapped && (row.httpPaused || services.system.pausedAt(found.trigger.project, row.at) || services.system.pausedAt(found.trigger.project, now));
-        if (paused && !review) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
-        return { ...details, kind, provider, row, paused, revision: found.trigger.githubRevision };
+        if (paused && !review && !checksPush) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
+        const previous = review && row.outsideAgain ? tx.table("runs").get(row.outsideAgain.run) : undefined;
+        return {
+          ...details,
+          kind,
+          provider,
+          row,
+          paused,
+          revision: found.trigger.githubRevision,
+          restartInputs: previous?.facts.inputs,
+          seenPushes: new Set(related.filter(({ pull }) => pull?.push).map(({ id }) => id)),
+        };
       });
       if (!loaded || !vault) return undefined;
       if ("ok" in loaded) return loaded;
       const { row, kind, provider, credentials, repository, delivery, filter, paths, revision } = loaded;
       const event = delivery.event;
+      const push = event.kind === "pr" && event.action === "updated" && !delivery.textEdit;
       const prComment = event.kind === "comment" && event.subject?.kind === "pr";
       const gitlab = kind === "gitlab";
       const mergeRequest = event.subject?.kind === "pr";
@@ -427,6 +469,31 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       const commit = liveHead ? facts?.resolvedCommit : (event.commit ?? facts?.resolvedCommit);
       const versions = facts ? await reviewVersions(event, facts) : new Map<never, never>();
       const snapshot = review && facts ? await textSnapshot(facts, versions) : undefined;
+      const verified: WebhookEvent | undefined = facts && {
+        ...event,
+        texts: facts.texts,
+        ...((prComment || ((review || stale) && mergeRequest)) && { branch, commit }),
+        ...(gitlab && {
+          branch,
+          commit,
+          sender: facts.sender ?? event.sender,
+          subject: event.subject && { ...event.subject, url: facts.subjectUrl },
+        }),
+      };
+      const inputs = verified && inputsOf(paths, verified, facts?.branch);
+      const reviewedInputs = review && inputs ? pipelineText.inputs(loaded.saved.compiled.pipeline, loaded.restartInputs ?? inputs.values) : undefined;
+      const hosts = review ? Object.fromEntries(loaded.saved.compiled.steps.flatMap(({ step }) => (step.type === "script" ? [[step.id, step.network ?? []]] : []))) : undefined;
+      const settingsBasis = reviewedInputs?.ok && (await fingerprint(JSON.stringify([paths, filter, reviewedInputs.value, hosts])));
+      const pull = mergeRequest &&
+        event.subject &&
+        facts?.resolvedCommit && {
+          repository: event.repository.id,
+          number: event.subject.number,
+          commit: facts.resolvedCommit,
+          fork: facts.sourceRepositoryId !== event.repository.id,
+          ...(push && { push: true as const }),
+          ...(event.kind === "pr" && !delivery.textEdit && { deliveryCommit: event.commit }),
+        };
       const headKey =
         (!review && !stale ? delivery.headKey : undefined) ??
         (!delivery.textEdit && (gitlab || review || stale) && event.kind === "pr" && openActions.includes(event.action) && commit
@@ -444,14 +511,15 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           ...reviewSummary(current, found?.pipeline ?? { name: "Pipeline" }),
           repository: event.repository.url,
           pipelineVersion: loaded.saved.version,
-          commit,
+          ...(current.outside && { outsideReason: current.outside.reason, hosts }),
+          commit: commit ?? current.pull?.commit ?? current.commit,
           original,
           reason,
           texts: [],
         });
         const finish = (patch: Partial<Row<"start_requests">>) => {
           if (review) return ok(card(patch.problem ?? patch.reason));
-          tx.table("start_requests").replace(current, { ...current, githubPaused: undefined, ...patch });
+          tx.table("start_requests").replace(current, { ...current, githubPaused: undefined, ...(push && pull && { pull }), ...patch });
           changed(tx, now, "triggers");
           return true;
         };
@@ -461,7 +529,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         if (
           !found ||
           found.trigger.kind !== kind ||
-          (review && found.pipeline.version !== loaded.saved.version) ||
+          (review && !current.outsideAgain && found.pipeline.version !== loaded.saved.version) ||
           services.system.standby() ||
           services.system.locked() ||
           found.trigger.githubRevision !== revision
@@ -470,6 +538,20 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         const connection = configured(tx, kind, credentials.name);
         if (!connection?.on || connection.id !== credentials.id || connection.version !== credentials.version)
           return finish({ state: "held", reason: `The ${provider.name} connection changed.`, ...(gitlab && { githubPaused: true }) });
+        const requests = tx.table("start_requests");
+        if (!review && pull && push) {
+          for (const other of requests.find({ httpTrigger: current.httpTrigger })) {
+            const head = other.pull;
+            if (other.id === start || !other.outside || head?.number !== pull.number || head.repository !== pull.repository) continue;
+            const olderDelivery = !other.outsideAgain && !other.outsideApproved && head.deliveryCommit && head.deliveryCommit !== pull.commit;
+            if (head.commit === pull.commit && !olderDelivery) continue;
+            if (other.state === "held") requests.replace(other, { ...other, state: "refused", reason: undefined, problem: "A newer push replaced this event." });
+            if (other.state === "checking") {
+              requests.replace(other, { ...other, checkStopping: true, problem: "A newer push replaced this event." });
+              tx.jobs.add({ key: `check_start:${other.id}`, job: { do: "check_start", start: other.id } });
+            }
+          }
+        }
         const retry = (reason: string) => {
           if (review) return finish({ reason: unavailable ? `Runvo could not reach ${provider.name}. Try again.` : reason });
           if (loaded.paused) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
@@ -482,7 +564,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         const textNotVerified = `${provider.name} did not verify the text in this delivery.`;
         const editorNotVerified = `${provider.name} did not identify the last editor.`;
         const deliveryProblem = textMismatch ? textNotVerified : editorNotVerified;
-        if (!facts || (textMismatch && exact === fetched)) return retry(stale ? deliveryProblem : `${provider.name} did not verify this ${gitlab ? "project" : "repository"}.`);
+        if (!facts || !verified || !inputs || (textMismatch && exact === fetched)) return retry(stale ? deliveryProblem : `${provider.name} did not verify this ${gitlab ? "project" : "repository"}.`);
         if (!review && unavailable && !current.githubRetried && !current.githubTapped) return retry(`Runvo could not reach ${provider.name}. Try again.`);
         if (!review && !stale && gitlab && prComment && facts.sourceRepositoryId === event.repository.id) {
           if (!commit) return retry("GitLab did not verify the merge request’s commit.");
@@ -491,7 +573,8 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           if (savedEvent && !delivery.verifiedCommit) tx.table("trigger_events").replace(savedEvent, { ...savedEvent, payload: JSON.stringify({ ...delivery, verifiedCommit: commit }) });
         }
         if (facts.identity === undefined) return retry(`${provider.name} did not identify the connected account.`);
-        if (gitlab && mergeRequest && !branch) return retry("GitLab did not verify the merge request’s branch.");
+        if (!review && unavailable) return retry(`Runvo could not reach ${provider.name}. Try again.`);
+        if (gitlab && mergeRequest && !branch && !(review && current.outside)) return retry("GitLab did not verify the merge request’s branch.");
         if (
           !review &&
           !stale &&
@@ -502,25 +585,14 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           (!commit || (event.commit && event.commit !== commit))
         )
           return retry("GitLab did not verify the merge request’s commit.");
-        const verified: WebhookEvent = {
-          ...event,
-          texts: facts.texts,
-          ...((prComment || ((review || stale) && mergeRequest)) && { branch, commit }),
-          ...(gitlab && {
-            branch,
-            commit,
-            sender: facts.sender ?? event.sender,
-            subject: event.subject && { ...event.subject, url: facts.subjectUrl },
-          }),
-        };
         if (!matches({ ...filter, repositories: [event.repository.id] }, verified, facts.branch)) return finish({ state: "skipped", problem: "The event did not match the trigger filters." });
-        const requests = tx.table("start_requests");
+        if (!review && current.githubRecoveryHold && !current.githubTapped) return finish({ state: "held", reason: current.githubRecoveryHold, githubPaused: true });
+        if (!review && loaded.paused) return finish({ state: "held", reason: "Runvo was paused.", githubPaused: true });
         const { objectKey } = delivery;
-        const claimed = (other: Row<"start_requests">) => other.id !== start && (other.textConfirmed || !isTextReview(other)) && (other.state === "checking" || other.state === "started");
-        if ((headKey && requests.find({ githubHead: headKey }).some(claimed)) || (objectKey && requests.find({ githubObject: objectKey }).some(claimed))) {
+        const claimed = (other: Row<"start_requests">) => other.id !== start && (other.state === "started" || (other.state === "checking" && (other.textConfirmed || !isTextReview(other))));
+        if (!current.outsideAgain && ((headKey && requests.find({ githubHead: headKey }).some(claimed)) || (objectKey && requests.find({ githubObject: objectKey }).some(claimed)))) {
           return finish({ state: "skipped", problem: `This ${provider.pull} commit or event already started or is being checked.` });
         }
-        const inputs = inputsOf(paths, verified, facts.branch);
         const project = found.trigger.project;
         const footer = tx.table("projects").get(project)?.footer;
         const address = new URL(credentials.address);
@@ -578,8 +650,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           return review ? refuse("not_allowed", posting.because) : true;
         }
         const asking = posting.is === "wait" && posting.because === confirmPostingText && (posting.texts.some(isShared) || (event.kind === "label" && accounts.shared.includes(verified.sender.id)));
-        if (!review && stale && !asking) return retry(deliveryProblem);
-        if (!review && delivery.textEdit && !asking) return finish({ state: "skipped", problem: `The ${provider.pull} was edited without a new commit.` });
+
         const shown = asking ? posting.texts : [];
         const proposed = {
           ...confirmed,
@@ -606,6 +677,210 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           ((review ? services.system.pausedAt(project, now) : !row.githubTapped && (loaded.paused || services.system.pausedAt(project, now))) && "Runvo was paused.") ||
           (decision.is === "wait" && decision.because) ||
           undefined;
+        const fork = mergeRequest && facts.sourceRepositoryId !== undefined && facts.sourceRepositoryId !== event.repository.id;
+        const trustedRepo = isTrustedRepo(tx.table("settings").get(trustedReposKey(project))?.value, event.repository.url, { ...current, githubRepositoryId: event.repository.id });
+        const outsideReason =
+          current.outside?.reason ??
+          (!unavailable &&
+            (fork
+              ? `This ${provider.pull} is from a fork.`
+              : trust.trust !== "trusted"
+                ? trust.because
+                : workspace && !trustedRepo
+                  ? "The repository isn't on the project's trusted list."
+                  : undefined));
+        if (!review && current.outsideEvent && outsideReason && (fork || facts.texts.length > 0)) {
+          if (
+            pull &&
+            event.kind === "pr" &&
+            event.commit &&
+            !delivery.textEdit &&
+            requests.find({ httpTrigger: current.httpTrigger }).some((other) => {
+              const head = other.pull;
+              return other.id !== start && head?.push && samePull(head, event) && head.commit !== event.commit && (head.commit === pull.commit || !loaded.seenPushes.has(other.id));
+            })
+          ) {
+            return finish({ state: "refused", problem: "A newer push replaced this event." });
+          }
+          const reason = missingEditor ? editorNotVerified : outsideReason;
+          return finish({ state: "held", reason, pull: pull || undefined, ...outsideHold(tx, current, now, reason) });
+        }
+        if (!review && stale && !asking) return retry(deliveryProblem);
+        if (!review && delivery.textEdit && (!asking || !Object.values(paths).some((path) => path === "pr.title" || path === "pr.body")))
+          return finish({ state: "skipped", problem: `The ${provider.pull} was edited without a new commit.` });
+        if (review && reviewedInputs && outsideReason && current.outsideEvent) {
+          const target = current.outsideAgain;
+          const parent = target && tx.table("runs").get(target.run);
+          const validated = reviewedInputs;
+          const config = validated.ok ? resolveWorkspace(loaded.saved.compiled, validated.value) : undefined;
+          const ref = answer.commit ?? (config?.ok ? config.value?.ref : undefined);
+          const checkKey = JSON.stringify([loaded.saved.version, revision, credentials.id, credentials.version, event.repository.url, ref]);
+          const values = validated.ok ? validated.value : undefined;
+          const checkedCommit = (!mergeRequest && target?.commit) || (ref && isCommitSha(ref) ? ref : current.textCheck?.key === checkKey ? current.textCheck?.commit : undefined);
+          const exactCommit = mergeRequest ? answer.commit : (checkedCommit ?? target?.commit);
+          const pullRef = mergeRequest && event.subject ? `refs/${gitlab ? "merge-requests" : "pull"}/${event.subject.number}/head` : undefined;
+          const allowed = policyRules.check(loaded.saved.compiled, { project, trust: "untrusted", images: Object.keys(loaded.saved.images) });
+          const blocked = allowed.ok ? undefined : allowed.problems[0]?.text;
+          const repo = parseRepoUrl(event.repository.url);
+          const listed = repo.ok && isTrustedRepo(tx.table("settings").get(trustedReposKey(project))?.value, repo.value.url, { ...current, githubRepositoryId: event.repository.id });
+          const connectionName = workspace?.connection === "public" ? undefined : workspace?.connection;
+          const checkout = connectionName && repo.ok ? services.connections.forCheckout(tx, connectionName, new URL(repo.value.url).origin) : undefined;
+          const checkoutPin = checkout?.ok ? checkout.value : undefined;
+          const complete = facts.texts.some(({ name }) => name === "title") && (event.kind !== "comment" || facts.texts.some(({ name }) => name === "comment"));
+          let reason =
+            (unavailable && `Runvo could not reach ${provider.name}. Try again.`) ||
+            (!complete && textNotVerified) ||
+            (mergeRequest && (!answer.commit || facts.sourceRepositoryId === undefined) && `${provider.name} did not verify the ${provider.pull} commit and source.`) ||
+            (gitlab && mergeRequest && !branch && "GitLab did not verify the merge request’s branch.") ||
+            (facts.confidential && (target || inputs.texts.length > 0) && "Confidential text cannot be mapped to pipeline inputs.") ||
+            (!validated.ok && validated.problems[0]?.text) ||
+            (config && !config.ok && config.problems[0]?.text) ||
+            (workspace && (!repo.ok || (config?.ok && config.value?.repo !== repo.value.url)) && `The workspace repository must match the ${provider.name} trigger repository.`) ||
+            (workspace && fork && !listed && "The repository isn't on the project's trusted list.") ||
+            (checkout && !checkout.ok && checkout.problems[0]?.text) ||
+            (target && (!parent || (target.commit !== exactCommit && (mergeRequest || exactCommit !== undefined))) && "The original commit is no longer the current commit.") ||
+            (target && parent?.facts.basis !== target.basis && "The run changed. Request a restart again.") ||
+            undefined;
+          const identify = (id: number) => `${facts.names.get(id) ?? "Account"} (#${id})`;
+          let texts = facts.texts.map((item) => {
+            const editor = facts.lastEditors[item.name];
+            return { name: item.name, value: item.value, author: identify(item.authorId), editor: editor === null ? null : editor === undefined ? "Unknown" : identify(editor) };
+          });
+          let showInputs = !(facts.confidential && (target || inputs.texts.length > 0));
+          try {
+            const mask = bodyMask(tx, vault, token ? [token] : []);
+            if (
+              mask(original) !== original ||
+              texts.some(({ value, author, editor }) => [value, author, editor ?? ""].some((text) => mask(text) !== text)) ||
+              Object.values(values ?? {}).some((value) => mask(String(value)) !== String(value))
+            ) {
+              reason = "This event contains a credential.";
+              texts = [];
+              showInputs = false;
+            }
+          } catch {
+            reason = "Runvo could not safely read this event.";
+            texts = [];
+            showInputs = false;
+          }
+          const outside = current.outside ?? { reason: outsideReason };
+          if (!current.outside) {
+            requests.replace(current, { ...current, ...outsideHold(tx, current, now, outsideReason), reason: outsideReason, pull: pull || undefined });
+            changed(tx, now, "triggers");
+            return ok({ ...card("Read this outside event again."), outside: true as const, fork, texts });
+          }
+          if (!blocked && !reason && workspace && !exactCommit && ref && repo.ok) {
+            reason = "Runvo is checking the repository.";
+            if (current.state !== "checking" && (current.textCheck?.key !== checkKey || review.refresh)) {
+              requests.replace(current, {
+                ...current,
+                state: "checking",
+                untapped: undefined,
+                version: loaded.saved.version,
+                reason,
+                problem: undefined,
+                repo: repo.value.url,
+                ref,
+                githubRepositoryId: event.repository.id,
+                githubRevision: revision,
+                connection: connectionName,
+                connectionId: checkoutPin?.id,
+                connectionVersion: checkoutPin?.version,
+                textCheck: { key: checkKey },
+                checkRound: (current.checkRound ?? 0) + 1,
+                commit: undefined,
+                checkStep: undefined,
+                checkTry: undefined,
+                checkExecution: undefined,
+                checkAdmitted: undefined,
+              });
+              tx.jobs.add({ key: `check_start:${start}`, job: { do: "check_start", start } });
+              changed(tx, now, "triggers");
+            } else if (current.state !== "checking") reason = current.reason ?? "The commit could not be checked.";
+          }
+          const basis =
+            !reason &&
+            !blocked &&
+            reviewed &&
+            settingsBasis &&
+            JSON.stringify([start, loaded.saved.version, revision, reviewed, settingsBasis, exactCommit, ref, checkoutPin?.id, checkoutPin?.version]);
+          if (!basis || review.basis !== basis || !values) {
+            return ok({
+              ...card(reason ?? (review.basis !== undefined && basis ? "The event changed. Read it again." : outside.reason)),
+              outside: true as const,
+              fork,
+              blocked,
+              commit: exactCommit,
+              texts,
+              ...(showInputs && { inputs: values }),
+              hosts,
+              ...(basis && { basis }),
+            });
+          }
+          const audit = () =>
+            tx.table("audit").add({ id: clock.newId(), at: now, by: review.who.actor, entry: review.who.entry, action: "trigger.decide_text", about: `Run it: ${original}`, allowed: true });
+          if (target && (target.button || target.step) && parent) {
+            const result = services.runs.repeatOutside(tx, parent, target, review.who.actor);
+            if (!result.ok) return result;
+            requests.replace(current, { ...current, state: "started", run: parent.id, textReview: undefined });
+            audit();
+            changed(tx, now, "triggers");
+            return true;
+          }
+          const admitted = {
+            ...current,
+            state: "pending" as const,
+            version: loaded.saved.version,
+            outsideApproved: true as const,
+            githubTapped: true as const,
+            githubRevision: revision,
+            githubHead: headKey,
+            githubObject: objectKey,
+            githubPaused: undefined,
+            reason: undefined,
+            problem: undefined,
+            origin: { ...answer.origin, ...(trust.trust === "trusted" && { code: { repositoryListed: listed, sameRepository: !fork, onBranch: false } }) },
+            pull: pull || undefined,
+            pullRef: workspace ? pullRef : undefined,
+            textCheck: undefined,
+            connection: undefined,
+            connectionId: undefined,
+            connectionVersion: undefined,
+            checkRound: (current.checkRound ?? 0) + 1,
+            checkStep: undefined,
+            checkTry: undefined,
+            checkPublished: undefined,
+            checkExecution: undefined,
+            checkAdmitted: undefined,
+            checkoutFile: undefined,
+            commit: workspace ? undefined : exactCommit,
+            textConfirmed: workspace ? { snapshot: reviewed, texts: [], ref: exactCommit && ref ? { key: checkKey, commit: exactCommit } : undefined } : undefined,
+          };
+          requests.replace(current, admitted);
+          const result = startRun(
+            tx,
+            clock,
+            services,
+            {
+              ...admitted,
+              inputs: values,
+              tapped: true,
+              ...(workspace && {
+                eventCheckout: { repo: event.repository.url, commit: pullRef || (!target && ref && !isCommitSha(ref)) ? undefined : exactCommit, repositoryId: event.repository.id },
+              }),
+            },
+            admitted.version,
+            target ? undefined : admitted.version,
+          );
+          if (!result.ok) {
+            const latest = requests.get(start);
+            if (latest?.state === "pending") requests.replace(latest, current);
+            return result;
+          }
+          audit();
+          changed(tx, now, "triggers");
+          return true;
+        }
         const candidate = asking || !!review;
         let reason = problem;
         let display = shown;
@@ -666,6 +941,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
                   connectionVersion: checkout?.value.version,
                   textReview: true,
                   textCheck: { key },
+                  pull: pull || undefined,
                   commit: undefined,
                   checkStep: undefined,
                   checkExecution: undefined,
@@ -721,6 +997,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
             }),
           githubRevision: revision,
           githubHead: headKey,
+          pull: pull || undefined,
           githubObject: objectKey,
           githubBranch: branchKey,
           githubAdmittedAt: now,

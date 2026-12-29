@@ -224,6 +224,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         });
       });
     }
+    if (run.trust === "untrusted" && (step?.type !== "script" || step.secrets?.length || step.tools?.length || execution.login)) return refused("This step cannot run from outside.", false);
     const tool = await prepareTool(run, attempt, execution);
     if (tool === "wait") return task.again(3000);
     if (!tool.ok) {
@@ -284,7 +285,7 @@ export function makeWork(ports: Ports, all: () => Services) {
     // A lost reply can leave a launch accepted with the notes already saved for it.
     const previous = reading && (execution.slotAt !== undefined || execution.facts) ? await backend.inspect(execution.id) : undefined;
     if (!allowed()) return task.again(SOON);
-    const secrets = store.read((tx) => openSecrets(tx, ports.vault, tx.table("executions").get(execution.id)?.secretRefs ?? []));
+    const secrets = run.trust === "untrusted" ? [] : store.read((tx) => openSecrets(tx, ports.vault, tx.table("executions").get(execution.id)?.secretRefs ?? []));
     if (!secrets) {
       // An earlier request may have arrived although its answer was lost. After this it either runs, or never will.
       await backend.stop(execution.id, "stopped");
@@ -327,14 +328,14 @@ export function makeWork(ports: Ports, all: () => Services) {
         notes: row?.knowledgeNotes,
       };
     });
-    if (selected)
+    if (run.trust !== "untrusted" && selected)
       spec.value.tools = selected.flatMap(({ tool, id, folder, host, definition }) =>
         folder || definition ? [{ tool, ...(id && { id }), ...(folder && { folder }), ...(host && { host }), ...(definition && { definition }) }] : [],
       );
     if (saved.footer && spec.value.tools.length) spec.value.footer = saved.footer;
-    if (saved.login) spec.value.login = saved.login;
-    if (saved.skills) spec.value.skills = saved.skills;
-    if (saved.memories) spec.value.memories = saved.memories;
+    if (run.trust !== "untrusted" && saved.login) spec.value.login = saved.login;
+    if (run.trust !== "untrusted" && saved.skills) spec.value.skills = saved.skills;
+    if (run.trust !== "untrusted" && saved.memories) spec.value.memories = saved.memories;
     if (spec.value.agent && saved.index) spec.value.agent.memoryIndex = saved.index;
     if (spec.value.agent && step?.type === "agent") {
       spec.value.agent.knowledge = step.knowledge === "off" ? "off" : saved.remember ? "suggest" : "read";
@@ -443,12 +444,12 @@ export function makeWork(ports: Ports, all: () => Services) {
     const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
     const artifacts = found.ok ? found.value.artifacts.map((artifact) => ({ ...artifact, name: mask.text(artifact.name) })) : [];
     const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-    const reuseWithResults = step?.type === "script" && step.reuse && found.ok && (found.value.output || artifacts.length);
+    const reuseWithResults = run.trust !== "untrusted" && step?.type === "script" && step.reuse && found.ok && (found.value.output || artifacts.length);
     let problem = mask === HIDE_ALL ? UNREADABLE : found.ok ? undefined : mask.text(found.problems[0]?.text ?? "The result can't be read.");
     if (!problem && reuseWithResults) problem = "A step with reuse cannot write output or artifacts.";
     const fits = checkOutput(run, attempt, attempt.output ?? "");
     if (!problem && !fits.ok) problem = fits.problems[0]?.text;
-    const forIdea = store.read((tx) => !!tx.table("idea_runs").get(run.id));
+    const forIdea = run.trust !== "untrusted" && store.read((tx) => !!tx.table("idea_runs").get(run.id));
     const addresses = new Map<FileId, string>();
     for (const artifact of artifacts) {
       if (problem) break;
@@ -522,7 +523,7 @@ export function makeWork(ports: Ports, all: () => Services) {
   async function publish(step: Step, task: Task, tries: number) {
     const { run, attempt } = step;
     const definition = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-    if (definition?.type !== "script" || !definition.reuse || attempt.state === "failed" || attempt.failedAfterPublish || !step.execution) {
+    if (run.trust === "untrusted" || definition?.type !== "script" || !definition.reuse || attempt.state === "failed" || attempt.failedAfterPublish || !step.execution) {
       return publishFiles(step, task, tries);
     }
     const key = `${run.project}/${attempt.step}`;
@@ -546,6 +547,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       .get(run.id)
       ?.facts.attempts.find(({ id }) => id === attempt.id);
     if (current?.publication !== "publishing") return;
+    if (run.trust === "untrusted") return;
     const refs = mask && output ? [...outputAddresses(output)].map((text) => publicChange(tx, mask, text)) : [];
     const artifacts = tx.table("artifacts");
     for (const file of artifacts.find({ run: run.id, execution })) {

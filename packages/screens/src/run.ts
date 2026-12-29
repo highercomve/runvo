@@ -36,6 +36,7 @@ const isStopButton = (button: c.Button) => button.name === "stop_run" || button.
 
 export type RunHooks = {
   onNewRun?: (runId: c.RunId) => void;
+  onReview?: (id: string) => void;
   onChecking?: (id: string) => void;
   onBusy?: (busy: boolean) => void;
   onStopping?: (stopping: boolean) => void;
@@ -104,7 +105,9 @@ export function openRunView(client: Parameters<OpenScreen<c.RunId, RunScreen>>[0
         update();
         return result;
       }
-      if (result.value.checking) {
+      if (result.value.review) {
+        hooks?.onReview?.(result.value.review);
+      } else if (result.value.checking) {
         hooks?.onChecking?.(result.value.checking);
       } else if (result.value.id !== runId) {
         hooks?.onNewRun?.(result.value.id);

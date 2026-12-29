@@ -10,8 +10,10 @@ import { allowsPipeline, ownerOf } from "../people";
 import { unfinished } from "../projects";
 import { queueKeyOf } from "../queue";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
+import { changed } from "../system";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
+import { canReadOutside, eventLifetime, outsideHold } from "../triggers/text-review";
 import { addJobs, apply, lastThatRan, readyLogin, unfinishedRuns } from "./change";
 import { runEnding, saveRun } from "./ending";
 import { pressExplanation, stopExplanation } from "./explainer";
@@ -19,7 +21,7 @@ import { stepGiven } from "./given";
 import { pickAfterQuota, refreshQuotaChoice } from "./modelPick";
 import { readRunPage } from "./page";
 import { advanceQueue, arriveQueue, queueAgain } from "./queue";
-import { previewOf, runLine, runView } from "./view";
+import { previewOf, runLineFor, runView } from "./view";
 import { makeWork } from "./work";
 
 const PAGE = 50;
@@ -60,6 +62,13 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       });
     },
     apply: (tx, run, event) => apply(tx, clock, run, event),
+    repeatOutside(tx, row, { button = "restart_step", step, basis }, by) {
+      if (row.trust !== "untrusted" || row.facts.basis !== basis || row.facts.spaceReleasedAt !== undefined || !runRules.buttons(row.facts).some((item) => item.name === button && item.step === step))
+        return refuse("changed_meanwhile", "The run changed. Request a restart again.");
+      const result = apply(tx, clock, row.id, { is: "tap", button, by, basis, step });
+      if (result.ok) queueAgain(tx, clock, row);
+      return result;
+    },
     create(tx, { pipeline, inputs, by, startKey }, compiled, trust, approvedAgentLogins, approvedHosts) {
       const id = clock.newId() as RunId;
       const first = tx.claim(startKey, id);
@@ -143,7 +152,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             })
             .sort((a, b) => (a.id < b.id ? 1 : -1));
           const holders = new Map<string, { id: RunId; name: string }>();
-          const items = rows.slice(0, PAGE).map((row) => runLine(tx, row, ports.vault, holders));
+          const items = rows.slice(0, PAGE).map((row) => runLineFor(who, tx, row, ports.vault, holders));
           const last = rows.length > PAGE ? items.at(-1)?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -153,6 +162,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       return store.read((tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
+        if (row.trust === "untrusted" && !canReadOutside(who)) return missing();
         const link = canManageKnowledge(tx, who, "knowledge.ideas") && tx.table("idea_runs").get(id);
         const entry = link ? tx.table("knowledge_items").get(link.item_id) : undefined;
         return ok({ ...runView(tx, row, ports), ...(entry?.kind === "idea" && { idea: { id: entry.id, project: entry.project_id } }) });
@@ -255,7 +265,60 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           repair = { ...repair, note: repair.note && explainerMask(tx, ports.vault)(repair.note) };
         }
         if (row.trust === "run_as_trusted" && (button === "restart_run" || button === "restart_step")) return refuse("not_allowed", "Starting again needs a new Run as trusted approval.");
-        if (who.key && row.trust === "untrusted" && button === "restart_run") return refuse("not_allowed", "The owner must review this untrusted run before starting it again.");
+        const offered = row.trust === "untrusted" && runRules.buttons(row.facts).find((item) => item.name === button && item.step === step);
+        const repeat = button === "restart_step" || ((button === "resume_run" || button === "resume_step") && offered && offered.runsAgain.length > 0) ? button : undefined;
+        if (row.trust === "untrusted" && (button === "restart_run" || repeat)) {
+          if (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app"))
+            return refuse("not_allowed", "The owner must review this outside run in the Inbox.");
+          if (basis !== String(row.facts.basis) || (button === "restart_run" ? unfinished(row.state) : !offered))
+            return refuse("changed_meanwhile", "The run changed. Check it again before restarting.");
+          const requests = tx.table("start_requests");
+          const source = requests.get(row.startKey);
+          const payload = source && tx.table("trigger_events").get(source.id)?.payload;
+          if (!source?.outside || !source.httpTrigger || !payload || source.at + eventLifetime <= clock.now()) return refuse("unavailable", "The original outside event expired.");
+          const repeatStep = repeat ? step : undefined;
+          const existing = requests
+            .find({ httpTrigger: source.httpTrigger })
+            .find(
+              ({ state, checkStopping, outsideAgain }) =>
+                (state === "held" || state === "checking") &&
+                !checkStopping &&
+                outsideAgain?.run === id &&
+                outsideAgain.step === repeatStep &&
+                (outsideAgain.button ?? (outsideAgain.step ? "restart_step" : undefined)) === repeat &&
+                outsideAgain?.basis === row.facts.basis,
+            );
+          if (existing && !existing.outside?.overflow) return ok({ ...runView(tx, row, ports), review: existing.id });
+          const review = existing?.id ?? `${source.id.split(":").slice(0, 3).join(":")}:${clock.newId()}`;
+          const start = {
+            id: review,
+            startKey: review,
+            pipeline: source.pipeline,
+            version: row.version,
+            at: source.at,
+            by: who.actor,
+            httpTrigger: source.httpTrigger,
+            githubEvent: source.githubEvent,
+            githubRevision: source.githubRevision,
+            outsideEvent: true as const,
+            outsideAgain: { run: id, commit: row.commit, step: repeatStep, button: repeat, basis: row.facts.basis },
+            pull: source.pull,
+            origin: source.origin,
+            inputs: {},
+            state: "held" as const,
+            reason: source.outside.reason,
+          };
+          const held = { ...start, ...outsideHold(tx, start, clock.now(), source.outside.reason) };
+          if (held.outside?.overflow) return refuse("unavailable", "This trigger already has 20 outside reviews. Review one in the Inbox and try again.");
+          if (existing) requests.replace(existing, held);
+          else {
+            requests.add(held);
+            tx.table("trigger_events").add({ id: review, payload });
+            tx.jobs.add({ key: `github_expire:${review}`, notBefore: source.at + eventLifetime, job: { do: "github_expire", start: review } });
+          }
+          changed(tx, clock.now(), "triggers", who.actor);
+          return ok({ ...runView(tx, row, ports), review });
+        }
         let shown: RunId | undefined = id;
         let checking: string | undefined;
         if (button === "restart_run") {

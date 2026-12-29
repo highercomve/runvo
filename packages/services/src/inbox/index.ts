@@ -6,7 +6,7 @@ import { telegramChange } from "../notifications/telegram/decisions";
 import { telegramClosed } from "../notifications/telegram/messages";
 import { pickAfterQuota, refreshQuotaChoice } from "../runs/modelPick";
 import { queueAgain } from "../runs/queue";
-import { openTextReview, reviewSummary } from "../triggers/text-review";
+import { eventLifetime, openTextReview, reviewSummary } from "../triggers/text-review";
 
 const PAGE = 50;
 /** Characters of a question in a list. */
@@ -145,7 +145,13 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
                     return pipeline && (!project || pipeline.project === project) ? [reviewSummary(row, pipeline)] : [];
                   })
               : undefined;
-          return { items, ...(last && { next: last }), ...(textReviews?.length && { textReviews }) };
+          const outsideOverflow =
+            textReviews &&
+            tx
+              .table("start_requests")
+              .find({ state: "held" })
+              .filter((row) => row.outside?.overflow && row.at + eventLifetime > clock.now() && (!project || tx.table("pipelines").get(row.pipeline)?.project === project)).length;
+          return { items, ...(last && { next: last }), ...(textReviews?.length && { textReviews }), ...(outsideOverflow && { outsideOverflow }) };
         }),
       );
     },

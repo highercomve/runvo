@@ -45,7 +45,7 @@ const connectionKind = z.enum(["github", "gitlab", "gmail", "telegram", "slack",
 
 const textReviewId = z
   .string()
-  .regex(/^(github|gitlab):[\w-]+:[\da-f]{64}$/)
+  .regex(/^(github|gitlab):[\w-]+:[\da-f]{64}(?::[\w-]+)?$/)
   .max(256);
 
 /** The question of every operation. The server checks each request against it. */

@@ -508,6 +508,7 @@ function buildRouter(client: Client, device: Device) {
           device={device}
           runId={runId as c.RunId}
           step={runRoute.useSearch().step}
+          onReview={(event) => void navigate({ to: "/inbox", search: { event } })}
           onHome={() => void navigate({ to: "/" })}
           onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
           onOpenPipeline={(projectId, pipelineId) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}

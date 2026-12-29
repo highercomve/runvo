@@ -44,6 +44,7 @@ async function fixture(root: string, workspace = false) {
   let source: number | undefined = 5;
   let editor: typeof bob | null = null;
   let allowed = true;
+  let permissionUnavailable = false;
   let tokenUser = bob;
   let userUnavailable = false;
   let repoFailure = false;
@@ -53,6 +54,7 @@ async function fixture(root: string, workspace = false) {
   let head = commit(23);
   let commentEditor: typeof alice | undefined;
   let description: string | undefined;
+  let contentAuthor = alice;
   let reads = 0;
   let recoveryApi: ((request: Request) => Response | Promise<Response>) | undefined;
   let publicAddress: string | undefined = "https://runvo-hooks.example.ts.net";
@@ -79,11 +81,14 @@ async function fixture(root: string, workspace = false) {
         return Response.json({ head: { ref: "feature", sha: head, repo: source ? { id: source } : null } });
       }
       if (path.endsWith("/permission") && allowed) {
+        if (permissionUnavailable) return new Response(null, { status: 502 });
         const user = path.endsWith("/alice/permission") ? alice : bob;
         return Response.json({ user, permission: user.id === 1 || !editor ? "write" : "read" });
       }
       if (path === "/api/graphql" && request.method === "POST") {
-        const author = { login: alice.login, databaseId: alice.id };
+        const { query } = await request.json();
+        const bot = contentAuthor.type === "Bot";
+        const author = { login: contentAuthor.login, __typename: contentAuthor.type, ...((!bot || query.includes("... on Bot { databaseId }")) && { databaseId: contentAuthor.id }) };
         const edit = editor ? { login: editor.login, databaseId: editor.id } : null;
         const parent = { ...subject, body: description ?? subject.body, author, editor: edit, lastEditedAt: editor || unnamedEditor ? "2026-12-28T12:00:00Z" : null, timelineItems: { nodes: [] } };
         return Response.json({
@@ -253,11 +258,17 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
     setEditor: (user: typeof bob) => {
       editor = user;
     },
+    setAuthor: (user: typeof alice) => {
+      contentAuthor = user;
+    },
     setTokenUser: (user: typeof alice) => {
       tokenUser = user;
     },
     setAllowed: (value: boolean) => {
       allowed = value;
+    },
+    setPermissionUnavailable: (value: boolean) => {
+      permissionUnavailable = value;
     },
     setComment: (value: string) => {
       lastComment = value;
@@ -406,7 +417,7 @@ test("a PR opened by Runvo's pipeline through a shared human account starts with
     expect(f.runs()).toHaveLength(5);
   }));
 
-test("the provider's source repository wins, and a fork can only be discarded", () =>
+test("the provider's source repository wins, and a fork is discarded from its Inbox card", () =>
   use(async (f) => {
     const t = await f.save();
     f.setSource(9);
@@ -415,7 +426,8 @@ test("the provider's source repository wins, and a fork can only be discarded", 
     expect(f.row(start)).toMatchObject({ state: "held", reason: "This pull request is from a fork." });
     const release = (startIt: boolean) => f.services.starts["start.release"](f.who, { ids: [start], start: startIt }, f.req());
     expect((await release(true)).ok).toBe(false);
-    expect((await release(false)).ok).toBe(true);
+    expect((await release(false)).ok).toBe(false);
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start }, f.req()));
     expect(f.row(start)).toMatchObject({ state: "refused", problem: "Discarded." });
     expect(f.runs()).toHaveLength(0);
   }));
@@ -445,10 +457,12 @@ test("an editor without write access and missing provider answers never start a 
   use(async (f) => {
     const t = await f.save();
     f.setEditor(bob);
+    f.setHead(2);
     const edited = await f.accept(t.id, t.credential, f.pr(2, "synchronize"));
     await f.dispatch(edited);
     expect(f.row(edited)?.state).toBe("held");
     f.setAllowed(false);
+    f.setHead(3);
     const unknown = await f.accept(t.id, t.credential, f.pr(3, "synchronize"));
     await f.dispatch(unknown);
     expect(f.row(unknown)?.state).toBe("held");
@@ -957,7 +971,7 @@ test("GitHub checks repository ancestry before offering text approval and delete
       const unlisted = await send(11);
       await f.dispatch(unlisted);
       expect(await open(unlisted)).toMatchObject({ reason: "The repository isn't on the project's trusted list." });
-      expect((await open(unlisted)).basis).toBeUndefined();
+      expect((await open(unlisted)).basis).toBeDefined();
       value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [f.base.repository.html_url] }, f.req()));
 
       let onBranch = false;
@@ -977,7 +991,7 @@ test("GitHub checks repository ancestry before offering text approval and delete
       await f.services.starts.check(off);
       await f.services.starts.check(off);
       expect(await open(off)).toMatchObject({ reason: "The commit isn't on any branch of the repository." });
-      expect((await open(off)).basis).toBeUndefined();
+      expect((await open(off)).basis).toBeDefined();
 
       const on = await send(13);
       onBranch = true;
@@ -1820,4 +1834,345 @@ test("restored recovery reads an old webhook without resending to its old addres
     expect(calls).toContain(`GET ${recoveryPath}/9/deliveries`);
     expect(calls.some((call) => call.startsWith("POST"))).toBe(false);
     expect((await f.list()).items[0]?.recovery?.gap).toEqual({ from: since, to: f.clock.now() });
+  }));
+
+test("outside forks stay isolated through provider checkout, a moved head, and run approval", () =>
+  use(async (f) => {
+    const originalFetch = fetch;
+    const redirect = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => originalFetch(String(input).replace(f.address, f.local), init), {
+        preconnect: originalFetch.preconnect,
+      }),
+    );
+    try {
+      const upstream = f.base.repository.html_url;
+      value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [upstream] }, f.req()));
+      const t = await f.save({ paths: { pull_request: "pr.number", revision: "commit" } });
+      f.setSource(9);
+      const start = await f.accept(t.id, t.credential, f.pr(23));
+      await f.dispatch(start);
+      const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+      const decide = (basis?: string) => f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req());
+      expect(value(await f.services.inbox["inbox.list"](f.who, {}, f.req())).textReviews).toEqual([expect.objectContaining({ id: start, outside: true })]);
+      const original = await open();
+      expect(original).toMatchObject({
+        outside: true,
+        fork: true,
+        commit: commit(23),
+        repository: upstream,
+        pipelineVersion: 1,
+        inputs: { pull_request: 7, revision: commit(23) },
+        hosts: { build: [] },
+        texts: expect.arrayContaining([expect.objectContaining({ value: subject.title, author: "alice (#1)", editor: null })]),
+      });
+      expect(original.basis).toBeDefined();
+      f.setHead(24);
+      expect(await decide(original.basis)).toMatchObject({ ok: false, problems: [expect.objectContaining({ code: "changed_meanwhile" })] });
+      expect(f.runs()).toHaveLength(0);
+      const updated = await open();
+      expect(updated.commit).toBe(commit(24));
+      expect(updated.basis).toBeDefined();
+      const backend = f.ports.backend;
+      const launch = backend.launch;
+      const checks: unknown[] = [];
+      let expected = commit(24);
+      let mapBranch = false;
+      backend.launch = async (spec) => {
+        const result = await launch(spec);
+        checks.push([spec.kind, spec.env, spec.hosts]);
+        if (spec.kind === "source_check") backend.say(spec.execution, JSON.stringify({ commit: expected, onBranch: false }));
+        if (spec.kind === "checkout" && expected === commit(24)) f.setHead(25);
+        if (spec.kind === "checkout" && mapBranch) {
+          mapBranch = false;
+          await f.save({ paths: { pull_request: "pr.number", revision: "branch" } }, t.id);
+        }
+        backend.end(spec.execution, { success: true });
+        return result;
+      };
+      value(await decide(updated.basis));
+      for (let n = 0; n < 4; n++) await f.services.starts.check(start);
+      expect(checks).toEqual([
+        ["source_check", { RUNVO_GIT_URL: upstream, RUNVO_GIT_REF: "refs/pull/7/head" }, ["git.example"]],
+        ["checkout", { RUNVO_GIT_URL: upstream, RUNVO_GIT_COMMIT: commit(24), RUNVO_GIT_PULL_REF: "refs/pull/7/head" }, ["git.example"]],
+      ]);
+      expect(f.runs()).toHaveLength(0);
+      expect(f.row(start)).toMatchObject({ state: "held", reason: "The event changed during the code check. Read it again." });
+      expect(f.row(start)?.pullRef).toBeUndefined();
+      const latest = await open();
+      expected = commit(25);
+      expect(latest.commit).toBe(expected);
+      expect(latest.basis).toBeDefined();
+      mapBranch = true;
+      value(await decide(latest.basis));
+      for (let n = 0; n < 4; n++) await f.services.starts.check(start);
+      expect(f.runs()).toHaveLength(0);
+      expect(f.row(start)).toMatchObject({ state: "held", reason: "The trigger changed during the code check. Read it again." });
+      const remapped = await open();
+      expect(remapped.inputs).toEqual({ pull_request: 7, revision: "feature" });
+      expect(remapped.basis).toBeDefined();
+      expect(remapped.basis).not.toBe(latest.basis);
+      value(await decide(remapped.basis));
+      for (let n = 0; n < 4; n++) await f.services.starts.check(start);
+      const [run] = f.runs();
+      if (!run) throw new Error("No run was started.");
+      expect(run).toMatchObject({ trust: "untrusted", commit: expected });
+      const view = value(await f.services.door.handle(f.visitor, "run.get", { id: run.id }));
+      expect(view.outsideReason).toBe("This pull request is from a fork.");
+      expect((await decide(updated.basis)).ok).toBe(false);
+      expect(f.runs()).toHaveLength(1);
+      expect(f.store.read((tx) => tx.table("confirmed_texts").find())).toEqual([]);
+    } finally {
+      redirect.mockRestore();
+    }
+  }, true));
+
+test("outside events are limited, expire, and require a signed-in owner to run or discard", () =>
+  use(async (f) => {
+    const t = await f.save({ filter: { kinds: ["comment"], commentBeginsWith: "/run" }, paths: {} });
+    f.setEditor(bob);
+    for (let n = 0; n < 21; n++) {
+      const event = comment(f, "/run build", false);
+      const start = await f.accept(t.id, t.credential, { ...event, comment: { ...event.comment, id: 100 + n } }, "issue_comment");
+      await f.dispatch(start);
+    }
+    const list = () => f.services.inbox["inbox.list"](f.who, {}, f.req()).then(value);
+    const inbox = await list();
+    expect(inbox.textReviews).toHaveLength(20);
+    expect(inbox.outsideOverflow).toBe(1);
+    const [item, another] = inbox.textReviews ?? [];
+    if (!item || !another) throw new Error("Outside cards are missing.");
+    const check = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: item.id }, f.req()));
+    expect(check.basis).toBeDefined();
+    for (const caller of [
+      f.who,
+      { ...f.who, entry: "telegram" as const },
+      { ...f.who, entry: "main_agent" as const },
+      { ...f.who, entry: "cli" as const, key: { id: "key", name: "Automation", may: "read_and_run" as const, projects: "all" as const } },
+    ]) {
+      const visitor = { ...f.visitor, caller, session: undefined };
+      for (const basis of [check.basis, undefined]) {
+        expect((await f.services.door.handle(visitor, "trigger.decide_text", { id: item.id, basis }, f.req())).ok).toBe(false);
+      }
+    }
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: item.id, basis: check.basis }, f.req()));
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: another.id }, f.req()));
+    expect(
+      f.store.read((tx) =>
+        tx
+          .table("audit")
+          .find({ action: "trigger.decide_text", allowed: true })
+          .map(({ about }) => about),
+      ),
+    ).toEqual(expect.arrayContaining([expect.stringContaining("Run it:"), expect.stringContaining("Discard:")]));
+    f.clock.pass(14 * 24 * hour);
+    expect(await list()).toEqual({ items: [] });
+    expect((await f.services.door.handle(f.visitor, "trigger.text_review", { id: item.id }, f.req())).ok).toBe(false);
+  }));
+
+test("an unmatched newer PR push withdraws the older comment's outside card even if the provider head moved again", () =>
+  use(async (f) => {
+    const trigger = await f.save({ filter: { kinds: ["comment"], commentBeginsWith: "/run" }, paths: {} });
+    f.setSource(9);
+    const start = await f.accept(trigger.id, trigger.credential, comment(f, "/run build", true), "issue_comment");
+    await f.dispatch(start);
+    const { basis } = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(basis).toBeDefined();
+    f.setHead(25);
+    const push = await f.accept(trigger.id, trigger.credential, f.pr(24, "synchronize"));
+    await f.dispatch(push);
+    expect(f.row(start)).toMatchObject({ state: "refused", problem: "A newer push replaced this event." });
+    expect((await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req())).ok).toBe(false);
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test.each([false, true])("an older pending PR delivery cannot leave a second outside card after a push (handled first: %s)", (first) =>
+  use(async (f) => {
+    const trigger = await f.save();
+    f.setSource(9);
+    const older = await f.accept(trigger.id, trigger.credential, f.pr(23));
+    f.setPermissionUnavailable(true);
+    await f.dispatch(older);
+    expect(f.row(older)?.state).toBe("pending");
+    f.setPermissionUnavailable(false);
+    f.setHead(24);
+    const newer = await f.accept(trigger.id, trigger.credential, f.pr(24, "synchronize"));
+    if (first) await f.dispatch(older);
+    await f.dispatch(newer);
+    if (!first) await f.dispatch(older);
+    expect(value(await f.services.inbox["inbox.list"](f.who, {}, f.req())).textReviews).toEqual([expect.objectContaining({ id: newer, outside: true })]);
+  }),
+);
+
+test("a permission outage keeps trusted deliveries releasable and shared-account reviews intact", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const pending = await f.accept(trigger.id, trigger.credential, f.pr(23));
+    f.setPermissionUnavailable(true);
+    await f.dispatch(pending);
+    await f.dispatch(pending);
+    expect(f.row(pending)).toMatchObject({ state: "held", githubPaused: true });
+    expect(f.row(pending)?.outside).toBeUndefined();
+    f.setPermissionUnavailable(false);
+    expect((await release(f, pending)).ok).toBe(true);
+    await f.dispatch(pending);
+    expect(f.runs()[0]?.trust).toBe("trusted");
+
+    f.setTokenUser(alice);
+    const comments = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+    const start = await f.accept(comments.id, comments.credential, comment(f, "/run build"), "issue_comment");
+    await f.dispatch(start);
+    const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+    expect((await open()).basis).toBeDefined();
+    f.setPermissionUnavailable(true);
+    expect(await open()).toMatchObject({ reason: "Runvo could not reach GitHub. Try again." });
+    expect(f.row(start)?.outside).toBeUndefined();
+    f.setPermissionUnavailable(false);
+    const card = await open();
+    expect(card.basis).toBeDefined();
+    value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: card.basis }, f.req()));
+    expect(f.runs().every(({ trust }) => trust === "trusted")).toBe(true);
+  }));
+
+test("an outside PR editor needs review even when its text is not mapped", () =>
+  use(async (f) => {
+    const trigger = await f.save({ filter: { kinds: ["pr"] }, paths: {} });
+    f.setEditor(bob);
+    const edited = { ...f.pr(23, "edited"), changes: { title: { from: "Old title" } } };
+    const start = await f.accept(trigger.id, trigger.credential, edited);
+    await f.dispatch(start);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card).toMatchObject({ outside: true, inputs: { pull_request: 0 }, texts: expect.arrayContaining([expect.objectContaining({ editor: "bob (#2)" })]) });
+    expect(card.basis).toBeDefined();
+  }));
+
+test("outside cards use the current compiled version and list the blocking step", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    f.setSource(9);
+    const start = await f.accept(trigger.id, trigger.credential, f.pr(23));
+    await f.dispatch(start);
+    const open = () => f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+    const first = await open();
+    expect(first.basis).toBeDefined();
+    value(
+      await f.services.pipelines["pipeline.save"](
+        f.who,
+        {
+          id: f.pipeline,
+          project: f.project,
+          basedOn: 1,
+          yaml: "version: 1\nname: Build\ninputs: {pull_request: {type: number}}\nsteps: [{id: deploy, type: script, image: alpine:3, secrets: [DEPLOY_TOKEN], run: echo deploy}]",
+        },
+        f.req(),
+      ),
+    );
+    expect((await f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis: first.basis }, f.req())).ok).toBe(false);
+    const card = await open();
+    expect(card).toMatchObject({ outside: true, pipelineVersion: 2, blocked: 'Step "deploy" uses secrets.' });
+    expect(card.basis).toBeUndefined();
+    expect(f.runs()).toHaveLength(0);
+  }));
+
+test("restarting outside steps and runs opens the same commit for a new owner decision", () =>
+  use(async (f) => {
+    f.setSource(9);
+    const trigger = await f.save({ filter: { kinds: ["pr", "issue"], actions: ["opened"] }, paths: { revision: "pr.title" } });
+    const start = await f.accept(trigger.id, trigger.credential, f.pr(23));
+    await f.dispatch(start);
+    const approve = async (id: string) => {
+      const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id }, f.req()));
+      expect(card).toMatchObject({ outside: true, commit: commit(23), fork: true });
+      expect(card.basis).toBeDefined();
+      value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id, basis: card.basis }, f.req()));
+    };
+    await approve(start);
+    const [run] = f.runs();
+    if (!run) throw new Error("Run missing.");
+    const backend = f.ports.backend;
+    const launch = backend.launch;
+    const scripts: unknown[] = [];
+    backend.launch = async (spec) => {
+      const result = await launch(spec);
+      if (spec.kind === "script") {
+        scripts.push(spec);
+        backend.end(spec.execution, { success: scripts.length > 1, output: "outside details" });
+      }
+      return result;
+    };
+    const view = () => f.services.door.handle(f.visitor, "run.get", { id: run.id }).then(value);
+    const waitFor = async (count: number, state = "succeeded") => {
+      for (let n = 0; n < 100; n++) {
+        if (scripts.length === count && (await view()).state === state) return;
+        f.clock.pass(500);
+        await Bun.sleep(2);
+      }
+      throw new Error(JSON.stringify({ scripts: scripts.length, state: (await view()).state, steps: (await view()).steps.map(({ state, reason }) => ({ state, reason })) }));
+    };
+    await f.services.runs.reconcile();
+    const worker = f.services.runs.work();
+    try {
+      await waitFor(1, "failed");
+      const first = await view();
+      const key = { ...f.who, entry: "cli" as const, key: { id: "key", name: "Automation", may: "read_and_run" as const, projects: "all" as const } };
+      expect((await f.services.door.handle({ ...f.visitor, caller: key, session: undefined }, "run.get", { id: run.id })).ok).toBe(false);
+      expect(value(await f.services.pipelines["pipeline.get"](f.who, { id: f.pipeline }, f.req())).lastRun?.title).toBe(subject.title);
+      expect(value(await f.services.pipelines["pipeline.get"](key, { id: f.pipeline }, f.req())).lastRun?.title).toBeUndefined();
+      expect(value(await f.services.pipelines["pipeline.list"](key, {}, f.req())).items[0]?.lastRun?.title).toBeUndefined();
+      const press = (button: "restart_run" | "restart_step" | "resume_step" | "resume_run", basis: string) =>
+        f.services.door.handle(f.visitor, "run.press", { id: run.id, button, basis, ...(button.endsWith("_step") && { step: "build" }) }, f.req());
+      const resumeRun = value(await press("resume_run", first.basis)).review;
+      if (!resumeRun) throw new Error("Resuming the run needs review.");
+      value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: resumeRun }, f.req()));
+      const step = value(await press("resume_step", first.basis));
+      if (!step.review) throw new Error("A step restart needs a review.");
+      expect(scripts).toHaveLength(1);
+      const repeat = value(await press("resume_step", first.basis));
+      expect(repeat.review).toBe(step.review);
+      await approve(step.review);
+      await waitFor(2);
+      const restartStep = value(await press("restart_step", (await view()).basis)).review;
+      if (!restartStep) throw new Error("Restarting a step needs review.");
+      value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: restartStep }, f.req()));
+      const held = [];
+      const bot = { id: 123, login: "ci[bot]", type: "Bot" };
+      f.setAuthor(bot);
+      for (let number = 8; number < 28; number++) {
+        const id = await f.accept(trigger.id, trigger.credential, { ...f.base, action: "opened", sender: bot, issue: { ...issue(f), id: 100 + number, number, user: bot } }, "issues");
+        await f.dispatch(id);
+        held.push(id);
+      }
+      f.setAuthor(alice);
+      expect(value(await f.services.inbox["inbox.list"](f.who, {}, f.req())).textReviews).toHaveLength(20);
+      const full = await press("restart_run", (await view()).basis);
+      expect(full).toMatchObject({ ok: false, problems: [expect.objectContaining({ text: expect.stringContaining("20 outside reviews") })] });
+      const [discard] = held;
+      if (!discard) throw new Error("No outside card to discard.");
+      value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: discard }, f.req()));
+      const again = value(await press("restart_run", (await view()).basis));
+      if (!again.review) throw new Error("A run restart needs a review.");
+      expect(f.runs()).toHaveLength(1);
+      await approve(again.review);
+      expect(f.runs()).toHaveLength(2);
+      expect(f.runs().every(({ trust, commit: head }) => trust === "untrusted" && head === commit(23))).toBe(true);
+      expect(scripts[0]).toMatchObject({ hosts: [], tools: [], secrets: [] });
+      expect(f.store.read((tx) => tx.table("knowledge_items").find())).toEqual([]);
+    } finally {
+      await worker.stop();
+    }
+  }));
+
+test("a GitHub bot's text is shown for outside review", () =>
+  use(async (f) => {
+    const trigger = await f.save();
+    const bot = { id: 123, login: "ci[bot]", type: "Bot" };
+    f.setAuthor(bot);
+    const start = await f.accept(trigger.id, trigger.credential, f.pr(23, "opened", bot));
+    await f.dispatch(start);
+    const card = value(await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()));
+    expect(card).toMatchObject({
+      outside: true,
+      fork: false,
+      texts: expect.arrayContaining([{ name: "title", value: subject.title, author: "ci[bot] (#123)", editor: null }]),
+    });
+    expect(card.basis).toBeDefined();
   }));

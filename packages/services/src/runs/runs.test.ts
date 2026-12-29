@@ -770,15 +770,18 @@ test("the server sends the full reuse definition and uses repository trust", asy
     const attempt = row?.facts.attempts.find(({ step }) => step === "install");
     const execution = tx.table("executions").find({ run, step: "install" })[0];
     if (!row || !attempt || !execution) throw new Error("The install is missing.");
-    return (["trusted", "run_as_trusted"] as const).map((trust) => {
+    return (["trusted", "run_as_trusted", "untrusted"] as const).map((trust) => {
       const result = launchSpec(tx, { ...row, trust, approvedHosts: ["example.com"] }, attempt, execution);
       if (result === "wait" || !result.ok) throw new Error("The install could not be prepared.");
       return result.value;
     });
   });
-  const [trusted, approved] = builds;
+  const [trusted, approved, outside] = builds;
   expect(trusted).toMatchObject({ hosts: ["example.com"], env: { MODE: "ci" }, limits: { cpu: 1 }, image: `alpine@sha256:${"a".repeat(64)}`, reuse: { trusted: true, files: ["bun.lock"] } });
   expect(approved).toMatchObject({ hosts: trusted?.hosts, reuse: { trusted: false } });
+  expect(outside).toMatchObject({ hosts: ["example.com"], secrets: [], tools: [] });
+  expect(outside?.reuse).toBeUndefined();
+  expect(outside?.login).toBeUndefined();
   expect(JSON.parse(trusted?.reuse?.definition ?? "{}")).toEqual(world.facts(run).compiled.steps.find(({ step }) => step.id === "install")?.step);
 });
 
