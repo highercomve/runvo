@@ -50,6 +50,7 @@ export type BackupManifest = {
   version: number;
   createdAt: Time;
   installation?: string;
+  hooksEnabled?: boolean;
   originals: string[];
   files: BackupEntry[];
   missing?: string[];
@@ -70,6 +71,7 @@ export type CreateBackupOptions = {
   keysDir?: string;
   /** Current installation id, if known. */
   installation?: string;
+  hooksEnabled?: boolean;
   /** Creation time in ms. */
   now?: Time;
   /** Optional hook called during backup so tests can simulate concurrent writes or kills. */
@@ -183,6 +185,7 @@ function canonicalManifestBody(manifest: Omit<BackupManifest, "hmac">): string {
     version: manifest.version,
     createdAt: manifest.createdAt,
     ...(manifest.installation !== undefined ? { installation: manifest.installation } : {}),
+    ...(manifest.hooksEnabled !== undefined && { hooksEnabled: manifest.hooksEnabled }),
     originals: manifest.originals,
     files: manifest.files,
     ...(manifest.missing ? { missing: manifest.missing } : {}),
@@ -445,6 +448,7 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
         version: BACKUP_FORMAT_VERSION,
         createdAt,
         ...(options.installation !== undefined ? { installation: options.installation } : {}),
+        ...(options.hooksEnabled !== undefined && { hooksEnabled: options.hooksEnabled }),
         originals,
         files,
         ...(missing.length ? { missing } : {}),
@@ -734,6 +738,7 @@ function parseManifest(raw: Record<string, unknown>): BackupManifest | undefined
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version) || raw.version < 1) return undefined;
   if (typeof raw.createdAt !== "number" || !Number.isFinite(raw.createdAt)) return undefined;
   if (raw.installation !== undefined && typeof raw.installation !== "string") return undefined;
+  if (raw.hooksEnabled !== undefined && typeof raw.hooksEnabled !== "boolean") return undefined;
   if (!Array.isArray(raw.originals) || !raw.originals.every((x) => typeof x === "string")) return undefined;
   if (typeof raw.sealed !== "boolean") return undefined;
   if (raw.hmac !== undefined && typeof raw.hmac !== "string") return undefined;
@@ -753,6 +758,7 @@ function parseManifest(raw: Record<string, unknown>): BackupManifest | undefined
     version: raw.version,
     createdAt: raw.createdAt,
     ...(typeof raw.installation === "string" ? { installation: raw.installation } : {}),
+    ...(typeof raw.hooksEnabled === "boolean" && { hooksEnabled: raw.hooksEnabled }),
     originals: [...raw.originals],
     files,
     ...(Array.isArray(raw.missing) && raw.missing.length > 0 ? { missing: [...raw.missing] } : {}),
@@ -963,7 +969,8 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       }
 
       // Restored web calls need a new credential, even after going live.
-      if (tableExists(db, "triggers")) runSql("UPDATE triggers SET body = json_remove(json_set(body, '$.on', json('false')), '$.httpProof') WHERE json_extract(body, '$.kind') = 'http'");
+      if (tableExists(db, "triggers"))
+        runSql("UPDATE triggers SET body = json_remove(json_set(body, '$.on', json('false')), '$.httpProof', '$.githubConnected') WHERE json_extract(body, '$.kind') IN ('http', 'github')");
       if (tableExists(db, "trigger_events")) runSql("DELETE FROM trigger_events");
       runSql("UPDATE start_requests SET body = json_remove(json_set(body, '$.inputs', json('{}')), '$.httpPaths') WHERE json_extract(body, '$.httpTrigger') IS NOT NULL");
 

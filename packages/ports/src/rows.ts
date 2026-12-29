@@ -142,6 +142,16 @@ export interface Tables {
     httpTrigger?: TriggerId;
     httpPaths?: Record<string, string>;
     httpPaused?: true;
+    githubEvent?: string;
+    githubRepositoryId?: number;
+    githubRevision?: number;
+    githubObject?: string;
+    githubHead?: string;
+    githubBranch?: string;
+    githubAdmittedAt?: Time;
+    githubPaused?: true;
+    githubTapped?: true;
+    githubRetried?: true;
     state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
     problem?: string;
@@ -373,6 +383,8 @@ export interface Tables {
     on: boolean;
     settings: Record<string, unknown>;
     httpProof?: { sealed: string; version: number };
+    githubConnected?: true;
+    githubRevision?: number;
     by: Actor;
     nextAt?: Time;
     lastAt?: Time;

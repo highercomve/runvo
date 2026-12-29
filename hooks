@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${RUNVO_ENV_FILE:-$ROOT/.runvo.env}"
+STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
+CHOICE="$STATE_DIR/hooks-on"
+ADDRESS=/var/lib/runvo-hooks/hooks-url
+
+die() { echo "$*" >&2; exit 1; }
+env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; }
+action="${1:-}"
+case "$action" in
+  on|off) ;;
+  resume) [ -f "$CHOICE" ] || exit 0 ;;
+  *) die "Usage: ./hooks on or ./hooks off." ;;
+esac
+[ -f "$ENV_FILE" ] && grep -Eq '"ready":[[:space:]]*true' "$STATE_DIR/installation.json" || die "Run ./setup first."
+project="$(env_value RUNVO_PROJECT)"
+installation="$(env_value RUNVO_INSTALLATION)"
+home="$(env_value RUNVO_HOME)"
+[ -n "$project" ] && [ -n "$installation" ] || die "This installation has no id or project."
+[ -z "$home" ] || [ "$home" = "$ROOT" ] || die "Run ./hooks from $home."
+if [ "$action" = resume ] && [ "$(cat "$CHOICE")" != "$installation" ]; then exit 0; fi
+if [ "$action" != resume ]; then
+  exec 9>"$STATE_DIR/update.lock"
+  flock -n 9 || die "Wait for the current start or update to finish."
+fi
+compose() {
+  docker compose -p "$project" -f "$ROOT/docker/compose.prod.yml" --env-file "$ENV_FILE" --profile hooks "$@"
+}
+ts() {
+  compose exec -T runvo-hooks tailscale --socket=/tmp/hooks.sock "$@"
+}
+clear_address() {
+  compose exec -T runvo-hooks rm -f "$ADDRESS" "$ADDRESS.tmp" ||
+    compose run --rm --no-deps --entrypoint rm runvo-hooks -f "$ADDRESS" "$ADDRESS.tmp"
+}
+
+if [ "$action" = off ]; then
+  logged_out=0
+  if [ -n "$(compose ps -q --status running runvo-hooks)" ]; then
+    ts funnel reset || true
+    if ts logout; then logged_out=1; fi
+  fi
+  compose rm -s -f runvo-hooks
+  rm -f "$CHOICE"
+  if docker volume inspect "$installation-hooks-address" >/dev/null 2>&1; then clear_address; fi
+  if docker volume inspect "$installation-hooks-tailscale" >/dev/null 2>&1; then
+    docker volume rm "$installation-hooks-tailscale" >/dev/null
+  fi
+  echo "Public hooks are off."
+  if [ "$logged_out" -eq 1 ]; then
+    echo "The runvo-hooks node was removed."
+  else
+    echo "Tailscale removes an offline ephemeral node automatically."
+  fi
+  exit 0
+fi
+
+new_choice=0
+rollback() {
+  rm -f "$CHOICE.tmp"
+  clear_address >/dev/null 2>&1 || true
+  ts funnel reset >/dev/null 2>&1 || true
+  compose stop runvo-hooks >/dev/null 2>&1 || true
+  if [ "$new_choice" -eq 1 ]; then rm -f "$CHOICE"; fi
+}
+if [ -z "$(compose ps -q --status running server)" ]; then
+  [ "$action" = resume ] && exit 0
+  die "Start Runvo with ./start, then run ./hooks on."
+fi
+trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+compose up -d --no-deps runvo-hooks || die "Public hooks could not start. Run ./hooks on to try again."
+clear_address
+for attempt in {1..20}; do
+  if ts version >/dev/null 2>&1 && compose exec -T runvo-hooks test -S /tmp/hooks.sock; then break; fi
+  sleep 1
+done
+state="$(ts status --peers=false --json)" || die "Tailscale is unavailable. Run ./hooks on to try again."
+if ! printf '%s\n' "$state" | grep -Eq '"BackendState":[[:space:]]*"Running"'; then
+  [ "$action" = on ] || die "Tailscale needs to sign in again. Run ./hooks on."
+  echo "In the Tailscale admin console, open Settings → Keys → Generate auth key."
+  echo "Turn on Ephemeral. Turn off Reusable. Approve the device if your tailnet requires approval."
+  read -r -s -p "Paste the ephemeral auth key: " hooks_key
+  echo
+  [ -n "$hooks_key" ] || die "An ephemeral auth key is required."
+  if ! printf '%s\n' "$hooks_key" | ts up --hostname=runvo-hooks --auth-key=file:/dev/stdin --timeout=45s >/dev/null 2>&1; then
+    die "Tailscale could not sign in runvo-hooks. Check the key and device approval."
+  fi
+  unset hooks_key
+  state="$(ts status --peers=false --json)"
+fi
+host="$(printf '%s\n' "$state" | sed -n 's/.*"DNSName":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+host="${host%.}"
+[[ "$host" =~ ^runvo-hooks(-[0-9]+)?\.[a-z0-9.-]+\.ts\.net$ ]] || die "Tailscale did not give runvo-hooks a public hostname."
+url="https://$host"
+if [ "$action" = on ]; then
+  echo "If Tailscale prompts you, enable MagicDNS and HTTPS certificates, then allow Funnel for runvo-hooks."
+  if [ ! -f "$CHOICE" ] || [ "$(cat "$CHOICE")" != "$installation" ]; then
+    # Record the owner's choice before the first public request can arrive.
+    new_choice=1
+    printf '%s\n' "$installation" > "$CHOICE.tmp"
+    sync "$CHOICE.tmp"
+    mv "$CHOICE.tmp" "$CHOICE"
+    sync "$STATE_DIR"
+  fi
+fi
+if ! ts funnel --bg --yes --https=443 http://server:8082; then
+  die "Open the Tailscale link above to enable MagicDNS, HTTPS certificates and Funnel for runvo-hooks, then run ./hooks on again."
+fi
+
+# Public DNS and the public relay are used even when this host belongs to the tailnet.
+status() { curl -sS --noproxy '*' --doh-url https://cloudflare-dns.com/dns-query --max-time 6 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null; }
+verified=0
+for attempt in {1..12}; do
+  if [ "$(status -X POST "$url/hooks/x" || true)" = 401 ] &&
+     [ "$(status "$url/" || true)" = 404 ] &&
+     [ "$(status "$url/api" || true)" = 404 ] &&
+     [ "$(status -X POST "$url/api/person.me" || true)" = 404 ]; then
+    verified=1
+    break
+  fi
+  sleep 5
+done
+[ "$verified" -eq 1 ] || die "Public checks failed. Open the Tailscale Funnel settings for runvo-hooks, then run ./hooks on again."
+printf '%s\n' "$url" | compose exec -T runvo-hooks sh -c 'cat > "$1.tmp" && chmod 644 "$1.tmp" && mv "$1.tmp" "$1"' sh "$ADDRESS"
+trap - EXIT INT TERM
+echo "Public address $url"
+echo "Checked from outside: /hooks/x answered. / and /api returned Not found."

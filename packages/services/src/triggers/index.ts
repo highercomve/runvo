@@ -26,11 +26,12 @@ import { projectOf } from "../projects";
 import { isRunQuiet } from "../queue";
 import { startRun } from "../starts/request";
 import { changed } from "../system";
+import { makeGitHub } from "./github";
 import { makeHttp, webCalls } from "./http";
 
 const PAGE = 50;
 const MISSED_GRACE_MS = 60_000;
-const NOT_YET_KIND = "This trigger kind comes later. Web calls and schedules are available.";
+const NOT_YET_KIND = "This trigger kind comes later. Web calls, GitHub and schedules are available.";
 
 function formatClock(ms: Time, timeZone: string): string {
   try {
@@ -305,11 +306,16 @@ export function dueTriggerInTx(tx: Tx, clock: Clock, services: Services, trigger
 export const makeTriggers: Make<Triggers> = (ports, all) => {
   const { store, clock } = ports;
   const http = makeHttp(ports, all);
-  const view = (row: Row<"triggers">, tx?: ReadTx): TriggerView => ({
-    ...triggerView(row),
-    ...(row.kind === "http" && http.address && { address: `${http.address}/hooks/${row.id}` }),
-    ...(tx && row.kind === "http" && { calls: webCalls(tx, row) }),
-  });
+  const github = makeGitHub(ports, all);
+  const view = (row: Row<"triggers">, tx?: ReadTx): TriggerView => {
+    const address = row.kind === "github" && ports.publicHooksAddress ? ports.publicHooksAddress() : http.address;
+    return {
+      ...triggerView(row),
+      ...((row.kind === "http" || row.kind === "github") && address && { address: `${address}/hooks/${row.id}` }),
+      ...(tx && (row.kind === "http" || row.kind === "github") && { calls: webCalls(tx, row) }),
+      ...(row.kind === "github" && { connected: row.githubConnected === true }),
+    };
+  };
   const dueOne = (triggerId: TriggerId, now: Time): boolean => {
     const touched = store.change((tx) => dueTriggerInTx(tx, clock, all(), triggerId, now));
     if (touched) reached("server.schedule_saved");
@@ -317,7 +323,11 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
   };
 
   return {
-    hasHttp: (id) => store.read((tx) => tx.table("triggers").get(id)?.kind === "http"),
+    hasHttp: (id) => store.read((tx) => ["http", "github"].includes(tx.table("triggers").get(id)?.kind ?? "")),
+    isGitHubHook: (id) => store.read((tx) => tx.table("triggers").get(id)?.kind === "github"),
+    github: github.arrive,
+    dispatchGitHub: github.dispatch,
+    expireGitHub: github.expire,
     http: http.arrive,
     dispatchHttp: http.dispatch,
     expireHttp: http.expire,
@@ -345,7 +355,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
             .table("triggers")
             .find({ project, pipeline, kind })
             .filter((row) => row.removedAt === undefined && (!next || row.id < next));
-          const items = rows.slice(0, PAGE).map((row) => view(row, kind === "http" ? tx : undefined));
+          const items = rows.slice(0, PAGE).map((row) => view(row, kind === "http" || kind === "github" ? tx : undefined));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
@@ -356,6 +366,10 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       if (on && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
       if (kind === "http") {
         const saved = http.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
+        return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
+      }
+      if (kind === "github") {
+        const saved = github.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
         return saved.ok ? ok({ ...view(saved.value.row), ...(saved.value.credential && { credential: saved.value.credential }) }) : saved;
       }
       if (kind !== "schedule") return refuse("unavailable", NOT_YET_KIND);
@@ -411,9 +425,9 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
         if (!row || row.removedAt !== undefined) return refuse("not_found", "There is no such schedule.");
-        if (row.kind === "http") {
-          if (on && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this web call.");
-          const updated = { ...row, on };
+        if (row.kind === "http" || row.kind === "github") {
+          if (on && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this trigger.");
+          const updated = { ...row, on, ...(row.kind === "github" && { githubRevision: (row.githubRevision ?? 0) + 1 }) };
           tx.table("triggers").replace(row, updated);
           changed(tx, now, "triggers", who.actor);
           return ok(view(updated));

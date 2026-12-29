@@ -7,9 +7,10 @@ import { connectRunner } from "@runvo/backend";
 import { cleanupBackupTemps, createBackup, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import { RUNNER_SOCKET } from "@runvo/protocol";
-import { makeServices } from "@runvo/services";
+import { changed, makeServices } from "@runvo/services";
 import { serveBackupSocket } from "./backup-socket";
 import { realClock } from "./clock";
+import { funnel } from "./funnel";
 import { serveHooks } from "./hooks";
 import { serveLocked } from "./locked";
 import { browserPush } from "./push";
@@ -92,6 +93,13 @@ cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
 const backend = connectRunner(socket);
 const vault = openVault(store, keys);
+const publicHooks = funnel(process.env.RUNVO_FUNNEL_STATE, process.env.RUNVO_FUNNEL_PEER, () => {
+  try {
+    store.change((tx) => changed(tx, realClock.now(), "triggers"));
+  } catch {
+    // The next page load reads the address even if the change could not be announced.
+  }
+});
 const services = makeServices({
   store,
   files,
@@ -99,6 +107,7 @@ const services = makeServices({
   backend,
   clock: realClock,
   hooksAddress,
+  ...(process.env.RUNVO_FUNNEL_STATE && { publicHooksAddress: publicHooks.address }),
   agents: agentCatalog,
   push: browserPush(),
   // The address for web calls is Runvo itself too.
@@ -117,7 +126,7 @@ const logsDir = join(data, "logs");
 services.system.configureBackup({
   backupsDir: env("RUNVO_BACKUPS", join(data, "backups")),
   ...(installationId ? { installation: installationId } : {}),
-  createBackup: ({ to, now }) =>
+  createBackup: ({ to, now, hooksEnabled }) =>
     createBackup({
       to,
       snapshot: (snapTo) => store.snapshot(snapTo),
@@ -126,6 +135,7 @@ services.system.configureBackup({
       keysDir: keys,
       ...(installationId ? { installation: installationId } : {}),
       now,
+      hooksEnabled: hooksEnabled ?? Boolean(publicHooks.address()),
     }),
 });
 const backupSocket = serveBackupSocket(env("RUNVO_BACKUP_SOCKET", join(dirname(socket), "backup.sock")), services, (action) => updateStatus({ store, clock: realClock, backend }, services, action));
@@ -135,7 +145,7 @@ const code = services.people.setUpCode();
 if (code) console.log(`Setup code, valid for 15 minutes: ${code}`);
 
 const web = { services, store, files, pages, clock: realClock, backend };
-const servers = await Promise.all([...listeners.map((at) => serve(web, at)), serveHooks(services.triggers, realClock, { hostname, port: hooksPort })]);
+const servers = await Promise.all([...listeners.map((at) => serve(web, at)), serveHooks(services.triggers, realClock, { hostname, port: hooksPort, funnelPeer: publicHooks.peer })]);
 for (const at of listeners) console.log(`Listening for ${at.address}`);
 
 await services.runs.reconcile();

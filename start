@@ -120,7 +120,7 @@ case "${1:-}" in
     exec docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" logs -f "$@"
     ;;
   stop)
-    exec docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" down
+    exec docker compose -p "$RUNVO_PROJECT" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" --profile hooks down
     ;;
   "")
     ;;
@@ -224,6 +224,7 @@ if ! compose up -d --wait --wait-timeout 90; then
   exit 1
 fi
 
+if [ -f "$STATE_DIR/hooks-on" ]; then "$ROOT/hooks" resume || echo "Runvo is available. Public hooks need attention." >&2; fi
 echo "Runvo is running at http://localhost:${RUNVO_PORT} (localhost works already)."
 needs_setup="$(curl -fsS --max-time 3 "http://127.0.0.1:${RUNVO_PORT}/api/system.status" 2>/dev/null | grep -oE '"needsSetUp"[[:space:]]*:[[:space:]]*true' || true)"
 if [ -n "$needs_setup" ]; then

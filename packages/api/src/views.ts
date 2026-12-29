@@ -187,6 +187,7 @@ export type AgentView = {
   until?: c.Time;
 };
 export type WebCall = {
+  event?: string;
   id: string;
   at: c.Time;
   state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
@@ -203,6 +204,7 @@ export type TriggerView = {
   settings: Record<string, unknown>;
   address?: string;
   calls?: WebCall[];
+  connected?: boolean;
   credential?: string;
   nextAt?: c.Time;
   lastResult?: { at: c.Time; plannedAt?: c.Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: c.RunId };

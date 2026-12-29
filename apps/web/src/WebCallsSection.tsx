@@ -49,12 +49,13 @@ function curl(address: string, settings: TriggerView["settings"], rules: Record<
   );
 }
 
-function Call({ call, release }: { call: WebCall; release: (start: boolean) => void }) {
+export function Call({ call, release }: { call: WebCall; release: (start: boolean) => void }) {
   return (
     <li className="space-y-2 border-t pt-2 break-words" style={border}>
       <div className="flex flex-wrap gap-x-2">
         <time dateTime={new Date(call.at).toISOString()}>{new Date(call.at).toLocaleString()}</time>
-        <strong>{results[call.state]}</strong>
+        {call.event ? <span>{call.event}</span> : null}
+        {call.reason === "Connected." ? null : <strong>{results[call.state]}</strong>}
         {call.run ? (
           <Link to="/runs/$runId" params={{ runId: call.run }} className="underline">
             View run

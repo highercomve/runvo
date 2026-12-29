@@ -92,7 +92,7 @@ export const inputs = {
   }),
   "skill.switch": z.strictObject({ id: z.uuid(), on: z.boolean() }),
   "skill.delete": z.strictObject({ id: z.uuid() }),
-  "trigger.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), kind: z.enum(["http", "schedule"]).optional() }),
+  "trigger.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), kind: z.enum(["http", "schedule", "github"]).optional() }),
   "trigger.save": z.strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule"]), on: z.boolean(), settings }),
   "trigger.delete": z.strictObject({ id: trigger }),
   "trigger.switch": z.strictObject({ id: trigger, on: z.boolean() }),

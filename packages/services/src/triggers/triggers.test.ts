@@ -71,7 +71,7 @@ async function setup(startIso = "2026-01-10T08:00:00Z") {
 describe("Triggers service (schedules)", () => {
   test("refuses future trigger kinds with plain words", async () => {
     const { services, who, pipeline } = await setup();
-    for (const kind of ["github", "gitlab", "gmail"] as const) {
+    for (const kind of ["gitlab", "gmail"] as const) {
       const res = await services.triggers["trigger.save"](who, { pipeline, kind, on: true, settings: {} }, req(`t-${kind}`));
       expect(res.ok).toBe(false);
       if (!res.ok) expect(res.problems[0]?.text.toLowerCase()).toContain("comes later");
@@ -332,7 +332,7 @@ describe("Triggers service (schedules)", () => {
     const repoYaml = `version: 1
 name: Repo Check
 workspace:
-  repo: https://github.com/org/repo.git
+  repo: https://git.example.com/org/repo.git
   ref: main
   connection: public
 steps:
@@ -342,7 +342,7 @@ steps:
     run: echo ok
 `;
     const { services, who, project, savePipeline, clock, store, backend } = await setup("2026-01-10T08:00:00Z");
-    await services.projects["project.trusted_repos.set"](who, { project, repos: ["https://github.com/org/repo.git"] }, req("tr1"));
+    await services.projects["project.trusted_repos.set"](who, { project, repos: ["https://git.example.com/org/repo.git"] }, req("tr1"));
     const pl = await savePipeline(repoYaml);
     const saved = await services.triggers["trigger.save"](who, { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
     expect(saved.ok).toBe(true);
@@ -576,7 +576,7 @@ steps:
     const repoYaml = `version: 1
 name: Repo Check
 workspace:
-  repo: https://github.com/org/repo.git
+  repo: https://git.example.com/org/repo.git
   ref: main
   connection: public
 steps:
@@ -586,7 +586,7 @@ steps:
     run: echo ok
 `;
     const { services, who, project, savePipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    await services.projects["project.trusted_repos.set"](who, { project, repos: ["https://github.com/org/repo.git"] }, req("tr1"));
+    await services.projects["project.trusted_repos.set"](who, { project, repos: ["https://git.example.com/org/repo.git"] }, req("tr1"));
     const pl = await savePipeline(repoYaml);
     const sDel = await services.triggers["trigger.save"](who, { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s-del"));
     const sOff = await services.triggers["trigger.save"](who, { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s-off"));

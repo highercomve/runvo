@@ -80,7 +80,8 @@ export function startRun(
     keep({ id: startKey, startKey, pipeline: id, version: saved.version, inputs: start.inputs, by, origin, state: "held", reason: trust.because, at: clock.now() });
     return ok({ checking: startKey });
   }
-  if (http && workspaceConfig && [workspaceConfig.repo, workspaceConfig.ref].some((value) => value.includes(`\${{`))) return refuse("invalid", "Web calls need a fixed workspace repository and ref.");
+  if (http && !http.githubEvent && workspaceConfig && [workspaceConfig.repo, workspaceConfig.ref].some((value) => value.includes(`\${{`)))
+    return refuse("invalid", "Web calls need a fixed workspace repository and ref.");
   if (trust.trust === "trusted") for (const able of [agents.check(saved.compiled), notYet(saved.compiled), checkTools(tx, saved.compiled, pipeline.project)]) if (!able.ok) return able;
   if (trust.trust === "trusted")
     for (const { step } of saved.compiled.steps) {
@@ -92,6 +93,12 @@ export function startRun(
   if (!inputs.ok) return inputs;
   const workspace = resolveWorkspace(saved.compiled, inputs.value);
   if (!workspace.ok) return workspace;
+  const eventCheckout = start.eventCheckout;
+  if (eventCheckout && workspace.value) {
+    const repo = parseRepoUrl(eventCheckout.repo);
+    if (!repo.ok || repo.value.url !== workspace.value.repo) return refuse("not_allowed", "The workspace repository must match the GitHub trigger repository.");
+    if (eventCheckout.commit) workspace.value.ref = eventCheckout.commit;
+  }
   const connectionName = saved.compiled.pipeline.workspace?.connection;
   const connection = workspace.value && connectionName && connectionName !== "public" ? connections.forCheckout(tx, connectionName, new URL(workspace.value.repo).origin) : undefined;
   if (connection && !connection.ok) return connection;
@@ -116,6 +123,7 @@ export function startRun(
       state: "checking",
       repo: workspace.value.repo,
       ref: workspace.value.ref,
+      githubRepositoryId: eventCheckout?.repositoryId,
       ...(connectionName && connectionName !== "public" && connection?.ok && { connection: connectionName, connectionId: connection.value.id, connectionVersion: connection.value.version }),
       ...(!tapped && { untapped: true }),
       at: clock.now(),

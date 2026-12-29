@@ -176,6 +176,25 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
     return backupOptions?.installation ? [backupOptions.installation] : [];
   };
 
+  async function backup(hooksEnabled?: boolean) {
+    if (!backupOptions) return refuse("unavailable", "Backups are not configured for this server.");
+    if (isBackupHoldActive()) return refuse("unavailable", "A backup is already running. Wait for it to finish.");
+    const opts = backupOptions;
+    const release = beginBackupHold();
+    try {
+      await waitForRetention();
+      const now = clock.now();
+      const fileId = `backup-${now}-${clock.newId().slice(0, 8)}` as never;
+      const target = `${opts.backupsDir}/runvo-backup-${new Date(now).toISOString().replaceAll(":", "-")}.rvb`;
+      const result = await opts.createBackup({ to: target, now, hooksEnabled });
+      return ok({ file: fileId, path: result.path, size: result.size, sealed: result.sealed });
+    } catch (error) {
+      return refuse("unavailable", error instanceof Error ? error.message : "Could not create the backup.");
+    } finally {
+      release();
+    }
+  }
+
   return {
     pausedAt: (project, at) => scopePausedAt(undefined, at) || scopePausedAt(project, at),
     locked,
@@ -315,24 +334,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         }),
       );
     },
-    async "system.backup"() {
-      if (!backupOptions) return refuse("unavailable", "Backups are not configured for this server.");
-      if (isBackupHoldActive()) return refuse("unavailable", "A backup is already running. Wait for it to finish.");
-      const opts = backupOptions;
-      const release = beginBackupHold();
-      try {
-        await waitForRetention();
-        const now = clock.now();
-        const fileId = `backup-${now}-${clock.newId().slice(0, 8)}` as never;
-        const target = `${opts.backupsDir}/runvo-backup-${new Date(now).toISOString().replaceAll(":", "-")}.rvb`;
-        const result = await opts.createBackup({ to: target, now });
-        return ok({ file: fileId, path: result.path, size: result.size, sealed: result.sealed });
-      } catch (error) {
-        return refuse("unavailable", error instanceof Error ? error.message : "Could not create the backup.");
-      } finally {
-        release();
-      }
+    "system.backup"() {
+      return backup();
     },
+    backupFromHost: backup,
     async "system.standby"() {
       const sb = standby();
       const now = clock.now();

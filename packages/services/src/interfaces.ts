@@ -20,7 +20,15 @@ export interface Pipelines extends Handles<"pipeline"> {
   updateAgent(who: c.Caller, id: c.PipelineId, basedOn: number, name: string, version: number): c.Result<Operations["pipeline.save"]["out"]>;
   compiled(id: c.PipelineId, version?: number): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }
-export type StartRequest = { pipeline: c.PipelineId; inputs: Record<string, c.Value>; by: c.Actor; startKey: string; origin: c.Origin; tapped: boolean };
+export type StartRequest = {
+  eventCheckout?: { repo: string; commit?: string; repositoryId: number };
+  pipeline: c.PipelineId;
+  inputs: Record<string, c.Value>;
+  by: c.Actor;
+  startKey: string;
+  origin: c.Origin;
+  tapped: boolean;
+};
 /** From "something wants a run" to a run or a refusal: inputs, commit, trust, approval, pause, waiting line. */
 export interface Starts extends Handles<"start"> {
   request(tx: Tx, start: StartRequest): c.Result<{ run?: c.RunId; ask?: c.AskId; held?: true }> /** The job `check_start`. */;
@@ -69,8 +77,12 @@ export interface Triggers extends Handles<"trigger"> {
   arrived(trigger: c.TriggerId, event: Incoming): c.Result<null> /** Schedules that are due. */;
   due(now: c.Time, trigger?: c.TriggerId): void;
   hasHttp(id: c.TriggerId): boolean;
+  isGitHubHook(id: c.TriggerId): boolean;
   http(id: c.TriggerId, key: string | undefined, body: Uint8Array, verify: (mode: "bearer" | "hmac", secret: string) => boolean, proof: string[]): string | undefined;
   dispatchHttp(start: string): void;
+  github(id: c.TriggerId, headers: Record<string, unknown>, body: Uint8Array, verify: (secret: string) => boolean): Promise<string | undefined>;
+  dispatchGitHub(start: string): Promise<void>;
+  expireGitHub(start: string): void;
   expireHttp(start: string): void;
 }
 export interface Connections extends Handles<"connection" | "secret"> {
@@ -101,6 +113,7 @@ export interface System extends Handles<"system"> {
   pausedAt(project: c.ProjectId, at: c.Time): boolean /** Why the app is locked (CONTRACTS 11.2). */;
   locked(): string | undefined;
   standby(): { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean } | undefined;
+  backupFromHost(hooksEnabled?: boolean): ReturnType<Handles<"system">["system.backup"]>;
   configureBackup(options: import("./system/backup").BackupRuntimeOptions): void;
   ensureLiveClaim(): Promise<boolean>;
   lock(reason: string): Promise<void>;
