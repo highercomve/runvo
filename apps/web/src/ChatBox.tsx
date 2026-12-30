@@ -1,12 +1,13 @@
 import type { Client } from "@runvo/client";
 import { newId } from "@runvo/client/browser";
-import { type ConversationId, pictureOf, visibleName } from "@runvo/core";
-import { type ChatBoxScreen, openChatBox, showHiddenChars } from "@runvo/screens";
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from "react";
+import { type ConversationId, pictureOf, usageForModel, visibleName } from "@runvo/core";
+import { agentName, type ChatBoxScreen, chatPreferenceKey, openChatBox, showHiddenChars } from "@runvo/screens";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BoxFiles, Icon, MessageFiles } from "./ChatFiles";
-import { ChatModelMenu } from "./ChatModelMenu";
+import { AgentMark, ChatConnections, ChatModelMenu, quotaText } from "./ChatModelMenu";
 import { ProblemsList } from "./components";
 import { browserDevice } from "./device";
+import { TerminalSignIn } from "./TerminalSignInPage";
 import { useScreen } from "./useScreen";
 
 async function add(screen: ChatBoxScreen, files: File[]) {
@@ -115,8 +116,22 @@ function useDrop(field: { current: HTMLElement | null }, screen: ChatBoxScreen |
 
 const touch = () => window.matchMedia("(pointer: coarse)").matches;
 
-export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; id: ConversationId; onSend(): void; openTerminal(id: string): void }) {
-  const { screen, state } = useScreen(() => openChatBox(client, id, { remember: browserDevice.remember, newId }), [client, id]);
+const examples = ["Explain what this error means: ", "Write a small script that ", "Compare two ways to "];
+export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client; id?: ConversationId; quota?: { agent: string; until?: number }; onSend(): void; onOpen(id: ConversationId): void }) {
+  const { screen, state } = useScreen(() => openChatBox(client, id, { remember: browserDevice.remember, newId, opened: onOpen }), [client, id]);
+  const [terminal, setTerminal] = useState<{ id: string; agent: string }>();
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (terminal && !dialog.current?.open) dialog.current?.showModal();
+  }, [terminal]);
+  const connect = (agent: string) =>
+    void screen?.signIn(agent).then((id) => {
+      if (id) setTerminal({ id, agent });
+    });
+  const close = () => {
+    dialog.current?.close();
+    setTerminal(undefined);
+  };
   const field = useRef<HTMLTextAreaElement>(null);
   /** Files whose first bytes are still being read: a message must not go without them. */
   const adding = useRef<Promise<void>>(Promise.resolve());
@@ -154,6 +169,11 @@ export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; 
   };
   const stops = state?.button === "stop";
   const unsent = state?.files.some(({ state }) => state === "sending");
+  const agents = state?.connections.is === "ready" ? state.connections.value : [];
+  const current = agents.find(({ agent }) => agent === state?.model?.agent);
+  const windows = state?.model ? usageForModel(current?.windows ?? [], state.model.model, Date.now()) : [];
+  const limit = windows.find(({ used }) => (used ?? 0) >= 100);
+  const otherAgents = quota && agents.filter(({ agent, state, defaultModel }) => agent !== quota.agent && state === "ready" && defaultModel);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the field in focus.
     <div
@@ -163,6 +183,44 @@ export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; 
         if (document.activeElement === field.current && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
       }}
     >
+      {terminal ? (
+        <dialog ref={dialog} className="chat-sign-in" aria-label={`Connect ${agentName(terminal.agent)}`} onClose={close}>
+          <button className="btn min-h-11 mb-3" type="button" onClick={close}>
+            Back to Chat
+          </button>
+          <TerminalSignIn client={client} terminalId={terminal.id} agent={agentName(terminal.agent)} onBack={close} />
+        </dialog>
+      ) : null}
+      {limit ? (
+        <p className="chat-picker-message" role="status">
+          {quotaText(limit.resetsAt)} This provider may decline the next message while the limit is in effect.
+        </p>
+      ) : null}
+      {quota ? (
+        <div className="chat-quota" role="status">
+          <p>{quotaText(quota.until)}</p>
+          {otherAgents
+            ? otherAgents.map(({ agent, defaultModel }) =>
+                defaultModel ? (
+                  <button
+                    type="button"
+                    key={agent}
+                    className="btn min-h-11"
+                    aria-pressed={state?.model?.agent === agent}
+                    onClick={() => {
+                      const effort = state?.preferences[chatPreferenceKey(defaultModel)]?.effort ?? defaultModel.effort;
+                      void screen?.choose({ ...defaultModel, effort });
+                      field.current?.focus();
+                    }}
+                  >
+                    <AgentMark agent={agent} /> Use {agentName(agent)}
+                  </button>
+                ) : null,
+              )
+            : null}
+        </div>
+      ) : null}
+      {state?.model?.agent === "agy" && state.files.some(({ picture }) => picture) ? <p className="chat-picker-message">Antigravity gets pictures as files in its workspace.</p> : null}
       {screen && state ? <Waiting waiting={state.waiting} screen={screen} onEdit={() => field.current?.focus()} /> : null}
       {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
       {state?.problem ? (
@@ -211,7 +269,7 @@ export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; 
           <Pick name="Attach files" picked={(files) => void attach(files).then(() => field.current?.focus())} />
           <Pick name="Take a picture" camera picked={(files) => void attach(files)} />
           <span className="mr-auto" />
-          {screen ? <ChatModelMenu screen={screen} menu={state?.menu} model={state?.model} openTerminal={openTerminal} /> : null}
+          {screen && state ? <ChatModelMenu screen={screen} menu={state.menu} model={state.model} connections={state.connections} preferences={state.preferences} connect={connect} /> : null}
           {state?.alsoStop ? (
             <button type="button" className="chat-round chat-stop" aria-label="Stop" title="Stop" disabled={state.stopping} onClick={() => void screen?.stop()}>
               <Icon name="stop" />
@@ -228,6 +286,30 @@ export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; 
           </button>
         </div>
       </form>
+      {!id && !state?.text ? (
+        <section className="chat-examples" aria-label="Examples">
+          {examples.map((example) => (
+            <button
+              key={example}
+              className="chat-choice"
+              type="button"
+              onClick={() => {
+                if (screen?.now().text) return;
+                screen?.type(example);
+                field.current?.focus();
+              }}
+            >
+              {example.replace(/:? $/, "")}…
+            </button>
+          ))}
+        </section>
+      ) : null}
+      {screen && !id && agents.length ? (
+        <div className="chat-connection-footer">
+          <ChatConnections agents={agents} screen={screen} connect={connect} />
+          <p className="chat-picker-message">Chat has sign-ins of its own, so it and pipeline steps never wait for each other.</p>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import type { Activity, Result } from "@runvo/core";
 import { chatStatus, foldRows, inBackground, parseSafeMarkdown, showHiddenChars, type TimelineRow, textOfBlock, timelineRows, turnLine } from "@runvo/screens";
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { MessageFiles } from "./ChatFiles";
+import { AgentMark } from "./ChatModelMenu";
 import { CopyButton } from "./CodeBlock";
 import { CallRow, Elapsed, TimelineRows, TurnProvider, useOpened } from "./Timeline";
 
@@ -60,6 +61,11 @@ export const ChatTurn = memo(function ChatTurn({ message, paused, crowded, ahead
       {line || rows.length ? (
         <TurnProvider value={{ over: !running, isOpen: opened.isOpen, toggle: opened.toggle, whole: (activity) => actions.whole(message.id, activity), part: actions.part, ahead }}>
           <div className="chat-answer">
+            {message.model ? (
+              <div className="chat-author">
+                <AgentMark agent={message.model.agent} /> {showHiddenChars(message.model.name)}
+              </div>
+            ) : null}
             {line ? (
               <div className="turn-line">
                 {running && message.began !== undefined ? (

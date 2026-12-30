@@ -17,7 +17,7 @@ test("models and the account come from the CLI; a level is no model of its own",
     expect(agentCatalog.models("agy").read(asked.stdout.toString())).toEqual({
       ok: true,
       value: [
-        { id: "gemini-fake", name: "Gemini Fake", efforts: ["low", "high"] },
+        { id: "gemini-fake", name: "Gemini Fake", efforts: ["low", "high"], default: true, defaultEffort: "high" },
         { id: "gemini-one", name: "Gemini One" },
       ],
     });

@@ -1024,3 +1024,20 @@ test("learning finds new runs and late reviews without reading older project his
     store.close();
   }
 });
+
+test("migration 044 keeps a conversation's existing CLI session when switching becomes available", () => {
+  const file = fresh();
+  const db = oldSchema(file, "042.sql");
+  const conversation = id<"conversation">().parse(Bun.randomUUIDv7());
+  const resume = { id: "native-session", check: { turns: [{ message: "first", ended: true }] }, agent: "codex", folder: "main/login/original", model: "offered" };
+  const row = { id: conversation, title: "Migration fixture", request: "fixture", at: 1, resume };
+  db.query("INSERT INTO conversations (id, body) VALUES (?, ?)").run(conversation, JSON.stringify(row));
+  db.close(true);
+  migrateApp(file);
+  const store = openStore(file, small);
+  try {
+    expect(store.read((tx) => tx.table("conversations").get(conversation))).toEqual({ ...row, resumes: { codex: resume } });
+  } finally {
+    store.close();
+  }
+});

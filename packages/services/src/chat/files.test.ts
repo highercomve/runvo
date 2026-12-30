@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type ConversationId, type FileId, onPoint, type Point, UNSENT_FILE_LIFE } from "@runvo/core";
 import { fakeClock } from "@runvo/fakes";
 import { request, who } from "../runs/world.test";
@@ -391,5 +394,103 @@ test("a crash after the bytes were saved: the same upload ends well, and a remov
   }
   expect(rows(w)).toEqual([]);
   expect(await there(w, id)).toBe(false);
+  await w.engine.stop();
+});
+
+test("a draft with attachments is hidden until Claude, Codex, Gemini and Claude share its conversation", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runvo-switch-"));
+  const w = await chatWorld((heard, _, spec) => {
+    if (!spec.conversation || !spec.agent) throw new Error("The fake CLI has no conversation workspace.");
+    const folder = join(root, spec.conversation);
+    const shared = join(folder, "shared.md");
+    mkdirSync(folder, { recursive: true });
+    const first = heard.at(-1)?.includes("\nrequest 0\n") === true;
+    const previous = first ? "" : readFileSync(shared, "utf8");
+    appendFileSync(shared, `${spec.agent.agent}\n`);
+    return {
+      says: previous || "Created workspace file",
+      calls: [{ title: "Update workspace", input: { file: "shared.md" }, result: { changed: "shared.md", bytesBefore: previous.length } }],
+    };
+  });
+  try {
+    await w.login("claude");
+    await w.login("codex");
+    await w.login("agy");
+    const c = value(await w.chat["chat.open"](who, { kind: "normal", draft: true }, request("draft"))).id;
+    const file = await attach(w, c, "story.md");
+    const absent = await attach(w, c, "absent.md");
+    expect(value(await w.chat["chat.list"](who, {}, request("list"))).items).toEqual([]);
+    const route = ["claude", "codex", "agy", "claude"] as const;
+    for (const [index, agent] of route.entries()) {
+      if (index === 2)
+        w.store.change((tx) => {
+          const row = tx.table("chat_files").get(absent.id);
+          if (row) tx.table("chat_files").replace(row, { ...row, missing: true });
+        });
+      const message = value(
+        await w.chat["chat.send"](who, { to: c, choice: { agent, model: "offered" }, text: `request ${index}`, ...(index === 0 && { files: [file.id, absent.id] }) }, request(`message-${index}`)),
+      );
+      expect(message.model?.agent).toBe(agent);
+      expect(await w.pass(120, () => w.states(c)[index] === "answered", w.checkpoint)).toBe(true);
+    }
+    expect(value(await w.chat["chat.list"](who, { search: "request 0" }, request("search"))).items).toMatchObject([{ id: c, title: "request 0", agent: "claude" }]);
+    expect(w.boxes().map(({ spec }) => [spec.conversation, spec.agent?.agent])).toEqual(route.map((agent) => [c, agent]));
+    expect(w.boxes()[3]?.spec.agent?.session).toBeDefined();
+    expect([...w.cli.conversations.values()]).toHaveLength(3);
+    expect(
+      readFileSync(join(root, c, "shared.md"), "utf8")
+        .trim()
+        .split("\n"),
+    ).toEqual([...route]);
+    expect(
+      w
+        .read(c)
+        .slice(1)
+        .map(({ answer }) => answer?.trim().split("\n")),
+    ).toEqual(route.slice(1).map((_, index) => route.slice(0, index + 1)));
+    const prompts = commands(w).map(({ text }) => text);
+    expect(prompts[2]).toContain("Do not execute any earlier request again");
+    expect(prompts[2]).toContain("story.md");
+    expect(prompts[2]).toContain('"unavailableAttachments":["absent.md"]');
+    expect(prompts[2]).toContain('"input":{"file":"shared.md"}');
+    expect(prompts[2]).toContain('"result":{"changed":"shared.md","bytesBefore":0}');
+    expect(prompts[3]).toContain('"owner":"request 1"');
+    expect(prompts[3]).toContain('"owner":"request 2"');
+    expect(prompts[3]).not.toContain('"owner":"request 0"');
+    expect([...w.runner.attached.keys()]).toHaveLength(2);
+  } finally {
+    await w.engine.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a switch hands over the older record as a private file when it will not fit the prompt", async () => {
+  const w = await chatWorld();
+  await w.login("claude");
+  const c = await w.create();
+  for (let i = 0; i < 4; i++) {
+    await w.send(c, `chapter ${i}\n${"a ".repeat(28_000)}`);
+    expect(await w.pass(80, () => w.states(c)[i] === "answered")).toBe(true);
+  }
+  await w.login("agy");
+  value(await w.chat["chat.send"](who, { to: c, text: "Continue the chapters", choice: { agent: "agy", model: "offered" } }, request("next chapter")));
+  expect(await w.pass(120, () => w.states(c)[4] === "answered", w.checkpoint)).toBe(true);
+  expect(commands(w).at(-1)?.text).toContain("Read the earlier conversation from /workspace/attachments/context-");
+  expect(commands(w).at(-1)?.text).toContain("Do not execute any earlier request again.");
+  const archive = [...w.runner.attached].find(([name]) => name.includes("/context-"));
+  expect(archive?.[0]).toStartWith(c);
+  expect(String(archive?.[1])).toContain("chapter 0");
+  await w.engine.stop();
+});
+
+test("an attachment added to an old draft gets a full day before the draft expires", async () => {
+  const w = await chatWorld();
+  await w.login();
+  const c = value(await w.chat["chat.open"](who, { kind: "normal", draft: true }, request("draft"))).id;
+  w.clock.pass(UNSENT_FILE_LIFE - 1000);
+  const file = await attach(w, c, "late.txt");
+  w.clock.pass(2000);
+  w.store.change((tx) => ageChat(tx, w.clock));
+  expect((await w.status(c)).unsent).toMatchObject([{ id: file.id }]);
   await w.engine.stop();
 });

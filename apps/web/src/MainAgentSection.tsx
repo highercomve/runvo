@@ -1,5 +1,5 @@
 import type { Client } from "@runvo/client";
-import { openMainAgent, showHiddenChars } from "@runvo/screens";
+import { agentName, openMainAgent, showHiddenChars } from "@runvo/screens";
 import { useState } from "react";
 import { ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
@@ -14,10 +14,39 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
       <h2 id="main-agent-heading" className="text-lg font-semibold">
         Main agent
       </h2>
-      <p className="text-sm text-[var(--muted)]">The agent you chat with. It signs in separately from pipeline steps.</p>
+      <p className="text-sm text-[var(--muted)]">Chat has sign-ins of its own, so it and pipeline steps never wait for each other.</p>
       {settings.is === "failed" ? <ProblemsList problems={settings.problems} /> : null}
       {settings.is === "ready" ? (
         <>
+          <ul className="space-y-1 text-sm" aria-label="Chat connections">
+            {settings.value.agents.map((item) => (
+              <li key={item.agent} className="flex items-center flex-wrap gap-2">
+                <strong>{agentName(item.agent)}</strong>
+                {item.state === "ready" || item.state === "quota" ? <span>Connected{item.account ? ` · ${showHiddenChars(item.account)}` : ""}</span> : null}
+                {item.state === "signed_out" ? (
+                  <button
+                    className="btn min-h-11"
+                    type="button"
+                    onClick={() => {
+                      screen.choose(item.agent);
+                      void screen.signIn().then((id) => {
+                        if (id) openTerminal(id);
+                      });
+                    }}
+                  >
+                    Connect
+                  </button>
+                ) : null}
+                {item.state === "checking" ? <span>Checking sign-in…</span> : null}
+                {item.state === "other_account" ? (
+                  <button className="btn min-h-11" type="button" onClick={() => screen.choose(item.agent)}>
+                    Review account
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          <h3 className="font-semibold">For new conversations</h3>
           <label className="grid gap-1 max-w-sm text-sm font-semibold">
             Agent
             <select
@@ -30,9 +59,9 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
               }}
             >
               <option value="">Choose an agent</option>
-              {settings.value.agents.map(({ agent, name }) => (
+              {settings.value.agents.map(({ agent }) => (
                 <option key={agent} value={agent}>
-                  {showHiddenChars(name)}
+                  {agentName(agent)}
                 </option>
               ))}
             </select>
@@ -40,25 +69,10 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
           {settings.value.problem && agent?.state === "ready" ? <p role="status">{showHiddenChars(settings.value.problem)}</p> : null}
           {settings.value.choice ? (
             <p className="text-sm">
-              Selected for Chat: {showHiddenChars(settings.value.agents.find(({ agent }) => agent === settings.value.choice?.agent)?.name ?? settings.value.choice.agent)} ·{" "}
-              {showHiddenChars(settings.value.choice.model)}
+              New conversations use {agentName(settings.value.choice.agent)} · {showHiddenChars(settings.value.model?.name ?? settings.value.choice.model)}
             </p>
           ) : null}
         </>
-      ) : null}
-      {agent?.state === "signed_out" ? (
-        <button
-          className="btn min-h-11"
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void screen.signIn().then((id) => {
-              if (id) openTerminal(id);
-            })
-          }
-        >
-          Sign in for Chat
-        </button>
       ) : null}
       {agent?.state === "checking" ? <p role="status">Checking the sign-in…</p> : null}
       {agent?.state === "other_account" ? (
@@ -110,7 +124,7 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
           ) : null}
           <div className="flex flex-wrap gap-2">
             <button className="btn btn-primary min-h-11" type="button" disabled={busy || !canSave} onClick={() => void screen.save()}>
-              Save main agent
+              Save default
             </button>
             <button className="btn min-h-11" type="button" disabled={models?.is === "loading"} onClick={screen.refresh}>
               Refresh models

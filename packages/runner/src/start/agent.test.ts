@@ -195,7 +195,7 @@ for (const { cli, config, privateFolder } of layouts) {
         expect(await Array.fromAsync(runner.read_spool(resumed.execution, 0))).toEqual([{ number: 1, at: 1, is: "finished", output: "resumed" }]);
         await runner.cleanup(step.execution, "saved", "nothing");
         await runner.cleanup(resumed.execution, "saved", "nothing");
-        if (cli === "claude" || cli === "codex") {
+        {
           const mainLogin = id<"login">().parse(Bun.randomUUIDv7());
           const own = await runner.auth_session({ ...loginSpec, login: mainLogin, main: true });
           if (!own.ok) throw new Error("The main agent sign-in did not start.");

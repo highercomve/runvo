@@ -122,6 +122,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "chat.settings": {},
   "chat.configure": { agent: "claude", model: "model" },
   "chat.choose": { id, choice: { agent: "claude", model: "model" } },
+  "chat.preference": { choice: { agent: "claude", model: "model" }, favorite: true },
   "chat.rename": { id, title: "t" },
   "chat.upload": { to: id, name: "a.txt", size: 1 },
   "chat.drop_file": { id },
