@@ -154,7 +154,7 @@ __CHECKS__
       ref="refs/heads/__BRANCH_PREFIX__/$BRANCH"
       previous=$(git rev-parse --verify --quiet "refs/remotes/origin/__BRANCH_PREFIX__/$BRANCH" || :)
       # Update the branch and its record together, so a retry after a PR error can verify the push.
-      record="refs/tags/__BRANCH_PREFIX__-pushed/$BRANCH"
+      record="refs/runvo/__BRANCH_PREFIX__-pushed/$BRANCH"
       recorded=$(git -c http.followRedirects=false ls-remote --refs origin "$record")
       recorded=${recorded%%[[:space:]]*}
       if [ -n "$previous" ] && [ "$previous" != "$recorded" ]; then

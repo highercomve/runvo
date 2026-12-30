@@ -192,7 +192,7 @@ steps:
       ref="refs/heads/runvo/$BRANCH"
       previous=$(git rev-parse --verify --quiet "refs/remotes/origin/runvo/$BRANCH" || :)
       # Update the branch and its record together, so a retry after a PR error can verify the push.
-      record="refs/tags/runvo-pushed/$BRANCH"
+      record="refs/runvo/pushed/$BRANCH"
       recorded=$(git ls-remote --refs origin "$record")
       recorded=${recorded%%[[:space:]]*}
       if [ -n "$previous" ] && [ "$previous" != "$recorded" ]; then
