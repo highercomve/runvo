@@ -16,7 +16,7 @@ const request = z.object({
   params: z
     .looseObject({
       clientUserMessageId: z.string().optional(),
-      input: z.array(z.object({ text: z.string() })).optional(),
+      input: z.array(z.looseObject({ text: z.string().optional() })).optional(),
     })
     .nullish(),
   result: z.object({ decision: z.string().optional() }).optional(),
@@ -74,10 +74,15 @@ for await (const line of linesOf(Bun.stdin.stream())) {
       notify("turn/started", { turn: { id: turnId, status: "inProgress" } });
     }
     const text = params?.input?.[0]?.text ?? "";
+    await Bun.write(join(home, "input.json"), JSON.stringify(params?.input));
     record({ type: "item_completed", turn_id: turnId, item: { type: "UserMessage", client_id: params?.clientUserMessageId } });
     reply({ turn: { id: turnId } });
     if (text === "die") process.exit(7);
     switch (text) {
+      case "plan":
+        for (const status of ["inProgress", "completed"]) notify("turn/plan/updated", { turnId, plan: [{ step: "One", status }] });
+        end("Planned");
+        break;
       case "stream reply":
         notify("item/agentMessage/delta", { turnId, itemId: `reply-${turnId}`, delta: "Partial" });
         end("Partial reply");

@@ -1,5 +1,5 @@
-import { BODY_READS, CSRF_HEADER, type Operations, pathOf, READS } from "@runvo/api";
-import { type Action, type Result, refuse } from "@runvo/core";
+import { BODY_READS, type ChatFile, CSRF_HEADER, chatFilePath, type Operations, pathOf, READS } from "@runvo/api";
+import { type Action, type FileId, type Result, refuse } from "@runvo/core";
 import type { Calls, Platform } from "./interfaces";
 
 const WAITS = [500, 1000, 2000, 4000];
@@ -95,11 +95,28 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     // The same name means the same action, so the same type of answer.
     return write.answer as Promise<Result<Operations[A]["out"]>>;
   };
+  /** The bytes of an attachment, with the proof of a write. */
+  async function upload(file: FileId, send: (path: string, headers: Record<string, string>) => Promise<{ body: string }>, again = false): Promise<Result<ChatFile>> {
+    if (!proof.csrf) {
+      const me = await once("person.me", {}, "");
+      if (!me?.ok) return me ?? unreachable();
+      proof.csrf = me.value.csrf;
+    }
+    const { csrf } = proof;
+    const reply = await send(server + chatFilePath(file), { ...headersOf(proof), [CSRF_HEADER]: csrf }).catch(() => undefined);
+    const answer = reply && answerOf<ChatFile>(reply.body);
+    if (!answer) return refuse("unavailable", "The upload broke off. Try again.");
+    const code = answer.ok ? undefined : answer.problems[0]?.code;
+    if (code === "signed_out") signedOut();
+    if (code !== "not_allowed" || again) return answer;
+    proof.csrf = undefined;
+    return upload(file, send, true);
+  }
   const tryKey = async (key: string) => (await send("person.me", {}, "", { key })) ?? unreachable();
   /** Nobody is signed in any more: no open write is taken up again. */
   const forget = () => {
     left++;
     open.clear();
   };
-  return { call, once, tryKey, forget };
+  return { call, once, upload, tryKey, forget };
 }

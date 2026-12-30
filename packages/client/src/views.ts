@@ -24,7 +24,7 @@ function topicOf(action: Action, input: object): Topic {
 const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
   projects: ["project.", "notification.webhook_list", "knowledge.search", "knowledge.ideas", "agent.saved"],
   pipelines: ["pipeline.", "notification.webhook_list", "agent.saved"],
-  agents: ["agent.", "run.get", "chat.settings"],
+  agents: ["agent.", "run.get", "chat.settings", "chat.get"],
   chat: ["chat.list", "chat.get"],
   tools: ["tool.", "system.about"],
   skills: ["skill."],

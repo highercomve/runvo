@@ -47,6 +47,8 @@ export function makeLockedRunner(containers: Pick<RunnerContainers, "list" | "lo
     take_back: no,
     copy: no,
     delete_files: no,
+    attach: no,
+    tidy_attachments: no,
     cleanup: no,
     prepare_image: no,
     set_allowed_images: no,

@@ -34,6 +34,10 @@ export const message = z.object({
   // system
   attempt: maybe(z.number()),
   error_status: maybe(z.number()),
+  // system task_notification: how something in the background ended
+  tool_use_id: text,
+  status: text,
+  summary: text,
   // result
   is_error: maybe(z.boolean()),
   api_error_status: maybe(z.number()),

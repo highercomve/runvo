@@ -199,7 +199,7 @@ Several at once: it wakes when none is left, with one message.
 
 **Approval steps** have no container. Answer, result and next job are one transaction; the button carries the approval's id and what was shown is stored with its hash. Rejected (without `on_reject: continue`) or expired (without `on_expire: continue`): `failed`, and nothing tolerates that; Restart asks again. An expiry that continues returns `answer: expired` with no actor and closes the approval as expired.
 
-**The main agent** isn't a step: a turn that fails is marked failed, its message is never sent again by itself, and the next message starts the next turn. Only its turns can be cancelled.
+**The main agent** isn't a step: a turn that fails is marked failed, its message is never sent again by itself, and the next message starts the next turn. Only one that the agent surely never got (the whole spool has no `turn_began` for it) waits again after a crash, or becomes "not sent" after a Stop. Only its turns can be cancelled. Each message keeps the agent, model and effort it was sent with; one whose model isn't offered any more becomes "not sent" and says so. The same agent keeps its session with another model; another agent gets the record of the conversation. "Send now" ends the running turn and goes before the messages that wait, in one transaction.
 
 **Requests per attempt:** 20 open and 200 in all, questions and suggested lessons together. Notifications of a step: one per minute at most.
 
@@ -250,7 +250,7 @@ Each installed CLI has its own image and volume, `agent-home-<cli>`. Execution c
 | `main/login/<random id>/` | Config folder with its own login | Main agent, normal conversations |
 | `main/closed/<random id>/` | The same, another login of its own | Closed conversations |
 | `main/tools/<tool>/<random id>/` (volume `tool-logins`) | Its own `gh` and `glab` logins | Main agent, normal conversations |
-| `main/private/<conversation>/…` | Like a step's private folders | That conversation |
+| `main/private/<conversation>/…` | Like a step's private folders; `attachments/` is mounted read-only | That conversation |
 
 `agent-shared` is a copy the app writes from its own files and can rebuild: `skills/`, `memories/global/`, `memories/projects/<this project>/`, read-only by subpath.
 *Tested:* read-only files mounted inside the writable folder can't be written, renamed or replaced, while a login still renews itself. Mounting only the login *file* fails.
@@ -309,6 +309,8 @@ A slot's folder is cleaned after each step and is free only when the cleaner has
 **Script container:** user 1000, no capabilities, no shim, no agent volumes.
 
 **Main agent:** a container like a step's, with its private folder as workspace. Its own tools are allowed there; what it may do to the app is decided by the server (PLAN 6). The kind of conversation is fixed when it is created and decides its template and network. The server knows the author of every stored text: anything by somebody untrusted, titles, branch names and errors included, is replaced by a placeholder in a normal conversation, and a forwarded message or summary keeps the mark.
+
+**Attachments of the chat:** the owner's browser announces a file (`chat.upload`) and sends its bytes with `PUT /api/chat/files/<id>`; only a signed-in owner may, never a key. `GET` on the same address shows PNG, JPEG, GIF and WebP, decided by their first bytes, and gives everything else only as a download; always with `nosniff` and a sandbox. A message takes its files in the transaction that saves it. Before its turn begins, the server hands them to the runner piece by piece (`attach`, 2 MB each, repeatable). The runner checks each hash and then shows them all at once, read-only, as `attachments/<message>/<safe name>`. If that fails, the turn doesn't begin and the message says why. Files are marked first and deleted later, in the agent's folder before our own, and the row last.
 
 **Chat text is a way out:** link previews are off in every message we send, links are shown in full, and invisible characters are made visible.
 

@@ -861,6 +861,17 @@ export function makeRunner(
       await files.remove({ files: which });
       return null;
     },
+    async attach(what, piece) {
+      if (!agents) return refuse("unavailable", "This installation has no agents.");
+      if (deletingChats.has(what.conversation)) throw new Error("The conversation is being deleted.");
+      if (journal.noted("lock")) return refuse("locked", "Runvo is locked.");
+      if (diskLevelNow === "emergency") return refuse("unavailable", "The disk is full. Free some space and try again.");
+      return agents.attach(what, piece);
+    },
+    async tidy_attachments(conversation, messages) {
+      if (!deletingChats.has(conversation)) await agents?.tidyAttachments(conversation, messages);
+      return null;
+    },
     async *read_workspace(execution) {
       if (journal.noted("lock") || !isOver(execution)) throw new Refused(404, "The workspace is unavailable.");
       yield* files.workspace(execution);

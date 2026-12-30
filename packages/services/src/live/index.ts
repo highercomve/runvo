@@ -1,6 +1,7 @@
 import type { LiveEvent, Topic } from "@runvo/api";
 import type { Caller, ExecutionId, RequestId, RunId } from "@runvo/core";
 import type { SavedEvent } from "@runvo/ports";
+import { lighten } from "../held";
 import type { Live, Make } from "../interfaces";
 import { allowsPipeline, allowsProject } from "../people";
 import { canReadOutside } from "../triggers/text-review";
@@ -74,7 +75,7 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
       if (who.key?.pipelines && (!run || !allowsPipeline(who, run.pipeline))) return undefined;
       const project = run?.project;
       if (!found || (who.key && who.key.projects !== "all" && (!project || !allowsProject(who, project)))) return undefined;
-      return { number, is: "activity", attempt, activity: found.activity };
+      return { number, is: "activity", attempt, ...lighten(found.activity) };
     }
     if (!about.run || !wantsRun(topics, about.run)) return undefined;
     const runId = about.run;

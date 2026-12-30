@@ -21,6 +21,7 @@ export const bunPlatform = ({ server, keepIn, onMaintenance, key }: { server: st
   const web = browserPlatform();
   return {
     ...web,
+    upload: undefined,
     async request(path, options) {
       for (;;) {
         const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), redirect: "error" });

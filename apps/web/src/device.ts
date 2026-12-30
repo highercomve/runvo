@@ -51,7 +51,18 @@ export const browserDevice: Device = {
     URL.revokeObjectURL(url);
   },
   async copy(text) {
-    await navigator.clipboard.writeText(text);
+    // Browsers have the clipboard only over HTTPS or on this computer. Elsewhere the older way still works.
+    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+    const focused = document.activeElement;
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.style.cssText = "position: fixed; top: 0; opacity: 0";
+    document.body.append(field);
+    field.select();
+    const copied = document.execCommand("copy");
+    field.remove();
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+    if (!copied) throw new Error("The browser didn't copy.");
   },
   remember,
   push: browserNotifications(remember),

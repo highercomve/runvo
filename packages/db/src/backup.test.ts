@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ExecutionId, type FileId, id, type RunId } from "@runvo/core";
+import { type ConversationId, type ExecutionId, type FileId, id, type RunId } from "@runvo/core";
 import { BACKUP_MAGIC, cleanupBackupTemps, createBackup, newRecoveryKey, openFiles, openLogs, openVault, prepareRestoredStore, readRecoveryKey, sealMaster, verifyBackup } from "./index";
 import { createStore, openStore } from "./store";
 
@@ -583,6 +583,37 @@ describe("backup format, verification and restore", () => {
       const result = await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
       expect(result.manifest.missing).toEqual(["missing-artifact"]);
       expect(verifyBackup(file, { allowUnsealed: true }).ok).toBe(true);
+      src.store.close();
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  test("attachments of the chat are in the backup; one that is lost is marked after a restore", async () => {
+    const base = makeTemp();
+    try {
+      const src = setupSource(base);
+      const row = { conversation: "c" as ConversationId, at: 1, name: "a.txt", size: 2, hash: "h" };
+      const add = (name: string, more: object = {}) => src.store.change((tx) => tx.table("chat_files").add({ ...row, id: name as FileId, ...more }));
+      add("kept");
+      add("lost");
+      add("coming", { hash: undefined });
+      add("removed", { gone: true });
+      for (const name of ["kept", "coming", "removed"]) writeFileSync(join(src.filesDir, name), "ab");
+      const file = join(base, "chat.rvb");
+      const result = await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
+      expect(result.manifest.files.filter(({ kind }) => kind === "file").map(({ name }) => name)).toEqual(["kept"]);
+      expect(result.manifest.missing).toEqual(["lost"]);
+      const extracted = join(base, "extracted");
+      const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
+      if (!verified.ok) throw new Error("The backup is broken.");
+      expect(readFileSync(join(extracted, "files", "kept"), "utf8")).toBe("ab");
+      const database = join(extracted, "app", "app.db");
+      expect(prepareRestoredStore({ database, installation: "restored-chat", keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 2000 }).ok).toBe(true);
+      const restored = openStore(database, 1024 * 1024, "restored-chat");
+      expect(restored.read((tx) => tx.table("chat_files").get("lost" as FileId)?.missing)).toBe(true);
+      expect(restored.read((tx) => tx.table("chat_files").get("kept" as FileId)?.missing)).toBeUndefined();
+      restored.close();
       src.store.close();
     } finally {
       rmSync(base, { recursive: true, force: true });

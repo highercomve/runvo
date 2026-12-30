@@ -195,7 +195,10 @@ export interface PipelineScreen
 }
 export interface ActivityScreen
   extends Screen<{
-    items: { activity: c.Activity; depth: number; open: boolean }[];
+    /** `held`: so many bytes of it aren't here. `whole` gives them. */
+    items: { activity: c.Activity; depth: number; open: boolean; held?: number }[];
+    /** Some may be missing in `items`. */
+    filtering: boolean;
     only?: c.ActivityKind[];
     errorsOnly: boolean;
     follow: boolean;
@@ -209,6 +212,8 @@ export interface ActivityScreen
   toggle(id: string): void;
   search(words: string): void;
   setFollow(on: boolean): void;
+  /** One with everything in it. */
+  whole(id: string): Promise<c.Result<c.Activity>>;
 }
 export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: api.Ask; draft: string; busy: boolean; problems: c.Problem[]; notice?: string }> {
   pick(id?: c.AskId): void;
@@ -224,21 +229,78 @@ export interface ChatScreen
     conversations: Loaded<api.Page<api.Conversation>>;
     conversation?: Loaded<api.OpenConversation>;
     setup?: string;
-    available: boolean;
-    draft: string;
     busy: boolean;
-    stopping: boolean;
     confirmDelete: boolean;
     problems: c.Problem[];
+    /** Add it to this device's clock for the server's. */
+    ahead: number;
   }> {
-  type(text: string): void;
+  /** One call with everything in it, which wasn't sent because it is large. */
+  whole(message: string, activity: string): Promise<c.Result<c.Activity>>;
   create(): Promise<c.ConversationId | undefined>;
   more(): void;
-  send(): Promise<void>;
-  stop(): Promise<void>;
   pending(message: string, action: "send" | "remove"): Promise<void>;
+  /** Ends what goes on in the background too. */
+  stop(): Promise<void>;
+  rename(title: string): Promise<boolean>;
   askDelete(show: boolean): void;
   remove(): Promise<boolean>;
+}
+/** A file to attach. `bytes` is for the platform; whether it is a picture was read from its first bytes. */
+export type NewFile = { name: string; size: number; picture: boolean; bytes: unknown };
+/** A file at the box. Without `again` there is nothing left to try: it has to be added once more. */
+export type BoxFile = {
+  key: string;
+  id?: c.FileId;
+  name: string;
+  size: number;
+  picture: boolean;
+  bytes?: unknown;
+  state: "sending" | "ready" | "failed";
+  sent: number;
+  problem?: string;
+  again: boolean;
+};
+export type MenuAgent = { agent: string; name: string; state: api.AgentView["state"]; models: Loaded<api.Choice[]> };
+/** What stands at the bottom of a conversation: the draft with its files, the messages that wait, the model, Send and Stop. */
+export interface ChatBoxScreen
+  extends Screen<{
+    text: string;
+    files: BoxFile[];
+    waiting: { message: api.Message; status?: string }[];
+    /** What the round button does now. */
+    button: "send" | "stop";
+    /** "Send" is there because of files alone: "Stop" stays beside it. */
+    alsoStop: boolean;
+    empty: boolean;
+    canSend: boolean;
+    stopping: boolean;
+    /** Escape was pressed once. */
+    askStop: boolean;
+    /** The long text that was just pasted can become a file. */
+    longPaste: boolean;
+    model?: api.ChatModel;
+    /** Why nothing can be sent now. */
+    problem?: string;
+    problems: c.Problem[];
+    menu?: { agents: Loaded<MenuAgent[]>; efforts: string[]; saved: boolean };
+  }> {
+  type(text: string): void;
+  pasted(text: string): void;
+  pasteAsFile(): void;
+  add(files: NewFile[]): void;
+  refuse(text: string): void;
+  again(key: string): void;
+  drop(key: string): void;
+  send(now?: boolean): Promise<void>;
+  stop(): Promise<void>;
+  /** True if it meant something here. */
+  escape(): boolean;
+  pending(message: api.Message, action: "now" | "edit" | "remove"): Promise<void>;
+  openMenu(show: boolean): void;
+  choose(choice: c.ModelChoice): Promise<void>;
+  keepForNew(): Promise<void>;
+  signIn(agent: string): Promise<string | undefined>;
 }
 export interface KnowledgeScreen extends Screen<{ entries: Loaded<c.KnowledgeEntry[]>; picked?: c.KnowledgeEntry; marked: c.KnowledgeId[] }> {
   search(words: string, state?: c.KnowledgeState): void;

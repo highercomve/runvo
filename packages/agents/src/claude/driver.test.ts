@@ -461,3 +461,43 @@ test("streamed text completes its own activity when the answer began with thinki
     ["done", "Second text"],
   ]);
 });
+
+test("what the main agent leaves in the background runs until the CLI tells its end, also after the turn", async () => {
+  const { turn, shown } = await talk({ main: true, tools: undefined });
+  const raw = (event: object) => `raw ${JSON.stringify(event)}`;
+  const use = raw({ type: "assistant", message: { content: [{ type: "tool_use", id: "bg", name: "Bash", input: { command: "bun dev", run_in_background: true } }] } });
+  const result = raw({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bg", content: "Command running in background with ID: b1" }] } });
+  const ended = await turn([use, result, "say It runs."].join("\n"));
+  expect(ended.calls).toEqual({ total: 1, open: [], failed: [] });
+  const last = () => shown().findLast(({ id }) => id === "bg");
+  expect(last()).toMatchObject({ status: "running", result: "Command running in background with ID: b1" });
+  await turn(raw({ type: "system", subtype: "task_notification", task_id: "b1", tool_use_id: "bg", status: "failed", summary: "It ended (exit code 1)" }));
+  expect(last()).toMatchObject({ status: "failed", result: "It ended (exit code 1)", end: expect.any(Number) });
+});
+
+test("a saved session goes on with another model and effort, and pictures are given as image blocks", async () => {
+  const { home, session, ready, turn } = await talk({ model: "opus", effort: "high" });
+  await turn("say One");
+  await session.close();
+  const next = await talk({ model: "sonnet", effort: "low", session: ready.session }, home);
+  expect(next.ready.session).toBe(ready.session);
+  const args: string[] = JSON.parse(
+    readFileSync(join(home, "projects", "starts"), "utf8")
+      .trim()
+      .split("\n")[1] ?? "[]",
+  );
+  const after = (name: string) => args[args.indexOf(name) + 1];
+  expect([after("--resume"), after("--model"), after("--effort"), args.includes("--session-id")]).toEqual([ready.session, "sonnet", "low", false]);
+  await next.session.send("say Seen", "look", [{ path: "a.png", type: "image/png", bytes: Buffer.from("picture") }]);
+  await next.until("turn_ended");
+  expect(
+    JSON.parse(
+      readFileSync(join(home, "projects", "contents"), "utf8")
+        .trim()
+        .split("\n")[1] ?? "[]",
+    ),
+  ).toEqual([
+    { type: "text", text: "say Seen" },
+    { type: "image", source: { type: "base64", media_type: "image/png", data: Buffer.from("picture").toString("base64") } },
+  ]);
+});

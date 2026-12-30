@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse, STATUS_CODES } from "node:http";
 import type { Duplex } from "node:stream";
-import { BODY_READS, CSRF_HEADER, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
-import { type Action, accessRules, type Caller, ok, type RequestId, type Result, refuse } from "@runvo/core";
+import { BODY_READS, CSRF_HEADER, chatFilePath, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
+import { type Action, accessRules, type Caller, CHAT_FILES as CHAT_LIMITS, ok, type RequestId, type Result, refuse } from "@runvo/core";
 import type { Backend, Clock, Files, Listener, Store, Terminal } from "@runvo/ports";
 import { beyondKey, originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -11,7 +11,10 @@ import { OVER, relay } from "./terminal";
 const BEAT = 15_000;
 const STALL = 60_000;
 const TERMINALS = "/api/terminals/";
+const CHAT_FILES = chatFilePath("");
 const BODY_LIMIT = 5 * 1024 * 1024;
+/** For the whole body of a request, and for the rest of an upload that is refused. */
+const BODY_TIME = 5 * 60_000;
 const SECURITY = {
   "content-security-policy": "default-src 'self'; script-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
@@ -124,6 +127,20 @@ async function send(response: Response, out: ServerResponse, clock: Clock): Prom
   out.end();
 }
 
+function streamed(bytes: AsyncIterable<Uint8Array>) {
+  const parts = bytes[Symbol.asyncIterator]();
+  return new ReadableStream<Uint8Array>({
+    async pull(out) {
+      const part = await parts.next();
+      if (part.done) out.close();
+      else out.enqueue(part.value);
+    },
+    cancel: () => void parts.return?.(),
+  });
+}
+/** Half a surrogate pair can't be written as a percent code. */
+const headerName = (name: string) => encodeURIComponent(name.replace(/\p{Cs}/gu, "\uFFFD")).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`);
+
 const tooLarge = Symbol();
 
 async function bodyOf(request: IncomingMessage): Promise<string | typeof tooLarge | null> {
@@ -228,6 +245,74 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     });
   }
 
+  /** Only the signed-in owner. A key, and so a program, never. */
+  function chatOwner(request: Request, from: string, action: "chat.upload" | "chat.get"): Result<Caller> {
+    const { bearer, sameOrigin, callerOf } = proofOf(request, from);
+    if (bearer !== undefined) return beyondKey();
+    const write = action === "chat.upload";
+    if (write && !sameOrigin) return refuse("not_allowed", "This request came from another address.");
+    const caller = callerOf(write);
+    if (!caller.ok) return caller;
+    const owner = store.read((tx) => ownerOf(tx)?.id);
+    if (accessRules.can(caller.value, action, { ...(owner && { owner }) }) !== "yes") return refuse("not_allowed", "You aren't allowed to do this.");
+    // Looking at things stays possible while Runvo is locked.
+    const locked = write ? services.system.locked() : undefined;
+    return locked === undefined ? caller : refuse("locked", `The app is locked: ${locked}`);
+  }
+
+  /** The bytes go on as they come. What is refused is still read to its end, or the page would never see the answer. */
+  async function receive(req: IncomingMessage, from: string): Promise<Response> {
+    const request = requestOf(req, null);
+    const parts = req[Symbol.asyncIterator]();
+    async function* bytes(): AsyncGenerator<Uint8Array> {
+      for (;;) {
+        const stop = clock.after(STALL, () => req.destroy());
+        const part = await parts.next().finally(stop);
+        if (part.done) return;
+        yield part.value;
+      }
+    }
+    const id = fileId.safeParse(new URL(request.url).pathname.slice(CHAT_FILES.length));
+    const owner = chatOwner(request, from, "chat.upload");
+    const result = !owner.ok
+      ? owner
+      : id.success
+        ? await services.chat.receive(id.data, bytes()).catch((error: unknown) => {
+            if (req.destroyed && !req.complete) return refuse("unavailable", "The connection broke. Try again.");
+            throw error;
+          })
+        : refuse("not_found", "There is no such attachment.");
+    // Anybody can get here, so there is an end to it.
+    let rest: number = CHAT_LIMITS.file;
+    const stop = clock.after(BODY_TIME, () => req.destroy());
+    try {
+      for await (const part of bytes()) {
+        rest -= part.length;
+        if (rest < 0) req.destroy();
+      }
+    } finally {
+      stop();
+    }
+    return answer(result);
+  }
+
+  /** Nothing in it ever runs: only the four kinds of pictures are shown, and in a sandbox. */
+  function attachment(name: string): Response {
+    const id = fileId.safeParse(name);
+    const found = id.success ? services.chat.file(id.data) : refuse("not_found", "There is no such attachment.");
+    if (!found.ok) return answer(found);
+    const { file, bytes } = found.value;
+    return new Response(streamed(bytes), {
+      headers: {
+        "content-type": file.picture ?? "application/octet-stream",
+        "content-disposition": `${file.picture ? "inline" : "attachment"}; filename*=UTF-8''${headerName(file.name)}`,
+        "content-security-policy": "default-src 'none'; sandbox",
+        "cross-origin-resource-policy": "same-origin",
+        "cache-control": "no-store",
+      },
+    });
+  }
+
   async function handle(request: Request, from: string): Promise<Response> {
     const url = new URL(request.url);
     if (hooksPath(url.pathname)) return noSuch();
@@ -267,6 +352,10 @@ export async function serve({ services, store, files, pages, clock, backend }: W
         cancel: () => void chunks.return?.(),
       });
       return new Response(body, { headers: { "content-type": "application/x-tar", "content-disposition": `attachment; filename="workspace-${workspace[2]}.tar"`, "cache-control": "no-store" } });
+    }
+    if (request.method === "GET" && url.pathname.startsWith(CHAT_FILES)) {
+      const owner = chatOwner(request, from, "chat.get");
+      return owner.ok ? attachment(url.pathname.slice(CHAT_FILES.length)) : answer(owner);
     }
     if (url.pathname.startsWith("/api/files/")) {
       const caller = callerOf(false);
@@ -337,17 +426,9 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     if (accessRules.can(who, "run.files", { ...(owner && { owner }), ...(project && { project }), ...(pipeline && { pipeline }) }) !== "yes")
       return answer(who.key ? beyondKey() : refuse("not_allowed", "You aren't allowed to do this."));
     if (!artifact || artifact.removedAt !== undefined) return answer(refuse("not_found", "There is no such file."));
-    const parts = files.read(artifact.id)[Symbol.asyncIterator]();
-    const body = new ReadableStream<Uint8Array>({
-      async pull(out) {
-        const part = await parts.next();
-        if (part.done) out.close();
-        else out.enqueue(part.value);
-      },
-      cancel: () => void parts.return?.(),
+    return new Response(streamed(files.read(artifact.id)), {
+      headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${headerName(artifact.name)}`, "cache-control": "no-store" },
     });
-    const filename = encodeURIComponent(artifact.name);
-    return new Response(body, { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${filename}`, "cache-control": "no-store" } });
   }
 
   async function incoming(req: IncomingMessage, out: ServerResponse): Promise<void> {
@@ -358,8 +439,10 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       if (hooksPath(new URL(path, "http://localhost").pathname)) {
         response = noSuch();
         response.headers.set("connection", "close");
-      } else {
-        const body = req.method === "POST" ? await bodyOf(req) : null;
+      } else if (req.method === "PUT" && path.startsWith(CHAT_FILES)) response = await receive(req, req.socket.remoteAddress ?? "unknown");
+      else {
+        const stop = req.headers["transfer-encoding"] || Number(req.headers["content-length"]) ? clock.after(BODY_TIME, () => req.complete || req.destroy()) : undefined;
+        const body = req.method === "POST" ? await bodyOf(req).finally(stop) : null;
         if (body === tooLarge) response = answer(refuse("invalid", "This request is too large."));
         else if (req.method === "POST" && body === null) response = answer(refuse("invalid", "This request must be UTF-8 text."));
         else response = await handle(requestOf(req, body), req.socket.remoteAddress ?? "unknown");
@@ -368,7 +451,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       console.error(path, error instanceof Error ? error.message : "unknown error");
       response = answer(refuse("unavailable", "Something went wrong. Try again."));
     }
-    for (const [header, value] of Object.entries(SECURITY)) response.headers.set(header, value);
+    for (const [header, value] of Object.entries(SECURITY)) if (!response.headers.has(header)) response.headers.set(header, value);
     await send(response, out, clock);
   }
 
@@ -376,6 +459,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   server.on("upgrade", (req, socket, head) => void upgrade(req, socket, head).catch(() => socket.destroy()));
   // A live line is silent between two beats, longer than the usual wait.
   server.timeout = 0;
+  // It would also end an upload that is only slow. `incoming` and `receive` have limits of their own.
+  server.requestTimeout = 0;
   await new Promise<void>((listening) => server.listen(port, hostname, listening));
   const at = server.address();
   return {

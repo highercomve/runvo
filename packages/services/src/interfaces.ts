@@ -155,6 +155,11 @@ export interface Chat extends Handles<"chat"> {
   runnerLost(): void;
   /** Ends the containers in which no turn runs, so that an update needn't wait for them. */
   rest(): Promise<void>;
+  /** Deletes the attachments that nobody needs any more. False: not now. */
+  tidyFiles(): Promise<boolean>;
+  /** The bytes of a file that `chat.upload` announced. Sending them again is safe; the newest attempt counts. */
+  receive(file: c.FileId, bytes: AsyncIterable<Uint8Array>): Promise<c.Result<import("@runvo/api").ChatFile>>;
+  file(file: c.FileId): c.Result<{ file: import("@runvo/api").ChatFile; bytes: AsyncIterable<Uint8Array> }>;
   /** One part of a reply as it is now. */
   reply(conversation: c.ConversationId, message: string, index: number): import("@runvo/api").MessagePart | undefined;
 

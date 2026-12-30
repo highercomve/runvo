@@ -115,7 +115,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in on wid
       title: "Summary",
       begin: Date.now() - 8000,
       end: Date.now() - 7000,
-      result: "Done with **tests** and [docs](https://runvo.dev/docs). ![x](https://evil.example/a.png)",
+      result: "Done with **tests** and [docs](https://runvo.dev/docs), [mail](mailto:team@runvo.dev). ![x](https://evil.example/a.png)",
     },
     { id: "a2", kind: "subagent", status: "done", title: "Check diff", begin: Date.now() - 6000, end: Date.now() - 4000 },
     {
@@ -379,9 +379,12 @@ Final answer line.`;
         expect(list?.width ?? 0).toBeGreaterThan(1900);
       }
 
-      await page.getByRole("button", { name: /Summary/ }).click();
-      await page.getByText("tests").waitFor();
-      await page.getByRole("button", { name: /Edit app\.ts/ }).click();
+      await page.getByLabel("Activity list").getByText("tests", { exact: true }).waitFor();
+      expect(await page.getByLabel("Activity list").getByRole("link", { name: "mail" }).getAttribute("href")).toBe("mailto:team@runvo.dev");
+      await page.getByRole("button", { name: /asked 1 helper/i }).click();
+      await page.getByRole("button", { name: /Check diff/ }).click();
+      await page.getByRole("button", { name: /changed 1 file/ }).click();
+      await page.getByRole("button", { name: /Changed app\.ts/ }).click();
       await page.getByText("const c = 4;").waitFor();
       await page.waitForTimeout(80);
       await assertActivityRowsTouch(page, `run-opened-${width}`);
@@ -517,6 +520,10 @@ Final answer line.`;
     use5k = true;
     await page5k.goto(`${server.url}runs/${run1}`);
     await page5k.getByText("5000 items").waitFor();
+    // One group of thousands: only what is in view is drawn.
+    await page5k.getByRole("button", { name: /Ran 1000 commands, used 4000 tools/ }).click();
+    await page5k.getByText("Step item 1", { exact: false }).first().waitFor();
+    expect(await page5k.locator("[data-activity-row]").count()).toBeLessThan(80);
     await page5k.evaluate(() => {
       const el = document.querySelector('section[aria-label="Activity list"]');
       if (el) el.scrollTop = 100_000;

@@ -157,7 +157,7 @@ test("image builds reject a different complete version token or a failing versio
     ["agent-codex", "codex", "CLI_VERSION", "codex-cli 1.2.3"],
     ["agent-agy", "agy", "CLI_VERSION", "agy 1.2.3"],
     ["tool-gh", "/tools/gh", "GH_VERSION", "gh version 1.2.3 (date)"],
-    ["tool-glab", "/tools/glab", "GLAB_VERSION", "glab version 1.2.3 (commit)"],
+    ["tool-glab", "/tools/glab", "GLAB_VERSION", "glab 1.2.3 (45c9976d)"],
   ] as const) {
     const instructions = readFileSync(join(REPO, `docker/Dockerfile.${part}`), "utf8");
     const line = instructions.split("\n").find((line) => line.startsWith("RUN ") && line.includes(`${program} --version`)) ?? "";

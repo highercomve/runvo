@@ -1,0 +1,677 @@
+/* Answers and calls of agents: Markdown, code, tables, the timeline of a turn. */
+:root {
+  --tone-word: #7a1fa2;
+  --tone-text: #0a6346;
+  --tone-number: #8f4300;
+  --tone-note: #55645f;
+  --tone-name: #1258ad;
+  --tone-kind: #86390f;
+  /* About 75 letters of the text's size. */
+  --measure: 33rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tone-word: #d7a6ff;
+    --tone-text: #8fe0b8;
+    --tone-number: #ffbe7a;
+    --tone-note: #a3b8b1;
+    --tone-name: #8ec5ff;
+    --tone-kind: #ffb59a;
+  }
+}
+
+.md {
+  min-width: 0;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+  /* Whatever is in a text stays inside it. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
+  isolation: isolate;
+}
+.md > * + *,
+.md li > * + *,
+.md blockquote > * + * {
+  margin-top: 0.65rem;
+}
+.md p,
+.md :is(h3, h4, h5, h6) {
+  max-width: var(--measure);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+.md :is(h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.35;
+}
+.md > * + :is(h3, h4, h5, h6) {
+  margin-top: 1.15rem;
+}
+.md .md-h1 {
+  font-size: 1.25rem;
+}
+.md .md-h2 {
+  font-size: 1.125rem;
+}
+.md .md-h3 {
+  font-size: 1rem;
+}
+.md ul,
+.md ol {
+  padding-inline-start: 1.6rem;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md li + li {
+  margin-top: 0.25rem;
+}
+.md li > :is(ul, ol) {
+  margin-top: 0.25rem;
+}
+.md li.md-task {
+  list-style: none;
+  position: relative;
+}
+.md li.md-task > .tick {
+  position: absolute;
+  inset-inline-start: -1.45rem;
+  top: 0.28rem;
+}
+.md li.md-task > .tick + * {
+  margin-top: 0;
+}
+.md blockquote {
+  border-inline-start: 3px solid var(--line);
+  padding-inline-start: 0.8rem;
+  color: var(--muted);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin-block: 1rem;
+}
+.md :is(p, li, th, td, h3, h4, h5, h6) code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.875em;
+  padding: 0.08em 0.3em;
+  border-radius: 4px;
+  background: var(--surface-alt);
+  overflow-wrap: anywhere;
+}
+.md-link {
+  color: var(--brand);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.md-address {
+  color: var(--muted);
+  font-size: 0.8125em;
+  overflow-wrap: anywhere;
+}
+.md sup {
+  font-size: 0.75em;
+  color: var(--muted);
+}
+.md-notes {
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+  font-size: 0.875rem;
+}
+.md-note {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.md-note > sup {
+  top: 0;
+}
+
+.tick {
+  display: inline-block;
+  flex: none;
+  width: 0.95rem;
+  height: 0.95rem;
+  border: 1.5px solid var(--track);
+  border-radius: 4px;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+.tick.is-now {
+  border-color: var(--busy);
+  background: linear-gradient(var(--busy), var(--busy)) center / 0.4rem 0.4rem no-repeat;
+}
+.tick.is-done {
+  position: relative;
+  border-color: var(--good);
+  background: var(--good);
+}
+.tick.is-done::after {
+  content: "";
+  position: absolute;
+  left: 0.24rem;
+  top: 0.04rem;
+  width: 0.28rem;
+  height: 0.52rem;
+  border: solid var(--surface);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.md-table {
+  min-width: 0;
+}
+.md-table-scroll {
+  overflow: auto;
+  max-height: min(70dvh, 34rem);
+  max-width: 100%;
+  width: fit-content;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.md-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.md-table :is(th, td) {
+  padding: 0.4rem 0.65rem;
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.md-table tr:last-child td {
+  border-bottom: 0;
+}
+.md-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-alt);
+  font-weight: 650;
+}
+/* A long text wraps, a short one isn't squeezed. */
+.md-table :is(th, td) > div {
+  width: max-content;
+  max-width: min(20rem, 58vw);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  margin-inline: 0 auto;
+}
+.md-table :is(th, td)[style*="right"] > div {
+  margin-inline: auto 0;
+}
+.md-table :is(th, td)[style*="center"] > div {
+  margin-inline: auto;
+}
+.md-table-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.25rem;
+}
+
+.quiet-button {
+  min-height: 2rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.quiet-button:hover {
+  color: var(--ink);
+  background: var(--surface-alt);
+}
+.quiet-button.is-danger {
+  color: var(--bad);
+}
+.quiet-button[aria-pressed="true"] {
+  color: var(--ink);
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  .quiet-button {
+    min-height: 2.75rem;
+  }
+}
+
+.code-block {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+.code-block figcaption {
+  display: flex;
+  align-items: center;
+  padding-inline: 0.7rem 0.2rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.code-name {
+  margin-inline-end: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-block .quiet-button:hover {
+  background: var(--surface);
+}
+.code-lines,
+.call-output,
+.call-command pre,
+.call-finds pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  tab-size: 4;
+}
+.code-lines {
+  overflow: auto;
+  max-height: min(75dvh, 44rem);
+  padding-block: 0.5rem;
+}
+.code-lines > code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+.code-line {
+  display: flex;
+  padding-inline: 0.7rem;
+}
+.code-text {
+  flex: 1;
+  white-space: pre;
+}
+.is-wrapped .code-lines > code {
+  width: auto;
+}
+.is-wrapped .code-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Drawn and not written, so that they aren't copied with the text. */
+.line-number::before,
+.diff-sign::before {
+  content: attr(data-number);
+}
+.diff-sign::before {
+  content: attr(data-sign);
+}
+.line-number {
+  flex: none;
+  display: inline-block;
+  min-width: 2.2rem;
+  padding-inline-end: 0.7rem;
+  text-align: end;
+  color: var(--muted);
+}
+.diff-sign {
+  flex: none;
+  width: 1rem;
+}
+.diff-add {
+  background: var(--good-soft);
+  color: var(--good);
+}
+.diff-remove {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.diff-gap {
+  color: var(--muted);
+}
+.tone-word {
+  color: var(--tone-word);
+}
+.tone-text,
+.shell-text,
+.ansi-green {
+  color: var(--tone-text);
+}
+.tone-number,
+.shell-option,
+.ansi-yellow {
+  color: var(--tone-number);
+}
+.tone-note,
+.ansi-black,
+.ansi-dim {
+  color: var(--tone-note);
+}
+.tone-name,
+.shell-program,
+.ansi-blue,
+.ansi-cyan {
+  color: var(--tone-name);
+}
+.tone-kind {
+  color: var(--tone-kind);
+}
+.ansi-red {
+  color: var(--bad);
+}
+.ansi-magenta {
+  color: var(--tone-word);
+}
+
+.chat-turn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-width: 0;
+}
+.chat-answer {
+  min-width: 0;
+  width: 100%;
+  max-width: 56rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.turn-line {
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.turn-line .quiet-button {
+  margin-inline-start: -0.5rem;
+}
+.turn-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-inline-start: -0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.call,
+.call-group {
+  min-width: 0;
+}
+.call-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.2rem 0.4rem;
+  border-radius: 6px;
+  text-align: start;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .call-line {
+    min-height: 2.75rem;
+  }
+}
+.call-line:hover {
+  background: var(--surface-alt);
+}
+.call-icon {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  color: var(--muted);
+}
+.call-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.6rem;
+}
+.call-text {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+.is-thinking .call-text,
+.call-note,
+.call-time {
+  color: var(--muted);
+}
+.call-note,
+.call-why,
+.call-counts,
+.call-time {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.call-why {
+  color: var(--bad);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.is-left .call-why {
+  color: var(--asks-ink);
+}
+.is-failed > .call-icon {
+  color: var(--bad);
+}
+.is-added {
+  color: var(--good);
+}
+.is-removed {
+  color: var(--bad);
+}
+.call-time {
+  flex: none;
+}
+.call-arrow {
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  color: var(--muted);
+}
+[aria-expanded="true"] > .call-arrow {
+  transform: rotate(90deg);
+}
+.call-inside {
+  margin-inline-start: 0.9rem;
+  padding-inline-start: 0.5rem;
+  border-inline-start: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.call-box > .quiet-button {
+  justify-self: start;
+  margin-inline-start: -0.5rem;
+}
+.call-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  margin: 0.2rem 0 0.5rem 0.4rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: clip;
+}
+.call-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+}
+.call-command {
+  display: flex;
+  align-items: start;
+  gap: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--line);
+}
+.call-command > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.call-command pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.call-prompt::before {
+  content: "$ ";
+  color: var(--muted);
+}
+.call-fold {
+  max-height: 5.1rem;
+  overflow: hidden;
+}
+.activity-lines .md {
+  padding: 0.6rem 0.5rem;
+}
+.call-output {
+  overflow: auto;
+  overscroll-behavior: contain;
+  resize: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.call-exit {
+  color: var(--bad);
+  font-size: 0.8125rem;
+}
+.call-quiet,
+.call-title,
+.call-fields caption {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.call-title,
+.call-fields caption {
+  font-weight: 600;
+  text-align: start;
+}
+.call-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.call-plain {
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.call-links {
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.875rem;
+}
+.call-finds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+}
+.call-finds pre {
+  overflow: auto;
+  max-height: 16rem;
+}
+.call-plan {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.3rem 0.4rem;
+  font-size: 0.875rem;
+}
+.call-plan li {
+  display: flex;
+  align-items: start;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.call-plan li > .tick {
+  margin-top: 0.2rem;
+}
+.call-plan .is-done {
+  color: var(--muted);
+}
+.call-fields {
+  width: 100%;
+  font-size: 0.875rem;
+}
+.call-fields :is(th, td) {
+  padding: 0.25rem 0.5rem 0.25rem 0;
+  text-align: start;
+  vertical-align: top;
+  border-top: 1px solid var(--line);
+}
+.call-fields th {
+  width: 32%;
+  color: var(--muted);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* What goes on moves gently. */
+@media (prefers-reduced-motion: no-preference) {
+  .is-running > .call-words > .call-text,
+  .turn-line .is-running,
+  .chat-background .is-running {
+    animation: goes-on 2.4s ease-in-out infinite;
+  }
+}
+@keyframes goes-on {
+  50% {
+    opacity: 0.62;
+  }
+}
+
+.chat-background {
+  border-top: 1px solid var(--line);
+  padding-top: 0.4rem;
+  color: var(--muted);
+}
+.chat-background-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.chat-newest {
+  position: absolute;
+  z-index: 2;
+  bottom: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.75rem;
+  padding: 0.3rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chat-news {
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--brand-ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+}

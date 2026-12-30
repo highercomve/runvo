@@ -1,4 +1,5 @@
 import type * as c from "@runvo/core";
+import { ok, refuse } from "@runvo/core";
 import { box } from "./box";
 import type { ActivityScreen, OpenScreen } from "./interfaces";
 
@@ -91,6 +92,13 @@ export function buildTree(list: c.Activity[]): { activity: c.Activity; depth: nu
 
 export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _device, attempt) => {
   const byId = new Map<string, c.Activity>();
+  /** How many bytes of an activity aren't here. */
+  const held = new Map<string, number>();
+  /** The ones whose missing part has the words that are searched for. */
+  let found = new Set<string>();
+  /** Counts what makes the server's answer old. */
+  let wanted = 0;
+  let searching = false;
   const order: string[] = [];
   const opened = new Set<string>();
   let only: c.ActivityKind[] | undefined;
@@ -102,7 +110,9 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
   let closed = false;
   let reloadSeq = 0;
 
-  const upsert = (raw: c.Activity) => {
+  const upsert = ({ held: bytes, ...raw }: c.Activity & { held?: number }) => {
+    if (bytes) held.set(raw.id, bytes);
+    else held.delete(raw.id);
     const item: c.Activity = {
       ...raw,
       kind: safeActivityKind(raw.kind),
@@ -131,7 +141,7 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
       ordered = tree.filter(({ activity }) => {
         if (onlySet && !onlySet.has(safeActivityKind(activity.kind))) return false;
         if (errorsOnly && activity.status !== "failed" && safeActivityKind(activity.kind) !== "error") return false;
-        if (needle && !matchesQuery(activity, needle)) return false;
+        if (needle && !found.has(activity.id) && !matchesQuery(activity, needle)) return false;
         return true;
       });
     }
@@ -141,7 +151,9 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
         activity,
         depth,
         open: opened.has(activity.id),
+        ...(held.has(activity.id) && { held: held.get(activity.id) }),
       })),
+      filtering,
       ...(only !== undefined && { only }),
       errorsOnly,
       follow,
@@ -157,34 +169,62 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
     if (!closed) state.set(compute());
   };
 
+  /** Every page of it, or nothing once `stopped`. */
+  async function load(more: { words?: string }, stopped: () => boolean): Promise<c.Result<(c.Activity & { held?: number })[]> | undefined> {
+    const items: (c.Activity & { held?: number })[] = [];
+    let next: string | undefined;
+    const seen = new Set<string>();
+    for (let page = 0; page < 200; page++) {
+      const result = await client.call("run.activity", { attempt, ...more, ...(next !== undefined && { next }) });
+      if (stopped()) return undefined;
+      if (!result.ok) return result;
+      items.push(...result.value.items);
+      next = result.value.next;
+      if (!next || seen.has(next)) break;
+      seen.add(next);
+    }
+    return ok(items);
+  }
+  /** What isn't here can only be searched by the server. It is asked once at a time, however fast somebody types. */
+  async function searchHeld() {
+    wanted++;
+    if (searching) return;
+    searching = true;
+    try {
+      for (let asked = 0; asked !== wanted && !closed; ) {
+        asked = wanted;
+        const words = query.trim().slice(0, 200);
+        if (!words || !held.size) continue;
+        const result = await load({ words }, () => closed);
+        if (!result || asked !== wanted) continue;
+        if (result.ok) found = new Set(result.value.map(({ id }) => id));
+        else problems = result.problems;
+        update();
+      }
+    } finally {
+      searching = false;
+    }
+  }
+
   const loadAll = async (reset: boolean) => {
     const seq = ++reloadSeq;
     loading = true;
     problems = [];
     update();
     try {
-      let next: string | undefined;
-      const seenCursors = new Set<string>();
-      const fresh: c.Activity[] = [];
-      for (let page = 0; page < 200; page++) {
-        if (closed || seq !== reloadSeq) return;
-        const result = await client.call("run.activity", { attempt, ...(next !== undefined && { next }) });
-        if (closed || seq !== reloadSeq) return;
-        if (!result.ok) {
-          problems = result.problems;
-          return;
-        }
-        for (const item of result.value.items) fresh.push(item);
-        const cursor = result.value.next;
-        if (!cursor || seenCursors.has(cursor) || result.value.items.length === 0) break;
-        seenCursors.add(cursor);
-        next = cursor;
+      const fresh = await load({}, () => closed || seq !== reloadSeq);
+      if (!fresh) return;
+      if (!fresh.ok) {
+        problems = fresh.problems;
+        return;
       }
       if (reset) {
         byId.clear();
+        held.clear();
         order.length = 0;
       }
-      for (const item of fresh) upsert(item);
+      for (const item of fresh.value) upsert(item);
+      void searchHeld();
     } finally {
       if (seq === reloadSeq) {
         loading = false;
@@ -201,7 +241,8 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
       return;
     }
     if (event.is === "activity" && event.attempt === attempt) {
-      upsert(event.activity);
+      upsert({ ...event.activity, held: event.held });
+      if (event.held) void searchHeld();
       update();
     }
   });
@@ -224,7 +265,15 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
     },
     search(words) {
       query = words;
+      found = new Set();
+      void searchHeld();
       update();
+    },
+    async whole(id) {
+      const result = await client.call("run.activity", { attempt, one: id });
+      if (!result.ok) return result;
+      const [activity] = result.value.items;
+      return activity ? ok(activity) : refuse("not_found", "This is no longer there.");
     },
     setFollow(on) {
       follow = on;

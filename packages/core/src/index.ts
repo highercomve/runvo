@@ -2,6 +2,7 @@
 export * from "./access";
 export * from "./agents";
 export * from "./agents/pick";
+export * from "./chatFiles";
 export * from "./events";
 export * from "./knowledge";
 export * from "./notifications";
