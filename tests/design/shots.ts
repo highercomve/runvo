@@ -1,7 +1,7 @@
 import { copyFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page, type Request } from "@playwright/test";
-import { activity, approval, now, pipelineName, projectName, world, worldForFirstUse } from "./world";
+import { approval, now, pipelineName, projectName, world, worldForFirstUse } from "./world";
 
 const originalsBudget = 12_900_000; // Leave 7 MB for artifacts and room for the manifest and challenge.
 const root = resolve(import.meta.dir, "../..");
@@ -17,6 +17,12 @@ type View = {
   loading?: boolean;
   phoneOnly?: boolean;
   live?: boolean;
+  /** This part scrolls by itself. It is drawn at its full height. */
+  whole?: string;
+  /** A long picture gets the share of so many. */
+  share?: number;
+  /** Other widths than the usual ones: wide, narrow. */
+  widths?: [number, number];
 };
 type Entry = { file: string; shows: string; width: number; height: number; theme: string };
 
@@ -44,7 +50,7 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
         await page.locator("#page-menu").waitFor();
       },
     },
-    { name: "project", shows: "Project with a long pipeline name and recent runs", path: project, ready: text(pipelineName), live: true },
+    { name: "project", shows: "Project with a long pipeline name and recent runs", path: project, ready: text(pipelineName), live: true, share: 2 },
     { name: "project-empty", shows: "Empty project with no pipelines", path: `/projects/${w.empty}`, ready: state("project-empty"), live: true },
     { name: "pipeline", shows: "Pipeline, inputs, steps and run history", path: pipeline, ready: heading },
     {
@@ -61,10 +67,7 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
       name: "run-activity",
       shows: "Running guide check, agent activity opened",
       path: run(w.running),
-      ready: async (page) => {
-        await page.getByRole("button", { name: new RegExp(activity) }).click();
-        await text("The orchard diversion adds 600 metres. Two distance markers already agree with the new route.")(page);
-      },
+      ready: text("The orchard diversion adds 600 metres. Two distance markers already agree with the new route."),
     },
     {
       name: "run-failed",
@@ -132,6 +135,40 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
       },
     },
     { name: "inbox-empty", shows: "Inbox, all requests and suggestions cleared", path: "/inbox", ready: state("inbox-empty"), prepare: w.clearInbox },
+    {
+      name: "chat",
+      shows: "A long conversation with the main agent, everything folded",
+      path: `/chat?conversation=${w.chat}`,
+      ready: text("And now the proof, please."),
+      whole: ".chat-log",
+      widths: [1400, 360],
+    },
+    // In three parts, since one picture of everything is larger than its share.
+    ...[
+      { name: "looking", shows: "thinking, a command, a file, a search and a helper", lines: [0, 1] },
+      { name: "changing", shows: "changes, output, a failure, the web and a tool", lines: [2] },
+      { name: "going-on", shows: "the turn that goes on and the background", lines: [] },
+    ].map(
+      ({ name, shows, lines }): View => ({
+        name: `chat-${name}`,
+        shows: `The same conversation with these opened: ${shows}`,
+        path: `/chat?conversation=${w.chat}`,
+        whole: ".chat-log",
+        widths: [1400, 360],
+        share: 3,
+        ready: async (page) => {
+          const turn = page.locator(".chat-turn").nth(lines.length ? 0 : 2);
+          await turn.waitFor();
+          if (lines.length) await turn.getByRole("button", { name: /^Worked for .* steps$/ }).click();
+          else await page.getByRole("button", { name: "Details" }).click();
+          const calls = turn.locator(".chat-answer > :is(.call, .call-group)");
+          for (const line of lines.length ? lines : [0, 1]) {
+            const closed = calls.nth(line).locator('.call-line[aria-expanded="false"]');
+            while (await closed.count()) await closed.first().click();
+          }
+        },
+      }),
+    ),
   ];
 }
 
@@ -197,12 +234,17 @@ async function settle(page: Page, pending: Set<Request>) {
   throw new Error("The page was still waiting for data.");
 }
 
-async function screenshot(page: Page, byteLimit: number) {
+async function screenshot(page: Page, byteLimit: number, whole?: string) {
   // Let queued app scrolls finish before positioning sticky elements for the full-page picture.
   await page.evaluate(async () => {
     await new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 0)));
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   });
+  if (whole) {
+    const hidden = await page.locator(whole).evaluate((element) => element.scrollHeight - element.clientHeight);
+    const size = page.viewportSize();
+    if (size) await page.setViewportSize({ width: size.width, height: size.height + hidden });
+  }
   const png = await page.screenshot({
     fullPage: true,
     animations: "disabled",
@@ -238,20 +280,23 @@ export async function captureViews(browser: Browser, list: View[], session: { or
   const pictures: Entry[] = [];
   const missing: { file: string; shows: string; reason: string }[] = [];
   const variants = [1440, 390].flatMap((width) => (["light", "dark"] as const).map((theme) => ({ width, theme })));
-  const byteLimit = Math.floor(originalsBudget / list.reduce((count, view) => count + (view.phoneOnly ? 2 : 4), 0));
-  for (const { width, theme } of variants) {
+  const byteLimit = Math.floor(originalsBudget / list.reduce((count, view) => count + (view.phoneOnly ? 2 : 4) * (view.share ?? 1), 0));
+  for (const { width: usual, theme } of variants) {
     let context: BrowserContext | undefined;
     try {
       const origins = [session.origin, session.firstUse];
       for (const [index, view] of list.entries()) {
-        if (view.phoneOnly && width !== 390) continue;
+        const narrow = usual === 390;
+        if (view.phoneOnly && !narrow) continue;
+        const width = view.widths?.[narrow ? 1 : 0] ?? usual;
+        const viewport = { width, height: narrow ? 844 : 1000 };
         const file = String(index + 1).padStart(2, "0") + `-${view.name}-${width}-${theme}.webp`;
         let page: Page | undefined;
         let restore: (() => void) | undefined;
         try {
           if (!context) {
             const candidate = await browser.newContext({
-              viewport: { width, height: width === 390 ? 844 : 1000 },
+              viewport,
               colorScheme: theme,
               timezoneId: "UTC",
               locale: "en-US",
@@ -272,6 +317,7 @@ export async function captureViews(browser: Browser, list: View[], session: { or
           }
           page = await context.newPage();
           page.setDefaultTimeout(5000);
+          await page.setViewportSize(viewport);
           await context.clearCookies();
           if (!view.guest) {
             const separator = session.cookie.indexOf("=");
@@ -285,7 +331,7 @@ export async function captureViews(browser: Browser, list: View[], session: { or
           await ready(page, view);
           await page.mouse.move(0, 0);
           await settle(page, pending);
-          const shot = await screenshot(page, byteLimit);
+          const shot = await screenshot(page, byteLimit * (view.share ?? 1), view.whole);
           await Bun.write(join(scratch, file), shot.data);
           pictures.push({ file, shows: view.shows, width: shot.width, height: shot.height, theme });
         } catch (error) {

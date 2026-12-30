@@ -1,4 +1,4 @@
-import { type ConversationId, type ExecutionId, type ModelChoice, reached, sessionTurn } from "@runvo/core";
+import { type Activity, type ActivityKind, type ConversationId, type ExecutionId, type ModelChoice, reached, sessionTurn } from "@runvo/core";
 import type { Backend, Ports, ReadTx, Row, ShimEvent, Tx } from "@runvo/ports";
 import { signedOut } from "../agents/logins";
 import { CALL_LIMIT } from "../agents/steps";
@@ -12,6 +12,8 @@ const IDLE = 10 * 60_000;
 const TURN = 30 * 60_000;
 const INSTRUCTIONS =
   "You are the Runvo main agent. You can chat and use commands, files in this conversation's private workspace, and the public internet. You cannot see or control Runvo projects, pipelines, runs, approvals, or secrets. You have no GitHub or GitLab login and cannot send messages to other channels. Do not promise to do those things.";
+/** What can go on after its turn. */
+const LASTING: ActivityKind[] = ["command", "subagent", "tool_call"];
 const CUT_OFF = "[Your last turn was cut off before it ended. What it had started may have run already. Do not go on with it unless the owner asks you to.]";
 type Conversation = Row<"conversations">;
 type Box = NonNullable<Conversation["box"]>;
@@ -44,6 +46,13 @@ const pending = (tx: ReadTx, id: ConversationId) =>
     .table("chat_messages")
     .find({ conversation: id, state: "waiting" })
     .sort((a, b) => a.order.localeCompare(b.order))[0];
+
+/** Whether something that a turn began still runs. */
+const goesOn = (tx: ReadTx, conversation: ConversationId) =>
+  tx
+    .table("chat_messages")
+    .find({ conversation })
+    .some(({ activities }) => activities?.some(({ kind, status }) => status === "running" && LASTING.includes(kind)));
 
 function prompt(tx: ReadTx, row: Conversation, message: Message) {
   if (row.box?.turn) return message.text;
@@ -94,7 +103,8 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
   /** One container that only waits for its next message saves its session and ends. */
   function makeRoom(tx: Tx, others: ReturnType<typeof inTheWay>) {
     if (others.some(({ box }) => box.stop || box.checkpoint !== undefined)) return;
-    const idle = others.filter(({ id, box }) => box.ready && !box.message && !pending(tx, id)).sort((a, b) => a.box.idleAt - b.box.idleAt)[0];
+    // One that has nothing going on in the background, if there is such a one.
+    const idle = others.filter(({ id, box }) => box.ready && !box.message && !pending(tx, id)).sort((a, b) => Number(goesOn(tx, a.id)) - Number(goesOn(tx, b.id)) || a.box.idleAt - b.box.idleAt)[0];
     if (!idle) return;
     const row = tx.table("conversations").get(idle.id);
     if (row) keep(tx, row, { ...row, box: { ...idle.box, checkpoint: clock.now() } });
@@ -127,7 +137,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
       handed: undefined,
       deadline: clock.now() + TURN,
     };
-    tx.table("chat_messages").replace(message, { ...message, state: "running", problem: undefined });
+    tx.table("chat_messages").replace(message, { ...message, state: "running", problem: undefined, began: clock.now(), ended: undefined });
     keep(tx, row, { ...row, resume, box, generation: box.generation, ...(row.resume && !resume && { restored: true }) });
     chatChanged(tx, clock.now());
     return { box, resume, newBox: !row.box };
@@ -144,6 +154,14 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
     let restored = row.restored;
     const hide = explainerMask(tx, vault);
     const hidePartial = explainerMask(tx, vault, true);
+    const hidden = (activity: Activity): Activity => ({
+      ...activity,
+      id: hide(activity.id),
+      parent: activity.parent && hide(activity.parent),
+      title: hide(activity.title),
+      input: hideIn(hide, activity.input),
+      result: activity.kind === "message" && activity.status === "running" && typeof activity.result === "string" ? hidePartial(activity.result) : hideIn(hide, activity.result),
+    });
     for (const event of events) {
       box.cursor = event.number;
       if (event.is === "ready") {
@@ -161,18 +179,14 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
           if (resume) resume = { ...resume, check: { ...resume.check, turns: [...resume.check.turns, { message: message.id, ended: false }] } };
         }
       }
-      if (message && box.handed && event.is === "activity") {
-        const activity = {
-          ...event.activity,
-          id: hide(event.activity.id),
-          parent: event.activity.parent && hide(event.activity.parent),
-          title: hide(event.activity.title),
-          input: hideIn(hide, event.activity.input),
-          result:
-            event.activity.kind === "message" && event.activity.status === "running" && typeof event.activity.result === "string"
-              ? hidePartial(event.activity.result)
-              : hideIn(hide, event.activity.result),
-        };
+      if (event.is === "activity" && event.activity.status !== "running" && noteLate(tx, row, message, hidden(event.activity))) {
+        // The agent may still have something to say about it.
+        box.idleAt = clock.now();
+        continue;
+      }
+      // What the turn left in the background can end right after it.
+      if (message && event.is === "activity" && (box.handed || (ended && isLate(message, hidden(event.activity))))) {
+        const activity = hidden(event.activity);
         const items = message.activities ?? [];
         const index = items.findIndex(({ id }) => id === activity.id);
         message = { ...message, activities: index < 0 ? [...items, activity] : items.with(index, activity) };
@@ -186,6 +200,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
           message = {
             ...message,
             state: good ? "answered" : event.cutOff ? "interrupted" : "failed",
+            ended: clock.now(),
             answer: event.text ? hide(event.text) : undefined,
             problem: good ? undefined : hide(event.reason ?? (event.how === "timeout" ? "The turn ran out of time." : "The turn ended early.")),
           };
@@ -207,6 +222,33 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
     return ended;
   }
 
+  const isLate = (message: Message, { id, kind, status }: Activity) => status !== "running" && LASTING.includes(kind) && message.activities?.some((one) => one.id === id && one.status === "running");
+  /** The end of something that an earlier turn left in the background. */
+  function noteLate(tx: Tx, row: Conversation, current: Message | undefined, activity: Activity) {
+    if (!LASTING.includes(activity.kind) || current?.activities?.some(({ id }) => id === activity.id)) return false;
+    const messages = tx.table("chat_messages");
+    for (const message of messages.find({ conversation: row.id })) {
+      const index = message.activities?.findIndex(({ id }) => id === activity.id) ?? -1;
+      if (index < 0 || message.id === current?.id || !message.activities) continue;
+      messages.replace(message, { ...message, activities: message.activities.with(index, activity) });
+      tx.events.add({ at: clock.now(), about: {}, is: "reply", data: { conversation: row.id, message: message.id, index } });
+      return true;
+    }
+    return false;
+  }
+  /** Nothing goes on without the container. */
+  function endAll(tx: Tx, conversation: ConversationId) {
+    const messages = tx.table("chat_messages");
+    for (const message of messages.find({ conversation }))
+      if (message.activities?.some(({ status }) => status === "running"))
+        messages.replace(message, {
+          ...message,
+          activities: message.activities.map((one) =>
+            one.status !== "running" ? one : one.kind === "message" ? { ...one, status: "done" } : { ...one, status: "failed", end: clock.now(), result: "It was still running when the agent ended." },
+          ),
+        });
+  }
+
   /** `unheard`: the agent never got the message, so it waits for the next container. */
   async function clearBox(id: ConversationId, box: Box, unheard: boolean, failure?: string) {
     await backend.cleanup(box.id, "saved", "files");
@@ -216,9 +258,10 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
         if (message?.state === "running")
           tx.table("chat_messages").replace(message, {
             ...message,
-            ...(unheard ? { state: "waiting" } : { state: failure ? "failed" : "interrupted", problem: failure ?? "The agent was interrupted." }),
+            ...(unheard ? { state: "waiting" } : { state: failure ? "failed" : "interrupted", problem: failure ?? "The agent was interrupted.", ended: clock.now() }),
           });
       }
+      endAll(tx, id);
       keep(tx, row, { ...row, box: undefined });
       chatChanged(tx, clock.now());
     });
@@ -304,7 +347,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
       update(id, box.id, (tx, latest) => {
         const message = current.message && tx.table("chat_messages").get(current.message);
         if (timedOut && message && message.state === "running") {
-          tx.table("chat_messages").replace(message, { ...message, state: "failed", problem: "The turn ran out of time." });
+          tx.table("chat_messages").replace(message, { ...message, state: "failed", problem: "The turn ran out of time.", ended: clock.now() });
           chatChanged(tx, clock.now());
         }
         keep(tx, latest, { ...latest, box: { ...latest.box, stop: true } });
@@ -335,6 +378,8 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
     if (!current.ready || facts?.state !== "running") return WAIT;
     if (!current.message) {
       if (current.checkpoint === undefined && clock.now() - current.idleAt < IDLE) return Math.min(5000, current.idleAt + IDLE - clock.now());
+      // It ends by itself, with a Stop, or when another conversation needs the room.
+      if (current.checkpoint === undefined && store.read((tx) => goesOn(tx, id))) return 5000;
       if (current.checkpoint !== undefined && clock.now() - current.checkpoint > 120_000) {
         update(id, box.id, (tx, latest) => keep(tx, latest, { ...latest, box: { ...latest.box, stop: true } }));
         return 0;

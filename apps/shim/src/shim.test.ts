@@ -488,6 +488,22 @@ test("the main agent's container saves its session and ends after its idle time,
   expect(at.events().filter((event) => event.is === "turn_began" && event.message)).toHaveLength(1);
 });
 
+test("the main agent's container stays while something goes on in the background, and ends after it", async () => {
+  const at = lab({ main: true });
+  const shim = at.start({ LAB_IDLE: "1000" });
+  const server = await line(at.folder);
+  const raw = (event: object) => `raw ${JSON.stringify(event)}`;
+  const use = raw({ type: "assistant", message: { content: [{ type: "tool_use", id: "bg", name: "Bash", input: { command: "serve", run_in_background: true } }] } });
+  const result = raw({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bg", content: "Running in background" }] } });
+  await server.ask({ do: "message", text: `${use}\n${result}\nsay It runs.` });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  await Bun.sleep(2700);
+  expect(at.count("checkpointed") + at.count("checkpoint_failed")).toBe(0);
+  expect(await server.ask({ do: "message", text: `${raw({ type: "system", subtype: "task_notification", tool_use_id: "bg", status: "completed", summary: "Over" })}\nsay Done` })).toEqual(done);
+  await shim.exited;
+  expect(at.count("turn_ended")).toBe(2);
+});
+
 test("a turn of the main agent ends when its time is over, and nothing of it runs on", async () => {
   const at = lab({ main: true, seconds: 1 });
   const shim = at.start();

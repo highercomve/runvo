@@ -152,7 +152,7 @@ describe("safe markdown, diff, and terminal links", () => {
     if (first?.kind === "paragraph") {
       // Must NOT produce an openable link whose href differs from the shown text.
       expect(first.parts.some((p) => p.kind === "link")).toBe(false);
-      const text = first.parts.map((p) => (p.kind === "link" ? p.href : p.text)).join("");
+      const text = first.parts.map((p) => (p.kind === "text" ? p.text : "")).join("");
       expect(text).toContain("[U+202E]");
     }
   });
@@ -259,6 +259,41 @@ describe("openActivity", () => {
 
     screen.toggle("c1");
     expect(screen.now().items[0]?.open).toBe(true);
+    screen.close();
+  });
+
+  test("what is too large to be here is found by the server and loaded when it is opened", async () => {
+    const large = { id: "big", kind: "command", status: "done", title: "cat big", begin: 1000 } as const;
+    const fake = makeFakeClient({
+      call: async (action, input) => {
+        if (action !== "run.activity") return ok(null);
+        const { words, one, next } = input as { words?: string; one?: string; next?: string };
+        if (one) return ok({ items: one === "big" ? [{ ...large, result: "the needle" }] : [] });
+        // A page can be empty and still have one after it.
+        if (words) return ok(next ? { items: words === "needle" ? [{ ...large, held: 30_000 }] : [] } : { items: [], next: "p2" });
+        return ok({
+          items: [
+            { ...large, held: 30_000 },
+            { id: "small", kind: "command", status: "done", title: "ls", begin: 1001 },
+          ],
+        });
+      },
+    });
+    const screen = openActivity(fake.client, memoryDevice(), attempt);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.now()).toMatchObject({ filtering: false, items: [{ held: 30_000 }, { activity: { id: "small" } }] });
+    screen.search("needle");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.now()).toMatchObject({ filtering: true, items: [{ activity: { id: "big" }, held: 30_000 }] });
+    screen.search("nothing");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.now().items).toEqual([]);
+    expect(await screen.whole("big")).toMatchObject({ ok: true, value: { result: "the needle" } });
+    expect(await screen.whole("gone")).toMatchObject({ ok: false });
+    // Once it is small again, all of it is here.
+    fake.emit({ number: 1, is: "activity", attempt, activity: { ...large, result: "short" } });
+    screen.search("");
+    expect(screen.now().items[0]).not.toHaveProperty("held");
     screen.close();
   });
 

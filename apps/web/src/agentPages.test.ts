@@ -379,9 +379,11 @@ Final answer line.`;
         expect(list?.width ?? 0).toBeGreaterThan(1900);
       }
 
-      await page.getByRole("button", { name: /Summary/ }).click();
-      await page.getByText("tests").waitFor();
-      await page.getByRole("button", { name: /Edit app\.ts/ }).click();
+      await page.getByLabel("Activity list").getByText("tests", { exact: true }).waitFor();
+      await page.getByRole("button", { name: /asked 1 helper/i }).click();
+      await page.getByRole("button", { name: /Check diff/ }).click();
+      await page.getByRole("button", { name: /changed 1 file/ }).click();
+      await page.getByRole("button", { name: /Changed app\.ts/ }).click();
       await page.getByText("const c = 4;").waitFor();
       await page.waitForTimeout(80);
       await assertActivityRowsTouch(page, `run-opened-${width}`);
@@ -517,6 +519,10 @@ Final answer line.`;
     use5k = true;
     await page5k.goto(`${server.url}runs/${run1}`);
     await page5k.getByText("5000 items").waitFor();
+    // One group of thousands: only what is in view is drawn.
+    await page5k.getByRole("button", { name: /Ran 1000 commands, used 4000 tools/ }).click();
+    await page5k.getByText("Step item 1", { exact: false }).first().waitFor();
+    expect(await page5k.locator("[data-activity-row]").count()).toBeLessThan(80);
     await page5k.evaluate(() => {
       const el = document.querySelector('section[aria-label="Activity list"]');
       if (el) el.scrollTop = 100_000;

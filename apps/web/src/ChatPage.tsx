@@ -1,47 +1,18 @@
-import type { Message, MessagePart, OpenConversation } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { ConversationId } from "@runvo/core";
-import { chatStatus, chatTitle, openChat, showHiddenChars } from "@runvo/screens";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChatActivity, SafeMarkdown } from "./ActivityPanel";
+import { chatTitle, openChat } from "@runvo/screens";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Announcer, Background, ChatTurn, type TurnActions } from "./ChatTurn";
 import { PageShell, ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
 
-/** Parts are only added at the end, so the place is what stays the same. */
-const textsOf = (parts: MessagePart[] = []) => parts.flatMap((part, place) => (part.is === "text" && part.markdown ? [{ key: `text-${place}`, text: part.markdown }] : []));
-
-function Turn({ message, conversation, pending }: { message: Message; conversation: OpenConversation; pending(action: "send" | "remove"): void }) {
-  const status = chatStatus(message, conversation);
-  const activity = message.reply?.flatMap((part) => (part.is === "activity" ? [part.activity] : [])) ?? [];
-  return (
-    <article className="grid gap-2 min-w-0">
-      <div className="chat-owner">
-        {textsOf(message.parts).map(({ key, text }) => (
-          <p key={key} className="whitespace-pre-wrap wrap-anywhere">
-            {showHiddenChars(text)}
-          </p>
-        ))}
-        {status ? <span className="text-xs text-[var(--muted)]">{status}</span> : null}
-        {message.problem ? <p className="text-xs">{showHiddenChars(message.problem)}</p> : null}
-        {message.state === "not_sent" ? (
-          <div className="flex flex-wrap gap-2 mt-2">
-            <button type="button" className="btn text-sm min-h-11" onClick={() => pending("send")}>
-              Send
-            </button>
-            <button type="button" className="btn text-sm min-h-11" onClick={() => pending("remove")}>
-              Remove
-            </button>
-          </div>
-        ) : null}
-      </div>
-      {activity.length ? <ChatActivity items={activity} /> : null}
-      {textsOf(message.reply).map(({ key, text }) => (
-        <div key={key} className="chat-answer">
-          <SafeMarkdown text={text} scrollCode webLinksOnly />
-        </div>
-      ))}
-    </article>
-  );
+/** What stands at the upper edge of the messages, so that it can stay there. */
+function anchorOf(log: HTMLElement): { element: Element; top: number } | undefined {
+  const { left, top, width } = log.getBoundingClientRect();
+  for (const below of [8, 32, 64]) {
+    const element = document.elementFromPoint(left + Math.min(width / 2, 200), top + below);
+    if (element && log.contains(element) && !element.contains(log.firstElementChild)) return { element, top: element.getBoundingClientRect().top };
+  }
 }
 
 export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onAgents(): void }) {
@@ -50,8 +21,20 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const lastBottom = useRef<number | undefined>(undefined);
+  const lastMessages = useRef<unknown>(undefined);
   const field = useRef<HTMLTextAreaElement>(null);
   const page = useRef<HTMLDivElement>(null);
+  const anchor = useRef<ReturnType<typeof anchorOf>>(undefined);
+  /** Whether the person is further up, and whether something came since. */
+  const [away, setAway] = useState<"no" | "yes" | "news">("no");
+  const actions = useMemo(
+    (): TurnActions => ({
+      pending: (message, action) => void screen?.pending(message, action),
+      whole: (message, activity) => screen?.whole(message, activity) ?? Promise.reject(new Error("The page is closed.")),
+      reading: () => !follow.current,
+    }),
+    [screen],
+  );
   const selected = state?.conversation;
   const conversation = selected?.is === "ready" ? selected.value : undefined;
   const list = state?.conversations;
@@ -66,7 +49,16 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
     const previous = lastBottom.current;
     if (follow.current && previous !== undefined && el.scrollTop < Math.min(previous, bottom) - 48) follow.current = false;
     if (follow.current) el.scrollTop = el.scrollHeight;
+    else {
+      // Not every browser keeps the place by itself when something above it folds.
+      const kept = anchor.current;
+      if (kept?.element.isConnected) el.scrollTop += kept.element.getBoundingClientRect().top - kept.top;
+      anchor.current = anchorOf(el);
+      // The messages stay the same object while nothing in them changed.
+      if (previous !== undefined && lastMessages.current !== conversation.messages) setAway("news");
+    }
     lastBottom.current = bottom;
+    lastMessages.current = conversation.messages;
   }, [conversation]);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -76,6 +68,8 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
       element.style.setProperty("--chat-height", `${viewport.height}px`);
       const el = scroller.current;
       if (el && follow.current) el.scrollTop = el.scrollHeight;
+      // A larger window can show the end without any scrolling.
+      if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 48) setAway("no");
     };
     viewport.addEventListener("resize", resize);
     resize();
@@ -84,7 +78,24 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
   const send = () => {
     follow.current = true;
     lastBottom.current = undefined;
+    setAway("no");
     void screen?.send();
+  };
+  /** Where the person is now. */
+  const look = () => {
+    const el = scroller.current;
+    if (!el) return;
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    anchor.current = follow.current ? undefined : anchorOf(el);
+    setAway((before) => (follow.current ? "no" : before === "no" ? "yes" : before));
+  };
+  const toNewest = () => {
+    const el = scroller.current;
+    if (!el) return;
+    follow.current = true;
+    setAway("no");
+    el.scrollTop = el.scrollHeight;
+    el.focus({ preventScroll: true });
   };
   return (
     <PageShell onHome={onHome} wide chat>
@@ -171,24 +182,36 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
                     </div>
                   </div>
                 ) : null}
-                <section
-                  className="chat-log"
-                  aria-label="Messages"
-                  // biome-ignore lint/a11y/noNoninteractiveTabindex: the scrolling message history needs keyboard access.
-                  tabIndex={0}
-                  ref={scroller}
-                  onScroll={(event) => {
-                    const el = event.currentTarget;
-                    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-                  }}
-                >
-                  <div className="chat-transcript">
-                    {conversation.restored ? <p className="text-sm text-[var(--muted)]">The saved agent session was unavailable. The agent uses the conversation record.</p> : null}
-                    {conversation.messages.map((message) => (
-                      <Turn key={message.id} message={message} conversation={conversation} pending={(action) => void screen?.pending(message.id, action)} />
-                    ))}
-                  </div>
-                </section>
+                <div className="chat-log-frame">
+                  {/* biome-ignore lint/a11y/useKeyWithClickEvents: it only looks where the page is, and a button pressed by a key tells of a click too. */}
+                  <section
+                    className="chat-log"
+                    aria-label="Messages"
+                    // biome-ignore lint/a11y/noNoninteractiveTabindex: the scrolling message history needs keyboard access.
+                    tabIndex={0}
+                    ref={scroller}
+                    onScroll={look}
+                    // What one opens stays where it is, also when more comes.
+                    onClick={() => requestAnimationFrame(look)}
+                  >
+                    <div className="chat-transcript">
+                      {conversation.restored ? <p className="text-sm text-[var(--muted)]">The saved agent session was unavailable. The agent uses the conversation record.</p> : null}
+                      {conversation.messages.map((message) => (
+                        <ChatTurn key={message.id} message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
+                      ))}
+                      {conversation.awake ? (
+                        <Background messages={conversation.messages} ahead={state?.ahead ?? 0} stopping={state?.stopping ?? false} stop={() => void screen?.stop()} whole={actions.whole} />
+                      ) : null}
+                    </div>
+                  </section>
+                  {away === "no" ? null : (
+                    <button type="button" className="chat-newest" onClick={toNewest}>
+                      Jump to the newest
+                      {away === "news" ? <span className="chat-news">New</span> : null}
+                    </button>
+                  )}
+                </div>
+                <Announcer key={conversation.id} messages={conversation.messages} />
                 <form
                   className="chat-compose"
                   onSubmit={(event) => {

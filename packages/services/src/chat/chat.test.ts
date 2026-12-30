@@ -84,6 +84,8 @@ test("saves instantly, deduplicates submissions, stops waiting messages and only
   const b = await w.send(c, "send me later");
   const d = await w.send(c, "remove me");
   expect(w.states(c)).toEqual(["running", "waiting", "waiting"]);
+  // The page counts from here before anything else has come.
+  expect((await w.status(c)).messages.map(({ began }) => typeof began)).toEqual(["number", "undefined", "undefined"]);
   value(await w.chat["chat.stop_turn"](who, { id: c }, request("stop")));
   expect(w.states(c)).toEqual(["stopped", "not_sent", "not_sent"]);
   await w.pass(60, () => false);
@@ -352,7 +354,14 @@ test("while the agent writes, an open page gets only the part that changed, and 
   const events = w.store.read((tx) => tx.events.after(from, 100));
   expect(events.map(({ is }) => is)).toEqual(["reply"]);
   const follow = (caller: Caller, conversation: ConversationId) => w.program.services.live.follow(caller, [{ conversation }], from)[Symbol.asyncIterator]();
-  expect((await follow(who, c).next()).value).toEqual({ number: events[0]?.number, is: "reply", conversation: c, message: w.read(c)[0]?.id, index: 0, part: { is: "text", markdown: "Hel" } });
+  expect((await follow(who, c).next()).value).toEqual({
+    number: events[0]?.number,
+    is: "reply",
+    conversation: c,
+    message: w.read(c)[0]?.id,
+    index: 0,
+    part: { is: "text", markdown: "Hel", writing: true },
+  });
   // The others hear only what comes next.
   const strangers = [follow(key, c), follow(who, w.clock.newId() as ConversationId)].map((line) => line.next());
   w.store.change((tx) => void tx.events.add({ at: 0, about: {}, is: "changed", data: { what: "projects" } }));
@@ -500,5 +509,129 @@ test("a full disk is named as the reason why a turn ended", async () => {
   if (box) await w.runner.stop(box.spec.execution, "disk");
   expect(await w.pass(80, () => w.states(c)[0] === "failed")).toBe(true);
   expect(w.read(c)[0]?.problem).toContain("20 GB");
+  await w.engine.stop();
+});
+
+test("a large call is sent only when it is asked for, masked, and only to its owner", async () => {
+  const vault = fakeVault();
+  const w = await chatWorld(() => ({ holds: true }), vault);
+  await w.login();
+  const { c, shim, end } = await working(w, "hold");
+  const fragment = "large-call-fixture";
+  const edit = { file_path: "/work/a.ts", old_string: "x".repeat(12_000), new_string: `${fragment}${"y".repeat(12_000)}` };
+  shim.emit({ is: "activity", activity: { id: "big", kind: "file_edit", status: "done", title: "Edit: /work/a.ts", begin: 0, end: 5, input: edit, result: "Done" } });
+  shim.emit({ is: "activity", activity: { id: "bad", kind: "command", status: "failed", title: "make", begin: 0, end: 5, input: { command: "make" }, result: `Exit code 2\n${"z".repeat(30_000)}` } });
+  shim.emit({ is: "activity", activity: { id: "small", kind: "command", status: "done", title: "ls", begin: 0, end: 5, input: { command: "ls" }, result: "a.ts" } });
+  end("Done");
+  expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
+  const message = (await w.status(c)).messages[0];
+  expect(message?.reply).toMatchObject([
+    { is: "activity", held: expect.any(Number), activity: { id: "big", input: { file_path: "/work/a.ts" } } },
+    { is: "activity", held: expect.any(Number), activity: { id: "bad", input: { command: "make" }, result: expect.stringMatching(/^Exit code 2\nz{280,300}$/) } },
+    { is: "activity", activity: { id: "small", result: "a.ts" } },
+    { is: "text" },
+  ]);
+  expect(JSON.stringify(message).length).toBeLessThan(3000);
+  const secret = w.clock.newId() as SecretId;
+  w.store.change((tx) =>
+    tx.table("secrets").add({ id: secret, name: "fixture", version: 1, sealed: vault.seal(fragment, secret, 1), on: true, createdAt: w.clock.now(), createdBy: who.actor, old: [] }),
+  );
+  const ask = { id: c, message: message?.id ?? "", activity: "big" };
+  const whole = value(await w.chat["chat.activity"](who, ask, request("whole")));
+  expect(whole).toMatchObject({ result: "Done", input: { old_string: edit.old_string } });
+  expect(JSON.stringify(whole)).not.toContain(fragment);
+  const other = await w.create();
+  expect(await w.chat["chat.activity"](who, { ...ask, id: other }, request("other"))).toMatchObject({ ok: false });
+  const { door } = w.program.services;
+  const key: Caller = { ...who, entry: "cli", key: { id: "key", name: "Automation", may: "read_and_run", projects: "all" } };
+  expect(await door.handle({ caller: key, listener: "local", session: "fixture", address: "test" }, "chat.activity", ask)).toMatchObject({ ok: false });
+  expect(await door.handle({ caller: who, listener: "local", session: "fixture", address: "test" }, "chat.activity", ask)).toMatchObject({ ok: true });
+  value(await w.chat["chat.delete"](who, { id: c }, request("delete")));
+  expect(await w.chat["chat.activity"](who, ask, request("gone"))).toMatchObject({ ok: false });
+  await w.engine.stop();
+});
+
+test("a helper's long text is held back too, and a text says whether more of it comes", async () => {
+  const w = await chatWorld(() => ({ holds: true }));
+  await w.login();
+  const { c, shim, show, end } = await working(w, "hold");
+  shim.emit({ is: "activity", activity: { id: "said", parent: "helper", kind: "message", status: "done", title: "The first words…", begin: 0, end: 5, result: "long ".repeat(6000) } });
+  show("one", "message", "Whole");
+  show("two", "command", "ls");
+  show("three", "message", "Hal", "running");
+  await w.pass(10, () => false);
+  const reply = async () => (await w.status(c)).messages[0]?.reply;
+  expect(await reply()).toMatchObject([
+    { is: "activity", held: 30_002, activity: { id: "said" } },
+    { is: "text", markdown: "Whole" },
+    { is: "activity" },
+    { is: "text", markdown: "Hal", writing: true },
+  ]);
+  expect((await reply())?.[1]).not.toHaveProperty("writing");
+  end("Half no more");
+  expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
+  expect((await reply())?.[3]).toEqual({ is: "text", markdown: "Half no more" });
+  await w.engine.stop();
+});
+
+test("work in the background that ends together with its turn is over, and one that goes on keeps the container", async () => {
+  const w = await chatWorld(() => ({ holds: true }));
+  await w.login();
+  const { c, shim, end } = await working(w, "hold");
+  const tell = (id: string, status: "running" | "done") =>
+    shim.emit({ is: "activity", activity: { id, kind: "command", status, title: id, begin: 0, ...(status === "done" && { end: 9, result: "Finished" }) } });
+  // All of it is read at once.
+  tell("quick", "running");
+  tell("long", "running");
+  end("Both run.");
+  tell("quick", "done");
+  expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
+  const calls = async () => (await w.status(c)).messages[0]?.reply?.flatMap((part) => (part.is === "activity" ? [part.activity] : []));
+  expect(await calls()).toMatchObject([
+    { id: "quick", status: "done", result: "Finished" },
+    { id: "long", status: "running" },
+  ]);
+  const box = () => w.store.read((tx) => tx.table("conversations").get(c))?.box;
+  w.clock.pass(30 * 60_000);
+  await w.pass(40, () => false);
+  expect(box()).toMatchObject({ ready: true });
+  expect(box()?.checkpoint).toBeUndefined();
+  // Afterwards the agent has its usual time, and then the container goes.
+  tell("long", "done");
+  await w.pass(40, () => false);
+  expect(await calls()).toMatchObject([{ status: "done" }, { status: "done" }]);
+  expect(box()?.checkpoint).toBeUndefined();
+  w.clock.pass(10 * 60_000);
+  expect(await w.pass(80, () => box()?.checkpoint !== undefined)).toBe(true);
+  await w.engine.stop();
+});
+
+test("what a turn leaves in the background ends in its place, by itself or with the container", async () => {
+  const w = await chatWorld(() => ({ holds: true }));
+  await w.login();
+  const { c, shim, end } = await working(w, "hold");
+  const left = (id: string, status: "running" | "done") =>
+    shim.emit({ is: "activity", activity: { id, kind: "command", status, title: id, begin: 0, input: { run_in_background: true }, ...(status === "done" && { end: 9, result: "Finished" }) } });
+  left("one", "running");
+  left("two", "running");
+  end("Both run.");
+  expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
+  const calls = async () => (await w.status(c)).messages[0]?.reply?.flatMap((part) => (part.is === "activity" ? [part.activity] : []));
+  const open = await w.status(c);
+  expect(open).toMatchObject({ awake: true, working: false, now: w.clock.now() });
+  expect(open.messages[0]?.began).toBeNumber();
+  expect(open.messages[0]?.ended).toBeGreaterThanOrEqual(open.messages[0]?.began ?? Number.POSITIVE_INFINITY);
+  const from = w.store.read((tx) => tx.events.last());
+  left("one", "done");
+  expect(await w.pass(80, () => w.store.read((tx) => tx.events.after(from, 100)).some(({ is }) => is === "reply"))).toBe(true);
+  expect(await calls()).toMatchObject([
+    { id: "one", status: "done", result: "Finished" },
+    { id: "two", status: "running" },
+  ]);
+  value(await w.chat["chat.stop_turn"](who, { id: c }, request("stop")));
+  expect((await w.status(c)).awake).toBe(false);
+  expect(await w.pass(80, () => !w.store.read((tx) => tx.table("conversations").get(c))?.box)).toBe(true);
+  expect(await calls()).toMatchObject([{ status: "done" }, { status: "failed", result: "It was still running when the agent ended." }]);
+  expect(w.states(c)).toEqual(["answered"]);
   await w.engine.stop();
 });

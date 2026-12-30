@@ -2,6 +2,7 @@ import type { MessagePart } from "@runvo/api";
 import { type Activity, type ConversationId, type ExecutionId, type LoginId, type ModelChoice, modelChoice, ok, type Result, refuse, type Time } from "@runvo/core";
 import type { AgentCatalog, Clock, ReadTx, Row, Tx } from "@runvo/ports";
 import { modelOffered } from "../agents/steps";
+import { lighten } from "../held";
 
 export const choiceOf = (tx: ReadTx): ModelChoice | undefined => modelChoice.safeParse(tx.table("settings").get("main_agent")?.value).data;
 
@@ -39,14 +40,20 @@ export function hideIn(hide: Hide, value: unknown): unknown {
   return value;
 }
 
+export const shownActivity = (activity: Activity, hide: Hide): Activity => ({ ...activity, title: hide(activity.title), input: hideIn(hide, activity.input), result: hideIn(hide, activity.result) });
+
 const isText = ({ kind, parent }: Activity) => kind === "message" && !parent;
 /** One part for each activity, in the same order, so that a single one can be sent while the agent works. The end of the turn gives the last text in full. */
-export function replyPart({ activities = [], answer }: Row<"chat_messages">, index: number, hide: Hide): MessagePart | undefined {
+export function replyPart({ activities = [], answer, state }: Row<"chat_messages">, index: number, hide: Hide): MessagePart | undefined {
   const last = answer === undefined ? undefined : activities.findLastIndex(isText);
   const activity = activities[index];
   if (!activity) return answer && last === -1 && index === activities.length ? { is: "text", markdown: hide(answer) } : undefined;
-  if (!isText(activity)) return { is: "activity", activity: { ...activity, title: hide(activity.title), input: hideIn(hide, activity.input), result: hideIn(hide, activity.result) } };
-  return { is: "text", markdown: hide(index === last && answer ? answer : typeof activity.result === "string" ? activity.result : activity.title) };
+  if (!isText(activity)) return { is: "activity", ...lighten(shownActivity(activity, hide)) };
+  return {
+    is: "text",
+    markdown: hide(index === last && answer ? answer : typeof activity.result === "string" ? activity.result : activity.title),
+    ...(state === "running" && activity.status === "running" && { writing: true }),
+  };
 }
 export const replyOf = (row: Row<"chat_messages">, hide: Hide): MessagePart[] =>
   Array.from({ length: (row.activities?.length ?? 0) + 1 }, (_, index) => replyPart(row, index, hide)).filter((part) => part !== undefined);
@@ -65,7 +72,7 @@ export function stoppingChat(tx: Tx, clock: Clock, row: Row<"conversations">, pr
   for (const message of messages.find({ conversation: id, state: "waiting" })) messages.replace(message, { ...message, state: "not_sent" });
   if (box) {
     const active = box.message && messages.get(box.message);
-    if (active && active.state === "running") messages.replace(active, { ...active, state: problem ? "failed" : "stopped", problem });
+    if (active && active.state === "running") messages.replace(active, { ...active, state: problem ? "failed" : "stopped", problem, ended: clock.now() });
     tx.table("conversations").replace(row, { ...row, box: { ...box, stop: true } });
     wakeChat(tx, id);
   }

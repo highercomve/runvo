@@ -25,6 +25,8 @@ export function newProgress() {
     text: "",
     calls: 0,
     running,
+    /** What a turn left running when it ended. */
+    background: new Set<string>(),
     /** Permissions that nobody has decided yet. */
     permissions: new Set<AskId>(),
     /** Questions of this turn, so that the same call is one question. */
@@ -60,6 +62,7 @@ export function newProgress() {
       if (event.is === "turn_ended") {
         now.active = false;
         now.text = event.text ?? now.text;
+        for (const id of running.keys()) now.background.add(id);
         running.clear();
         now.permissions.clear();
       }
@@ -67,6 +70,7 @@ export function newProgress() {
         const { id, status, parent } = event.activity;
         if (!seen.has(id)) now.calls++;
         seen.add(id);
+        if (status !== "running") now.background.delete(id);
         if (status === "running") running.set(id, parent);
         else running.delete(id);
       }

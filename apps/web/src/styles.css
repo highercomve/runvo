@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./answers.css";
 
 :root {
   --bg: #f4f6f5;
@@ -989,10 +990,18 @@ body {
   min-height: 0;
   min-width: 0;
 }
-.chat-log {
+.chat-log-frame {
+  position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+}
+.chat-log {
+  flex: 1;
+  min-width: 0;
   overflow: auto;
+  /* The page keeps the place itself, in every browser alike. */
+  overflow-anchor: none;
   overscroll-behavior: contain;
 }
 .chat-transcript {
@@ -1008,16 +1017,6 @@ body {
   border-radius: 0.75rem 0.75rem 0.2rem;
   padding: 0.55rem 0.8rem;
   background: var(--busy-soft);
-}
-.chat-answer {
-  min-width: 0;
-  max-width: 52rem;
-  overflow-wrap: anywhere;
-}
-.chat-answer pre {
-  max-height: min(50dvh, 30rem);
-  overflow: auto;
-  overscroll-behavior: contain;
 }
 .chat-compose {
   display: flex;

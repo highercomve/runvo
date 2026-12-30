@@ -116,6 +116,7 @@ export type Action =
   | "chat.settings"
   | "chat.configure"
   | "chat.get"
+  | "chat.activity"
   | "chat.pending"
   | "chat.delete"
   | "chat.list"

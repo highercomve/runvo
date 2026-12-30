@@ -191,7 +191,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         await browser(log.getByRole("link", { name: "mail" })).toHaveCount(0);
         await browser(log.getByText(/\[U\+202E\]/)).toBeVisible();
         expect(await log.locator("script").count()).toBe(0);
-        expect(await log.locator(".chat-answer pre").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        expect(await log.locator(".code-block pre").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         const composerBounds = await field.boundingBox();
         expect((composerBounds?.y ?? 1000) + (composerBounds?.height ?? 0)).toBeLessThan(width === 360 ? 520 : 820);
@@ -202,8 +202,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         replaceReply(`${raw}\n\n${lines}\n\nMore streamed text`);
         await browser(log.getByText("More streamed text", { exact: true })).toBeAttached();
         expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
-        await log.getByText("Activity (1)", { exact: true }).click();
-        await log.getByText("Read folder", { exact: true }).click();
+        await log.getByRole("button", { name: "Read folder" }).click();
         await browser(log.getByText("private.txt")).toBeVisible();
         await page.getByRole("button", { name: "Stop", exact: true }).click();
         await browser(log.getByText("Not sent", { exact: true })).toBeVisible();

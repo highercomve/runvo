@@ -1,323 +1,288 @@
 import { safeHref } from "@runvo/core";
+import type { Definition, Nodes, PhrasingContent, RootContent, Table } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+import { limitedMarks } from "./markdownMarks";
+import { finishMarkdown, UNFINISHED } from "./markdownTail";
 import { showHiddenChars } from "./text";
 
-export type InlinePart =
-  { kind: "text"; text: string } | { kind: "strong"; text: string } | { kind: "em"; text: string } | { kind: "code"; text: string } | { kind: "link"; label: string; href: string };
+export { safeHref };
 
+export type InlinePart =
+  | { kind: "text"; text: string }
+  | { kind: "code"; text: string }
+  | { kind: "strong" | "em" | "strike"; parts: InlinePart[] }
+  /** `parts` only if the label is more than text. */
+  | { kind: "link"; label: string; href: string; parts?: InlinePart[] }
+  /** A link whose address is still being written. */
+  | { kind: "unfinished_link"; parts: InlinePart[] }
+  | { kind: "note"; label: string };
+/** `source` is its Markdown. */
+export type TableCell = { parts: InlinePart[]; source: string };
+export type MarkdownTable = { kind: "table"; align: (("left" | "right" | "center") | undefined)[]; head: TableCell[]; rows: TableCell[][] };
+export type ListItem = { checked?: boolean; blocks: MarkdownBlock[] };
 export type MarkdownBlock =
   | { kind: "heading"; level: number; parts: InlinePart[] }
   | { kind: "paragraph"; parts: InlinePart[] }
   | { kind: "code"; lang?: string; text: string }
-  | { kind: "list"; ordered: boolean; items: InlinePart[][] }
-  | { kind: "quote"; parts: InlinePart[] };
+  | { kind: "list"; ordered: boolean; start: number; items: ListItem[] }
+  | { kind: "quote"; blocks: MarkdownBlock[] }
+  | MarkdownTable
+  | { kind: "rule" }
+  | { kind: "note"; label: string; blocks: MarkdownBlock[] };
 
-export { safeHref };
+/** A block of the text's first level. It is the same object as before as long as nothing in it changed. */
+export type MarkdownPiece = { block: MarkdownBlock; source: string; start: number };
+export type MarkdownText = { text: string; pieces: MarkdownPiece[]; references: string };
 
-/** Parses inline Markdown without allowing raw HTML, remote images, or hidden/mismatched links. */
-export function parseInlineMarkdown(raw: string, webLinksOnly = false): InlinePart[] {
-  const text = raw;
-  const parts: InlinePart[] = [];
-  let i = 0;
-  let buffer = "";
-  const flush = () => {
-    if (buffer) {
-      parts.push({ kind: "text", text: showHiddenChars(buffer) });
-      buffer = "";
-    }
-  };
+const DEEPEST = 20;
+const WIDEST = 100;
+const LONGEST = 400_000;
+/** What may name an address or a note. Its name can go over several lines, and the address can stand in the next one. */
+const REFERENCE = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[(?:\\[\s\S]|[^\]\\]){1,999}\]:.*(?:\n.*)?/gm;
+/** HTML is not a language of its own here: it stays the text that it is. */
+const options = { extensions: [gfm({ singleTilde: false }), limitedMarks, { disable: { null: ["htmlFlow", "htmlText"] } }], mdastExtensions: [gfmFromMarkdown()] };
 
-  while (i < text.length) {
-    // Inline code: `...`
-    if (text[i] === "`") {
-      const end = text.indexOf("`", i + 1);
-      if (end > i + 1) {
-        flush();
-        parts.push({ kind: "code", text: showHiddenChars(text.slice(i + 1, end)) });
-        i = end + 1;
-        continue;
-      }
-    }
-    // Image syntax ![alt](url): never load remote images; show text only.
-    if (text[i] === "!" && text[i + 1] === "[") {
-      const closeBracket = text.indexOf("]", i + 2);
-      if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
-        const closeParen = text.indexOf(")", closeBracket + 2);
-        if (closeParen !== -1) {
-          const alt = showHiddenChars(text.slice(i + 2, closeBracket).trim());
-          buffer += alt ? `[image: ${alt}]` : "[image]";
-          i = closeParen + 1;
-          continue;
-        }
-      }
-    }
-    // Link syntax [label](url): check raw URL for hidden chars so the opened address always matches the shown one.
-    if (text[i] === "[") {
-      const closeBracket = text.indexOf("]", i + 1);
-      if (closeBracket !== -1 && text[closeBracket + 1] === "(") {
-        const closeParen = text.indexOf(")", closeBracket + 2);
-        if (closeParen !== -1) {
-          const rawLabel = text.slice(i + 1, closeBracket);
-          const rawUrl = text.slice(closeBracket + 2, closeParen).trim();
-          const shownUrl = showHiddenChars(rawUrl);
-          const url = shownUrl === rawUrl && (!webLinksOnly || /^https?:\/\//i.test(rawUrl)) ? safeHref(rawUrl) : undefined;
-          if (url) {
-            flush();
-            parts.push({ kind: "link", label: showHiddenChars(rawLabel) || url, href: url });
-            i = closeParen + 1;
-            continue;
-          }
-          buffer += rawUrl ? `${showHiddenChars(rawLabel)} (${shownUrl})` : showHiddenChars(rawLabel);
-          i = closeParen + 1;
-          continue;
-        }
-      }
-    }
-    // Strong: **...**
-    if (text[i] === "*" && text[i + 1] === "*") {
-      const end = text.indexOf("**", i + 2);
-      if (end > i + 2) {
-        flush();
-        parts.push({ kind: "strong", text: showHiddenChars(text.slice(i + 2, end)) });
-        i = end + 2;
-        continue;
-      }
-    }
-    // Emphasis: *...*
-    if (text[i] === "*" && text[i + 1] !== " " && text[i + 1] !== undefined) {
-      const end = text.indexOf("*", i + 1);
-      if (end > i + 1) {
-        flush();
-        parts.push({ kind: "em", text: showHiddenChars(text.slice(i + 1, end)) });
-        i = end + 1;
-        continue;
-      }
-    }
-    buffer += text[i];
-    i++;
-  }
-  flush();
-  return parts;
-}
-
-/** Parses untrusted Markdown text into safe blocks (no raw HTML, no remote images, hidden chars visible). */
+/** Parses untrusted Markdown into safe blocks: no raw HTML, no pictures from elsewhere, hidden characters visible. */
 export function parseSafeMarkdown(input: string, webLinksOnly = false): MarkdownBlock[] {
-  const lines = input.replace(/\r\n/g, "\n").split("\n");
-  const blocks: MarkdownBlock[] = [];
-  let i = 0;
+  return readMarkdown(input, { webLinksOnly }).pieces.map(({ block }) => block);
+}
 
-  while (i < lines.length) {
-    const line = lines[i] ?? "";
-    const trimmed = line.trim();
-    if (!trimmed) {
-      i++;
-      continue;
-    }
+/** `writing`: more will come. `before` is what was read of the same text a moment ago: only its end is read again, from the last block that follows an empty line. */
+export function readMarkdown(input: string, { webLinksOnly = false, writing = false }: { webLinksOnly?: boolean; writing?: boolean }, before?: MarkdownText): MarkdownText {
+  const text = input.replace(/\r\n?/g, "\n");
+  if (tooHard(text)) return { text, references: "", pieces: [{ block: { kind: "paragraph", parts: [{ kind: "text", text: showHiddenChars(text) }] }, source: text, start: 0 }] };
+  // A reference can change what comes before it.
+  const references = (text.match(REFERENCE) ?? []).join("\n");
+  const alone = before && !references && !before.references && before.pieces.findLast(({ start }) => /\n[ \t]*\n$/.test(before.text.slice(Math.max(0, start - 100), start)));
+  const from = alone ? alone.start : 0;
+  const kept = before && text.startsWith(before.text.slice(0, from)) ? before.pieces.filter(({ start }) => start < from) : [];
+  const start = kept.length ? from : 0;
+  const source = writing ? finishMarkdown(text.slice(start)) : text.slice(start);
+  const tree = fromMarkdown(source, options);
+  const read = reader(source, tree.children, webLinksOnly, writing);
+  const fresh = tree.children.flatMap((node): MarkdownPiece[] => {
+    const block = read.block(node, 0);
+    const at = source.lastIndexOf("\n", (node.position?.start.offset ?? 0) - 1) + 1;
+    return block ? [{ block, source: source.slice(at, node.position?.end.offset), start: start + at }] : [];
+  });
+  const same = before?.references === references ? before.pieces : [];
+  const pieces = [...kept, ...fresh].map((piece, index) => {
+    const old = same[index];
+    // While it is written, the end of a text can look the same and mean something else.
+    return old?.source === piece.source && old.start === piece.start && index < kept.length + fresh.length - 1 && index < same.length - 1 ? old : piece;
+  });
+  return { text, pieces, references };
+}
 
-    // Fenced code block
-    const fence = /^```(\w+)?/.exec(trimmed);
+/** The parser takes far too long for very many blocks inside each other, whether they begin in one line or each a little further to the right. */
+function tooHard(text: string): boolean {
+  if (text.length > LONGEST) return true;
+  /** Where the content of each open list begins. */
+  const lists: number[] = [];
+  let fence = "";
+  for (const line of text.split("\n")) {
+    // Code that begins at the very left ends only with its own mark.
+    const [, mark, rest = ""] = /^(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
     if (fence) {
-      const lang = fence[1];
-      const codeLines: string[] = [];
-      i++;
-      while (i < lines.length && !(lines[i] ?? "").trim().startsWith("```")) {
-        codeLines.push(showHiddenChars(lines[i] ?? ""));
-        i++;
-      }
-      if (i < lines.length) i++;
-      blocks.push({ kind: "code", ...(lang ? { lang } : {}), text: codeLines.join("\n") });
+      if (mark?.startsWith(fence) && !rest.trim()) fence = "";
       continue;
     }
-
-    // Heading
-    const heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
-    if (heading) {
-      blocks.push({ kind: "heading", level: (heading[1] ?? "#").length, parts: parseInlineMarkdown(heading[2] ?? "", webLinksOnly) });
-      i++;
+    if (mark && !(mark.startsWith("`") && rest.includes("`"))) {
+      fence = mark;
       continue;
     }
-
-    // Blockquote
-    if (trimmed.startsWith(">")) {
-      const quoteLines: string[] = [];
-      while (i < lines.length && (lines[i] ?? "").trim().startsWith(">")) {
-        quoteLines.push((lines[i] ?? "").trim().replace(/^>\s?/, ""));
-        i++;
-      }
-      blocks.push({ kind: "quote", parts: parseInlineMarkdown(quoteLines.join(" "), webLinksOnly) });
-      continue;
-    }
-
-    // Unordered or ordered list
-    const ulMatch = /^[-*]\s+(.*)$/.exec(trimmed);
-    const olMatch = /^\d+\.\s+(.*)$/.exec(trimmed);
-    if (ulMatch || olMatch) {
-      const ordered = Boolean(olMatch);
-      const items: InlinePart[][] = [];
-      while (i < lines.length) {
-        const current = (lines[i] ?? "").trim();
-        const match = ordered ? /^\d+\.\s+(.*)$/.exec(current) : /^[-*]\s+(.*)$/.exec(current);
-        if (!match) break;
-        items.push(parseInlineMarkdown(match[1] ?? "", webLinksOnly));
-        i++;
-      }
-      blocks.push({ kind: "list", ordered, items });
-      continue;
-    }
-
-    // Paragraph
-    const paraLines: string[] = [];
-    while (i < lines.length) {
-      const current = lines[i] ?? "";
-      const ct = current.trim();
-      if (!ct || ct.startsWith("```") || /^(#{1,6})\s+/.test(ct) || ct.startsWith(">") || /^[-*]\s+/.test(ct) || /^\d+\.\s+/.test(ct)) break;
-      paraLines.push(current);
-      i++;
-    }
-    blocks.push({ kind: "paragraph", parts: parseInlineMarkdown(paraLines.join("\n"), webLinksOnly) });
+    const inLine = nesting(line);
+    if (!inLine) continue;
+    const before = /^[ \t>]*/.exec(line)?.[0] ?? "";
+    let column = 0;
+    for (const ch of before) column += ch === "\t" ? 4 - (column % 4) : 1;
+    while ((lists.at(-1) ?? -1) > column) lists.pop();
+    if (lists.length + inLine > DEEPEST) return true;
+    if (line.length > before.length) lists.push(column + 2);
   }
-
-  return blocks;
+  return false;
+}
+/** How many quotes and lists begin in this line. */
+function nesting(line: string): number {
+  let count = 0;
+  let i = 0;
+  for (;;) {
+    while (line[i] === " " || line[i] === "\t") i++;
+    const ch = line[i] ?? "";
+    if (ch === ">") i++;
+    else {
+      let end = i;
+      while (end - i < 9 && /\d/.test(line[end] ?? "")) end++;
+      if (end > i ? !".)".includes(line[end] ?? " ") : !"-+*".includes(ch || " ")) return count;
+      if (!/^[ \t]?$/.test(line[end + 1] ?? "")) return count;
+      i = end + 1;
+    }
+    if (i > line.length) return count;
+    count++;
+  }
 }
 
-export type DiffLine = { kind: "same" | "add" | "remove"; text: string };
+function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, writing: boolean) {
+  const definitions = new Map<string, Definition>();
+  const used = new Set<string>();
+  const look = (node: Nodes) => {
+    if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
+    if (node.type === "linkReference" || node.type === "imageReference") used.add(node.identifier);
+    if ("children" in node) node.children.forEach(look);
+  };
+  if (source.includes("]:")) nodes.forEach(look);
+  const lastLine = source.lastIndexOf("\n") + 1;
+  const cut = (node: Nodes) => source.slice(node.position?.start.offset, node.position?.end.offset);
+  const plain = (text: string): InlinePart[] => [{ kind: "text", text: showHiddenChars(text) }];
 
-/** Produces a simple readable line diff for file edits. Bounded for large inputs. */
-export function simpleDiff(before: string, after: string, maxLines = 400, complete = false): DiffLine[] {
-  const a = before === "" ? [] : before.replace(/\r\n/g, "\n").split("\n");
-  const b = after === "" ? [] : after.replace(/\r\n/g, "\n").split("\n");
-  return complete ? fullLineDiff(a, b, maxLines) : diffLines(a, b, maxLines);
-}
-
-function diffLines(a: string[], b: string[], maxLines: number): DiffLine[] {
-  if (a.length > maxLines || b.length > maxLines) {
-    const out: DiffLine[] = [];
-    for (const line of a.slice(0, maxLines)) out.push({ kind: "remove", text: line });
-    for (const line of b.slice(0, maxLines)) out.push({ kind: "add", text: line });
+  function link(node: Extract<PhrasingContent, { type: "link" | "linkReference" }>, url: string): InlinePart[] {
+    const parts = inline(node.children);
+    const label = textOf(parts);
+    const end = node.position?.end.offset ?? 0;
+    // An address without brackets grows letter by letter: it can't be opened before it is whole. A new line ends it.
+    const growing = writing && end >= lastLine && !cut(node).startsWith("[") && /^[*_~`|\s-]*$/.test(source.slice(end).replace(/^\S+/, ""));
+    if (writing && (url === UNFINISHED || growing)) return [{ kind: "unfinished_link", parts }];
+    const shown = showHiddenChars(url);
+    const href = shown === url && (!webLinksOnly || /^https?:\/\//i.test(url)) ? safeHref(url) : undefined;
+    if (href) return [{ kind: "link", label: label || href, href, ...(parts.some(({ kind }) => kind !== "text") && { parts }) }];
+    return !url || label === shown || `mailto:${label}` === url ? parts : [...parts, { kind: "text", text: ` (${shown})` }];
+  }
+  function inline(children: PhrasingContent[]): InlinePart[] {
+    const out: InlinePart[] = [];
+    for (const part of children.flatMap(inlineOf)) {
+      const last = out.at(-1);
+      if (part.kind === "text" && last?.kind === "text") out[out.length - 1] = { kind: "text", text: last.text + part.text };
+      else out.push(part);
+    }
     return out;
   }
-
-  // LCS matrix for clean small diffs
-  const n = a.length;
-  const m = b.length;
-  const dp: Int32Array[] = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) {
-    const row = dp[i];
-    const nextRow = dp[i + 1];
-    if (!row || !nextRow) continue;
-    for (let j = m - 1; j >= 0; j--) {
-      if (a[i] === b[j]) row[j] = (nextRow[j + 1] ?? 0) + 1;
-      else row[j] = Math.max(nextRow[j] ?? 0, row[j + 1] ?? 0);
+  function inlineOf(node: PhrasingContent): InlinePart[] {
+    switch (node.type) {
+      case "text":
+        return plain(node.value);
+      case "break":
+        return [{ kind: "text", text: "\n" }];
+      case "inlineCode":
+        return [{ kind: "code", text: showHiddenChars(node.value) }];
+      case "strong":
+        return [{ kind: "strong", parts: inline(node.children) }];
+      case "emphasis":
+        return [{ kind: "em", parts: inline(node.children) }];
+      case "delete":
+        return [{ kind: "strike", parts: inline(node.children) }];
+      case "link":
+        return link(node, node.url);
+      case "linkReference":
+        return link(node, definitions.get(node.identifier)?.url ?? "");
+      case "image":
+      case "imageReference":
+        return plain(node.alt?.trim() ? `[image: ${node.alt.trim()}]` : "[image]");
+      case "footnoteReference":
+        return [{ kind: "note", label: showHiddenChars(node.label ?? node.identifier) }];
+      default:
+        return plain(cut(node));
     }
   }
-
-  const out: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      out.push({ kind: "same", text: a[i] ?? "" });
-      i++;
-      j++;
-    } else if ((dp[i + 1]?.[j] ?? 0) >= (dp[i]?.[j + 1] ?? 0)) {
-      out.push({ kind: "remove", text: a[i] ?? "" });
-      i++;
-    } else {
-      out.push({ kind: "add", text: b[j] ?? "" });
-      j++;
-    }
+  function table(node: Table): MarkdownBlock {
+    const [head, ...rows] = node.children.map((row) =>
+      row.children.map((cell): TableCell => {
+        const parts = inline(cell.children).map((part) => (part.kind === "text" ? { ...part, text: part.text.replace(/<br ?\/?>/gi, "\n") } : part));
+        return {
+          parts,
+          source: showHiddenChars(
+            cut(cell)
+              .replace(/^\|/, "")
+              .replace(/(?<!\\)\|$/, "")
+              .trim(),
+          ),
+        };
+      }),
+    );
+    if (!head || head.length > WIDEST) return { kind: "paragraph", parts: plain(cut(node)) };
+    return { kind: "table", align: head.map((_, index) => node.align?.[index] ?? undefined), head, rows };
   }
-  while (i < n) {
-    out.push({ kind: "remove", text: a[i] ?? "" });
-    i++;
+  function blocks(children: RootContent[], depth: number): MarkdownBlock[] {
+    return children.flatMap((child) => block(child, depth) ?? []);
   }
-  while (j < m) {
-    out.push({ kind: "add", text: b[j] ?? "" });
-    j++;
-  }
-  return out;
-}
-
-function fullLineDiff(a: string[], b: string[], maxLines: number): DiffLine[] {
-  let from = 0;
-  while (from < a.length && a[from] === b[from]) from++;
-  let tail = 0;
-  while (tail < a.length - from && tail < b.length - from && a[a.length - tail - 1] === b[b.length - tail - 1]) tail++;
-  const before = a.slice(from, a.length - tail);
-  const after = b.slice(from, b.length - tail);
-  const removed = before.map((text): DiffLine => ({ kind: "remove", text }));
-  const added = after.map((text): DiffLine => ({ kind: "add", text }));
-  const changed = before.length && after.length && before.length <= maxLines && after.length <= maxLines ? diffLines(before, after, maxLines) : [...removed, ...added];
-  const same = (text: string): DiffLine => ({ kind: "same", text });
-  return [...a.slice(0, from).map(same), ...changed, ...a.slice(a.length - tail).map(same)];
-}
-
-/** Extracts unique http/https URLs from terminal output (stripping ANSI escape sequences). */
-export function extractTerminalLinks(text: string): string[] {
-  let clean = "";
-  let i = 0;
-  while (i < text.length) {
-    const code = text.charCodeAt(i);
-    if (code === 0x1b && text[i + 1] === "[") {
-      let j = i + 2;
-      while (j < text.length) {
-        const c = text.charCodeAt(j);
-        if (c >= 0x40 && c <= 0x7e) break;
-        j++;
+  function block(node: RootContent, depth: number): MarkdownBlock | undefined {
+    if (depth > DEEPEST) return { kind: "paragraph", parts: plain(cut(node)) };
+    switch (node.type) {
+      case "heading":
+        return { kind: "heading", level: node.depth, parts: inline(node.children) };
+      case "paragraph":
+        return { kind: "paragraph", parts: inline(node.children) };
+      case "code": {
+        const lang = showHiddenChars(node.lang ?? "").slice(0, 40);
+        return { kind: "code", ...(lang && { lang }), text: showHiddenChars(node.value) };
       }
-      i = j + 1;
-      continue;
+      case "blockquote":
+        return { kind: "quote", blocks: blocks(node.children, depth + 1) };
+      case "list":
+        return {
+          kind: "list",
+          ordered: node.ordered === true,
+          start: node.start ?? 1,
+          items: node.children.map((item) => ({ ...(typeof item.checked === "boolean" && { checked: item.checked }), blocks: blocks(item.children, depth + 1) })),
+        };
+      case "table":
+        return table(node);
+      case "thematicBreak":
+        return { kind: "rule" };
+      case "footnoteDefinition":
+        return { kind: "note", label: showHiddenChars(node.label ?? node.identifier), blocks: blocks(node.children, depth + 1) };
+      case "definition":
+        // Nothing that was written may be missing without a sign.
+        return used.has(node.identifier) ? undefined : { kind: "paragraph", parts: plain(cut(node)) };
+      default:
+        return { kind: "paragraph", parts: plain(cut(node)) };
     }
-    clean += text[i];
-    i++;
   }
-  const matches = clean.match(/https?:\/\/[^\s<>"{}|\\^`[\]]+/g) ?? [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of matches) {
-    const trimmed = raw.replace(/[.,);:]+$/, "");
-    const safe = safeHref(trimmed);
-    if (safe && !seen.has(safe)) {
-      seen.add(safe);
-      out.push(safe);
-    }
-  }
-  return out;
+  return { block };
 }
 
-export type BufferLine = { text: string; isWrapped: boolean; full: boolean };
-
-/** Joins wrapped or hard-broken full-width terminal buffer rows and extracts unique http/https links. */
-export function extractLinksFromBufferLines(lines: BufferLine[]): string[] {
-  const joined: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line) continue;
-    const prev = lines[i - 1];
-    const shouldJoin = joined.length > 0 && prev !== undefined && (line.isWrapped || (prev.full && line.text.length > 0 && !/^\s/.test(line.text)));
-    if (shouldJoin) {
-      joined[joined.length - 1] = `${joined[joined.length - 1] ?? ""}${line.text}`;
-    } else {
-      joined.push(line.text);
-    }
+/** The words of a text, without its marks. */
+export function textOf(parts: InlinePart[]): string {
+  return parts
+    .map((part) => {
+      if (part.kind === "link") return part.label;
+      if (part.kind === "note") return "";
+      return "parts" in part ? textOf(part.parts) : part.text;
+    })
+    .join("");
+}
+export function textOfBlock(block: MarkdownBlock): string {
+  switch (block.kind) {
+    case "heading":
+    case "paragraph":
+      return textOf(block.parts);
+    case "code":
+      return block.text;
+    case "rule":
+      return "";
+    case "table":
+      return [block.head, ...block.rows].map((row) => row.map(({ parts }) => textOf(parts)).join(", ")).join("\n");
+    case "list":
+      return block.items.map((item) => item.blocks.map(textOfBlock).join("\n")).join("\n");
+    default:
+      return block.blocks.map(textOfBlock).join("\n");
   }
-  return extractTerminalLinks(joined.join("\n"));
 }
 
-/** Merges new terminal links into existing ones: longer links replace their shorter prefix, keeping only the newest `max`. */
-export function mergeTerminalLinks(existing: string[], found: string[], max = 2): string[] {
-  const list = [...existing];
-  for (const url of found) {
-    const idxExact = list.indexOf(url);
-    if (idxExact !== -1) continue;
-    // Ignore if already covered as a prefix of a longer existing link.
-    if (list.some((item) => item.startsWith(url) && item.length > url.length)) continue;
-    // Replace any shorter prefix with the longer complete link.
-    const prefixIdx = list.findIndex((item) => url.startsWith(item) && url.length > item.length);
-    if (prefixIdx !== -1) {
-      list[prefixIdx] = url;
-    } else {
-      list.push(url);
-    }
-  }
-  return list.slice(-max);
+/** Each row has as many cells as the first one, as it is drawn. */
+export function tableAsMarkdown({ align, head, rows }: MarkdownTable): string {
+  const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+  const marks = { left: ":--", right: "--:", center: ":-:", none: "---" };
+  return [line(head.map(({ source }) => source)), line(align.map((side) => marks[side ?? "none"])), ...rows.map((row) => line(head.map((_, place) => row[place]?.source ?? "")))].join("\n");
+}
+/** Rows and columns as spreadsheets take them. A cell that would be read as a formula stays text. */
+export function tableAsRows({ head, rows }: MarkdownTable): string {
+  const cell = (one?: TableCell) => {
+    const text = textOf(one?.parts ?? [])
+      .replace(/\s+/g, " ")
+      .trim();
+    return /^[=+\-@]/.test(text) && !/^[+-]?[\d.,]+\s?%?$/.test(text) ? `'${text}` : text;
+  };
+  return [head, ...rows].map((row) => head.map((_, place) => cell(row[place])).join("\t")).join("\n");
 }

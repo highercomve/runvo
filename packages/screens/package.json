@@ -6,11 +6,18 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@runvo/core": "workspace:*",
     "@runvo/api": "workspace:*",
-    "@runvo/client": "workspace:*"
+    "@runvo/client": "workspace:*",
+    "@runvo/core": "workspace:*",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-core-commonmark": "2.0.4",
+    "micromark-extension-gfm": "3.0.0",
+    "micromark-extension-gfm-strikethrough": "2.1.0"
   },
   "devDependencies": {
-    "@runvo/fakes": "workspace:*"
+    "@runvo/fakes": "workspace:*",
+    "@types/mdast": "^4.0.4",
+    "micromark-util-types": "2.0.3"
   }
 }

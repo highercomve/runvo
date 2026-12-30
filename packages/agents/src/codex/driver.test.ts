@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Said, StartOptions } from "../interfaces";
+import { activityFor } from "./activity";
 import { codex } from "./driver";
 
 const clean: (() => void)[] = [];
@@ -246,4 +247,24 @@ test("Codex streams main-agent text and completes the same activity", async () =
   const replies = heard.flatMap((event) => (event.is === "activity" && event.activity.kind === "message" ? [event.activity] : []));
   expect(replies).toEqual([expect.objectContaining({ status: "running", result: "Partial" }), expect.objectContaining({ id: replies[0]?.id, status: "done" })]);
   await session.close();
+});
+
+test("a failed command tells its exit code as Claude Code does, and a search keeps its results", () => {
+  const show = (item: Record<string, unknown>) => activityFor({ id: "a", ...item }, "runvo", true);
+  expect(show({ type: "commandExecution", command: "make", status: "failed", exitCode: 2, aggregatedOutput: "no rule" })).toMatchObject({
+    status: "failed",
+    input: "make",
+    result: "Exit code 2\nno rule",
+  });
+  expect(show({ type: "commandExecution", command: "make", status: "completed", exitCode: 0, aggregatedOutput: "ok" })).toMatchObject({ status: "done", result: "ok" });
+  const results = [{ title: "One", url: "https://example.org" }];
+  expect(show({ type: "webSearch", query: "one", action: { type: "search", query: "one" }, results })).toMatchObject({ title: "one", input: { query: "one" }, result: results });
+});
+
+test("the main agent's plan is one activity that changes", async () => {
+  const { turn, heard } = await talk({ main: true });
+  await turn("plan");
+  const plans = heard.flatMap((one) => (one.is === "activity" && one.activity.kind === "plan" ? [one.activity] : []));
+  expect(plans).toEqual([expect.objectContaining({ input: { plan: [{ step: "One", status: "inProgress" }] } }), expect.objectContaining({ input: { plan: [{ step: "One", status: "completed" }] } })]);
+  expect(new Set(plans.map(({ id }) => id)).size).toBe(1);
 });

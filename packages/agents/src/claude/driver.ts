@@ -77,6 +77,8 @@ function conversation(options: StartOptions): AgentSession {
   const completed = new Map<string, SessionCheck["turns"][number]>();
   let turn = newTurn();
   const partial = new Map<number, { activity: Activity; emitted: number }>();
+  /** What goes on after its call has given a result, also after the turn, until the CLI tells its end. */
+  const background = new Map<string, Activity>();
 
   const write = (value: unknown) => cli.write(`${JSON.stringify(value)}\n`);
   const show = (activity: Activity, savedCall?: string) => said.push({ is: "activity", activity: { ...activity }, ...(savedCall && { savedCall }) });
@@ -159,8 +161,18 @@ function conversation(options: StartOptions): AgentSession {
     if (!id || !call) return;
     call.open = false;
     call.activity = { ...call.activity, status: part.is_error ? "failed" : "done", end: Date.now(), result: short(part.content) };
+    if (options.main && !part.is_error && field(call.activity.input, "run_in_background") === true) {
+      call.activity = { ...call.activity, status: "running", end: undefined };
+      background.set(id, call.activity);
+    }
     show(call.activity, call.activity.parent ? `subagent:${id}` : id);
     for (const [ask, { tool }] of asks) if (tool === id) settle(ask, true);
+  }
+  function onBackgroundEnd({ tool_use_id: id = "", status, summary }: Message) {
+    const activity = background.get(id);
+    if (!activity) return;
+    background.delete(id);
+    show({ ...activity, status: status === "completed" ? "done" : "failed", end: Date.now(), ...(summary && { result: short(summary) }) });
   }
   function checkoutTool(name: unknown, input: unknown) {
     if (typeof input !== "object" || input === null || (name !== "Read" && name !== "Grep" && name !== "Glob")) return undefined;
@@ -298,6 +310,7 @@ function conversation(options: StartOptions): AgentSession {
       case "system":
         // Every turn begins with it, also one that no message asked for.
         if (from.subtype === "init") return begin();
+        if (from.subtype === "task_notification") return onBackgroundEnd(from);
         if (from.subtype === "api_retry") return once("error", `The provider gave an error${from.error_status ? ` (${from.error_status})` : ""}. Claude Code tries again.`, { status: "failed" });
         if (from.subtype && QUIET_SYSTEM.includes(from.subtype)) return;
     }

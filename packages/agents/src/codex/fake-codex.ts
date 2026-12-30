@@ -78,6 +78,10 @@ for await (const line of linesOf(Bun.stdin.stream())) {
     reply({ turn: { id: turnId } });
     if (text === "die") process.exit(7);
     switch (text) {
+      case "plan":
+        for (const status of ["inProgress", "completed"]) notify("turn/plan/updated", { turnId, plan: [{ step: "One", status }] });
+        end("Planned");
+        break;
       case "stream reply":
         notify("item/agentMessage/delta", { turnId, itemId: `reply-${turnId}`, delta: "Partial" });
         end("Partial reply");

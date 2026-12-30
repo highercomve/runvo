@@ -122,6 +122,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "chat.settings": {},
   "chat.configure": { agent: "claude", model: "model" },
   "chat.get": { id },
+  "chat.activity": { id, message: id, activity: "a" },
   "chat.pending": { id, message: id, action: "send" },
   "chat.delete": { id },
   "chat.list": {},

@@ -159,6 +159,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       clearTimeout(mainTurn);
       idleAt = Date.now();
     }
+    // The agent may still have something to say about the end of what went on in the background.
+    if (whole.is === "activity" && !progress.active) idleAt = Date.now();
     for (const follow of followers) follow();
     if (whole.is === "log_limit") void leave(1);
     return whole.is === event.is;
@@ -416,7 +418,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     setInterval(() => {
       progress.pass(Date.now());
       if (!start.main && progress.active && progress.worked >= start.seconds * 1000) pause("timeout");
-      if (start.main && !closing && !progress.active && Date.now() - idleAt >= waits.idle) {
+      if (start.main && !closing && !progress.active && !progress.background.size && Date.now() - idleAt >= waits.idle) {
         onCommand({ do: "checkpoint", id: "main-idle", turn: progress.turn }, () => {});
       }
     }, 1000),

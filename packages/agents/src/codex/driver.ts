@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type Activity, type AskId, id as idType, ok, type Result, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
+import { short } from "../claude/activity";
 import { checkoutTools, readCheckout } from "../explainer";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
 import { checkFile, unreadableSession } from "../saved";
@@ -14,7 +15,7 @@ const sessionId = /^[0-9a-f-]{36}$/i;
 const commands = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
 type End = Extract<Said, { is: "turn_ended" }>;
 type Call = { activity: Activity; open: boolean; declined: boolean; changes?: unknown };
-type Turn = { id: string; calls: Map<string, Call>; text?: string };
+type Turn = { id: string; calls: Map<string, Call>; text?: string; planned?: number };
 type Ask = {
   id: AskId;
   request: number | string;
@@ -245,6 +246,12 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
         show({ id: params.itemId, kind: "message", title: "Message", result: stream.text, status: "running", begin: stream.begin });
       }
       partial.set(params.itemId, stream);
+    }
+    if (options.main && message.method === "turn/plan/updated") {
+      const now = Date.now();
+      const steps = begin(id);
+      steps.planned ??= now;
+      show({ id: `plan-${id}`, kind: "plan", title: "Plan", status: "done", begin: steps.planned, end: now, input: short({ plan: params.plan }) });
     }
     if (message.method === "item/fileChange/patchUpdated") {
       const call = turns.get(id)?.calls.get(text(params.itemId) ?? "");

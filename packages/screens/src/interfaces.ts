@@ -193,7 +193,10 @@ export interface PipelineScreen
 }
 export interface ActivityScreen
   extends Screen<{
-    items: { activity: c.Activity; depth: number; open: boolean }[];
+    /** `held`: so many bytes of it aren't here. `whole` gives them. */
+    items: { activity: c.Activity; depth: number; open: boolean; held?: number }[];
+    /** Some may be missing in `items`. */
+    filtering: boolean;
     only?: c.ActivityKind[];
     errorsOnly: boolean;
     follow: boolean;
@@ -207,6 +210,8 @@ export interface ActivityScreen
   toggle(id: string): void;
   search(words: string): void;
   setFollow(on: boolean): void;
+  /** One with everything in it. */
+  whole(id: string): Promise<c.Result<c.Activity>>;
 }
 export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: api.Ask; draft: string; busy: boolean; problems: c.Problem[]; notice?: string }> {
   pick(id?: c.AskId): void;
@@ -228,7 +233,11 @@ export interface ChatScreen
     stopping: boolean;
     confirmDelete: boolean;
     problems: c.Problem[];
+    /** Add it to this device's clock for the server's. */
+    ahead: number;
   }> {
+  /** One call with everything in it, which wasn't sent because it is large. */
+  whole(message: string, activity: string): Promise<c.Result<c.Activity>>;
   type(text: string): void;
   create(): Promise<c.ConversationId | undefined>;
   more(): void;

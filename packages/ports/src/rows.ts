@@ -109,6 +109,8 @@ export interface Tables {
     answer?: string;
     activities?: Activity[];
     problem?: string;
+    began?: Time;
+    ended?: Time;
   };
 
   idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };

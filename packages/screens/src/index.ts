@@ -1,6 +1,9 @@
 export { buildTree, openActivity, safeActivityKind } from "./activity";
 export { type AgentChoicesState, type AgentsScreen, openAgents } from "./agents";
+export * from "./ansi";
+export * from "./calls";
 export { chatStatus, chatTitle, openChat, openMainAgent } from "./chat";
+export * from "./diff";
 export {
   artifactPreviewKind,
   artifactUrl,
@@ -25,17 +28,19 @@ export { isStaleAskError, openInbox, openRecoveredMessages, workLimitButtons } f
 export * from "./interfaces";
 export { logLineTone, openLog } from "./log";
 export {
-  type BufferLine,
-  type DiffLine,
-  extractLinksFromBufferLines,
-  extractTerminalLinks,
   type InlinePart,
   type MarkdownBlock,
-  mergeTerminalLinks,
-  parseInlineMarkdown,
+  type MarkdownPiece,
+  type MarkdownTable,
+  type MarkdownText,
   parseSafeMarkdown,
+  readMarkdown,
   safeHref,
-  simpleDiff,
+  type TableCell,
+  tableAsMarkdown,
+  tableAsRows,
+  textOf,
+  textOfBlock,
 } from "./markdown";
 export * from "./memories";
 export * from "./notifications";
@@ -55,8 +60,10 @@ export {
   type SchedulesState,
 } from "./schedules";
 export { openSetup, setupEndingLabels, setupInventory, setupLabels, setupWork } from "./setup";
+export { type BufferLine, extractLinksFromBufferLines, extractTerminalLinks, mergeTerminalLinks } from "./terminalLinks";
 export { findHiddenChars, showHiddenChars, showReviewText } from "./text";
 export { scheduleAt, type TimerApi } from "./time";
+export * from "./timeline";
 export * from "./tools";
 export { isRepoListedError, openTrustedRepos, type TrustedReposScreen, type TrustedReposState } from "./trustedRepos";
 export { openTriggerList, openWebCalls } from "./webCalls";

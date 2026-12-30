@@ -5,12 +5,18 @@ import { modelOffered } from "../agents/steps";
 import { explainerMask } from "../connections";
 import type { Chat, Make } from "../interfaces";
 import { globalPaused } from "../system";
-import { CHAT_HISTORY, chatChanged, chatTitleOf, choiceOf, deleteChat, inTheWay, mainLogin, mainProvider, mainSetup, replyOf, replyPart, stoppingChat, wakeChat } from "./state";
+import { CHAT_HISTORY, chatChanged, chatTitleOf, choiceOf, deleteChat, inTheWay, mainLogin, mainProvider, mainSetup, replyOf, replyPart, shownActivity, stoppingChat, wakeChat } from "./state";
 import { mainWork } from "./work";
 
 const missing = () => refuse("not_found", "There is no such conversation.");
 const unavailable = () => refuse("unavailable", "Choose a model and sign in to the main agent on the Agents page.");
 const view = ({ id, title }: Row<"conversations">): Conversation => ({ id, title, kind: "normal" });
+
+/** Turns from before their times were kept have at least those of what the agent did. */
+function turnTimes({ began, ended, state, activities = [] }: Row<"chat_messages">) {
+  const last = activities.at(-1);
+  return { began: began ?? activities[0]?.begin, ended: state === "running" ? undefined : (ended ?? last?.end ?? last?.begin) };
+}
 
 export const makeChat: Make<Chat> = (ports, all) => {
   const { store, clock, backend, agents, vault } = ports;
@@ -24,6 +30,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
     problem: row.problem && hide(row.problem),
     parts: [{ is: "text", markdown: hide(row.text) }],
     reply: replyOf(row, hide),
+    ...(row.state !== "waiting" && row.state !== "not_sent" && turnTimes(row)),
   });
   const crowded = (tx: ReadTx, { box }: Row<"conversations">) => {
     const choice = choiceOf(tx);
@@ -41,6 +48,8 @@ export const makeChat: Make<Chat> = (ports, all) => {
     paused: globalPaused(tx, clock.now()),
     working: (!!row.box?.message && !row.box.stop) || tx.table("chat_messages").find({ conversation: row.id, state: "waiting" }, { limit: 1 }).length > 0,
     restored: row.restored === true,
+    awake: !!row.box && !row.box.stop,
+    now: clock.now(),
   });
   const working = new Set<ConversationId>();
   const { work, recover } = mainWork(ports);
@@ -119,6 +128,14 @@ export const makeChat: Make<Chat> = (ports, all) => {
       return store.read((tx) => {
         const row = tx.table("conversations").get(id);
         return row && !row.deleted && row.at > cutoff() ? ok(open(tx, row)) : missing();
+      });
+    },
+    async "chat.activity"(_who, { id, message, activity }) {
+      return store.read((tx) => {
+        const conversation = tx.table("conversations").get(id);
+        const row = tx.table("chat_messages").get(message);
+        const found = row?.conversation === id && !row.removed && row.at > cutoff() ? row.activities?.find((one) => one.id === activity) : undefined;
+        return conversation && !conversation.deleted && found ? ok(shownActivity(found, explainerMask(tx, vault))) : refuse("not_found", "This is no longer there.");
       });
     },
     async "chat.open"(_who, input, request) {

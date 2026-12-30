@@ -14,6 +14,15 @@ const kinds: Record<string, ActivityKind> = {
   sleep: "tool_call",
 };
 
+/** What Codex does with its helpers, where it gives no task. */
+const HELPING: Record<string, string> = { wait: "wait for its answer", closeAgent: "end it", resumeAgent: "let it go on" };
+function helper(item: Record<string, unknown>) {
+  const tool = text(item.tool) ?? "";
+  const answers = Object.values(fields(item.agentsStates)).flatMap((state) => text(fields(state).message) ?? []);
+  const task = text(item.prompt) || (HELPING[tool] ?? tool);
+  return { title: `${tool}: ${task}`, input: { prompt: task, agents: rows(item.receiverThreadIds) }, answer: answers.join("\n\n") || undefined };
+}
+
 export function activityFor(item: Record<string, unknown>, ownServer: string, completed: boolean, before?: Activity): Activity | undefined {
   const id = text(item.id);
   const type = text(item.type);
@@ -29,17 +38,22 @@ export function activityFor(item: Record<string, unknown>, ownServer: string, co
       .filter((part) => typeof part === "string")
       .join("\n");
   const name = text(item.command) ?? text(item.tool) ?? text(item.query) ?? text(fields(changes[0]).path) ?? (words || undefined);
-  const result = item.aggregatedOutput ?? item.result ?? item.error ?? item.contentItems ?? (words || undefined);
-  const failed = item.status === "failed" || item.status === "declined" || item.success === false;
+  const code = item.exitCode;
+  const output = text(item.aggregatedOutput) ?? "";
+  // Claude Code tells it in the same words.
+  const failure = type === "commandExecution" && typeof code === "number" && code !== 0 ? `Exit code ${code}\n${output}` : undefined;
+  const help = type === "collabAgentToolCall" ? helper(item) : undefined;
+  const result = failure ?? item.aggregatedOutput ?? item.result ?? item.error ?? item.contentItems ?? item.results ?? help?.answer ?? (words || undefined);
+  const failed = failure !== undefined || item.status === "failed" || item.status === "declined" || item.success === false;
   const now = Date.now();
   return {
     id,
     kind,
-    title: title(name ?? `Codex: ${type}`),
+    title: title(help?.title ?? name ?? `Codex: ${type}`),
     begin: before?.begin ?? now,
     status: completed ? (failed ? "failed" : "done") : "running",
     ...(completed && { end: now, result: short(result) }),
-    ...(!remember && { input: short(item.command ?? item.changes ?? item.arguments ?? item.query) }),
+    ...(!remember && { input: short(help?.input ?? item.command ?? item.changes ?? item.arguments ?? (type === "webSearch" ? (item.action ?? item.query) : undefined)) }),
   };
 }
 

@@ -121,6 +121,7 @@ const table: AccessTable = {
   "chat.settings": { app: "yes", public_app: "yes" },
   "chat.configure": { app: "yes", public_app: "yes" },
   "chat.get": { app: "yes", public_app: "yes" },
+  "chat.activity": { app: "yes", public_app: "yes" },
   "chat.pending": { app: "yes", public_app: "yes" },
   "chat.delete": { app: "yes", public_app: "yes" },
   "chat.list": { app: "yes", public_app: "yes" },

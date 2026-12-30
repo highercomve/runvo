@@ -117,7 +117,8 @@ export const inputs = {
   // Below zero: that many lines before the end, so a long log opens at its end.
   "run.log": z.strictObject({ execution, from: z.int().min(-1000) }),
   "run.page": z.union([runPageFields.omit({ attempt: true }).required({ execution: true }), runPageFields.omit({ execution: true }).required({ attempt: true })]),
-  "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page }),
+  /** `words`: only those that hold them, also in what isn't sent. `one`: only this one, with everything in it. */
+  "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page, words: z.string().min(1).max(200).optional(), one: z.string().min(1).optional() }),
   "run.given": z.union([z.strictObject({ attempt: id<"attempt">(), id: run }), z.strictObject({ id: run, step: stepName })]),
   "run.files": z.strictObject({ id: run }),
   "inbox.list": z.strictObject({ ...perProject, focus: ask.optional(), group: ask.optional() }),
@@ -247,6 +248,7 @@ export const inputs = {
   "chat.settings": z.strictObject({}),
   "chat.configure": z.strictObject({ agent: z.enum(["claude", "codex"]), model: z.string().min(1), effort: z.string().min(1).optional() }),
   "chat.get": z.strictObject({ id: conversation }),
+  "chat.activity": z.strictObject({ id: conversation, message: z.string().min(1), activity: z.string().min(1) }),
   "chat.pending": z.strictObject({ id: conversation, message: z.string().min(1), action: z.enum(["send", "remove"]) }),
   "chat.delete": z.strictObject({ id: conversation }),
   "chat.list": z.strictObject(page),

@@ -1,6 +1,6 @@
 import type { MainAgent, Message, OpenConversation } from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
-import type { ConversationId, LoginId, ModelChoice, Problem, Result } from "@runvo/core";
+import { type ConversationId, type LoginId, type ModelChoice, type Problem, type Result, refuse } from "@runvo/core";
 import { box } from "./box";
 import type { ChatScreen, Screen } from "./interfaces";
 import { showHiddenChars } from "./text";
@@ -41,7 +41,15 @@ export function openChat(client: Client, id?: ConversationId): ChatScreen {
   let stopping = false;
   let confirmDelete = false;
   let problems: Problem[] = [];
+  let readAt: number | undefined;
+  let ahead = 0;
   function read() {
+    const open = detail?.now();
+    // Asked again, and not only added to: then its clock is as fresh as this moment.
+    if (open?.is === "ready" && open.value.now !== readAt) {
+      readAt = open.value.now;
+      ahead = readAt - Date.now();
+    }
     const chat = settings.now();
     const selection = chat.is === "ready" ? chat.value : undefined;
     const login = active(selection);
@@ -68,6 +76,7 @@ export function openChat(client: Client, id?: ConversationId): ChatScreen {
       stopping,
       confirmDelete,
       problems,
+      ahead,
     };
   }
   const state = box(read());
@@ -97,6 +106,7 @@ export function openChat(client: Client, id?: ConversationId): ChatScreen {
       settings.close();
       status.close();
     },
+    whole: (message, activity) => (id ? client.call("chat.activity", { id, message, activity }) : Promise.resolve(refuse("not_found", "This is no longer there."))),
     type(text) {
       draft = text;
       update();
