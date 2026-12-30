@@ -314,8 +314,12 @@ test("an agent manages a project, schedule, run and conversation over MCP on the
     const scopedSetup = await post(scoped, "project.setup", { project: project.id });
     expect(scopedSetup).toMatchObject({ ok: true, value: { choices: { modelList: "building" }, options: { modelLists: [], connections: [] } } });
     expect(JSON.stringify(scopedSetup).includes("Installation models")).toBe(false);
+    // A short value stands in many answers by chance: it must not lock out every program.
+    expect((await services.door.handle(page, "secret.save", { name: "ENVIRONMENT", value: "test" }, id<"request">().parse(clock.newId()))).ok).toBe(true);
+    expect((await read("project.setup", { project: project.id })).choices).toBeDefined();
+    expect((await change("project.save", { name: "A test project" })).id).toBeDefined();
     const unsafe = { project: project.id, yaml: `${yaml}# ${marker}\n` };
-    await reject("pipeline.save", unsafe, "Keep credential values in Runvo");
+    await reject("pipeline.save", unsafe, "INSTALLATION_CREDENTIAL");
     expect(await post(key, "pipeline.propose", { ...unsafe, why: "Try a comment" })).toMatchObject({ ok: false });
     const ownerSaved = await services.door.handle(page, "pipeline.save", unsafe, id<"request">().parse(clock.newId()));
     if (!ownerSaved.ok) throw new Error("Owner could not save pipeline.");

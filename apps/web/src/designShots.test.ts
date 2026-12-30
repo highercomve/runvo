@@ -14,8 +14,7 @@ test("shots captures the same built app and fixture twice", async () => {
       if (code) throw new Error(stdout + stderr);
       return out;
     };
-    const a = await capture("a");
-    const b = await capture("b");
+    const [a, b] = await Promise.all([capture("a"), capture("b")]);
     const first = await Bun.file(join(a, "shots.json")).json();
     const second = await Bun.file(join(b, "shots.json")).json();
     expect(first.missing).toEqual([]);
