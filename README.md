@@ -49,7 +49,42 @@ Tailscale gives Runvo a private address that only your own devices can open. It 
 
 If it doesn't open, see [Private address with Tailscale](#private-address-with-tailscale).
 
-### 4. If you want more
+### 4. Use the desktop app
+
+The desktop app is optional. It is a window around the same pages, with a tray icon and notifications of your system. Everything also works in the browser. It has been tried on Linux (x64) so far.
+
+You need [Bun](https://bun.sh) and these system packages:
+
+| System | Packages |
+|---|---|
+| Debian, Ubuntu | `libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libnotify-bin libglib2.0-bin` |
+| Arch | `webkit2gtk-4.1 libayatana-appindicator libnotify glib2` |
+
+1. Install Hutch, the tool that builds the app. Then open a new terminal.
+
+   ```sh
+   curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh -s -- --version 0.31.0
+   ```
+
+2. Build the app in the `runvo` folder:
+
+   ```sh
+   bun install
+   cd apps/desktop
+   hutch electrobun build --env=dev
+   ```
+
+3. Open it. `RUNVO_FOLDER` is the folder where you ran `./setup`:
+
+   ```sh
+   RUNVO_FOLDER=~/runvo build/dev-linux-x64/Runvo-dev/bin/launcher
+   ```
+
+If Runvo isn't running yet, the app starts it. Closing the window leaves the icon in the tray, with **Open Runvo**, **Quit** and **Stop Runvo and quit**. After **Quit**, Runvo goes on running, so your phone and your schedules still work.
+
+For notifications, sign in and choose **Inbox → Notifications → Turn on**. To open a Runvo on another computer, give its address instead of a folder: `RUNVO_ADDRESS=https://runvo.<your network>.ts.net`. After an update of Runvo, build the app again. More is in [apps/desktop](apps/desktop/README.md).
+
+### 5. If you want more
 
 - **Start pipelines from GitHub or GitLab:** `./hooks on` opens a public address for their messages only. See [Start pipelines from GitHub](#start-pipelines-from-github).
 - **Use Runvo in the terminal**, or let Claude Code, Codex and Antigravity use it: see [Use the command line](#use-the-command-line).
