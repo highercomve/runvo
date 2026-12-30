@@ -612,23 +612,6 @@ test("every offered operation dispatches through the Door for a full key and che
   }
 });
 
-test("repeating a confirmed deletion still returns its first answer after the row is gone", async () => {
-  const { door, owner, visitor, store, audit } = await start();
-  const app = visitor(owner);
-  const key: Visitor = {
-    ...app,
-    session: undefined,
-    caller: { actor: { user: owner }, entry: "cli", key: { id, name: "Cleanup", may: "use_everything", projects: "all" } },
-    operation: { confirm: "review" },
-  };
-  store.change((tx) => tx.table("skills").add({ id, name: "review", description: "Review changes", revision: id, on: true }));
-  const first = await door.handle(key, "skill.delete", { id }, request(1));
-  expect(first).toEqual(ok(null));
-  expect(store.read((tx) => tx.table("skills").get(id))).toBeUndefined();
-  expect(await door.handle(key, "skill.delete", { id }, request(1))).toEqual(first);
-  expect(audit().filter(({ action, allowed }) => action === "skill.delete" && allowed)).toHaveLength(1);
-});
-
 test("Inbox changes require an app session and program handoffs point to the right list", async () => {
   const { door, visitor, owner } = await start();
   const app = visitor(owner);
@@ -645,4 +628,21 @@ test("Inbox changes require an app session and program handoffs point to the rig
     expect(await door.handle(cli, action, good[action], request(2))).toMatchObject({ ok: false, problems: [{ code: "not_allowed", url: path }] });
     expect(code(await door.handle(app, action, good[action], request(action === "inbox.ignore" ? 3 : 4)))).toBe("ok");
   }
+});
+
+test("repeating a confirmed deletion still returns its first answer after the row is gone", async () => {
+  const { door, owner, visitor, store, audit } = await start();
+  const app = visitor(owner);
+  const key: Visitor = {
+    ...app,
+    session: undefined,
+    caller: { actor: { user: owner }, entry: "cli", key: { id, name: "Cleanup", may: "use_everything", projects: "all" } },
+    operation: { confirm: "review" },
+  };
+  store.change((tx) => tx.table("skills").add({ id, name: "review", description: "Review changes", revision: id, on: true }));
+  const first = await door.handle(key, "skill.delete", { id }, request(1));
+  expect(first).toEqual(ok(null));
+  expect(store.read((tx) => tx.table("skills").get(id))).toBeUndefined();
+  expect(await door.handle(key, "skill.delete", { id }, request(1))).toEqual(first);
+  expect(audit().filter(({ action, allowed }) => action === "skill.delete" && allowed)).toHaveLength(1);
 });

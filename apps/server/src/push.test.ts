@@ -507,23 +507,6 @@ test("a process killed immediately after the Inbox commit leaves the push job fo
   expect(f.remote.seen[0]?.message.path).toBe(`/inbox?ask=${saved?.id}`);
 });
 
-test("restarting after delivery but before saving its reply sends the same tag", async () => {
-  const f = await fixture();
-  const firstKey = takeValue(await f.call("notification.prepare", {})).publicKey;
-  const reply = Promise.withResolvers<number>();
-  f.remote.reply((_device, count) => (count === 1 ? reply.promise : 201));
-  f.ask("question");
-  f.work();
-  await f.saw(1);
-  await f.restart();
-  reply.resolve(201);
-  expect(takeValue(await f.call("notification.prepare", {})).publicKey).toBe(firstKey);
-  f.clock.pass(10_000);
-  f.work();
-  await f.saw(2);
-  expect(f.remote.seen[1]?.message).toEqual(f.remote.seen[0]?.message);
-});
-
 test("ignoring an existing unclear entry survives reopening SQLite and skips its pending notification", async () => {
   const f = await fixture();
   const { run, attempt } = f.launch('type: script, image: "alpine:3", run: echo hi');
@@ -546,4 +529,21 @@ test("ignoring an existing unclear entry survives reopening SQLite and skips its
   await f.saw(2);
   expect(f.remote.seen.map(({ message }) => message.path)).toEqual(expect.arrayContaining([`/runs/${run}`, `/inbox?ask=${f.store.read((tx) => tx.table("asks").find({ run: approval.run })[0]?.id)}`]));
   expect(f.remote.seen.some(({ message }) => message.path === `/inbox?ask=${id}`)).toBe(false);
+});
+
+test("restarting after delivery but before saving its reply sends the same tag", async () => {
+  const f = await fixture();
+  const firstKey = takeValue(await f.call("notification.prepare", {})).publicKey;
+  const reply = Promise.withResolvers<number>();
+  f.remote.reply((_device, count) => (count === 1 ? reply.promise : 201));
+  f.ask("question");
+  f.work();
+  await f.saw(1);
+  await f.restart();
+  reply.resolve(201);
+  expect(takeValue(await f.call("notification.prepare", {})).publicKey).toBe(firstKey);
+  f.clock.pass(10_000);
+  f.work();
+  await f.saw(2);
+  expect(f.remote.seen[1]?.message).toEqual(f.remote.seen[0]?.message);
 });

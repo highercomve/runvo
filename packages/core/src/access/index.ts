@@ -214,8 +214,8 @@ const entryOfSetupDenied = ({ entry, key }: Caller) => entry === "main_agent" ||
 
 /** For `run.press`, `fields` names the button. */
 function can(caller: Caller, action: Action, on: Subject): Verdict {
-  if (!isOwners(caller, on.owner)) return "no";
   if (caller.key && (action === "inbox.ignore" || action === "inbox.move_back")) return "no";
+  if (!isOwners(caller, on.owner)) return "no";
   if (caller.entry === "cli" && caller.key?.may === "use_everything") {
     const key = caller.key;
     if (operationCatalog[action].owner || key.pipelines) return "no";
