@@ -1727,6 +1727,10 @@ body {
     display: none;
   }
 }
+/* Somebody answers a question: nothing may lie over its buttons. */
+.chat-log-frame:has(.chat-log [id^="ask-"]:focus-within) .chat-newest {
+  display: none;
+}
 /* The browser brings what gets the focus clear of "Jump to the newest". */
 @container chat (min-height: 641px) {
   .chat-log {

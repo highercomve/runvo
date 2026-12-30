@@ -1082,9 +1082,20 @@ test.each([390, 1400])("chat runs stay with their turns and the active bar jumps
         await page.setViewportSize({ width, height: 740 });
         await box.blur();
         await browser(bar.getByRole("button", { name: /Field guide.*step 1 of 2/ })).toBeVisible();
-        const barBox = await bar.boundingBox();
-        expect((barBox?.y ?? 0) + (barBox?.height ?? 0)).toBeLessThanOrEqual((await box.boundingBox())?.y ?? 0);
-        expect((await jump.boundingBox())?.y).toBeLessThan(barBox?.y ?? 0);
+        // The higher window can already show the end. Further up there is always a way back.
+        await log.evaluate((node) => {
+          node.scrollTop = 0;
+        });
+        await browser(jump).toBeVisible();
+        // Measured in one go, once the page has its new height.
+        await browser
+          .poll(() =>
+            page.evaluate(() => {
+              const [newest, runs, draft] = [".chat-newest", ".chat-run-bar", ".chat-draft"].map((part) => document.querySelector(part)?.getBoundingClientRect());
+              return !!newest && !!runs && !!draft && newest.top < runs.top && runs.bottom <= draft.top;
+            }),
+          )
+          .toBe(true);
       }
       await jump.click();
       await browser(log.getByRole("link", { name: /^unknown/ })).toHaveCount(0);
@@ -1294,7 +1305,7 @@ test("a run chosen in the bar moves only the messages in a low window, and a lon
     expect(name.y + name.height).toBeGreaterThan(arrow.y);
   }));
 
-test.each([340, 432, 544])("a question chosen in the bar can be answered with %i px left and a long draft in the box", (height) =>
+test.each([340, 432, 544, 844])("a question chosen in the bar can be answered with %i px left and a long draft in the box", (height) =>
   withChat(
     390,
     async (page, world) => {
@@ -1342,6 +1353,7 @@ test.each([340, 432, 544])("a question chosen in the bar can be answered with %i
       await browser(toggle).toHaveAttribute("aria-expanded", "false");
       await toggle.tap();
       await bar.getByRole("button", { name: /Guide/ }).tap();
+      await browser(page.getByRole("button", { name: /Jump to the newest/ })).toBeHidden();
       expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(height === 340 ? 60 : 120);
       const send = await page.getByRole("button", { name: "Send", exact: true }).boundingBox();
       expect((send?.y ?? height) + (send?.height ?? 0)).toBeLessThanOrEqual(height);
