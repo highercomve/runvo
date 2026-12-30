@@ -4,5 +4,5 @@
     "target": "es2023", "lib": ["es2023", "dom", "dom.iterable"], "types": ["bun"], "module": "esnext", "moduleResolution": "bundler", "jsx": "react-jsx"
   },
   "include": ["packages", "apps", "deploy", "tests"],
-  "exclude": ["**/node_modules", "apps/desktop/src/index.ts", "apps/desktop/*.config.ts", "apps/desktop/.hutch", "apps/desktop/build", "apps/desktop/artifacts"]
+  "exclude": ["**/node_modules", "apps/desktop/src/index.ts", "apps/desktop/src/native-notifications.ts", "apps/desktop/*.config.ts", "apps/desktop/.hutch", "apps/desktop/build", "apps/desktop/artifacts"]
 }

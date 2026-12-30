@@ -163,3 +163,30 @@ test("proof visits the last page of a large comparison and catches a repeated pa
     }
   }
 });
+
+test.each([80, 300])("a proof of %i pull requests names every one of them and counts what is missing", async (many) => {
+  const commits = Array.from({ length: many }, (_, i) => ({ sha: (i === many - 1 ? target : (i + 1).toString(16).padStart(40, "0")) as string }));
+  const prs = new Map(
+    commits.map(({ sha }, i) => [
+      sha,
+      { number: i + 1, title: `Change ${i + 1} ${"with a long title ".repeat(8)}`, base: { ref: "main" }, head: { sha: "f" + sha.slice(1) }, merged_at: "2026-12-29", merge_commit_sha: sha },
+    ]),
+  );
+  const { output, error } = await script("proof", { FROM: from.slice(0, 12), TO: target, REHEARSAL: "from there passed" }, (path, query) => {
+    if (path.startsWith("compare/")) return { behind_by: 0, total_commits: many, commits: commits.slice((Number(query.get("page")) - 1) * 100, Number(query.get("page")) * 100) };
+    if (path === "commits/" + from.slice(0, 12)) return { sha: from };
+    const pulls = /^commits\/(\w+)\/pulls$/.exec(path);
+    if (pulls?.[1]) return [prs.get(pulls[1])];
+    const comments = /^issues\/(\d+)\/comments$/.exec(path);
+    if (comments)
+      return Number(comments[1]) === 1
+        ? []
+        : [{ id: 9, author_association: "OWNER", body: `## Validation: Does what was asked\n\n<!-- validated ${prs.get(commits[Number(comments[1]) - 1]?.sha ?? "")?.head.sha} -->` }];
+    return path.endsWith("/statuses") ? [{ context: "docker-tests", state: "success" }] : [];
+  });
+  expect(error).toBe("");
+  expect(output.length).toBeLessThanOrEqual(20_000);
+  for (let number = 1; number <= many; number++) expect(output).toMatch(new RegExp(`^#${number} .*— ${number === 1 ? "no validation" : "met"}, docker-tests: success$`, "m"));
+  expect(output).toContain("Not checked:\n- No Validation line for a pull request. (1: #1)");
+  expect(output).toContain("Rehearsal passed");
+});

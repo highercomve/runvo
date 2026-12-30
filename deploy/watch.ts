@@ -7,11 +7,13 @@ import { command, envOf, github, isSha, reader, repo, run, type Settings, sameBu
 import { cleanLab, type Rehearsal, rehearse } from "./rehearsal";
 
 const interval = 10_000;
+/** How long the three services may need to agree on their version after an update. */
+const CONFIRM = 10 * 60_000;
 const wait = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal });
 const root = resolve(import.meta.dir, "..");
 type Reader = Awaited<ReturnType<typeof reader>>;
 type Target = { run: string; commit: string };
-type Intent = Target & { pipeline: PipelineId; from: string; head: string; stage: "ready" | "started" };
+type Intent = Target & { pipeline: PipelineId; from: string; head: string; stage: "ready" | "started"; unsureSince?: number };
 type Outcome = Target & { success: boolean; words: string; reported?: true };
 type Lab = Rehearsal & { state: "working" | "success" | "failure"; published?: true; reason?: string };
 type Journal = { used: string[]; lab?: Lab; intent?: Intent; outcomes?: Outcome[] };
@@ -253,11 +255,16 @@ async function authorize(client: Reader, intent: Intent, draining = false) {
   await active(client, view, draining);
 }
 
-async function verify(root: string, settings: Settings, intent: Intent) {
+async function verify(root: string, settings: Settings, intent: Intent, persist: () => void) {
   let current: string;
   try {
     current = await installed(await reader(root, settings));
   } catch {
+    if (intent.unsureSince === undefined) {
+      intent.unsureSince = Date.now();
+      persist();
+    }
+    if (Date.now() - intent.unsureSince >= CONFIRM) throw Error("The server, runner and proxy did not all confirm the deployed commit within 10 minutes. About shows what each one runs.");
     log(root, intent, "Waiting for the server, runner and proxy to confirm the deployed commit. If they stay down, check ./start logs.");
     return false;
   }
@@ -275,7 +282,7 @@ async function continueDeploy(root: string, settings: Settings, journal: Journal
     if ((await command(root, ["flock", "-n", `${dir}/update.lock`, "true"])).code) return false;
     const phase = existsSync(`${dir}/update`) ? readFileSync(`${dir}/update`, "utf8").trim() : undefined;
     if (!phase && intent.stage === "started") {
-      if (!(await verify(root, settings, intent))) return false;
+      if (!(await verify(root, settings, intent, persist))) return false;
     } else {
       const head = await checkout(root);
       if (head !== intent.head && head !== intent.commit) throw Error("The checkout changed after approval.");
@@ -309,7 +316,7 @@ async function continueDeploy(root: string, settings: Settings, journal: Journal
         show: true,
       });
       if (existsSync(`${dir}/update`)) throw Error("The update left a checkpoint.");
-      if (!(await verify(root, settings, intent))) return false;
+      if (!(await verify(root, settings, intent, persist))) return false;
     }
     outcome(journal, intent, true, `Runvo deployed ${short(intent.commit)}. All three services agree.`, persist);
     return true;

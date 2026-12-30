@@ -15,7 +15,7 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
   const [keys, setKeys] = useState<{ is: "loading" } | { is: "failed"; problems: c.Problem[] } | { is: "ready"; value: KeyView[] }>({ is: "loading" });
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
   const [name, setName] = useState(prepare?.name ?? "");
-  const [may, setMay] = useState<c.KeyScope["may"]>(prepare?.may ?? "read");
+  const [may, setMay] = useState<Operations["person.make_key"]["in"]["may"]>(prepare?.may ?? "read");
   const [propose, setPropose] = useState(prepare?.propose ?? false);
   const [limitPipelines, setLimitPipelines] = useState(!!prepare?.pipelines?.length && prepare.may !== "use_everything");
   const [pipelines, setPipelines] = useState<PipelineView[]>([]);
@@ -322,7 +322,15 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
                   <div className="min-w-0 space-y-1">
                     <div className="font-semibold text-base break-words">{showHiddenChars(key.name)}</div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: "var(--muted)" }}>
-                      <span>{key.may === "use_everything" ? "Use everything" : key.may === "read_and_run" ? "Read and run" : "Read only"}</span>
+                      <span>
+                        {key.may === "desktop_notifications"
+                          ? "Desktop notifications only"
+                          : key.may === "use_everything"
+                            ? "Use everything"
+                            : key.may === "read_and_run"
+                              ? "Read and run"
+                              : "Read only"}
+                      </span>
                       <span>{key.projects === "all" ? "All projects" : key.projects.map(projectName).join(", ")}</span>
                       {key.pipelines ? (
                         <span>

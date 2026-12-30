@@ -53,6 +53,21 @@ test("webhook recovery needs no table beyond the schema through migration 036", 
   expect(tables.get()).toEqual({ count: 68 });
 });
 
+test("the desktop notification table retains only the newest 256 events", () => {
+  const file = fresh();
+  createStore(file, undefined, small);
+  using db = new Database(file);
+  const insert = db.prepare("INSERT INTO desktop_notifications (id, body) VALUES (?, ?)");
+  db.transaction(() => {
+    for (let index = 1; index <= 300; index++) insert.run(String(index).padStart(16, "0"), JSON.stringify({ user: "owner" }));
+  })();
+  expect(db.query("SELECT count(*) AS count, min(id) AS oldest, max(id) AS newest FROM desktop_notifications").get()).toEqual({
+    count: 256,
+    oldest: "0000000000000045",
+    newest: "0000000000000300",
+  });
+});
+
 test("a snapshot contains committed data and stays independent of later writes", async () => {
   const file = fresh();
   const backup = `${file}.backup`;

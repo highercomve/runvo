@@ -94,6 +94,46 @@ test("only who is signed in, or a key that may read, learns the versions", async
   for (const answer of seen) expect((await answer.text()) + JSON.stringify([...answer.headers])).not.toContain("7.6.");
 });
 
+test("the signed-in desktop can authorize a feed key, which cannot open any other HTTP API", async () => {
+  const id = realClock.newId();
+  const key = "runvo_" + realClock.secret();
+  const fingerprint = new Bun.CryptoHasher("sha256").update(key).digest("hex");
+  const enable = { id, on: true, fingerprint };
+  expect((await post("notification.desktop_switch", enable, { origin: "https://elsewhere.example" })).status).toBe(403);
+  expect((await post("notification.desktop_switch", enable, { cookie: "" })).status).toBe(401);
+  expect((await post("notification.desktop_switch", enable, { [CSRF_HEADER]: "wrong" })).status).toBe(403);
+  expect((await post("notification.desktop_switch", enable)).status).toBe(200);
+  const headers = { cookie: "", authorization: "Bearer " + key };
+  const reply = await get("/api/notification.desktop_read", headers);
+  expect(reply.headers.get("cache-control")).toBe("no-store");
+  expect(await reply.json()).toMatchObject({ ok: true, value: { messages: [] } });
+  for (const path of [LIVE_PATH, "/api/system.status", "/api/files/example", "/api/workspace/run/step", "/api/chat/files/example", "/api/terminals/example"]) {
+    expect((await get(path, headers)).status, path).toBe(403);
+  }
+  expect((await post("notification.desktop_switch", { id, on: false })).status).toBe(200);
+  expect((await get("/api/notification.desktop_read", headers)).status).toBe(403);
+});
+
+test("invalid bearer requests count once and the public feed throttles before looking up another key", async () => {
+  const isolated = makeServices({ store, files, logs, backend: own, clock, agents: fakeAgents, about, vault });
+  const settings = { address: "https://runvo.example", port: 0, hostname: "127.0.0.1" };
+  const inputs = { services: isolated, store, files, pages, clock, backend: own };
+  const local = await serve(inputs, { ...settings, listener: "private" });
+  const publicApp = await serve(inputs, { ...settings, listener: "public_app" });
+  const request = (port: number, path: string) => fetch(`http://127.0.0.1:${port}/api/${path}`, { headers: { authorization: "Bearer runvo_" + realClock.secret() } });
+  try {
+    for (let attempt = 0; attempt < 10; attempt++) expect((await request(local.port, "person.me")).status).toBe(401);
+    expect((await request(local.port, "person.me")).status).toBe(403);
+    clock.pass(16 * 60_000);
+    for (let attempt = 0; attempt < 11; attempt++) expect((await request(publicApp.port, "person.me")).status).toBe(401);
+    for (let attempt = 0; attempt < 10; attempt++) expect((await request(publicApp.port, "notification.desktop_read")).status).toBe(401);
+    expect((await request(publicApp.port, "notification.desktop_read")).status).toBe(503);
+  } finally {
+    local.stop();
+    publicApp.stop();
+  }
+});
+
 test("what isn't built says so", async () => {
   expect(await call("system.backup", {})).toMatchObject({ problems: [{ code: "unavailable" }] });
   expect((await get("/api/nothing.here")).status).toBe(404);

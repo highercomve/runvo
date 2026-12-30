@@ -397,7 +397,7 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
   const mask = maskRunText(tx, vault, run.id);
   const safeInputs = maskInputs(inputs, mask);
   const showRepair = run.trust === "trusted" && run.state !== "queued" && !executions.some((row) => row.explanation && !row.cleaned);
-  const buttons = runRules.buttons(run.facts);
+  const buttons = runButtons(run);
   const space = spaceToFree(tx, clock.now(), run.id);
   const steps = compiled.steps.map((entry) => {
     const view = stepView(tx, entry, run, executions, asks, users, mask, agents);
@@ -432,12 +432,18 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
     ...(run.commit && { commit: mask(run.commit) }),
     steps,
     ...(groups && { groups }),
-    // A new run isn't a change of this one, so the rules don't know this button.
-    buttons: [...buttons, ...(unfinished(run.state) || run.facts.spaceReleasedAt !== undefined ? [] : [{ name: "restart_run" as const, runsAgain: [] }])],
+    buttons,
     ...(space.ok && space.value.runs > 0 && { canFreeSpace: true }),
     ...(run.spaceFreedAt !== undefined ? { spaceFreedAt: run.spaceFreedAt } : run.facts.spaceReleasedAt !== undefined && !run.spaceCleanupEnded ? { spaceCleanupPending: true } : {}),
     basis: String(basis),
   };
+}
+
+export function runButtons(run: Run) {
+  const buttons = runRules.buttons(run.facts).filter(({ name }) => run.trust !== "run_as_trusted" || name !== "restart_step");
+  // A new run isn't a change of this one, so the rules don't know this button.
+  if (run.trust !== "run_as_trusted" && !unfinished(run.state) && run.facts.spaceReleasedAt === undefined) buttons.push({ name: "restart_run", runsAgain: [] });
+  return buttons;
 }
 
 export function previewOf(name: string): "text" | "image" | "none" {

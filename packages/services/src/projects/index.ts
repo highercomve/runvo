@@ -1,5 +1,6 @@
 import { footerProblem, ok, type ProjectId, type RunState, refuse, validFooter } from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
+import { openInInbox } from "../inbox/ignored";
 import type { Make, Projects } from "../interfaces";
 import { stopLearning } from "../knowledge/learner";
 import { allowsPipeline, allowsProject } from "../people";
@@ -43,8 +44,9 @@ export const makeProjects: Make<Projects> = (ports, all) => {
       asks: tx
         .table("asks")
         .find({ project: id, state: "open" })
-        .filter(({ run }) => {
-          const found = run && tx.table("runs").get(run);
+        .filter((ask) => {
+          if (!openInInbox(tx, ask)) return false;
+          const found = ask.run && tx.table("runs").get(ask.run);
           return !pipelines || (found && pipelines.includes(found.pipeline));
         }).length,
     };

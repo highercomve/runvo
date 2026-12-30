@@ -2421,7 +2421,7 @@ test("restarting outside steps and runs opens the same commit for a new owner de
       const result = await launch(spec);
       if (spec.kind === "script") {
         scripts.push(spec);
-        backend.end(spec.execution, { success: scripts.length > 1, output: "outside details" });
+        backend.end(spec.execution, "unknown");
       }
       return result;
     };
@@ -2455,7 +2455,7 @@ test("restarting outside steps and runs opens the same commit for a new owner de
       const repeat = value(await press("resume_step", first.basis));
       expect(repeat.review).toBe(step.review);
       await approve(step.review);
-      await waitFor(2);
+      await waitFor(2, "failed");
       const restartStep = value(await press("restart_step", (await view()).basis)).review;
       if (!restartStep) throw new Error("Restarting a step needs review.");
       value(await f.services.door.handle(f.visitor, "trigger.decide_text", { id: restartStep }, f.req()));
@@ -2477,8 +2477,13 @@ test("restarting outside steps and runs opens the same commit for a new owner de
       const again = value(await press("restart_run", (await view()).basis));
       if (!again.review) throw new Error("A run restart needs a review.");
       expect(f.runs()).toHaveLength(1);
+      const inbox = async (ignored: boolean) => value(await f.services.inbox["inbox.list"](f.who, { ignored }, f.req())).items;
+      expect(await inbox(false)).toEqual(expect.arrayContaining([expect.objectContaining({ run: run.id, kind: "unclear" })]));
       await approve(again.review);
       expect(f.runs()).toHaveLength(2);
+      const newRun = f.runs().find(({ id }) => id !== run.id);
+      expect((await inbox(false)).some((entry) => entry.run === run.id)).toBe(false);
+      expect(await inbox(true)).toMatchObject([{ run: run.id, ignored: { startedAgain: newRun?.id } }]);
       expect(f.runs().every(({ trust, commit: head }) => trust === "untrusted" && head === commit(23))).toBe(true);
       expect(scripts[0]).toMatchObject({ hosts: [], tools: [], secrets: [] });
       expect(f.store.read((tx) => tx.table("knowledge_items").find())).toEqual([]);

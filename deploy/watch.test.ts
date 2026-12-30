@@ -449,6 +449,24 @@ test("a finished update waits for Runvo and then the runner, even after a crash"
     expect(lab.calls().filter((line) => line === "update")).toHaveLength(1);
   }));
 
+test("a service that keeps another version ends the waiting with a reason after 10 minutes", () =>
+  fixture(async (lab) => {
+    lab.cut = "after";
+    expect((await lab.tick()).code).not.toBe(0);
+    lab.cut = "";
+    lab.unknown = true;
+    await lab.tick();
+    await lab.tick();
+    expect(lab.journal()).toContain('"intent"');
+    const journal = JSON.parse(lab.journal());
+    journal.intent.unsureSince -= 10 * 60_000;
+    lab.file(".runvo/deployer-state.json", JSON.stringify(journal));
+    expect((await lab.tick()).code).toBe(0);
+    expect(lab.journal()).not.toContain('"intent"');
+    expect(lab.log()).toContain("did not all confirm the deployed commit within 10 minutes");
+    expect(lab.calls().filter((line) => line === "update")).toHaveLength(1);
+  }));
+
 test("an approval works if the GitHub write was accepted before the watcher could save its reply", () =>
   fixture(async (lab) => {
     lab.file(".runvo/deployer-state.json", JSON.stringify({ used: [], lab: { run: id, from, commit, state: "success" } }));

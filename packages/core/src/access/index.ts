@@ -50,6 +50,8 @@ const table: AccessTable = {
   "run.given": read,
   "run.files": read,
   "inbox.list": { ...read, ...bots },
+  "inbox.ignore": inApp,
+  "inbox.move_back": inApp,
   "inbox.get": { ...read, ...bots },
   "inbox.answer": { ...owner, ...bots, email_link: "yes" },
   "inbox.permit": { ...owner, ...bots },
@@ -161,6 +163,9 @@ const table: AccessTable = {
   "notification.prepare": owner,
   "notification.enable": owner,
   "notification.disable": owner,
+  "notification.desktop_status": owner,
+  "notification.desktop_switch": owner,
+  "notification.desktop_read": {},
   "notification.test": owner,
   "person.set_up": { app: "yes" },
   "person.me": { ...owner, cli: "yes" },
@@ -212,7 +217,11 @@ const entryOfSetupDenied = ({ entry, key }: Caller) => entry === "main_agent" ||
 
 /** For `run.press`, `fields` names the button. */
 function can(caller: Caller, action: Action, on: Subject): Verdict {
+  if (caller.key && (action === "inbox.ignore" || action === "inbox.move_back")) return "no";
   if (!isOwners(caller, on.owner)) return "no";
+  if (caller.key?.may === "desktop_notifications" || action === "notification.desktop_read") {
+    return caller.entry === "cli" && caller.key?.may === "desktop_notifications" && action === "notification.desktop_read" ? "yes" : "no";
+  }
   if (caller.entry === "cli" && caller.key?.may === "use_everything") {
     const key = caller.key;
     if (operationCatalog[action].owner || key.pipelines) return "no";

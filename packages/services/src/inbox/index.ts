@@ -7,8 +7,10 @@ import { telegramChange } from "../notifications/telegram/decisions";
 import { telegramClosed } from "../notifications/telegram/messages";
 import { pickAfterQuota, refreshQuotaChoice } from "../runs/modelPick";
 import { queueAgain } from "../runs/queue";
-import { runNameFor } from "../runs/view";
+import { runButtons, runNameFor } from "../runs/view";
 import { eventLifetime, openTextReview, reviewSummary } from "../triggers/text-review";
+
+import { canIgnore, changeIgnored, openInInbox, unclearAttempt, unclearText } from "./ignored";
 
 const PAGE = 50;
 /** Characters of a question in a list. */
@@ -17,8 +19,39 @@ const LISTED = 500;
 type Kind = Row<"asks">["kind"];
 type Answer = Extract<AgentEvent, { ask: unknown }>;
 
+function unclearGuidance(ask: Row<"asks">, run: Row<"runs">) {
+  const attempt = unclearAttempt(run, ask);
+  const buttons = runButtons(run).filter(({ step }) => !step || step === ask.step);
+  const offers = (name: (typeof buttons)[number]["name"]) => buttons.some((button) => button.name === name);
+  const answerInDoubt = attempt?.agent?.messages.some(({ state }) => state === "in_doubt");
+  const runAnswerInDoubt =
+    answerInDoubt ||
+    (offers("resume_run") &&
+      run.facts.compiled.steps.some(({ step }) => {
+        const latest = run.facts.attempts.findLast((item) => item.step === step.id);
+        return latest?.state === "lost" && latest.agent?.messages.some(({ state }) => state === "in_doubt");
+      }));
+  const offersAnswerChoice = answerInDoubt && (offers("resume_step") || offers("resume_run"));
+  return [
+    unclearText(!!attempt?.agent),
+    offers("stop_run") && "Stop run stops the run and its active steps.",
+    offers("stop_step") && `Stop ${ask.step} stops this step.`,
+    offers("resume_run") && !runAnswerInDoubt && "Resume run goes on with the saved files and may run steps again.",
+    offers("resume_step") && !answerInDoubt && (attempt?.agent ? `Resume ${ask.step} goes on with the saved files.` : `Resume ${ask.step} uses the saved files and may run the step again.`),
+    offersAnswerChoice && "Send my answer again goes on with the saved files and sends your answer again.",
+    offersAnswerChoice && "Go on without it goes on with the saved files without sending your answer again.",
+    offers("restart_step") && `Restart ${ask.step} does the step again from the beginning.`,
+    offers("restart_run") && "Restart run starts a new run from the beginning.",
+    offers("continue_anyway") && `Continue anyway without ${ask.step} lets later steps go on.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export const makeInbox: Make<Inbox> = (ports, all) => {
   const { store, clock, agents, vault } = ports;
+  const canChange = (who: Caller, action: "inbox.ignore" | "inbox.move_back", owner: Row<"users">["id"]) => !who.key && "user" in who.actor && accessRules.can(who, action, { owner }) === "yes";
+
   /** The first valid answer counts. It becomes a message for the agent in the same transaction. */
   function answer(who: Caller, action: Action, ask: AskId, kinds: Kind[], request: RequestId, event: Exclude<Answer, { is: "decision_taken" }>, basis?: string): Result<null> {
     if (who.entry === "telegram") reached("server.telegram_before_answer");
@@ -91,39 +124,86 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       telegramClosed(tx, clock, id);
       tx.events.add({ at: clock.now(), about: { ...(row.run && { run: row.run }), ...(row.project && { project: row.project }) }, is: "asks", data: null });
     },
-    async "inbox.list"(who, { project, next, focus, group }) {
+    async "inbox.ignore"(who, { ids }) {
+      return store.change((tx) => {
+        const owner = tx.table("users").find()[0]?.id;
+        if (!owner || !canChange(who, "inbox.ignore", owner)) return refuse("not_allowed", "Only the owner can ignore Inbox entries.");
+        const entries = [];
+        const token = clock.newId();
+        for (const id of new Set(ids)) {
+          const ask = tx.table("asks").get(id);
+          const run = ask?.run ? tx.table("runs").get(ask.run) : undefined;
+          if (!ask?.mayAnswer.includes(owner) || !canIgnore(ask, run)) continue;
+          changeIgnored(tx, clock, ask, { token, at: clock.now() });
+          entries.push({ id, token });
+        }
+        return ok(entries);
+      });
+    },
+    async "inbox.move_back"(who, { entries }) {
+      return store.change((tx) => {
+        const owner = tx.table("users").find()[0]?.id;
+        if (!owner || !canChange(who, "inbox.move_back", owner)) return refuse("not_allowed", "Only the owner can move Inbox entries back.");
+        const moved = [];
+        for (const { id, token } of entries) {
+          const ask = tx.table("asks").get(id);
+          const run = ask?.run ? tx.table("runs").get(ask.run) : undefined;
+          if (!ask?.mayAnswer.includes(owner) || ask.ignored?.token !== token || !run || !unclearAttempt(run, ask)) continue;
+          changeIgnored(tx, clock, ask, undefined);
+          moved.push(id);
+        }
+        return ok(moved);
+      });
+    },
+    async "inbox.list"(who, { project, next, focus, group, ignored }) {
       return ok(
         store.read((tx) => {
           const owner = tx.table("users").find()[0]?.id;
           if (!owner || accessRules.can(who, "inbox.list", { owner, project }) !== "yes") return { items: [] };
-          if (who.entry === "main_agent") {
-            const items = tx
-              .table("asks")
-              .find({ state: "open", ...(project && { project }) }, { limit: PAGE + 1, ...(next && { next }) })
-              .filter((ask) => ask.mayAnswer.includes(owner) && notificationRules.waits(ask.state, ask.until, clock.now()))
-              .map(({ id, run, kind, step, until }) => ({ id, run, kind, step, until, title: "Owner decision", text: "The owner can decide in the Inbox.", basis: "" }));
-            return { items: items.slice(0, PAGE), ...(items.length > PAGE && { next: items[PAGE - 1]?.id }) };
-          }
+          const main = who.entry === "main_agent";
+          const app = canChange(who, "inbox.ignore", owner);
+          if (ignored && !app && !main) return { items: [] };
+          const runOf = (row: Row<"asks">) => (row.run ? tx.table("runs").get(row.run) : undefined);
+          const visible = (row: Row<"asks">) => {
+            if (!ignored) return openInInbox(tx, row);
+            const run = row.ignored && runOf(row);
+            return !!run && unclearAttempt(run, row) !== undefined;
+          };
           const maySee = (row: Row<"asks">) => {
+            if (main) return row.mayAnswer.includes(owner) && notificationRules.waits(row.state, row.until, clock.now());
             if (!("user" in who.actor) || !row.mayAnswer.includes(who.actor.user)) return false;
             if (who.key?.may !== "use_everything") return true;
             const run = row.run && tx.table("runs").get(row.run);
             const scope = run ? run.project : row.project;
             return (!row.run || run?.trust === "trusted") && (!project || project === scope) && (who.key.projects === "all" || (scope !== undefined && who.key.projects.includes(scope)));
           };
-          const rows: Row<"asks">[] = [];
+          const show = (row: Row<"asks">) => maySee(row) && visible(row);
+          const asks = tx.table("asks");
           const where = { state: "open" as const, ...(project && who.key?.may !== "use_everything" && { project }) };
-          let cursor = next;
-          while (rows.length <= PAGE) {
-            const batch = tx.table("asks").find(where, { limit: PAGE + 1, next: cursor });
-            rows.push(...batch.filter(maySee));
-            if (batch.length <= PAGE) break;
-            cursor = batch.at(-1)?.id;
+          const rows: Row<"asks">[] = [];
+          let openCount = 0;
+          if (ignored) {
+            rows.push(...asks.find(where).filter(show));
+            rows.sort((a, b) => (b.ignored?.at ?? 0) - (a.ignored?.at ?? 0) || (b.ignored?.token ?? "").localeCompare(a.ignored?.token ?? ""));
+          } else {
+            // Count with the same visibility rules, keeping only one page of entries.
+            const limit = PAGE + 1;
+            let cursor = app ? undefined : next;
+            for (;;) {
+              const batch = asks.find(where, { limit, next: cursor });
+              for (const row of batch) {
+                if (!show(row)) continue;
+                openCount++;
+                if (rows.length < limit && (!next || row.id < next)) rows.push(row);
+              }
+              if (batch.length < limit || (!app && rows.length === limit)) break;
+              cursor = batch.at(-1)?.id;
+            }
           }
-          const page = rows.slice(0, PAGE);
-          const target = focus && !next ? tx.table("asks").get(focus) : undefined;
+          const page = ignored ? rows : rows.slice(0, PAGE);
+          const target = !ignored && focus && !next ? tx.table("asks").get(focus) : undefined;
           // The first request still identifies the step after someone answers it.
-          const anchor = group && !next ? tx.table("asks").get(group) : undefined;
+          const anchor = !ignored && group && !next ? tx.table("asks").get(group) : undefined;
           const groupRun = anchor?.run ? tx.table("runs").get(anchor.run) : undefined;
           const stepOf = (row: Row<"asks">) => row.step ?? groupRun?.facts.attempts.find((attempt) => attempt.id === row.attempt)?.step;
           const step = anchor && stepOf(anchor);
@@ -132,38 +212,65 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
               ? tx
                   .table("asks")
                   .find({ ...where, run: groupRun.id })
-                  .filter((row) => maySee(row) && stepOf(row) === step && notificationRules.waits(row.state, row.until, clock.now()))
-              : target?.state === "open" && (!where.project || target.project === where.project) && maySee(target)
+                  .filter((row) => show(row) && stepOf(row) === step && notificationRules.waits(row.state, row.until, clock.now()))
+              : target?.state === "open" && (!where.project || target.project === where.project) && show(target)
                 ? [target]
                 : [];
           const first = new Set(prioritized.map((row) => row.id));
           const shown = [...prioritized, ...page.filter((row) => !first.has(row.id))];
+          const last = !ignored && rows.length > PAGE ? page.at(-1)?.id : undefined;
+          if (main) {
+            return {
+              items: shown.map((row) => {
+                const { id, run, kind, step, until, ignored } = row;
+                return {
+                  id,
+                  run,
+                  kind,
+                  step,
+                  until,
+                  ...(ignored && { ignored: { token: ignored.token } }),
+                  ...(canIgnore(row, runOf(row)) && { canIgnore: true as const }),
+                  title: "Owner decision",
+                  text: "The owner can decide in the Inbox.",
+                  basis: "",
+                };
+              }),
+              ...(last && { next: last }),
+            };
+          }
           const names = new Map<RunId, string>();
           for (const { run: id } of shown) {
             const run = id && !names.has(id) && tx.table("runs").get(id);
             if (run) names.set(run.id, runNameFor(who, tx, run, vault));
           }
-          const items = shown.map(({ id, run, attempt, step, kind, title, text, choices, until, basis, tool }) => ({
-            id,
-            ...(run && { run, runName: names.get(run) }),
-            ...(step && { step }),
-            kind,
-            ...(kind === "quota_switch" &&
-              run &&
-              tx
-                .table("runs")
-                .get(run)
-                ?.facts.attempts.some((item) => item.id === attempt && item.state === "lost") && { waitLeavesUnclear: true as const }),
-            ...(tool && { tool }),
-            title,
-            text: text.length > LISTED ? `${text.slice(0, LISTED)}…` : text,
-            ...(choices && { choices }),
-            ...(until !== undefined && { until }),
-            basis,
-          }));
-          const last = rows.length > PAGE ? page.at(-1)?.id : undefined;
+          const items = shown.map((row) => {
+            const { id, run, attempt, step, kind, title, text, choices, until, basis, tool, ignored } = row;
+            const linked = runOf(row);
+            const ignore = app && canIgnore(row, linked);
+            return {
+              id,
+              ...(ignore && { canIgnore: true as const }),
+              ...(ignored && { ignored: { token: ignored.token, startedAgain: ignored.startedAgain } }),
+              ...(run && { run, runName: names.get(run) }),
+              ...(step && { step }),
+              kind,
+              ...(kind === "quota_switch" &&
+                run &&
+                tx
+                  .table("runs")
+                  .get(run)
+                  ?.facts.attempts.some((item) => item.id === attempt && item.state === "lost") && { waitLeavesUnclear: true as const }),
+              ...(tool && { tool }),
+              title,
+              text: kind === "unclear" && linked ? unclearGuidance(row, linked) : text.length > LISTED ? `${text.slice(0, LISTED)}…` : text,
+              ...(choices && { choices }),
+              ...(until !== undefined && { until }),
+              basis,
+            };
+          });
           const textReviews =
-            !who.key && (who.entry === "app" || who.entry === "public_app") && !next && !focus && !group
+            app && !ignored && !next && !focus && !group
               ? tx
                   .table("start_requests")
                   .find({ state: "held" })
@@ -180,7 +287,14 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
               .find({ state: "held" })
               .filter((row) => row.outside?.overflow && row.at + eventLifetime > clock.now() && (!project || tx.table("pipelines").get(row.pipeline)?.project === project)).length;
           const openSecretRequests = textReviews && !project ? openSecretCount(tx, undefined, clock.now()) : 0;
-          return { items, ...(last && { next: last }), ...(textReviews?.length && { textReviews }), ...(outsideOverflow && { outsideOverflow }), ...(openSecretRequests && { openSecretRequests }) };
+          return {
+            items,
+            ...(app && !ignored && openCount > items.length && { openCount }),
+            ...(last && { next: last }),
+            ...(textReviews?.length && { textReviews }),
+            ...(outsideOverflow && { outsideOverflow }),
+            ...(openSecretRequests && { openSecretRequests }),
+          };
         }),
       );
     },

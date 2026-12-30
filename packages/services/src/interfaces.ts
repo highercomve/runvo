@@ -31,6 +31,7 @@ export interface Pipelines extends Handles<"pipeline"> {
   compiled(id: c.PipelineId, version?: number): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }
 export type StartRequest = {
+  restartOf?: c.RunId;
   idea?: c.KnowledgeId;
   eventCheckout?: { repo: string; commit?: string; repositoryId: c.ProviderId };
   pipeline: c.PipelineId;
@@ -175,7 +176,7 @@ export interface People extends Handles<"person"> {
   /** Who a cookie belongs to on this listener. Also checks the CSRF value of a write. */
   callerOf(proof: { cookie?: string; csrf?: string; write: boolean }, listener: Listener): c.Result<c.Caller>;
   /** Who a CLI key (`Authorization: Bearer`) belongs to. Never on the public address. Wrong keys are limited per address, apart from passwords. */
-  callerByKey(key: string, listener: Listener, address: string): c.Result<c.Caller>;
+  callerByKey(key: string, listener: Listener, address: string, desktopFeed?: boolean): c.Result<c.Caller>;
   /** The answer of `person.sign_in` and `person.set_up` is only "ok"; the web layer sets this cookie. */
   open(proof: Operations["person.sign_in"]["in"] | Operations["person.set_up"]["in"], listener: Listener, address: string): Promise<c.Result<{ cookie: string; until: c.Time }>>;
   close(cookie: string, device?: string): void;

@@ -356,6 +356,7 @@ describe("backup format, verification and restore", () => {
         tx.table("telegram_messages").add({ id: "notice", generation: "original", at: 1000, text: "Run failed" });
         tx.table("push_subscriptions").add({ id: "sub-1", user: subscriber, session: "sess-1", device: "device-1", endpoint: "https://push.apple.com/endpoint", p256dh: "public", auth: "fixture" });
         tx.table("push_batches").add({ id: "batch-1", user: subscriber, nextAt: 3000, pending: [{ test: "sub-1" }] });
+        tx.table("desktop_notifications").add({ id: "0000000000000001", user: subscriber, item: { backup: "Backup needs attention" } });
         tx.jobs.add({ key: "push:batch-1", job: { do: "push", batch: "batch-1" } });
         tx.table("api_keys").add({ id: "key-1", user: "u1" as never, name: "cli", hash: "h", may: "read", projects: "all", createdAt: 1000 });
         tx.table("logins").add({ id: "login-1" as never, agent: "claude", folder: "folder of a login", account: "me@example.com" });
@@ -460,6 +461,7 @@ describe("backup format, verification and restore", () => {
       expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM settings WHERE id = 'standby'").get()?.body ?? "{}").value.originals).toEqual(["orig-1"]);
       expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM settings WHERE id IN ('locked', 'update')").get()?.c).toBe(0);
       expect(checkDb1.query("SELECT count(*) AS count FROM push_batches").get()).toEqual({ count: 0 });
+      expect(checkDb1.query("SELECT count(*) AS count FROM desktop_notifications").get()).toEqual({ count: 0 });
       expect(checkDb1.query("SELECT json_extract(body, '$.session') AS session FROM push_subscriptions").get()).toEqual({ session: "" });
       expect(checkDb1.query("SELECT json_extract(body, '$.value.sealed') AS sealed FROM settings WHERE id = 'push_vapid'").get()).toEqual({ sealed: "sealed-vapid" });
       expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM telegram_bot").get()?.body ?? "{}")).toEqual({

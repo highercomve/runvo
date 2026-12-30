@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
 import { inputs } from "@runvo/api";
 import type { Action } from "@runvo/core";
-import type { ReadTx, Row, Tables } from "@runvo/ports";
+import type { ReadTx, Row, Tables, Vault } from "@runvo/ports";
+import { canIgnore, unclearAttempt } from "../inbox/ignored";
+import { ownerOf } from "../people";
 import { savedInputsOf } from "../pipelines";
+import { runNameFor } from "../runs/view";
 
 function byId<K extends keyof Tables>(tx: ReadTx, table: K, value: unknown): Row<K> | undefined {
   return typeof value === "string" ? tx.table(table).get(value as Row<K>["id"]) : undefined;
 }
 
 /** Keep only a fingerprint of the values this operation depends on. */
-export function basisOf(tx: ReadTx, action: Action, input: object) {
+export function basisOf(tx: ReadTx, action: Action, input: object, vault?: Vault) {
   const fields = new Map(Object.entries(input));
   const id = fields.get("id");
   const name = fields.get("name");
@@ -20,6 +23,23 @@ export function basisOf(tx: ReadTx, action: Action, input: object) {
   let observed: unknown = [project?.id, project?.removedAt];
   const namespace = action.split(".")[0];
   switch (namespace) {
+    case "inbox": {
+      const entries = action === "inbox.ignore" ? inputs[action].parse(input).ids.map((id) => ({ id })) : action === "inbox.move_back" ? inputs[action].parse(input).entries : [];
+      const owner = ownerOf(tx);
+      const names: string[] = [];
+      observed = entries.map((entry) => {
+        const { id } = entry;
+        const ask = tx.table("asks").get(id);
+        const run = ask?.run && tx.table("runs").get(ask.run);
+        const eligible = ask && run && ("token" in entry ? ask.ignored?.token === entry.token && unclearAttempt(run, ask) : canIgnore(ask, run));
+        if (eligible && owner && run && ask.step && ask.mayAnswer.includes(owner.id)) {
+          names.push(`• ${runNameFor({ actor: { user: owner.id }, entry: "app" }, tx, run, vault)} · ${ask.step} (/runs/${run.id})`);
+        }
+        return ask && [ask.id, ask.state, ask.ignored?.token, run && [run.state, run.facts.basis]];
+      });
+      label = [...new Set(names)].join("\n");
+      break;
+    }
     case "notification": {
       const webhook = project?.webhooks?.find((row) => row.id === id);
       label = webhook?.name ?? label;

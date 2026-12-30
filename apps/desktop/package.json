@@ -1,5 +1,8 @@
 {
   "name": "@runvo/app-desktop",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@runvo/client": "workspace:*"
+  }
 }

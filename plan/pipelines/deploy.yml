@@ -178,10 +178,14 @@ steps:
         } else {
           missing.push("The commit range, its pull requests and database migration changes could not be checked.");
         }
+        const head = lines.length;
+        const about = [];
         lines.push("", "Merged pull requests");
         if (!prs.size) lines.push("None found.");
         for (const pr of [...prs.values()].sort((a, b) => a.merged_at.localeCompare(b.merged_at))) {
           lines.push("#" + pr.number + " " + clean(pr.title) + " " + web + "/pull/" + pr.number);
+          const row = { number: pr.number, title: clean(pr.title), verdict: "no validation", docker: "none" };
+          about.push(row);
           let last;
           try {
             for await (const comment of pages("issues/" + pr.number + "/comments")) {
@@ -198,6 +202,7 @@ steps:
                 "## Validation: Does not do what was asked": "not met",
               }[last.text] ?? "unclear");
               if (!last.current) missing.push("No owner Validation for the merged head of #" + pr.number + ".");
+              row.verdict = verdict;
               lines.push("  " + verdict + " — " + last.text + " " + last.link);
             }
           } catch {
@@ -209,6 +214,7 @@ steps:
               if (item.context === "docker-tests") { status = item.state; break; }
             }
             if (status) {
+              row.docker = clean(status);
               lines.push("  docker-tests: " + clean(status) + " (" + pr.head.sha.slice(0, 12) + ")");
               if (status === "pending") missing.push("docker-tests is pending for #" + pr.number + ".");
             } else missing.push("No docker-tests status for #" + pr.number + ".");
@@ -217,8 +223,22 @@ steps:
           }
         }
         lines.push("", "Not checked:", ...(missing.length ? missing.map((item) => "- " + item) : ["None."]));
-        const proof = lines.join("\n");
-        if (proof.length > 20_000) throw Error("The complete proof is too long to show in the approval.");
+        // The approval shows at most 20,000 characters. With many pull requests each gets one line, and equal gaps are counted together.
+        const shorter = (title) => {
+          const gaps = new Map();
+          for (const item of missing) {
+            const what = item.replace(/\b[0-9a-f]{40}\b/g, "a commit").replace(/#\d+/g, "a pull request");
+            const [which] = /\b[0-9a-f]{12}|#\d+/.exec(item) ?? [];
+            gaps.set(what, [...(gaps.get(what) ?? []), ...(which ? [which] : [])]);
+          }
+          return [
+            ...lines.slice(0, head), "", "Merged pull requests: " + about.length + ", in short. The whole validation of each is at " + web + "/pull/<number>",
+            ...about.map((row) => "#" + row.number + (title ? " " + row.title.slice(0, title) : "") + " — " + row.verdict + ", docker-tests: " + row.docker),
+            "", "Not checked:", ...(gaps.size ? [...gaps].map(([what, which]) => "- " + what + (which.length ? " (" + which.length + ": " + which.join(", ") + ")" : "")) : ["None."]),
+          ].join("\n");
+        };
+        const proof = [lines.join("\n"), shorter(60), shorter(0)].find((text) => text.length <= 20_000);
+        if (!proof) throw Error("Too much has changed for one approval. Deploy an earlier commit of main first.");
         require("fs").writeFileSync(RUNVO_OUTPUT, proof);
       })().catch((error) => { console.error(error.message); process.exitCode = 1; });
       SCRIPT
