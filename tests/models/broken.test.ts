@@ -1,26 +1,17 @@
 import { test } from "bun:test";
 import { equal, match, ok } from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { brokenRules } from "./broken";
+import { join } from "node:path";
+import { brokenCopy, brokenRules } from "./broken";
 
 test("each broken copy is caught by a replay, regression, or run law", async () => {
   const dir = await mkdtemp(join(tmpdir(), "runvo-broken-"));
-  const sourceDir = resolve(import.meta.dir, "../../packages/core/src");
-  const original = await readFile(join(sourceDir, "runs/index.ts"), "utf8");
   try {
     for (let start = 0; start < brokenRules.length; start += 4) {
       const results = await Promise.allSettled(
         brokenRules.slice(start, start + 4).map(async (broken, offset) => {
-          equal(original.split(broken.before).length, 2, broken.law);
-          const file = join(dir, `broken-${start + offset}.ts`);
-          const source = original
-            .replace(broken.before, broken.after)
-            .replace('"../agents"', JSON.stringify(join(sourceDir, "agents/index.ts")))
-            .replace('"../pipeline"', JSON.stringify(join(sourceDir, "pipeline/index.ts")))
-            .replace('"../types"', JSON.stringify(join(sourceDir, "types/index.ts")));
-          await writeFile(file, source);
+          const file = await brokenCopy("runs", join(dir, `broken-${start + offset}`), broken);
           const child = Bun.spawn([process.execPath, "test", join(import.meta.dir, `${broken.test}.test.ts`), "--test-name-pattern", broken.matches], {
             env: { RUNVO_BROKEN_RULES: file, RUNVO_RANDOM_ROUNDS: "2000" },
             stderr: "pipe",
