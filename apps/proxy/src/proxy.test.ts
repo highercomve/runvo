@@ -283,10 +283,11 @@ dockerTest(
   async () => {
     const folder = mkdtempSync(join(tmpdir(), "runvo-proxy-again-"));
     const socket = join(folder, "proxy.sock");
-    // The same Bun as in the image of the proxy: versions differ in this.
-    const image = /FROM (\S+) AS prod$/m.exec(readFileSync(resolve(import.meta.dir, "../../../docker/Dockerfile.proxy"), "utf8"))?.[1] ?? "";
+    // The helper has the same Bun as the image of the proxy: versions differ in this.
+    const baseOf = (file: string, end: string) => new RegExp(`^FROM (\\S+)${end}$`, "m").exec(readFileSync(resolve(import.meta.dir, "../../../docker", file), "utf8"))?.[1];
+    expect(baseOf("Dockerfile.helper", "")).toBe(baseOf("Dockerfile.proxy", " AS prod") ?? "no base image");
     const mounts = ["-v", `${resolve(import.meta.dir, "../../..")}:/work:ro`, "-v", `${folder}:/run/runvo-proxy`];
-    const proxy = await docker("run", "-d", "--network=none", "--user=1000:1000", "--label", "runvo-test=R7", ...mounts, image, "bun", "/work/apps/proxy/src/index.ts");
+    const proxy = await docker("run", "-d", "--network=none", "--user=1000:1000", "--label", "runvo-test=R7", ...mounts, "runvo-helper-test", "bun", "/work/apps/proxy/src/index.ts");
     try {
       const answers = async () => {
         for (let i = 0; i < 50; i++) {
