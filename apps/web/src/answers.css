@@ -753,6 +753,7 @@
   margin-top: 0.15rem;
 }
 .chat-run-bar {
+  position: relative;
   width: min(100% - 1.5rem, 54rem);
   margin-inline: auto;
   flex: 0 1 auto;
@@ -769,9 +770,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A menu above its bar: opening it moves nothing. */
 .chat-active-runs {
-  max-height: min(9rem, 22cqh);
+  position: absolute;
+  z-index: 3;
+  inset: auto -1px calc(100% + 0.35rem);
+  max-height: min(16rem, 40cqh);
   overflow-y: auto;
-  border-top: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
   background: var(--surface);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.25);
 }

@@ -1727,12 +1727,15 @@ body {
     display: none;
   }
 }
-/* A phone with its keyboard open, or a low window. */
-@container chat (max-height: 640px) {
-  /* The browser brings what gets the focus clear of "Jump to the newest". If there is no room for both, the button goes. */
+/* The browser brings what gets the focus clear of "Jump to the newest". */
+@container chat (min-height: 641px) {
   .chat-log {
     scroll-padding-bottom: 4rem;
   }
+}
+/* A phone with its keyboard open, or a low window. */
+@container chat (max-height: 640px) {
+  /* There is no room for both. */
   .chat-log-frame:has(.chat-log :focus-visible) .chat-newest {
     display: none;
   }
@@ -1741,11 +1744,11 @@ body {
     max-height: 4.25rem;
   }
 }
-/* With hardly any height left, the rows above also make room for a question that has the focus, as they do for the box. */
+/* With hardly any height left, the rows above make room for whatever has the focus in the conversation, as they do for the box. */
 @container chat (max-height: 460px) {
-  .chat-shell:has(.chat-log :focus) > header,
-  .chat-shell:has(.chat-log :focus) .chat-heading,
-  .chat-shell:has(.chat-log :focus) .chat-switch {
+  .chat-shell:has(.chat-conversation :focus) > header,
+  .chat-shell:has(.chat-conversation :focus) .chat-heading,
+  .chat-shell:has(.chat-conversation :focus) .chat-switch {
     display: none;
   }
   .chat-shell .chat-draft:not(:focus) {

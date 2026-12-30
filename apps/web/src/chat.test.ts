@@ -1294,7 +1294,7 @@ test("a run chosen in the bar moves only the messages in a low window, and a lon
     expect(name.y + name.height).toBeGreaterThan(arrow.y);
   }));
 
-test.each([432, 544])("a question chosen in the bar can be answered with %i px left and a long draft in the box", (height) =>
+test.each([340, 432, 544])("a question chosen in the bar can be answered with %i px left and a long draft in the box", (height) =>
   withChat(
     390,
     async (page, world) => {
@@ -1309,7 +1309,10 @@ test.each([432, 544])("a question chosen in the bar can be answered with %i px l
         reply: [{ is: "text", markdown: "The guide is ready to review." }],
       }));
       world.state.extras = {
-        runs: [{ id: run, name: "Guide", message: "message-1", state: "waiting", steps: [{ name: "print", state: "waiting_input" }] }],
+        runs: [
+          { id: run, name: "Guide", message: "message-1", state: "waiting", steps: [{ name: "print", state: "waiting_input" }] },
+          { id: id<"run">().parse("01900000-0000-7000-8000-000000000022"), name: "Map", message: "message-2", state: "running", steps: [{ name: "print", state: "running" }] },
+        ],
         asks: [{ id: id<"ask">().parse("01900000-0000-7000-8000-000000000031"), kind: "approval", run, title: "Print it?", text: "Print the winter guide?", basis: "1" }],
       };
       await page.reload();
@@ -1317,9 +1320,29 @@ test.each([432, 544])("a question chosen in the bar can be answered with %i px l
       const draft = page.getByRole("textbox", { name: "Message the main agent" });
       await draft.fill(Array.from({ length: 9 }, (_, i) => `Line ${i}`).join("\n"));
       await draft.blur();
-      await page.getByRole("region", { name: "Active runs" }).getByRole("button", { name: /Guide/ }).tap();
+      expect(await draft.evaluate((node) => node.scrollTop)).toBe(0);
       const log = page.getByRole("region", { name: "Messages" });
-      expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(120);
+      const bar = page.getByRole("region", { name: "Active runs" });
+      const toggle = bar.getByRole("button", { name: /2 runs/ });
+      // The opened list floats like a menu: it moves nothing.
+      const places = async () => [await log.boundingBox(), await page.locator(".chat-box").boundingBox(), await toggle.boundingBox()];
+      // The first tap counts, also if the rows above step aside for it.
+      await toggle.tap();
+      await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      await toggle.tap();
+      const before = await places();
+      await toggle.tap();
+      await browser(bar.getByRole("button", { name: /Map/ })).toBeInViewport({ ratio: 1 });
+      expect(await places()).toEqual(before);
+      await page.keyboard.press("Escape");
+      await browser(toggle).toHaveAttribute("aria-expanded", "false");
+      await browser(toggle).toBeFocused();
+      await toggle.tap();
+      await page.touchscreen.tap(12, (await log.boundingBox())?.y ?? 0);
+      await browser(toggle).toHaveAttribute("aria-expanded", "false");
+      await toggle.tap();
+      await bar.getByRole("button", { name: /Guide/ }).tap();
+      expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(height === 340 ? 60 : 120);
       const send = await page.getByRole("button", { name: "Send", exact: true }).boundingBox();
       expect((send?.y ?? height) + (send?.height ?? 0)).toBeLessThanOrEqual(height);
       const reject = log.getByRole("button", { name: "Reject" });

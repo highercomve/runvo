@@ -2,7 +2,7 @@ import type { Ask, ChatRun } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { RunId } from "@runvo/core";
 import { chatRunStatus, type chatTranscript, showHiddenChars, words } from "@runvo/screens";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard";
 import { browserDevice } from "./device";
 
@@ -61,6 +61,15 @@ type Active = ReturnType<typeof chatTranscript>["active"];
 
 export function ChatRunBar({ active }: { active: Active }) {
   const [open, setOpen] = useState(false);
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !bar.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
   const first = active[0];
   if (!first) return null;
   function jump({ run, ask }: Active[number]) {
@@ -80,13 +89,30 @@ export function ChatRunBar({ active }: { active: Active }) {
   }
   const multiple = active.length > 1;
   return (
-    <section className="chat-run-bar" aria-label="Active runs">
+    <section
+      ref={bar}
+      className="chat-run-bar"
+      aria-label="Active runs"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        // Here it only closes the menu. It must not count towards stopping the turn.
+        event.stopPropagation();
+        setOpen(false);
+        bar.current?.querySelector("button")?.focus();
+      }}
+    >
       <button
         type="button"
         className="chat-run-button"
         aria-expanded={multiple ? open : undefined}
         aria-controls={multiple ? "chat-active-runs" : first.ask ? `ask-${first.ask.id}` : `chat-run-${first.run.id}`}
-        onClick={() => (multiple ? setOpen(!open) : jump(first))}
+        // The rows above step aside for the focus. That must not move the button away under the finger.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          if (multiple) setOpen(!open);
+          else jump(first);
+        }}
       >
         {multiple ? (
           <>
