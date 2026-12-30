@@ -1,6 +1,5 @@
 **/node_modules
 .git
-m0/bin
 **/.env*
 **/*.db*
 .runvo

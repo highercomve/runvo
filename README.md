@@ -5,6 +5,61 @@
 
 Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
 
+AI agents can work for hours, but somebody still has to watch them: they stop to ask, the computer restarts in the middle of a step, and the agent that wrote the code is the one saying that it works. Runvo sends the question to you, never runs a step twice by surprise, and lets another agent and real tests check the work.
+
+## How it works
+
+A pipeline is a list of steps in one YAML file. A step is a script, an AI agent or an approval, and steps can run side by side:
+
+```yaml
+version: 1
+name: Build and release
+inputs:
+  task: { type: string, required: true }
+steps:
+  - id: build
+    type: agent
+    agent: claude
+    prompt: "${{ inputs.task }}"
+  - id: checks
+    parallel:
+      - { id: review, type: agent, agent: codex, prompt: "Find what is wrong." }
+      - { id: tests, type: script, image: "node:24", run: npm test }
+  - id: ok
+    type: approval
+    message: Release this?
+  - id: release
+    type: script
+    image: "node:24"
+    run: ./release.sh
+```
+
+```mermaid
+flowchart LR
+  you["You: browser, phone, command line"] --> server["Server: pages, rules, SQLite"]
+  server --> runner["Runner: the only program that can use Docker"]
+  runner --> step["One container for each step"]
+  step --> proxy["Proxy: only allowed hosts"]
+  proxy --> internet["Internet"]
+```
+
+- **The server can't use Docker.** It faces the web, and Docker access means control of the whole computer. The runner has that access, but no network port, and it takes only a few fixed requests.
+- **Written down first, then started.** The runner notes that it is about to start a container before it asks Docker. After a crash it knows whether the step can have started, and never starts the same container again.
+- **Unclear means ask.** If nobody can know how a step ended, Runvo shows it as "unclear" and waits for you.
+- **Rules are separate from everything else.** What happens next in a run is calculated without a database, a clock or Docker, so tests can try every order of clicks, crashes and late messages.
+
+### Where to start reading
+
+| To see | Look at |
+|---|---|
+| What happens next in a run, and which buttons there are | [packages/core/src/runs](packages/core/src/runs) |
+| How a container is started at most once | [packages/runner/src/start/runner.ts](packages/runner/src/start/runner.ts), the function `start` |
+| How the server carries the rules out | [packages/services/src/runs](packages/services/src/runs) |
+| The packages, and which may use which | [plan/LAYERS.md](plan/LAYERS.md) |
+| What must always hold | [LAWS.md](LAWS.md), checked against the models in [plan/model](plan/model) |
+| Tests that stop the programs at the worst moment | [tests/crash](tests/crash) |
+| The pipelines that build and check Runvo itself | [plan/pipelines](plan/pipelines) |
+
 ## What you need
 
 - Docker with Docker Compose
@@ -275,6 +330,25 @@ Use `github-user` for the name and command. Choose **Command in the terminal** a
 ```
 
 Use **Folder in the home** with `.config/gh`, leave **Login changes by itself** off, and enter `github.com api.github.com` in both host lists. After approving the image, add a named login. Paste the token, press Enter and Ctrl-D, then accept the displayed account. Use this example and the built-in `gh` in separate steps because both programs read GitHub CLI settings.
+
+## Run the tests
+
+You need [Bun](https://bun.sh) 1.5.
+
+```sh
+bun install
+bun run check                         # types, lint and layers
+bun test packages/core tests/models   # the rules, in about two minutes
+```
+
+The crash tests stop the real programs and look at what is left. They need Docker and a small image from this repository. They run in containers of their own and remove them afterwards.
+
+```sh
+docker build -t runvo-helper-test -f docker/Dockerfile.helper docker
+RUNVO_DOCKER=1 bun test tests/crash/runner.test.ts -t "row 5 "
+```
+
+Leave out `-t "row 5 "` to run the whole file. What each row must prove is in [plan/TESTS.md](plan/TESTS.md).
 
 ## License
 

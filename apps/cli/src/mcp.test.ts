@@ -62,6 +62,17 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
       problem: "The repository is outside the trusted list.",
       url: `${server.url}/projects/${RUN}/pipelines/${RUN}`,
     });
+    const progress = [
+      { name: "verdict", state: "failed", reason: "exit code 1", words: "main moved." },
+      { name: "lint", state: "failed", reason: "exit code 2", continuedAnyway: true },
+    ];
+    const failed = { id: RUN, name: "Validate", title: "#56 Desktop app", state: "failed", trust: "trusted", progress };
+    server.answers["run.list"] = () => ({ items: [failed, { ...failed, trust: "untrusted", title: "outside", progress: [{ ...progress[0], words: "outside" }] }] });
+    call(11, "list_runs", {});
+    const runs = (await receive()).result.content[0].text;
+    expect(JSON.parse(runs).items[0]).toMatchObject({ name: "Validate", title: "#56 Desktop app" });
+    expect(JSON.parse(runs).items[0].failed).toEqual([{ name: "verdict", reason: "exit code 1", words: "main moved." }]);
+    expect(runs).not.toContain("outside");
     server.answers["run.inspect"] = () => ({ run: { id: RUN, state: "running" }, questions: [], needsOwner: false });
     server.answers["run.page"] = ({ before }) => ({ text: before ? "older" : `newer ${KEY}`, ...(before ? {} : { next: "older" }) });
     call(3, "read_step", { id: RUN, execution: execution(1) });

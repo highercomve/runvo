@@ -572,8 +572,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
     const tag = `runvo-test-${installation}:1`;
     const label = `runvo.test=${installation}`;
     const volume = `${installation}-tool-logins`;
-    const base = "alpine:3.23";
-    const helper = "oven/bun:1.5.0-slim";
+    const helper = "runvo-helper-test";
     try {
       await writeFile(
         join(folder, "probe.c"),
@@ -606,8 +605,9 @@ int main(int argc, char **argv) {
       );
       await writeFile(
         join(folder, "Dockerfile"),
-        `FROM ${base} AS build
-RUN apk add --no-cache gcc musl-dev
+        `FROM ${helper} AS build
+USER 0:0
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
 COPY probe.c /probe.c
 RUN gcc -Os -static -s -o /probe /probe.c && gcc -Os -s -o /dynamic /probe.c
 FROM scratch AS clean
@@ -619,8 +619,7 @@ COPY --from=build --chmod=644 /probe /tools/no-exec
       );
       await docker(["build", "--label", label, "--target", "clean", "-t", tag + "-clean", folder]);
       await docker(["build", "--label", label, "-t", tag, folder]);
-      await docker(["pull", helper]);
-      const step = await docker(["image", "inspect", "--format", "{{index .RepoDigests 0}}", base]);
+      const step = await docker(["image", "inspect", "--format", "{{index .RepoDigests 0}}", helper]);
       const image = await docker(["image", "inspect", "--format", "{{.Id}}", tag]);
       const config = { ...settings(installation, folder), helperImage: helper };
       const api = openDocker(config.dockerSocket);
@@ -641,7 +640,7 @@ COPY --from=build --chmod=644 /probe /tools/no-exec
       await expect(checkToolImage(image, ["missing"])).rejects.toThrow("Put the missing program directly in /tools");
       await expect(checkToolImage(image, ["dynamic"])).rejects.toThrow("static Linux program");
       await expect(checkToolImage(image, ["no-exec"])).rejects.toThrow("could not run");
-      await expect(checkToolImage(base, ["probe"])).rejects.toThrow("/tools");
+      await expect(checkToolImage(helper, ["probe"])).rejects.toThrow("/tools");
       const definition = savedTool.parse({ id: "probe", image: "example.org/probe:1", digest: `example.org/probe@${clean}`, commands: ["probe"], hosts: [], enabled: true });
       const specWithTool = { ...spec({ tools: [{ tool: "probe", definition }], script: "probe && ! touch /opt/runvo/tools/probe/cannot-write" }), image: step };
       const containers = makeContainers(config, helper);
@@ -726,9 +725,11 @@ await Bun.write(${JSON.stringify(`${SHIM_FOLDER}/${SHIM_FILES.spool}`)}, '{"numb
             "none",
             "--label",
             label,
+            "--user",
+            "0:0",
             "--mount",
             `type=bind,src=${run},dst=/run-folder`,
-            base,
+            helper,
             "chown",
             "-R",
             `${owner}:${runtime.agent.serverGroup}`,
@@ -823,7 +824,10 @@ await Bun.write(${JSON.stringify(`${SHIM_FOLDER}/${SHIM_FILES.spool}`)}, '{"numb
       await docker(["rmi", tag, tag + "-clean"], true);
       await docker(["volume", "rm", volume], true);
       // Docker leaves folders there that only root can open.
-      await docker(["run", "--rm", "--network", "none", "--label", label, "--mount", `type=bind,src=${folder},dst=/clean`, base, "find", "/clean", "-mindepth", "1", "-delete"], true);
+      await docker(
+        ["run", "--rm", "--network", "none", "--user", "0:0", "--label", label, "--mount", `type=bind,src=${folder},dst=/clean`, helper, "find", "/clean", "-mindepth", "1", "-delete"],
+        true,
+      );
       await rm(folder, { recursive: true, force: true });
     }
   },

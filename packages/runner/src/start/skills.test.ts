@@ -176,7 +176,6 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
     const engine = openDocker("/var/run/docker.sock");
     const made: string[] = [];
     try {
-      await docker("pull", "debian:stable-slim");
       for (const [name, folder] of [
         [volume, t.shared],
         [agyHome, join(t.root, "agy")],
@@ -196,7 +195,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
         await withContainer(
           engine,
           {
-            Image: "debian:stable-slim",
+            Image: "runvo-helper-test",
             Labels: { "runvo.test": t.installation },
             User: "0:0",
             Cmd: ["/bin/sh", "-ec", body, "test", targets[cli], cli],
@@ -264,7 +263,6 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
     const label = `runvo.test=${t.installation}`;
     let made = false;
     try {
-      await docker("pull", "debian:stable-slim");
       await docker("volume", "create", "--label", label, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${t.shared}`, volume);
       made = true;
       await t.prepare("claude", undefined, false, memories("01900000-0000-7000-8000-000000000003"));
@@ -279,7 +277,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
         await withContainer(
           engine,
           {
-            Image: "debian:stable-slim",
+            Image: "runvo-helper-test",
             Labels: { "runvo.test": t.installation },
             User: "0:0",
             Cmd: ["/bin/sh", "-ec", body, "test", MEMORY_FOLDER, project, memory],

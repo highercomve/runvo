@@ -21,6 +21,7 @@ let root: string;
 let settings: RunnerSettings;
 const hash = "a".repeat(64);
 const testLabel = "layers-implementation";
+const testImage = "runvo-helper-test";
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "runvo-r6-"));
@@ -461,7 +462,7 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
         ...(fullDestination ? ["--mount", "type=tmpfs,dst=/destination,tmpfs-size=65536,tmpfs-mode=0777"] : []),
         "--entrypoint",
         command[0] ?? "bun",
-        fullDestination ? "oven/bun:1.5.0-slim" : "harnessnitor-m0",
+        testImage,
         ...command.slice(1),
       ],
       { stdout: "pipe", stderr: "pipe" },
@@ -497,9 +498,11 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
       "none",
       "--label",
       `runvo-test=${testLabel}`,
+      "--user",
+      "0:0",
       "--mount",
       `type=bind,src=${root},dst=/test-files`,
-      "debian:stable-slim",
+      testImage,
       "sh",
       "-ec",
       "rm -rf /test-files/attempts /test-files/generations",
@@ -509,7 +512,6 @@ async function withDocker(work: (helper: StartHelper) => Promise<void>, fixtureM
 }
 
 const dockerTest = process.env.RUNVO_DOCKER === "1" ? test : test.skip;
-const scratchImage = "oven/bun:1.5.0-slim";
 
 function scratchSettings(filesFolder = root) {
   return { ...settings, filesFolder, dockerSocket: "/var/run/docker.sock" };
@@ -530,7 +532,7 @@ const tmpfs = 0x01021994;
   async () => {
     await withDocker(async () => {
       const configured = scratchSettings();
-      const { helper } = makeContainers(configured, scratchImage);
+      const { helper } = makeContainers(configured, testImage);
       const files = makeStepFiles(configured, helper);
       const spec = launch();
       const mounts = await prepareScratch(files, spec);
@@ -571,10 +573,10 @@ dockerTest(
   async () => {
     await withDocker(async () => {
       const configured = scratchSettings();
-      const containers = makeContainers(configured, scratchImage);
+      const containers = makeContainers(configured, testImage);
       const files = makeStepFiles(configured, containers.helper);
-      const first = { ...launch(), image: scratchImage, script: "touch /tmp/old; exec sleep 30" };
-      const next = { ...launch(), image: scratchImage, script: 'test -z "$(ls -A /tmp)" && for at in /tmp /home/agent; do grep -q " $at .* overlay .*volatile" /proc/self/mountinfo || exit 1; done' };
+      const first = { ...launch(), image: testImage, script: "touch /tmp/old; exec sleep 30" };
+      const next = { ...launch(), image: testImage, script: 'test -z "$(ls -A /tmp)" && for at in /tmp /home/agent; do grep -q " $at .* overlay .*volatile" /proc/self/mountinfo || exit 1; done' };
       const privatePath = join(root, "attempts", first.execution, "private");
       try {
         const mounts = await prepareScratch(files, first);
@@ -615,7 +617,7 @@ dockerTest(
   async () => {
     await withDocker(async () => {
       const configured = { ...scratchSettings(), database: join(root, "runner.db") };
-      const containers = makeContainers(configured, scratchImage);
+      const containers = makeContainers(configured, testImage);
       const files = makeStepFiles(configured, containers.helper);
       createJournal(configured.database, configured.installation, 1);
       const journal = makeJournal(configured, 1);
@@ -628,11 +630,11 @@ dockerTest(
         containers,
         files,
         disk: { ...disk, level: async () => undefined, watch: () => () => {} },
-        images: { look: async () => ({ user: "1000", volumes: [] }), fetch: async () => ({ digest: scratchImage }), allow: () => {}, allowed: () => true },
+        images: { look: async () => ({ user: "1000", volumes: [] }), fetch: async () => ({ digest: testImage }), allow: () => {}, allowed: () => true },
         networks: { make: async () => ({ name: "none" }), remove: async () => {}, restore: async () => {} },
       });
       const spec = launch();
-      spec.image = scratchImage;
+      spec.image = testImage;
       spec.limits.seconds = 60;
       spec.script = "dd if=/dev/zero of=/tmp/fill bs=1000000 count=4; exec sleep 60";
       try {
@@ -656,7 +658,7 @@ dockerTest(
   async () => {
     await withDocker(async () => {
       const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
-      const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+      const { helper } = makeContainers(configured, testImage);
       let files = makeStepFiles(configured, helper);
       const checkout = launch();
       const input = fileId();
@@ -768,7 +770,7 @@ dockerTest(
   async () => {
     await withDocker(async () => {
       const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
-      const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+      const { helper } = makeContainers(configured, testImage);
       const files = makeStepFiles(configured, helper);
       const checkout = launch();
       const data = join(root, "attempts", checkout.execution, "copy", "workspace", "large");
@@ -812,7 +814,7 @@ dockerTest(
   async () => {
     await withDocker(async () => {
       const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
-      const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+      const { helper } = makeContainers(configured, testImage);
       const files = makeStepFiles(configured, helper);
       const checkout = launch();
       const workspace = join(root, "attempts", checkout.execution, "copy", "workspace");
@@ -864,7 +866,7 @@ dockerTest(
       await withDocker(
         async () => {
           const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
-          const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+          const { helper } = makeContainers(configured, testImage);
           const files = makeStepFiles(configured, helper);
           const checkout = launch();
           const input = fileId();
@@ -1293,7 +1295,7 @@ dockerTest(
           ...mounts,
           "--entrypoint",
           "/bin/sh",
-          "harnessnitor-m0",
+          testImage,
           "-ec",
           "test \"$(cat /workspace/source.txt)\" = 'commit source'; test ! -e /workspace/step-output.txt; if touch /workspace/other; then exit 8; fi; touch /tmp/scratch",
         ),
@@ -1318,7 +1320,7 @@ async function reuseLayers(
 ) {
   await withDocker(async () => {
     const configured = { ...settings, dockerSocket: "/var/run/docker.sock" };
-    const { helper } = makeContainers(configured, "oven/bun:1.5.0-slim");
+    const { helper } = makeContainers(configured, testImage);
     const files = makeStepFiles(configured, helper);
     const project = id<"project">().parse(Bun.randomUUIDv7());
     const checkout = async (lock = "locked", name = "bun.lock", source = "first") => {

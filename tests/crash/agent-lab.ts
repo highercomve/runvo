@@ -1,12 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ExecutionId, RunId } from "@runvo/core";
-import { docker, passOn, until } from "./lab";
+import { docker, HELPER, passOn, until } from "./lab";
 import { WebLab } from "./web-lab";
 
 const repo = resolve(import.meta.dir, "../..");
 const DOCKER = "/var/run/docker.sock";
-const BUN = "oven/bun:1.5.0-slim";
 const SERVER_USER = 2000;
 const WAIT = 20_000;
 
@@ -70,7 +69,7 @@ export class AgentLab extends WebLab {
       await docker("volume", "create", ...this.labels, "--label", `runvo.volume=${name}`, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${folder}`, `${this.installation}-${name}`);
     await this.buildImage();
     // What root and the server own is out of our reach, so somebody else reads it and gives it back at the end.
-    await docker("run", "-d", "--pull=never", "--network", "none", "--user", "0:0", ...this.labels, "--name", this.helper, "--mount", this.rootMount, BUN, "sleep", "infinity");
+    await docker("run", "-d", "--pull=never", "--network", "none", "--user", "0:0", ...this.labels, "--name", this.helper, "--mount", this.rootMount, HELPER, "sleep", "infinity");
     await docker("exec", this.helper, "chown", "-R", `${SERVER_USER}:${this.group}`, this.env.RUNVO_APP_DIR, this.env.RUNVO_KEYS_DIR);
     chmodSync(this.root, 0o770);
     // The runner's socket gets our group, so that the lab may ask it too.
@@ -120,7 +119,7 @@ const answer = {
 console.log(JSON.stringify(answer[process.argv[2]]));
 `,
     );
-    const base = await docker("create", "--pull=never", "--network", "none", ...this.labels, this.image, "true");
+    const base = await docker("create", "--pull=never", "--network", "none", ...this.labels, HELPER, "true");
     try {
       await docker("cp", "-L", process.execPath, `${base}:/usr/local/bin/bun`);
       await docker("cp", out, `${base}:/opt/`);
@@ -147,7 +146,7 @@ console.log(JSON.stringify(answer[process.argv[2]]));
       ...(server ? ["--user", `${SERVER_USER}:${this.user}`, "--group-add", String(this.group), "--publish", `127.0.0.1:${port}:${port}`] : ["--user", "0:0", "--network", "none"]),
       ...["--mount", `type=bind,src=${repo},dst=${repo},readonly`, "--mount", this.rootMount],
       ...Object.entries({ ...known, ...more }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-      ...[BUN, "bun", ...args.map((arg) => (arg === join(repo, "tests/crash/server.ts") ? join(repo, "tests/crash/agent-server.ts") : arg))],
+      ...[HELPER, "bun", ...args.map((arg) => (arg === join(repo, "tests/crash/server.ts") ? join(repo, "tests/crash/agent-server.ts") : arg))],
     ];
   }
 

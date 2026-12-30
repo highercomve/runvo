@@ -167,8 +167,9 @@ export function expandFixes(compiled: Compiled, draft?: boolean): Result<Compile
       } else add(item);
     }
   }
+  const { title } = compiled.pipeline;
   if (steps.length > 100) problems.push({ code: "invalid", text: "A pipeline with fix can run at most 100 steps, including fix rounds." });
-  return problems.length ? { ok: false, problems } : ok({ pipeline: { ...compiled.pipeline, steps: items }, steps });
+  return problems.length ? { ok: false, problems } : ok({ pipeline: { ...compiled.pipeline, ...(title !== undefined && { title: template(title) }), steps: items }, steps });
 }
 
 export function fixAnswer(output: string | undefined): { fixed: boolean; why: string } | undefined {

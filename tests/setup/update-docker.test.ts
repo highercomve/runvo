@@ -159,7 +159,7 @@ test.skipIf(!enabled)(
 
       for (const cli of ["codex", "agy"]) {
         expect(await docker("volume", "ls", "-q", "--filter", `name=^${id}-agent-home-${cli}$`)).toBe("");
-        writeFileSync(folder(`docker/Dockerfile.agent-${cli}`), 'FROM alpine:3\nCMD ["true"]\n');
+        writeFileSync(folder(`docker/Dockerfile.agent-${cli}`), 'FROM runvo-helper-test\nCMD ["true"]\n');
       }
       writeFileSync(folder("packages/db/src/migrations/099.sql"), "CREATE TABLE updated_app (one TEXT);");
       mkdirSync(folder("packages/runner/src/start/migrations"), { recursive: true });
@@ -259,7 +259,7 @@ test.skipIf(!enabled)(
       // A server that keeps failing is replaced, although a step is still running.
       const busy = await startRun(blocked);
       await actuallyRunning(busy);
-      writeFileSync(folder(".runvo.env"), readFileSync(folder(".runvo.env"), "utf8").replace(/^RUNVO_SERVER_IMAGE=.*$/m, "RUNVO_SERVER_IMAGE=alpine:3"));
+      writeFileSync(folder(".runvo.env"), readFileSync(folder(".runvo.env"), "utf8").replace(/^RUNVO_SERVER_IMAGE=.*$/m, "RUNVO_SERVER_IMAGE=runvo-helper-test"));
       await docker(...compose, "up", "-d", "--no-deps", "server");
       expect(await run(["./update", "--stop-runs"])).toContain("Going on without it.");
       await until(async () => !["running", "queued", undefined].includes(await status(busy)), "the end of the stopped run");

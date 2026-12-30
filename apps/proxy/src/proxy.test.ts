@@ -92,7 +92,7 @@ dockerTest(
         "-v",
         `${folder}:/run/runvo-proxy`,
         "--entrypoint=bun",
-        "harnessnitor-m0",
+        "runvo-helper-test",
         "/work/apps/proxy/src/index.ts",
       );
       containers.push(proxy);
@@ -107,7 +107,7 @@ dockerTest(
           "--ip=11.213.0.3",
           "--sysctl=net.ipv4.ip_unprivileged_port_start=0",
           "--entrypoint=bun",
-          "harnessnitor-m0",
+          "runvo-helper-test",
           "-e",
           'import { createServer } from "node:net"; createServer(c=>c.on("data",()=>c.write("relay"))).listen(443,"0.0.0.0")',
         ),
@@ -122,12 +122,12 @@ dockerTest(
         neighborNetwork,
         "--ip=10.214.1.3",
         "--entrypoint=bun",
-        "harnessnitor-m0",
+        "runvo-helper-test",
         "-e",
         'Bun.serve({hostname:"0.0.0.0",port:8099,fetch:()=>new Response("ready")})',
       );
       containers.push(neighbor);
-      const client = await docker("run", "-d", ...sandbox, "--network", stepNetwork, "-v", `${folder}:/test`, "--entrypoint=bun", "harnessnitor-m0", "-e", "setInterval(() => {}, 1000)");
+      const client = await docker("run", "-d", ...sandbox, "--network", stepNetwork, "-v", `${folder}:/test`, "--entrypoint=bun", "runvo-helper-test", "-e", "setInterval(() => {}, 1000)");
       containers.push(client);
       for (let retry = 0; retry < 100 && !existsSync(socket); retry++) await Bun.sleep(20);
 
@@ -283,10 +283,11 @@ dockerTest(
   async () => {
     const folder = mkdtempSync(join(tmpdir(), "runvo-proxy-again-"));
     const socket = join(folder, "proxy.sock");
-    // The same Bun as in the image of the proxy: versions differ in this.
-    const image = /FROM (\S+) AS prod$/m.exec(readFileSync(resolve(import.meta.dir, "../../../docker/Dockerfile.proxy"), "utf8"))?.[1] ?? "";
+    // The helper has the same Bun as the image of the proxy: versions differ in this.
+    const baseOf = (file: string, end: string) => new RegExp(`^FROM (\\S+)${end}$`, "m").exec(readFileSync(resolve(import.meta.dir, "../../../docker", file), "utf8"))?.[1];
+    expect(baseOf("Dockerfile.helper", "")).toBe(baseOf("Dockerfile.proxy", " AS prod") ?? "no base image");
     const mounts = ["-v", `${resolve(import.meta.dir, "../../..")}:/work:ro`, "-v", `${folder}:/run/runvo-proxy`];
-    const proxy = await docker("run", "-d", "--network=none", "--user=1000:1000", "--label", "runvo-test=R7", ...mounts, image, "bun", "/work/apps/proxy/src/index.ts");
+    const proxy = await docker("run", "-d", "--network=none", "--user=1000:1000", "--label", "runvo-test=R7", ...mounts, "runvo-helper-test", "bun", "/work/apps/proxy/src/index.ts");
     try {
       const answers = async () => {
         for (let i = 0; i < 50; i++) {

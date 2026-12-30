@@ -160,13 +160,14 @@ export function repairPlan(facts: RunFacts, target: string | undefined, choice?:
     after = batch.map(({ id }) => id);
   }
 
+  const { title } = compiled.pipeline;
   const affected = new Set([...previous, ...suffix.flatMap((item) => members(item).map(({ id }) => id))]);
   const runsAgain = steps.filter(({ step }) => affected.has(step.id) && ranInEpoch(facts.attempts, step.id, latest.get(step.id)?.epoch)).map(({ step }) => step.id);
   const risky = [...checks, ...suffix.flatMap(members)]
     .filter((step) => step.type !== "approval" && (step.secrets?.length || step.type === "agent" || step.network?.length !== 0 || step.publish))
     .map(({ id }) => id);
   return ok({
-    compiled: { ...compiled, pipeline: { ...compiled.pipeline, steps: newItems }, steps: newSteps },
+    compiled: { ...compiled, pipeline: { ...compiled.pipeline, ...(title !== undefined && { title: template(title) }), steps: newItems }, steps: newSteps },
     fixer: fixer.id,
     tolerate: [...settled].filter((id) => latest.get(id)?.state === "failed" && !latest.get(id)?.toleratedBy && byId.get(id)?.step.type === "script"),
     runsAgain,

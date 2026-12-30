@@ -16,7 +16,7 @@ export const DEFAULT_BALLAST_MB = 2_000;
 export const DEFAULT_BALLAST_FILES = 2_000;
 export const MAX_STEP_BYTES = workspaceLimit;
 export const MAX_STEP_FILES = 2_000_000;
-/** Inode weight for victim scoring: 1 inode counts like 50 KB (matches m0/volfull.sh). */
+/** Inode weight for victim scoring: 1 inode counts like 50 KB. */
 const INODE_WEIGHT = 50_000;
 
 export type DiskOptions = {

@@ -1,4 +1,4 @@
-import { type Action, type AgentEvent, type AskId, accessRules, type Caller, canChangeModel, id, notificationRules, ok, type RequestId, type Result, reached, refuse } from "@runvo/core";
+import { type Action, type AgentEvent, type AskId, accessRules, type Caller, canChangeModel, id, notificationRules, ok, type RequestId, type Result, type RunId, reached, refuse } from "@runvo/core";
 import type { Row } from "@runvo/ports";
 import type { Inbox, Make } from "../interfaces";
 import { askNotification } from "../notifications";
@@ -6,6 +6,7 @@ import { telegramChange } from "../notifications/telegram/decisions";
 import { telegramClosed } from "../notifications/telegram/messages";
 import { pickAfterQuota, refreshQuotaChoice } from "../runs/modelPick";
 import { queueAgain } from "../runs/queue";
+import { runNameFor } from "../runs/view";
 import { eventLifetime, openTextReview, reviewSummary } from "../triggers/text-review";
 
 const PAGE = 50;
@@ -16,7 +17,7 @@ type Kind = Row<"asks">["kind"];
 type Answer = Extract<AgentEvent, { ask: unknown }>;
 
 export const makeInbox: Make<Inbox> = (ports, all) => {
-  const { store, clock, agents } = ports;
+  const { store, clock, agents, vault } = ports;
   /** The first valid answer counts. It becomes a message for the agent in the same transaction. */
   function answer(who: Caller, action: Action, ask: AskId, kinds: Kind[], request: RequestId, event: Exclude<Answer, { is: "decision_taken" }>, basis?: string): Result<null> {
     if (who.entry === "telegram") reached("server.telegram_before_answer");
@@ -115,9 +116,14 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
                 : [];
           const first = new Set(prioritized.map((row) => row.id));
           const shown = [...prioritized, ...page.filter((row) => !first.has(row.id))];
+          const names = new Map<RunId, string>();
+          for (const { run: id } of shown) {
+            const run = id && !names.has(id) && tx.table("runs").get(id);
+            if (run) names.set(run.id, runNameFor(who, tx, run, vault));
+          }
           const items = shown.map(({ id, run, attempt, step, kind, title, text, choices, until, basis, tool }) => ({
             id,
-            ...(run && { run }),
+            ...(run && { run, runName: names.get(run) }),
             ...(step && { step }),
             kind,
             ...(kind === "quota_switch" &&

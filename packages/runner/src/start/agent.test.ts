@@ -51,7 +51,7 @@ for (const { cli, config, privateFolder } of layouts) {
       };
       const containers = makeContainers(settings);
       try {
-        const base = await docker(["create", "--network", "none", "--label", label, "--memory", "2g", "debian:stable-slim", "true"]);
+        const base = await docker(["create", "--network", "none", "--label", label, "--memory", "2g", "runvo-helper-test", "true"]);
         try {
           const entrypoint = [
             "/usr/bin/setpriv",

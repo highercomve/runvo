@@ -64,7 +64,7 @@ for (const insideDocker of [false, true]) {
         );
         const prepared = await files.prepare(spec, []);
         if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
-        const body = template({ ...spec, image: "debian:stable-slim" }, "none", prepared.value.mounts, labels);
+        const body = template({ ...spec, image: "runvo-helper-test" }, "none", prepared.value.mounts, labels);
         if (!insideDocker) {
           expect(body.HostConfig.Mounts.map(({ Target }) => Target)).toEqual(["/runvo", "/tmp", "/home/agent"]);
           expect(body.WorkingDir).toBeUndefined();

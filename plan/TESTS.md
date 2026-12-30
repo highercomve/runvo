@@ -1,6 +1,6 @@
 # Runvo: tests to write
 
-Sections named here are those of [CONTRACTS.md](CONTRACTS.md). Results so far: [RESULTS.md](../m0/RESULTS.md).
+Sections named here are those of [CONTRACTS.md](CONTRACTS.md). Results so far: [RESULTS.md](RESULTS.md).
 
 The models already try every order of events for the rules. These tests do it with the real programs: the models' moves are replayed against the engine, and the rows below are killed at the point they name.
 

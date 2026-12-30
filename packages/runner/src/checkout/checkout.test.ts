@@ -19,7 +19,7 @@ import {
 
 const DIGEST = `runvo-helper@sha256:${"a".repeat(64)}`;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const TEST_IMAGE = "harnessnitor-m0";
+const TEST_IMAGE = "runvo-helper-test";
 
 function makeSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
   return {
@@ -299,6 +299,8 @@ EOF`,
         "--rm",
         "--label",
         "runvo-test=P3",
+        "--user",
+        "0:0",
         "--network",
         "none",
         ...Object.entries(SAFE_GIT_ENV).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
