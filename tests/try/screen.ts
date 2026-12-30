@@ -35,13 +35,18 @@ export async function screen(page: Page, inspect: boolean) {
     const elements = Array.from(document.querySelectorAll<HTMLElement>(inspect ? controls : `${controls}, h1, h2, h3, h4, h5, h6, [role=heading], ${notices}`));
     const issues = new Set<string>();
     const visible: string[] = [];
-    const clipped = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
-      const rect = element.getBoundingClientRect();
+    const parentsOf = (element: HTMLElement) => {
+      const parents: HTMLElement[] = [];
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) parents.push(parent);
+      return parents;
+    };
+    const clipArea = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
       const area = { left, top, right: left + width, bottom };
       // What floats isn't cut off by the boxes between it and the one it is placed in.
       let floats = getComputedStyle(element).position;
       for (const parent of ancestors) {
-        if (parent === document.scrollingElement || parent === document.body) continue;
+        if (parent === document.scrollingElement) continue;
+        if (parent === document.body && getComputedStyle(document.documentElement).overflow === "visible") continue;
         const css = getComputedStyle(parent);
         const holds = css.transform !== "none" || css.filter !== "none" || /paint|layout|strict|content/.test(css.contain);
         if (!holds && (floats === "fixed" || (floats === "absolute" && css.position === "static"))) continue;
@@ -56,6 +61,32 @@ export async function screen(page: Page, inspect: boolean) {
           area.bottom = Math.min(area.bottom, bounds.top + parent.clientTop + parent.clientHeight);
         }
       }
+      return area;
+    };
+    const scrollPositions = (ancestors: HTMLElement[]) =>
+      ancestors
+        .filter((parent) => parent.scrollWidth > parent.clientWidth || parent.scrollHeight > parent.clientHeight)
+        .map((parent) => {
+          const root = parent === document.scrollingElement;
+          const css = getComputedStyle(root ? document.documentElement : parent);
+          const body = root ? getComputedStyle(document.body) : css;
+          const userScroll = (overflow: string, bodyOverflow: string) => /^(auto|scroll|overlay)$/.test(overflow) || (root && overflow === "visible" && !/^(hidden|clip)$/.test(bodyOverflow));
+          return {
+            parent,
+            x: parent.scrollLeft,
+            y: parent.scrollTop,
+            canX: userScroll(css.overflowX, body.overflowX),
+            canY: userScroll(css.overflowY, body.overflowY),
+          };
+        });
+    const restore = (positions: ReturnType<typeof scrollPositions>, onlyBlocked = false) => {
+      for (const { parent, x, y, canX, canY } of positions) {
+        if (!onlyBlocked || !canX || !canY) parent.scrollTo({ left: onlyBlocked && canX ? parent.scrollLeft : x, top: onlyBlocked && canY ? parent.scrollTop : y, behavior: "instant" });
+      }
+    };
+    const clipped = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
+      const rect = element.getBoundingClientRect();
+      const area = clipArea(element, ancestors, bottom);
       const x = Math.max(rect.left, area.left);
       const y = Math.max(rect.top, area.top);
       const r = Math.min(rect.right, area.right);
@@ -87,18 +118,47 @@ export async function screen(page: Page, inspect: boolean) {
         blocking.every((hit) => card?.contains(hit));
       return { inside, outside, covered: blocking.length > 0 && !(fills && over.length < points.length), behind: over.length > blocking.length };
     };
-    if (document.documentElement.scrollWidth > width + 1) issues.add(`Page wider than screen (${document.documentElement.scrollWidth}px / ${Math.round(width)}px)`);
+    const root = document.scrollingElement;
+    const pageWidth = Math.max(document.documentElement.scrollWidth, root?.scrollWidth ?? 0);
+    if (pageWidth > width + 1) {
+      const extra = pageWidth - width;
+      let range = 0;
+      if (root instanceof HTMLElement) {
+        const positions = scrollPositions([root]);
+        if (positions[0]?.canX) {
+          root.scrollTo({ left: extra, behavior: "instant" });
+          const right = root.scrollLeft;
+          root.scrollTo({ left: -extra, behavior: "instant" });
+          range = right - root.scrollLeft;
+          restore(positions);
+        }
+      }
+      if (range < extra - 1) issues.add(`Page wider than screen (${pageWidth}px / ${Math.round(width)}px)`);
+    }
     if (inspect) {
       // Name the wide box without listing every row of a table or every line of a code block.
       const wide = new WeakSet<Element>();
       for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
-        // What stands in a box that scrolls sideways can be read.
-        if (element.parentElement && (wide.has(element.parentElement) || /^(auto|scroll)$/.test(getComputedStyle(element.parentElement).overflowX))) {
+        if (element.parentElement && wide.has(element.parentElement)) {
           wide.add(element);
           continue;
         }
         const rect = element.getBoundingClientRect();
         if (rect.width > width + 1 && rect.height > 1 && element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+          const ancestors = parentsOf(element);
+          const positions = scrollPositions(ancestors);
+          let leftReachable = false;
+          let rightReachable = false;
+          for (const inline of ["start", "end"] as const) {
+            element.scrollIntoView({ block: "nearest", inline, behavior: "instant" });
+            restore(positions, true);
+            const area = clipArea(element, ancestors);
+            const bounds = element.getBoundingClientRect();
+            leftReachable ||= bounds.left >= area.left - 1 && bounds.left < area.right;
+            rightReachable ||= bounds.right <= area.right + 1 && bounds.right > area.left;
+          }
+          restore(positions);
+          if (leftReachable && rightReachable) continue;
           wide.add(element);
           const kind = element.getAttribute("role") || element.localName;
           issues.add(`Wider than screen: ${`${kind} ${name(element)}`.trim()} (${Math.round(rect.width)}px / ${Math.round(width)}px)`);
@@ -109,8 +169,7 @@ export async function screen(page: Page, inspect: boolean) {
       if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || element.closest("[inert], [aria-hidden=true], [aria-busy=true]")) continue;
       const rect = element.getBoundingClientRect();
       if (rect.width <= 1 || rect.height <= 1) continue;
-      const ancestors: HTMLElement[] = [];
-      for (let parent = element.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
+      const ancestors = parentsOf(element);
       const control = element.matches(controls);
       const kind = element.matches(notices) ? "notice" : element.getAttribute("role") || element.localName;
       const label = `${kind} ${name(element)}`.trim();
@@ -127,21 +186,7 @@ export async function screen(page: Page, inspect: boolean) {
       if (!initial.outside && !initial.covered) continue;
 
       // Try real scroll positions, then put every scroller back where the person left it.
-      const positions = ancestors
-        .filter((parent) => parent.scrollWidth > parent.clientWidth || parent.scrollHeight > parent.clientHeight)
-        .map((parent) => {
-          const css = getComputedStyle(parent);
-          const root = parent === document.scrollingElement;
-          const body = root ? getComputedStyle(document.body) : css;
-          const userScroll = (overflow: string, bodyOverflow: string) => /^(auto|scroll|overlay)$/.test(overflow) || (root && overflow === "visible" && !/^(hidden|clip)$/.test(bodyOverflow));
-          return {
-            parent,
-            x: parent.scrollLeft,
-            y: parent.scrollTop,
-            canX: userScroll(css.overflowX, body.overflowX),
-            canY: userScroll(css.overflowY, body.overflowY),
-          };
-        });
+      const positions = scrollPositions(ancestors);
       // The end of a page that scrolls can be pulled above a phone's keyboard; what stays in place can't.
       const root = positions.find(({ parent, canY }) => parent === document.scrollingElement && canY && parent.scrollHeight > parent.clientHeight);
       const stays = [element, ...ancestors].some((item) => /^(fixed|sticky)$/.test(getComputedStyle(item).position));
@@ -152,15 +197,13 @@ export async function screen(page: Page, inspect: boolean) {
       for (const block of ["center", "end", "start"] as const) {
         if (fits) break;
         element.scrollIntoView({ block, inline: "nearest", behavior: "instant" });
-        for (const { parent, x, y, canX, canY } of positions) {
-          if (!canX || !canY) parent.scrollTo({ left: canX ? parent.scrollLeft : x, top: canY ? parent.scrollTop : y, behavior: "instant" });
-        }
+        restore(positions, true);
         const trial = clipped(element, ancestors, lowest);
         canFit ||= !trial.outside;
         covered ||= trial.covered;
         fits = !trial.outside && !trial.covered;
       }
-      for (const { parent, x, y } of positions) parent.scrollTo({ left: x, top: y, behavior: "instant" });
+      restore(positions);
       if (!fits) issues.add(`${canFit && covered ? "Covered" : "Outside visible area and unreachable"}: ${label}`);
     }
     return { visible, issues: [...issues] };

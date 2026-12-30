@@ -1,7 +1,8 @@
 import { join } from "node:path";
-import { type AttemptState, type ExecutionId, id, pipelineText, type RunState } from "@runvo/core";
+import { type AttemptState, type ExecutionId, id, pipelineText, type RunId, type RunState } from "@runvo/core";
 import { serveMaintenance } from "../../apps/server/src/update";
 import { serve } from "../../apps/server/src/web";
+import { CSRF_HEADER } from "../../packages/api/src/web";
 import { makeServices } from "../../packages/services/src";
 import { activityId } from "../../packages/services/src/agents/line";
 import { fakeAgent, fakeBackend, fakeChatAgents, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore, fakeVault } from "../fakes/src";
@@ -25,6 +26,7 @@ steps:
   - id: check-guide
     type: agent
     agent: codex
+    max_tool_calls: 3
     prompt: Check the guide for missing captions and unclear directions.
   - id: publish
     type: approval
@@ -35,14 +37,20 @@ steps:
 const images = { "oven/bun:1": { digest: `oven/bun@sha256:${"a".repeat(64)}` } };
 const about = { build: { version: "1.0.0" }, schema: 1, bun: "1.0.8", sqlite: "1.0.9", system: "Linux 1.0.0", processor: "x64", updatedAt: now };
 
-async function start(pages: string) {
+async function start(pages: string, decision?: { kind: "question" | "work_limit"; run?: RunId }) {
   const clock = fakeClock(now);
   const store = fakeStore();
   const files = fakeFiles();
   const runner = fakeBackend();
   const logins = fakeLogins(runner, clock);
   const backend = new Proxy(runner, { get: (target, name) => Reflect.get(logins.requests, name) ?? Reflect.get(target, name) });
-  const cli = fakeAgent(runner, () => ({ says: "I checked the stand-in trail notes.", calls: ["Read the trail notes"] }));
+  const cli = fakeAgent(runner, (heard, _, launch) => {
+    if (decision?.run && launch.run === decision.run && heard.length === 1) {
+      if (decision.kind === "question") return { asks: [question] };
+      return { how: "work_limit", calls: ["Read the trail notes", "Check the map", "Check the captions"] };
+    }
+    return { says: "I checked the stand-in trail notes.", calls: ["Read the trail notes"] };
+  });
   const logs = fakeLogs();
   const vault = fakeVault();
   const makeProgram = () => makeServices({ store, files, backend, logs, agents: fakeChatAgents, clock, about, vault });
@@ -86,7 +94,7 @@ async function start(pages: string) {
       }
     },
   };
-  async function runStandIns() {
+  async function runStandIns(tickMs = 250) {
     const saved = store.read((tx) => tx.table("logins").find());
     for (const login of saved) {
       if (login.folder) logins.current.set(login.id, login.folder);
@@ -103,8 +111,10 @@ async function start(pages: string) {
           runner.say(spec.execution, "The stand-in step ran.");
           runner.end(spec.execution, { success: true, output: "Stand-in result" });
         } else if (spec.kind === "script" && facts.state === "running") scripts.add(spec.execution);
+        const shim = runner.shims.get(spec.execution);
+        if (facts.state === "running" && shim?.commands.some((command) => command.do === "checkpoint")) shim.emit({ is: "checkpointed" });
       }
-    }, 250);
+    }, tickMs);
     return async () => {
       clearInterval(tick);
       working = false;
@@ -119,15 +129,16 @@ export const worldForFirstUse = start;
 
 export async function world(pages: string, size?: "day" | "much") {
   const much = size === "much";
-  const { clock, store, files, setUpCode, address, server, origin, runStandIns } = await start(pages);
+  const decision: { kind: "question" | "work_limit"; run?: RunId } = { kind: much ? "work_limit" : "question" };
+  const { clock, store, files, setUpCode, address, server, origin, runStandIns } = await start(pages, decision);
   const next = <T extends string>() => id<T>().parse(clock.newId());
   try {
     const code = setUpCode();
     const password = clock.secret();
-    const call = (action: string, input: unknown) =>
+    const call = (action: string, input: unknown, headers?: Record<string, string>) =>
       fetch(`${origin}/api/${action}`, {
         method: "POST",
-        headers: { origin: address },
+        headers: { origin: address, ...headers },
         body: JSON.stringify({ input, request: clock.newId() }),
       });
     const setup = await call("person.set_up", { code, name: "Lantern Trail Editor", password, timeZone: "UTC" });
@@ -156,7 +167,6 @@ export async function world(pages: string, size?: "day" | "much") {
     if (!indexed.ok) throw new Error("The index pipeline could not be compiled.");
     const knowledge = next<"knowledge">();
     const idea = next<"knowledge">();
-    const asked = next<"ask">();
     const approved = next<"ask">();
     const runs = store.change((tx) => {
       tx.table("projects").add({ id: empty, name: "Rain Gauge Archive", createdBy: by, createdAt: now });
@@ -220,7 +230,8 @@ export async function world(pages: string, size?: "day" | "much") {
       const waiting = addRun("waiting", 100_000, "succeeded", "waiting_input", "Winter field guide");
       const running = addRun("running", 44_000, "running", "pending", "Large print edition");
       addRun("running", 24_000, "running", "pending", "Pocket edition without the route photographs");
-      if (much) for (let number = 4; number < 5000; number++) addRun("succeeded", 400_000 + number, "succeeded", "succeeded", `Proof ${number}`);
+      // The run that asks for a decision brings the total to 5,000.
+      if (much) for (let number = 4; number < 4999; number++) addRun("succeeded", 400_000 + number, "succeeded", "succeeded", `Proof ${number}`);
       tx.table("activities").add({
         id: activityId(running.attempt, 0),
         key: "route-labels",
@@ -251,20 +262,6 @@ export async function world(pages: string, size?: "day" | "much") {
         title: "Review before publishing",
         parts: { message: approval, results: [{ name: "Distance check", value: "The updated route is 4.2 km. The map and captions agree." }], facts: [] },
         text: approval,
-        state: "open",
-        mayAnswer: [owner],
-        basis: "1",
-      });
-      tx.table("asks").add({
-        id: asked,
-        run: running.run,
-        attempt: running.attempt,
-        step: "check-guide",
-        project,
-        kind: "question",
-        title: "Winter route notes",
-        text: question,
-        choices: ["Include the diversion", "Keep the summer route"],
         state: "open",
         mayAnswer: [owner],
         basis: "1",
@@ -310,21 +307,6 @@ export async function world(pages: string, size?: "day" | "much") {
       });
       tx.table("settings").add({ id: "chat_preferences", value: { '["claude","offered"]': { favorite: true, effort: "deep" } } });
       tx.table("settings").add({ id: "main_agent", value: { agent: "claude", model: "offered", effort: "deep" } });
-      if (much) {
-        tx.table("asks").add({
-          id: next<"ask">(),
-          run: running.run,
-          attempt: running.attempt,
-          step: "check-guide",
-          project,
-          kind: "work_limit",
-          title: "Work limit reached",
-          text: "The trail guide check reached its work limit.",
-          state: "open",
-          mayAnswer: [owner],
-          basis: "1",
-        });
-      }
       const supplied = conversation(now);
       if (much) {
         while (supplied.length < 2000) {
@@ -474,6 +456,40 @@ export async function world(pages: string, size?: "day" | "much") {
       });
       return { chat, cardsChat, secretsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
     });
+    // Let the real run create its Inbox item and the matching agent wait.
+    const started = await (await call("start.now", { pipeline, inputs: { edition: much ? "Work limit proof" : "Winter diversion proof" } }, { cookie, [CSRF_HEADER]: me.value.csrf })).json();
+    if (!started.ok) throw new Error("Could not start the stand-in decision run.");
+    decision.run = id<"run">().parse(started.value.run);
+    const run = decision.run;
+    const stop = await runStandIns(10);
+    const findAsk = () =>
+      store.read((tx) => {
+        const ask = tx.table("asks").find({ run, kind: decision.kind, state: "open" })[0];
+        const attempt = tx
+          .table("runs")
+          .get(run)
+          ?.facts.attempts.find(({ id }) => id === ask?.attempt);
+        return ask && (!much || attempt?.quiet) ? ask : undefined;
+      });
+    let ask = findAsk();
+    try {
+      for (let i = 0; i < 200 && !ask; i++) {
+        await Bun.sleep(50);
+        ask = findAsk();
+      }
+      if (!ask) throw new Error("The stand-in run did not ask for a decision.");
+    } finally {
+      await stop();
+    }
+    await server.stop();
+    await server.start();
+    const shown = ask;
+    store.change((tx) =>
+      tx.table("asks").replace(shown, {
+        ...shown,
+        ...(much ? { title: "Work limit reached" } : { title: "Winter route notes", choices: ["Include the diversion", "Keep the summer route"] }),
+      }),
+    );
     const artifact = async (name: string, bytes: Uint8Array) => {
       const file = next<"file">();
       await files.save(
@@ -510,7 +526,7 @@ export async function world(pages: string, size?: "day" | "much") {
           }
         });
     };
-    return { server, origin, clock, store, runStandIns, cookie, project, empty, pipeline, asked, approved, knowledge, idea, missing, terminal, clearInbox, ...runs };
+    return { server, origin, clock, store, runStandIns, cookie, project, empty, pipeline, asked: shown.id, approved, knowledge, idea, missing, terminal, clearInbox, ...runs };
   } catch (error) {
     server.stop();
     throw error;

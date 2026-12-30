@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { pipelineText } from "@runvo/core";
 import { examples } from "../../packages/services/src/pipelines/examples";
 
-test("the example drives a stand-in web app through real Playwright and keeps pictures when a check finds a fault", async () => {
+test("R28 the example allows horizontal scrolling and keeps pictures when a check finds a fault", async () => {
   const example = examples({ agent: "codex" }, "public", () => false).find(({ name }) => name === "Try to break it");
   const parsed = pipelineText.read(example?.yaml ?? "");
   if (!parsed.ok) throw Error("The example could not be read.");
@@ -18,7 +18,12 @@ test("the example drives a stand-in web app through real Playwright and keeps pi
   const app = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => new Response("<button onclick=\"this.textContent = 'Proof ready'\">Try the proof</button>", { headers: { "content-type": "text/html" } }),
+    fetch: (request) =>
+      new Response(
+        `<style>html { overflow-x: ${new URL(request.url).pathname === "/clipped" ? "hidden" : "auto"} }</style>
+        <section style="width:800px"><button onclick="this.textContent = 'Proof ready'">Try the proof</button></section>`,
+        { headers: { "content-type": "text/html" } },
+      ),
   });
   try {
     const require = createRequire(createRequire(import.meta.url).resolve("@playwright/test"));
@@ -26,7 +31,9 @@ test("the example drives a stand-in web app through real Playwright and keeps pi
     // Use the same installed Playwright package without a registry request.
     await Bun.write(npm, '#!/bin/sh\nset -eu\nwhile [ "$1" != --prefix ]; do shift; done\nmkdir -p "$2/node_modules"\nln -s "$TRY_PLAYWRIGHT" "$2/node_modules/playwright"\n');
     await chmod(npm, 0o755);
-    for (const succeeds of [true, false]) {
+    for (const outcome of ["reachable", "missing text", "clipped"] as const) {
+      const succeeds = outcome === "reachable";
+      const action = { ...(outcome === "clipped" && { path: "/clipped" }), button: "Try the proof", expect: outcome === "missing text" ? "Missing proof" : "Proof ready" };
       const child = Bun.spawn(["sh", "-ec", browser.run], {
         cwd: work,
         env: {
@@ -35,7 +42,7 @@ test("the example drives a stand-in web app through real Playwright and keeps pi
           TRY_PLAYWRIGHT: dirname(require.resolve("playwright/package.json")),
           START: 'test -n "$ADDRESS"',
           ADDRESS: app.url.href,
-          WALK: JSON.stringify({ actions: [{ button: "Try the proof", expect: succeeds ? "Proof ready" : "Missing proof" }] }),
+          WALK: JSON.stringify({ actions: [action] }),
           RUNVO_ARTIFACTS: work,
           RUNVO_OUTPUT: output,
         },
@@ -45,7 +52,12 @@ test("the example drives a stand-in web app through real Playwright and keeps pi
       const [status, errors] = await Promise.all([child.exited, new Response(child.stderr).text()]);
       expect({ status, errors }).toMatchObject({ status: 0 });
       const result = await Bun.file(output).json();
-      expect(result).toMatchObject({ fine: succeeds, faults: succeeds ? [] : expect.arrayContaining([expect.stringContaining('390px, action 1 (click "Try the proof", expect "Missing proof")')]) });
+      const faults = {
+        reachable: [],
+        "missing text": expect.arrayContaining([expect.stringContaining('390px, action 1 (click "Try the proof", expect "Missing proof")')]),
+        clipped: ['390px, action 1 (open /clipped, click "Try the proof", expect "Proof ready"): The page overflows horizontally.'],
+      };
+      expect(result).toMatchObject({ fine: succeeds, faults: faults[outcome] });
       const checked = Bun.spawnSync(["sh", "-ec", gate.run], { env: { STATUS: "succeeded", FINE: String(result.fine) } });
       expect(checked.exitCode).toBe(succeeds ? 0 : 1);
       expect(await Bun.file(join(work, "390-1.png")).exists()).toBe(true);

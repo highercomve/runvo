@@ -127,16 +127,32 @@ export async function session(pages: string, kind: string, output: string) {
     const command = async ([verb, ...args]: string[]) => {
       const page = current();
       const arg = args.join(" ");
-      const target = (value: string) =>
-        value.startsWith("css=")
-          ? page.locator(value.slice(4))
-          : page
-              .getByLabel(value, { exact: true })
-              .or(page.getByRole("button", { name: value, exact: true }))
-              .or(page.getByRole("link", { name: value, exact: true }))
-              .or(page.getByRole("menuitem", { name: value, exact: true }))
-              .or(page.getByText(value, { exact: true }))
-              .first();
+      const target = async (value: string, typing = false) => {
+        if (value.startsWith("css=")) return page.locator(value.slice(4));
+        const exact = { exact: true };
+        const named = { ...exact, name: value };
+        const label = page.getByLabel(value, exact);
+        const text = page.getByText(value, exact);
+        const fields = page.locator("input, textarea, [contenteditable]");
+        const controls = typing
+          ? label.or(text).and(fields).or(page.getByRole("textbox", named).and(fields))
+          : label
+              .and(fields.or(page.locator("select, summary")))
+              .or(page.getByRole("button", named))
+              .or(page.getByRole("link", named))
+              .or(page.getByRole("menuitem", named))
+              .or(page.getByRole("option", named))
+              .or(page.getByRole("tab", named))
+              .or(page.getByRole("checkbox", named))
+              .or(page.getByRole("radio", named))
+              .or(page.getByRole("switch", named));
+        const preferred = controls.filter({ visible: true }).first();
+        if (typing) return preferred;
+        // A labelled container can have the same name as the control it contains.
+        const fallback = label.or(text).filter({ visible: true });
+        await preferred.or(fallback).first().waitFor();
+        return (await preferred.count()) ? preferred : fallback.first();
+      };
       switch (verb) {
         case "open": {
           if (args[0] === "tab") {
@@ -161,7 +177,7 @@ export async function session(pages: string, kind: string, output: string) {
         }
         case "click": {
           const double = args[0] === "--double";
-          const what = target(double ? args.slice(1).join(" ") : arg);
+          const what = await target(double ? args.slice(1).join(" ") : arg);
           // Like a person, click where the element can be seen: a card's button has the card's text over its middle.
           await what.waitFor();
           const free = await what.evaluate(freePoint);
@@ -174,7 +190,7 @@ export async function session(pages: string, kind: string, output: string) {
             const field = args[0] ?? "";
             const value = args.slice(1).join(" ");
             const setup = kind === "empty" && field === "Setup code" && value === "@setup";
-            await target(field).fill(setup ? (firstUse?.setUpCode() ?? "") : value);
+            await (await target(field, true)).fill(setup ? (firstUse?.setUpCode() ?? "") : value);
           } else await page.keyboard.insertText(arg);
           return "Typed";
         case "press":

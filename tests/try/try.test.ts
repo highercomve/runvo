@@ -75,6 +75,107 @@ function tool(output: string, folder = tmpdir()) {
   };
 }
 
+test("R14 clicking a confirmation by name deletes the conversation", async () => {
+  const output = await mkdtemp(join(tmpdir(), "try-delete-"));
+  const call = tool(output);
+  const title = "Distances in the winter guide";
+  try {
+    await call("start", "day");
+    await call("open", "conversation");
+    await call("wait", title);
+    await call("click", "Delete");
+    await call("click", "Cancel");
+    expect(await call("look")).toContain(title);
+    await call("click", "Delete");
+    await call("click", "Delete conversation");
+    await call("wait", "What are we working on?");
+    await call("press", "Reload");
+    await call("wait", "What are we working on?");
+    expect(await call("look")).not.toContain(title);
+  } finally {
+    await call("stop").catch(() => {});
+    await rm(output, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("R28 problems reports clipped wide boxes and leaves reachable wide boxes alone", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.setContent(`
+      <style>body { margin: 0 } section { width: 800px }</style>
+      <section>Page scrolls</section>
+      <div style="width:300px;overflow:auto"><div><section>Inner box scrolls</section></div></div>
+      <div style="width:300px;overflow:hidden"><section>Clipped</section></div>
+      <div style="width:300px;overflow:auto"><div style="overflow:hidden"><section>Clipped inside scroller</section></div></div>
+      <section style="position:fixed;top:200px">Fixed</section>
+    `);
+    expect(
+      await page.evaluate(() => {
+        window.scrollTo(410, 0);
+        return window.scrollX;
+      }),
+    ).toBe(410);
+    await page.evaluate(() => window.scrollTo(20, 0));
+    const { issues } = await screen(page, true);
+    expect(issues).toEqual([
+      "Wider than screen: section Clipped (800px / 390px)",
+      "Wider than screen: section Clipped inside scroller (800px / 390px)",
+      "Wider than screen: section Fixed (800px / 390px)",
+    ]);
+    expect(await page.evaluate(() => window.scrollX)).toBe(20);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.addStyleTag({ content: "html { overflow-x: hidden }" });
+    expect((await screen(page, true)).issues).toEqual(expect.arrayContaining(["Page wider than screen (800px / 390px)", "Wider than screen: section Page scrolls (800px / 390px)"]));
+    expect(await page.evaluate(() => window.scrollX)).toBe(0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test.each([
+  ["much", "Work limit: Work limit reached", "Go on", "Allowed more work."],
+  ["day", "Question: Winter route notes", "Include the diversion", "Answered: Include the diversion."],
+] as const)(
+  "R43 the %s world can take a decision in the Inbox and continue the run",
+  async (size, region, action, accepted) => {
+    const pages = await mkdtemp(join(tmpdir(), "try-decision-"));
+    try {
+      await buildApp(pages);
+      const fixture = await world(pages, size);
+      const stop = await fixture.runStandIns();
+      try {
+        const browser = await chromium.launch();
+        try {
+          const context = await browser.newContext();
+          const separator = fixture.cookie.indexOf("=");
+          await context.addCookies([{ name: fixture.cookie.slice(0, separator), value: fixture.cookie.slice(separator + 1), url: fixture.origin }]);
+          const page = await context.newPage();
+          page.setDefaultTimeout(7000);
+          await page.goto(`${fixture.origin}/inbox`);
+          const card = page.getByRole("region", { name: region, exact: true });
+          await card.getByRole("button", { name: "Open run" }).click();
+          await page.getByRole("region", { name: "Waiting for your answer" }).getByRole("button", { name: action, exact: true }).waitFor();
+          const run = page.url();
+          await page.goBack();
+          await card.getByRole("button", { name: action, exact: true }).click();
+          await page.getByText(accepted, { exact: true }).waitFor();
+          await page.goto(run);
+          await page.getByText("Publish the corrected elevation chart?", { exact: true }).first().waitFor();
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await stop();
+        await fixture.server.stop();
+      }
+    } finally {
+      await rm(pages, { recursive: true, force: true });
+    }
+  },
+  40_000,
+);
+
 test("commands keep one real browser, with tabs, controls, interruption and evidence", async () => {
   const output = await mkdtemp(join(tmpdir(), "try-test-"));
   const call = tool(output);

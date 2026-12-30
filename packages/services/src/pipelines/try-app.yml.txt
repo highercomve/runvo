@@ -60,7 +60,23 @@
                 }
                 if (action.button) await page.getByRole("button", { name: action.button, exact: true }).click();
                 await page.getByText(action.expect, { exact: false }).first().waitFor();
-                if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw Error("The page overflows horizontally.");
+                const clipped = await page.evaluate(() => {
+                  const root = document.scrollingElement;
+                  if (!root) return false;
+                  const extra = root.scrollWidth - innerWidth;
+                  if (extra <= 1) return false;
+                  const html = getComputedStyle(document.documentElement).overflowX;
+                  const overflow = html === "visible" ? getComputedStyle(document.body).overflowX : html;
+                  if (overflow === "hidden" || overflow === "clip") return true;
+                  const left = root.scrollLeft;
+                  root.scrollTo({ left: extra, behavior: "instant" });
+                  const right = root.scrollLeft;
+                  root.scrollTo({ left: -extra, behavior: "instant" });
+                  const range = right - root.scrollLeft;
+                  root.scrollTo({ left, behavior: "instant" });
+                  return range < extra - 1;
+                });
+                if (clipped) throw Error("The page overflows horizontally.");
               } catch (error) {
                 faults.push(width + "px, action " + (index + 1) + " (" + did.slice(0, index + 1).join("; then ") + "): " + error.message.split("\n")[0]);
               }
