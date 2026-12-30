@@ -487,6 +487,7 @@ test("a command's output can be made higher, and is as small as its text at firs
       const height = async (at: number) => (await fields.nth(at).boundingBox())?.height ?? 0;
       expect(await height(0)).toBeCloseTo(256, 0);
       expect(await height(1)).toBeLessThan(60);
+      await fields.first().evaluate((field) => field.scrollIntoView({ block: "center" }));
       const box = await fields.first().boundingBox();
       if (!box) throw new Error("There is no output.");
       await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);

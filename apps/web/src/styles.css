@@ -1519,7 +1519,17 @@ body {
 .chat-menu .chat-picker-message {
   padding: 0.65rem;
 }
+.chat-pick {
+  display: block;
+  text-align: left;
+  white-space: normal;
+}
+.chat-switch {
+  width: min(100% - 1.5rem, 54rem);
+  margin-inline: auto;
+}
 .chat-model-usage {
+  flex: 0 0 auto;
   overflow: hidden;
   color: var(--muted);
   font-size: 0.78rem;

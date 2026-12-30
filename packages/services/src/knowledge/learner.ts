@@ -201,7 +201,9 @@ export const learnerActions: Make<Actions> = (ports, all) => {
         if (!projectOf(tx, project)) return missing();
         const row = tx.table("learners").get(project);
         const last = row?.last?.state === "done" && row.lastRunId === undefined && row.lastStart !== undefined ? { ...row.last, at: row.lastStart } : row?.last;
-        return ok({ settings: row?.settings ?? defaults, defaultList: defaultList(tx)?.id, nextAt: row?.nextAt, last, lastRunAt: row?.lastStart, lastRun: lastRunAfterSkip(tx, row) });
+        const lastRun = lastRunAfterSkip(tx, row);
+        const visible = (result: typeof last) => (result && who.entry === "main_agent" ? { ...result, suggestions: [], reason: undefined } : result);
+        return ok({ settings: row?.settings ?? defaults, defaultList: defaultList(tx)?.id, nextAt: row?.nextAt, last: visible(last), lastRunAt: row?.lastStart, lastRun: visible(lastRun) });
       });
     },
     async "knowledge.learning_save"(who, { project, settings }) {
@@ -246,6 +248,9 @@ export const learnerActions: Make<Actions> = (ports, all) => {
         const row = tx.table("learning_sessions").get(execution);
         if (row?.project !== project || !projectOf(tx, project)) return refuse("not_found", "There is no such learning session.");
         const zone = tx.table("learners").get(project)?.settings.zone ?? row.settings.zone;
+        if (who.entry === "main_agent") {
+          return ok({ result: { ...row.result, suggestions: [], reason: undefined }, zone, log: [], note: "Open Knowledge to review the learning log and its unapproved suggestions." });
+        }
         return ok({ result: row.result, zone, log: row.log.concat(row.currentLog ?? []), note: row.note });
       });
     },

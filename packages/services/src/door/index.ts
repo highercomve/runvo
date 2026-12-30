@@ -22,6 +22,7 @@ import type { Ports, ReadTx } from "@runvo/ports";
 import { namedSecretIn } from "../connections";
 import type { Door, Services, Visitor } from "../interfaces";
 import { notificationHandlers } from "../notifications";
+import { webhookHandlers } from "../notifications/webhooks";
 import { ownerOf, sessionId } from "../people";
 import { ownerHandoff, programConfirmation, programRequired, programRestriction, programTarget } from "./program";
 
@@ -192,7 +193,7 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     );
   }
 
-  function check<A extends Action>(who: Visitor, action: A, input: unknown): Result<Operations[A]["in"]> {
+  function check<A extends Action>(who: Visitor, action: A, input: unknown, review = false): Result<Operations[A]["in"]> {
     if (who.operation && who.caller?.key?.may !== "use_everything") return who.caller ? programRequired() : refuse("signed_out", "Connect a Use everything key.");
     if (!who.caller && !OPEN.includes(action)) return refuse("signed_out", "Please sign in.");
     if (!Object.hasOwn(schemas, action)) return refuse("not_found", "There is no such action.");
@@ -231,10 +232,19 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
         })(),
     }));
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
-    if (who.caller.key && action === "run.press" && typeof parsed.data === "object" && parsed.data && "sendAgain" in parsed.data && parsed.data.sendAgain !== undefined) {
+    if (
+      (who.caller.key || who.caller.entry === "main_agent") &&
+      action === "run.press" &&
+      typeof parsed.data === "object" &&
+      parsed.data &&
+      "sendAgain" in parsed.data &&
+      parsed.data.sendAgain !== undefined
+    ) {
       record(who.caller, action, parsed.data, false);
       return refuse("not_allowed", "The owner chooses whether to send the answer again on the run page.");
     }
+    if (who.caller.entry === "main_agent" && (["run.get", "inbox.get"].includes(action) || (["run.log", "run.activity", "run.given", "run.files"].includes(action) && subjectTarget.tainted !== false)))
+      return refuse("not_allowed", "Read run.inspect or run.page for run information.");
     const stopping = full && (button === "stop_run" || button === "stop_step" || button === "stop_explanation");
     const privateRun = !stopping && (subjectTarget.outside || (full && subjectTarget.tainted) || program?.outside) && action !== "run.inspect" && action !== "run.page";
     const subject = { ...subjectTarget, ...(program?.project && { project: program.project }), ...(typeof button === "string" && { fields: [button] }) };
@@ -244,6 +254,7 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       return refuse("not_allowed", full ? "The owner must review this outside run in the app. Open /inbox." : "The owner must review this untrusted run in the app. Open /inbox.");
     }
     const verdict = accessRules.can(who.caller, action, subject);
+    const retention = action === "system.space_to_free" || action === "system.free_up_space";
     const needsSession =
       privateRun ||
       subjectTarget.mainLogin ||
@@ -252,8 +263,7 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       button === "accept_explanation" ||
       button === "fix_failure" ||
       action.startsWith("system.backup") ||
-      action === "system.space_to_free" ||
-      action === "system.free_up_space" ||
+      retention ||
       action.startsWith("notification.") ||
       action.startsWith("chat.") ||
       (action === "agent.sign_in" && "main" in (parsed.data as object)) ||
@@ -280,7 +290,9 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       }
       return ok(parsed.data);
     }
-    if (verdict === "yes" && (!needsSession || (who.session && !who.caller.key))) return ok(parsed.data);
+    if (review && who.caller.entry === "main_agent" && (verdict === "needs_button" || verdict === "needs_button_in_app")) return ok(parsed.data);
+    const mainRead = who.caller.entry === "main_agent" && READS.includes(action) && (!action.startsWith("notification.") || action === "notification.webhook_list" || action === "notification.status");
+    if (verdict === "yes" && (!needsSession || mainRead || ((who.session || (!retention && who.chatApproved)) && !who.caller.key))) return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
     const reason = full && action === "run.press" && typeof button === "string" && runOwnerDecision(button);
@@ -295,7 +307,8 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     const csrf = cookie ? store.read((tx) => tx.table("sessions").get(sessionId(cookie))?.csrf) : undefined;
     const own = ofSession(services, ports, cookie, csrf ?? "");
     if (who.caller?.key?.may === "use_everything" && "user" in who.caller.actor) Object.assign(own, notifications(ports, undefined, who.caller.actor.user));
-    const module = own[action] ? own : moduleOf(services, action);
+    const webhooks = action.startsWith("notification.webhook_") && (who.chatApproved || who.caller?.entry === "main_agent") ? webhookHandlers(ports, undefined, store.read(ownerOf)?.id) : undefined;
+    const module: Partial<Handlers> | undefined = webhooks ?? (own[action] ? own : moduleOf(services, action));
     const caller: Caller = who.caller ?? { actor: { service: "app", id: "visitor" }, entry: who.listener === "public_app" ? "public_app" : "app" };
     const result = (await module?.[action]?.(caller, input, request)) ?? refuse("unavailable", "This isn't available yet.");
     if (caller.key?.may === "use_everything" && result.ok && result.value && typeof result.value === "object") {
@@ -321,7 +334,8 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     const before =
       active ??
       store.change((tx) => {
-        for (const row of tx.table("requests").find()) if (row.at <= clock.now() - DAY) tx.table("requests").remove(row.id);
+        // A claimed chat card may still be recovering a completed request. Never turn that receipt into a new write.
+        for (const row of tx.table("requests").find()) if (row.at <= clock.now() - DAY && !(who.chatApproved && row.id === id)) tx.table("requests").remove(row.id);
         const row = tx.table("requests").get(id);
         return row && { action: row.action, answer: row.answer };
       });
@@ -416,6 +430,7 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
   }
 
   return {
+    review: (who, action, input) => check(who, action, input, true),
     handle(who, action, input, request) {
       const key = who.caller?.key;
       if (!key) return handle(who, action, input, request);

@@ -106,6 +106,11 @@ test("an agent manages a project, schedule, run and conversation over MCP on the
     const cliCall = await new Response(cliProcess.stdout).json();
     expect(await cliProcess.exited).toBe(0);
     expect(cliCall).toEqual(await read("project.list"));
+    const described = Bun.spawn([process.execPath, join(import.meta.dir, "../../cli/src/main.ts"), "describe", "trigger.switch"], {
+      env: { ...process.env, RUNVO_CONFIG_DIR: config },
+      stdout: "pipe",
+    });
+    expect(JSON.parse(await new Response(described.stdout).text())).toMatchObject({ name: "trigger.switch", inputSchema: { required: ["id", "on"] } });
     const operations = Bun.spawn([process.execPath, join(import.meta.dir, "../../cli/src/main.ts"), "operations", "schedule"], {
       env: { ...process.env, RUNVO_CONFIG_DIR: dir },
       stdout: "pipe",

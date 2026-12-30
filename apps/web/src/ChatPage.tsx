@@ -1,8 +1,10 @@
 import type { Client } from "@runvo/client";
-import type { ConversationId } from "@runvo/core";
-import { agentName, chatDraftName, chatTitle, openChat } from "@runvo/screens";
+import type { ConversationId, RunId } from "@runvo/core";
+import { agentName, chatDraftName, chatTitle, openChat, words } from "@runvo/screens";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AskCard } from "./AskCard";
 import { ChatBox } from "./ChatBox";
+import { ChatCard } from "./ChatCard";
 import { Icon } from "./ChatFiles";
 import { AgentMark, ChatNotes } from "./ChatModelMenu";
 import { ChatTitle } from "./ChatTitle";
@@ -28,8 +30,8 @@ function threadGroup(at?: number) {
   return at !== undefined && at >= today.getTime() ? "Yesterday" : "Earlier";
 }
 
-type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void };
-export function ChatPage({ client, id, onHome, onOpen }: Props) {
+type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onRun(id: RunId): void };
+export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const { screen, state } = useScreen(() => openChat(client, id), [client, id]);
   const [threads, setThreads] = useState(() => window.matchMedia("(min-width: 640px)").matches);
   const [searching, setSearching] = useState(false);
@@ -38,6 +40,8 @@ export function ChatPage({ client, id, onHome, onOpen }: Props) {
   const search = useRef<HTMLInputElement>(null);
   const shortcuts = useRef<HTMLDialogElement>(null);
   const { screen: searched, state: results } = useScreen(() => openChat(client, undefined, query.trim().slice(0, 200)), [client, query]);
+  const [cardError, setCardError] = useState("");
+  const [switching, setSwitching] = useState<boolean>();
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const lastBottom = useRef<number | undefined>(undefined);
@@ -90,6 +94,10 @@ export function ChatPage({ client, id, onHome, onOpen }: Props) {
     return () => document.removeEventListener("keydown", keys);
   }, [onOpen]);
 
+  const withoutAsking = switching ?? !!conversation?.withoutAsking;
+  useEffect(() => {
+    if (switching === !!conversation?.withoutAsking) setSwitching(undefined);
+  }, [conversation?.withoutAsking, switching]);
   const show = (next?: ConversationId) => {
     if (window.matchMedia("(max-width: 639px)").matches) setThreads(false);
     onOpen(next);
@@ -230,14 +238,17 @@ export function ChatPage({ client, id, onHome, onOpen }: Props) {
                   return group.length ? (
                     <div key={label}>
                       <h2 className="chat-thread-group">{label}</h2>
-                      {group.map(({ id: key, title, agent, at }) => (
+                      {group.map(({ id: key, title, agent, at, openCards }) => (
                         <button type="button" key={key} aria-current={key === id ? "page" : undefined} className="chat-thread" onClick={() => show(key)}>
                           {agent ? (
                             <span title={agentName(agent)}>
                               <AgentMark agent={agent} />
                             </span>
                           ) : null}
-                          <span>{chatTitle(title)}</span>
+                          <span>
+                            {chatTitle(title)}
+                            {openCards ? <strong className="chat-open-cards"> · {openCards} open</strong> : null}
+                          </span>
                           {at !== undefined ? (
                             <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>
                               {label === "Today"
@@ -309,8 +320,43 @@ export function ChatPage({ client, id, onHome, onOpen }: Props) {
                         <Fragment key={message.id}>
                           <ChatNotes before={messages[place - 1]?.model} message={message} />
                           <ChatTurn message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
+                          {conversation.cards
+                            ?.filter((card) => card.message === message.id)
+                            .map((card) => (
+                              <ChatCard key={card.id} card={card} client={client} />
+                            ))}
                         </Fragment>
                       ))}
+                      {conversation.cards
+                        ?.filter((card) => !messages.some(({ id }) => id === card.message))
+                        .map((card) => (
+                          <ChatCard key={card.id} card={card} client={client} />
+                        ))}
+                      {conversation.runs?.map((run) => (
+                        <section key={run.id} className="card min-w-0 space-y-2 p-4" aria-label="Live run">
+                          <h3 className="font-semibold break-words">{run.name}</h3>
+                          <p role="status">{words.state(run.state).label}</p>
+                          <ul className="text-sm">
+                            {run.steps.map(({ name, state }) => (
+                              <li key={name}>
+                                {name} · {words.state(state).label}
+                              </li>
+                            ))}
+                          </ul>
+                          <button type="button" className="btn min-h-11" onClick={() => onRun(run.id)}>
+                            Open run
+                          </button>
+                        </section>
+                      ))}
+                      {conversation.asks?.map((ask) =>
+                        ask.closed ? (
+                          <p key={ask.id} className="text-sm">
+                            {ask.title} · Closed
+                          </p>
+                        ) : (
+                          <AskCard key={ask.id} client={client} device={browserDevice} ask={ask} onOpenRun={onRun} />
+                        ),
+                      )}
                       {conversation.awake ? (
                         <Background
                           messages={conversation.messages}
@@ -330,7 +376,34 @@ export function ChatPage({ client, id, onHome, onOpen }: Props) {
                     </button>
                   )}
                 </div>
+                <div className="chat-switch">
+                  <label className="flex min-h-11 items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={withoutAsking}
+                      disabled={switching !== undefined}
+                      onChange={(event) => {
+                        const on = event.target.checked;
+                        setSwitching(on);
+                        setCardError("");
+                        void client.call("chat.without_asking", { id: conversation.id, on }).then((result) => {
+                          if (!result.ok) {
+                            setSwitching(undefined);
+                            setCardError(result.problems[0]?.text ?? "The setting could not be saved.");
+                          }
+                        });
+                      }}
+                    />
+                    Do it without asking
+                  </label>
+                </div>
                 <Announcer key={conversation.id} messages={conversation.messages} />
+                {withoutAsking ? <p className="px-3 text-sm">A web page or a log the agent reads could trick it into making a change.</p> : null}
+                {cardError ? (
+                  <p role="alert" className="px-3 text-sm">
+                    {cardError}
+                  </p>
+                ) : null}
                 <ChatBox client={client} id={conversation.id} onSend={toEnd} quota={quota} onOpen={onOpen} />
               </>
             ) : !id ? (

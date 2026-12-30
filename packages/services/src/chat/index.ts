@@ -29,6 +29,7 @@ import {
   waiting,
   wakeChat,
 } from "./state";
+import { chatCards, chatTools, openCards } from "./tools";
 import { mainWork } from "./work";
 
 const missing = () => refuse("not_found", "There is no such conversation.");
@@ -54,6 +55,7 @@ function turnTimes({ began, ended, state, activities = [] }: Row<"chat_messages"
 
 export const makeChat: Make<Chat> = (ports, all) => {
   const { store, clock, backend, agents, vault } = ports;
+  const tools = chatTools(ports, all);
   const cutoff = () => clock.now() - CHAT_HISTORY;
   /** A title comes from the first message, which can hold what became a known secret later. It may be cut within one. */
   const view = (tx: ReadTx, { id, title, at, choice, lastAgent }: Row<"conversations">): Conversation => ({
@@ -62,15 +64,16 @@ export const makeChat: Make<Chat> = (ports, all) => {
     at,
     agent: lastAgent ?? choice?.agent,
     kind: "normal",
+    openCards: openCards(tx, id, clock.now()),
   });
   const show = (tx: ReadTx, row: Row<"chat_messages">, hide = explainerMask(tx, vault)): Message => ({
     id: row.id,
-    from: "person",
+    from: row.automatic ? "runvo" : "person",
     via: row.via,
     at: row.at,
     state: row.state,
     problem: row.problem && hide(row.problem),
-    parts: [{ is: "text", markdown: hide(row.text) }],
+    parts: [{ is: "text", markdown: hide(row.notice ?? row.text) }],
     reply: replyOf(row, hide),
     ...(row.state !== "waiting" && row.state !== "not_sent" && turnTimes(row)),
     request: row.request,
@@ -93,23 +96,26 @@ export const makeChat: Make<Chat> = (ports, all) => {
     if (!mainProvider(choice.agent) || !agents?.list().includes(choice.agent) || !login?.models || !login.folder || login.expired) return unavailable();
     return offeredInChat(login, choice, agents.facts(choice.agent).name, "for the main agent");
   };
-  const open = (tx: ReadTx, row: Row<"conversations">, hide = explainerMask(tx, vault)): OpenConversation => ({
+  const open = (tx: ReadTx, row: Row<"conversations">, hide = explainerMask(tx, vault), withCards = true): OpenConversation => ({
     ...view(tx, row),
+    ...(withCards && { ...chatCards(tx, row.id, clock.now()), withoutAsking: row.withoutAsking === true }),
     crowded: crowded(tx, row),
-    messages: tx
-      .table("chat_messages")
-      .find({ conversation: row.id })
-      .filter(({ at, removed }) => at > cutoff() && !removed)
-      .sort((a, b) => a.order.localeCompare(b.order))
-      // A waiting one can need another sign-in than the next message.
-      .map((message) => ({ ...show(tx, message, hide), ...(message.state === "waiting" && problemOf(tx, message.choice ?? choiceFor(tx, row, agents))) })),
+    messages: withCards
+      ? tx
+          .table("chat_messages")
+          .find({ conversation: row.id })
+          .filter(({ at, removed }) => at > cutoff() && !removed)
+          .sort((a, b) => a.order.localeCompare(b.order))
+          // A waiting one can need another sign-in than the next message.
+          .map((message) => ({ ...show(tx, message, hide), ...(message.state === "waiting" && problemOf(tx, message.choice ?? choiceFor(tx, row, agents))) }))
+      : [],
     paused: globalPaused(tx, clock.now()),
     working: (!!row.box?.message && !row.box.stop) || tx.table("chat_messages").find({ conversation: row.id, state: "waiting" }, { limit: 1 }).length > 0,
     restored: row.restored === true,
     awake: !!row.box && !row.box.stop,
     now: clock.now(),
     ...modelOf(tx, row),
-    unsent: unsentFiles(tx, row.id).map((file) => fileView(file, hide)),
+    unsent: withCards ? unsentFiles(tx, row.id).map((file) => fileView(file, hide)) : [],
   });
   const modelOf = (tx: ReadTx, row: Row<"conversations">) => {
     const choice = choiceFor(tx, row, agents);
@@ -117,8 +123,22 @@ export const makeChat: Make<Chat> = (ports, all) => {
   };
   const working = new Set<ConversationId>();
   const files = chatFiles(ports);
-  const { work, recover } = mainWork(ports, files);
+  const { work, recover } = mainWork(ports, files, tools);
   return {
+    openCount() {
+      return store.read((tx) => {
+        const ids = new Set(
+          tx
+            .table("chat_cards")
+            .find()
+            .map(({ conversation }) => conversation),
+        );
+        return tx
+          .table("conversations")
+          .find()
+          .reduce((count, row) => (!row.deleted && row.at > cutoff() && ids.has(row.id) ? count + openCards(tx, row.id, clock.now()) : count), 0);
+      });
+    },
     async work(id, allowed) {
       if (working.has(id)) return 500;
       working.add(id);
@@ -232,22 +252,39 @@ export const makeChat: Make<Chat> = (ports, all) => {
     async "chat.drop_file"(_who, { id }) {
       return files.drop(id);
     },
-    async "chat.list"(_who, { next, search }) {
+    async "chat.list"(who, { next, search }) {
       return store.read((tx) => {
         const rows = tx
           .table("conversations")
           .find()
-          .filter((row) => !row.deleted && !row.draft && row.at > cutoff() && (!search || row.title.toLowerCase().includes(search.toLowerCase())))
+          .filter(
+            (row) =>
+              !row.deleted &&
+              !row.draft &&
+              row.at > cutoff() &&
+              !(who.entry === "main_agent" && "service" in who.actor && who.actor.id === row.id) &&
+              (!search || row.title.toLowerCase().includes(search.toLowerCase())),
+          )
           .sort((a, b) => b.at - a.at || (b.updated ?? b.id).localeCompare(a.updated ?? a.id));
         const start = next ? rows.findIndex(({ id }) => id === next) + 1 : 0;
         const page = rows.slice(start, start + 50);
         return ok({ items: page.map((row) => view(tx, row)), next: rows.length > start + page.length ? page.at(-1)?.id : undefined });
       });
     },
-    async "chat.get"(_who, { id }) {
+    async "chat.get"(who, { id }) {
+      if (who.entry === "main_agent" && "service" in who.actor && who.actor.id === id) return missing();
       return store.read((tx) => {
         const row = tx.table("conversations").get(id);
-        return row && !row.deleted && row.at > cutoff() ? ok(open(tx, row)) : missing();
+        if (!row || row.deleted || row.at <= cutoff()) return missing();
+        if (who.entry !== "main_agent") return ok(open(tx, row));
+        const hide = explainerMask(tx, vault);
+        const messages: Message[] = tx
+          .table("chat_messages")
+          .find({ conversation: row.id })
+          .filter(({ removed, automatic, via, at }) => !removed && !automatic && at > cutoff() && (via === "app" || via === "public_app"))
+          .sort((a, b) => a.order.localeCompare(b.order))
+          .map(({ id, text, via, at }) => ({ id, from: "person", via, at, parts: [{ is: "text", markdown: hide(text) }] }));
+        return ok({ ...open(tx, row, hide, false), messages });
       });
     },
     async "chat.activity"(_who, { id, message, activity }) {
@@ -306,6 +343,10 @@ export const makeChat: Make<Chat> = (ports, all) => {
           ...(taken.value.length && { files: taken.value.map(({ id }) => id) }),
         };
         messages.add(message);
+        const cards = tx.table("chat_cards");
+        for (const card of cards.find({ conversation: to, state: "open" })) {
+          if (card.question && card.at + 24 * 60 * 60_000 > at) cards.replace(card, { ...card, state: "done", result: "Answered in chat." });
+        }
         const title = row.titleMessage ? {} : { ...(!row.named && { title: titleFor(tx, message) }), titleMessage: id };
         conversations.replace(row, { ...row, ...title, choice: setup.value.choice, lastAgent: setup.value.choice.agent, draft: undefined, at, updated: id });
         if (now) {
@@ -326,6 +367,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
         const row = messages.get(message);
         if (row?.conversation === id && row.retried?.includes(request)) return ok(null);
         if (!conversation || row?.conversation !== id || row.removed) return action === "remove" ? ok(null) : missing();
+        if (row.automatic) return refuse("not_allowed", "Runvo sent this message.");
         if (row.state !== "not_sent" && (row.state !== "waiting" || action === "send")) return refuse("changed_meanwhile", "This message is no longer waiting for you.");
         const retried = [...(row.retried ?? []), request];
         if (action === "remove" || action === "edit") {
@@ -370,14 +412,25 @@ export const makeChat: Make<Chat> = (ports, all) => {
         return ok(null);
       });
     },
-    async "chat.decide_proposal"() {
-      return refuse("unavailable", "Chat proposals are not available yet.");
+    async "chat.without_asking"(_who, { id, on }) {
+      return store.change((tx) => {
+        const table = tx.table("conversations");
+        const row = table.get(id);
+        if (!row || row.deleted) return missing();
+        table.replace(row, { ...row, withoutAsking: on });
+        chatChanged(tx, clock.now());
+        return ok(null);
+      });
+    },
+    async "chat.decide_proposal"(who, input) {
+      return tools.decide(who, input);
+    },
+    async "chat.answer_owner"(_who, { id, answers }) {
+      return tools.ownerAnswer(id, answers);
     },
     message() {
       return refuse("unavailable", "Chat is available in the app.");
     },
-    async tool() {
-      return refuse("not_allowed", "The main agent has no Runvo control tools yet.");
-    },
+    tool: tools.tool,
   };
 };

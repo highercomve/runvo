@@ -108,10 +108,12 @@ export function stoppingChat(tx: Tx, clock: Clock, row: Row<"conversations">, pr
   const { id, box } = row;
   const messages = tx.table("chat_messages");
   for (const message of messages.find({ conversation: id, state: "waiting" })) messages.replace(message, { ...message, state: "not_sent" });
+  const cards = tx.table("chat_cards");
+  for (const card of cards.find({ conversation: id, state: "open" })) cards.replace(card, { ...card, state: "expired" });
+  tx.table("conversations").replace(row, { ...row, stopMark: clock.newId(), ...(box && { box: { ...box, stop: true } }) });
   if (box) {
     const active = box.message && messages.get(box.message);
     if (active && active.state === "running") messages.replace(active, { ...active, state: problem ? "failed" : "stopped", problem, ended: clock.now() });
-    tx.table("conversations").replace(row, { ...row, box: { ...box, stop: true } });
     wakeChat(tx, id);
   }
   chatChanged(tx, clock.now());
@@ -151,6 +153,7 @@ export function deleteChat(tx: Tx, clock: Clock, row: Row<"conversations">) {
   const rows = tx.table("conversations");
   const current = rows.get(row.id);
   if (current) rows.replace(current, { ...current, deleted: true });
+  for (const { id } of tx.table("chat_cards").find({ conversation: row.id })) tx.table("chat_cards").remove(id);
   for (const message of tx.table("chat_messages").find({ conversation: row.id })) {
     dropContext(tx, clock, message);
     tx.table("chat_messages").remove(message.id);

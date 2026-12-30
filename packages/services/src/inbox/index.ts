@@ -95,6 +95,14 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
         store.read((tx) => {
           const owner = tx.table("users").find()[0]?.id;
           if (!owner || accessRules.can(who, "inbox.list", { owner, project }) !== "yes") return { items: [] };
+          if (who.entry === "main_agent") {
+            const items = tx
+              .table("asks")
+              .find({ state: "open", ...(project && { project }) }, { limit: PAGE + 1, ...(next && { next }) })
+              .filter((ask) => ask.mayAnswer.includes(owner) && notificationRules.waits(ask.state, ask.until, clock.now()))
+              .map(({ id, run, kind, step, until }) => ({ id, run, kind, step, until, title: "Owner decision", text: "The owner can decide in the Inbox.", basis: "" }));
+            return { items: items.slice(0, PAGE), ...(items.length > PAGE && { next: items[PAGE - 1]?.id }) };
+          }
           const maySee = (row: Row<"asks">) => {
             if (!("user" in who.actor) || !row.mayAnswer.includes(who.actor.user)) return false;
             if (who.key?.may !== "use_everything") return true;

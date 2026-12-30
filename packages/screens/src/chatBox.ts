@@ -108,7 +108,7 @@ export function openChatBox(
     return {
       text,
       files: files.map(({ stop: _, ...file }) => file),
-      waiting: (view?.messages ?? []).flatMap((message) => (message.state === "waiting" && view ? [{ message, status: chatStatus(message, view) }] : [])),
+      waiting: (view?.messages ?? []).flatMap((message) => (message.state === "waiting" && message.from !== "runvo" && view ? [{ message, status: chatStatus(message, view) }] : [])),
       button: view?.working && empty ? ("stop" as const) : ("send" as const),
       alsoStop: !!view?.working && !empty && !text.trim(),
       empty,

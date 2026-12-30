@@ -23,8 +23,10 @@ function appliedMigrations(db: Database, version: number): string[] {
       .map(({ name }) => name);
   // Older databases counted files. A build with 028 could have run before lower-numbered files arrived.
   const proposals = hasTable(db, "pipeline_proposals");
-  const applied = migrations.filter((name) => name !== proposalMigration).slice(0, version - Number(proposals));
+  const chatCards = hasTable(db, "chat_cards");
+  const applied = migrations.filter((name) => name !== proposalMigration && name !== "040.sql").slice(0, version - Number(proposals) - Number(chatCards));
   if (proposals) applied.push(proposalMigration);
+  if (chatCards) applied.push("040.sql");
   return applied;
 }
 

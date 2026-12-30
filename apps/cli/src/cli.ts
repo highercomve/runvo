@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { aboutText, findOperations, isOperation, type Operations, operationChange, type RunLine } from "@runvo/api";
+import { aboutText, describeOperation, findOperations, isOperation, type Operations, operationChange, type RunLine } from "@runvo/api";
 import { type Client, callOperation, makeClient } from "@runvo/client";
 import { bunPlatform } from "@runvo/client/bun";
 import { type ButtonName, failureText, ok, operationCatalog, type PipelineId, type Problem, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
@@ -22,6 +22,7 @@ Usage:
   runvo connect <address>                    Sign in with a key (asked for, or from standard input)
   runvo mcp                                  Serve tools over standard input and output
   runvo operations [words]                   Find available operations
+  runvo describe <operation>                 Show its input, with an example
   runvo call <operation> [json]              Run an operation with JSON input
   runvo projects                             List projects
   runvo pipelines [project]                  List pipelines
@@ -219,7 +220,22 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     }
     return show(ok(items), (entries) => entries.map(({ name, kind, decides, description }) => `${name}  ${kind}  ${decides}  ${description}`));
   }
-  const needs = { call: "<operation> [json]", connect: "<address>", check: "<file.yaml>", start: "<pipeline>", watch: "<run>", stop: "<run>", resume: "<run>", restart: "<run>" }[command];
+  if (command === "describe" && about) {
+    if (!isOperation(about)) return fail(io, [{ text: "Unknown operation. Find its name with runvo operations." }], json);
+    await io.stdout(JSON.stringify(describeOperation(about), null, 2));
+    return 0;
+  }
+  const needs = {
+    describe: "<operation>",
+    call: "<operation> [json]",
+    connect: "<address>",
+    check: "<file.yaml>",
+    start: "<pipeline>",
+    watch: "<run>",
+    stop: "<run>",
+    resume: "<run>",
+    restart: "<run>",
+  }[command];
   if (!needs && !["projects", "pipelines", "runs", "version"].includes(command)) return fail(io, [{ text: `There is no command "${command}". See runvo --help.` }], json);
   if (needs && !about) return fail(io, [{ text: `Usage: runvo ${command} ${needs}` }], json);
   const wanted = about ?? "";

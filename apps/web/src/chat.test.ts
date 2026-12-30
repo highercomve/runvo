@@ -186,8 +186,8 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         await page.keyboard.press("Control+Shift+O");
         expect(opened).toBe(false);
         const field = page.getByRole("textbox", { name: "Message the main agent" });
-        await page.getByRole("button", { name: "Explain what this error means…" }).press("Enter");
-        await browser(field).toHaveValue("Explain what this error means: ");
+        await page.getByRole("button", { name: "Make a pipeline that…" }).press("Enter");
+        await browser(field).toHaveValue("Make a pipeline that ");
         expect(opened).toBe(false);
         await browser(page.getByRole("region", { name: "Examples" })).toHaveCount(0);
         await page.getByRole("button", { name: "Connect Claude", exact: true }).press("Enter");
@@ -195,7 +195,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         expect(sentToMain).toBe(true);
         expect(new URL(page.url()).pathname).toBe("/chat");
         await page.keyboard.press("Escape");
-        await browser(field).toHaveValue("Explain what this error means: ");
+        await browser(field).toHaveValue("Make a pipeline that ");
         await browser(page.getByText("Connected", { exact: true })).toBeVisible();
         if (width < 640) await page.getByRole("button", { name: "Conversations", exact: true }).click();
         const search = page.getByRole("textbox", { name: "Search conversations" });
@@ -268,7 +268,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
 }, 60_000);
 
 /** A server with one conversation that takes attachments. `steer` changes what it does next. */
-function chatServer() {
+function chatServer(story = false) {
   const ok = (value: unknown) => Response.json({ ok: true, value });
   const no = (text: string, code = "unavailable") => Response.json({ ok: false, problems: [{ code, text }] });
   const lines = new Set<ReadableStreamDefaultController<string>>();
@@ -283,6 +283,34 @@ function chatServer() {
     { id: "plain", name: "Plain Model" },
   ];
   const state: { messages: Message[]; title: string; model: ChatModel } = { messages: [], title: "Plans", model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" } };
+  const proposal = { id: login, basis: "start-basis", shown: 'Start Guide, version 2.\nInputs: { "edition": "winter" }' };
+  const question = {
+    id: first,
+    basis: first,
+    question: {
+      questions: [
+        {
+          question: "Which edition?",
+          choices: [
+            { label: "Winter", explanation: "Print the winter guide.", recommended: true },
+            { label: "Summer", explanation: "Print the summer guide." },
+          ],
+        },
+        {
+          question: "Which formats?",
+          multiple: true,
+          choices: [
+            { label: "Print", explanation: "Print a copy." },
+            { label: "Digital", explanation: "Publish a digital copy." },
+          ],
+        },
+      ],
+    },
+  };
+  let cardState = "";
+  let questionState = "";
+  let runState = "";
+  let withoutAsking = false;
   const changed = (what = "chat") => {
     number++;
     for (const line of lines) line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`);
@@ -290,6 +318,10 @@ function chatServer() {
   const open = () => ({
     id: first,
     title: state.title,
+    withoutAsking,
+    openCards: Number(cardState === "open") + Number(questionState === "open"),
+    cards: [...(cardState ? [{ ...proposal, state: cardState }] : []), ...(questionState ? [{ ...question, state: questionState }] : [])],
+    runs: runState ? [{ id: login, name: "Guide", state: runState, steps: [{ name: "print", state: runState }] }] : [],
     kind: "normal",
     messages: state.messages,
     paused: false,
@@ -347,6 +379,20 @@ function chatServer() {
       case "chat.drop_file":
         stored.delete(String(input.id));
         return ok(null);
+      case "chat.without_asking":
+        withoutAsking = input.on === true;
+        changed();
+        return ok(null);
+      case "chat.answer_owner":
+        questionState = "done";
+        changed();
+        return ok(null);
+      case "chat.decide_proposal":
+        if (input.id !== proposal.id || input.basis !== proposal.basis || cardState !== "open") return no("The proposal changed.");
+        cardState = "done";
+        runState = "running";
+        changed();
+        return ok(null);
       case "chat.send": {
         const mine = ((input.files ?? []) as string[]).flatMap((id) => stored.get(id) ?? []);
         for (const entry of mine) entry.sent = true;
@@ -361,6 +407,9 @@ function chatServer() {
           model: state.model,
         };
         if (!steer.working) message.state = "answered";
+        if (story && input.text === "What failed today?") message.reply = [{ is: "text", markdown: "Guide failed at print." }];
+        if (story && input.text === "start it") cardState = "open";
+        if (story && input.text === "which edition") questionState = "open";
         state.messages = [...state.messages.map((one) => (input.now && one.state === "running" ? { ...one, state: "stopped" as const } : one)), message];
         changed();
         return ok(message);
@@ -422,7 +471,12 @@ function chatServer() {
     },
   });
   const inputs = (action: string) => calls.filter((call) => call.action === action).map(({ input }) => input);
-  return { server, steer, state, agents, inputs, url: new URL(`/chat?conversation=${first}`, server.url).href };
+  const finish = () => {
+    runState = "succeeded";
+    state.messages = state.messages.map((message, index) => (index === state.messages.length - 1 ? { ...message, reply: [{ is: "text", markdown: "Guide finished successfully." }] } : message));
+    changed();
+  };
+  return { server, steer, state, agents, inputs, finish, url: new URL(`/chat?conversation=${first}`, server.url).href };
 }
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -724,6 +778,59 @@ test(
       { hasTouch: true, isMobile: true },
     ),
   60_000,
+);
+
+test.each([360, 1400])(
+  "chat can review a start, follow the run and answer a question at %i pixels",
+  async (width) => {
+    const fixture = chatServer(true);
+    const chrome = await chromium.launch();
+    try {
+      const page = await chrome.newPage({ viewport: { width, height: 820 } });
+      await page.goto(fixture.url);
+      const box = page.getByRole("textbox", { name: "Message the main agent" });
+      const send = async (text: string) => {
+        await box.fill(text);
+        await box.press("Enter");
+      };
+      await send("What failed today?");
+      await browser(page.getByRole("region", { name: "Messages" }).getByText("Guide failed at print.")).toBeVisible();
+      await send("start it");
+      const card = page.getByRole("region", { name: "Proposed change" });
+      await browser(card).toContainText("Start Guide, version 2.");
+      await card.getByRole("button", { name: "Do it" }).press("Enter");
+      const live = page.getByRole("region", { name: "Live run" });
+      await browser(live).toContainText("Running");
+      fixture.finish();
+      await browser(live).toContainText("Done");
+      await browser(page.getByRole("region", { name: "Messages" }).getByText("Guide finished successfully.")).toBeVisible();
+      await page.getByRole("checkbox", { name: "Do it without asking" }).check();
+      await browser(page.getByText("A web page or a log the agent reads could trick it into making a change.")).toBeVisible();
+      await send("which edition");
+      const question = page.getByRole("region", { name: "Question from the main agent" });
+      const choice = question.getByRole("button", { name: /Winter/ });
+      await choice.press("1");
+      await browser(choice).toHaveAttribute("aria-pressed", "true");
+      const summer = question.getByRole("button", { name: /Summer/ });
+      await summer.press("Enter");
+      await browser(summer).toHaveAttribute("aria-pressed", "true");
+      await question.getByRole("button", { name: "Next question" }).press("Enter");
+      await page.keyboard.press("1");
+      const print = question.getByRole("button", { name: /1\. Print/ });
+      await browser(print).toHaveAttribute("aria-pressed", "true");
+      const digital = question.getByRole("button", { name: /Digital/ });
+      await digital.press("Enter");
+      await browser(digital).toHaveAttribute("aria-pressed", "true");
+      await question.getByRole("button", { name: "Send answers" }).press("Enter");
+      await browser(question).toContainText("Done.");
+      expect(fixture.inputs("chat.answer_owner")).toEqual([{ id: first, answers: [["Summer"], ["Print", "Digital"]] }]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    } finally {
+      await chrome.close();
+      fixture.server.stop(true);
+    }
+  },
+  30_000,
 );
 
 test("Gemini is offered after a usage limit, and choosing it keeps the next message in the box", () =>

@@ -10,6 +10,7 @@ import {
   knowledgeRememberInput,
   knowledgeSearchInput,
   knowledgeTool,
+  mainTools,
   suggestsKnowledge,
 } from "@runvo/core";
 import { KNOWLEDGE_UNAVAILABLE } from "@runvo/protocol";
@@ -59,12 +60,15 @@ const suggesting = [
   schema("suggest_change", "Ask the owner to edit or retire the entry. For replaces, name the approved entry to keep in other.", knowledgeChangeInput),
   schema("link_knowledge", "Ask the owner to connect two approved notes.", knowledgeLinkInput),
 ];
-const tools = [tool, ...(read || suggest ? reading : []), ...(suggest ? suggesting : legacy ? [memoryTool] : [])];
-const ask = (question: unknown, knowledge = false) =>
+const main = process.argv[3] === "--main";
+const tools = main
+  ? Object.entries(mainTools).map(([name, { description, input }]) => schema(name, description, input))
+  : [tool, ...(read || suggest ? reading : []), ...(suggest ? suggesting : legacy ? [memoryTool] : [])];
+const ask = (question: unknown, knowledge = false, timeout = 10_000) =>
   new Promise<{ text: string; isError: boolean }>((resolve) => {
     let answer = "";
     const shim = connect(`\0${process.argv[2]}`, () => shim.write(`${JSON.stringify(question)}\n`));
-    const timer = knowledge ? setTimeout(() => shim.destroy(), 10_000) : undefined;
+    const timer = knowledge ? setTimeout(() => shim.destroy(), timeout) : undefined;
     shim.on("data", (data) => {
       answer += data;
     });
@@ -94,7 +98,15 @@ async function handle(line: string) {
   if (id === undefined) return;
   if (method === "initialize") say(id, { protocolVersion: field(params, "protocolVersion"), capabilities: { tools: {} }, serverInfo: { name: "runvo", version: "1" } });
   else if (method === "tools/list") say(id, { tools });
-  else if (method === "tools/call" && field(params, "name") === tool.name) {
+  else if (method === "tools/call" && main) {
+    const tool = field(params, "name");
+    const args = field(params, "arguments") ?? {};
+    const delivery = createHash("sha256")
+      .update(JSON.stringify([id, tool, args], ordered))
+      .digest("hex");
+    const { text, isError } = await ask({ main: { id: delivery, tool, args } }, true, 55_000);
+    say(id, { content: [{ type: "text", text }], isError });
+  } else if (method === "tools/call" && field(params, "name") === tool.name) {
     const { text, isError } = await ask(field(params, "arguments"));
     say(id, { content: [{ type: "text", text }], isError });
   } else if (method === "tools/call" && field(params, "name") === memoryTool.name && legacy) {

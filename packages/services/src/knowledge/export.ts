@@ -4,7 +4,7 @@ import { type Caller, containsKnowledgeSecret, id, ok, type RunId, refuse, safeH
 import type { Ports, ReadTx } from "@runvo/ports";
 import { explainerMask, maskFor } from "../connections";
 import { projectOf } from "../projects";
-import { allowed, denied, type Item, versionOf } from "./index";
+import { allowed, denied, type Item, versionOf, visibleMemory } from "./index";
 
 const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_ENTRIES = 10_000;
@@ -154,7 +154,7 @@ export function makeKnowledgeExport({ store, vault, clock }: Ports) {
       const saved = store.read((tx) => {
         if (project && !projectOf(tx, project)) return;
         const items = tx.table("knowledge_items");
-        const states = includeArchived ? (["in_use", "retired", "rejected"] as const) : (["in_use"] as const);
+        const states = includeArchived && who.entry !== "main_agent" ? (["in_use", "retired", "rejected"] as const) : (["in_use"] as const);
         const proposals = tx.table("knowledge_proposals");
         const selected = states.flatMap(
           (state) =>
@@ -164,7 +164,7 @@ export function makeKnowledgeExport({ store, vault, clock }: Ports) {
               .filter(({ id }) => !proposals.get(id))
               .slice(0, MAX_ENTRIES + 1),
         );
-        return { items: selected.sort((a, b) => (a.id < b.id ? -1 : 1)), hide: explainerMask(tx, vault) };
+        return { items: selected.filter((item) => visibleMemory(who, item)).sort((a, b) => (a.id < b.id ? -1 : 1)), hide: explainerMask(tx, vault) };
       });
       if (!saved) return refuse("not_found", "There is no such project.");
       if (saved.items.length > MAX_ENTRIES) return tooLarge();
@@ -178,8 +178,17 @@ export function makeKnowledgeExport({ store, vault, clock }: Ports) {
         const entries = store.read((tx) =>
           batch.flatMap((item) => {
             const current = tx.table("knowledge_items").get(item.id);
-            if (!current || current.version !== item.version || current.state !== item.state || current.project_id !== project || current.confirmed_at !== item.confirmed_at) return [];
+            if (
+              !current ||
+              !visibleMemory(who, current) ||
+              current.version !== item.version ||
+              current.state !== item.state ||
+              current.project_id !== project ||
+              current.confirmed_at !== item.confirmed_at
+            )
+              return [];
             const entry = exportEntry(tx, current);
+            if (who.entry === "main_agent") entry.sources = entry.sources.map((source) => ({ ...source, quote: undefined }));
             for (const run of entry.runs) {
               if (!runMasks.has(run)) runMasks.set(run, maskFor(tx, vault, run));
             }

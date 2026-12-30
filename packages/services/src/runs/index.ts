@@ -411,9 +411,11 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     async "run.given"(_who, input) {
       return store.read((tx) => stepGiven(tx, ports.vault, input));
     },
-    async "run.files"(_who, { id }) {
+    async "run.files"(who, { id }) {
       return store.read((tx) => {
-        if (!tx.table("runs").get(id)) return missing();
+        const row = tx.table("runs").get(id);
+        if (!row) return missing();
+        if (who.entry === "main_agent" && row.trust !== "trusted") return ok([]);
         const kept = tx
           .table("artifacts")
           .find({ run: id })

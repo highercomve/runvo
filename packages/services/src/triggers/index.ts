@@ -74,6 +74,7 @@ export function scheduleJobKey(trigger: TriggerId, at: Time): string {
 /** Formats `startedBy` for runs, turning schedule actors into `schedule <name or time>`. */
 export function formatStartedBy(tx: ReadTx, by: Row<"runs">["by"], begin: Time): string {
   if ("user" in by) return tx.table("users").get(by.user)?.name ?? "somebody who was removed";
+  if (by.service === "main_agent") return "the main agent";
   if (by.service !== "schedule") return by.service;
   const trigger = tx.table("triggers").get(by.id as TriggerId);
   const name = typeof trigger?.settings.name === "string" && trigger.settings.name.trim() ? trigger.settings.name.trim() : undefined;
@@ -376,7 +377,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
             .table("triggers")
             .find({ project, pipeline, kind })
             .filter((row) => row.removedAt === undefined && (!next || row.id < next));
-          const items = rows.slice(0, PAGE).map((row) => view(row, who.key?.may === "use_everything" ? undefined : tx));
+          const items = rows.slice(0, PAGE).map((row) => view(row, who.entry === "main_agent" || who.key?.may === "use_everything" ? undefined : tx));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),

@@ -14,7 +14,7 @@ import {
 } from "@runvo/core";
 import type { Clock, Ports, Row, Tx } from "@runvo/ports";
 import type { Services } from "../interfaces";
-import { queueKeyOf, queueLine } from "../queue";
+import { queueKeyOf, queueLine, queueStops } from "../queue";
 import { syncPins } from "../retention";
 import { changed } from "../system";
 import { checkTools } from "../tools";
@@ -665,6 +665,8 @@ async function finishRun(ports: Ports, services: Services, startId: string, repo
     recordTriggerTrust(tx, ports.clock, current, !outside);
     const queueKey = queueKeyOf(current.pipeline, compiled, current.inputs);
     if (!queueKey.ok) return refuseIt(queueKey.problems[0]?.text ?? "Invalid concurrency key.", "failed");
+    if (current.chatStops && JSON.stringify(current.chatStops) !== JSON.stringify(queueStops(tx, queueKey.value)))
+      return refuseIt("The runs this start would stop changed during checkout. Ask the agent for a new card.");
     if (queueKey.value !== undefined && compiled.pipeline.concurrency?.on_conflict === "skip") {
       const { holder, waiting } = queueLine(tx, queueKey.value);
       const decision = queueRules.arrive(

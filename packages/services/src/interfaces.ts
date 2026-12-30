@@ -8,10 +8,11 @@ type Of<Group extends string> = Extract<c.Action, `${Group}.${string}`>;
 export type Handles<Group extends string> = { [A in Of<Group>]: (who: c.Caller, input: Operations[A]["in"], request: c.RequestId) => Promise<c.Result<Operations[A]["out"]>> };
 
 /** Somebody at the door: not signed in yet, or a caller. `session` and `listener` come from the web layer. */
-export type Visitor = { caller?: c.Caller; operation?: { confirm: unknown }; session?: string; listener: Listener; address: string };
+export type Visitor = { caller?: c.Caller; operation?: { confirm: unknown }; session?: string; chatApproved?: true; listener: Listener; address: string };
 /** The one way in: checks sign-in, input and access, then calls the module, then writes the audit row. A repeated request id gets the first answer again.
  *  If the app stopped before it could answer, a repeat isn't done again: the person is told to look first. */
 export interface Door {
+  review<A extends c.Action>(who: Visitor, action: A, input: unknown): c.Result<Operations[A]["in"]>;
   handle<A extends c.Action>(who: Visitor, action: A, input: unknown, request?: c.RequestId): Promise<c.Result<Operations[A]["out"]>>;
 }
 
@@ -38,6 +39,7 @@ export type StartRequest = {
   startKey: string;
   origin: c.Origin;
   tapped: boolean;
+  chatStops?: c.RunId[];
   endedStates?: c.RunTriggerEnding[];
 };
 /** From "something wants a run" to a run or a refusal: inputs, commit, trust, approval, pause, waiting line. */
@@ -83,6 +85,7 @@ export interface Agents extends Handles<"agent"> {
   terminal(id: string): c.ExecutionId | undefined;
 }
 export interface Tools extends Handles<"tool"> {
+  prepared(tool: string, ticket: c.ExecutionId): c.SavedTool | undefined;
   perform(kind: "tool_sign_in" | "tool_test", id: c.LoginId): Promise<number | undefined>;
   terminal(id: string): c.ExecutionId | undefined;
   stopSignIns(tx: Tx): string[];
@@ -149,6 +152,7 @@ export interface Connections extends Handles<"connection" | "secret"> {
 export interface Knowledge extends Handles<"knowledge"> {}
 /** Conversations with the main agent, and its control tools. */
 export interface Chat extends Handles<"chat"> {
+  openCount(): number;
   work(id: c.ConversationId, allowed: () => boolean): Promise<number | undefined>;
   stopAll(tx: Tx): c.ExecutionId[];
   fences(): Promise<void>;

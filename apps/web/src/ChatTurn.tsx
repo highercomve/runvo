@@ -38,7 +38,8 @@ export const ChatTurn = memo(function ChatTurn({ message, paused, crowded, ahead
   const said = (folded ? rest : rows).flatMap((row) => (row.is === "text" ? [row.markdown] : [])).join("\n\n");
   return (
     <article className="chat-turn">
-      <div className="chat-owner">
+      <div className={message.from === "runvo" ? "chat-answer" : "chat-owner"}>
+        {message.from === "runvo" ? <p className="text-xs text-[var(--muted)]">Runvo</p> : null}
         {textsOf(message).map(({ key, text }) => (
           <p key={key} className="whitespace-pre-wrap wrap-anywhere">
             {showHiddenChars(text)}
@@ -47,7 +48,7 @@ export const ChatTurn = memo(function ChatTurn({ message, paused, crowded, ahead
         <MessageFiles files={message.files} />
         {status ? <span className="text-xs text-[var(--muted)]">{status}</span> : null}
         {message.problem ? <p className="text-xs">{showHiddenChars(message.problem)}</p> : null}
-        {message.state === "not_sent" ? (
+        {message.state === "not_sent" && message.from === "person" ? (
           <div className="flex flex-wrap gap-2 mt-2">
             <button type="button" className="btn text-sm min-h-11" onClick={() => actions.pending(message.id, "send")}>
               Send

@@ -54,7 +54,9 @@ export const audit = (tx: Tx, clock: Clock, who: Caller, action: Action | "knowl
 };
 
 export const sourcesOf = (tx: ReadTx, item: Item) => tx.table("knowledge_sources").find({ item_id: item.id, version: item.version }, { limit: 12 });
-export function memoryView(tx: ReadTx, item: Item): Memory {
+export const visibleMemory = (who: Caller, item: Item) => who.entry !== "main_agent" || (item.state === "in_use" && !item.from_internet);
+
+export function memoryView(tx: ReadTx, item: Item, main = false): Memory {
   const first = versionOf(tx, item.id, 1);
   const reason = item.state === "rejected" ? tx.table("knowledge_decisions").find({ item_id: item.id, decision: "reject" }, { limit: 1 })[0]?.reason : undefined;
   const proposal = tx.table("knowledge_proposals").get(item.id);
@@ -69,22 +71,23 @@ export function memoryView(tx: ReadTx, item: Item): Memory {
     kind: item.kind,
     ...(item.topic && { topic: item.topic }),
     ...(item.from_internet && { fromInternet: true }),
-    sources: sourcesOf(tx, item).map(({ kind, ref, at_commit: atCommit, quote }) => ({ kind, ref, atCommit, quote })),
-    ...(proposal && {
-      proposal: {
-        action: proposal.action,
-        reason: proposal.reason,
-        before: textOf(versionOf(tx, proposal.target_id, proposal.target_version)),
-        targetProject: target?.project_id,
-        ...(other && proposal.other_version !== undefined && { otherTitle: versionOf(tx, other.id, proposal.other_version).title }),
-      },
-    }),
-    ...(proposal?.feedback && { wrongReports: proposal.feedback }),
+    sources: sourcesOf(tx, item).map(({ kind, ref, at_commit: atCommit, quote }) => ({ kind, ref, atCommit, quote: main ? undefined : quote })),
+    ...(proposal &&
+      !main && {
+        proposal: {
+          action: proposal.action,
+          reason: proposal.reason,
+          before: textOf(versionOf(tx, proposal.target_id, proposal.target_version)),
+          targetProject: target?.project_id,
+          ...(other && proposal.other_version !== undefined && { otherTitle: versionOf(tx, other.id, proposal.other_version).title }),
+        },
+      }),
+    ...(!main && proposal?.feedback && { wrongReports: proposal.feedback }),
     version: item.version,
     ...textOf(versionOf(tx, item.id, item.version)),
     ...(first.run_id && first.step_id && { origin: { run: first.run_id, step: first.step_id } }),
     ...(reason !== undefined && { reason }),
-    ...(first.reason && !proposal && { suggestionReason: first.reason }),
+    ...(!main && first.reason && !proposal && { suggestionReason: first.reason }),
   };
 }
 
@@ -293,7 +296,7 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
     async "knowledge.search"(who, { project, global, state, next, words, kind, topic, unused }) {
       return store.read((tx) => {
         if (!allowed(tx, who, "knowledge.search")) return denied();
-        if (unused) state = "in_use";
+        if (unused || who.entry === "main_agent") state = "in_use";
         const unusedBefore = unused ? clock.now() - KNOWLEDGE_REVIEW_AGE : undefined;
         const table = tx.table("knowledge_items");
         const project_id = global ? null : project;
@@ -335,17 +338,21 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
                   return Math.max(last_used ?? since, since) <= unusedBefore ? [{ ...item, last_used }] : [];
                 });
         const counts = new Map<string, number>();
-        const grouped = state === "suggested" ? [] : tx.knowledgeTopics?.(project_id);
+        const grouped = state === "suggested" ? [] : who.entry === "main_agent" ? undefined : tx.knowledgeTopics?.(project_id);
         if (!grouped) {
           for (const item of table.find({ project_id })) {
             const { topic, state } = item;
-            if (!topic || state === "suggested" || (state !== "in_use" && proposals.get(item.id))) continue;
+            if (!topic || !visibleMemory(who, item) || state === "suggested" || (state !== "in_use" && proposals.get(item.id))) continue;
             counts.set(topic, (counts.get(topic) ?? 0) + Number(state === "in_use"));
           }
         }
         const topics = (grouped ?? [...counts].map(([topic, count]) => ({ topic, count }))).sort((a, b) => a.topic.localeCompare(b.topic));
         const page = state === "suggested" ? inboxPage(rows, next) : { items: rows.slice(0, 50), next: rows.length > 50 ? rows[49]?.id : undefined };
-        return ok({ items: page.items.map((item) => ({ ...memoryView(tx, item), lastUsed: item.last_used })), topics, ...(page.next && { next: page.next }) });
+        return ok({
+          items: page.items.filter((item) => visibleMemory(who, item)).map((item) => ({ ...memoryView(tx, item, who.entry === "main_agent"), lastUsed: item.last_used })),
+          topics,
+          ...(page.next && { next: page.next }),
+        });
       });
     },
     async "knowledge.get"(who, { id }) {
@@ -354,6 +361,8 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
         const items = tx.table("knowledge_items");
         const item = items.get(id);
         if (!item) return missing();
+        if (!visibleMemory(who, item)) return refuse("not_allowed", "Open Knowledge to review this entry.");
+        const main = who.entry === "main_agent";
         const links = tx.table("knowledge_links");
         const decisions = (id: Item["id"]) =>
           tx
@@ -363,16 +372,16 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
             .map(({ id, version, decision, actor, at, reason }) => ({ id, version, decision, actor, at, reason }));
         const proposals = tx.table("knowledge_proposals");
         return ok({
-          ...memoryView(tx, item),
-          ...(item.kind === "idea" && { ideaAnswers: ideaAnswers(tx, id) }),
+          ...memoryView(tx, item, main),
+          ...(!main && item.kind === "idea" && { ideaAnswers: ideaAnswers(tx, id) }),
           sources: tx
             .table("knowledge_sources")
             .find({ item_id: id, version: item.version })
-            .map(({ id, kind, ref, at_commit: atCommit, quote, seen_at: seenAt }) => ({ id, kind, ref, atCommit, quote, seenAt })),
+            .map(({ id, kind, ref, at_commit: atCommit, quote, seen_at: seenAt }) => ({ id, kind, ref, atCommit, quote: who.entry === "main_agent" ? undefined : quote, seenAt })),
           links: [...links.find({ from_id: id }), ...links.find({ to_id: id })].flatMap(({ from_id, to_id, relation }) => {
             const incoming = to_id === id;
             const related = items.get(incoming ? from_id : to_id);
-            return related && (!who.key || who.key.projects === "all" || related.project_id === item.project_id)
+            return related && visibleMemory(who, related) && (!who.key || who.key.projects === "all" || related.project_id === item.project_id)
               ? [{ id: related.id, title: versionOf(tx, related.id, related.version).title, relation, incoming }]
               : [];
           }),
@@ -380,26 +389,39 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
             .table("knowledge_uses")
             .find({ item_id: id })
             .sort((a, b) => b.at - a.at)
-            .map(({ id, run_id: run, step_id: step, version, how, at, verdict, sentence }) => ({ id, run, step, version, how, at, verdict, sentence })),
-          versions: tx
-            .table("knowledge_versions")
-            .find({ item_id: id })
-            .sort((a, b) => b.version - a.version)
-            .map((row) => ({ ...textOf(row), version: row.version, createdAt: row.created_at, actor: row.actor, run: row.run_id, step: row.step_id, reason: row.reason })),
-          decisions: decisions(id),
-          proposals: [...proposals.find({ target_id: id }), ...proposals.find({ other_id: id })]
-            .flatMap((proposal) => {
-              if (proposal.id === id) return [];
-              const incoming = proposal.other_id === id;
-              const version = incoming ? proposal.other_version : proposal.target_version;
-              if (version === undefined) return [];
-              const { actor, created_at: at } = versionOf(tx, proposal.id, 1);
-              const related = incoming ? proposal.target_id : proposal.other_id;
-              const relatedVersion = incoming ? proposal.target_version : proposal.other_version;
-              const otherTitle = related && relatedVersion !== undefined ? versionOf(tx, related, relatedVersion).title : undefined;
-              return [{ id: proposal.id, version, action: proposal.action, actor, at, reason: proposal.reason, otherTitle, decisions: decisions(proposal.id) }];
-            })
-            .sort((a, b) => b.at - a.at),
+            .map(({ id, run_id: run, step_id: step, version, how, at, verdict, sentence }) => ({
+              id,
+              run,
+              step,
+              version,
+              how,
+              at,
+              verdict,
+              sentence: who.entry === "main_agent" ? undefined : sentence,
+            })),
+          versions: main
+            ? []
+            : tx
+                .table("knowledge_versions")
+                .find({ item_id: id })
+                .sort((a, b) => b.version - a.version)
+                .map((row) => ({ ...textOf(row), version: row.version, createdAt: row.created_at, actor: row.actor, run: row.run_id, step: row.step_id, reason: row.reason })),
+          decisions: main ? [] : decisions(id),
+          proposals: main
+            ? []
+            : [...proposals.find({ target_id: id }), ...proposals.find({ other_id: id })]
+                .flatMap((proposal) => {
+                  if (proposal.id === id) return [];
+                  const incoming = proposal.other_id === id;
+                  const version = incoming ? proposal.other_version : proposal.target_version;
+                  if (version === undefined) return [];
+                  const { actor, created_at: at } = versionOf(tx, proposal.id, 1);
+                  const related = incoming ? proposal.target_id : proposal.other_id;
+                  const relatedVersion = incoming ? proposal.target_version : proposal.other_version;
+                  const otherTitle = related && relatedVersion !== undefined ? versionOf(tx, related, relatedVersion).title : undefined;
+                  return [{ id: proposal.id, version, action: proposal.action, actor, at, reason: proposal.reason, otherTitle, decisions: decisions(proposal.id) }];
+                })
+                .sort((a, b) => b.at - a.at),
         });
       });
     },

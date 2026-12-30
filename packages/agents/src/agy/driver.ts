@@ -177,15 +177,27 @@ function conversation(options: StartOptions): AgentSession {
     let call = turn.calls.get(id) ?? turn.others.get(id);
     if (!call) {
       const other = isOurs(from) || name === OWN_QUESTION;
-      if (name === OWN_QUESTION) turn.tell = tools ? NOBODY_SEES : "The chat cannot relay that tool question. Ask in your normal answer.";
+      if (name === OWN_QUESTION) turn.tell = options.main ? NOBODY_SEES.replace("ask_human", "ask_owner") : NOBODY_SEES;
       const nameOfTool = name.startsWith(ownTool) ? name.slice(ownTool.length) : typeof from.args === "object" && from.args !== null ? Reflect.get(from.args, "ToolName") : undefined;
-      const remember = isOurs(from) && typeof nameOfTool === "string" && nameOfTool !== "ask_human";
+      const runvo = isOurs(from) && typeof nameOfTool === "string" && nameOfTool.startsWith("runvo_");
+      const remember = isOurs(from) && typeof nameOfTool === "string" && !runvo && nameOfTool !== "ask_human" && nameOfTool !== "ask_owner";
       const about = remember
         ? { kind: "memory" as const, title: typeof nameOfTool === "string" ? nameOfTool : "Knowledge" }
-        : other
-          ? { kind: "question" as const, title: describeCall("question", from.args).title }
-          : describeCall(name, from.args);
-      call = { activity: { id, ...about, status: "running", begin: Date.now(), ...(!remember && { input: short(from.args) }) }, open: true };
+        : runvo
+          ? { kind: "mcp_call" as const, title: nameOfTool }
+          : other
+            ? { kind: "question" as const, title: describeCall("question", from.args).title }
+            : describeCall(name, from.args);
+      call = {
+        activity: {
+          id,
+          ...about,
+          status: "running",
+          begin: Date.now(),
+          ...(!remember && { input: short(runvo && name === "call_mcp_tool" ? Reflect.get(Object(from.args), "Arguments") : from.args) }),
+        },
+        open: true,
+      };
       (other ? turn.others : turn.calls).set(id, call);
       show(call.activity);
     }
@@ -341,7 +353,7 @@ function conversation(options: StartOptions): AgentSession {
     const rules = Buffer.byteLength(output) > LARGEST_RULES ? `${Buffer.from(output).subarray(0, LARGEST_RULES).toString("utf8")}\n[cut here: only the first 64 KB]` : output;
     return [
       `The project is in ${options.folder}. Work there, although you start in another folder: begin every shell command with \`cd ${options.folder} && \`, and give whole paths to your file tools.`,
-      tools ? `If you need an answer from the owner, ask with the tool ask_human, never with ${OWN_QUESTION}.` : "If you need an answer from the owner, ask in your normal answer.",
+      `If you need an answer from the owner, ask with the tool ${options.main ? "ask_owner" : "ask_human"}, never with ${OWN_QUESTION}.`,
       ...(rules.trim() ? [`These are the project's own rules for agents. Follow them.\n<project-rules>${rules}\n</project-rules>`] : []),
       ...(notes ? [notes] : []),
       "Your task:",

@@ -20,6 +20,7 @@ export function newProgress() {
     full: false,
     session: undefined as string | undefined,
     message: undefined as string | undefined,
+    turnMessage: undefined as string | undefined,
     handed: new Set<string>(),
     /** What the agent said last. */
     text: "",
@@ -51,6 +52,7 @@ export function newProgress() {
       if (event.is === "turn_began") {
         now.turn = event.turn;
         now.active = true;
+        now.turnMessage = event.message;
         now.asked.clear();
         if (event.message) {
           now.handed.add(event.message);

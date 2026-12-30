@@ -116,7 +116,7 @@ function useDrop(field: { current: HTMLElement | null }, screen: ChatBoxScreen |
 
 const touch = () => window.matchMedia("(pointer: coarse)").matches;
 
-const examples = ["Explain what this error means: ", "Write a small script that ", "Compare two ways to "];
+const examples = ["What failed today, and why?", "Start a pipeline", "Make a pipeline that "];
 export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client; id?: ConversationId; quota?: { agent: string; until?: number }; onSend(): void; onOpen(id: ConversationId): void }) {
   const { screen, state } = useScreen(() => openChatBox(client, id, { remember: browserDevice.remember, newId, opened: onOpen }), [client, id]);
   const [terminal, setTerminal] = useState<{ id: string; agent: string }>();
@@ -299,7 +299,7 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
                 field.current?.focus();
               }}
             >
-              {example.replace(/:? $/, "")}…
+              {example.replace(/ $/, "…")}
             </button>
           ))}
         </section>

@@ -10,7 +10,7 @@ import { spawnWith } from "./spawn";
 const folder = process.env.LAB ?? "";
 const shimFolder = process.env.LAB_SHIM_FOLDER ?? join(folder, "shim");
 const home = process.env.LAB_AGENT_HOME ?? join(folder, "home");
-const fake = join(import.meta.dir, "../../../packages/agents/src/claude/fake-claude.ts");
+const fake = (cli: string) => join(import.meta.dir, `../../../packages/agents/src/${cli}/fake-${cli}.ts`);
 /** Stands for the program that changes the user, and writes down what it could see. */
 const changeUser = ["sh", "-c", 'cat /proc/$$/environ /proc/$$/cmdline > "$LAB/changer"; exec "$@"', "sh"];
 /** A CLI that takes its time to end when it is asked to. */
@@ -44,9 +44,14 @@ const shim = startShim({
       }
     : drivers,
   spawn(command, { cwd, env, helper, path }) {
-    const argv = process.env.LAB_SILENT ? ["sleep", "600"] : command[0] === "claude" ? [...slow, process.execPath, fake, ...command.slice(1)] : command;
+    const cli = command[0] ?? "";
+    const argv = process.env.LAB_SILENT ? ["sleep", "600"] : ["claude", "codex", "agy"].includes(cli) ? [...slow, process.execPath, fake(cli), ...command.slice(1)] : command;
     const hold = helper && process.env.LAB_HOLD_READER ? ["sh", "-c", 'while [ ! -f "$LAB/read-now" ]; do sleep 0.01; done; exec "$@"', "sh"] : [];
-    return spawnWith(changeUser)([...hold, ...argv], { cwd, path, env: { ...env, CLAUDE_CONFIG_DIR: home, LAB_AGENT: folder } });
+    return spawnWith(changeUser)([...hold, ...argv], {
+      cwd: cli === "agy" && cwd === "/opt/runvo/start" ? join(folder, "workspace") : cwd,
+      path,
+      env: { ...env, CLAUDE_CONFIG_DIR: home, RUNVO_FAKE_HOME: home, LAB_AGENT: folder },
+    });
   },
   processes: () =>
     processesOf(process.getuid?.() ?? -1).filter(({ pid }) => {

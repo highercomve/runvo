@@ -86,6 +86,7 @@ export async function line(folder: string, after = 0, hello: object = { token, a
   const path = join(folder, "shim", "control.sock");
   await until("the socket is there", () => existsSync(path) && (statSync(path).mode & 0o777) === 0o660);
   const heard: ShimEvent[] = [];
+  const main: import("@runvo/protocol").MainCall[] = [];
   const answers = new Map<string, ShimAnswer[]>();
   const socket = connect(path);
   let closed = false;
@@ -99,6 +100,7 @@ export async function line(folder: string, after = 0, hello: object = { token, a
     rest = lines.pop() ?? "";
     for (const text of lines) {
       const said: ShimSays = JSON.parse(text);
+      if ("main" in said) main.push(said.main);
       if ("event" in said) heard.push(said.event);
       else if ("answer" in said) {
         const { id, ...answer } = said.answer;
@@ -115,6 +117,10 @@ export async function line(folder: string, after = 0, hello: object = { token, a
   };
   return {
     heard,
+    main,
+    replyMain(reply: import("@runvo/protocol").MainReply) {
+      socket.write(JSON.stringify({ mainReply: reply }) + "\n");
+    },
     send,
     isClosed: () => closed,
     close: () => socket.destroy(),

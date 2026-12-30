@@ -227,6 +227,7 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           id={conversation}
           onHome={() => void navigate({ to: "/" })}
+          onRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
           onOpen={(next) => void navigate({ to: "/chat", search: { conversation: next } })}
         />
       );
@@ -707,6 +708,7 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const inbox = useWatch(() => client.watch("inbox.list", {}), [client]);
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
+  const openChatCards = status.is === "ready" ? (status.value.openChatCards ?? 0) : 0;
   const openAsks = inbox.is === "ready" ? inbox.value.items.length + (inbox.value.textReviews?.length ?? 0) : 0;
   const needsBackupZone = status.is === "ready" && status.value.backupTimeZoneNeeded === true;
   useEffect(() => {
@@ -735,6 +737,7 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
     onOpenChat: () => void router.navigate({ to: "/chat", search: {} }),
     onOpenInbox: () => void router.navigate({ to: "/inbox" }),
     openAsks,
+    openChatCards,
     onOpenAgents: () => void router.navigate({ to: "/agents" }),
     problems,
     ...(pauseError !== undefined && { pauseError }),

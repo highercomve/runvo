@@ -3,6 +3,7 @@ export * from "./access";
 export * from "./agents";
 export * from "./agents/pick";
 export * from "./chatFiles";
+export * from "./chatTools";
 export * from "./events";
 export * from "./knowledge";
 export * from "./notifications";

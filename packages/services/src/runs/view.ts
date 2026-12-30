@@ -22,7 +22,7 @@ type Run = Row<"runs">;
 
 export function runLineFor(who: Caller, tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
   const line = runLine(tx, run, vault, knownHolders, undefined, who);
-  if (run.trust === "trusted" || canReadOutside(who) || (run.trust === "run_as_trusted" && who.key?.may !== "use_everything")) return line;
+  if (run.trust === "trusted" || (who.entry !== "main_agent" && (canReadOutside(who) || (run.trust === "run_as_trusted" && who.key?.may !== "use_everything")))) return line;
   const { title: _title, waitingFor: _waiting, ...state } = line;
   return { ...state, progress: line.progress.map(({ name, state }) => ({ name, state })) };
 }
@@ -88,7 +88,7 @@ export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHol
   const executions = unfinished(state) ? tx.table("executions").find({ run: id }) : [];
   const asks = unfinished(state) ? tx.table("asks").find({ run: id, state: "open" }) : [];
   const startedBy = formatStartedBy(tx, by, begin);
-  const waitingFor = waitingForOf(tx, run, vault, knownHolders, who?.key?.may === "use_everything");
+  const waitingFor = waitingForOf(tx, run, vault, knownHolders, who?.key?.may === "use_everything" || who?.entry === "main_agent");
   const title = titleOf(facts, (text) => (mask ?? maskRunText(tx, vault, id))(text));
   return {
     id,

@@ -4,8 +4,9 @@ import { Database } from "bun:sqlite";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { linesOf, parse } from "../claude/messages";
+import { fakeMcp, mcpCommand } from "../fake-mcp";
 
-const home = process.env.HOME ?? "/tmp";
+const home = process.env.RUNVO_FAKE_HOME ?? process.env.HOME ?? "/tmp";
 const folder = join(home, ".gemini/antigravity-cli/conversations");
 mkdirSync(folder, { recursive: true });
 const has = (name: string) => existsSync(join(home, name));
@@ -28,6 +29,7 @@ const note = (name: string, value: unknown) => appendFileSync(join(home, name), 
 const say = (value: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...value })}\n`);
 const tell = (update: object) => say({ method: "session/update", params: { sessionId: session, update } });
 let session = "";
+let runvo: ReturnType<typeof mcpCommand.parse> | undefined;
 let db: Database | undefined;
 let number = 0;
 let last = 0;
@@ -113,6 +115,15 @@ const steps: Record<string, (rest: string) => unknown> = {
   start: (command) => void run(command),
   /** Any tool, as `{"name", "input"}`. It does nothing. */
   use: (json) => use(field(parse(json), "name") as string, field(parse(json), "input") as object, async () => "used"),
+  mcp: async (json) => {
+    const toolCallId = `call_${++number}`;
+    let name = "";
+    const result = await fakeMcp(runvo, json, (input) => {
+      name = `mcp_runvo_${input.name}`;
+      tell({ sessionUpdate: "tool_call", toolCallId, name, args: input.arguments, status: "in_progress" });
+    });
+    tell({ sessionUpdate: "tool_call_update", toolCallId, name, status: "completed", rawOutput: result });
+  },
   /** Its own question tool: only text, and the turn is over. */
   question: () => {
     tell({ sessionUpdate: "tool_call", toolCallId: `call_${++number}`, name: "ask_question", args: { questions: [] }, status: "in_progress" });
@@ -188,6 +199,8 @@ for await (const line of linesOf(Bun.stdin.stream())) {
   else if (has("signed-out") || has("no-network")) no(-32000, "Authentication required");
   else if (method === "session/new" || method === "session/load") {
     note("starts", { method, params, cwd: process.cwd() });
+    const servers = field(params, "mcpServers");
+    runvo = mcpCommand.safeParse(Array.isArray(servers) ? servers.find((server) => field(server, "name") === "runvo") : undefined).data;
     const old = field(params, "sessionId");
     if (typeof old === "string" && !existsSync(join(folder, `${old}.db`))) {
       no(-32603, "conversation not found");

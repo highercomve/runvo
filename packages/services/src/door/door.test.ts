@@ -137,6 +137,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "chat.send": { to: id, text: "t" },
   "chat.stop_turn": { id },
   "chat.decide_proposal": { id, approve: true, basis: "1" },
+  "chat.without_asking": { id, on: true },
+  "chat.answer_owner": { id, answers: [["Yes"]] },
   "notification.webhook_list": { project: id },
   "notification.webhook_save": { project: id, name: "Run alerts", address: "https://example.com", ownNetwork: false, sign: false, waits: false, pipelines: "all", endings: ["failed"] },
   "notification.webhook_switch": { project: id, id, on: false },
@@ -360,7 +362,7 @@ test("memory writes require the signed-in owner, including decisions made with a
   expect(code(await door.handle(cli, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("not_allowed");
   const agent = { ...app, caller: { actor: { service: "main_agent", id: "chat", setUpBy: owner }, entry: "main_agent" } } satisfies Visitor;
   expect(code(await door.handle(agent, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("not_allowed");
-  expect(code(await door.handle(agent, "knowledge.export", { project: null }))).toBe("not_allowed");
+  expect(code(await door.handle(agent, "knowledge.export", { project: null }))).toBe("ok");
   expect(code(await door.handle(withoutSession, "knowledge.export", { project: null }))).toBe("not_allowed");
   expect(code(await door.handle(app, "knowledge.decide", { items, decision: "retire" }, request(2)))).toBe("ok");
   expect(
@@ -370,7 +372,7 @@ test("memory writes require the signed-in owner, including decisions made with a
   ).toEqual(["knowledge.save", "knowledge.decide"]);
 });
 
-test("subscription usage is available in the app and refused for keys and services", async () => {
+test("subscription usage is available to the owner and the main agent", async () => {
   const { door, visitor, owner, store } = await start();
   store.change((tx) => tx.table("logins").add({ id, agent: "claude", folder: "login", usage: { windows: [{ name: "Week", used: 45, counts: "all" }], at: 1 } }));
   const app = visitor(owner);
@@ -380,7 +382,7 @@ test("subscription usage is available in the app and refused for keys and servic
     { actor: { service: "main_agent", id: "chat", setUpBy: owner }, entry: "main_agent" },
     { actor: { service: "app", id: "step", setUpBy: owner }, entry: "service" },
   ] satisfies Caller[]) {
-    expect(code(await door.handle({ ...app, caller }, "agent.usage", { login: id }))).toBe("not_allowed");
+    expect(code(await door.handle({ ...app, caller }, "agent.usage", { login: id }))).toBe(caller.entry === "main_agent" ? "ok" : "not_allowed");
     expect(code(await door.handle({ ...app, caller }, "agent.refresh_usage", { login: id, refresh: "now" }))).toBe("not_allowed");
   }
 });
@@ -390,7 +392,9 @@ test("backup actions require a signed-in owner and take no filenames", async () 
   const visitor = w.visitor(w.owner);
   const caller: Caller = { actor: { user: w.owner }, entry: "cli", key: { id: "key", name: "Program", projects: "all", may: "read" } };
   for (const action of ["system.backups", "system.backup_settings", "system.backup_now"] as const) {
-    expect(accessRules.can({ actor: { service: "main_agent", id: "agent", setUpBy: w.owner }, entry: "main_agent" }, action, { owner: w.owner })).toBe("no");
+    expect(accessRules.can({ actor: { service: "main_agent", id: "agent", setUpBy: w.owner }, entry: "main_agent" }, action, { owner: w.owner })).toBe(
+      action === "system.backups" ? "yes" : "needs_button",
+    );
     expect(code(await w.door.handle({ ...visitor, caller }, action, good[action], request(1)))).toBe("not_allowed");
     expect(code(await w.door.handle({ listener: "local", address: "1.1.1.1", caller: { actor: { service: "app", id: "agent" }, entry: "app" } }, action, good[action], request(1)))).toBe(
       "not_allowed",
@@ -414,7 +418,7 @@ test("every completed Back up now request is audited once, including early refus
   ]);
 });
 
-test("a scoped API key and the main agent can see tool names only", async () => {
+test("a scoped API key can see tool names and the main agent can read definitions", async () => {
   const { door, visitor, owner, store } = await start();
   store.change((tx) =>
     tx.table("tool_definitions").add({
@@ -435,7 +439,9 @@ test("a scoped API key and the main agent can see tool names only", async () => 
     const program = { ...app, caller };
     expect(await door.handle(program, "tool.names", {})).toEqual({ ok: true, value: ["gh", "glab", "probe"] });
     for (const action of ["tool.definitions", "tool.list", "tool.prepare", "tool.install", "tool.enable", "tool.remove", "tool.sign_in"] as const) {
-      expect(code(await door.handle(program, action, good[action], request(1)))).toBe("not_allowed");
+      expect(code(await door.handle(program, action, good[action], request(1)))).toBe(
+        caller.entry === "main_agent" && (action === "tool.definitions" || action === "tool.list") ? "ok" : "not_allowed",
+      );
     }
   }
 });

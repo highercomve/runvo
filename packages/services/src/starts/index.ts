@@ -46,13 +46,15 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
     if (started.ok) reached("server.start_saved");
     return started;
   },
-  async "start.get"(_who, { id }) {
+  async "start.get"(who, { id }) {
     const { row, pipeline } = ports.store.read((tx) => {
       const row = tx.table("start_requests").get(id);
       return { row, pipeline: row && tx.table("pipelines").get(row.pipeline) };
     });
     if (!row) return refuse("not_found", "There is no such start request.");
     const state = row.state === "held" || row.state === "pending" ? "checking" : row.state === "skipped" ? "refused" : row.state;
+    if (who.entry === "main_agent" && (row.origin.starter !== "owner" || row.origin.text.length || row.outside))
+      return ok({ state, run: row.run, reason: "Runvo hides text from events by strangers." });
     return ok({
       state,
       ...(row.problem && { problem: row.problem }),
@@ -84,8 +86,8 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
               id: row.id,
               trigger,
               at: row.at,
-              about: row.reason ?? "Held.",
-              ...(recovered && { event: row.githubEvent, canStart: !!canStart, recoveredAt: row.githubRecoveredAt }),
+              about: who.entry === "main_agent" ? "Runvo hides text from events by strangers." : (row.reason ?? "Held."),
+              ...(recovered && { event: who.entry === "main_agent" ? undefined : row.githubEvent, canStart: !!canStart, recoveredAt: row.githubRecoveredAt }),
             },
           ];
         });

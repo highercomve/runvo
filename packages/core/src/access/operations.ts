@@ -147,6 +147,8 @@ export const operationCatalog = {
   "chat.open": change("Open or create a conversation with the main agent."),
   "chat.send": change("Send a message to the main agent."),
   "chat.stop_turn": change("Stop the current turn of a conversation."),
+  "chat.without_asking": owner("change", "Only the owner lets the main agent change things without asking.", "/chat"),
+  "chat.answer_owner": owner("change", "The owner answers questions from the main agent.", "/chat"),
   "chat.decide_proposal": owner("change", "The owner decides proposals from the main agent.", "/inbox"),
   "notification.webhook_list": read("List webhook notifications configured for a project."),
   "notification.webhook_save": change("Save a webhook notification's name and filters. The owner manages its address, signing key and network access.", true),

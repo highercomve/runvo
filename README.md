@@ -256,6 +256,7 @@ The same operations work in a terminal.
 
 ```sh
 runvo operations schedule
+runvo describe trigger.switch
 runvo call project.list
 runvo call project.save '{"name":"Example"}'
 ```
@@ -287,11 +288,17 @@ While Runvo is running, run `./setup password` in your installation folder. It a
 
 ## Chat with your main agent
 
-On **Agents**, choose Claude or Codex under **Main agent**. Sign in for Chat, then select a model and effort from the CLI and save. Open **Chat** from the main menu and start a conversation.
+On **Agents**, choose Claude, Codex or Antigravity under **Main agent**. Sign in for Chat, then select a model and effort from the CLI and save. Open **Chat** from the main menu and start a conversation.
 
 Write in the box at the bottom. **Enter** sends, **Shift+Enter** begins a new line; on a phone Enter begins a new line. What you haven't sent stays in this browser, also after a reload.
 
 Messages wait in order while the agent works. They stand above the box with **Send now**, **Edit** and **Remove**. **Send now** (Ctrl+Enter in the box) ends the running turn and starts this message; the others stay in order behind it. The red **Stop** button, or Escape twice in an empty box, ends the turn and marks waiting messages **Not sent**. Use **Send** beside such a message to try it again, or **Remove** to discard it.
+
+Ask about failed runs, start a pipeline, or ask the agent to draft pipeline YAML. The agent can read Runvo directly. For changes it puts a card in the conversation with the values Runvo will use. Review the card and choose **Do it** or **No**. Starts show a live run card, and the agent can follow up when the run ends or needs you. Runvo hides text from untrusted runs, runs marked Run as trusted, and events by strangers.
+
+**Do it without asking** lets the agent make eligible changes in the current conversation immediately. A web page or a log the agent reads could trick it into making a change. Deletes, app-wide settings, and **Stop everything** still ask. A step that may already have run needs a fresh press before it can run again. Approvals, permissions and work limits for a run use the same decisions as the Inbox.
+
+When the agent asks a question, choose an answer or enter your own. Use number keys to select choices. On a focused choice, Enter selects it. Use **Next question** or **Send answers** to continue. You can also reply in the message box.
 
 **Model:** press the model beside **Send** to choose another agent, model or effort for this conversation. It counts from your next message. Another model of the same agent goes on in the same session. Another agent begins a new session with the record of the conversation. **Use for new conversations** also changes the choice on the Agents page.
 

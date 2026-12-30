@@ -33,6 +33,13 @@ export function queueLine(tx: ReadTx, queueKey: string): { holder?: Row<"runs">;
   return { ...(holder && { holder }), waiting };
 }
 
+/** The runs a cancel_previous start would stop. */
+export function queueStops(tx: ReadTx, key: string | undefined): RunId[] {
+  if (!key) return [];
+  const { holder, waiting } = queueLine(tx, key);
+  return [...(holder ? [holder.id] : []), ...waiting.map(({ id }) => id)];
+}
+
 const nameOf = (tx: ReadTx, vault: Vault | undefined, holder: Row<"runs">, hideOutside: boolean) =>
   (holder.trust === "untrusted" || (hideOutside && holder.trust === "run_as_trusted") ? undefined : titleOf(holder.facts, (text) => maskRunText(tx, vault, holder.id)(text))) ??
   holder.facts.compiled.pipeline.name;
