@@ -18,7 +18,7 @@ RUN apk add --no-cache curl binutils && \
     echo "$checksum  /tmp/glab.tar.gz" | sha256sum -c - && \
     mkdir /tools && tar xzf /tmp/glab.tar.gz -C /tools --strip-components=1 bin/glab && \
     readelf -l /tools/glab > /tmp/glab.elf && ! grep -q INTERP /tmp/glab.elf
-RUN said="$(/tools/glab --version)" && test "$(printf '%s\n' "$said" | awk 'NR == 1 { print $3 }')" = "$GLAB_VERSION"
+RUN said="$(/tools/glab --version)" && test "$(printf '%s\n' "$said" | awk 'NR == 1 { print $2 }')" = "$GLAB_VERSION"
 
 FROM download AS stamp
 ARG RUNVO_BUILD="{}"
