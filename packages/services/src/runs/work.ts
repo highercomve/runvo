@@ -721,7 +721,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       // A decision that came too late wasn't taken: its time limit goes on until the shim says that the request is over.
       if (command.do === "decide") {
         if (answer.done) apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "decision_taken", ask: command.ask } });
-      } else if (!answer.done) tell(tx, { is: "command_refused", id: command.id, why: answer.why });
+      } else if (!answer.done && answer.why !== "no_picture") tell(tx, { is: "command_refused", id: command.id, why: answer.why });
     });
   }
 
@@ -829,6 +829,8 @@ export function makeWork(ports: Ports, all: () => Services) {
         const wait = await all().chat.work(job.conversation, () => !life.over && life.ready);
         return wait === undefined ? task.done() : task.again(wait);
       }
+      case "chat_files":
+        return (await all().chat.tidyFiles()) ? task.done() : task.again(SOON);
       case "push":
         return sendPush(ports, job.batch, task);
       case "quota_pick":

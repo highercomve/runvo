@@ -2,11 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, chown, mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { type ConversationId, type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
-import { AGENT_HOMES, AGENT_USER, explainerCredential, isolatedHelper, type LaunchSpec, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
+import { ATTACHMENTS, type ConversationId, type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
+import { AGENT_HOMES, AGENT_USER, explainerCredential, isolatedHelper, type LaunchSpec, type RunnerRequests, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tree";
 import type { RunnerSettings } from "../interfaces";
+import { attach, attachmentsPlace, tidyAttachments } from "./attachments";
 import type { Mount } from "./containers";
 import { Refused } from "./docker";
 import { skillFiles } from "./skill-files";
@@ -215,6 +216,8 @@ export function agentFiles(settings: RunnerSettings) {
         await directory(join(runFolder, privateFolder), 0o700);
         await directory(join(runFolder, workspace), 0o700, AGENT_USER, AGENT_USER);
         mounts.push({ volume: `${settings.installation}-run`, subpath: workspace, at: stepWorkingDirectory, readOnly: false });
+        await attachmentsPlace(join(runFolder, privateFolder), join(runFolder, workspace), spec.execution);
+        mounts.push({ volume: `${settings.installation}-run`, subpath: `${privateFolder}/${ATTACHMENTS}`, at: `${stepWorkingDirectory}/${ATTACHMENTS}`, readOnly: true });
       }
       for (const name of isolatedLogin ? [] : layout.private) {
         // Docker must not resolve a symlink supplied by a sign-in CLI at a mount target.
@@ -304,6 +307,8 @@ export function agentFiles(settings: RunnerSettings) {
       const branch = folder.startsWith("main/") ? "main" : "steps";
       if ((await safeDirectory(join(homeFolder, branch))) && (await safeDirectory(join(homeFolder, loginRoot(folder))))) await removeTree(join(homeFolder, folder));
     },
+    attach: (...[what, piece]: Parameters<RunnerRequests["attach"]>) => attach(join(runFolder, mainPath(what.conversation)), what, piece),
+    tidyAttachments: (conversation: ConversationId, messages: string[]) => tidyAttachments(join(runFolder, mainPath(conversation)), messages),
     async removeConversation(cli: string, conversation: ConversationId) {
       const homeFolder = home(cli)?.homeFolder;
       const folder = mainPath(conversation);

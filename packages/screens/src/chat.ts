@@ -1,9 +1,19 @@
-import type { MainAgent, Message, OpenConversation } from "@runvo/api";
+import type { ChatModel, MainAgent, Message, OpenConversation } from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
-import type { ConversationId, LoginId, ModelChoice, Problem, Result } from "@runvo/core";
+import { type ConversationId, type LoginId, type ModelChoice, type Problem, type Result, refuse } from "@runvo/core";
 import { box } from "./box";
 import type { ChatScreen, Screen } from "./interfaces";
 import { showHiddenChars } from "./text";
+
+const sentence = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
+export const modelText = ({ name, effort }: ChatModel) => showHiddenChars(effort ? `${name} ${sentence(effort)}` : name);
+const AGENTS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+
+/** What stands between two messages: another model, or a new session. */
+export function chatNotes(before: ChatModel | undefined, { model, fresh }: Pick<Message, "model" | "fresh">): string[] {
+  const changed = before && model && (before.agent !== model.agent || before.model !== model.model || before.effort !== model.effort);
+  return [...(changed ? [`Now ${modelText(model)}`] : []), ...(fresh ? [`${AGENTS[model?.agent ?? ""] ?? "The agent"} began a new session here, with the record of this conversation.`] : [])];
+}
 
 function active(settings?: MainAgent) {
   return settings?.agents.find(({ agent }) => settings.choice?.agent === agent);
@@ -32,21 +42,24 @@ export function openChat(client: Client, id?: ConversationId): ChatScreen {
   const list = client.watch("chat.list", {});
   const detail = id ? client.watch("chat.get", { id }) : undefined;
   const settings = client.watch("chat.settings", {});
-  const status = client.watch("system.status", {});
   let extra: import("@runvo/api").Conversation[] = [];
   let next: string | undefined;
   let pageLoaded = false;
-  let draft = "";
   let busy = false;
-  let stopping = false;
   let confirmDelete = false;
   let problems: Problem[] = [];
+  let readAt: number | undefined;
+  let ahead = 0;
   function read() {
+    const open = detail?.now();
+    // Asked again, and not only added to: then its clock is as fresh as this moment.
+    if (open?.is === "ready" && open.value.now !== readAt) {
+      readAt = open.value.now;
+      ahead = readAt - Date.now();
+    }
     const chat = settings.now();
     const selection = chat.is === "ready" ? chat.value : undefined;
     const login = active(selection);
-    const health = status.now();
-    const blocked = health.is === "ready" && !!(health.value.locked || health.value.standby || health.value.updating);
     const conversations = list.now();
     return {
       conversations:
@@ -62,17 +75,15 @@ export function openChat(client: Client, id?: ConversationId): ChatScreen {
               ? "Sign in to the main agent on the Agents page."
               : selection.problem
           : undefined,
-      available: !blocked && login?.state === "ready" && !selection?.problem,
-      draft,
       busy,
-      stopping,
       confirmDelete,
       problems,
+      ahead,
     };
   }
   const state = box(read());
   const update = () => state.set(read());
-  const stop = [list.changed(update), detail?.changed(update), settings.changed(update), status.changed(update)];
+  const stop = [list.changed(update), detail?.changed(update), settings.changed(update)];
   async function act<T>(call: () => Promise<Result<T>>) {
     if (busy) return;
     busy = true;
@@ -95,12 +106,8 @@ export function openChat(client: Client, id?: ConversationId): ChatScreen {
       list.close();
       detail?.close();
       settings.close();
-      status.close();
     },
-    type(text) {
-      draft = text;
-      update();
-    },
+    whole: (message, activity) => (id ? client.call("chat.activity", { id, message, activity }) : Promise.resolve(refuse("not_found", "This is no longer there."))),
     async create() {
       const result = await act(() => client.call("chat.open", { kind: "normal" }));
       return result?.ok ? result.value.id : undefined;
@@ -116,31 +123,15 @@ export function openChat(client: Client, id?: ConversationId): ChatScreen {
         update();
       });
     },
-    async send() {
-      const text = draft;
-      if (!id || !text.trim() || !state.now().available) return;
-      const result = await act(() => client.call("chat.send", { to: id, text }));
-      if (result?.ok && draft === text) {
-        draft = "";
-        update();
-      }
-    },
-    /** Never waits for a message that is still being sent. */
-    async stop() {
-      if (!id || stopping) return;
-      stopping = true;
-      problems = [];
-      update();
-      try {
-        const result = await client.call("chat.stop_turn", { id });
-        if (!result.ok) problems = result.problems;
-      } finally {
-        stopping = false;
-        update();
-      }
+    async rename(title) {
+      if (!id) return false;
+      return !!(await act(() => client.call("chat.rename", { id, title })))?.ok;
     },
     async pending(message, action) {
       if (id) await act(() => client.call("chat.pending", { id, message, action }));
+    },
+    async stop() {
+      if (id) await act(() => client.call("chat.stop_turn", { id }));
     },
     askDelete(show) {
       confirmDelete = show;

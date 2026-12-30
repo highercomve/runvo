@@ -310,17 +310,60 @@ export type SecretView = {
   usedBy: { id: c.PipelineId; name: string }[];
   problem?: string;
 };
+/** `held`: so many bytes of its input and result aren't here, since it is large. `chat.activity` gives them, or `run.activity` with `one`. */
+export type SentActivity = { activity: c.Activity; held?: number };
 export type MessagePart =
-  | { is: "text"; markdown: string }
-  | { is: "activity"; activity: c.Activity }
+  /** `writing`: more of it will come. */
+  | { is: "text"; markdown: string; writing?: true }
+  | ({ is: "activity" } & SentActivity)
   | { is: "run"; run: c.RunId }
   | { is: "ask"; ask: c.AskId }
   | { is: "proposal"; id: c.ProposalId; action: c.Action; shown: string; needs: c.Verdict; basis: string };
 export type ChatMessageState = "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
+/** A file that the owner attached. `picture` was decided by its first bytes. */
+export type ChatFile = { id: c.FileId; name: string; size: number; picture?: c.PictureType /** A restored backup did not have it. */; missing?: true };
+/** `name` is what the CLI calls the model. */
+export type ChatModel = c.ModelChoice & { name: string };
 export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId };
 export type MainAgent = { agents: MainAgentLogin[]; choice?: c.ModelChoice /** Why no turn can begin with this choice now. */; problem?: string };
-export type OpenConversation = Conversation & { messages: Message[]; paused: boolean; working: boolean; restored: boolean /** Other conversations use all containers. */; crowded: boolean };
-export type Message = { id: string; from: "person" | "agent"; via: c.Entry; at: c.Time; state?: ChatMessageState; problem?: string; reply?: MessagePart[]; parts: MessagePart[] };
+export type OpenConversation = Conversation & {
+  messages: Message[];
+  paused: boolean;
+  working: boolean;
+  restored: boolean;
+  /** Other conversations use all containers. */
+  crowded: boolean;
+  /** Counts from the next message. */
+  model?: ChatModel;
+  /** Why no message can be sent with this model now. */
+  problem?: string;
+  /** Attachments that are here but belong to no message yet. */
+  unsent: ChatFile[];
+  /** The agent's container is up, so what it left in the background may go on. */
+  awake: boolean;
+  /** The server's clock. */
+  now: c.Time;
+};
+export type Message = {
+  id: string;
+  from: "person" | "agent";
+  via: c.Entry;
+  at: c.Time;
+  state?: ChatMessageState;
+  /** When the turn began and ended. */
+  began?: c.Time;
+  ended?: c.Time;
+  problem?: string;
+  reply?: MessagePart[];
+  parts: MessagePart[];
+  files?: ChatFile[];
+  /** The id of the request that sent it, so that a page that lost the answer knows. */
+  request?: string;
+  /** What it was sent with. */
+  model?: ChatModel;
+  /** The agent began a new session here, with the record of the conversation. */
+  fresh?: true;
+};
 export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
@@ -378,7 +421,7 @@ export interface Outputs {
     hidden?: true;
   };
   "run.page": { text?: string; next?: string; hidden?: true; missing?: string };
-  "run.activity": Page<c.Activity>;
+  "run.activity": Page<c.Activity & { held?: number }>;
   "run.given": StepGiven;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
   "inbox.list": Page<Ask> & { textReviews?: TextReviewSummary[]; outsideOverflow?: number };
@@ -457,7 +500,13 @@ export interface Outputs {
   "knowledge.link": null;
   "chat.settings": MainAgent;
   "chat.configure": null;
+  "chat.choose": null;
+  "chat.rename": null;
+  "chat.upload": ChatFile;
+  "chat.drop_file": null;
   "chat.get": OpenConversation;
+  /** One activity with everything that `held` kept back. */
+  "chat.activity": c.Activity;
   "chat.pending": null;
   "chat.delete": null;
   "chat.list": Page<Conversation>;
@@ -525,7 +574,7 @@ export interface Outputs {
 export type LiveEvent = { number: number } & (
   | { is: "run"; run: Omit<RunView, "inputs"> }
   | { is: "log"; execution: c.ExecutionId; lines: c.LogLine[] }
-  | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
+  | ({ is: "activity"; attempt: c.AttemptId } & SentActivity)
   | { is: "asks"; open: number }
   | { is: "message"; conversation: c.ConversationId; message: Message }
   /** Part `index` of the reply to a message is new or has changed. */

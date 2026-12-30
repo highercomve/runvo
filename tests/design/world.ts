@@ -4,6 +4,7 @@ import { serve } from "../../apps/server/src/web";
 import { makeServices } from "../../packages/services/src";
 import { activityId } from "../../packages/services/src/agents/line";
 import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "../fakes/src";
+import { conversation } from "./conversation";
 
 export const now = Date.UTC(2026, 11, 29, 12);
 export const projectName = "Lantern Trail Editions";
@@ -179,6 +180,34 @@ export async function world(pages: string) {
         mayAnswer: [owner],
         basis: "1",
       });
+      const chat = next<"conversation">();
+      const login = next<"login">();
+      const execution = next<"execution">();
+      tx.table("logins").add({ id: login, agent: "claude", main: true, folder: "main", models: [{ id: "offered", name: "Offered", efforts: ["deep"] }], modelsAt: now });
+      tx.table("settings").add({ id: "main_agent", value: { agent: "claude", model: "offered", effort: "deep" } });
+      const talk = conversation(now).map((message) => ({ ...message, id: clock.newId() }));
+      tx.table("conversations").add({
+        id: chat,
+        request: "pictures",
+        title: "Distances in the winter guide",
+        at: now,
+        box: {
+          id: execution,
+          agent: "claude",
+          model: "offered",
+          effort: "deep",
+          login,
+          folder: "main",
+          generation: 1,
+          cursor: 0,
+          turn: 3,
+          idleAt: now,
+          ready: true,
+          handed: true,
+          message: talk.at(-1)?.id,
+        },
+      });
+      for (const message of talk) tx.table("chat_messages").add({ ...message, conversation: chat, request: message.id, via: "app", order: message.id });
       const note = (item: typeof knowledge, kind: "lesson" | "idea", title: string, body: string) => {
         tx.table("knowledge_items").add({ id: item, project_id: project, kind, state: kind === "lesson" ? "in_use" : "suggested", version: 1, created_at: now });
         tx.table("knowledge_versions").add({ id: `${item}/1`, item_id: item, version: 1, title, body, applies_when: "When preparing a new print edition", actor: by, created_at: now });
@@ -220,7 +249,7 @@ export async function world(pages: string) {
         purpose: "Check the trail guide before printing.",
         definition: { cli: "codex", instructions: "Check distances and captions." },
       });
-      return { running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
+      return { chat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
     });
     const artifact = async (name: string, bytes: Uint8Array) => {
       const file = next<"file">();

@@ -1,10 +1,12 @@
 import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { buildTree, type Device, formatDuration, type InlinePart, openActivity, parseSafeMarkdown, safeActivityKind, showHiddenChars, simpleDiff } from "@runvo/screens";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { type Device, openActivity, safeActivityKind, showHiddenChars, type TimelineCall, type TimelineRow, timelineRows } from "@runvo/screens";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CallRow, GroupLine, Row, TurnProvider, useOpened } from "./Timeline";
 import { useScreen } from "./useScreen";
 
+const WORKING: api.StepView["state"][] = ["starting", "running", "waiting_input", "collecting"];
 const ROW_HEIGHT = 44;
 const OVERSCAN = 12;
 
@@ -44,299 +46,39 @@ const FILTER_KINDS: c.ActivityKind[] = [
   "unknown",
 ];
 
-function statusStyle(status: c.Activity["status"]): { label: string; bg: string; color: string; border: string } {
-  if (status === "running") return { label: "Running", bg: "var(--busy-soft)", color: "var(--busy)", border: "var(--busy)" };
-  if (status === "failed") return { label: "Failed", bg: "var(--bad-soft)", color: "var(--bad)", border: "var(--bad)" };
-  return { label: "Done", bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" };
-}
-
-function renderInline(parts: InlinePart[]) {
-  return parts.map((part, idx) => {
-    const key = `${part.kind}-${idx}`;
-    if (part.kind === "strong") return <strong key={key}>{part.text}</strong>;
-    if (part.kind === "em") return <em key={key}>{part.text}</em>;
-    if (part.kind === "code") {
-      return (
-        <code key={key} className="font-mono text-xs px-1 py-0.5 rounded" style={{ backgroundColor: "var(--surface)" }}>
-          {part.text}
-        </code>
-      );
+/** One line of the list. The calls of an open group are lines of their own, so that a group of thousands stays fast. */
+type Line = { key: string } & ({ row: TimelineRow } | { group: TimelineCall[]; open: boolean } | { call: TimelineCall });
+const groupKey = (calls: TimelineCall[]) => `group:${calls[0]?.activity.id}`;
+function linesOf(rows: TimelineRow[], isOpen: (key: string) => boolean | undefined): Line[] {
+  return rows.flatMap((row): Line[] => {
+    if (row.is === "calls" && row.calls.length > 1) {
+      const key = groupKey(row.calls);
+      const open = isOpen(key) ?? row.calls.some(({ activity }) => isOpen(activity.id));
+      return [{ key, group: row.calls, open }, ...(open ? row.calls.map((call) => ({ key: call.activity.id, call })) : [])];
     }
-    if (part.kind === "link") {
-      const showRealUrl = part.label !== part.href;
-      return (
-        <span key={key} className="inline">
-          <a href={part.href} target="_blank" rel="noopener noreferrer" className="underline break-all" style={{ color: "var(--brand)" }}>
-            {part.label}
-          </a>
-          {showRealUrl ? (
-            <span className="text-xs ml-1 break-all" style={{ color: "var(--muted)" }}>
-              ({part.href})
-            </span>
-          ) : null}
-        </span>
-      );
-    }
-    return <Fragment key={key}>{part.text}</Fragment>;
+    return [{ key: row.is === "calls" ? (row.calls[0]?.activity.id ?? row.key) : row.is === "line" ? row.activity.id : row.key, row }];
   });
 }
 
-function partKey(parts: InlinePart[]): string {
-  return parts.map((p) => (p.kind === "link" ? `${p.href}:${p.label}` : p.text)).join("|");
-}
-
-export function SafeMarkdown({ text, scrollCode, webLinksOnly }: { text: string; scrollCode?: boolean; webLinksOnly?: boolean }) {
-  const blocks = useMemo(() => parseSafeMarkdown(text, webLinksOnly), [text, webLinksOnly]);
+/** It tells its height whenever that changes: what is inside a call can grow by itself. */
+function MeasuredRow({ id, top, measure, children }: { id: string; top: number; measure(id: string, height: number): void; children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  const tell = useRef(measure);
+  tell.current = measure;
+  useLayoutEffect(() => {
+    const element = row.current;
+    if (!element) return;
+    const read = () => tell.current(id, Math.ceil(element.getBoundingClientRect().height));
+    read();
+    const sizes = new ResizeObserver(read);
+    sizes.observe(element);
+    return () => sizes.disconnect();
+  }, [id]);
   return (
-    <div className="space-y-2 text-sm break-words">
-      {blocks.map((block, idx) => {
-        const key = `${block.kind}-${idx}`;
-        if (block.kind === "heading") {
-          const Tag = block.level <= 2 ? "h3" : "h4";
-          return (
-            <Tag key={key} className={block.level <= 2 ? "font-bold text-sm" : "font-semibold text-sm"}>
-              {renderInline(block.parts)}
-            </Tag>
-          );
-        }
-        if (block.kind === "code") {
-          return (
-            <pre
-              key={key}
-              className={`font-mono text-xs p-2 rounded border overflow-x-auto ${scrollCode ? "whitespace-pre" : "whitespace-pre-wrap break-words"}`}
-              style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}
-            >
-              {block.text}
-            </pre>
-          );
-        }
-        if (block.kind === "quote") {
-          return (
-            <blockquote key={key} className="border-l-2 pl-3 italic" style={{ borderColor: "var(--line)", color: "var(--muted)" }}>
-              {renderInline(block.parts)}
-            </blockquote>
-          );
-        }
-        if (block.kind === "list") {
-          const ListTag = block.ordered ? "ol" : "ul";
-          const seen = new Map<string, number>();
-          return (
-            <ListTag key={key} className={block.ordered ? "list-decimal pl-5 space-y-1" : "list-disc pl-5 space-y-1"}>
-              {block.items.map((item) => {
-                const base = partKey(item);
-                const count = (seen.get(base) ?? 0) + 1;
-                seen.set(base, count);
-                return <li key={`${key}-${base}-${count}`}>{renderInline(item)}</li>;
-              })}
-            </ListTag>
-          );
-        }
-        return (
-          <p key={key} className="whitespace-pre-wrap">
-            {renderInline(block.parts)}
-          </p>
-        );
-      })}
+    <div data-activity-row={id} ref={row} style={{ position: "absolute", top, left: 0, right: 0, borderBottom: "1px solid var(--line)" }}>
+      {children}
     </div>
   );
-}
-
-function asObject(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : undefined;
-}
-
-function asText(value: unknown): string {
-  if (value === undefined || value === null) return "";
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-function DiffBlock({ before, after }: { before: string; after: string }) {
-  const lines = useMemo(() => simpleDiff(before, after), [before, after]);
-  const seen = new Map<string, number>();
-  return (
-    <pre className="font-mono text-xs rounded border overflow-x-auto" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface)" }}>
-      {lines.map((line) => {
-        const base = `${line.kind}:${line.text}`;
-        const count = (seen.get(base) ?? 0) + 1;
-        seen.set(base, count);
-        return (
-          <div
-            key={`${base}:${count}`}
-            className="px-2 py-0.5 whitespace-pre"
-            style={
-              line.kind === "add" ? { backgroundColor: "var(--good-soft)", color: "var(--good)" } : line.kind === "remove" ? { backgroundColor: "var(--bad-soft)", color: "var(--bad)" } : undefined
-            }
-          >
-            <span className="inline-block w-4 select-none">{line.kind === "add" ? "+" : line.kind === "remove" ? "-" : " "}</span>
-            {showHiddenChars(line.text)}
-          </div>
-        );
-      })}
-    </pre>
-  );
-}
-
-function ActivityDetail({ activity, webLinksOnly }: { activity: c.Activity; webLinksOnly?: boolean }) {
-  const kind = safeActivityKind(activity.kind);
-  const inputObj = asObject(activity.input);
-  const resultObj = asObject(activity.result);
-
-  if (kind === "message") {
-    const body =
-      typeof activity.result === "string"
-        ? activity.result
-        : typeof activity.input === "string"
-          ? activity.input
-          : typeof resultObj?.text === "string"
-            ? resultObj.text
-            : typeof inputObj?.text === "string"
-              ? inputObj.text
-              : asText(activity.result ?? activity.input);
-    return <SafeMarkdown text={body || activity.title} webLinksOnly={webLinksOnly} />;
-  }
-
-  if (kind === "file_edit") {
-    const path = typeof inputObj?.path === "string" ? inputObj.path : typeof inputObj?.file_path === "string" ? inputObj.file_path : undefined;
-    const before =
-      typeof inputObj?.old === "string" ? inputObj.old : typeof inputObj?.old_string === "string" ? inputObj.old_string : typeof inputObj?.before === "string" ? inputObj.before : undefined;
-    const after = typeof inputObj?.new === "string" ? inputObj.new : typeof inputObj?.new_string === "string" ? inputObj.new_string : typeof inputObj?.after === "string" ? inputObj.after : undefined;
-    return (
-      <div className="space-y-2">
-        {path ? (
-          <div className="font-mono text-xs font-semibold break-all" style={{ color: "var(--muted)" }}>
-            {showHiddenChars(path)}
-          </div>
-        ) : null}
-        {before !== undefined || after !== undefined ? (
-          <DiffBlock before={before ?? ""} after={after ?? ""} />
-        ) : (
-          <pre className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-            {showHiddenChars(asText(activity.input))}
-          </pre>
-        )}
-        {activity.result !== undefined ? (
-          <pre className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-            {showHiddenChars(asText(activity.result))}
-          </pre>
-        ) : null}
-      </div>
-    );
-  }
-
-  if (kind === "command") {
-    const cmd = typeof inputObj?.command === "string" ? inputObj.command : typeof activity.input === "string" ? activity.input : undefined;
-    const stdout = typeof resultObj?.stdout === "string" ? resultObj.stdout : undefined;
-    const stderr = typeof resultObj?.stderr === "string" ? resultObj.stderr : undefined;
-    const exitCode = typeof resultObj?.exitCode === "number" ? resultObj.exitCode : undefined;
-    return (
-      <div className="space-y-2">
-        {cmd ? (
-          <pre className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words font-semibold" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-            $ {showHiddenChars(cmd)}
-          </pre>
-        ) : null}
-        {stdout !== undefined || stderr !== undefined ? (
-          <div className="space-y-1">
-            {stdout ? (
-              <pre className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-                {showHiddenChars(stdout)}
-              </pre>
-            ) : null}
-            {stderr ? (
-              <pre
-                className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words"
-                style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}
-              >
-                {showHiddenChars(stderr)}
-              </pre>
-            ) : null}
-            {exitCode !== undefined ? (
-              <p className="text-xs font-mono" style={{ color: exitCode === 0 ? "var(--good)" : "var(--bad)" }}>
-                Exit code {exitCode}
-              </p>
-            ) : null}
-          </div>
-        ) : activity.result !== undefined ? (
-          <pre className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-            {showHiddenChars(asText(activity.result))}
-          </pre>
-        ) : null}
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-2">
-      {activity.input !== undefined ? (
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--muted)" }}>
-            Input
-          </div>
-          <pre className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-            {showHiddenChars(asText(activity.input))}
-          </pre>
-        </div>
-      ) : null}
-      {activity.result !== undefined ? (
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-wide mb-1" style={{ color: "var(--muted)" }}>
-            Result
-          </div>
-          <pre className="font-mono text-xs p-2 rounded border overflow-x-auto whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
-            {showHiddenChars(asText(activity.result))}
-          </pre>
-        </div>
-      ) : null}
-      {activity.input === undefined && activity.result === undefined ? (
-        <p className="text-xs" style={{ color: "var(--muted)" }}>
-          No details recorded.
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function ActivityRow({ activity, depth, open, toggle, webLinksOnly }: { activity: c.Activity; depth: number; open: boolean; toggle(): void; webLinksOnly?: boolean }) {
-  const kind = safeActivityKind(activity.kind);
-  const status = statusStyle(activity.status);
-  const paddingLeft = 12 + depth * 18;
-  return (
-    <>
-      <button
-        type="button"
-        aria-expanded={open}
-        className="w-full min-h-[44px] px-3 flex items-center gap-2 text-left cursor-pointer hover:opacity-90"
-        style={{ paddingLeft, backgroundColor: open ? "var(--surface)" : "transparent" }}
-        onClick={toggle}
-      >
-        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded border shrink-0" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface)", color: "var(--muted)" }}>
-          {KIND_LABELS[kind]}
-        </span>
-        <span className="text-sm truncate flex-1 min-w-0">{showHiddenChars(activity.title || KIND_LABELS[kind])}</span>
-        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0" style={{ backgroundColor: status.bg, color: status.color, borderColor: status.border }}>
-          {status.label}
-        </span>
-        <span className="text-[11px] tabular-nums shrink-0" style={{ color: "var(--muted)" }}>
-          {formatItemTime(activity)}
-        </span>
-      </button>
-      {open ? (
-        <div className="px-3 pb-3 pt-1" style={{ paddingLeft, backgroundColor: "var(--surface)" }}>
-          <ActivityDetail activity={activity} webLinksOnly={webLinksOnly} />
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-function formatItemTime(activity: c.Activity): string {
-  if (activity.end !== undefined) return formatDuration(activity.begin, activity.end);
-  return new Date(activity.begin).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 export function ActivityPanel({ client, device, step }: { client: Client; device: Device; step: api.StepView }) {
@@ -361,25 +103,34 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
   const items = state?.items ?? [];
   const totalCount = state?.total ?? 0;
   const follow = state?.follow ?? true;
+  const filtering = state?.filtering ?? false;
+  const groups = useOpened();
+  const rows = useMemo(
+    // What is found stands for itself, not inside of what it belongs to.
+    () =>
+      timelineRows(
+        items.map(({ activity, held }) => ({ is: "activity", activity: filtering ? { ...activity, parent: undefined } : activity, ...(held && { held }) })),
+        true,
+      ),
+    [items, filtering],
+  );
+  const opened = useMemo(() => new Map(items.map(({ activity, open }) => [activity.id, open])), [items]);
+  const isOpen = (key: string) => opened.get(key) ?? groups.isOpen(key);
+  const lines = linesOf(rows, isOpen);
+  const layout = lines.map(({ key }) => key).join("\n");
 
   // Build prefix-sum offsets from measured heights so 5000+ rows touch cleanly with no holes.
   const { offsets, totalHeight } = useMemo(() => {
-    const offs = new Array<number>(items.length);
     let y = 0;
-    for (let i = 0; i < items.length; i++) {
-      offs[i] = y;
-      const entry = items[i];
-      if (!entry) continue;
-      const key = `${entry.activity.id}:${entry.open ? "open" : "closed"}`;
-      const h = measuredHeights.get(key) ?? ROW_HEIGHT;
-      y += h;
-    }
-    return { offsets: offs, totalHeight: y };
-  }, [items, measuredHeights]);
+    const offsets = layout.split("\n").map((key) => {
+      const top = y;
+      y += measuredHeights.get(key) ?? ROW_HEIGHT;
+      return top;
+    });
+    return { offsets, totalHeight: y };
+  }, [layout, measuredHeights]);
 
-  const measureRow = (key: string, el: HTMLDivElement | null) => {
-    if (!el) return;
-    const h = Math.ceil(el.getBoundingClientRect().height);
+  const measureRow = (key: string, h: number) => {
     if (h <= 0) return;
     setMeasuredHeights((prev) => {
       if (prev.get(key) === h) return prev;
@@ -405,10 +156,7 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
     if (!el) return;
     const update = () => setViewHeight(el.clientHeight || 460);
     update();
-    const ro = new ResizeObserver(() => {
-      update();
-      setMeasuredHeights((prev) => (prev.size > 0 ? new Map() : prev));
-    });
+    const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -430,11 +178,11 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
     if (distanceFromBottom > 40) screen.setFollow(false);
   };
 
-  const startIndex = items.length > 0 ? findStartIndex(scrollTop) : 0;
+  const startIndex = lines.length > 0 ? findStartIndex(scrollTop) : 0;
   let endIndex = startIndex;
   const maxBottom = scrollTop + viewHeight + OVERSCAN * ROW_HEIGHT;
-  while (endIndex < items.length && (offsets[endIndex] ?? 0) <= maxBottom) endIndex++;
-  const visible = items.slice(startIndex, endIndex);
+  while (endIndex < lines.length && (offsets[endIndex] ?? 0) <= maxBottom) endIndex++;
+  const visible = lines.slice(startIndex, endIndex);
 
   const selectedKind = state?.only?.[0];
 
@@ -528,42 +276,34 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
             {totalCount > 0 ? "No items match these filters." : "Waiting for activity..."}
           </div>
         ) : (
-          <div style={{ height: totalHeight, position: "relative" }}>
-            {visible.map((entry, offsetIdx) => {
-              const index = startIndex + offsetIdx;
-              const top = offsets[index] ?? 0;
-              const rowKey = `${entry.activity.id}:${entry.open ? "open" : "closed"}`;
-              return (
-                <div
-                  key={entry.activity.id}
-                  data-activity-row={entry.activity.id}
-                  ref={(el) => measureRow(rowKey, el)}
-                  style={{ position: "absolute", top, left: 0, right: 0, borderBottom: "1px solid var(--line)" }}
-                >
-                  <ActivityRow activity={entry.activity} depth={entry.depth} open={entry.open} toggle={() => screen?.toggle(entry.activity.id)} />
-                </div>
-              );
-            })}
-          </div>
+          <TurnProvider
+            value={{
+              over: !WORKING.includes(step.state),
+              isOpen,
+              toggle: (key, open) => (opened.has(key) ? screen?.toggle(key) : groups.toggle(key, open)),
+              whole: (id) => screen?.whole(id) ?? Promise.reject(new Error("The page is closed.")),
+              ahead: 0,
+              mail: true,
+            }}
+          >
+            <div className="activity-lines" style={{ height: totalHeight, position: "relative" }}>
+              {visible.map((line, place) => (
+                <MeasuredRow key={line.key} id={line.key} top={offsets[startIndex + place] ?? 0} measure={measureRow}>
+                  {"row" in line ? (
+                    <Row row={line.row} />
+                  ) : "group" in line ? (
+                    <GroupLine name={line.key} calls={line.group} open={line.open} />
+                  ) : (
+                    <div className="call-inside">
+                      <CallRow call={line.call} />
+                    </div>
+                  )}
+                </MeasuredRow>
+              ))}
+            </div>
+          </TurnProvider>
         )}
       </section>
     </section>
-  );
-}
-
-export function ChatActivity({ items }: { items: c.Activity[] }) {
-  const [opened, setOpened] = useState<string[]>([]);
-  return (
-    <details className="card min-w-0 text-sm">
-      <summary className="p-2 cursor-pointer">Activity ({items.length})</summary>
-      {buildTree(items).map(({ activity, depth }) => {
-        const open = opened.includes(activity.id);
-        return (
-          <div key={activity.id} className="border-t border-[var(--line)] min-w-0">
-            <ActivityRow activity={activity} depth={depth} open={open} webLinksOnly toggle={() => setOpened(open ? opened.filter((id) => id !== activity.id) : [...opened, activity.id])} />
-          </div>
-        );
-      })}
-    </details>
   );
 }

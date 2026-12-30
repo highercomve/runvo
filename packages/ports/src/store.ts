@@ -73,6 +73,7 @@ export type Job = {
     | { do: "tidy_up"; spaceCleanup?: SpaceCleanup[] }
     | { do: "lock_runner" }
     | { do: "chat_work"; conversation: ConversationId }
+    | { do: "chat_files" }
     | { do: "sign_in"; login: LoginId }
     | { do: "end_tool_check"; execution: ExecutionId; stopped?: string }
     | { do: "tool_sign_in" | "tool_test"; login: LoginId }

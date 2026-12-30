@@ -63,6 +63,7 @@ test("main agent mounts only its own login, private workspace and shim; its work
     expect(login.folder).toBe(`main/login/${signIn}`);
     const mounts = await files.prepare("claude", spec, execution, false);
     expect(mounts.find(({ at }) => at === "/workspace")).toMatchObject({ subpath: `main/private/${conversation}/workspace`, readOnly: false });
+    expect(mounts.find(({ at }) => at === "/workspace/attachments")).toMatchObject({ subpath: `main/private/${conversation}/attachments`, readOnly: true });
     expect(mounts.filter(({ volume }) => volume.endsWith("-agent-home-claude")).every(({ subpath }) => subpath?.startsWith("main/"))).toBe(true);
     expect(mounts.some(({ at }) => at.includes("docker") || at.includes("runvo/output"))).toBe(false);
     expect(template(spec, "isolated-network", mounts, {}, "http://192.0.2.1:3128")).toMatchObject({

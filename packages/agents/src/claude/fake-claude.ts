@@ -269,6 +269,7 @@ for await (const text of linesOf(Bun.stdin.stream())) {
   if (kind === "user") {
     const uuid = String(field(value, "uuid"));
     const content = field(value, "message", "content", "0", "text");
+    appendFileSync(join(folder, "..", "contents"), `${JSON.stringify(field(value, "message", "content"))}\n`);
     keep({ type: "user", uuid, message: { role: "user", content } });
     unseen.push({ uuid, content: String(content) });
     const script = scriptOf(String(content));

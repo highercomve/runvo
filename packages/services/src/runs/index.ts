@@ -3,6 +3,7 @@ import { given } from "@runvo/ports";
 import { activityId } from "../agents/line";
 import { modelOffered } from "../agents/steps";
 import { explainerMask, maskRunText } from "../connections";
+import { lighten } from "../held";
 import type { Make, Runs } from "../interfaces";
 import { allowed as canManageKnowledge } from "../knowledge";
 import { telegramChange } from "../notifications/telegram/decisions";
@@ -387,14 +388,19 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       return ok({ lines, next, over: row.logOver && next >= row.position, ...(row.logMissing && { missing: row.logMissing }) });
     },
     /** In the order in which the agent began them. The numbers in the ids have no gaps. */
-    async "run.activity"(_who, { attempt, next }) {
+    async "run.activity"(_who, { attempt, next, words, one }) {
       return store.read((tx) => {
+        const table = tx.table("activities");
+        if (one !== undefined) return ok({ items: table.find({ attempt, key: one }, { limit: 1 }).map(({ activity }) => activity) });
         const first = next === undefined ? 0 : Number(next) + 1;
-        const items: Activity[] = [];
-        for (let i = first; items.length < ACTIVITIES; i++) {
-          const row = tx.table("activities").get(activityId(attempt, i));
+        const needle = words?.toLowerCase();
+        const items: (Activity & { held?: number })[] = [];
+        for (let i = first; i < first + ACTIVITIES; i++) {
+          const row = table.get(activityId(attempt, i));
           if (!row) return ok({ items });
-          items.push(row.activity);
+          if (needle !== undefined && !JSON.stringify(row.activity).toLowerCase().includes(needle)) continue;
+          const { activity, held } = lighten(row.activity);
+          items.push({ ...activity, ...(held && { held }) });
         }
         return ok({ items, next: String(first + ACTIVITIES - 1) });
       });

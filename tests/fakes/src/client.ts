@@ -52,6 +52,7 @@ export function fakeClient(answers: Answers): Client & { asked: { action: Action
       state: box("connected"),
     },
     transfers: {
+      upload: () => ({ answer: Promise.resolve(refuse("unavailable", "no upload here")), stop() {} }),
       download: async () => (async function* () {})(),
       downloadKnowledge: async () => (async function* () {})(),
       terminal: async () => {

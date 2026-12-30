@@ -12,7 +12,7 @@ function answerOf(message: unknown) {
   const answer = message.answer;
   if (typeof answer !== "object" || answer === null || !("id" in answer) || typeof answer.id !== "string" || !("done" in answer)) throw unavailable();
   if (answer.done === true) return { id: answer.id, value: { done: true } satisfies ShimAnswer };
-  if (answer.done === false && "why" in answer && (answer.why === "too_late" || answer.why === "turn_active" || answer.why === "newer_turn")) {
+  if (answer.done === false && "why" in answer && (answer.why === "too_late" || answer.why === "turn_active" || answer.why === "newer_turn" || answer.why === "no_picture")) {
     const value: ShimAnswer = { done: false, why: answer.why };
     return { id: answer.id, value };
   }

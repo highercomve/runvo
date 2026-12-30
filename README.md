@@ -255,7 +255,15 @@ While Runvo is running, run `./setup password` in your installation folder. It a
 
 On **Agents**, choose Claude or Codex under **Main agent**. Sign in for Chat, then select a model and effort from the CLI and save. Open **Chat** from the main menu and start a conversation.
 
-Messages wait in order while the agent works. **Stop** ends the turn and marks waiting messages **Not sent**. Use **Send** beside a message to try it again, or **Remove** to discard it. Chat history is kept for 90 days. The files and the session of the agent stay as long as the conversation is used: they are removed 90 days after its last message, or when you delete it. A restore keeps the conversation history. Sign in for Chat again on the restored installation.
+Write in the box at the bottom. **Enter** sends, **Shift+Enter** begins a new line; on a phone Enter begins a new line. What you haven't sent stays in this browser, also after a reload.
+
+Messages wait in order while the agent works. They stand above the box with **Send now**, **Edit** and **Remove**. **Send now** (Ctrl+Enter in the box) ends the running turn and starts this message; the others stay in order behind it. The red **Stop** button, or Escape twice in an empty box, ends the turn and marks waiting messages **Not sent**. Use **Send** beside such a message to try it again, or **Remove** to discard it.
+
+**Model:** press the model beside **Send** to choose another agent, model or effort for this conversation. It counts from your next message. Another model of the same agent goes on in the same session. Another agent begins a new session with the record of the conversation. **Use for new conversations** also changes the choice on the Agents page.
+
+**Attachments:** use the paperclip, paste, or drop files on the conversation. On a phone you can also take a picture. A message can have 20 files, together up to 100 MB: pictures (PNG, JPEG, GIF, WebP) up to 10 MB each, other files up to 50 MB. The agent finds them in its folder under `attachments/` and sees pictures directly. Only you can open them, after signing in. They are part of backups and are removed with their message, with the conversation or after 90 days; files that you never send are removed after 24 hours.
+
+Chat history is kept for 90 days. The files and the session of the agent stay as long as the conversation is used: they are removed 90 days after its last message, or when you delete it. A restore keeps the conversation history. Sign in for Chat again on the restored installation.
 
 ## Logs and stop
 

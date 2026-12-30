@@ -727,6 +727,31 @@ test("what an agent did is kept masked, in its order, once for each id, and goes
   expect(items[0]).toMatchObject({ status: "done", title: "echo *******************", input: { command: ["echo", "*******************"] } });
   expect(JSON.stringify(s.world.store.everything())).not.toContain("verylonghiddenvalue");
   expect((await s.view()).steps[0]?.calls).toBe(121);
+  // A large one is sent when it is opened, and can still be found by its words.
+  const after = s.world.store.read((tx) => tx.events.last());
+  const later = s
+    .services()
+    .live.follow(who, [{ activity: attempt }], after)
+    [Symbol.asyncIterator]();
+  shim.emit({
+    is: "activity",
+    activity: { id: "big", kind: "command", status: "done", title: "cat", begin: 0, input: { command: "cat" }, result: `${"x".repeat(30_000)} Needle verylonghiddenvalue` },
+  });
+  await s.until(() => s.world.store.read((tx) => tx.table("activities").find({ attempt, key: "big" }).length) === 1);
+  const sent = (await later.next()).value;
+  expect(sent).toMatchObject({ is: "activity", held: expect.any(Number), activity: { id: "big", input: { command: "cat" } } });
+  expect(JSON.stringify(sent).length).toBeLessThan(1000);
+  const ask = async (more: object) => {
+    const page = await runs["run.activity"](who, { attempt, ...more }, s.next());
+    if (!page.ok) throw new Error("refused");
+    return page.value;
+  };
+  expect(await ask({ words: "needle" })).toMatchObject({ items: [], next: expect.any(String) });
+  const found = (await ask({ words: "needle", next: first.value.next })).items;
+  expect(found).toMatchObject([{ id: "big", held: expect.any(Number) }]);
+  expect(found[0]).not.toHaveProperty("result");
+  expect((await ask({ one: "big" })).items).toMatchObject([{ id: "big", result: expect.stringMatching(/x Needle \*+$/) }]);
+  expect((await ask({ one: "none" })).items).toEqual([]);
   const project = s.world.store.read((tx) => tx.table("runs").get(s.run)?.project) ?? LOGIN;
   const seenBy = (projects: string) => {
     const caller = { ...who, entry: "cli" as const, key: { id: "k", name: "Job", may: "read" as const, projects: [projects as ProjectId] } };

@@ -2,6 +2,7 @@
 import type * as c from "@runvo/core";
 import {
   builtInTool,
+  CHAT_FILES,
   gitLabHost,
   id,
   MAX_SKILL_FILE_BYTES,
@@ -12,6 +13,7 @@ import {
   MEMORY_LIMIT,
   reuseFiles,
   SKILL_NAME,
+  safeFileName,
   savedTool,
   skillFile,
   toolDefinition,
@@ -55,6 +57,31 @@ const toolMount = z
     definition ? definition.id === tool && definition.enabled && host === undefined && (definition.login ? !!id && !!folder : !id && !folder) : builtInTool.safeParse(tool).success && !!id && !!folder,
   );
 export const isolatedHelper = (kind: string) => kind === "explainer" || kind === "learner";
+
+/** The attachments of one message to the main agent, for its private folder. */
+export const attachments = z.strictObject({
+  conversation: id<"conversation">(),
+  message: z.string().regex(/^[\w-]{1,100}$/),
+  files: z
+    .array(
+      z.strictObject({
+        name: z
+          .string()
+          .max(255)
+          .refine((name) => safeFileName(name) === name),
+        size: z.int().min(0).max(CHAT_FILES.file),
+        hash,
+      }),
+    )
+    .min(1)
+    .max(CHAT_FILES.count)
+    .refine((files) => new Set(files.map(({ name }) => name.toLowerCase())).size === files.length),
+});
+export type Attachments = z.infer<typeof attachments>;
+/** Base64, since every request is JSON. */
+export const ATTACHMENT_PIECE = 2_000_000;
+const attachmentPiece = z.strictObject({ file: z.int().min(0), from: z.int().min(0), data: z.base64().max(3_000_000) });
+export type AttachmentPiece = z.infer<typeof attachmentPiece>;
 
 const toolImageCheck = toolDefinition.shape.commands;
 export const launchSpec = z
@@ -274,6 +301,10 @@ export interface RunnerRequests {
   take_back(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   delete_files(files: c.FileId[]): Promise<null>;
+  /** Puts them into the conversation's private folder, piece by piece. The answer says which piece it wants next; without `wants` all are whole, checked and safely there. The agent sees none before that. */
+  attach(what: Attachments, piece?: AttachmentPiece): Promise<c.Result<{ wants?: { file: number; from: number } }>>;
+  /** Deletes the attachments of these messages from the conversation's folder. */
+  tidy_attachments(conversation: c.ConversationId, messages: string[]): Promise<null>;
   /** Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
   cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
   prepare_image(name: string, kind?: "tool" | string[], execution?: c.ExecutionId): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
@@ -319,6 +350,8 @@ export const runnerInputs = {
   take_back: z.tuple([file, execution]),
   copy: z.tuple([file, execution]),
   delete_files: z.tuple([z.array(file)]),
+  attach: z.tuple([attachments, attachmentPiece.optional()]),
+  tidy_attachments: z.tuple([id<"conversation">(), z.array(z.string())]),
   cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
   prepare_image: z.tuple([z.string(), z.union([z.literal("tool"), toolImageCheck]).optional(), execution.optional()]),
   set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0), z.array(z.strictObject({ name: toolName, digest: z.string(), enabled: z.boolean() })).optional()]),
