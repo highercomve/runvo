@@ -181,7 +181,7 @@ function DiffBlock({ before, after }: { before: string; after: string }) {
   );
 }
 
-function ActivityDetail({ activity }: { activity: c.Activity }) {
+function ActivityDetail({ activity, webLinksOnly }: { activity: c.Activity; webLinksOnly?: boolean }) {
   const kind = safeActivityKind(activity.kind);
   const inputObj = asObject(activity.input);
   const resultObj = asObject(activity.result);
@@ -197,7 +197,7 @@ function ActivityDetail({ activity }: { activity: c.Activity }) {
             : typeof inputObj?.text === "string"
               ? inputObj.text
               : asText(activity.result ?? activity.input);
-    return <SafeMarkdown text={body || activity.title} />;
+    return <SafeMarkdown text={body || activity.title} webLinksOnly={webLinksOnly} />;
   }
 
   if (kind === "file_edit") {
@@ -301,7 +301,7 @@ function ActivityDetail({ activity }: { activity: c.Activity }) {
   );
 }
 
-function ActivityRow({ activity, depth, open, toggle }: { activity: c.Activity; depth: number; open: boolean; toggle(): void }) {
+function ActivityRow({ activity, depth, open, toggle, webLinksOnly }: { activity: c.Activity; depth: number; open: boolean; toggle(): void; webLinksOnly?: boolean }) {
   const kind = safeActivityKind(activity.kind);
   const status = statusStyle(activity.status);
   const paddingLeft = 12 + depth * 18;
@@ -327,7 +327,7 @@ function ActivityRow({ activity, depth, open, toggle }: { activity: c.Activity; 
       </button>
       {open ? (
         <div className="px-3 pb-3 pt-1" style={{ paddingLeft, backgroundColor: "var(--surface)" }}>
-          <ActivityDetail activity={activity} />
+          <ActivityDetail activity={activity} webLinksOnly={webLinksOnly} />
         </div>
       ) : null}
     </>
@@ -560,7 +560,7 @@ export function ChatActivity({ items }: { items: c.Activity[] }) {
         const open = opened.includes(activity.id);
         return (
           <div key={activity.id} className="border-t border-[var(--line)] min-w-0">
-            <ActivityRow activity={activity} depth={depth} open={open} toggle={() => setOpened(open ? opened.filter((id) => id !== activity.id) : [...opened, activity.id])} />
+            <ActivityRow activity={activity} depth={depth} open={open} webLinksOnly toggle={() => setOpened(open ? opened.filter((id) => id !== activity.id) : [...opened, activity.id])} />
           </div>
         );
       })}

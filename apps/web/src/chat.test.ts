@@ -41,6 +41,18 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
             ...message,
             reply: [
               { is: "activity", activity: { id: "tool", kind: "command", status: "done", title: "Read folder", begin: at, result: { stdout: "private.txt", exitCode: 0 } } },
+              {
+                is: "activity",
+                activity: {
+                  id: "helper",
+                  parent: "tool",
+                  kind: "message",
+                  status: "done",
+                  title: "Helper",
+                  begin: at,
+                  result: "[nested mail](mailto:owner@example.org) [nested docs](https://example.org/nested)",
+                },
+              },
               { is: "text", markdown: text },
             ],
           }
@@ -202,9 +214,12 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         replaceReply(`${raw}\n\n${lines}\n\nMore streamed text`);
         await browser(log.getByText("More streamed text", { exact: true })).toBeAttached();
         expect(await log.evaluate((el) => el.scrollTop)).toBe(0);
-        await log.getByText("Activity (1)", { exact: true }).click();
+        await log.getByText("Activity (2)", { exact: true }).click();
         await log.getByText("Read folder", { exact: true }).click();
         await browser(log.getByText("private.txt")).toBeVisible();
+        await log.getByText("Helper", { exact: true }).click();
+        await browser(log.getByRole("link", { name: "nested docs" })).toHaveAttribute("href", "https://example.org/nested");
+        await browser(log.getByRole("link", { name: "nested mail" })).toHaveCount(0);
         await page.getByRole("button", { name: "Stop", exact: true }).click();
         await browser(log.getByText("Not sent", { exact: true })).toBeVisible();
         await log.getByRole("button", { name: "Remove", exact: true }).click();
