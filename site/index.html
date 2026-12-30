@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Runvo: pipelines of AI agents that wait for you</title>
+<meta name="description" content="Runvo runs pipelines of scripts and AI agents on your own computer. It never runs a step twice by surprise, lets a second agent check the first, and asks you when a person has to decide.">
+<meta name="theme-color" content="#0b1411">
+<meta property="og:title" content="Runvo: your agents work the night shift">
+<meta property="og:description" content="Pipelines of scripts and AI agents on your own computer, in Docker. They wait for you when a person has to decide.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://highercomve.github.io/runvo/">
+<meta property="og:image" content="https://highercomve.github.io/runvo/pictures/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://highercomve.github.io/runvo/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#night">Skip to the content</a>
+
+<header class="top">
+  <a class="logo" href="#top" aria-label="Runvo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" aria-hidden="true"><g transform="translate(-10 0)"><path d="M19.5 49.5V21.5C19.5 15.5 24.5 13.5 29 16.2L47 27" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="37" cy="43.5" r="6.5" fill="#ffc247"/></g><g transform="translate(65 1.5)"><path d="M0 48V20M0 34C0 25 6 19.5 15 19.5" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M27 20V35A12.5 12.5 0 0 0 52 35V20M52 35V48" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M67 48V20M67 33A12.5 12.5 0 0 1 92 33V48" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M105 20L117.5 48L130 20" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="156" cy="34" r="14" fill="none" stroke="currentColor" stroke-width="8.5"/></g></svg></a>
+  <nav aria-label="Main">
+    <a href="#inside">What's inside</a>
+    <a href="#install">Install</a>
+    <a class="code" href="https://github.com/highercomve/runvo">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+<section class="hero">
+  <div class="words">
+    <h1>Your agents work the night shift.</h1>
+    <p class="lead">Runvo runs pipelines of scripts and AI agents on your own computer. When a person has to decide, it stops and waits for you.</p>
+    <p class="go"><a class="button" href="#install">Install Runvo</a> <a class="quiet" href="https://github.com/highercomve/runvo/releases/tag/v0.1.0">Version 0.1.0</a></p>
+  </div>
+
+  <div class="run" data-state="waiting">
+    <div class="run-head">
+      <h2>Fix the login page</h2>
+      <span class="badge" id="badge">Waiting for you</span>
+    </div>
+    <ol class="bars">
+      <li data-step="build" data-is="done"><i></i><b>build</b><span>Claude</span></li>
+      <li class="pair">
+        <ol>
+          <li data-step="review" data-is="done"><i></i><b>review</b><span>Codex</span></li>
+          <li data-step="tests" data-is="done"><i></i><b>tests</b><span>script</span></li>
+        </ol>
+      </li>
+      <li data-step="ok" data-is="asks"><i></i><b>release?</b><span>you</span></li>
+      <li data-step="release" data-is=""><i></i><b>release</b><span>script</span></li>
+    </ol>
+    <p class="says" id="says" role="status">All 214 tests passed. Release this?</p>
+    <div class="press">
+      <button type="button" id="yes">Approve</button>
+      <button type="button" id="no" class="second">Reject</button>
+      <button type="button" id="again" class="second" hidden>Run it again</button>
+    </div>
+    <p class="note">A small model of a run. The buttons work.</p>
+  </div>
+</section>
+
+<section class="night" id="night" aria-label="One night with Runvo">
+  <h2 class="title">One night, step by step</h2>
+
+  <article class="hour">
+    <p class="time"><time>23:10</time></p>
+    <div>
+      <h3>You say what you want</h3>
+      <p>Write it to the main agent, or press Start on a pipeline you already have. Before the agent changes anything, a card shows you exactly what will happen.</p>
+    </div>
+    <img src="pictures/chat.webp" width="900" height="700" alt="The chat: a question with two choices, and a card “Change requested” with the buttons Do it and No" loading="lazy">
+  </article>
+
+  <article class="hour">
+    <p class="time"><time>23:12</time></p>
+    <div>
+      <h3>Each step gets a container of its own</h3>
+      <p>Claude Code, Codex and Antigravity work with the accounts you signed in with. A step reaches only the hosts you allow, and gets only the secrets it names.</p>
+    </div>
+  </article>
+
+  <article class="hour asks">
+    <p class="time"><time>01:47</time></p>
+    <div>
+      <h3>The computer restarts in the middle of a step</h3>
+      <p class="huge" aria-hidden="true">unclear</p>
+      <p>Did the script still send the mail? Nobody can know. So Runvo doesn't call it a success, and doesn't run it a second time. It says <em>unclear</em> and waits for you. Steps that surely didn't begin go on as if nothing had happened.</p>
+    </div>
+  </article>
+
+  <article class="hour">
+    <p class="time"><time>03:20</time></p>
+    <div>
+      <h3>Somebody else checks the work</h3>
+      <p>The agent that wrote the code shouldn't be the one saying that it works. A different agent reviews it beside your real tests, and what they find can go back for repair.</p>
+    </div>
+    <img src="pictures/overview.webp" width="1440" height="720" alt="The overview of Runvo: two runs waiting for the owner and one running, each with its steps as coloured bars" loading="lazy">
+  </article>
+</section>
+
+<section class="dawn" aria-label="In the morning">
+  <article class="hour morning">
+    <p class="time"><time>07:05</time></p>
+    <div>
+      <h3>You decide, before the coffee is ready</h3>
+      <p>The question waits on your phone, by browser message or on Telegram. Your answer counts for exactly what you saw. If it changed meanwhile, you are asked again.</p>
+    </div>
+    <img class="phone" src="pictures/phone.webp" width="390" height="790" alt="A run on a phone: an approval with the buttons Approve and Reject" loading="lazy">
+  </article>
+</section>
+
+<section class="inside" id="inside">
+  <h2 class="title">What's inside</h2>
+  <dl>
+    <div><dt>Pipelines</dt><dd>Scripts, agents and approvals, one after another or side by side. Draw them in the editor or write the YAML.</dd></div>
+    <div><dt>Starts</dt><dd>By hand, on a schedule, by a web call, after another pipeline, or from GitHub and GitLab.</dd></div>
+    <div><dt>One chat, three agents</dt><dd>Switch between Claude, Codex and Antigravity in the same conversation. They keep the files and know what was said.</dd></div>
+    <div><dt>Secrets</dt><dd>Encrypted, given only to the steps that name them, and hidden in logs and results.</dd></div>
+    <div><dt>Knowledge</dt><dd>What one run learned helps the next one. Nothing is used before you approved it.</dd></div>
+    <div><dt>For other agents</dt><dd>The application over MCP and on the command line, with keys that you limit. Approvals stay with you.</dd></div>
+    <div><dt>Private</dt><dd>Reachable on your own devices through Tailscale. Your data stays in a database on your computer.</dd></div>
+    <div><dt>Backups</dt><dd>Checked, sealed with your recovery key, and restored into a fresh installation.</dd></div>
+  </dl>
+</section>
+
+<section class="file">
+  <div>
+    <h2 class="title">The night above, as a file</h2>
+    <p>One YAML file is the whole pipeline. The editor and the file always show the same thing, so use the one you like.</p>
+  </div>
+<pre tabindex="0" aria-label="Example pipeline"><code><u>name:</u> Build and release
+<u>inputs:</u>
+  <u>task:</u> { <u>type:</u> string, <u>required:</u> true }
+<u>steps:</u>
+  - <u>id:</u> build
+    <u>type:</u> agent
+    <u>agent:</u> claude
+    <u>prompt:</u> <q>"${{ inputs.task }}"</q>
+  - <u>id:</u> checks
+    <u>parallel:</u>
+      - { <u>id:</u> review, <u>type:</u> agent, <u>agent:</u> codex,
+          <u>prompt:</u> <q>"Find what is wrong."</q> }
+      - { <u>id:</u> tests, <u>type:</u> script, <u>image:</u> <q>"node:24"</q>,
+          <u>run:</u> npm test }
+  - <u>id:</u> ok
+    <u>type:</u> approval
+    <u>message:</u> Release this?
+  - <u>id:</u> release
+    <u>type:</u> script
+    <u>image:</u> <q>"node:24"</q>
+    <u>run:</u> ./release.sh</code></pre>
+</section>
+
+<section class="laws">
+  <h2 class="title">Sixteen laws</h2>
+  <p>Some things must hold whatever happens. They are written down, only the owner of the project can change them, and each one has a check that must notice when it is broken. Four of them:</p>
+  <ul>
+    <li>After a Stop nothing new begins until you tap something yourself.</li>
+    <li>What was prepared before a crash never starts after it.</li>
+    <li>Your “Allow” counts only for the request you saw, never for a new one.</li>
+    <li>No agent and no program can approve anything for you.</li>
+  </ul>
+  <p><a href="https://github.com/highercomve/runvo/blob/main/LAWS.md">Read all sixteen</a></p>
+</section>
+
+<section class="install" id="install">
+  <div>
+    <h2 class="title">Install</h2>
+    <p>You need Docker with Docker Compose. Runvo builds itself on your computer, prints its address and asks you for a password.</p>
+    <p>It is an early version, made for one owner per installation, and developed on Linux. The <a href="https://github.com/highercomve/runvo#readme">README</a> has the private address, updates and backups.</p>
+  </div>
+  <div class="shell">
+    <button type="button" id="copy">Copy</button>
+<pre tabindex="0" aria-label="Commands to install Runvo"><code id="commands">git clone https://github.com/highercomve/runvo.git
+cd runvo
+./setup
+./start</code></pre>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p>Free for personal and other noncommercial use under the <a href="https://github.com/highercomve/runvo/blob/main/LICENSE.md">PolyForm Noncommercial License</a>. For commercial use, <a href="https://github.com/highercomve/runvo/issues">ask first</a>.</p>
+  <p>Runvo isn't connected with Anthropic, OpenAI or Google. Pictures show invented data.</p>
+</footer>
+<script src="page.js"></script>
+</body>
+</html>
