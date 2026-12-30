@@ -247,3 +247,19 @@ test("Codex streams main-agent text and completes the same activity", async () =
   expect(replies).toEqual([expect.objectContaining({ status: "running", result: "Partial" }), expect.objectContaining({ id: replies[0]?.id, status: "done" })]);
   await session.close();
 });
+
+test("a saved thread goes on with another model and effort, and pictures are given as local images", async () => {
+  const { home, session, ready, turn } = await talk({ model: "first", effort: "low" });
+  await turn("hello");
+  await session.close();
+  const next = await talk({ model: "second", effort: "high", session: ready.session, sessionCheck: { turns: [] } }, home);
+  const { params } = await Bun.file(join(home, "settings.json")).json();
+  expect(params).toMatchObject({ threadId: ready.session, model: "second", config: { model_reasoning_effort: "high" } });
+  await next.session.send("look", "look", [{ path: "attachments/m/a.png", type: "image/png", bytes: new Uint8Array() }]);
+  await next.until("turn_ended");
+  expect(await Bun.file(join(home, "input.json")).json()).toEqual([
+    { type: "text", text: "look", text_elements: [] },
+    { type: "localImage", path: join(home, "attachments/m/a.png") },
+  ]);
+  await next.session.close();
+});

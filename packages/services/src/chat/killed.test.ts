@@ -216,3 +216,38 @@ test("a message for a container that died while idle, or that was just closing, 
     await w.engine.stop();
   }
 });
+
+test("Send now saved before a crash: the old turn ends, and the messages go on in the new order", async () => {
+  const w = await chatWorld((heard) => (heard.at(-1)?.endsWith("hold") ? { holds: true } : {}));
+  await w.login();
+  const id = await w.create();
+  await w.send(id, "hold");
+  await w.send(id, "one");
+  expect(await w.pass(90, () => [...w.cli.conversations.values()].flat().length === 1)).toBe(true);
+  await w.engine.stop();
+  const now = (chat: typeof w.chat) => chat["chat.send"](who, { to: id, text: "two", now: true }, request("now"));
+  onPoint((point) => {
+    if (point === "server.chat_send_now_saved") throw new Error("power lost");
+  });
+  try {
+    await expect(now(w.chat)).rejects.toThrow("power lost");
+  } finally {
+    onPoint(() => {});
+  }
+  const after = w.live();
+  await after.services.runs.reconcile();
+  const engine = after.services.runs.work();
+  value(await now(after.services.chat));
+  expect(
+    await w.pass(240, () =>
+      w
+        .states(id)
+        .slice(1)
+        .every((state) => state === "answered"),
+    ),
+  ).toBe(true);
+  expect(w.states(id)).toEqual(["stopped", "answered", "answered"]);
+  const heard = [...w.cli.conversations.values()].flat().map((text) => text.split("\n").at(-1));
+  expect(heard).toEqual(["hold", "two", "one"]);
+  await engine.stop();
+});

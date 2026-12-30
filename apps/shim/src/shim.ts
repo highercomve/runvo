@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import type { AgentDriver, AgentProcess, AgentSession, Said } from "@runvo/agents";
+import type { AgentDriver, AgentProcess, AgentSession, GivenPicture, Said } from "@runvo/agents";
 import { id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
 import {
   AGENT_HOMES,
@@ -248,13 +248,20 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     }
     if (progress.active) return no("turn_active");
     if (command.do === "message") {
+      let pictures: GivenPicture[];
+      try {
+        // Before the turn is noted, so that a picture that can't be read never costs a turn.
+        pictures = (command.pictures ?? []).map((picture) => ({ ...picture, bytes: readFileSync(join(around.workspace, picture.path)) }));
+      } catch {
+        return no("no_picture");
+      }
       if (start.main) callLimit = progress.calls + start.callLimit;
       else if (command.moreCalls) callLimit = progress.calls + command.moreCalls;
       quiet = processKeys();
       reached("shim.message_came");
       record({ is: "turn_began", turn: progress.turn + 1, message: command.id, ...(command.ownerAnswer && { ownerAnswer: true }) });
       reached("shim.turn_noted");
-      await session.send(credentials?.().text(command.text) ?? command.text, command.id);
+      await session.send(credentials?.().text(command.text) ?? command.text, command.id, pictures);
       return { answer: { done: true }, callLimit };
     }
     if (command.turn < progress.turn) return no("newer_turn");

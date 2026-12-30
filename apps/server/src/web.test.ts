@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CSRF_HEADER, LIVE_PATH } from "@runvo/api";
@@ -125,6 +126,81 @@ test("a step's file is a download", async () => {
   expect(found.headers.get("x-content-type-options")).toBe("nosniff");
   expect((await get(`/api/files/${id}`, { cookie: "" })).status).toBe(401);
   expect((await get(`/api/files/${realClock.newId()}`)).status).toBe(404);
+});
+
+test("only the signed-in owner puts up, sees and downloads attachments of the chat, and a browser never runs them", async () => {
+  const conversation = (await call("chat.open", { kind: "normal" })).value.id;
+  const put = (id: string, body: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
+    fetch(url(`/api/chat/files/${id}`), { method: "PUT", headers: { origin: address, cookie, [CSRF_HEADER]: csrf, ...headers }, body });
+  const announce = async (name: string, size: number): Promise<string> => (await call("chat.upload", { to: conversation, name, size })).value.id;
+  const html = "<script>alert(1)</script>";
+  const page = await announce("page ü'(1).html", html.length);
+  const { key } = (await call("person.make_key", { name: "a key", may: "read_and_run", projects: "all" })).value;
+  const refused: [Record<string, string>, number][] = [
+    [{ cookie: "" }, 401],
+    [{ origin: "http://evil.example" }, 403],
+    [{ [CSRF_HEADER]: "wrong" }, 403],
+    [{ cookie: "", authorization: `Bearer ${key}` }, 404],
+  ];
+  for (const [headers, status] of refused) expect((await put(page, html, headers)).status).toBe(status);
+  expect((await get(`/api/chat/files/${page}`)).status).toBe(404);
+  expect(await (await put(page, `${html} and more than was said`.repeat(100_000))).json()).toMatchObject({ ok: false });
+  expect(await (await put(page, html)).json()).toMatchObject({ ok: true, value: { id: page, size: html.length } });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
+  const drawing = await announce("drawing.png", svg.length);
+  await put(drawing, svg);
+  for (const [id, content] of [
+    [page, html],
+    [drawing, svg],
+  ] as const) {
+    const found = await get(`/api/chat/files/${id}`);
+    expect(await found.text()).toBe(content);
+    expect(found.headers.get("content-type")).toBe("application/octet-stream");
+    expect(found.headers.get("content-disposition")).toStartWith("attachment; ");
+    expect(found.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(found.headers.get("x-content-type-options")).toBe("nosniff");
+  }
+  expect((await get(`/api/chat/files/${page}`)).headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''page%20%C3%BC%27%281%29.html");
+  const bytes = new Uint8Array(Buffer.from("\x89PNG\r\n\x1a\n<script>1</script>", "latin1"));
+  const picture = await announce("evil.html", bytes.length);
+  await put(picture, bytes);
+  const shown = await get(`/api/chat/files/${picture}`);
+  expect([shown.headers.get("content-type"), shown.headers.get("content-disposition"), shown.headers.get("x-content-type-options")]).toEqual([
+    "image/png",
+    "inline; filename*=UTF-8''evil.html",
+    "nosniff",
+  ]);
+  expect((await get(`/api/chat/files/${picture}`, { cookie: "" })).status).toBe(401);
+  expect((await get(`/api/chat/files/${picture}`, { cookie: "", authorization: `Bearer ${key}` })).status).toBe(404);
+  expect((await get(`/api/files/${picture}`)).status).toBe(404);
+  for (const id of ["..%2F..%2Fapp.db", realClock.newId()]) expect((await put(id, "x")).status).toBe(404);
+});
+
+test("a refused upload and a slow request don't keep a connection for ever", async () => {
+  /** Sends the head and then bytes for as long as the server takes them. */
+  const pour = async (head: string, part: Uint8Array, most: number, wait: () => void = () => {}) => {
+    const socket = connect(server.port, "127.0.0.1");
+    let open = true;
+    const closed = new Promise<void>((done) => socket.on("error", () => {}).on("close", () => done())).then(() => {
+      open = false;
+    });
+    socket.write(`${head}\r\nhost: localhost\r\ncontent-length: 1000000000\r\n\r\n`);
+    let sent = 0;
+    while (open && sent < most) {
+      if (!socket.write(part)) await Promise.race([new Promise((done) => socket.once("drain", done)), closed]);
+      sent += part.length;
+      wait();
+      if (part.length < 100) await Bun.sleep(10);
+    }
+    await Promise.race([closed, Bun.sleep(1000)]);
+    socket.destroy();
+    return { open, sent };
+  };
+  const stranger = await pour("PUT /api/chat/files/x HTTP/1.1", new Uint8Array(1_000_000), 200_000_000);
+  expect(stranger.open).toBe(false);
+  expect(stranger.sent).toBeLessThan(100_000_000);
+  // Never silent for a minute, but over all too slow.
+  for (const head of ["PUT /api/chat/files/x HTTP/1.1", "POST /api/chat.list HTTP/1.1"]) expect((await pour(head, new Uint8Array(1), 60, () => clock.pass(10_000))).open).toBe(false);
 });
 
 test("the pages come with strict headers and nothing outside their folder", async () => {

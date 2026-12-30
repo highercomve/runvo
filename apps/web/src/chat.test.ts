@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { expect as browser, chromium } from "@playwright/test";
-import type { Message } from "@runvo/api";
+import { expect as browser, chromium, type Page } from "@playwright/test";
+import type { ChatFile, ChatModel, Message } from "@runvo/api";
+import type { FileId } from "@runvo/core";
 
 const dist = join(import.meta.dir, "../dist");
 const first = "01900000-0000-7000-8000-000000000001";
@@ -32,7 +33,16 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
     ],
     ...(chosen && { choice: { agent: "claude", model: "cli-model", effort: "deep" } }),
   });
-  const open = () => ({ ...thread, messages, paused, restored: false, crowded: false, working: messages.some(({ state }) => state === "running" || state === "waiting") });
+  const open = () => ({
+    ...thread,
+    unsent: [],
+    ...(chosen && { model: { agent: "claude", model: "cli-model", effort: "deep", name: "Offered model" } }),
+    messages,
+    paused,
+    restored: false,
+    crowded: false,
+    working: messages.some(({ state }) => state === "running" || state === "waiting"),
+  });
   const raw = "<script>window.chatWasExecuted = true</script> [docs](https://example.org/help) [unsafe](javascript:alert) [mail](mailto:owner@example.org) hi\u202e";
   const replaceReply = (text: string) => {
     messages = messages.map((message, index) =>
@@ -178,13 +188,15 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         paused = true;
         await page.getByRole("button", { name: "Send", exact: true }).click();
         const log = page.getByRole("region", { name: "Messages" });
-        await browser(log.getByText("Waiting for the pause to end")).toBeVisible();
+        const waiting = page.getByRole("list", { name: "Waiting messages" });
+        await browser(waiting.getByText("Waiting for the pause to end")).toBeVisible();
         if (width === 360) await page.setViewportSize({ width, height: 520 });
         const lines = Array.from({ length: 100 }, (_, i) => `Answer line ${i}`).join("\n\n");
         replaceReply(`${raw}\n\n${lines}\n\n\`\`\`\n${"wide ".repeat(300)}\n\`\`\``);
         await browser(log.getByText("Answer line 99", { exact: true })).toBeAttached();
         // The newest message stays in view while the answer above it grows.
-        await browser(log.getByText("Next question", { exact: true })).toBeInViewport();
+        await browser(waiting.getByText("Next question", { exact: true })).toBeInViewport();
+        await browser(log.getByText(/^wide wide/)).toBeInViewport();
         expect(await log.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
         await browser(log.getByRole("link", { name: "docs" })).toHaveAttribute("href", "https://example.org/help");
         await browser(log.getByRole("link", { name: "unsafe" })).toHaveCount(0);
@@ -221,3 +233,387 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
     server.stop(true);
   }
 }, 60_000);
+
+/** A server with one conversation that takes attachments. `steer` changes what it does next. */
+function chatServer() {
+  const ok = (value: unknown) => Response.json({ ok: true, value });
+  const no = (text: string, code = "unavailable") => Response.json({ ok: false, problems: [{ code, text }] });
+  const lines = new Set<ReadableStreamDefaultController<string>>();
+  let number = 0;
+  let files = 0;
+  const steer = { failUploads: 0, working: false };
+  const calls: { action: string; input: Record<string, unknown> }[] = [];
+  const stored = new Map<string, { file: ChatFile; bytes: Uint8Array<ArrayBuffer>; sent?: boolean }>();
+  const models = [
+    { id: "opus", name: "Opus 5.6", efforts: ["medium", "high"] },
+    { id: "sonnet", name: "Sonnet 5.6", efforts: ["medium"] },
+  ];
+  const state: { messages: Message[]; title: string; model: ChatModel } = { messages: [], title: "Plans", model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" } };
+  const changed = (what = "chat") => {
+    number++;
+    for (const line of lines) line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`);
+  };
+  const open = () => ({
+    id: first,
+    title: state.title,
+    kind: "normal",
+    messages: state.messages,
+    paused: false,
+    restored: false,
+    crowded: false,
+    working: state.messages.some(({ state }) => state === "running" || state === "waiting"),
+    model: state.model,
+    unsent: [...stored.values()].flatMap(({ file, sent, bytes }) => (sent || (!bytes.length && file.size) ? [] : [file])),
+  });
+  const agents = [
+    { login, agent: "claude", name: "Claude Code", state: "ready", slots: 2, working: 0, workingOn: [] },
+    { agent: "codex", name: "Codex", state: "signed_out", slots: 2, working: 0, workingOn: [] },
+  ];
+  const answer = (action: string, input: Record<string, unknown>) => {
+    switch (action) {
+      case "system.status":
+        return ok({ version: "1", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
+      case "person.me":
+        return ok({ id: first, name: "Owner", entry: "app", csrf: "fixture" });
+      case "inbox.list":
+        return ok({ items: [] });
+      case "chat.list":
+        return ok({ items: [open()] });
+      case "chat.get":
+        return ok(open());
+      case "chat.settings":
+        return ok({ agents, choice: { agent: "claude", model: "opus", effort: "medium" } });
+      case "agent.choices":
+        return ok({ models, at });
+      case "chat.choose": {
+        const choice = input.choice as ChatModel;
+        state.model = { ...choice, name: models.find(({ id }) => id === choice.model)?.name ?? "" };
+        changed();
+        return ok(null);
+      }
+      case "chat.rename":
+        state.title = String(input.title);
+        changed();
+        return ok(null);
+      case "chat.upload": {
+        const file = { id: `01900000-0000-7000-8000-${String(++files + 100).padStart(12, "0")}` as FileId, name: String(input.name), size: Number(input.size) };
+        stored.set(file.id, { file, bytes: new Uint8Array() });
+        return ok(file);
+      }
+      case "chat.drop_file":
+        stored.delete(String(input.id));
+        return ok(null);
+      case "chat.send": {
+        const mine = ((input.files ?? []) as string[]).flatMap((id) => stored.get(id) ?? []);
+        for (const entry of mine) entry.sent = true;
+        const message: Message = {
+          id: `message-${state.messages.length}`,
+          at,
+          from: "person",
+          via: "app",
+          state: input.now || !steer.working ? "running" : "waiting",
+          parts: [{ is: "text", markdown: String(input.text) }],
+          files: mine.map(({ file }) => file),
+          model: state.model,
+        };
+        if (!steer.working) message.state = "answered";
+        state.messages = [...state.messages.map((one) => (input.now && one.state === "running" ? { ...one, state: "stopped" as const } : one)), message];
+        changed();
+        return ok(message);
+      }
+      case "chat.pending": {
+        const picked = state.messages.find(({ id }) => id === input.message);
+        for (const { id } of picked?.files ?? []) {
+          const entry = stored.get(id);
+          if (entry) entry.sent = false;
+        }
+        state.messages = state.messages.filter((one) => one !== picked);
+        changed();
+        return ok(null);
+      }
+      case "chat.stop_turn":
+        state.messages = state.messages.map((one) => ({ ...one, state: one.state === "waiting" ? "not_sent" : "stopped" }));
+        steer.working = false;
+        changed();
+        return ok(null);
+      default:
+        return no("Fixture action unavailable.");
+    }
+  };
+  const server = Bun.serve({
+    port: 0,
+    idleTimeout: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/api/live") {
+        let mine: ReadableStreamDefaultController<string>;
+        const stream = new ReadableStream<string>({
+          start(line) {
+            mine = line;
+            lines.add(line);
+            line.enqueue(": ready\n\n");
+          },
+          cancel: () => void lines.delete(mine),
+        });
+        return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
+      }
+      if (url.pathname.startsWith("/api/chat/files/")) {
+        const entry = stored.get(url.pathname.slice("/api/chat/files/".length));
+        if (!entry) return no("Gone.", "not_found");
+        if (req.method === "GET") return new Response(entry.bytes, { headers: { "content-type": entry.file.picture ?? "application/octet-stream" } });
+        const bytes = new Uint8Array(await req.arrayBuffer());
+        if (steer.failUploads-- > 0) return no("The upload broke off. Try again.");
+        entry.bytes = bytes;
+        if (bytes[0] === 0x89) entry.file.picture = "image/png";
+        return ok(entry.file);
+      }
+      if (url.pathname.startsWith("/api/")) {
+        const action = url.pathname.slice(5);
+        const input = req.method === "POST" ? (await req.json()).input : JSON.parse(url.searchParams.get("input") ?? "{}");
+        calls.push({ action, input });
+        return answer(action, input);
+      }
+      const file = join(dist, url.pathname.startsWith("/assets/") ? url.pathname : "index.html");
+      return new Response(Bun.file(file), { headers: { "content-type": mime(file) } });
+    },
+  });
+  const inputs = (action: string) => calls.filter((call) => call.action === action).map(({ input }) => input);
+  return { server, steer, state, inputs, url: new URL(`/chat?conversation=${first}`, server.url).href };
+}
+
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+/** Files that come with a paste or a drop. */
+const bring = (page: Page, kind: "paste" | "drop", files: { name: string; base64?: string; size?: number }[]) =>
+  page.getByRole("textbox", { name: "Message the main agent" }).evaluate(
+    (el, { kind, files }) => {
+      const data = new DataTransfer();
+      for (const { name, base64, size } of files) data.items.add(new File([base64 ? Uint8Array.from(atob(base64), (sign) => sign.charCodeAt(0)) : new Uint8Array(size ?? 1)], name));
+      const target = kind === "drop" ? el.closest(".chat-conversation")?.querySelector(".chat-log") : el;
+      target?.dispatchEvent(
+        kind === "drop" ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }) : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    },
+    { kind, files },
+  );
+
+async function withChat(width: number, work: (page: Page, world: ReturnType<typeof chatServer>) => Promise<void>, more: object = {}) {
+  const world = chatServer();
+  const chrome = await chromium.launch();
+  try {
+    const page = await (await chrome.newContext({ viewport: { width, height: 740 }, ...more })).newPage();
+    await page.goto(world.url);
+    await work(page, world);
+  } finally {
+    await chrome.close();
+    world.server.stop(true);
+  }
+}
+
+for (const width of [360, 1200])
+  test(
+    `files are chosen, pasted and dropped, tried again, kept over a reload, sent and opened, at ${width} pixels`,
+    () =>
+      withChat(width, async (page, world) => {
+        const field = page.getByRole("textbox", { name: "Message the main agent" });
+        const cards = page.locator(".chat-box").getByRole("list", { name: "Attachments" }).getByRole("listitem");
+        const send = page.getByRole("button", { name: "Send", exact: true });
+        await browser(send).toBeDisabled();
+        const chooser = page.waitForEvent("filechooser");
+        await page.getByRole("button", { name: "Attach files" }).click();
+        await (await chooser).setFiles([{ name: "notes\u202E.md", mimeType: "text/markdown", buffer: Buffer.from("some notes") }]);
+        await browser(cards).toHaveCount(1);
+        await browser(cards.first()).toContainText("notes[U+202E].md");
+        await bring(page, "paste", [{ name: "pasted.png", base64: PNG }]);
+        await browser(cards).toHaveCount(2);
+        await browser(cards.nth(1).locator("img")).toBeVisible();
+        await browser(cards.nth(1)).toHaveAttribute("data-state", "ready");
+        world.steer.failUploads = 1;
+        await bring(page, "drop", [{ name: "dropped.bin" }, { name: "huge.bin", size: 50_000_001 }]);
+        await browser(page.getByText('"huge.bin" is too large. A file can have at most 50 MB.')).toBeVisible();
+        await browser(cards).toHaveCount(3);
+        await browser(cards.nth(2)).toContainText("The upload broke off. Try again.");
+        expect(world.inputs("chat.upload").map(({ name }) => name)).toEqual(["notes\u202E.md", "pasted.png", "dropped.bin"]);
+        await field.fill("a draft");
+        await browser(send).toBeDisabled();
+        await page.getByRole("button", { name: "Try again: dropped.bin" }).click();
+        await browser(send).toBeEnabled();
+        await page.getByRole("button", { name: "Remove dropped.bin" }).click();
+        await browser(cards).toHaveCount(2);
+        await page.reload();
+        await browser(field).toHaveValue("a draft");
+        await browser(cards).toHaveCount(2);
+        await browser(send).toBeEnabled();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await field.press("Enter");
+        await browser(cards).toHaveCount(0);
+        await browser(field).toHaveValue("");
+        expect(world.inputs("chat.send")[0]).toMatchObject({ text: "a draft", files: [expect.any(String), expect.any(String)] });
+        const log = page.getByRole("region", { name: "Messages" });
+        await browser(log.getByRole("link", { name: /notes\[U\+202E\]\.md/ })).toHaveAttribute("download", "notes\u202E.md");
+        await log.getByRole("button", { name: "Open pasted.png" }).press("Enter");
+        const viewer = page.getByRole("dialog", { name: "pasted.png" });
+        await browser(viewer.getByRole("img")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await browser(viewer).toHaveCount(0);
+        await page.reload();
+        await browser(field).toHaveValue("");
+      }),
+    60_000,
+  );
+
+test(
+  "pictures are chosen and dropped, and a held Escape doesn't stop a turn",
+  () =>
+    withChat(1200, async (page, world) => {
+      const cards = page.locator(".chat-box").getByRole("list", { name: "Attachments" }).getByRole("listitem");
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "Attach files" }).click();
+      await (await chooser).setFiles([{ name: "chosen.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") }]);
+      await browser(cards.nth(0).locator("img")).toBeVisible();
+      await bring(page, "drop", [{ name: "dropped\t.png", base64: PNG }]);
+      await browser(cards.nth(1).locator("img")).toBeVisible();
+      await browser(cards.nth(1)).toContainText("dropped[U+0009].png");
+      world.steer.working = true;
+      await page.reload();
+      for (const name of ["chosen.png", "dropped[U+0009].png"]) await page.getByRole("button", { name: `Remove ${name}` }).click();
+      await browser(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+      await page.getByRole("textbox", { name: "Message the main agent" }).focus();
+      // Playwright repeats a key that is already down.
+      for (let i = 0; i < 3; i++) await page.keyboard.down("Escape");
+      await browser(page.getByText("Press Escape again to stop.")).toBeVisible();
+      expect(world.inputs("chat.stop_turn")).toEqual([]);
+      await page.keyboard.up("Escape");
+      await page.keyboard.press("Escape");
+      await browser.poll(() => world.inputs("chat.stop_turn").length).toBe(1);
+    }),
+  60_000,
+);
+
+test(
+  "the model is changed between two messages by keyboard alone, and the page says where",
+  () =>
+    withChat(360, async (page, world) => {
+      const field = page.getByRole("textbox", { name: "Message the main agent" });
+      await field.fill("one");
+      await field.press("Enter");
+      const model = page.getByRole("button", { name: /^Model: / });
+      await browser(model).toHaveText("Opus 5.6 Medium");
+      await model.press("Enter");
+      const menu = page.getByRole("dialog", { name: "Model" });
+      await browser(menu.getByRole("button", { name: "Opus 5.6" })).toHaveAttribute("aria-pressed", "true");
+      await browser(menu.getByRole("button", { name: "Sign in to Codex" })).toBeVisible();
+      const box = await menu.boundingBox();
+      expect(box?.x).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(360);
+      await menu.getByRole("button", { name: "Sonnet 5.6" }).press("Enter");
+      await browser(model).toHaveText("Sonnet 5.6 Medium");
+      await browser(menu.getByRole("button", { name: "Use for new conversations" })).toBeEnabled();
+      await page.keyboard.press("Escape");
+      await browser(menu).toHaveCount(0);
+      await browser(model).toBeFocused();
+      const log = page.getByRole("region", { name: "Messages" });
+      await browser(log.getByText("Now Sonnet 5.6 Medium")).toBeVisible();
+      await field.fill("two");
+      await field.press("Enter");
+      await browser(log.locator(".chat-transcript > *")).toHaveText(["one", "Now Sonnet 5.6 Medium", "two"]);
+      expect(world.inputs("chat.choose")).toEqual([{ id: first, choice: { agent: "claude", model: "sonnet", effort: "medium" } }]);
+    }),
+  60_000,
+);
+
+test(
+  "while a turn runs: Stop, Escape twice, waiting messages with Edit and Send now, and Ctrl+Enter",
+  () =>
+    withChat(1200, async (page, world) => {
+      world.steer.working = true;
+      world.state.messages = [{ id: "running", at, from: "person", via: "app", state: "running", parts: [{ is: "text", markdown: "work" }] }];
+      await page.reload();
+      const field = page.getByRole("textbox", { name: "Message the main agent" });
+      const stop = page.getByRole("button", { name: "Stop", exact: true });
+      await browser(stop).toBeVisible();
+      await field.fill("line");
+      await browser(stop).toHaveCount(0);
+      await field.press("Shift+Enter");
+      await field.pressSequentially("two");
+      await bring(page, "paste", [{ name: "a.png", base64: PNG }]);
+      await browser(page.getByRole("button", { name: "Remove a.png" })).toBeVisible();
+      await browser(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+      await field.press("Enter");
+      const waiting = page.getByRole("list", { name: "Waiting messages" });
+      await browser(waiting.locator("img")).toBeVisible();
+      await waiting.getByRole("button", { name: "Edit" }).click();
+      await browser(field).toHaveValue("line\ntwo");
+      await browser(field).toBeFocused();
+      await browser(waiting).toHaveCount(0);
+      await browser(page.getByRole("button", { name: "Remove a.png" })).toBeVisible();
+      await field.press("Enter");
+      await waiting.getByRole("button", { name: "Send now" }).click();
+      await browser.poll(() => world.inputs("chat.pending").map(({ action }) => action)).toEqual(["edit", "now"]);
+      await field.fill("at once");
+      await field.press("Control+Enter");
+      await browser.poll(() => world.inputs("chat.send").at(-1)).toMatchObject({ text: "at once", now: true });
+      await browser(field).toHaveValue("");
+      await field.press("Escape");
+      await browser(page.getByText("Press Escape again to stop.")).toBeVisible();
+      expect(world.inputs("chat.stop_turn")).toEqual([]);
+      await field.press("Escape");
+      await browser.poll(() => world.inputs("chat.stop_turn").length).toBe(1);
+    }),
+  60_000,
+);
+
+test(
+  "the field grows to 40 % of the height, a long pasted text can become a file, and the title can be changed",
+  () =>
+    withChat(1200, async (page, world) => {
+      await browser(page.getByRole("button", { name: "Conversations" })).toBeHidden();
+      const field = page.getByRole("textbox", { name: "Message the main agent" });
+      const height = async () => (await field.boundingBox())?.height ?? 0;
+      const small = await height();
+      await field.fill("one\ntwo\nthree\nfour");
+      expect(await height()).toBeGreaterThan(small + 40);
+      const long = "a long line\n".repeat(600);
+      await field.fill("");
+      await field.evaluate((el, text) => {
+        const data = new DataTransfer();
+        data.setData("text/plain", text);
+        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      }, long);
+      await field.fill(long);
+      expect(await height()).toBeLessThanOrEqual(740 * 0.4 + 1);
+      await page.getByRole("button", { name: "Attach the pasted text as a file" }).click();
+      await browser(field).toHaveValue("");
+      await browser(page.getByRole("button", { name: "Remove pasted text.txt" })).toBeVisible();
+      await browser(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+      await page.getByRole("button", { name: "Rename" }).click();
+      await page.getByRole("textbox", { name: "Title" }).fill("Better plans");
+      await page.keyboard.press("Enter");
+      await browser(page.getByRole("heading", { name: "Better plans" })).toBeVisible();
+      expect(world.inputs("chat.rename")).toEqual([{ id: first, title: "Better plans" }]);
+    }),
+  60_000,
+);
+
+test(
+  "on a phone a picture can be taken, Enter is a new line, and the box stays above the keyboard",
+  () =>
+    withChat(
+      360,
+      async (page) => {
+        await browser(page.getByRole("button", { name: "Take a picture" })).toBeVisible();
+        await browser(page.getByRole("button", { name: "Conversations" })).toBeVisible();
+        const field = page.getByRole("textbox", { name: "Message the main agent" });
+        await field.fill("one");
+        await field.press("Enter");
+        await browser(field).toHaveValue("one\n");
+        await page.setViewportSize({ width: 360, height: 380 });
+        await field.fill("line\n".repeat(30));
+        const send = await page.getByRole("button", { name: "Send", exact: true }).boundingBox();
+        expect((send?.y ?? 999) + (send?.height ?? 0)).toBeLessThanOrEqual(380);
+        expect(send?.y).toBeGreaterThan(300);
+        expect(send?.height).toBeGreaterThanOrEqual(44);
+      },
+      { hasTouch: true, isMobile: true },
+    ),
+  60_000,
+);

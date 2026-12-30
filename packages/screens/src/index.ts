@@ -1,6 +1,7 @@
 export { buildTree, openActivity, safeActivityKind } from "./activity";
 export { type AgentChoicesState, type AgentsScreen, openAgents } from "./agents";
-export { chatStatus, chatTitle, openChat, openMainAgent } from "./chat";
+export { chatNotes, chatStatus, chatTitle, modelText, openChat, openMainAgent } from "./chat";
+export { chatDraftName, openChatBox } from "./chatBox";
 export {
   artifactPreviewKind,
   artifactUrl,

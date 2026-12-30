@@ -9,7 +9,7 @@ import { box } from "./watched";
 test("a changed part of a reply is put into the open conversation; only a gap loads it again", async () => {
   const id = "01900000-0000-7000-8000-000000000001" as ConversationId;
   const message: Message = { id: "one", from: "person", via: "app", at: 1, parts: [], reply: [{ is: "text", markdown: "Hel" }] };
-  const open: OpenConversation = { id, title: "t", kind: "normal", paused: false, working: true, restored: false, crowded: false, messages: [{ ...message, id: "other" }, message] };
+  const open: OpenConversation = { id, title: "t", kind: "normal", paused: false, working: true, restored: false, crowded: false, unsent: [], messages: [{ ...message, id: "other" }, message] };
   const asked: string[] = [];
   const call = async (action: string) => {
     asked.push(action);

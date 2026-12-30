@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ExecutionId, FileId, LogLine } from "@runvo/core";
 import { notBuilt, ok, refuse } from "@runvo/core";
 import type { Backend } from "@runvo/ports";
@@ -13,6 +14,8 @@ export function fakeBackend(): Backend & {
   asked: { request: string; what: unknown[] }[];
   liveClaims: Map<string, string>;
   runningOriginals: Set<string>;
+  /** The attachments in the agents' private folders: `<conversation>/<message>/<name>`. */
+  attached: Map<string, Uint8Array>;
   /** The script writes a line. */
   say(execution: ExecutionId, text: string, stream?: "out" | "err"): void;
   end(execution: ExecutionId, how: { success: boolean; output?: string } | "unknown"): void;
@@ -36,6 +39,8 @@ export function fakeBackend(): Backend & {
   /** Stopped before they were ever launched: they never start. */
   const fencedBefore = new Set<ExecutionId>();
   const losses: { request: string; when: "before" | "after" }[] = [];
+  const attached = new Map<string, Uint8Array>();
+  const attaching = new Map<string, Uint8Array>();
   let up = true;
   let lockedBy: string | undefined;
   const over = (e: Execution, ending: ExecutionFacts["ending"]) => {
@@ -145,6 +150,29 @@ export function fakeBackend(): Backend & {
     },
     prepare_image: async (name) =>
       name.includes("missing") ? refuse("not_found", `There is no image ${name}.`) : ok({ digest: `${name.split(":")[0]}@sha256:${"a".repeat(64)}`, user: "", volumes: [] }),
+    async attach({ conversation, message, files }, piece) {
+      const root = `${conversation}/${message}`;
+      const target = piece && files[piece.file];
+      if (attached.has(`${root}/${files[0]?.name}`)) return ok({});
+      if (target) {
+        const before = attaching.get(`${root}/${target.name}`) ?? new Uint8Array();
+        attaching.set(`${root}/${target.name}`, Buffer.concat([before.subarray(0, piece.from), Buffer.from(piece.data, "base64")]));
+      }
+      for (const [file, { name, size }] of files.entries()) {
+        const from = attaching.get(`${root}/${name}`)?.length;
+        if (from === undefined || from < size) return ok({ wants: { file, from: from ?? 0 } });
+      }
+      for (const { name, hash } of files) {
+        const bytes = attaching.get(`${root}/${name}`) ?? new Uint8Array();
+        if (createHash("sha256").update(bytes).digest("hex") !== hash) return refuse("unavailable", `"${name}" was damaged on its way to the agent.`);
+        attached.set(`${root}/${name}`, bytes);
+      }
+      return ok({});
+    },
+    async tidy_attachments(conversation, messages) {
+      for (const place of [attached, attaching]) for (const key of place.keys()) if (messages.some((message) => key.startsWith(`${conversation}/${message}/`))) place.delete(key);
+      return null;
+    },
     set_allowed_images: async () => null,
     tidy_skills: async () => null,
     async connect_shim(id) {
@@ -188,6 +216,7 @@ export function fakeBackend(): Backend & {
     executions,
     shims,
     asked,
+    attached,
     liveClaims,
     runningOriginals,
     connected(tell: (now: boolean) => void) {

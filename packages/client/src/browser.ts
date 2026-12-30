@@ -65,6 +65,34 @@ export async function bytes(url: URL, headers: Record<string, string>): Promise<
   })();
 }
 
+/** `fetch` can't tell how much has gone, so this is the older way. A minute without progress ends it. */
+function put(url: URL, what: unknown, headers: Record<string, string>, sent: (bytes: number) => void): ReturnType<NonNullable<Platform["upload"]>> {
+  const request = new XMLHttpRequest();
+  let silent: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => {
+    clearTimeout(silent);
+    silent = setTimeout(() => request.abort(), 60_000);
+  };
+  const reply = new Promise<{ status: number; body: string }>((done, fail) => {
+    const broke = () => fail(new Error("the upload broke off"));
+    request.upload.onprogress = ({ loaded }) => {
+      alive();
+      sent(loaded);
+    };
+    request.onload = () => done({ status: request.status, body: request.responseText });
+    request.onerror = broke;
+    request.onabort = broke;
+    request.onloadend = () => clearTimeout(silent);
+    request.open("PUT", url);
+    for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+    request.setRequestHeader("content-type", "application/octet-stream");
+    alive();
+    if (what instanceof Blob || typeof what === "string") request.send(what);
+    else broke();
+  });
+  return { reply, stop: () => request.abort() };
+}
+
 /** Ending the loop closes the connection at once, also while it waits for the next event. */
 export function closable(url: URL, headers: () => Promise<Record<string, string>>, after: number | undefined, onMaintenance?: () => void) {
   const abort = new AbortController();
@@ -125,6 +153,7 @@ export const browserPlatform = (): Platform => {
       return { status: response.status, body: await response.text() };
     },
     download: (path, headers) => bytes(at(path), headers),
+    upload: (path, what, headers, sent) => put(at(path), what, headers, sent),
     stream: (path, after) => closable(at(path), async () => ({}), after),
     socket: (path) => {
       const url = at(path);

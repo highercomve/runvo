@@ -1,6 +1,7 @@
 import type { Action, AskId, ConversationId, ExecutionId, FileId, KnowledgeId, LoginId, PipelineId, ProjectId, ProposalId, RunId, SecretId, TriggerId } from "@runvo/core";
 import {
   buttonName,
+  CHAT_FILES,
   id,
   ideaDays,
   ideaVerdict,
@@ -34,6 +35,8 @@ const ask = id<"ask">() satisfies z.ZodType<AskId>;
 const trigger = id<"trigger">() satisfies z.ZodType<TriggerId>;
 const login = id<"login">() satisfies z.ZodType<LoginId>;
 const conversation = id<"conversation">() satisfies z.ZodType<ConversationId>;
+const file = id<"file">() satisfies z.ZodType<FileId>;
+const mainChoice = z.strictObject({ agent: z.enum(["claude", "codex"]), model: z.string().min(1), effort: z.string().min(1).optional() });
 const knowledge = id<"knowledge">() satisfies z.ZodType<KnowledgeId>;
 const execution = id<"execution">() satisfies z.ZodType<ExecutionId>;
 export const runPageFields = z.strictObject({ id: run, execution: execution.optional(), attempt: id<"attempt">().optional(), before: z.string().max(100).optional() });
@@ -49,6 +52,9 @@ const textReviewId = z
   .string()
   .regex(/^(github|gitlab):[\w-]+:[\da-f]{64}(?::[\w-]+)?$/)
   .max(256);
+
+/** The longest message to the main agent. */
+export const CHAT_TEXT = 64_000;
 
 /** The question of every operation. The server checks each request against it. */
 export const inputs = {
@@ -245,22 +251,30 @@ export const inputs = {
   }),
   "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: z.string() }),
   "chat.settings": z.strictObject({}),
-  "chat.configure": z.strictObject({ agent: z.enum(["claude", "codex"]), model: z.string().min(1), effort: z.string().min(1).optional() }),
+  /** For new conversations. */
+  "chat.configure": mainChoice,
+  "chat.choose": z.strictObject({ id: conversation, choice: mainChoice }),
+  "chat.rename": z.strictObject({ id: conversation, title: z.string().trim().min(1).max(200) }),
+  /** Says that a file will come; its bytes go to `chatFilePath`. */
+  "chat.upload": z.strictObject({ to: conversation, name: z.string().max(1000), size: z.int().min(0).max(CHAT_FILES.file, "A file can have at most 50 MB.") }),
+  "chat.drop_file": z.strictObject({ id: file }),
   "chat.get": z.strictObject({ id: conversation }),
-  "chat.pending": z.strictObject({ id: conversation, message: z.string().min(1), action: z.enum(["send", "remove"]) }),
+  "chat.pending": z.strictObject({ id: conversation, message: z.string().min(1), action: z.enum(["send", "remove", "edit", "now"]) }),
   "chat.delete": z.strictObject({ id: conversation }),
   "chat.list": z.strictObject(page),
   "chat.open": z.union([
     z.strictObject({ id: conversation }),
     z.strictObject({ kind: z.enum(["normal", "closed"]), about: z.strictObject({ run: run.optional(), pipeline: pipeline.optional() }).optional() }),
   ]),
-  "chat.send": z.strictObject({
-    to: conversation,
-    text: z
-      .string()
-      .max(64_000)
-      .refine((text) => text.trim().length > 0),
-  }),
+  "chat.send": z
+    .strictObject({
+      to: conversation,
+      text: z.string().max(CHAT_TEXT),
+      files: z.array(file).max(CHAT_FILES.count).optional(),
+      /** Ends the running turn and goes before the messages that wait. */
+      now: z.literal(true).optional(),
+    })
+    .refine(({ text, files }) => text.trim().length > 0 || !!files?.length),
   "chat.stop_turn": z.strictObject({ id: conversation }),
   "chat.decide_proposal": z.strictObject({ id: id<"proposal">() satisfies z.ZodType<ProposalId>, approve: z.boolean(), basis: z.string() }),
   "notification.webhook_list": z.strictObject({ project }),
@@ -357,4 +371,4 @@ const topicShape = z.union([z.strictObject({ run }), z.strictObject({ log: execu
 /** What an open page wants to hear about. */
 export const topics = z.array(topicShape).max(20);
 export type Topic = z.infer<typeof topicShape>;
-export const fileId = id<"file">() satisfies z.ZodType<FileId>;
+export const fileId = file;

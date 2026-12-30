@@ -3,7 +3,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { id } from "@runvo/core";
+import { type ConversationId, id } from "@runvo/core";
 import { storeContract } from "@runvo/fakes/store.contract";
 import { createStore, migrateApp, openStore, unusedKnowledgePage } from "./store";
 
@@ -585,6 +585,30 @@ test("migration adds the versioned building model list", () => {
     ]);
   } finally {
     store.close();
+  }
+});
+
+test("every conversation and each message that waits keeps the main agent's choice of before", () => {
+  for (const choice of [{ agent: "claude", model: "opus", effort: "high" }, undefined]) {
+    const file = fresh();
+    const old = oldSchema(file, "038.sql");
+    const add = (table: string, row: { id: string }) => old.query(`INSERT INTO ${table} (id, body) VALUES (?, ?)`).run(row.id, JSON.stringify(row));
+    add("conversations", { id: "c" });
+    if (choice) add("settings", { id: "main_agent", value: choice } as { id: string });
+    const login = { id: "l", agent: "claude", main: true, models: [{ id: "opus", name: "Opus 5.6" }] };
+    add("logins", login);
+    for (const state of ["waiting", "answered"]) add("chat_messages", { id: state, conversation: "c", request: state, state } as { id: string });
+    old.close(true);
+    migrateApp(file);
+    const store = openStore(file, small);
+    try {
+      expect(store.read((tx) => tx.table("conversations").get("c" as ConversationId)?.choice)).toEqual(choice as never);
+      const choices = store.read((tx) => ["waiting", "answered"].map((id) => tx.table("chat_messages").get(id)?.choice));
+      expect(choices).toEqual([choice && { ...choice, name: "Opus 5.6" }, undefined]);
+      expect(store.read((tx) => tx.table("chat_files").find())).toEqual([]);
+    } finally {
+      store.close();
+    }
   }
 });
 

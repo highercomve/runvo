@@ -19,6 +19,7 @@ type Seen = {
   writes: { action: string; request: string; csrf: boolean; key: boolean }[];
   done: number;
   reads: string[];
+  uploads: string[];
   streams: { after: string | null; topics: string }[];
   keys: [string, string | null][];
 };
@@ -219,6 +220,20 @@ export const cases: Record<string, Case> = {
       () => true,
     );
     equal(failed, true);
+  },
+  async "an attachment goes up with the CSRF value and tells how much has gone; what breaks is a sentence"({ client, platform, control, seen }) {
+    const sent: number[] = [];
+    const up = (id: string) => client.transfers.upload(id as never, "hello", (bytes) => sent.push(bytes)).answer;
+    if (!platform.upload) return equal((await up("1")).ok, false);
+    equal(await up("1"), { ok: true, value: { id: "1", name: "hello", size: 5 } });
+    equal(sent.at(-1), 5);
+    await control("csrf");
+    equal((await up("1")).ok, true);
+    equal((await seen()).uploads.length, 3);
+    equal(await up("junk"), { ok: false, problems: [{ code: "unavailable", text: "The upload broke off. Try again." }] });
+    const stopped = client.transfers.upload("1" as never, "hello", () => {});
+    stopped.stop();
+    equal((await stopped.answer).ok, false);
   },
   async "a terminal shows what comes back"({ client }) {
     const terminal = await client.transfers.terminal("t1");

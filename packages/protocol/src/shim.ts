@@ -1,19 +1,29 @@
 // The line between the server and a working agent.
 import type * as c from "@runvo/core";
-import { id, knowledgeMode, knowledgeTool } from "@runvo/core";
+import { ATTACHMENTS, id, knowledgeMode, knowledgeTool, PICTURES } from "@runvo/core";
 import { z } from "zod";
 
+/** A picture in the agent's private folder, which the CLI also gets as a picture. */
+export const shownPicture = z.strictObject({ path: z.string().regex(new RegExp(`^${ATTACHMENTS}/[^/]+/(?!\\.\\.?$)[^/]+$`)), type: z.enum(PICTURES) });
+export type ShownPicture = z.infer<typeof shownPicture>;
 /** Commands have ids; the shim keeps its decision for each on disk and repeats it. `turn` is the last turn the server knew of when it decided. */
 export const shimCommand = z.discriminatedUnion("do", [
   /** `moreCalls` is the owner's "Go on" after the work limit. */
-  z.strictObject({ id: z.string().min(1), do: z.literal("message"), text: z.string().min(1), moreCalls: z.int().positive().optional(), ownerAnswer: z.literal(true).optional() }),
+  z.strictObject({
+    id: z.string().min(1),
+    do: z.literal("message"),
+    text: z.string().min(1),
+    moreCalls: z.int().positive().optional(),
+    ownerAnswer: z.literal(true).optional(),
+    pictures: z.array(shownPicture).optional(),
+  }),
   z.strictObject({ id: z.string().min(1), do: z.literal("decide"), ask: id<"ask">(), allow: z.boolean() }),
   /** The CLI saves its session and the container ends; the step goes on later. */
   z.strictObject({ id: z.string().min(1), do: z.literal("checkpoint"), turn: z.int().min(0) }),
   z.strictObject({ id: z.string().min(1), do: z.literal("finish"), turn: z.int().min(0) }),
 ]);
 export type ShimCommand = z.infer<typeof shimCommand>;
-export type ShimAnswer = { done: true } | { done: false; why: "too_late" | "turn_active" | "newer_turn" };
+export type ShimAnswer = { done: true } | { done: false; why: "too_late" | "turn_active" | "newer_turn" /** A picture can't be read, so no turn began. */ | "no_picture" };
 
 /** Every event is on disk in the spool before anybody hears of it, and before the CLI gets the message it speaks of. */
 export type ShimEvent = { number: number; at: c.Time } & (

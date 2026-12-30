@@ -1,6 +1,6 @@
 // Runs inside the container, in the shim: one driver per agent CLI turns its own language into ours.
 import type * as c from "@runvo/core";
-import type { ShimEvent, ShimStart } from "@runvo/protocol";
+import type { ShimEvent, ShimStart, ShownPicture } from "@runvo/protocol";
 
 /** What the conversation tells. The shim adds number, time and turn, and writes it down first. */
 export type Said =
@@ -26,12 +26,14 @@ export interface AgentDriver {
   agent: c.AgentName;
   start(options: StartOptions): Promise<c.Result<AgentSession>>;
 }
+/** With its bytes, which were read before the turn was noted. */
+export type GivenPicture = ShownPicture & { bytes: Uint8Array };
 /** A driver must give text in whole blocks, since masking looks at one activity at a time. */
 export interface AgentSession {
   /** Ends with the CLI. An end reported after killing an interrupted turn is marked cutOff. */
   events: AsyncIterable<Said>;
   /** `message` is the id of our message, so that `saved` can find it again. */
-  send(text: string, message: string): Promise<void>;
+  send(text: string, message: string, pictures?: GivenPicture[]): Promise<void>;
   /** `taken: false`: nobody waits for that decision any more. */
   decide(ask: c.AskId, allow: boolean): Promise<{ taken: boolean }>;
   /** Pauses the turn. Its end is then reported as usual, also when the CLI had to be ended for it. */

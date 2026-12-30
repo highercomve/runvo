@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { cleanUp, done, lab, line, no, token, until } from "./lab-line";
@@ -93,6 +93,20 @@ test("a repeated command gets the same answer and is carried out once, also afte
   writeFileSync(transcript, `${lines.slice(0, -1).join("\n")}\n`);
   expect(await at.start().exited).toBe(1);
   expect(at.count("ready")).toBe(2);
+});
+
+test("a picture that can't be read is refused before the turn begins", async () => {
+  const at = lab();
+  at.start();
+  const server = await line(at.folder);
+  // A link to itself: only reading it fails, and also for root.
+  mkdirSync(at.file("attachments/m"), { recursive: true });
+  symlinkSync("loop.png", at.file("attachments/m/loop.png"));
+  for (const name of ["a.png", "loop.png"])
+    expect(await server.ask({ do: "message", text: "say Seen", pictures: [{ path: `attachments/m/${name}`, type: "image/png" }] }, name)).toEqual(no("no_picture"));
+  expect(at.count("turn_began")).toBe(0);
+  expect(at.given("Seen")).toBe(0);
+  expect(await server.ask({ do: "message", text: "say Seen" }, "again")).toEqual(done);
 });
 
 test("killed just before the turn is noted: the agent got nothing, and the repeated message is given once", async () => {
