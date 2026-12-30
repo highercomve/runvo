@@ -92,7 +92,8 @@ export async function screen(page: Page, inspect: boolean) {
       // Name the wide box without listing every row of a table or every line of a code block.
       const wide = new WeakSet<Element>();
       for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
-        if (element.parentElement && wide.has(element.parentElement)) {
+        // What stands in a box that scrolls sideways can be read.
+        if (element.parentElement && (wide.has(element.parentElement) || /^(auto|scroll)$/.test(getComputedStyle(element.parentElement).overflowX))) {
           wide.add(element);
           continue;
         }
@@ -120,7 +121,9 @@ export async function screen(page: Page, inspect: boolean) {
         );
       // Without a word, what is wholly cut off would be missing from the answer.
       if (!control || (!inspect && initial.inside)) continue;
-      if (inspect && element.matches(buttons) && (rect.width < 43.9 || rect.height < 43.9)) issues.add(`Under 44 px: ${label} (${Math.round(rect.width)}×${Math.round(rect.height)})`);
+      // The size is for fingers; a mouse needs less.
+      if (inspect && navigator.maxTouchPoints > 1 && element.matches(buttons) && (rect.width < 43.9 || rect.height < 43.9))
+        issues.add(`Under 44 px: ${label} (${Math.round(rect.width)}×${Math.round(rect.height)})`);
       if (!initial.outside && !initial.covered) continue;
 
       // Try real scroll positions, then put every scroller back where the person left it.

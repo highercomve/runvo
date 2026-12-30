@@ -33,7 +33,7 @@ test("the map gives every router page an action and an expected result", async (
   for (const file of ["main.tsx", "App.tsx", "styles.css"]) expect(fittingMap(map, [`apps/web/src/${file}`]).split("\n\n")).toEqual(entries);
 });
 
-test("problems reports wide elements, small desktop buttons and faults in the menu itself", async () => {
+test("problems reports wide elements and faults in the menu itself, and measures buttons only for fingers", async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -50,7 +50,11 @@ test("problems reports wide elements, small desktop buttons and faults in the me
     `);
     const { issues } = await screen(page, true);
     expect(issues).toContain("Wider than screen: section Wide panel (1600px / 1440px)");
-    expect(issues).toContain("Under 44 px: button Model (90×21)");
+    expect(issues.some((issue) => issue.startsWith("Under 44 px"))).toBe(false);
+    const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await touch.evaluate(() => Object.defineProperty(navigator, "maxTouchPoints", { value: 5 }));
+    await touch.setContent('<meta name="viewport" content="width=device-width"><button style="width:90px;height:21px">Model</button>');
+    expect((await screen(touch, true)).issues).toContain("Under 44 px: button Model (90×21)");
     expect(issues).toContain("Outside visible area and unreachable: menu Clipped menu");
     expect(issues).toContain("Covered: menu Covered menu");
     expect(issues).not.toContain("Covered: menuitem Select");
@@ -138,9 +142,7 @@ test("the much world opens its cards and shows its update notice again after a p
   try {
     expect(await call("start", "much")).toBe("Started much");
     expect(await call("look")).toContain("Runvo was updated.");
-    const issues = (await call("problems")).split(" | ");
-    expect(issues).toContain("Under 44 px: button Reload (86×40)");
-    expect(issues.filter((issue) => !issue.startsWith("Under 44 px:"))).toEqual([]);
+    expect(await call("problems")).toBe("No problems found");
     await call("size", "phone");
     await call("open", "home");
     await call("click", "Open Pocket edition without the route photographs");
@@ -200,10 +202,7 @@ test("problems finds a model menu clipped above new chat and a composer pushed o
         const separator = fixture.cookie.indexOf("=");
         await context.addCookies([{ name: fixture.cookie.slice(0, separator), value: fixture.cookie.slice(separator + 1), url: fixture.origin }]);
         const page = await context.newPage();
-        const healthy = async () => {
-          const { issues } = await screen(page, true);
-          expect(issues.filter((issue) => !/^(Under 44 px|Wider than screen):/.test(issue))).toEqual([]);
-        };
+        const healthy = async () => expect((await screen(page, true)).issues).toEqual([]);
         await page.goto(fixture.origin);
         await page.getByRole("button", { name: /^Open Pocket edition/ }).waitFor();
         await healthy();
