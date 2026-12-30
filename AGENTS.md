@@ -28,4 +28,5 @@ Runvo runs pipelines of scripts and AI agents in Docker. The plan is in `plan/`:
 - Tests make their folders under the system's temporary folder and remove them. Containers, networks and volumes carry a label of the test and are removed too.
 
 ## Git
+- Tags are only for versions (`v1.2.0`). Pipelines keep their notes under `refs/runvo/`.
 - Commits belong to the owner alone. Never add `Co-Authored-By`, "Generated with" or any other AI attribution, in commits, code or texts.
