@@ -134,6 +134,7 @@ export const operationCatalog = {
   "knowledge.idea_compare": read("Compare pipeline results before and after an idea."),
   "chat.settings": read("Read the main agent's settings and available accounts."),
   "chat.configure": change("Choose the default main agent, model and effort."),
+  "chat.preference": change("Mark a model as a favourite or keep its effort."),
   "chat.choose": change("Choose the model and effort for a conversation."),
   "chat.rename": change("Set a conversation's title."),
   "chat.upload": change("Reserve an attachment for a conversation."),
