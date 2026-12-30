@@ -1,5 +1,6 @@
 import type { SetupChoices, SetupPipeline } from "@runvo/api";
 import { type Compiled, isValidGitRef, type ModelList, ok, refuse } from "@runvo/core";
+import { tryApp } from "../../pipelines/try-app";
 import { githubApi } from "../../triggers/github-provider";
 import feature from "./feature.yml.txt" with { type: "text" };
 import fix from "./fix.yml.txt" with { type: "text" };
@@ -44,6 +45,9 @@ export const defaults = {
   commitEmail: "automation@localhost",
   statusContext: "",
   merge: false,
+  browserTry: false,
+  browserStart: "",
+  browserAddress: "http://localhost:3000",
   pipelines: ["build", "validate", "fix"] as SetupPipeline[],
   validationTrigger: true,
   fixTrigger: true,
@@ -82,6 +86,13 @@ export function checkRecipe(recipe: Recipe) {
   if (!recipe.commitName.trim() || /[<>]/.test(recipe.commitName) || !/^[^\s<>@]+@[^\s<>@]+$/.test(recipe.commitEmail)) {
     return refuse("invalid", "Enter a name and email address for commits.", { field: "commitName" });
   }
+  if (recipe.pipelines.includes("validate") && recipe.browserTry) {
+    if (!recipe.browserStart.trim()) return refuse("invalid", "Enter the command to start the app.", { field: "browserStart" });
+    const address = URL.parse(recipe.browserAddress);
+    if (!address || !["localhost", "127.0.0.1", "[::1]"].includes(address.hostname) || !["http:", "https:"].includes(address.protocol) || address.username || address.password) {
+      return refuse("invalid", "Enter the app address on localhost inside the step.", { field: "browserAddress" });
+    }
+  }
   const expression = Object.entries(recipe).find(([, value]) => JSON.stringify(value)?.includes("${{"));
   if (expression) return refuse("invalid", "Setup choices cannot contain pipeline expressions.", { field: expression[0] });
   return ok(null);
@@ -117,6 +128,7 @@ function checksOf(role: SetupPipeline, recipe: Recipe) {
         ];
   const ids = commands.length ? commands.map(({ id }) => id) : ["no-checks"];
   const statuses = ids.map((id) => `${id} \${{ steps.${id}.status }}`);
+  if (role === "validate" && recipe.browserTry) statuses.push("browser proof ${{ steps.browser-result.status }}");
   if (role === "validate") statuses.push(`protected \${{ steps.protected.status }}`);
   return {
     section: ["  - id: checks", ...repair, "    parallel:", ...items].join("\n"),
@@ -211,6 +223,11 @@ export function pipelineYaml(role: SetupPipeline, repo: Repo, recipe: Recipe, le
     LOGIN: [login, ...verifyLogin].join("\n      "),
     INSTALL: install,
     CHECKS: checks.section,
+    BROWSER_TRY: recipe.browserTry ? tryApp(`pick_from: ${json(recipe.modelList)}`, { start: recipe.browserStart, address: recipe.browserAddress }) : "",
+    BROWSER_RESULT: recipe.browserTry ? "${{ steps.browser-proof.output }}" : "",
+    BROWSER_EVIDENCE_INPUT: recipe.browserTry ? '  evidence_origin: { type: string, default: "http://localhost:8080" }' : "",
+    BROWSER_EVIDENCE_ORIGIN: recipe.browserTry ? "${{ inputs.evidence_origin }}" : "",
+    BROWSER_ARTIFACT_STEPS: recipe.browserTry ? "browser-proof" : "",
     CHECK_STATUS: checks.status,
     MODELS: json(recipe.modelList),
     SETTLER: maker(third),
@@ -245,6 +262,7 @@ export function pipelineChoices(role: SetupPipeline, compiled: Compiled, modelLi
     }
   };
   const install = script("install");
+  const browser = script("browser-proof");
   const publish = script(role === "build" ? "pull_request" : role === "validate" ? "verdict" : "update");
   const checks = compiled.pipeline.steps.find(({ id }) => id === "checks");
   const commands =
@@ -292,6 +310,7 @@ export function pipelineChoices(role: SetupPipeline, compiled: Compiled, modelLi
     ...(setting("email") !== undefined && { commitEmail: setting("email") }),
     ...(protectedPaths.length && { protectedPaths }),
     ...(branchPrefix && { branchPrefix }),
+    ...(role === "validate" && { browserTry: Boolean(browser), ...(browser && { browserStart: browser.env?.START, browserAddress: browser.env?.ADDRESS }) }),
     ...(role === "validate" && { merge: publish?.env?.MERGE_ENABLED === "true", statusContext: publish?.env?.STATUS_CONTEXT ?? "" }),
     ...(first?.model &&
       second?.model && {

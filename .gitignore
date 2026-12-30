@@ -9,7 +9,10 @@ apps/web/screenshots/
 
 # Made by ./setup
 .runvo.env
-.runvo/
+.runvo/*
+!.runvo/feature.yml
+!.runvo/fix.yml
+!.runvo/validate.yml
 /runvo
 
 /backups/

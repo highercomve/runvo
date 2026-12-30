@@ -1,5 +1,6 @@
 import type { ExampleNeed, PipelineExample } from "@runvo/api";
 import type { AgentStep } from "@runvo/core";
+import { tryApp } from "./try-app";
 
 type Choice = Pick<AgentStep, "agent" | "pick_from">;
 type Need = Omit<ExampleNeed, "missing">;
@@ -270,6 +271,24 @@ ${agent("maintenance", choice, `Review this diff for readability and maintainabi
 ${agent("join", choice, `Write one review comment without slash commands.\nCombine and deduplicate these findings: ${text("behavior")} ${text("maintenance")}`, noWorkspace)}
 ${reviewText(gitlab)}  - { id: approve, type: approval, message: Post this review comment?, show: [steps.${comment}.output], interaction: { timeout: 24h } }
 ${providers.map((provider) => postReview(provider, text(comment))).join("\n")}
+`,
+    },
+    {
+      name: "Try to break it",
+      group: review,
+      about: "Let an agent plan a browser walk, then run it in your app at phone and desktop widths.",
+      needs: [readyAgent, ...checkout, trustedRepo],
+      yaml: `version: 1
+name: Try to break it
+inputs:
+${repoInputs}
+  definition: { type: string, default: "Try the main tasks in the app." }
+  # Runs in Playwright's image with Node and npm, for example: npm ci && npm start
+  start: { type: string, required: true }
+  address: { type: string, required: true }
+workspace: { connection: ${JSON.stringify(connection)}, ${githubWorkspace} }
+steps:
+${tryApp(choice.agent ? `agent: ${JSON.stringify(choice.agent)}` : choice.pick_from ? `pick_from: ${JSON.stringify(choice.pick_from)}` : "")}
 `,
     },
     {

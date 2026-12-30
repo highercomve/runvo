@@ -351,6 +351,7 @@ function ActionButton({
 }
 
 type RunFile = api.Outputs["run.files"][number];
+const artifactAnchor = (file: RunFile) => `artifact-${file.step}-${encodeURIComponent(file.name)}`;
 
 function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<RunFile[]>> }) {
   const [previewFile, setPreviewFile] = useState<RunFile | undefined>(undefined);
@@ -361,9 +362,18 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
   const [previewError, setPreviewError] = useState<string | undefined>(undefined);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const previewRequestRef = useRef(0);
+  const scrolledToArtifact = useRef(false);
 
   const files = filesView.is === "ready" ? filesView.value : undefined;
   const loadProblems = filesView.is === "failed" ? filesView.problems : [];
+
+  useEffect(() => {
+    if (!files || scrolledToArtifact.current || !location.hash.startsWith("#artifact-")) return;
+    const target = document.getElementById(location.hash.slice(1));
+    if (!target) return;
+    target.scrollIntoView({ block: "center" });
+    scrolledToArtifact.current = true;
+  }, [files]);
 
   useEffect(() => {
     if (!previewImage) {
@@ -459,7 +469,7 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
             const safeKind = artifactPreviewKind(file);
             const tooLarge = file.preview === "text" && file.size > MAX_TEXT_PREVIEW_BYTES;
             return (
-              <div key={file.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2" style={{ borderColor: "var(--line)" }}>
+              <div key={file.id} id={artifactAnchor(file)} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2" style={{ borderColor: "var(--line)" }}>
                 <div className="min-w-0">
                   <div className="text-sm font-semibold break-words">{showHiddenChars(file.name)}</div>
                   <div className="text-xs" style={{ color: "var(--muted)" }}>

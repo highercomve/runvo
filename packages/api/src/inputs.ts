@@ -120,7 +120,7 @@ export const inputs = {
     choices: setupChoices,
     draftCommands: z
       .array(z.string().max(16000))
-      .max(1 + 2 * setupCheckLimit * 4)
+      .max(3 + 2 * setupCheckLimit * 4)
       .optional(),
   }),
   "project.setup_save": z.strictObject({ project, choices: setupChoices }),
