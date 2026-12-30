@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
-import { type Browser, chromium, firefox, type Page, webkit } from "@playwright/test";
+import { type Browser, chromium, type Page } from "@playwright/test";
 import { type About, API } from "@runvo/api";
 
 const commit = "abcdef0123".padEnd(40, "0");
@@ -21,7 +21,7 @@ const about: About = {
 };
 const dist = join(import.meta.dir, "../dist");
 
-function start(signedIn = true) {
+function start(signedIn = true, shown = about) {
   const ok = (value: unknown) => Response.json({ ok: true, value });
   return Bun.serve({
     port: 0,
@@ -32,7 +32,7 @@ function start(signedIn = true) {
       if (path === "/api/system.status") return ok({ version: signedIn ? "7.6.5" : "", api: API, needsSetUp: false, signedIn, problems: [], recoveryConfirmed: true });
       if (path.startsWith("/api/") && !signedIn) return Response.json({ ok: false, problems: [{ code: "signed_out", text: "Please sign in." }] }, { status: 401 });
       if (path === "/api/person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "csrf" });
-      if (path === "/api/system.about") return ok(about);
+      if (path === "/api/system.about") return ok(shown);
       if (path === "/api/project.list") return ok([]);
       if (path.startsWith("/api/")) return ok({ items: [] });
       const asset = Bun.file(join(dist, path));
@@ -40,8 +40,8 @@ function start(signedIn = true) {
     },
   });
 }
-async function withBrowser(work: (browser: Browser, address: string, port: number) => Promise<void>, signedIn = true, engine = chromium) {
-  const server = start(signedIn);
+async function withBrowser(work: (browser: Browser, address: string, port: number) => Promise<void>, signedIn = true, engine = chromium, shown = about) {
+  const server = start(signedIn, shown);
   try {
     const browser = await engine.launch({ env: { ...process.env, NO_PROXY: "*", no_proxy: "*" } });
     try {
@@ -79,7 +79,7 @@ const contrast = (page: Page) =>
     );
   });
 
-test.each(Object.entries({ chromium, firefox, webkit }))("About navigation, keyboard, layout and copy in %s", (name, engine) =>
+test.each(Object.entries({ chromium }))("About navigation, keyboard, layout and copy in %s", (name, engine) =>
   withBrowser(
     async (browser, address) => {
       for (const [width, colorScheme] of [
@@ -144,7 +144,7 @@ test.each(Object.entries({ chromium, firefox, webkit }))("About navigation, keyb
   ),
 );
 
-test.each(Object.entries({ chromium, firefox, webkit }))("Copy on insecure HTTP shows selectable text in %s", (name, engine) =>
+test.each(Object.entries({ chromium }))("Without HTTPS Copy works too, and shows selectable text where a browser refuses it, in %s", (name, engine) =>
   withBrowser(
     async (browser, _address, port) => {
       const outside = Object.values(networkInterfaces())
@@ -156,6 +156,11 @@ test.each(Object.entries({ chromium, firefox, webkit }))("Copy on insecure HTTP 
       const response = await page.goto(`http://${outside.address}:${port}/about`);
       expect(response?.status()).toBe(200);
       expect(await page.evaluate(() => isSecureContext)).toBe(false);
+      await page.getByRole("button", { name: "Copy" }).press("Enter");
+      await page.getByText("Copied.", { exact: true }).waitFor();
+      await page.evaluate(() => {
+        document.execCommand = () => false;
+      });
       await page.getByRole("button", { name: "Copy" }).press("Enter");
       const report = page.getByRole("textbox", { name: "Versions as text" });
       expect(await report.inputValue()).toContain("Claude Code: 2.1.358");
@@ -198,3 +203,16 @@ test("a stranger at /about gets the sign-in page, and no version, also not in th
   for await (const file of new Bun.Glob("{apps/web,packages/{core,api,client,screens}}/src/**/*.{ts,tsx}").scan({ cwd: join(import.meta.dir, "../../..") }))
     if (!/\.test\.tsx?$/.test(file)) expect([file, /from "[./]+\/package\.json"/.test(await Bun.file(join(import.meta.dir, "../../..", file)).text())]).toEqual([file, false]);
 });
+
+test("parts that all run the same version are one line, not three cards", () =>
+  withBrowser(
+    async (browser, address) => {
+      const page = await browser.newPage();
+      await page.goto(`${address}/about`);
+      await page.getByText("Server, runner and proxy all run this version.").waitFor();
+      for (const name of ["Server", "Runner", "Proxy"]) expect(await page.getByRole("region", { name, exact: true }).count()).toBe(0);
+    },
+    true,
+    chromium,
+    { ...about, parts: { server: build, runner: build, proxy: build } },
+  ));

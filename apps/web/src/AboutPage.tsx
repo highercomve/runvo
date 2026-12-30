@@ -27,6 +27,8 @@ function Versions({ about, device }: { about: About; device: Device }) {
   const { desktopApp } = device;
   const text = aboutText(about, { shareable: true, desktop: desktopApp }).join("\n");
   const differing = differingParts(about);
+  // Three cards with the same facts say less than one line.
+  const same = !differing.length && PARTS.every((name) => !("unknown" in about.parts[name]));
   async function copy() {
     try {
       await device.copy(text);
@@ -57,9 +59,10 @@ function Versions({ about, device }: { about: About; device: Device }) {
       {byHand && <textarea className="textarea w-full font-mono text-sm" aria-label="Versions as text" readOnly rows={10} value={text} onFocus={(event) => event.target.select()} />}
       <Group title="Runvo">
         <BuildRows part={{ ...about.parts.server, updatedAt: about.updatedAt }} />
+        {same && <Row name="Parts">Server, runner and proxy all run this version.</Row>}
         {desktopApp && <Row name="Desktop app">{desktopApp}</Row>}
       </Group>
-      {PARTS.map((name) => (
+      {(same ? [] : PARTS).map((name) => (
         <Group key={name} title={NAMES[name]}>
           {differing.includes(name) && (
             <p className="font-semibold" style={{ color: "var(--bad)" }}>

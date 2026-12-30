@@ -107,7 +107,7 @@ describe.skipIf(process.env.RUNVO_DOCKER !== "1")("the version in real images", 
     ["agent-codex", "codex", /^codex-cli (\S+)$/],
     ["agent-agy", "agy", /(?:^|\s)(\d+\.\d+\S*)/],
     ["tool-gh", "/tools/gh", /^gh version (\S+)/],
-    ["tool-glab", "/tools/glab", /^glab version (\S+)/],
+    ["tool-glab", "/tools/glab", /^glab (\d\S*)/],
   ])(
     "the label of %s is what the program itself says",
     async (part, program, token) => {
