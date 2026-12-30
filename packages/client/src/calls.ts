@@ -90,6 +90,7 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
   }
 
   const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }) => {
+    if (action === "chat.secret_give" || action === "chat.secret_answer") return (await once(action, input, request ?? platform.newId(), proof, true)) ?? unreachable();
     if (operation) return (await send(action, input, request ?? platform.newId(), proof, operation)) ?? unreachable();
     if (READS.includes(action)) return (await send(action, input, "")) ?? unreachable();
     if (request !== undefined) return (await send(action, input, request)) ?? unreachable();

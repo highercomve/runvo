@@ -79,6 +79,7 @@ type Schema<T> = { safeParse(input: unknown): { success: true; data: T } | { suc
 const schemas: { [A in Action]: Schema<Operations[A]["in"]> } = inputs;
 
 function moduleOf(services: Services, action: Action): Partial<Handlers> | undefined {
+  if (action === "secret.request" || action === "secret.request_status") return services.chat;
   const modules: Record<string, Partial<Handlers>> = {
     project: services.projects,
     pipeline: services.pipelines,
@@ -458,6 +459,7 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       if (who.caller) record(who.caller, action, checked.value, answer.ok);
       return answer;
     }
+    if (action === "chat.secret_give" || action === "chat.secret_answer") return call(who, action, checked.value, request);
     if (action === "trigger.text_review") return call(who, action, checked.value, request);
     if (who.caller?.entry === "telegram" && (action.startsWith("inbox.") || action === "start.now" || action === "run.press")) return call(who, action, checked.value, request);
     if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);

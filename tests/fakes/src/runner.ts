@@ -80,6 +80,7 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
   let ended = false;
   const handlers = new Map<() => void, Parameters<NonNullable<Line["main"]>>[0]>();
   let nextAnswer: Answer = { done: true };
+  let failedSend = false;
   const wake = () => {
     for (const reader of readers) reader();
     readers.clear();
@@ -104,6 +105,9 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
     answerWith(answer: Answer) {
       nextAnswer = answer;
     },
+    failNextSend() {
+      failedSend = true;
+    },
     loseLine() {
       for (const close of lines) close();
     },
@@ -121,11 +125,17 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
         main(handle) {
           handlers.set(close, handle);
         },
-        async send(command) {
+        async send(command, beforeWrite) {
           if (closed || ended) throw new Error("The agent connection is unavailable.");
           if (!reading) throw new Error("Read agent events before sending a command.");
           const old = answers.get(command.id);
           if (old) return old;
+          if (failedSend) {
+            failedSend = false;
+            close();
+            throw new Error("The agent connection closed before sending the command.");
+          }
+          beforeWrite?.();
           commands.push(structuredClone(command));
           answers.set(command.id, nextAnswer);
           return nextAnswer;

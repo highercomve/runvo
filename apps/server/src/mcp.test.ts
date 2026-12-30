@@ -97,6 +97,26 @@ test("an agent manages a project, schedule, run and conversation over MCP on the
     const requestId = clock.newId();
     const project = await change("project.save", { name: "From MCP" }, { requestId });
     expect(await change("project.save", { name: "From MCP" }, { requestId })).toEqual(project);
+    const destination = { mode: "save", project: id<"project">().parse(project.id), name: "REPOSITORY_TOKEN" } as const;
+    const secretRequest = { requestId: clock.newId(), purpose: "Use the repository API", destination, fields: [{ name: "TOKEN", label: "Token", secret: true, optional: false }] };
+    const secretAnswer = call("request_secret", secretRequest);
+    let card: string | undefined;
+    for (let i = 0; i < 100 && !card; i++) {
+      card = store.read((tx) => tx.table("chat_secrets").find()[0]?.id);
+      if (!card) await Bun.sleep(20);
+    }
+    if (!card) throw new Error("MCP did not open the secret card.");
+    const secretMarker = crypto.randomUUID();
+    const saved = await services.door.handle(page, "chat.secret_answer", { id: card, decision: "give", destination, values: [secretMarker] }, id<"request">().parse(clock.newId()));
+    expect(saved).toEqual({ ok: true, value: null });
+    expect(await secretAnswer).toEqual({ name: "REPOSITORY_TOKEN" });
+    expect(await call("request_secret", secretRequest)).toEqual({ name: "REPOSITORY_TOKEN" });
+    expect(await call("get_secret_request", { id: card })).toEqual({ name: "REPOSITORY_TOKEN" });
+    expect(store.read((tx) => tx.table("chat_secrets").find())).toHaveLength(1);
+    expect(JSON.stringify(store.everything()).includes(secretMarker)).toBe(false);
+    const savedToken = store.read((tx) => tx.table("secrets").find({ name: "REPOSITORY_TOKEN" })[0]);
+    if (!savedToken) throw new Error("Missing saved credential.");
+    expect((await services.connections["secret.delete"](page.caller, { id: savedToken.id }, id<"request">().parse(clock.newId()))).ok).toBe(true);
     expect((await read("project.list")).map(({ name }: { name: string }) => name)).toEqual(["From MCP"]);
     const cliProcess = Bun.spawn([process.execPath, join(import.meta.dir, "../../cli/src/main.ts"), "call", "project.list"], {
       env: { ...process.env, RUNVO_CONFIG_DIR: dir },

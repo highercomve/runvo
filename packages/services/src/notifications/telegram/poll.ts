@@ -1,4 +1,4 @@
-import { id, reached } from "@runvo/core";
+import { credentialInText, id, reached } from "@runvo/core";
 import type { Ports, Row, TelegramUpdate, Tx } from "@runvo/ports";
 import { explainerMask } from "../../connections";
 import { botOf, codeHash, DAY, openBot, standby, telegramProblem, wake } from "./settings";
@@ -60,6 +60,17 @@ function receive({ store, clock, vault }: Ports, row: Row<"telegram_bot">, updat
         }
       } else {
         tx.table("telegram_bot").replace(fresh, { ...fresh, offset, offsetAt: at });
+        const secretNotice =
+          direct.replyTo !== undefined &&
+          tx
+            .table("telegram_messages")
+            .find({ generation: fresh.generation, remote: direct.replyTo })
+            .some(({ items }) => items?.some((item) => "secretRequest" in item));
+        const typed = direct.text;
+        if (secretNotice || direct.secretReply || (typed && credentialInText(typed))) {
+          saveMessage(tx, { id: request, at, generation: fresh.generation, text: "Open Runvo to give a secret. Telegram cannot receive secret answers." });
+          return true;
+        }
         table.add({
           id: request,
           at,

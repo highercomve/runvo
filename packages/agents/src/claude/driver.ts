@@ -6,7 +6,7 @@ import { checkoutPath } from "../explainer";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
 import { checkFile, unreadableSession } from "../saved";
 import { transcript } from "../transcript";
-import { describeCall, permissionText, short, title } from "./activity";
+import { short as clip, describeCall, title as heading, permissionText } from "./activity";
 import { type Block, greeting, linesOf, type Message, message, parse } from "./messages";
 
 /** Its own question tool, and tools that start work later or by themselves. */
@@ -41,6 +41,9 @@ export const claude: AgentDriver = {
 };
 
 function conversation(options: StartOptions): AgentSession {
+  const title = options.main ? (text: string) => text : heading;
+  const short = options.main ? (value: unknown) => value : clip;
+  const describe = (name: string, input: unknown) => describeCall(name, input, title);
   const session = options.session ?? randomUUID();
   const notes = [options.memoryIndex, options.knowledgeNotes].filter(Boolean).join("\n\n");
   const ownTool = options.tools && `mcp__${options.tools.name}__`;
@@ -152,8 +155,8 @@ function conversation(options: StartOptions): AgentSession {
         : runvo
           ? { kind: "mcp_call" as const, title: tool }
           : mine
-            ? { kind: "question" as const, title: describeCall("question", part.input).title }
-            : describeCall(part.name, part.input);
+            ? { kind: "question" as const, title: describe("question", part.input).title }
+            : describe(part.name, part.input);
       const activity: Activity = { id: part.id, ...child, ...about, status: "running", begin: Date.now(), ...(!remember && { input: short(part.input) }) };
       (mine ? turn.ours : turn.calls).set(part.id, { activity, open: true });
       show(activity);
@@ -216,7 +219,7 @@ function conversation(options: StartOptions): AgentSession {
       id: ask,
       kind: "permission",
       status: "running",
-      title: title(text ?? describeCall(request.tool_name, request.input).title),
+      title: title(text ?? describe(request.tool_name, request.input).title),
       begin: Date.now(),
       input: short(request.input),
       ...(request.tool_use_id && { parent: request.tool_use_id }),
@@ -342,7 +345,7 @@ function conversation(options: StartOptions): AgentSession {
   }
   async function listenToErrors() {
     for await (const line of linesOf(cli.errors)) {
-      if (!options.explainer) console.error(line);
+      if (!options.explainer && !options.main) console.error(line);
       if (line.trim()) lastWords = title(line);
     }
   }

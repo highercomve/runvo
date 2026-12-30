@@ -56,6 +56,15 @@ export function programTarget(tx: ReadTx, action: Action, input: object) {
   const settings = field(input, "settings");
   let name: unknown = field(input, "name");
   switch (action) {
+    case "secret.request":
+      project = inputs["secret.request"].safeParse(input).data?.destination.project;
+      break;
+    case "secret.request_status": {
+      const request = inputs["secret.request_status"].safeParse(input).data;
+      const dest = request && tx.table("chat_secrets").get(request.id)?.request.destination;
+      project = dest?.mode === "save" ? dest.project : undefined;
+      break;
+    }
     case "project.footer.save":
     case "project.footer.dismiss":
     case "project.trusted_repos.set":

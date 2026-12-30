@@ -81,6 +81,10 @@ export function agentFiles(settings: RunnerSettings) {
   const runPath = (execution: ExecutionId) => join(steps, executionId.parse(execution));
   const privatePath = (execution: ExecutionId) => `steps/private/${executionId.parse(execution)}`;
   const mainPath = (conversation: ConversationId) => `main/private/${id<"conversation">().parse(conversation)}`;
+  async function forgetConversation(cli: string, conversation: ConversationId) {
+    const homeFolder = home(cli)?.homeFolder;
+    if (homeFolder && (await safeDirectory(join(homeFolder, "main"))) && (await safeDirectory(join(homeFolder, "main/private")))) await removeTree(join(homeFolder, mainPath(conversation)));
+  }
   async function safeDirectory(path: string) {
     const info = await statIfPresent(path);
     return info?.isDirectory() === true;
@@ -310,10 +314,11 @@ export function agentFiles(settings: RunnerSettings) {
     },
     attach: (...[what, piece]: Parameters<RunnerRequests["attach"]>) => attach(join(runFolder, mainPath(what.conversation)), what, piece),
     tidyAttachments: (conversation: ConversationId, messages: string[]) => tidyAttachments(join(runFolder, mainPath(conversation)), messages),
+    /** What the CLI itself noted about the conversation. */
+    forgetConversation,
     async removeConversation(cli: string, conversation: ConversationId) {
-      const homeFolder = home(cli)?.homeFolder;
       const folder = mainPath(conversation);
-      if (homeFolder && (await safeDirectory(join(homeFolder, "main"))) && (await safeDirectory(join(homeFolder, "main/private")))) await removeTree(join(homeFolder, folder));
+      await forgetConversation(cli, conversation);
       if ((await safeDirectory(join(runFolder, "main"))) && (await safeDirectory(join(runFolder, "main/private")))) await removeTree(join(runFolder, folder));
     },
     async removeSession(cli: string, session: ExecutionId) {

@@ -721,7 +721,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       // A decision that came too late wasn't taken: its time limit goes on until the shim says that the request is over.
       if (command.do === "decide") {
         if (answer.done) apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "decision_taken", ask: command.ask } });
-      } else if (!answer.done && answer.why !== "no_picture") tell(tx, { is: "command_refused", id: command.id, why: answer.why });
+      } else if (!answer.done && answer.why !== "no_picture" && answer.why !== "no_secret") tell(tx, { is: "command_refused", id: command.id, why: answer.why });
     });
   }
 

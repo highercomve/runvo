@@ -3,8 +3,8 @@ import { timingSafeEqual } from "node:crypto";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join, relative } from "node:path";
-import type { AgentDriver, AgentProcess, AgentSession, GivenPicture, Said } from "@runvo/agents";
-import { ATTACHMENTS, id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
+import { type AgentDriver, type AgentProcess, type AgentSession, activityTitle, type GivenPicture, type Said, shortActivity } from "@runvo/agents";
+import { ATTACHMENTS, CHAT_SECRET_WAIT, id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
 import {
   AGENT_HOMES,
   explainerCredential,
@@ -21,6 +21,7 @@ import {
   shimStart,
 } from "@runvo/protocol";
 import { z } from "zod";
+import { turnSecrets } from "./chatSecrets";
 import { maskCredentials } from "./credentials";
 import { openLines } from "./files";
 import { readLines } from "./lines";
@@ -46,6 +47,7 @@ export type Surroundings = {
   waits?: Partial<typeof WAITS>;
   spoolLimit?: number;
   credentialFile?: string;
+  secretFiles?: { folder: string; user: number };
 };
 const WAITS = {
   /** After the work limit: how long running calls may go on once the agent has started another one, and how many more it may start. */
@@ -101,6 +103,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
           start.agent === "agy",
         )
       : undefined;
+  const secrets = turnSecrets(around.secretFiles?.folder, around.secretFiles?.user);
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
   const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
@@ -150,6 +153,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   /** From here on nothing is written down any more: what the CLI still says is only its end. */
   let cut = false;
 
+  let lastMask = secrets.mask;
+  const fragments = new Map<string, (text: string) => string>();
   function record(event: Without<ShimEvent>) {
     if (cut) return;
     const about = { number: progress.number + 1, at: Date.now() };
@@ -166,6 +171,64 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         whole.activity = { ...whole.activity, title: mask.text(title), ...(input !== undefined && { input: mask.hide(input) }), ...(result !== undefined && { result: hidden }) };
       } else if (whole.is === "finished") whole.output = mask.text(whole.output);
     }
+    const secretMask = secrets.mask;
+    if (secretMask) {
+      const text = (value: string) => secretMask.text(value);
+      if (lastMask !== secretMask || whole.is === "turn_began") fragments.clear();
+      lastMask = secretMask;
+      const fragment = (key: string, value: string) => {
+        if (!value) return value;
+        const mask = fragments.get(key) ?? secretMask.fragments();
+        fragments.set(key, mask);
+        return mask(value);
+      };
+      const hide = (value: unknown, mask: (text: string) => string): unknown => {
+        if (typeof value === "string") return mask(value);
+        if (typeof value === "number") {
+          const raw = String(value);
+          const safe = mask(raw);
+          return raw === safe ? value : safe;
+        }
+        if (Array.isArray(value)) return value.map((item) => hide(item, mask));
+        if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [mask(key), hide(item, mask)]));
+        return value;
+      };
+      if (whole.is === "turn_ended") {
+        whole = {
+          ...whole,
+          text: whole.text && fragment("message/result", whole.text),
+          reason: whole.reason && text(whole.reason),
+          nativeTurn: whole.nativeTurn && text(whole.nativeTurn),
+          calls: { ...whole.calls, open: whole.calls.open.map(text), failed: whole.calls.failed.map(text) },
+        };
+      } else if (whole.is === "activity") {
+        const { id, parent, kind, title, input, result, status } = whole.activity;
+        // Running updates are cumulative. Completed chunks can come in separate events.
+        const partial = (value: string) => secretMask.text(value, true);
+        const field = (name: string) => (status === "running" ? partial : (value: string) => fragment(kind + "/" + name, value));
+        const masked = hide(result, field("result"));
+        whole = {
+          ...whole,
+          savedCall: whole.savedCall && text(whole.savedCall),
+          activity: { ...whole.activity, id: text(id), parent: parent && text(parent), title: field("title")(title), input: hide(input, field("input")), result: masked },
+        };
+      } else if (whole.is === "asks") {
+        whole = { ...whole, text: secretMask.text(whole.text, true), choices: whole.choices?.map((choice) => secretMask.text(choice, true)) };
+      } else if (whole.is === "remember") {
+        const clean = memoryText.safeParse(hide(whole.text, (value) => secretMask.text(value, true)));
+        if (!clean.success) return false;
+        whole = { ...whole, text: clean.data };
+      } else if (whole.is === "finished") whole.output = text(whole.output);
+      else if (whole.is === "ready") whole = { ...whole, session: whole.session && text(whole.session), model: whole.model && text(whole.model) };
+    }
+    if (start.main && whole.is === "activity") {
+      const { title, input, result } = whole.activity;
+      whole.activity = { ...whole.activity, title: activityTitle(title), input: shortActivity(input), result: shortActivity(result) };
+    }
+    if (start.main && whole.is === "turn_ended") {
+      whole.calls = { ...whole.calls, open: whole.calls.open.map(activityTitle), failed: whole.calls.failed.map(activityTitle) };
+      if (whole.reason) whole.reason = activityTitle(whole.reason);
+    }
     if (!spool.add(whole, (around.spoolLimit ?? SPOOL_LIMIT) - LAST_EVENT)) {
       whole = { ...about, is: "log_limit" };
       spool.add(whole);
@@ -177,6 +240,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     }
     if (whole.is === "turn_ended") {
       clearTimeout(mainTurn);
+      secrets.clear();
       idleAt = Date.now();
     }
     // The agent may still have something to say about the end of what went on in the background.
@@ -211,6 +275,9 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   }
   async function onEnded(said: Extract<Said, { is: "turn_ended" }>) {
     if (!progress.active) return;
+    const privateTurn = start.main && secrets.mask !== undefined;
+    if (privateTurn) closing = true;
+    secrets.clear();
     clearTimeout(overLimit);
     overLimit = undefined;
     await endLeftovers();
@@ -219,7 +286,10 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     paused = undefined;
     progress.pass(Date.now());
     record({ ...said, turn: progress.turn, how, used: { calls: progress.calls, milliseconds: progress.worked } });
+    // The CLI can hold a printed value in its native session. The next turn gets the masked record.
+    if (privateTurn) record({ is: "checkpoint_failed" });
     if (how === "timeout") await leave(TIMED_OUT);
+    else if (privateTurn) await leave(0);
   }
   async function listen(events: AsyncIterable<Said>) {
     for await (const said of events) {
@@ -268,6 +338,9 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       const { taken } = await session.decide(command.ask, command.allow);
       return taken ? { answer: { done: true } } : no("too_late");
     }
+    if (command.do === "chat_secret") {
+      return start.main && progress.active && progress.turnMessage === command.message && secrets.put([command.secret]) ? { answer: { done: true } } : no("too_late");
+    }
     if (progress.active) return no("turn_active");
     if (command.do === "message") {
       let pictures: GivenPicture[];
@@ -277,6 +350,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       } catch {
         return no("no_picture");
       }
+      if (command.chatSecrets && (!start.main || !secrets.put(command.chatSecrets))) return no("no_secret");
       if (start.main) callLimit = progress.calls + start.callLimit;
       else if (command.moreCalls) callLimit = progress.calls + command.moreCalls;
       quiet = processKeys();
@@ -308,7 +382,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       const work = carryOut(command);
       decision = work.then(({ answer, callLimit }) => {
         if (cut) return undefined;
-        saved.add({ id: command.id, answer, ...(callLimit && { callLimit }) });
+        if (command.do !== "chat_secret") saved.add({ id: command.id, answer, ...(callLimit && { callLimit }) });
         return answer;
       });
       decisions.set(command.id, decision);
@@ -421,6 +495,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       const details = mainRequest.safeParse(data?.main).data;
       const main = details && progress.turnMessage ? { ...details, message: progress.turnMessage } : undefined;
       if (main && credentials && JSON.stringify(credentials().hide(main.args)) !== JSON.stringify(main.args)) return no("Remove the secret from the request first.");
+      const args = main && JSON.stringify(main.args);
+      if (args && secrets.mask && secrets.mask.text(args) !== args) return no("Remove the secret from the request first.");
       const knowledge = knowledgeRequest.safeParse(data?.knowledge).data;
       const request = start.main ? active && main && { main } : knowledge && active && mode && mode !== "off" && (mode === "suggest" || !suggestsKnowledge(knowledge.tool)) && { knowledge };
       if (!request) {
@@ -430,7 +506,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       const id = request.main?.id ?? request.knowledge?.id;
       if (!id) return no(KNOWLEDGE_UNAVAILABLE);
       if (!controls.size || replies.has(id)) return no(KNOWLEDGE_UNAVAILABLE);
-      const timer = setTimeout(() => replies.get(id)?.({ sent: false, text: KNOWLEDGE_UNAVAILABLE }), start.main ? 54_000 : 10_000);
+      const timer = setTimeout(() => replies.get(id)?.({ sent: false, text: KNOWLEDGE_UNAVAILABLE }), request.main?.tool === "request_secret" ? CHAT_SECRET_WAIT : start.main ? 54_000 : 10_000);
       const send = (reply: unknown) => {
         replies.delete(id);
         clearTimeout(timer);
@@ -477,6 +553,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       for (const timer of timers) clearInterval(timer);
       clearTimeout(starting);
       clearTimeout(mainTurn);
+      secrets.clear();
       await endAll(around.processes);
       for (const server of servers) server.close();
       const last = [...sockets].map((socket) => new Promise<void>((resolve) => socket.once("close", () => resolve()).end()));
@@ -537,7 +614,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   }
   run(driver).catch((error) => {
     if (cut) return;
-    console.error(start.explainer ? "The explainer could not continue." : error);
+    console.error(start.explainer ? "The explainer could not continue." : start.main ? "The main agent could not continue." : error);
     void leave(1);
   });
 
@@ -546,6 +623,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     /** No event says how the turn ended: it was cut off. */
     stop() {
       cut = true;
+      secrets.clear();
       cli?.end();
       void Promise.race([cli?.exited, Bun.sleep(3000)]).then(() => leave(143));
     },

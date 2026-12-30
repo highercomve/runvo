@@ -563,7 +563,7 @@ test("the main MCP server forwards an active turn's call and returns the server 
   const params = { name: "runvo_overview", arguments: {} };
   try {
     call(1, "tools/list");
-    expect((await result()).tools.map(({ name }: { name: string }) => name)).toEqual(["runvo_overview", "runvo_find", "runvo_read", "runvo_change", "ask_owner"]);
+    expect((await result()).tools.map(({ name }: { name: string }) => name)).toEqual(["runvo_overview", "runvo_find", "runvo_read", "runvo_change", "request_secret", "ask_owner"]);
     call(2, "tools/call", params);
     expect(await result()).toMatchObject({ isError: true });
     expect(server.main).toHaveLength(0);
@@ -608,4 +608,78 @@ test("Antigravity masks opaque credential files and JSON values under unfamiliar
   const mask = maskCredentials([raw, json], true)();
   expect(mask.hide({ input: sample, result: [other] })).toEqual({ input: "***", result: ["***"] });
   expect(mask.unfinished(`An answer: ${sample.slice(0, -1)}`)).toBe("An answer: ");
+});
+
+test.each(["claude", "codex", "agy"] as const)("%s requests a secret and masks its forms before the spool", async (agent) => {
+  const at = lab({ main: true, agent });
+  const shim = at.start();
+  const server = await line(at.folder);
+  const fixture = ["temporary", 'fixture+"', crypto.randomUUID()].join("/");
+  const forms = [fixture, encodeURIComponent(fixture), Buffer.from(fixture).toString("base64"), Buffer.from(fixture).toString("base64url"), JSON.stringify(fixture).slice(1, -1)];
+  const key = crypto.randomUUID();
+  const args = { purpose: "Connect to a test service", destination: { mode: "once" }, fields: [{ name: "TOKEN", label: "Token", secret: true, optional: false }] };
+  expect(await server.ask({ do: "message", text: `mcp ${JSON.stringify({ name: "request_secret", arguments: args, printSecret: true })}` }, "owner-message")).toEqual(done);
+  await until("the CLI requests the secret", () => server.main.length === 1);
+  const request = server.main[0];
+  if (!request) throw new Error("Missing request.");
+  expect(request).toMatchObject({ tool: "request_secret", args, message: "owner-message" });
+  const secret = { id: key, ms: 15_000, files: [{ name: "TOKEN", value: fixture }] };
+  expect(await server.ask({ do: "chat_secret", message: "other-message", secret })).toEqual(no("too_late"));
+  expect(await server.ask({ do: "chat_secret", message: "owner-message", secret })).toEqual(done);
+  const path = join(at.folder, "secret-files", key, "TOKEN");
+  expect(statSync(path).mode & 0o777).toBe(0o400);
+  expect(readFileSync(path, "utf8") === fixture).toBe(true);
+  server.replyMain({ id: request.id, sent: true, text: `TOKEN is at ${path}. Use it as cmd "$(cat ${path})".` });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  expect(() => statSync(path)).toThrow();
+  expect(at.events().some((event) => event.is === "activity" && JSON.stringify(event).includes("****"))).toBe(true);
+  for (const file of [at.spool, join(at.folder, "shim", "decisions.ndjson")]) {
+    const text = readFileSync(file, "utf8");
+    expect([...forms, fixture.slice(0, 29)].some((value) => text.includes(value))).toBe(false);
+  }
+  expect(await shim.exited).toBe(0);
+  expect(at.count("checkpoint_failed")).toBe(1);
+  const errors = await new Response(shim.stderr).text();
+  expect(forms.some((value) => errors.includes(value))).toBe(false);
+});
+
+test("a file expires during an open turn and another is removed on Stop", async () => {
+  const at = lab({ main: true });
+  const shim = at.start();
+  const server = await line(at.folder);
+  expect(await server.ask({ do: "message", text: "until continue" }, "owner-message")).toEqual(done);
+  const files = [{ name: "TOKEN", value: crypto.randomUUID() }];
+  const soon = crypto.randomUUID();
+  const later = crypto.randomUUID();
+  expect(await server.ask({ do: "chat_secret", message: "owner-message", secret: { id: soon, files, ms: 250 } })).toEqual(done);
+  expect(await server.ask({ do: "chat_secret", message: "owner-message", secret: { id: later, files, ms: 60_000 } })).toEqual(done);
+  const root = join(at.folder, "secret-files");
+  await until("the first file expires", () => {
+    try {
+      statSync(join(root, soon));
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  expect(at.count("turn_ended")).toBe(0);
+  shim.kill("SIGTERM");
+  await shim.exited;
+  expect(() => statSync(join(root, later))).toThrow();
+});
+
+test("a crash after installing a temporary file never replays the handoff", async () => {
+  const at = lab({ main: true });
+  const shim = at.start();
+  const server = await line(at.folder);
+  expect(await server.ask({ do: "message", text: "until continue" }, "owner-message")).toEqual(done);
+  writeFileSync(join(at.folder, "kill-at"), "shim.chat_secret_installed");
+  const key = crypto.randomUUID();
+  const value = crypto.randomUUID();
+  server.send({ do: "chat_secret", message: "owner-message", secret: { id: key, files: [{ name: "TOKEN", value }], ms: 900_000 } });
+  expect(await shim.exited).not.toBe(0);
+  expect(at.count("turn_ended")).toBe(0);
+  expect(readFileSync(at.spool, "utf8").includes(value)).toBe(false);
+  expect(readFileSync(join(at.folder, "shim", "decisions.ndjson"), "utf8").includes(key)).toBe(false);
+  expect(await at.start().exited).toBe(1);
 });

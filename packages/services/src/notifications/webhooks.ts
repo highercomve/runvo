@@ -63,6 +63,26 @@ export function runWebhook(tx: Tx, clock: Clock, run: Row<"runs">, state: Exclud
   }
 }
 
+export function secretWebhook(tx: Tx, clock: Clock, card: Row<"chat_secrets">) {
+  if (paused(tx)) return;
+  const destination = card.request.destination;
+  const projects = destination.mode === "save" ? tx.table("projects").find({ id: destination.project }) : tx.table("projects").find();
+  for (const project of projects) {
+    if (project.removedAt !== undefined) continue;
+    for (const address of project.webhooks ?? []) {
+      if (!address.on || !address.chatSecrets) continue;
+      add(tx, project.id, address, {
+        id: clock.newId(),
+        event: "chat_needs_secret",
+        state: "waiting",
+        at: clock.now(),
+        text: (card.conversation ? "The main agent needs a secret." : "A program needs a secret.") + " Open Runvo to give it. Telegram, Slack and email cannot receive secret answers.",
+        path: card.conversation ? "/chat?conversation=" + card.conversation : "/inbox",
+      });
+    }
+  }
+}
+
 export function webhookHandlers(
   { store, clock, vault, webhooks }: Ports,
   session?: string,
@@ -98,10 +118,17 @@ export function webhookHandlers(
       });
       if (!checked.ok) return checked;
       const before = checked.value;
-      if (who.key?.may === "use_everything" && (!before?.sealed || address !== undefined || input.sign !== !!before.signing || input.ownNetwork !== before.ownNetwork))
+      if (
+        who.key?.may === "use_everything" &&
+        (!before?.sealed ||
+          address !== undefined ||
+          input.sign !== !!before.signing ||
+          input.ownNetwork !== before.ownNetwork ||
+          (input.chatSecrets !== undefined && input.chatSecrets !== !!before.chatSecrets))
+      )
         return refuse(
           "not_allowed",
-          `The owner manages webhook credentials and network access. Open /projects/${project}?webhook=${id ?? "new"}&draft=${encodeURIComponent(JSON.stringify(input))}#project-webhooks.`,
+          `The owner manages webhook credentials, network access and secret request notifications. Open /projects/${project}?webhook=${id ?? "new"}&draft=${encodeURIComponent(JSON.stringify(input))}#project-webhooks.`,
         );
       if (!vault || !webhooks) return unavailable();
       const addressId = before?.id ?? clock.newId();
@@ -141,11 +168,13 @@ export function webhookHandlers(
           })
         )
           return refuse("invalid", "Choose pipelines in this project.");
-        if (!input.endings.length && !input.waits) return refuse("invalid", "Choose at least one ending or include waits.");
-        const replaced = !latest || address !== undefined || input.ownNetwork !== latest.ownNetwork || input.sign !== latest.sign;
+        const chatSecrets = input.chatSecrets ?? latest?.chatSecrets;
+        if (!input.endings.length && !input.waits && !chatSecrets) return refuse("invalid", "Choose when to send a notification.");
+        const replaced = !latest || address !== undefined || input.ownNetwork !== latest.ownNetwork || input.sign !== latest.sign || !!chatSecrets !== !!latest.chatSecrets;
         const last = latest?.last;
         const next: SavedWebhook = {
           ...input,
+          ...(chatSecrets !== undefined && { chatSecrets }),
           id: addressId,
           host: url.host,
           lastFour: value.slice(-4),
@@ -212,7 +241,7 @@ export function webhookHandlers(
 
 function destination(tx: ReadTx, job: Delivery) {
   const row = projectOf(tx, job.project)?.webhooks?.find((entry) => entry.id === job.address);
-  return row?.on && row.revision === job.revision ? row : undefined;
+  return row?.on && row.revision === job.revision && (job.message.event !== "chat_needs_secret" || row.chatSecrets) ? row : undefined;
 }
 
 export async function sendWebhook({ store, clock, webhooks, vault }: Ports, job: Delivery, task: PushTask) {

@@ -121,6 +121,11 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "knowledge.idea_done": { id, done: true },
   "knowledge.idea_answer": { id, verdict: "yes", sentence: "It helped." },
   "knowledge.idea_compare": { id, pipeline: id, days: 7 },
+  "chat.secret_give": { conversation: id, name: "TOKEN", note: "", value: "fixture", destination: { mode: "once" } },
+  "chat.secret_answer": { id, decision: "no" },
+  "chat.secret_inbox": {},
+  "secret.request": { purpose: "Access a third-party service", fields: [{ name: "TOKEN", label: "Token", secret: true, optional: false }], destination: { mode: "save", name: "TOKEN", project: id } },
+  "secret.request_status": { id },
   "chat.settings": {},
   "chat.configure": { agent: "claude", model: "model" },
   "chat.choose": { id, choice: { agent: "claude", model: "model" } },
@@ -491,6 +496,7 @@ test("every offered operation dispatches through the Door for a full key and che
     tx.table("tool_logins").add({ id, tool: "gh", name: "Tool login", enabled: true, projects: [], defaults: [], revision: 1 });
     tx.table("conversations").add({ id, title: "Conversation", request: id, at: 0 });
     tx.table("chat_files").add({ id, conversation: id, name: "File", at: 0, size: 0 });
+    tx.table("chat_secrets").add({ id, program: "use_everything", requester: "Test", request: good["secret.request"], at: 0, state: "open" });
     tx.table("asks").add({ id, project: id, kind: "question", title: "Question", text: "Answer?", mayAnswer: [owner], basis: id, state: "open" });
   });
   const key = (may: NonNullable<Caller["key"]>["may"], propose = false, projects: NonNullable<Caller["key"]>["projects"] = "all", confirm?: string): Visitor => ({
@@ -517,6 +523,8 @@ test("every offered operation dispatches through the Door for a full key and che
     "system.free_up_space": "unused run files",
   };
   const scoped = new Set<Action>([
+    "secret.request",
+    "secret.request_status",
     "project.list",
     "project.setup",
     "project.setup_look",

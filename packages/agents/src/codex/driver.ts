@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { type Activity, type AskId, id as idType, ok, type Result, type SessionCheck } from "@runvo/core";
+import { type Activity, type AskId, CHAT_SECRET_WAIT, id as idType, ok, type Result, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
 import { short } from "../claude/activity";
 import { checkoutTools, readCheckout } from "../explainer";
@@ -138,7 +138,8 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
       return answer(id, false);
     }
     const ask = askId.parse(Bun.randomUUIDv7());
-    const activity: Activity = { id: ask, parent: item, kind: "permission", title: display.split("\n")[0]?.slice(0, 200) ?? "Permission", begin: Date.now(), status: "running" };
+    const title = display.split("\n", 1)[0] ?? "Permission";
+    const activity: Activity = { id: ask, parent: item, kind: "permission", title: options.main ? title : title.slice(0, 200), begin: Date.now(), status: "running" };
     asks.set(ask, { id: ask, request: id, turn, item, activity });
     show(activity);
     said.push({ is: "asks", ask, kind: "permission", text: display });
@@ -147,7 +148,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
   function onItem(turn: Turn, item: Record<string, unknown>, completed: boolean) {
     const id = text(item.id);
     const before = id ? turn.calls.get(id) : undefined;
-    const activity = activityFor(item, tools?.name ?? "", completed, before?.activity);
+    const activity = activityFor(item, tools?.name ?? "", completed, before?.activity, options.main);
     if (!activity) return;
     if (activity.kind === "message") {
       turn.text = text(item.text);
@@ -252,7 +253,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
       const now = Date.now();
       const steps = begin(id);
       steps.planned ??= now;
-      show({ id: `plan-${id}`, kind: "plan", title: "Plan", status: "done", begin: steps.planned, end: now, input: short({ plan: params.plan }) });
+      show({ id: `plan-${id}`, kind: "plan", title: "Plan", status: "done", begin: steps.planned, end: now, input: options.main ? { plan: params.plan } : short({ plan: params.plan }) });
     }
     if (message.method === "item/fileChange/patchUpdated") {
       const call = turns.get(id)?.calls.get(text(params.itemId) ?? "");
@@ -266,7 +267,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
     const [command = "", ...args] = tools?.command ?? [];
     const config = {
       projects: { [folder]: { trust_level: "untrusted" } },
-      mcp_servers: tools ? { [tools.name]: { command, args, default_tools_approval_mode: "approve", required: true } } : {},
+      mcp_servers: tools ? { [tools.name]: { command, args, default_tools_approval_mode: "approve", required: true, ...(options.main && { tool_timeout_sec: CHAT_SECRET_WAIT / 1000 + 5 }) } } : {},
       ...((options.explainer || options.noProviderWebSearch) && { web_search: "disabled" }),
       ...(options.explainer && { project_doc_max_bytes: 0 }),
       ...(options.effort && { model_reasoning_effort: options.effort }),

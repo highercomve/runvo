@@ -371,7 +371,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
 
     const name = url.pathname.slice("/api/".length);
     if (!isAction(name)) return noSuch();
-    const aboutHeaders = name === "system.about" ? { "cache-control": "no-store" } : undefined;
+    const secretSubmission = name === "chat.secret_give" || name === "chat.secret_answer";
+    const aboutHeaders = name === "system.about" || secretSubmission || name === "chat.secret_inbox" ? { "cache-control": "no-store" } : undefined;
     const operation = request.headers.has(OPERATION_HEADER);
     if (operation && (name === "person.sign_in" || name === "person.set_up")) return answer(refuse("not_allowed", "The owner signs in or sets up Runvo in the app."));
     const write = !READS.includes(name);
@@ -456,7 +457,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
         else response = await handle(requestOf(req, body), req.socket.remoteAddress ?? "unknown");
       }
     } catch (error) {
-      console.error(path, error instanceof Error ? error.message : "unknown error");
+      if (path === "/api/chat.secret_give" || path === "/api/chat.secret_answer") console.error(path, "Secret submission failed.");
+      else console.error(path, error instanceof Error ? error.message : "unknown error");
       response = answer(refuse("unavailable", "Something went wrong. Try again."));
     }
     for (const [header, value] of Object.entries(SECURITY)) if (!response.headers.has(header)) response.headers.set(header, value);

@@ -40,13 +40,13 @@ const fieldOf = (input: unknown): string | undefined => {
     if (typeof value === "string" && value) return value;
   }
 };
-export function describeCall(tool: string, input: unknown): { kind: ActivityKind; title: string } {
+export function describeCall(tool: string, input: unknown, heading = title): { kind: ActivityKind; title: string } {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
   const main = fieldOf(input);
-  if (mcp) return { kind: "mcp_call", title: title(`${mcp[1]}: ${mcp[2]}${main ? ` ${main}` : ""}`) };
+  if (mcp) return { kind: "mcp_call", title: heading(`${mcp[1]}: ${mcp[2]}${main ? ` ${main}` : ""}`) };
   const kind = KINDS[tool] ?? "tool_call";
-  if ((kind === "command" || tool === "question") && main) return { kind, title: title(main) };
-  return { kind, title: title(main ? `${tool}: ${main}` : tool) };
+  if ((kind === "command" || tool === "question") && main) return { kind, title: heading(main) };
+  return { kind, title: heading(main ? `${tool}: ${main}` : tool) };
 }
 /** The whole request, since you decide about exactly what you see. Nothing if it is too large to be shown whole. */
 export function permissionText(tool: string, input: unknown): string | undefined {

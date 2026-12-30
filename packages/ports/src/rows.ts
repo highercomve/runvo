@@ -61,7 +61,7 @@ export type SavedWebhook = WebhookView & { sealed: string; signing?: string; rev
 
 export type TelegramAction =
   { kind: "ask"; ask: AskId; basis: string; choice?: number; yes?: boolean } | { kind: "start"; pipeline: PipelineId; version: number } | { kind: "stop"; run: RunId; basis: string };
-export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; words?: string; agent?: true };
+export type TelegramItem = { secretRequest: string } | { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; words?: string; agent?: true };
 
 export interface Tables {
   conversations: {
@@ -93,6 +93,8 @@ export interface Tables {
       effort?: string;
       attempted?: true;
       toolAccess?: true;
+      /** It was given a secret to use once. Its own notes may hold it, so they go when it ends. */
+      secret?: true;
       resumed?: true;
       ready?: true;
       stop?: true;
@@ -108,6 +110,21 @@ export interface Tables {
     sessions?: Record<string, ExecutionId>;
     resumes?: Record<string, NonNullable<Tables["conversations"]["resume"]>>;
     resume?: { id: string; check: SessionCheck; agent: string; folder: string; model: string; effort?: string };
+  };
+  chat_secrets: {
+    id: string;
+    conversation?: ConversationId;
+    message?: string;
+    delivery?: string;
+    stopMark?: string;
+    program?: string;
+    requester: string;
+    request: import("@runvo/core").ChatSecretRequest;
+    at: Time;
+    state: "open" | "pending" | "once" | "saved" | "declined" | "expired" | "again";
+    name?: string;
+    answered?: Time;
+    target?: string;
   };
   chat_cards: {
     id: import("@runvo/core").ProposalId;

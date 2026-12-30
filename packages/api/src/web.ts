@@ -56,6 +56,8 @@ export const READS: readonly Action[] = [
   "chat.get",
   "chat.activity",
   "chat.settings",
+  "chat.secret_inbox",
+  "secret.request_status",
   "notification.webhook_list",
   "notification.status",
   "notification.telegram_status",

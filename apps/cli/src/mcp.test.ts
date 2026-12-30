@@ -39,6 +39,7 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     send(2, "tools/list");
     const listed = (await receive()).result.tools;
     expect(listed.map(({ name }: { name: string }) => name)).toContain("propose_pipeline");
+    expect(listed.map(({ name }: { name: string }) => name)).toContain("request_secret");
     for (const { inputSchema } of listed) {
       expect(inputSchema.type).toBe("object");
       for (const keyword of ["anyOf", "oneOf", "allOf"]) expect(Object.hasOwn(inputSchema, keyword)).toBe(false);

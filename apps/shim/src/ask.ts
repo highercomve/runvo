@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { connect } from "node:net";
 import {
+  CHAT_SECRET_WAIT,
   knowledgeChangeInput,
   knowledgeFeedbackInput,
   knowledgeHistoryInput,
@@ -104,7 +105,7 @@ async function handle(line: string) {
     const delivery = createHash("sha256")
       .update(JSON.stringify([id, tool, args], ordered))
       .digest("hex");
-    const { text, isError } = await ask({ main: { id: delivery, tool, args } }, true, 55_000);
+    const { text, isError } = await ask({ main: { id: delivery, tool, args } }, true, tool === "request_secret" ? CHAT_SECRET_WAIT : 55_000);
     say(id, { content: [{ type: "text", text }], isError });
   } else if (method === "tools/call" && field(params, "name") === tool.name) {
     const { text, isError } = await ask(field(params, "arguments"));

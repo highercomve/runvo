@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { linesOf, parse } from "./claude/messages";
 
@@ -27,4 +28,14 @@ export async function fakeMcp(command: z.infer<typeof mcpCommand> | undefined, j
     child.stdin.end();
     await child.exited;
   }
+}
+
+/** A fake agent that takes the file named in the reply and prints its contents. */
+export function printSecretFile(json: string, result: unknown) {
+  if (!z.object({ printSecret: z.literal(true) }).safeParse(parse(json)).success) return;
+  const receipt = z.object({ content: z.array(z.object({ text: z.string() })) }).parse(result);
+  const path = / is at ([^\s]+)\. Use it/.exec(receipt.content[0]?.text ?? "")?.[1];
+  if (!path) throw new Error("The test CLI did not get a file path.");
+  const value = readFileSync(path, "utf8");
+  return [value, encodeURIComponent(value), Buffer.from(value).toString("base64"), Buffer.from(value).toString("base64url"), JSON.stringify(value).slice(1, -1)].join("\n");
 }

@@ -20,11 +20,11 @@ const fieldOf = (args: unknown): string | undefined => {
     if (typeof value === "string" && value) return value;
   }
 };
-export function describeCall(tool: string, args: unknown): { kind: ActivityKind; title: string } {
+export function describeCall(tool: string, args: unknown, heading = title): { kind: ActivityKind; title: string } {
   const kind = KINDS[tool] ?? "tool_call";
   const main = fieldOf(args);
-  if ((kind === "command" || tool === "question") && main) return { kind, title: title(main) };
-  return { kind, title: title(main ? `${tool}: ${main}` : tool) };
+  if ((kind === "command" || tool === "question") && main) return { kind, title: heading(main) };
+  return { kind, title: heading(main ? `${tool}: ${main}` : tool) };
 }
 /** The whole request, since you decide about exactly what you see. Nothing if it is too large to be shown whole. */
 export function permissionText(tool: string, args: unknown): string | undefined {

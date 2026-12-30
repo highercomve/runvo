@@ -8,6 +8,7 @@ import { PageShell, ProblemsList } from "./components";
 import { MemorySuggestions } from "./MemorySuggestions";
 import { Notifications } from "./Notifications";
 import { PipelineProposals } from "./PipelineProposals";
+import { SecretCard } from "./SecretCard";
 import { TextReviewCard } from "./TextReviewCard";
 import { useScreen, useWatch } from "./useScreen";
 
@@ -35,6 +36,8 @@ export function InboxPage({
   proposal?: PipelineProposal["id"];
 }) {
   const { state } = useScreen(() => openInbox(client, device, undefined, focus, group), [client, device, focus, group]);
+  const secrets = useWatch(() => client.watch("chat.secret_inbox", {}), [client]);
+  const secretCards = secrets.is === "ready" && Array.isArray(secrets.value) ? secrets.value : [];
   const [resolved, setResolved] = useState<string | undefined>();
   const { screen: messages, state: recovery } = useScreen(() => openRecoveredMessages(client), [client]);
   const held = recovery?.page;
@@ -152,6 +155,9 @@ export function InboxPage({
           </p>
         ) : null}
 
+        {secretCards.map((card) => (
+          <SecretCard key={card.id} client={client} card={card} />
+        ))}
         {state?.notice ? (
           <div role="status" className="rounded-lg border px-4 py-3 text-sm font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
             {showHiddenChars(state.notice)}
@@ -166,7 +172,8 @@ export function InboxPage({
           </p>
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
-        ) : asks.value.length === 0 && (events.length || overflow || memories?.items.length || pending !== 0 || recovered.length > 0) ? null : asks.value.length === 0 ? (
+        ) : asks.value.length === 0 && (events.length || overflow || memories?.items.length || pending !== 0 || recovered.length > 0 || secretCards.some(({ state }) => state === "open")) ? null : asks
+            .value.length === 0 ? (
           <div data-testid="inbox-empty" className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>

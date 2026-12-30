@@ -1,5 +1,5 @@
 // For tests: the shim as its own program that can be killed, with the fake `claude`, and only with processes that this test started.
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { drivers } from "@runvo/agents/drivers";
 import { ok, onPoint } from "@runvo/core";
@@ -25,7 +25,11 @@ onPoint((point) => {
   unlinkSync(armed);
   process.kill(process.pid, "SIGKILL");
 });
+const secrets = join(folder, "secret-files");
+const uid = process.getuid?.();
+if (uid !== undefined && !existsSync(secrets)) mkdirSync(secrets, { mode: 0o711 });
 const shim = startShim({
+  ...(uid !== undefined && { secretFiles: { folder: secrets, user: uid } }),
   folder: shimFolder,
   workspace: join(folder, "workspace"),
   attachments: join(folder, "workspace", "attachments"),
