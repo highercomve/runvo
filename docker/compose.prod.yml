@@ -32,6 +32,7 @@ services:
       RUNVO_PRIVATE_PORT: "8081"
       RUNVO_PRIVATE_ADDRESS: ${RUNVO_PRIVATE_ADDRESS:-}
       RUNVO_RUNNER_SOCKET: /run/runvo/runner.sock
+      RUNVO_UPDATED_AT: ${RUNVO_UPDATED_AT:-}
     ports:
       - "127.0.0.1:${RUNVO_PORT:-8080}:8080"
       - "127.0.0.1:${RUNVO_HOOKS_PORT:-8082}:8082"
@@ -68,6 +69,7 @@ services:
     environment:
       RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
       RUNVO_RUNNER_FOLDER: /var/lib/runvo-runner
+      RUNVO_UPDATED_AT: ${RUNVO_UPDATED_AT:-}
       RUNVO_FILES_FOLDER: /var/lib/runvo-files
       RUNVO_TOOL_GH_IMAGE: ${RUNVO_TOOL_GH_IMAGE:-}
       RUNVO_TOOL_GLAB_IMAGE: ${RUNVO_TOOL_GLAB_IMAGE:-}
@@ -123,6 +125,7 @@ services:
     environment:
       RUNVO_INSTALLATION: ${RUNVO_INSTALLATION:?RUNVO_INSTALLATION is required}
       RUNVO_PROXY_SOCKET: /run/runvo-proxy/proxy.sock
+      RUNVO_UPDATED_AT: ${RUNVO_UPDATED_AT:-}
     volumes:
       - proxy-run:/run/runvo-proxy
     labels:

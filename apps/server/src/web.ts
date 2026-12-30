@@ -371,11 +371,12 @@ export async function serve({ services, store, files, pages, clock, backend }: W
 
     const name = url.pathname.slice("/api/".length);
     if (!isAction(name)) return noSuch();
+    const aboutHeaders = name === "system.about" ? { "cache-control": "no-store" } : undefined;
     const write = !READS.includes(name);
     const hasBody = write || (BODY_READS.includes(name) && request.method === "POST");
     if (request.method !== (hasBody ? "POST" : "GET")) return noSuch();
     const body = hasBody ? parse(await request.text()) : { input: parse(url.searchParams.get("input")) };
-    if (typeof body !== "object" || body === null || !("input" in body)) return answer(refuse("invalid", "This request can't be read."));
+    if (typeof body !== "object" || body === null || !("input" in body)) return answer(refuse("invalid", "This request can't be read."), aboutHeaders);
     const id = "request" in body && typeof body.request === "string" && body.request.length <= 100 ? (body.request as RequestId) : undefined;
 
     if (name === "person.sign_in" || name === "person.set_up") {
@@ -389,7 +390,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     if (write && cookie && !sameOrigin) return wrongOrigin();
     const caller = bearer !== undefined || cookie ? callerOf(write) : undefined;
     // Anybody may ask for the status, also with a cookie or key that no longer counts.
-    if (caller && !caller.ok && name !== "system.status") return answer(caller);
+    if (caller && !caller.ok && name !== "system.status") return answer(caller, aboutHeaders);
     const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
     if (name === "knowledge.export") {
       const result = await door.handle(who, name, body.input, id);
@@ -410,7 +411,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const result = await door.handle(who, name, body.input, id);
     if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
     if (name === "trigger.save" || name === "trigger.text_review") return answer(result, { "cache-control": "no-store" });
-    if (name !== "person.sign_out" || !result.ok) return answer(result);
+    if (name !== "person.sign_out" || !result.ok) return answer(result, aboutHeaders);
     return answer(result, { "set-cookie": jar.set("", 0) });
   }
 

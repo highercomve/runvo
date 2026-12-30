@@ -237,6 +237,9 @@ export function HomePage({
         <button type="button" className="btn text-sm min-h-11" onClick={onOpenNotifications}>
           Notifications
         </button>
+        <Link className="btn text-sm min-h-11 inline-flex items-center" to="/about">
+          About
+        </Link>
         {showGettingStartedToggle ? (
           <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
             Show getting started

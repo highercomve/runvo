@@ -5,6 +5,7 @@ import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
 import { type Device, type KnowledgeFilters, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
+import { AboutPage } from "./AboutPage";
 import { AgentsPage } from "./AgentsPage";
 import { BackupsPage } from "./BackupsPage";
 import { ChatPage } from "./ChatPage";
@@ -145,6 +146,15 @@ function buildRouter(client: Client, device: Device) {
     component: function BackupsRoute() {
       const navigate = useNavigate();
       return <BackupsPage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+
+  const aboutRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/about",
+    component: function AboutRoute() {
+      const navigate = useNavigate();
+      return <AboutPage client={client} device={device} onHome={() => void navigate({ to: "/" })} />;
     },
   });
 
@@ -635,6 +645,7 @@ function buildRouter(client: Client, device: Device) {
       secretsRoute,
       recoveryRoute,
       backupsRoute,
+      aboutRoute,
       goLiveRoute,
       inboxRoute,
       chatRoute,

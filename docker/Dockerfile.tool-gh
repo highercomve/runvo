@@ -1,3 +1,4 @@
+ARG GH_VERSION=2.85.0
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS footer
 ARG TARGETARCH
 COPY tool-footer/main.go /src/main.go
@@ -5,7 +6,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -trimpath -ldflags="-
 
 FROM alpine:3.23 AS download
 ARG TARGETARCH
-ENV GH_VERSION=2.85.0
+ARG GH_VERSION
 RUN apk add --no-cache curl && \
     case "$TARGETARCH" in \
       amd64) checksum=5dcc4e282b9c22c0d31c217805976448c966cfc56c20157c78385a8a62c93cf0 ;; \
@@ -16,8 +17,16 @@ RUN apk add --no-cache curl && \
     curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/${release}.tar.gz" -o /tmp/gh.tar.gz && \
     echo "$checksum  /tmp/gh.tar.gz" | sha256sum -c - && \
     mkdir /tools && tar xzf /tmp/gh.tar.gz -C /tools --strip-components=2 "$release/bin/gh"
+RUN said="$(/tools/gh --version)" && test "$(printf '%s\n' "$said" | awk 'NR == 1 { print $3 }')" = "$GH_VERSION"
+
+FROM download AS stamp
+ARG RUNVO_BUILD="{}"
+RUN mkdir -p /app && printf '%s\n' "$RUNVO_BUILD" > /app/build.json
 
 FROM scratch
+ARG GH_VERSION
 COPY --from=download /tools /tools
 COPY --from=footer /footer /tools/footer/gh
-LABEL runvo.tool-footer="1"
+# The label is what the About page shows. The build stops if the program itself names another version.
+LABEL runvo.tool-footer="1" runvo.program-version="$GH_VERSION"
+COPY --from=stamp /app/build.json /app/build.json

@@ -14,10 +14,16 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx
-RUN npm install --global --no-audit --no-fund @openai/codex@0.180.0 && npm cache clean --force && test "$(codex --version)" = "codex-cli 0.180.0"
+ARG CLI_VERSION=0.180.0
+RUN npm install --global --no-audit --no-fund "@openai/codex@$CLI_VERSION" && npm cache clean --force && said="$(codex --version)" && test "$said" = "codex-cli $CLI_VERSION"
+# The label is what the About page shows. The build stops if the program itself names another version.
+LABEL runvo.program-version="$CLI_VERSION"
 RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
 RUN install -d /home/agent/.agents/skills
 COPY docker/agent-codex/requirements.toml /etc/codex/requirements.toml
 COPY --from=build /out /opt/runvo
 WORKDIR /workspace
+ARG RUNVO_BUILD="{}"
+RUN mkdir -p /app && printf '%s\n' "$RUNVO_BUILD" > /app/build.json
+
 ENTRYPOINT ["tini", "-s", "--", "bun", "/opt/runvo/index.js"]

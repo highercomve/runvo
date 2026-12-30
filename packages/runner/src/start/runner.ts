@@ -52,7 +52,11 @@ export function factsOf(row: Entry): ExecutionFacts {
 }
 
 /** Answers every request of the server with the parts. Call `gate.atBoot` first. `graceSeconds`: between asking a script to end and killing it; `createdSeconds`: how long Docker may leave a start open. */
-export function makeRunner({ journal, gate, containers, images, networks, files, disk, helperImage, agents, tools }: StartParts, graceSeconds = 10, createdSeconds = 30): RunnerRequests {
+export function makeRunner(
+  { journal, gate, containers, images, networks, files, disk, helperImage, agents, tools }: StartParts,
+  graceSeconds = 10,
+  createdSeconds = 30,
+): Omit<RunnerRequests, "versions"> {
   const follow = makeFollow({
     journal,
     containers,

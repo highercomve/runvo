@@ -2,6 +2,7 @@ import { expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { version } from "../../../package.json";
 import { isFirst } from "./runvo";
 
 test("a running Runvo stays visible after launch, tray reopen and second launch", async () => {
@@ -62,7 +63,7 @@ test("a running Runvo stays visible after launch, tray reopen and second launch"
   async function seeRunvo() {
     await navigated.promise;
     shown?.finishCreating();
-    expect(shown?.page).toBe(address);
+    expect(shown?.page).toBe(`${address}/?desktop=${version}`);
     shown?.close();
     navigated = Promise.withResolvers<void>();
   }

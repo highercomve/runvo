@@ -1,8 +1,9 @@
 import { parseArgs } from "node:util";
-import type { Operations, RunLine } from "@runvo/api";
+import { aboutText, type Operations, type RunLine } from "@runvo/api";
 import { type Client, makeClient } from "@runvo/client";
 import { bunPlatform } from "@runvo/client/bun";
 import { type ButtonName, failureText, ok, type PipelineId, type Problem, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
+import { version } from "../../../package.json";
 import { configDir, connectionFile, readConnection, saveConnection } from "./config";
 import { followRun } from "./follow";
 import { safeTerminalText as safe, safeJson } from "./safe";
@@ -27,6 +28,7 @@ Usage:
   runvo runs [project]                       List the newest runs
   runvo watch <run>                          Follow steps and logs live (Ctrl+C only stops watching)
   runvo stop|resume|restart <run>            Stop a run, or let it go on
+  runvo version                              Show this program's version, and of everything on the server
   runvo --help                               Show this help
 
 Add --json for scripts. Projects and pipelines by name or id.
@@ -42,7 +44,7 @@ function parse(argv: string[]) {
     options: { json: { type: "boolean" }, watch: { type: "boolean" }, help: { type: "boolean", short: "h" }, input: { type: "string", multiple: true } },
   });
   const [command, about, ...rest] = positionals;
-  if (rest.length || (command === "projects" && about)) throw new Error(`Unexpected: ${rest[0] ?? about}`);
+  if (rest.length || ((command === "projects" || command === "version") && about)) throw new Error(`Unexpected: ${rest[0] ?? about}`);
   if (command !== "start" && (values.watch || values.input)) throw new Error("--watch and --input belong to `runvo start`.");
   const inputs = (values.input ?? []).map((pair): [string, string] => {
     const at = pair.indexOf("=");
@@ -202,7 +204,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return 0;
   }
   const needs = { connect: "<address>", check: "<file.yaml>", start: "<pipeline>", watch: "<run>", stop: "<run>", resume: "<run>", restart: "<run>" }[command];
-  if (!needs && !["projects", "pipelines", "runs"].includes(command)) return fail(io, [{ text: `There is no command "${command}". See runvo --help.` }], json);
+  if (!needs && !["projects", "pipelines", "runs", "version"].includes(command)) return fail(io, [{ text: `There is no command "${command}". See runvo --help.` }], json);
   if (needs && !about) return fail(io, [{ text: `Usage: runvo ${command} ${needs}` }], json);
   const wanted = about ?? "";
 
@@ -233,11 +235,18 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return show(signedIn.ok ? ok({ ok: true, address }) : signedIn, () => [`Connected to ${address}`]);
   }
 
+  // Also without a server.
+  if (command === "version" && !json) await io.stdout(`Command line: ${version}\n`);
   const kept = await readConnection(dir);
   if (!kept) return fail(io, [{ text: "Not connected. Run: runvo connect <address>" }], json);
   const client = makeClient(kept.address, bunPlatform({ server: kept.address, keepIn: connectionFile(dir), onMaintenance }));
 
   if (command === "projects") return show(await client.call("project.list", {}), (projects) => projects.map((project) => `${project.id}  ${project.name}${project.paused ? "  (paused)" : ""}`));
+
+  if (command === "version") {
+    const about = await client.call("system.about", {});
+    return show(about.ok ? ok({ commandLine: version, ...about.value }) : about, aboutText);
+  }
 
   if (command === "pipelines") {
     const where = await projectOf(client, about);

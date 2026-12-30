@@ -171,7 +171,9 @@ if [ -n "$RESTORE_FILE" ]; then
   VERIFY_IMAGE="runvo-restore-verify-$$:local"
   VERIFY_LABELS=()
   if [ -n "$EXTRA_LABEL" ]; then VERIFY_LABELS=(--label "$EXTRA_LABEL"); fi
-  docker build "${VERIFY_LABELS[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$VERIFY_IMAGE" "$ROOT" >/dev/null
+  . "$ROOT/docker/stamp.sh"
+  read_stamp
+  docker build "${VERIFY_LABELS[@]}" "${stamp_labels[@]}" "${stamp_file[@]}" -f "$ROOT/docker/Dockerfile.setup" -t "$VERIFY_IMAGE" "$ROOT" >/dev/null
   RESTORE_DONE=0
   RESTORE_IMAGES_BUILT=0
   cleanup_restore_images() {
@@ -471,6 +473,19 @@ if grep -Eq '"ready":[[:space:]]*true' "$STATE_DIR/installation.json" 2>/dev/nul
   check_schemas "$RUNVO_SETUP_IMAGE" "${RUN_ARGS[@]}"
 fi
 
+. "$ROOT/docker/stamp.sh"
+read_stamp
+BUILD_ARGS+=("${stamp_labels[@]}" "${stamp_file[@]}")
+build_ids() {
+  local key image
+  while IFS='=' read -r key image; do
+    printf '%s=' "$key"
+    docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true
+    printf '\n'
+  done < <(grep -E '^RUNVO_(HELPER|SETUP|RUNNER|PROXY|SERVER|TOOL_GH|TOOL_GLAB|AGENT_[A-Z]+)_IMAGE=.+' "$ENV_FILE" | sort)
+}
+old_images="$(build_ids)"
+
 # Build helper image and record its exact image id (sha256:...) in the env file.
 if [ -n "$RESTORE_FILE" ]; then RESTORE_IMAGES_BUILT=1; fi
 docker build "${BUILD_ARGS[@]}" -f "$ROOT/docker/Dockerfile.helper" -t "$HELPER_TAG" "$ROOT/docker"
@@ -505,6 +520,9 @@ set_env_var RUNVO_SETUP_IMAGE "$RUNVO_SETUP_IMAGE"
 set_env_var RUNVO_RUNNER_IMAGE "$RUNVO_RUNNER_IMAGE"
 set_env_var RUNVO_PROXY_IMAGE "$RUNVO_PROXY_IMAGE"
 set_env_var RUNVO_SERVER_IMAGE "$RUNVO_SERVER_IMAGE"
+if ! grep -q '^RUNVO_UPDATED_AT=.' "$ENV_FILE" || [ "$old_images" != "$(build_ids)" ]; then
+  set_env_var RUNVO_UPDATED_AT "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+fi
 . "$ROOT/docker/backup-folder.sh"
 ensure_backup_folder "$RUNVO_SERVER_IMAGE"
 

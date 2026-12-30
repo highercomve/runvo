@@ -39,3 +39,13 @@ test("a package that is used without being named as a dependency is found", () =
   writeFileSync(join(root, "packages/db/package.json"), JSON.stringify({ dependencies: { "@runvo/api": "workspace:*" } }));
   expect(problems(root, { core: entry([]), db: entry(["core"]) })).toEqual(["db/index.ts uses @runvo/core, which its package.json doesn't name"]);
 });
+
+test("portable packages and browser code cannot import the release manifest", () => {
+  const root = small({ core: 'import "../../package.json";' });
+  mkdirSync(join(root, "apps/web/src"), { recursive: true });
+  writeFileSync(join(root, "apps/web/src/index.ts"), 'import "../../../package.json";');
+  expect(problems(root, { core: entry([]), "apps/web": entry([]) })).toEqual([
+    "core/index.ts leaves its package with ../../package.json",
+    "apps/web/index.ts leaves its package with ../../../package.json",
+  ]);
+});

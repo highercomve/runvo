@@ -21,4 +21,7 @@ COPY --from=prod-deps /app/packages/runner ./packages/runner
 COPY --from=prod-deps /app/packages/installation ./packages/installation
 COPY --from=prod-deps /app/apps/setup ./apps/setup
 
+ARG RUNVO_BUILD="{}"
+RUN printf '%s\n' "$RUNVO_BUILD" > /app/build.json
+
 CMD ["bun", "apps/setup/src/main.ts"]

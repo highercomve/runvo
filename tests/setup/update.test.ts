@@ -34,7 +34,7 @@ test.each(["cancel", "resume"])("an interrupted update can %s with an older plan
   const folder = mkdtempSync(join(tmpdir(), "runvo-update-plan-"));
   try {
     for (const part of ["docker", "packages", "apps", "tests/fakes", "bin", ".runvo"]) mkdirSync(join(folder, part), { recursive: true });
-    for (const part of ["update", "docker/agent-home.sh", "docker/backup-folder.sh", "package.json", "bun.lock"]) cpSync(join(root, part), join(folder, part));
+    for (const part of ["update", "docker/agent-home.sh", "docker/backup-folder.sh", "docker/stamp.sh", "package.json", "bun.lock"]) cpSync(join(root, part), join(folder, part));
     writeFileSync(join(folder, ".runvo.env"), "RUNVO_INSTALLATION=update-test\nRUNVO_PROJECT=update-test\n");
     writeFileSync(join(folder, ".runvo/installation.json"), '{"ready":true}');
     writeFileSync(join(folder, ".runvo/update"), action === "cancel" ? "drain\n" : "install\n");

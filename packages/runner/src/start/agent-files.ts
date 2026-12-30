@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { chmod, chown, mkdir, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ATTACHMENTS, type ConversationId, type ExecutionId, id, MEMORY_FOLDER } from "@runvo/core";
-import { AGENT_HOMES, AGENT_USER, explainerCredential, isolatedHelper, type LaunchSpec, type RunnerRequests, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
+import { AGENT_HOMES, AGENT_USER, explainerCredential, isolatedHelper, type LaunchSpec, type RunnerRequests, SHIM_ATTACHMENTS, SHIM_FILES, SHIM_FOLDER, type ShimEvent } from "@runvo/protocol";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
 import { errorCode, removeTree, statIfPresent, syncDirectory } from "../files/tree";
 import type { RunnerSettings } from "../interfaces";
@@ -217,7 +217,8 @@ export function agentFiles(settings: RunnerSettings) {
         await directory(join(runFolder, workspace), 0o700, AGENT_USER, AGENT_USER);
         mounts.push({ volume: `${settings.installation}-run`, subpath: workspace, at: stepWorkingDirectory, readOnly: false });
         await attachmentsPlace(join(runFolder, privateFolder), join(runFolder, workspace), spec.execution);
-        mounts.push({ volume: `${settings.installation}-run`, subpath: `${privateFolder}/${ATTACHMENTS}`, at: `${stepWorkingDirectory}/${ATTACHMENTS}`, readOnly: true });
+        for (const at of [`${stepWorkingDirectory}/${ATTACHMENTS}`, SHIM_ATTACHMENTS])
+          mounts.push({ volume: `${settings.installation}-run`, subpath: `${privateFolder}/${ATTACHMENTS}`, at, readOnly: true });
       }
       for (const name of isolatedLogin ? [] : layout.private) {
         // Docker must not resolve a symlink supplied by a sign-in CLI at a mount target.

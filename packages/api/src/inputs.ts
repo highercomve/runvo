@@ -340,6 +340,7 @@ export const inputs = {
   }),
   "person.revoke_key": z.strictObject({ id: z.string() }),
   "system.status": none,
+  "system.about": z.strictObject({ wait: z.boolean().optional() }),
   "system.pause": z.strictObject({ project: project.optional(), on: z.boolean(), until: z.number().optional(), note: z.string().optional() }),
   "system.stop_everything": none,
   "system.space_to_free": z.strictObject({ id: run.optional() }),

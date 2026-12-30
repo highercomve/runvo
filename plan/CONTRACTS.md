@@ -42,7 +42,7 @@ The runner is the only process with the Docker socket. Its journal `runner.db` (
 | Request | Purpose |
 |---|---|
 | `launch`, `stop`, `raise_epoch`, `block`, `lock` | `block` names a version of a login, secret or connection that may not be used any more; `lock` is for good |
-| `inspect`, `list`, `tail`, `usage`, `list_installations` | Read only |
+| `inspect`, `list`, `tail`, `usage`, `versions`, `list_installations` | Read only |
 | `prepare_image`, `set_allowed_images` | Pull, resolve to a digest, report volumes and user; the full list of approved digests |
 | `collect`, `copy`, `publish`, `delete_files`, `cleanup` | Files |
 | `auth_session`, `clean_login`, `use_login` | Logins; `use_login` names the folder a slot uses from now on, and older ones are refused |
