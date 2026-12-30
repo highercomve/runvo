@@ -63,9 +63,13 @@ export function runWebhook(tx: Tx, clock: Clock, run: Row<"runs">, state: Exclud
   }
 }
 
-export function webhookHandlers({ store, clock, vault, webhooks }: Ports, session: string): Pick<Handles<"notification">, `notification.webhook_${"list" | "save" | "switch" | "delete" | "test"}`> {
+export function webhookHandlers(
+  { store, clock, vault, webhooks }: Ports,
+  session?: string,
+  chat = false,
+): Pick<Handles<"notification">, `notification.webhook_${"list" | "save" | "switch" | "delete" | "test"}`> {
   const sessionProblem = (tx: ReadTx, write = true) => {
-    if ((tx.table("sessions").get(session)?.until ?? 0) <= clock.now()) return refuse("signed_out", "Please sign in.");
+    if (!chat && (!session || (tx.table("sessions").get(session)?.until ?? 0) <= clock.now())) return refuse("signed_out", "Please sign in.");
     if (write && locked(tx)) return refuse("locked", "The app is locked.");
   };
   return {

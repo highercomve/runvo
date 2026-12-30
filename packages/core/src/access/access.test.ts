@@ -34,7 +34,8 @@ test("the main agent never approves, and needs a button to change anything", () 
   expect(can(agent, "run.press", ["continue_anyway"])).toBe("no");
   expect(can(agent, "run.press", ["stop_run"])).toBe("needs_button");
   expect(can(agent, "run.log")).toBe("yes");
-  expect(can(agent, "secret.save")).toBe("needs_button_in_app");
+  expect(can(agent, "secret.save")).toBe("no");
+  expect(can(agent, "inbox.answer")).toBe("no");
   expect(can(agent, "pipeline.save", ["prompt", "timeout"])).toBe("needs_button");
   expect(can(agent, "pipeline.save", ["prompt", "env"])).toBe("needs_button_in_app");
   expect(can(agent, "pipeline.save", [])).toBe("needs_button_in_app");

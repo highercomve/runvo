@@ -92,11 +92,12 @@ test("main agent mounts only its own login, private workspace and shim; its work
     await files.removeRun(execution);
     await files.prepare("claude", { ...spec, execution: next }, next, false);
     expect(await readFile(join(workspace, "keep"), "utf8")).toBe("private");
+    expect(launchSpec.safeParse({ ...spec, agent: { ...spec.agent, agent: "agy" } }).success).toBe(true);
     for (const change of [
       { files: { from: Bun.randomUUIDv7(), siblings: {} } },
       { login: { ...login, folder: loginPath(signIn) } },
       { env: { HOME: "/elsewhere" } },
-      { agent: { ...spec.agent, agent: "agy" } },
+      { agent: { ...spec.agent, agent: "unknown" } },
       { run: Bun.randomUUIDv7() },
       { tools: [{ tool: "gh", id: Bun.randomUUIDv7(), folder: `${Bun.randomUUIDv7()}/${Bun.randomUUIDv7()}` }] },
     ])

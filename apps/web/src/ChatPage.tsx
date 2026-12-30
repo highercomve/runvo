@@ -1,8 +1,10 @@
 import type { Client } from "@runvo/client";
 import type { ConversationId } from "@runvo/core";
-import { chatDraftName, chatTitle, openChat } from "@runvo/screens";
+import { chatDraftName, chatTitle, openChat, words } from "@runvo/screens";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AskCard } from "./AskCard";
 import { ChatBox } from "./ChatBox";
+import { ChatCard } from "./ChatCard";
 import { Icon } from "./ChatFiles";
 import { ChatNotes } from "./ChatModelMenu";
 import { ChatTitle } from "./ChatTitle";
@@ -20,10 +22,13 @@ function anchorOf(log: HTMLElement): { element: Element; top: number } | undefin
   }
 }
 
-type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onAgents(): void; openTerminal(id: string): void };
-export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }: Props) {
+type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onAgents(): void; onRun(id: import("@runvo/core").RunId): void; openTerminal(id: string): void };
+export function ChatPage({ client, id, onHome, onOpen, onAgents, onRun, openTerminal }: Props) {
   const { screen, state } = useScreen(() => openChat(client, id), [client, id]);
+  const [cardError, setCardError] = useState("");
+  const [switching, setSwitching] = useState<boolean>();
   const [threads, setThreads] = useState(false);
+  const [example, setExample] = useState<{ id: ConversationId; text: string }>();
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const lastBottom = useRef<number | undefined>(undefined);
@@ -45,6 +50,10 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
   // What waits stands at the box.
   const messages = conversation?.messages.filter(({ state }) => state !== "waiting") ?? [];
   const list = state?.conversations;
+  const withoutAsking = switching ?? !!conversation?.withoutAsking;
+  useEffect(() => {
+    if (switching === !!conversation?.withoutAsking) setSwitching(undefined);
+  }, [conversation?.withoutAsking, switching]);
   const show = (next?: ConversationId) => {
     setThreads(false);
     onOpen(next);
@@ -152,9 +161,10 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
             {list?.is === "ready" ? (
               <>
                 {list.value.items.length === 0 ? <p className="text-sm text-[var(--muted)] px-2">No conversations yet.</p> : null}
-                {list.value.items.map(({ id: key, title }) => (
+                {list.value.items.map(({ id: key, title, openCards }) => (
                   <button type="button" key={key} aria-current={key === id ? "page" : undefined} className="chat-thread min-h-11" onClick={() => show(key)}>
                     {chatTitle(title)}
+                    {openCards ? ` · ${openCards} open` : ""}
                   </button>
                 ))}
                 {list.value.next ? (
@@ -216,8 +226,70 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
                         <Fragment key={message.id}>
                           <ChatNotes before={messages[place - 1]?.model} message={message} />
                           <ChatTurn message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
+                          {conversation.cards
+                            ?.filter((card) => card.message === message.id)
+                            .map((card) => (
+                              <ChatCard key={card.id} card={card} client={client} />
+                            ))}
                         </Fragment>
                       ))}
+                      {conversation.messages.length === 0 ? (
+                        <ul className="space-y-2 text-sm">
+                          {["What failed today, and why?", "Start a pipeline", "Make a pipeline that…"].map((text) => (
+                            <li key={text}>
+                              <button
+                                type="button"
+                                className="btn min-h-11"
+                                onClick={() => {
+                                  if (text.endsWith("…")) {
+                                    setExample({ id: conversation.id, text: text.replace(/…$/, " ") });
+                                    return;
+                                  }
+                                  setCardError("");
+                                  void client.call("chat.send", { to: conversation.id, text }).then(
+                                    (result) => {
+                                      if (!result.ok) setCardError(result.problems[0]?.text ?? "The message could not be sent.");
+                                    },
+                                    () => setCardError("The message could not be sent."),
+                                  );
+                                }}
+                              >
+                                {text}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {conversation.cards
+                        ?.filter((card) => !messages.some(({ id }) => id === card.message))
+                        .map((card) => (
+                          <ChatCard key={card.id} card={card} client={client} />
+                        ))}
+                      {conversation.runs?.map((run) => (
+                        <section key={run.id} className="card min-w-0 space-y-2 p-4" aria-label="Live run">
+                          <h3 className="font-semibold break-words">{run.name}</h3>
+                          <p role="status">{words.state(run.state).label}</p>
+                          <ul className="text-sm">
+                            {run.steps.map(({ name, state }) => (
+                              <li key={name}>
+                                {name} · {words.state(state).label}
+                              </li>
+                            ))}
+                          </ul>
+                          <button type="button" className="btn min-h-11" onClick={() => onRun(run.id)}>
+                            Open run
+                          </button>
+                        </section>
+                      ))}
+                      {conversation.asks?.map((ask) =>
+                        ask.closed ? (
+                          <p key={ask.id} className="text-sm">
+                            {ask.title} · Closed
+                          </p>
+                        ) : (
+                          <AskCard key={ask.id} client={client} device={browserDevice} ask={ask} onOpenRun={onRun} />
+                        ),
+                      )}
                       <ChatNotes before={messages.at(-1)?.model} message={{ model: conversation.model }} />
                       {conversation.awake ? (
                         <Background
@@ -231,15 +303,42 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
                       ) : null}
                     </div>
                   </section>
+                </div>
+                <Announcer key={conversation.id} messages={conversation.messages} />
+                <div className="flex flex-wrap items-center justify-between px-3">
+                  <label className="flex min-h-11 items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={withoutAsking}
+                      disabled={switching !== undefined}
+                      onChange={(event) => {
+                        const on = event.target.checked;
+                        setSwitching(on);
+                        setCardError("");
+                        void client.call("chat.without_asking", { id: conversation.id, on }).then((result) => {
+                          if (!result.ok) {
+                            setSwitching(undefined);
+                            setCardError(result.problems[0]?.text ?? "The setting could not be saved.");
+                          }
+                        });
+                      }}
+                    />
+                    Do it without asking
+                  </label>
                   {away === "no" ? null : (
-                    <button type="button" className="chat-newest" onClick={toNewest}>
+                    <button type="button" className="btn min-h-11 text-xs" onClick={toNewest}>
                       Jump to the newest
                       {away === "news" ? <span className="chat-news">New</span> : null}
                     </button>
                   )}
                 </div>
-                <Announcer key={conversation.id} messages={conversation.messages} />
-                <ChatBox client={client} id={conversation.id} onSend={toEnd} openTerminal={openTerminal} />
+                {withoutAsking ? <p className="px-3 text-sm">A web page or a log the agent reads could trick it into making a change.</p> : null}
+                {cardError ? (
+                  <p role="alert" className="px-3 text-sm">
+                    {cardError}
+                  </p>
+                ) : null}
+                <ChatBox client={client} id={conversation.id} example={example?.id === conversation.id ? example : undefined} onSend={toEnd} openTerminal={openTerminal} />
               </>
             ) : !selected ? (
               <p className="p-4 text-sm text-[var(--muted)]">Open a conversation or start a new one.</p>

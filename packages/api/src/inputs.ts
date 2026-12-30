@@ -36,7 +36,7 @@ const trigger = id<"trigger">() satisfies z.ZodType<TriggerId>;
 const login = id<"login">() satisfies z.ZodType<LoginId>;
 const conversation = id<"conversation">() satisfies z.ZodType<ConversationId>;
 const file = id<"file">() satisfies z.ZodType<FileId>;
-const mainChoice = z.strictObject({ agent: z.enum(["claude", "codex"]), model: z.string().min(1), effort: z.string().min(1).optional() });
+const mainChoice = z.strictObject({ agent: z.enum(["claude", "codex", "agy"]), model: z.string().min(1), effort: z.string().min(1).optional() });
 const knowledge = id<"knowledge">() satisfies z.ZodType<KnowledgeId>;
 const execution = id<"execution">() satisfies z.ZodType<ExecutionId>;
 export const runPageFields = z.strictObject({ id: run, execution: execution.optional(), attempt: id<"attempt">().optional(), before: z.string().max(100).optional() });
@@ -278,6 +278,14 @@ export const inputs = {
     })
     .refine(({ text, files }) => text.trim().length > 0 || !!files?.length),
   "chat.stop_turn": z.strictObject({ id: conversation }),
+  "chat.without_asking": z.strictObject({ id: conversation, on: z.boolean() }),
+  "chat.answer_owner": z.strictObject({
+    id: proposal,
+    answers: z
+      .array(z.array(z.string().trim().min(1).max(2000)).min(1).max(5))
+      .min(1)
+      .max(4),
+  }),
   "chat.decide_proposal": z.strictObject({ id: id<"proposal">() satisfies z.ZodType<ProposalId>, approve: z.boolean(), basis: z.string() }),
   "notification.webhook_list": z.strictObject({ project }),
   "notification.webhook_save": z.strictObject({
@@ -374,3 +382,17 @@ const topicShape = z.union([z.strictObject({ run }), z.strictObject({ log: execu
 export const topics = z.array(topicShape).max(20);
 export type Topic = z.infer<typeof topicShape>;
 export const fileId = file;
+
+// HTTP trigger creation returns a credential for the owner to copy.
+export const chatRunPress = inputs["run.press"]
+  .omit({ repair: true, nextModel: true, failedAttempt: true, explanation: true, sendAgain: true })
+  .extend({ button: buttonName.extract(["stop_run", "stop_step", "resume_run", "resume_step", "restart_run", "restart_step"]) });
+
+export const chatTriggerSave = z.union([
+  inputs["trigger.save"].safeExtend({ kind: inputs["trigger.save"].shape.kind.extract(["schedule", "run"]) }),
+  inputs["trigger.save"].safeExtend({
+    kind: inputs["trigger.save"].shape.kind.extract(["github", "gitlab"]),
+    id: trigger,
+    settings: z.intersection(settings, z.looseObject({ rotate: z.literal(false).optional() })),
+  }),
+]);

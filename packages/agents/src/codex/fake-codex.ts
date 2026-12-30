@@ -2,8 +2,9 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { linesOf, parse } from "../claude/messages";
+import { fakeMcp, mcpCommand } from "../fake-mcp";
 
-const home = process.env.CODEX_HOME ?? "";
+const home = process.env.RUNVO_FAKE_HOME ?? process.env.CODEX_HOME ?? "";
 const session = "0198ab00-0123-7000-8000-0123456789ab";
 const rollout = join(home, "sessions", `rollout-${session}.jsonl`);
 mkdirSync(join(home, "sessions"), { recursive: true });
@@ -23,6 +24,7 @@ const request = z.object({
 });
 let turnId = "";
 let paginated = true;
+let runvo: z.infer<typeof mcpCommand> | undefined;
 let turnNumber = 0;
 let asked: { itemId: string; command: string; name: string } | undefined;
 
@@ -56,6 +58,7 @@ for await (const line of linesOf(Bun.stdin.stream())) {
   }
   if (method === "initialize") reply({});
   if (method === "thread/start" || method === "thread/resume") {
+    runvo = z.object({ config: z.object({ mcp_servers: z.object({ runvo: mcpCommand }) }) }).safeParse(params).data?.config.mcp_servers.runvo;
     if (!existsSync(rollout)) appendFileSync(rollout, `${JSON.stringify({ type: "session_meta", payload: { history_mode: params?.historyMode } })}\n`);
     paginated = (await Bun.file(rollout).text()).split("\n", 1)[0]?.includes('"history_mode":"paginated"') ?? false;
     await Bun.write(join(home, "settings.json"), JSON.stringify({ args: process.argv.slice(2), params }));
@@ -78,6 +81,16 @@ for await (const line of linesOf(Bun.stdin.stream())) {
     record({ type: "item_completed", turn_id: turnId, item: { type: "UserMessage", client_id: params?.clientUserMessageId } });
     reply({ turn: { id: turnId } });
     if (text === "die") process.exit(7);
+    if (text.startsWith("mcp ")) {
+      const item = { id: `mcp-${turnId}`, type: "mcpToolCall", server: "runvo", tool: "", arguments: {} };
+      const result = await fakeMcp(runvo, text.slice(4), (input) => {
+        Object.assign(item, { tool: input.name, arguments: input.arguments });
+        notify("item/started", { turnId, item });
+      });
+      notify("item/completed", { turnId, item: { ...item, status: "completed", result } });
+      end("Done");
+      continue;
+    }
     switch (text) {
       case "plan":
         for (const status of ["inProgress", "completed"]) notify("turn/plan/updated", { turnId, plan: [{ step: "One", status }] });

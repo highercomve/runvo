@@ -23,10 +23,10 @@ function values(path: string): string[] {
   }
 }
 
-export function maskCredentials(path: string) {
-  const known = new Set(values(path));
+export function maskCredentials(...paths: string[]) {
+  const known = new Set(paths.flatMap(values));
   return () => {
-    for (const value of values(path)) known.add(value);
+    for (const value of paths.flatMap(values)) known.add(value);
     const forms = [...known].flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]).sort((a, b) => b.length - a.length);
     const pattern = forms.length ? new RegExp(forms.map((value) => RegExp.escape(value)).join("|"), "g") : undefined;
     const hide = (value: unknown): unknown => {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type Caller, type ConversationId, id, type Result, type SecretId } from "@runvo/core";
-import { fakeClock, fakeVault, type Turn } from "@runvo/fakes";
-import { addOwner, agent, LOGIN, makeWorld, pipeline, request, savePipeline, who } from "../runs/world.test";
+import { fakeAgents, fakeClock, fakeVault, type Turn } from "@runvo/fakes";
+import { addOwner, agent, LOGIN, makeWorld, type Play, pipeline, request, savePipeline, who } from "../runs/world.test";
 import { ageChat, CHAT_HISTORY } from "./state";
 
 export function value<T>(result: Result<T>): T {
@@ -9,8 +9,8 @@ export function value<T>(result: Result<T>): T {
   return result.value;
 }
 
-export async function chatWorld(think: (heard: string[], step: string) => Turn = () => ({ says: "Done" }), vault?: ReturnType<typeof fakeVault>) {
-  const world = makeWorld(undefined, undefined, vault, think);
+export async function chatWorld(think: (heard: string[], step: string) => Turn = () => ({ says: "Done" }), vault?: ReturnType<typeof fakeVault>, play?: Play) {
+  const world = makeWorld(play, undefined, vault, think, { ...fakeAgents, list: () => ["claude", "codex", "agy"] });
   addOwner(world);
   const program = world.live();
   await program.services.runs.reconcile();
@@ -26,7 +26,7 @@ export async function chatWorld(think: (heard: string[], step: string) => Turn =
     );
   const states = (conversation: ConversationId) => read(conversation).map(({ state }) => state);
   const boxes = () => [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "main_agent");
-  async function login(agent: "claude" | "codex" = "claude") {
+  async function login(agent: "claude" | "codex" | "agy" = "claude") {
     world.logins.models.set(agent, JSON.stringify([{ id: "offered", name: "Offered by CLI", efforts: ["deep"] }]));
     const signedIn = value(await agents["agent.sign_in"](who, { agent, main: true }, request("main-login")));
     world.logins.signIn(id<"execution">().parse(signedIn.terminal), "Main owner");
@@ -54,10 +54,9 @@ const launches = (w: World) => w.boxes().map(({ spec }) => [spec.agent?.agent, s
 test("main agent signs in separately and accepts only models and effort from that login", async () => {
   const w = await chatWorld();
   const { agents } = w.program.services;
-  expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).agents.map(({ agent }) => agent)).toEqual(["claude", "codex"]);
+  expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).agents.map(({ agent }) => agent)).toEqual(["claude", "codex", "agy"]);
   const c = await w.create();
   expect(await w.chat["chat.send"](who, { to: c, text: "hello" }, request("before"))).toMatchObject({ ok: false });
-  expect(await agents["agent.sign_in"](who, { agent: "agy", main: true }, request("agy"))).toMatchObject({ ok: false });
   await w.login();
   const settings = value(await w.chat["chat.settings"](who, {}, request("settings")));
   const main = settings.agents.find(({ agent }) => agent === "claude")?.login;
@@ -212,7 +211,7 @@ test("chat has two slots alongside a running step, and ages and deletes private 
   await w.engine.stop();
 });
 
-test("chat is private even to an owner API key and an agent working for the owner", async () => {
+test("chat messages and settings require the owner even when the agent can list other conversations", async () => {
   const w = await chatWorld();
   const { door } = w.program.services;
   const id = await w.create();
@@ -222,7 +221,7 @@ test("chat is private even to an owner API key and an agent working for the owne
   const visitor = { listener: "local" as const, address: "test" };
   for (const caller of [undefined, who, key, agent]) {
     const proof = { ...visitor, caller, ...(caller === who ? {} : { session: "fixture" }) };
-    expect(await door.handle(proof, "chat.list", {})).toMatchObject({ ok: false });
+    expect(await door.handle(proof, "chat.list", {})).toMatchObject({ ok: caller === agent });
     expect(await door.handle(proof, "chat.send", { to: id, text: "hello" }, request("send"))).toMatchObject({ ok: false });
     expect(await door.handle(proof, "chat.stop_turn", { id }, request("stop"))).toMatchObject({ ok: false });
   }

@@ -25,7 +25,7 @@ const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
   projects: ["project.", "notification.webhook_list", "knowledge.search", "knowledge.ideas", "agent.saved"],
   pipelines: ["pipeline.", "notification.webhook_list", "agent.saved"],
   agents: ["agent.", "run.get", "chat.settings", "chat.get"],
-  chat: ["chat.list", "chat.get"],
+  chat: ["chat.list", "chat.get", "system.status"],
   tools: ["tool."],
   skills: ["skill."],
   triggers: ["trigger.", "start.", "inbox.list"],
@@ -40,7 +40,7 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
     case "run":
       return (
         (action === "run.get" || action === "run.files" || action === "run.given" ? about("id", event.run.id) : action === "run.list") ||
-        starts("project.", "pipeline.list", "pipeline.get", "inbox.list") ||
+        starts("project.", "pipeline.list", "pipeline.get", "inbox.list", "chat.get") ||
         (action === "knowledge.ideas" && !!event.run.idea) ||
         (action === "knowledge.idea_compare" && about("pipeline", event.run.pipeline))
       );
@@ -49,7 +49,7 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
     case "activity":
       return action === "run.activity" && about("attempt", event.attempt);
     case "asks":
-      return starts("inbox.", "project.", "start.", "knowledge.idea_compare");
+      return starts("inbox.", "project.", "start.", "knowledge.idea_compare", "chat.get", "chat.list", "system.status");
     case "message":
       return starts("chat.");
     // Put into the open conversation itself.

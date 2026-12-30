@@ -10,7 +10,7 @@ export const choiceOf = (tx: ReadTx): ModelChoice | undefined => modelChoice.saf
 
 export const choiceFor = (tx: ReadTx, { choice }: Row<"conversations">) => choice ?? choiceOf(tx);
 
-export const mainProvider = (agent: string) => agent === "claude" || agent === "codex";
+export const mainProvider = (agent: string) => agent === "claude" || agent === "codex" || agent === "agy";
 export const chatTitleOf = (text: string) => text.split(/\s+/u).join(" ").slice(0, 80);
 export const CHAT_HISTORY = 90 * 24 * 60 * 60_000;
 
@@ -88,10 +88,12 @@ export function stoppingChat(tx: Tx, clock: Clock, row: Row<"conversations">, pr
   const { id, box } = row;
   const messages = tx.table("chat_messages");
   for (const message of messages.find({ conversation: id, state: "waiting" })) messages.replace(message, { ...message, state: "not_sent" });
+  const cards = tx.table("chat_cards");
+  for (const card of cards.find({ conversation: id, state: "open" })) cards.replace(card, { ...card, state: "expired" });
+  tx.table("conversations").replace(row, { ...row, stopMark: clock.newId(), ...(box && { box: { ...box, stop: true } }) });
   if (box) {
     const active = box.message && messages.get(box.message);
     if (active && active.state === "running") messages.replace(active, { ...active, state: problem ? "failed" : "stopped", problem, ended: clock.now() });
-    tx.table("conversations").replace(row, { ...row, box: { ...box, stop: true } });
     wakeChat(tx, id);
   }
   chatChanged(tx, clock.now());
@@ -131,6 +133,7 @@ export function deleteChat(tx: Tx, clock: Clock, row: Row<"conversations">) {
   const rows = tx.table("conversations");
   const current = rows.get(row.id);
   if (current) rows.replace(current, { ...current, deleted: true });
+  for (const { id } of tx.table("chat_cards").find({ conversation: row.id })) tx.table("chat_cards").remove(id);
   for (const { id } of tx.table("chat_messages").find({ conversation: row.id })) tx.table("chat_messages").remove(id);
   dropFiles(
     tx,

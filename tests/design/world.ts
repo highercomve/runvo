@@ -161,6 +161,7 @@ export async function world(pages: string) {
         project,
         kind: "approval",
         title: "Review before publishing",
+        parts: { message: approval, results: [{ name: "Distance check", value: "The updated route is 4.2 km. The map and captions agree." }], facts: [] },
         text: approval,
         state: "open",
         mayAnswer: [owner],
@@ -208,6 +209,46 @@ export async function world(pages: string) {
         },
       });
       for (const message of talk) tx.table("chat_messages").add({ ...message, conversation: chat, request: message.id, via: "app", order: message.id });
+      const cardsChat = next<"conversation">();
+      tx.table("conversations").add({ id: cardsChat, request: "card-pictures", title: "Proof for the winter guide", at: now });
+      const message = clock.newId();
+      tx.table("chat_messages").add({
+        id: message,
+        request: message,
+        order: message,
+        conversation: cardsChat,
+        text: "Start the winter guide proof.",
+        via: "app",
+        at: now,
+        state: "answered",
+        answer: "Review the start and choose the edition for the proof.",
+      });
+      const card = { conversation: cardsChat, message, at: now, state: "open" as const };
+      tx.table("chat_cards").add({
+        ...card,
+        id: next<"proposal">(),
+        delivery: "start",
+        operation: "start.now",
+        input: { pipeline, version: 1, inputs: { edition: "Winter field guide" } },
+        shown: ["Start Prepare the winter trail guide, version 1.", "", "Inputs", '{ "edition": "Winter field guide" }'].join("\n"),
+      });
+      tx.table("chat_cards").add({
+        ...card,
+        id: next<"proposal">(),
+        delivery: "question",
+        question: {
+          questions: [
+            {
+              question: "Which edition should the proof show?",
+              choices: [
+                { label: "Field guide", explanation: "Make the compact print edition.", recommended: true },
+                { label: "Accessible guide", explanation: "Use large type and more space." },
+              ],
+            },
+          ],
+        },
+      });
+      tx.table("chat_cards").add({ ...card, id: next<"proposal">(), delivery: "watch", state: "done", operation: "run.inspect", run: waiting.run });
       const note = (item: typeof knowledge, kind: "lesson" | "idea", title: string, body: string) => {
         tx.table("knowledge_items").add({ id: item, project_id: project, kind, state: kind === "lesson" ? "in_use" : "suggested", version: 1, created_at: now });
         tx.table("knowledge_versions").add({ id: `${item}/1`, item_id: item, version: 1, title, body, applies_when: "When preparing a new print edition", actor: by, created_at: now });
@@ -249,7 +290,7 @@ export async function world(pages: string) {
         purpose: "Check the trail guide before printing.",
         definition: { cli: "codex", instructions: "Check distances and captions." },
       });
-      return { chat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
+      return { chat, cardsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
     });
     const artifact = async (name: string, bytes: Uint8Array) => {
       const file = next<"file">();

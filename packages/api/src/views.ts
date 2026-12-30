@@ -179,6 +179,8 @@ export type StepGiven =
         | { state: "removed" };
     };
 export type Ask = {
+  whole?: { message: string; shown: { name: string; value: string }[] };
+  closed?: boolean;
   id: c.AskId;
   run?: c.RunId;
   /** What the run is called in every list. */
@@ -326,7 +328,23 @@ export type ChatFile = { id: c.FileId; name: string; size: number; picture?: c.P
 export type ChatModel = c.ModelChoice & { name: string };
 export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId };
 export type MainAgent = { agents: MainAgentLogin[]; choice?: c.ModelChoice /** Why no turn can begin with this choice now. */; problem?: string };
+export type ChatCard = {
+  id: c.ProposalId;
+  message?: string;
+  state: "open" | "doing" | "done" | "declined" | "expired" | "failed";
+  question?: ReturnType<typeof import("@runvo/core").ownerQuestions.parse>;
+  shown?: string;
+  previous?: string;
+  basis: string;
+  result?: string;
+  blocked?: string;
+};
+export type ChatRun = { id: c.RunId; name: string; state: c.RunState; steps: Pick<StepLine, "name" | "state">[] };
 export type OpenConversation = Conversation & {
+  cards?: ChatCard[];
+  runs?: ChatRun[];
+  asks?: Ask[];
+  withoutAsking?: boolean;
   messages: Message[];
   paused: boolean;
   working: boolean;
@@ -346,7 +364,7 @@ export type OpenConversation = Conversation & {
 };
 export type Message = {
   id: string;
-  from: "person" | "agent";
+  from: "person" | "agent" | "runvo";
   via: c.Entry;
   at: c.Time;
   state?: ChatMessageState;
@@ -364,7 +382,7 @@ export type Message = {
   /** The agent began a new session here, with the record of the conversation. */
   fresh?: true;
 };
-export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
+export type Conversation = { id: c.ConversationId; title: string; openCards?: number; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
@@ -415,7 +433,7 @@ export interface Outputs {
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
   "run.inspect": {
-    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { steps: Pick<StepView, "name" | "state">[] });
+    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { steps: Pick<StepView, "name" | "state">[]; basis: string });
     questions: Pick<Ask, "id" | "step" | "kind" | "title" | "text" | "choices" | "until">[];
     needsOwner: boolean;
     hidden?: true;
@@ -513,6 +531,8 @@ export interface Outputs {
   "chat.open": OpenConversation;
   "chat.send": Message;
   "chat.stop_turn": null;
+  "chat.without_asking": null;
+  "chat.answer_owner": null;
   "chat.decide_proposal": null;
   "notification.webhook_list": { addresses: c.WebhookView[]; pipelines: { id: c.PipelineId; name: string }[]; standby: boolean };
   "notification.webhook_save": { signingSecret?: string };
@@ -538,6 +558,7 @@ export interface Outputs {
   "person.make_key": { key: string; view: KeyView };
   "person.revoke_key": null;
   "system.status": {
+    openChatCards?: number;
     backupProblem?: string;
     backupTimeZoneNeeded?: boolean;
     version: string;

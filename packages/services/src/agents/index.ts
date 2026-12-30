@@ -166,11 +166,11 @@ export const makeAgents: Make<Agents> = (ports, all) => {
         failed: row.usageFailedAt !== undefined,
       });
     },
-    async "agent.choices"(_who, { login: id, askAgain }) {
+    async "agent.choices"(who, { login: id, askAgain }) {
       const login = store.read((tx) => tx.table("logins").get(id));
       if (!login) return missing();
       const ready = login.folder !== undefined && !login.expired;
-      if (ready && login.signIn?.step !== "asking" && login.signIn?.step !== "use" && (askAgain || !login.models)) {
+      if (who.entry !== "main_agent" && ready && login.signIn?.step !== "asking" && login.signIn?.step !== "use" && (askAgain || !login.models)) {
         store.change((tx) => askModels(tx, id));
         await newModels(login);
       }

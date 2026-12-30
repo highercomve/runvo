@@ -89,7 +89,8 @@ export function AskCard({
 
   const inputId = `ask-input-${ask.id}`;
   const commentId = `ask-comment-${ask.id}`;
-  const messageText = whole?.message ?? ask.text;
+  const full = whole ?? ask.whole;
+  const messageText = full?.message ?? ask.text;
   const kindLabel = ask.kind === "work_limit" && ask.choices ? "Usage limit" : KIND_LABELS[ask.kind];
   const work = workLimitButtons(ask);
   const waitNotice = ask.kind === "quota_switch" ? (ask.waitLeavesUnclear ? "The step is unclear and still needs your decision after the reset." : "Waiting for the reset.") : "Stopped.";
@@ -122,14 +123,14 @@ export function AskCard({
 
       {messageText ? <p className="text-sm whitespace-pre-wrap break-words">{showHiddenChars(messageText)}</p> : null}
 
-      {whole?.shown.map((item) => (
+      {full?.shown.map((item) => (
         <div key={item.name} className="rounded border p-2 text-sm" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
           <span className="font-medium">{showHiddenChars(item.name)}</span>
           <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">{showHiddenChars(item.value)}</pre>
         </div>
       ))}
 
-      {ask.kind === "approval" && !whole ? (
+      {ask.kind === "approval" && !full ? (
         <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[34px]" onClick={() => void loadWhole()}>
           Show full text
         </button>

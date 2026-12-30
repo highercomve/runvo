@@ -26,6 +26,9 @@ function name(value: string) {
 }
 
 export const notificationRules = {
+  shownInChat(kind: AskKind) {
+    return kind === "question" || kind === "permission" || kind === "approval" || kind === "work_limit" || kind === "quota_switch";
+  },
   minute: MINUTE,
   cooldown(queue: PushQueue, now: Time) {
     return queue.active ? 0 : Math.max(0, queue.nextAt - now);
@@ -53,6 +56,7 @@ export const notificationRules = {
     const title = pipeline ? name(pipeline) : "Runvo";
     const { kind } = first;
     if (kind === "backup") return { title, body: first.text, path: "/backups", tag };
+    if (kind === "chat") return { title, body: "The main agent is waiting for you.", path: `/chat?conversation=${first.conversation}`, tag };
     if (kind === "test") return { title, body: "Test notification", path: "/inbox", tag };
     if (kind === "failed" || kind === "ending") {
       const state = kind === "failed" ? "Run failed" : first.ending === "unclear" ? "Run ended unclear" : `Run ${first.ending}`;
@@ -64,7 +68,7 @@ export const notificationRules = {
     }
     const counts = new Map<AskKind | "quota", number>();
     for (const { kind } of items) {
-      if (kind !== "failed" && kind !== "ending" && kind !== "test" && kind !== "backup") counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      if (kind !== "failed" && kind !== "ending" && kind !== "test" && kind !== "backup" && kind !== "chat") counts.set(kind, (counts.get(kind) ?? 0) + 1);
     }
     const list = Array.from(counts, ([type, count]) => `${count} ${count === 1 ? wording[type].one : wording[type].many}`).join(", ");
     return { title, body: step ? `${name(step)} · ${list}` : list, path: `/inbox?group=${first.ask}`, tag };

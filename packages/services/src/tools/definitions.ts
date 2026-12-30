@@ -13,7 +13,7 @@ export function toolDefinitions(
   { store, backend, clock }: Pick<Ports, "store" | "backend" | "clock">,
   paused: () => boolean,
   removeLogins: (tx: Tx, who: Caller, tool: string) => void,
-): Pick<Tools, Actions> {
+): Pick<Tools, Actions | "prepared"> {
   const pending = new Map<string, { ticket: ExecutionId; previous?: SavedTool; next: SavedTool }>();
   const audit = (tx: Tx, who: Caller, action: Action, about: string, allowed = true) => {
     tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about, allowed });
@@ -22,6 +22,10 @@ export function toolDefinitions(
   const sync = (tx: Tx) => tx.jobs.add({ key: `allow_tool_images:${clock.newId()}`, job: { do: "allow_tool_images" } });
   const missing = () => refuse("not_found", "There is no such custom tool. gh and glab are built in.");
   return {
+    prepared(tool, ticket) {
+      const checked = pending.get(tool);
+      return checked?.ticket === ticket ? checked.next : undefined;
+    },
     async "tool.names"() {
       return ok(
         store.read((tx) => [

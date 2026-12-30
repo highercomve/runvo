@@ -11,6 +11,8 @@ import {
   KNOWLEDGE_UNAVAILABLE,
   knowledgeReply,
   knowledgeRequest,
+  mainReply,
+  mainRequest,
   SHIM_FILES,
   type ShimAnswer,
   type ShimCommand,
@@ -86,12 +88,20 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   if (!driver) throw new Error(`There is no agent "${start.agent}" in this image.`);
 
   const home = AGENT_HOMES[start.agent];
-  const credentials = (start.explainer || start.main) && home ? maskCredentials(around.credentialFile ?? join(home.config, explainerCredential(start.agent))) : undefined;
+  const credentialNames = start.agent === "agy" ? ["antigravity-cli/antigravity-oauth-token-unified", "antigravity-cli/antigravity-oauth-token-unified-session"] : [explainerCredential(start.agent)];
+  const credentials =
+    (start.explainer || start.main) && home ? maskCredentials(...(around.credentialFile ? [around.credentialFile] : credentialNames.map((name) => join(home.config, name)))) : undefined;
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
   const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
   const mode = start.knowledge;
-  const askCommand = mode && mode !== "off" ? [...around.askCommand, `--knowledge=${mode}`] : start.remember && mode === undefined ? [...around.askCommand, "--remember"] : around.askCommand;
+  const askCommand = start.main
+    ? [...around.askCommand, "--main"]
+    : mode && mode !== "off"
+      ? [...around.askCommand, `--knowledge=${mode}`]
+      : start.remember && mode === undefined
+        ? [...around.askCommand, "--remember"]
+        : around.askCommand;
   let sessionCheck = start.session ? start.sessionCheck : { turns: [] };
   let ownerAnswer = false;
   for (const event of spool.old) {
@@ -355,6 +365,11 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         if (reply.success) replies.get(reply.data.id)?.(reply.data);
         return;
       }
+      if (typeof value === "object" && value !== null && "mainReply" in value) {
+        const reply = mainReply.safeParse(value.mainReply);
+        if (start.main && reply.success) replies.get(reply.data.id)?.(reply.data);
+        return;
+      }
       const command = shimCommand.safeParse(value);
       if (!command.success) return void socket.destroy();
       onCommand(command.data, (answer) => socket.write(`${JSON.stringify({ answer: { id: command.data.id, ...answer } })}\n`));
@@ -387,17 +402,25 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   function onAgent(socket: Socket) {
     if (sockets.size > 100) return void socket.destroy();
     let asked = false;
-    readLines(socket, 64 * 1024, (value) => {
+    readLines(socket, start.main ? 2 * 1024 * 1024 : 64 * 1024, (value) => {
       if (asked) return socket.destroy();
       asked = true;
-      if (typeof value !== "object" || value === null || !("knowledge" in value)) return socket.end(`${JSON.stringify(handOver(value))}\n`);
-      const request = knowledgeRequest.safeParse(value.knowledge);
-      if (!request.success || cut || !progress.active || !mode || mode === "off" || (mode !== "suggest" && suggestsKnowledge(request.data.tool))) {
-        return socket.end(`${JSON.stringify({ sent: false, text: "This knowledge tool is unavailable for this step." })}\n`);
+      const data = z.object({ main: z.unknown().optional(), knowledge: z.unknown().optional() }).safeParse(value).data;
+      const no = (text: string) => socket.end(JSON.stringify({ sent: false, text }) + "\n");
+      const active = !cut && !closing && progress.active;
+      const details = mainRequest.safeParse(data?.main).data;
+      const main = details && progress.turnMessage ? { ...details, message: progress.turnMessage } : undefined;
+      if (main && credentials && JSON.stringify(credentials().hide(main.args)) !== JSON.stringify(main.args)) return no("Remove the secret from the request first.");
+      const knowledge = knowledgeRequest.safeParse(data?.knowledge).data;
+      const request = start.main ? active && main && { main } : knowledge && active && mode && mode !== "off" && (mode === "suggest" || !suggestsKnowledge(knowledge.tool)) && { knowledge };
+      if (!request) {
+        if (!start.main && data?.knowledge === undefined) return socket.end(JSON.stringify(handOver(value)) + "\n");
+        return no("This tool is unavailable for this turn.");
       }
-      const id = request.data.id;
-      if (replies.has(id)) return socket.end(`${JSON.stringify({ sent: false, text: KNOWLEDGE_UNAVAILABLE })}\n`);
-      const timer = setTimeout(() => replies.get(id)?.({ sent: false, text: KNOWLEDGE_UNAVAILABLE }), 10_000);
+      const id = request.main?.id ?? request.knowledge?.id;
+      if (!id) return no(KNOWLEDGE_UNAVAILABLE);
+      if (!controls.size || replies.has(id)) return no(KNOWLEDGE_UNAVAILABLE);
+      const timer = setTimeout(() => replies.get(id)?.({ sent: false, text: KNOWLEDGE_UNAVAILABLE }), start.main ? 54_000 : 10_000);
       const send = (reply: unknown) => {
         replies.delete(id);
         clearTimeout(timer);
@@ -408,7 +431,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         if (replies.get(id) === send) replies.delete(id);
         clearTimeout(timer);
       });
-      for (const control of controls) control.write(`${JSON.stringify({ knowledge: request.data })}\n`);
+      for (const control of controls) control.write(`${JSON.stringify(request)}\n`);
     });
   }
 
@@ -458,7 +481,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   async function run(agent: AgentDriver) {
     const control = join(folder, SHIM_FILES.socket);
     rmSync(control, { force: true });
-    await Promise.all([listenAt(control, onServer), ...(!start.explainer && !start.main ? [listenAt(`\0${around.askSocket}`, onAgent)] : [])]);
+    await Promise.all([listenAt(control, onServer), ...(!start.explainer ? [listenAt(`\0${around.askSocket}`, onAgent)] : [])]);
     chmodSync(control, 0o660);
     const { agent: name, model, effort, permissions } = start;
     const resume = progress.turn ? progress.session : start.session;
@@ -478,11 +501,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       noProviderWebSearch: start.noProviderWebSearch,
       main: start.main,
       folder: start.explainer ? "/tmp" : around.workspace,
-      ...(start.explainer
-        ? { explainer: true, ...(start.learner ? { learner: true } : { explainerWorkspace: around.workspace }) }
-        : start.main
-          ? {}
-          : { tools: { name: "runvo", command: askCommand } }),
+      ...(start.explainer ? { explainer: true, ...(start.learner ? { learner: true } : { explainerWorkspace: around.workspace }) } : { tools: { name: "runvo", command: askCommand } }),
       ...(start.memoryIndex && { memoryIndex: start.memoryIndex }),
       ...(start.knowledgeNotes && { knowledgeNotes: start.knowledgeNotes }),
       spawn(command, options) {

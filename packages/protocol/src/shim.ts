@@ -65,7 +65,15 @@ export const knowledgeReply = z.strictObject({ id: z.string().min(1).max(200), s
 export type KnowledgeReply = z.infer<typeof knowledgeReply>;
 export const KNOWLEDGE_UNAVAILABLE = "Not available now, go on without it";
 
+export const mainRequest = z.strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), tool: z.string().min(1).max(120), args: z.unknown() });
+export type MainRequest = z.infer<typeof mainRequest>;
+export const mainCall = mainRequest.extend({ message: z.string().min(1).max(256) });
+export type MainCall = z.infer<typeof mainCall>;
+export const mainReply = knowledgeReply.extend({ text: z.string().max(50_000) });
+export type MainReply = z.infer<typeof mainReply>;
+
 export interface ShimLine {
+  main?(handle: (request: MainCall) => Promise<Omit<MainReply, "id">>): void;
   knowledge?(handle: (request: KnowledgeRequest) => Omit<KnowledgeReply, "id">): void;
   send(command: ShimCommand): Promise<ShimAnswer>;
   /** What came after that number, then what comes. Ends when the shim or the line is gone. */
@@ -123,4 +131,4 @@ export const SHIM_FILES = {
 } as const;
 /** The socket speaks JSON, one value per line. The first line must be `{ token, after }`; then the shim sends every event after that number and answers each command. */
 export type ShimHello = { token: string; after: number };
-export type ShimSays = { event: ShimEvent } | { answer: { id: string } & ShimAnswer } | { knowledge: KnowledgeRequest };
+export type ShimSays = { event: ShimEvent } | { answer: { id: string } & ShimAnswer } | { knowledge: KnowledgeRequest } | { main: MainCall };

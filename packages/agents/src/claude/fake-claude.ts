@@ -159,6 +159,7 @@ const steps: Record<string, (rest: string) => unknown> = {
       tools = startTools();
       void hear(tools);
       await rpc("initialize", { protocolVersion: "2025-06-18" });
+      await rpc("tools/list", {});
     }
     const call = id("toolu");
     const parsed = parse(json);

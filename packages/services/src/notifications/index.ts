@@ -28,7 +28,7 @@ function savedKey(tx: ReadTx): Key | undefined {
 }
 const onDevice = (tx: ReadTx, user: UserId, device: string) => tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
 
-const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : "ended" in item ? item.ended : "backup" in item ? item.backup : item.test);
+const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : "ended" in item ? item.ended : "backup" in item ? item.backup : "chat" in item ? item.chat : item.test);
 
 function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushItem) {
   const batches = tx.table("push_batches");
@@ -58,6 +58,11 @@ export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Ro
     if (!tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) continue;
     enqueue(tx, clock, rules.askGroup(user, ask.id, run?.id, step), { user, step, pipeline }, { ask: ask.id });
   }
+}
+
+export function chatNotification(tx: Tx, clock: Clock, user: UserId, card: Row<"chat_cards">["id"], conversation: Row<"conversations">["id"]) {
+  if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
+  enqueue(tx, clock, user + "/chat/" + conversation, { user }, { chat: card });
 }
 
 export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
@@ -172,6 +177,10 @@ function whyFailed(tx: ReadTx, vault: Vault | undefined, run: Row<"runs">): { wh
 
 function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
   const items = active.items.flatMap<PushNotice>((item) => {
+    if ("chat" in item) {
+      const card = tx.table("chat_cards").get(item.chat);
+      return card?.state === "open" && card.at + 24 * 60 * 60_000 > now ? [{ kind: "chat", conversation: card.conversation }] : [];
+    }
     if ("backup" in item) return [{ kind: "backup", text: item.backup }];
     if ("test" in item) return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
     if ("failed" in item) {
@@ -184,6 +193,15 @@ function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: Non
     }
     const row = tx.table("asks").get(item.ask);
     if (!row || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user)) return [];
+    const run = row.run && tx.table("runs").get(row.run);
+    const tracked =
+      run &&
+      rules.shownInChat(row.kind) &&
+      [...tx.table("chat_cards").find({ run: run.id }), ...tx.table("chat_cards").find({ checking: run.startKey })].find((card) => {
+        const chat = tx.table("conversations").get(card.conversation);
+        return chat && !chat.deleted;
+      });
+    if (tracked) return [{ kind: "chat", conversation: tracked.conversation }];
     return [{ kind: row.kind === "work_limit" && row.choices ? "quota" : row.kind, ask: row.id }];
   });
   return rules.message(items, active.tag, batch.pipeline, batch.step);

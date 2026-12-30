@@ -3,7 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 import { type ExecutionId, id } from "@runvo/core";
-import { knowledgeRequest, SHIM_FILES, type ShimAnswer, type ShimEvent, type ShimHello, type ShimLine } from "@runvo/protocol";
+import { knowledgeRequest, mainCall, SHIM_FILES, type ShimAnswer, type ShimEvent, type ShimHello, type ShimLine } from "@runvo/protocol";
 
 const executionId = id<"execution">();
 const unavailable = () => new Error("The agent connection is unavailable.");
@@ -61,6 +61,7 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
 
   const answers = new Map<string, ReturnType<typeof Promise.withResolvers<ShimAnswer>>>();
   const events: { event: ShimEvent; bytes: number }[] = [];
+  let main: Parameters<NonNullable<ShimLine["main"]>>[0] | undefined;
   let knowledge: Parameters<NonNullable<ShimLine["knowledge"]>>[0] | undefined;
   let queuedBytes = 0;
   let ready = Promise.withResolvers<void>();
@@ -102,6 +103,18 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
           }
           continue;
         }
+        if (typeof message === "object" && message !== null && "main" in message) {
+          const request = mainCall.safeParse(message.main);
+          if (!request.success) throw unavailable();
+          const data = request.data;
+          if (main)
+            void main(data)
+              .catch(() => ({ sent: false, text: "Runvo is unavailable." }))
+              .then((reply) => {
+                if (!ended) socket.write(JSON.stringify({ mainReply: { id: data.id, ...reply } }) + "\n");
+              });
+          continue;
+        }
         const answer = answerOf(message);
         if (answer) {
           answers.get(answer.id)?.resolve(answer.value);
@@ -136,6 +149,9 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
     }
   }
   return {
+    main(handle) {
+      main = handle;
+    },
     knowledge(handle) {
       knowledge = handle;
     },

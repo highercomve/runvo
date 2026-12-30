@@ -35,7 +35,7 @@ function proposalView(tx: ReadTx, { key: _key, ...row }: Proposal): PipelineProp
 }
 
 export const savedInputsKey = (pipeline: PipelineId): string => `saved_inputs:${pipeline}`;
-export type SavedInputEntry = { name: string; values: Record<string, Value> };
+export type SavedInputEntry = { name: string; values: Record<string, Value>; revision?: string };
 
 export function savedInputsOf(tx: ReadTx, pipeline: PipelineId): SavedInputEntry[] {
   const raw = tx.table("settings").get(savedInputsKey(pipeline))?.value;
@@ -457,7 +457,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
           if (!newest) return missing();
           const checked = pipelineText.inputs(newest.compiled.pipeline, values);
           if (!checked.ok) return checked;
-          current.push({ name, values: checked.value });
+          current.push({ name, values: checked.value, revision: clock.newId() });
           current.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
         }
         tx.table("settings").remove(key);

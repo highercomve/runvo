@@ -78,6 +78,7 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
   const lines = new Set<() => void>();
   const readers = new Set<() => void>();
   let ended = false;
+  const handlers = new Map<() => void, Parameters<NonNullable<Line["main"]>>[0]>();
   let nextAnswer: Answer = { done: true };
   const wake = () => {
     for (const reader of readers) reader();
@@ -86,6 +87,13 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
   return {
     commands,
     events,
+    main(request: import("@runvo/protocol").MainRequest) {
+      const handle = [...handlers.values()].at(-1);
+      if (!handle) throw new Error("The main agent has no connected tools.");
+      const message = commands.findLast((command) => command.do === "message")?.id;
+      if (!message) throw new Error("The main agent has no message.");
+      return handle({ ...request, message });
+    },
     emit(notice: WithoutNumber<ShimNotice>) {
       const event: ShimNotice = { ...notice, number: events.length + 1, at: notice.at ?? 0 };
       events.push(event);
@@ -105,10 +113,14 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
       const close = () => {
         closed = true;
         lines.delete(close);
+        handlers.delete(close);
         wake();
       };
       lines.add(close);
       return {
+        main(handle) {
+          handlers.set(close, handle);
+        },
         async send(command) {
           if (closed || ended) throw new Error("The agent connection is unavailable.");
           if (!reading) throw new Error("Read agent events before sending a command.");

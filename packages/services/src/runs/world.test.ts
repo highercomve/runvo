@@ -19,9 +19,9 @@ export const LOGIN = "01890000-0000-7000-8000-00000000000a" as LoginId;
 export const agent = (id: string, more = "") => `  - id: ${id}\n    type: agent\n    agent: claude\n    prompt: Do ${id}.\n${more}`;
 
 /** `think`: what the agent does with what it hears. By default it is signed in and does its work in one turn. */
-export function makeWorld(play?: Play, change?: (backend: Backend, clock: Clock) => Partial<Backend>, vault?: Vault, think?: (heard: string[], step: string) => Turn) {
+export function makeWorld(play?: Play, change?: (backend: Backend, clock: Clock) => Partial<Backend>, vault?: Vault, think?: (heard: string[], step: string) => Turn, agents = fakeAgents) {
   const store = fakeStore();
-  const world = makeWorldOnStore(store, play, change, vault, think);
+  const world = makeWorldOnStore(store, play, change, vault, think, agents);
   const idle = () =>
     store.everything().jobs.every(({ job, notBefore }) => job.do === "expire_resume" || (["tidy_up", "agent_time", "ask_models"].includes(job.do) && (notBefore ?? 0) > world.clock.now()));
   return { ...world, idle };
@@ -33,6 +33,7 @@ export function makeWorldOnStore<S extends Store>(
   change: (backend: Backend, clock: Clock) => Partial<Backend> = () => ({}),
   vault?: Vault,
   think: (heard: string[], step: string) => Turn = () => ({}),
+  agents = fakeAgents,
 ) {
   const disk = { store, logs: fakeLogs(), files: fakeFiles(), clock: fakeClock() };
   const runner = fakeBackend();
@@ -100,7 +101,7 @@ export function makeWorldOnStore<S extends Store>(
         "clean_login",
         "auth_session",
       ]),
-      agents: fakeAgents,
+      agents,
       ...(vault && { vault }),
     };
     program.services = makeServices(ports);

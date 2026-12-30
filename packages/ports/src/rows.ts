@@ -76,6 +76,9 @@ export interface Tables {
     request: string;
     at: Time;
     deleted?: true;
+    withoutAsking?: boolean;
+    toolCalls?: Time[];
+    stopMark?: string;
     restored?: true;
     generation?: number;
     box?: {
@@ -87,6 +90,7 @@ export interface Tables {
       model: string;
       effort?: string;
       attempted?: true;
+      toolAccess?: true;
       resumed?: true;
       ready?: true;
       stop?: true;
@@ -102,6 +106,30 @@ export interface Tables {
     sessions?: Record<string, ExecutionId>;
     resume?: { id: string; check: SessionCheck; agent: string; folder: string; model: string; effort?: string };
   };
+  chat_cards: {
+    id: import("@runvo/core").ProposalId;
+    conversation: ConversationId;
+    message: string;
+    delivery: string;
+    stopMark?: string;
+    at: Time;
+    state: "open" | "doing" | "done" | "declined" | "expired" | "failed";
+    question?: ReturnType<typeof import("@runvo/core").ownerQuestions.parse>;
+    operation?: Action;
+    input?: unknown;
+    basis?: string;
+    shown?: string;
+    previous?: string;
+    result?: string;
+    run?: RunId;
+    checking?: string;
+    notified?: "waiting" | "ended";
+    notifiedAsks?: string[];
+    stops?: RunId[];
+    automatic?: boolean;
+    approvedBy?: UserId;
+    approvedEntry?: Entry;
+  };
   chat_messages: {
     id: string;
     conversation: ConversationId;
@@ -109,6 +137,8 @@ export interface Tables {
     at: Time;
     text: string;
     via: import("@runvo/core").Entry;
+    automatic?: true;
+    notice?: string;
     /** What it was sent with, and what the CLI called that model. */
     choice?: Choice & { name: string };
     files?: FileId[];
@@ -371,6 +401,7 @@ export interface Tables {
     checkAdmitted?: boolean;
     checkPublished?: boolean;
     checkStopping?: boolean;
+    chatStops?: RunId[];
     /** Asked by a key or a schedule: a pause also refuses it at the end of the check. */
     untapped?: true;
     at: Time;

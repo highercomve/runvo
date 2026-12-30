@@ -33,19 +33,26 @@ export function queueLine(tx: ReadTx, queueKey: string): { holder?: Row<"runs">;
   return { ...(holder && { holder }), waiting };
 }
 
-const nameOf = (tx: ReadTx, vault: Vault | undefined, holder: Row<"runs">) =>
-  (holder.trust === "untrusted" ? undefined : titleOf(holder.facts, (text) => maskRunText(tx, vault, holder.id)(text))) ?? holder.facts.compiled.pipeline.name;
+/** The runs a cancel_previous start would stop. */
+export function queueStops(tx: ReadTx, key: string | undefined): RunId[] {
+  if (!key) return [];
+  const { holder, waiting } = queueLine(tx, key);
+  return [...(holder ? [holder.id] : []), ...waiting.map(({ id }) => id)];
+}
+
+const nameOf = (tx: ReadTx, vault: Vault | undefined, holder: Row<"runs">, main: boolean) =>
+  (holder.trust === "untrusted" || (main && holder.trust !== "trusted") ? undefined : titleOf(holder.facts, (text) => maskRunText(tx, vault, holder.id)(text))) ?? holder.facts.compiled.pipeline.name;
 
 /** Who this run is waiting for, if it is currently queued behind a holder. */
-export function waitingForOf(tx: ReadTx, run: Row<"runs">, vault: Vault | undefined, knownHolders?: Map<string, { id: RunId; name: string }>): { id: RunId; name: string } | undefined {
+export function waitingForOf(tx: ReadTx, run: Row<"runs">, vault: Vault | undefined, knownHolders?: Map<string, { id: RunId; name: string }>, main = false): { id: RunId; name: string } | undefined {
   if (!run.queueKey || run.queueState !== "waiting") return undefined;
   if (knownHolders) {
     if (!knownHolders.has(run.queueKey)) {
       const holder = tx.table("runs").find({ queueKey: run.queueKey, queueState: "holder" }, { limit: 1 })[0];
-      if (holder) knownHolders.set(run.queueKey, { id: holder.id, name: nameOf(tx, vault, holder) });
+      if (holder) knownHolders.set(run.queueKey, { id: holder.id, name: nameOf(tx, vault, holder, main) });
     }
     return knownHolders.get(run.queueKey);
   }
   const holder = tx.table("runs").find({ queueKey: run.queueKey, queueState: "holder" }, { limit: 1 })[0];
-  return holder ? { id: holder.id, name: nameOf(tx, vault, holder) } : undefined;
+  return holder ? { id: holder.id, name: nameOf(tx, vault, holder, main) } : undefined;
 }

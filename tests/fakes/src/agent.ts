@@ -6,11 +6,11 @@ import type { fakeBackend } from "./backend";
 type Runner = ReturnType<typeof fakeBackend>;
 type How = Extract<AgentSpoolEvent, { is: "turn_ended" }>["how"];
 
-/** Two CLIs. Their answers are one line of JSON. */
+/** The test CLIs. Their answers are one line of JSON. */
 export const fakeAgents: AgentCatalog = {
   list: () => ["claude", "codex"],
   facts: (agent) => ({
-    name: agent === "claude" ? "Claude Code" : "Codex",
+    name: agent === "claude" ? "Claude Code" : agent === "codex" ? "Codex" : "Antigravity",
     hosts: { run: [`api.${agent}.example`], signIn: [`login.${agent}.example`] },
     loginCommand: [agent, "login"],
     sharedLogin: true,

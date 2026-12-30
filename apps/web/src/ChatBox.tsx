@@ -115,9 +115,16 @@ function useDrop(field: { current: HTMLElement | null }, screen: ChatBoxScreen |
 
 const touch = () => window.matchMedia("(pointer: coarse)").matches;
 
-export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; id: ConversationId; onSend(): void; openTerminal(id: string): void }) {
+export function ChatBox({ client, id, example, onSend, openTerminal }: { client: Client; id: ConversationId; example?: { text: string }; onSend(): void; openTerminal(id: string): void }) {
   const { screen, state } = useScreen(() => openChatBox(client, id, { remember: browserDevice.remember, newId }), [client, id]);
   const field = useRef<HTMLTextAreaElement>(null);
+  const applied = useRef<typeof example>(undefined);
+  useLayoutEffect(() => {
+    if (!example || !screen || applied.current === example) return;
+    applied.current = example;
+    if (!screen.now().text.trim()) screen.type(example.text);
+    field.current?.focus();
+  }, [example, screen]);
   /** Files whose first bytes are still being read: a message must not go without them. */
   const adding = useRef<Promise<void>>(Promise.resolve());
   const attach = (files: File[]) => {

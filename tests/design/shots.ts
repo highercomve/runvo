@@ -143,6 +143,15 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
       whole: ".chat-log",
       widths: [1400, 360],
     },
+    {
+      name: "chat-cards",
+      shows: "A proposed start, choices for the owner, a live run and its Inbox question",
+      path: `/chat?conversation=${w.cardsChat}`,
+      ready: text("Which edition should the proof show?"),
+      whole: ".chat-log",
+      widths: [1400, 360],
+      share: 2,
+    },
     // In three parts, since one picture of everything is larger than its share.
     ...[
       { name: "looking", shows: "thinking, a command, a file, a search and a helper", lines: [0, 1] },

@@ -19,6 +19,7 @@ import {
 import type { Ports, ReadTx } from "@runvo/ports";
 import type { Door, Make, Services, Visitor } from "../interfaces";
 import { notificationHandlers } from "../notifications";
+import { webhookHandlers } from "../notifications/webhooks";
 import { ownerOf, sessionId } from "../people";
 
 const DAY = 24 * 60 * 60_000;
@@ -105,12 +106,12 @@ function aboutOf(action: Action, input: unknown): string {
 }
 
 /** Resolve the actual target before checking a key's scope. */
-function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "project" | "pipeline"> & { outside?: boolean } {
+function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "project" | "pipeline"> & { outside?: boolean; restrictedText?: boolean } {
   const fields = new Map<string, unknown>(Object.entries(input));
   const id = String(fields.get("id"));
   const ofRun = (run: RunId | undefined) => {
     const row = run && tx.table("runs").get(run);
-    return row ? { project: row.project, pipeline: row.pipeline, outside: row.trust === "untrusted" } : {};
+    return row ? { project: row.project, pipeline: row.pipeline, outside: row.trust === "untrusted", restrictedText: row.trust !== "trusted" } : {};
   };
   const ofPipeline = (pipeline: PipelineId | undefined) => {
     const row = pipeline && tx.table("pipelines").get(pipeline);
@@ -174,7 +175,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
     );
   }
 
-  function check<A extends Action>(who: Visitor, action: A, input: unknown): Result<Operations[A]["in"]> {
+  function check<A extends Action>(who: Visitor, action: A, input: unknown, review = false): Result<Operations[A]["in"]> {
     if (!who.caller && !OPEN.includes(action)) return refuse("signed_out", "Please sign in.");
     if (!Object.hasOwn(schemas, action)) return refuse("not_found", "There is no such action.");
     const parsed = schemas[action].safeParse(input);
@@ -195,10 +196,22 @@ export const makeDoor: Make<Door> = (ports, all) => {
         })(),
     }));
     const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
-    if (who.caller.key && action === "run.press" && typeof parsed.data === "object" && parsed.data && "sendAgain" in parsed.data && parsed.data.sendAgain !== undefined) {
+    if (
+      (who.caller.key || who.caller.entry === "main_agent") &&
+      action === "run.press" &&
+      typeof parsed.data === "object" &&
+      parsed.data &&
+      "sendAgain" in parsed.data &&
+      parsed.data.sendAgain !== undefined
+    ) {
       record(who.caller, action, parsed.data, false);
       return refuse("not_allowed", "The owner chooses whether to send the answer again on the run page.");
     }
+    if (
+      who.caller.entry === "main_agent" &&
+      (["run.get", "inbox.get"].includes(action) || (["run.log", "run.activity", "run.given", "run.files"].includes(action) && subjectTarget.restrictedText !== false))
+    )
+      return refuse("not_allowed", "Read run.inspect or run.page for run information.");
     const privateRun = subjectTarget.outside && action !== "run.inspect" && action !== "run.page";
     if (privateRun && (who.caller.key || (who.caller.entry !== "app" && who.caller.entry !== "public_app"))) {
       record(who.caller, action, parsed.data, false);
@@ -206,6 +219,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
     }
     const subject = { ...subjectTarget, ...(typeof button === "string" && { fields: [button] }) };
     const verdict = accessRules.can(who.caller, action, subject);
+    const retention = action === "system.space_to_free" || action === "system.free_up_space";
     const needsSession =
       privateRun ||
       subjectTarget.mainLogin ||
@@ -214,8 +228,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
       button === "accept_explanation" ||
       button === "fix_failure" ||
       action.startsWith("system.backup") ||
-      action === "system.space_to_free" ||
-      action === "system.free_up_space" ||
+      retention ||
       action.startsWith("notification.") ||
       action.startsWith("chat.") ||
       (action === "agent.sign_in" && "main" in (parsed.data as object)) ||
@@ -227,7 +240,9 @@ export const makeDoor: Make<Door> = (ports, all) => {
       action === "pipeline.proposals" ||
       action === "pipeline.decide_proposal" ||
       (action === "pipeline.proposal" && !who.caller.key);
-    if (verdict === "yes" && (!needsSession || (who.session && !who.caller.key))) return ok(parsed.data);
+    if (review && who.caller.entry === "main_agent" && (verdict === "needs_button" || verdict === "needs_button_in_app")) return ok(parsed.data);
+    const mainRead = who.caller.entry === "main_agent" && READS.includes(action) && (!action.startsWith("notification.") || action === "notification.webhook_list" || action === "notification.status");
+    if (verdict === "yes" && (!needsSession || mainRead || ((who.session || (!retention && who.chatApproved)) && !who.caller.key))) return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
     if (key && accessRules.can({ ...who.caller, key: { ...key, projects: "all", pipelines: undefined } }, action, subject) === "yes") return beyondKey();
@@ -239,7 +254,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
     const cookie = who.session;
     const csrf = cookie ? store.read((tx) => tx.table("sessions").get(sessionId(cookie))?.csrf) : undefined;
     const own = ofSession(services, ports, cookie, csrf ?? "");
-    const module = own[action] ? own : moduleOf(services, action);
+    const webhooks = action.startsWith("notification.webhook_") && (who.chatApproved || who.caller?.entry === "main_agent") ? webhookHandlers(ports, undefined, true) : undefined;
+    const module: Partial<Handlers> | undefined = webhooks ?? (own[action] ? own : moduleOf(services, action));
     const caller: Caller = who.caller ?? { actor: { service: "app", id: "visitor" }, entry: who.listener === "public_app" ? "public_app" : "app" };
     return (await module?.[action]?.(caller, input, request)) ?? refuse("unavailable", "This isn't available yet.");
   }
@@ -256,7 +272,8 @@ export const makeDoor: Make<Door> = (ports, all) => {
     const before =
       running.get(id) ??
       store.change((tx) => {
-        for (const row of tx.table("requests").find()) if (row.at <= clock.now() - DAY) tx.table("requests").remove(row.id);
+        // A claimed chat card may still be recovering a completed request. Never turn that receipt into a new write.
+        for (const row of tx.table("requests").find()) if (row.at <= clock.now() - DAY && !(who.chatApproved && row.id === id)) tx.table("requests").remove(row.id);
         const row = tx.table("requests").get(id);
         return row && { action: row.action, answer: row.answer };
       });
@@ -331,6 +348,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
   }
 
   return {
+    review: (who, action, input) => check(who, action, input, true),
     async handle(who, action, input, request) {
       const checked = check(who, action, input);
       if (!checked.ok) return checked;
@@ -340,7 +358,7 @@ export const makeDoor: Make<Door> = (ports, all) => {
       if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
       if (!request) return refuse("invalid", "This request has no id.");
       // Opening a review may queue a check, but its provider text must never enter request history.
-      if (action === "chat.send" || action === "chat.open" || action === "chat.pending" || action === "chat.delete") {
+      if (action === "chat.send" || action === "chat.open" || action === "chat.pending" || action === "chat.delete" || action === "chat.decide_proposal" || action === "chat.answer_owner") {
         const answer = await call(who, action, checked.value, request);
         if (who.caller) record(who.caller, action, checked.value, answer.ok);
         return answer;

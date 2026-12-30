@@ -144,12 +144,16 @@ function conversation(options: StartOptions): AgentSession {
       if (part.thinking) once("thinking", part.thinking, { ...child, result: short(part.thinking) });
     } else if (part.type === "tool_use" && part.id && part.name) {
       const mine = ownTool !== undefined && part.name.startsWith(ownTool);
-      const remember = mine && part.name !== `${ownTool}ask_human`;
+      const tool = mine ? part.name.slice(ownTool?.length) : part.name;
+      const runvo = mine && tool.startsWith("runvo_");
+      const remember = mine && !runvo && tool !== "ask_human" && tool !== "ask_owner";
       const about = remember
         ? { kind: "memory" as const, title: part.name.slice(ownTool?.length) }
-        : mine
-          ? { kind: "question" as const, title: describeCall("question", part.input).title }
-          : describeCall(part.name, part.input);
+        : runvo
+          ? { kind: "mcp_call" as const, title: tool }
+          : mine
+            ? { kind: "question" as const, title: describeCall("question", part.input).title }
+            : describeCall(part.name, part.input);
       const activity: Activity = { id: part.id, ...child, ...about, status: "running", begin: Date.now(), ...(!remember && { input: short(part.input) }) };
       (mine ? turn.ours : turn.calls).set(part.id, { activity, open: true });
       show(activity);

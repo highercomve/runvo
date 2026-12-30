@@ -5,7 +5,7 @@ import type { Handles, Make } from "../interfaces";
 import { projectOf, unfinished } from "../projects";
 import { byOwner, startKeyOf, startRun } from "../starts/request";
 import { changeAddress, wasMerged } from "./idea-links";
-import { allowed, audit, denied, memoryView } from "./index";
+import { allowed, audit, denied, memoryView, visibleMemory } from "./index";
 
 function ideaOf(tx: ReadTx, id: KnowledgeId) {
   const item = tx.table("knowledge_items").get(id);
@@ -27,7 +27,7 @@ function removedFiles(tx: ReadTx, run: Row<"runs">): boolean {
     });
 }
 
-function view(tx: ReadTx, item: Row<"knowledge_items">): Idea {
+function view(tx: ReadTx, item: Row<"knowledge_items">, main: boolean): Idea {
   const runs = tx
     .table("idea_runs")
     .find({ item_id: item.id })
@@ -35,8 +35,8 @@ function view(tx: ReadTx, item: Row<"knowledge_items">): Idea {
       const saved = tx.table("runs").get(run_id);
       const edits = new Map(change_edits);
       const changes = (published_refs ?? []).map((published) => ({ published, url: edits.get(published) ?? published }));
-      const shown: Idea["runs"][number]["changes"] = changes.map((change) => ({ ...change, merged: wasMerged(tx, change.url) }));
-      if (change_ref) shown.push({ url: change_ref, merged: wasMerged(tx, change_ref) });
+      const shown: Idea["runs"][number]["changes"] = main && saved?.trust !== "trusted" ? [] : changes.map((change) => ({ ...change, merged: wasMerged(tx, change.url) }));
+      if (change_ref && (!main || saved?.trust === "trusted")) shown.push({ url: change_ref, merged: wasMerged(tx, change_ref) });
       const removed = !saved || saved.facts.spaceReleasedAt !== undefined || saved.spaceFreedAt !== undefined || removedFiles(tx, saved);
       return { id: run_id, state: saved?.state, removed, changes: shown };
     });
@@ -45,7 +45,7 @@ function view(tx: ReadTx, item: Row<"knowledge_items">): Idea {
   else if (item.state === "rejected") column = "rejected";
   else if (item.done_at !== undefined) column = "done";
   else if (runs.some(({ state, changes }) => changes.length > 0 || (state && unfinished(state)))) column = "building";
-  return { ...memoryView(tx, item), column, doneAt: item.done_at, runs };
+  return { ...memoryView(tx, item, main), column, doneAt: item.done_at, runs };
 }
 
 export function ideaAnswers(tx: ReadTx, id: KnowledgeId, limit?: number) {
@@ -67,8 +67,8 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = ({ store
         tx
           .table("knowledge_items")
           .find({ project_id: project, kind: "idea" })
-          .filter((item) => item.state !== "retired" && !tx.table("knowledge_proposals").get(item.id))
-          .map((item) => view(tx, item)),
+          .filter((item) => item.state !== "retired" && visibleMemory(who, item) && !tx.table("knowledge_proposals").get(item.id))
+          .map((item) => view(tx, item, who.entry === "main_agent")),
       );
     });
   },

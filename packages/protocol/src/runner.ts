@@ -200,7 +200,7 @@ export const launchSpec = z
         !!spec.conversation &&
         spec.owner === "main/" + spec.conversation &&
         !!spec.agent?.main &&
-        (spec.agent.agent === "claude" || spec.agent.agent === "codex") &&
+        (spec.agent.agent === "claude" || spec.agent.agent === "codex" || spec.agent.agent === "agy") &&
         spec.agent.permissions === "allow" &&
         !spec.agent.knowledge &&
         !spec.agent.knowledgeNotes &&

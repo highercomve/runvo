@@ -21,8 +21,8 @@ const IN_LIST = 200;
 type Run = Row<"runs">;
 
 export function runLineFor(who: Caller, tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
-  const line = runLine(tx, run, vault, knownHolders);
-  if (run.trust !== "untrusted" || canReadOutside(who)) return line;
+  const line = runLine(tx, run, vault, knownHolders, undefined, who.entry === "main_agent");
+  if (who.entry === "main_agent" ? run.trust === "trusted" : run.trust !== "untrusted" || canReadOutside(who)) return line;
   const { title: _title, waitingFor: _waiting, ...state } = line;
   return { ...state, progress: line.progress.map(({ name, state }) => ({ name, state })) };
 }
@@ -82,12 +82,12 @@ function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[
 
 const stateOf = (attempt: Attempt | undefined): StepView["state"] => (!attempt || attempt.state === "pending" ? "waiting" : attempt.state);
 
-export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>, mask?: (text: string) => string): RunLine {
+export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>, mask?: (text: string) => string, main = false): RunLine {
   const { id, project, pipeline, facts, state, by, begin, end, trust } = run;
   const executions = unfinished(state) ? tx.table("executions").find({ run: id }) : [];
   const asks = unfinished(state) ? tx.table("asks").find({ run: id, state: "open" }) : [];
   const startedBy = formatStartedBy(tx, by, begin);
-  const waitingFor = waitingForOf(tx, run, vault, knownHolders);
+  const waitingFor = waitingForOf(tx, run, vault, knownHolders, main);
   const title = titleOf(facts, (text) => (mask ?? maskRunText(tx, vault, id))(text));
   return {
     id,

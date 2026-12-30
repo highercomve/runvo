@@ -1,4 +1,4 @@
-import type { PipelineId, ProjectId, Result, UserId } from "./base";
+import type { ConversationId, PipelineId, ProjectId, Result, RunId, UserId } from "./base";
 import type { Compiled } from "./pipeline";
 import type { Actor } from "./runs";
 
@@ -127,6 +127,8 @@ export type Action =
   | "chat.open"
   | "chat.send"
   | "chat.stop_turn"
+  | "chat.without_asking"
+  | "chat.answer_owner"
   | "chat.decide_proposal"
   | "notification.webhook_list"
   | "notification.webhook_save"
@@ -174,7 +176,7 @@ export type AuditAction = Action | "person.reset_password" | "knowledge.suggest"
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
 /** The scope of a CLI key, carried on the caller when authenticated by `Authorization: Bearer`. */
 export type KeyScope = { id: string; name: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; pipelines?: PipelineId[]; propose?: boolean };
-export type Caller = { actor: Actor; entry: Entry; key?: KeyScope };
+export type Caller = { actor: Actor; entry: Entry; key?: KeyScope; chatStart?: ConversationId; chatStops?: RunId[] };
 export type Verdict = "yes" | "needs_button" | "needs_button_in_app" | "no";
 export type Subject = { pipeline?: PipelineId; project?: ProjectId; owner?: UserId; fields?: string[]; trust?: Trust };
 /** Every action needs a line. An entry that isn't named in it gets "no". */

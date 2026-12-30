@@ -22,6 +22,7 @@ export const PauseContext = createContext<{
   locked?: string;
   standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
   onOpenGoLive?: () => void;
+  openChatCards?: number;
   onOpenChat?: () => void;
   onOpenInbox?: () => void;
   openAsks?: number;
@@ -268,7 +269,7 @@ export function PageShell({
             <div className="hidden sm:flex items-center gap-2">
               {pause.onOpenChat ? (
                 <button type="button" className="btn text-sm min-h-[36px]" onClick={pause.onOpenChat}>
-                  Chat
+                  Chat{pause.openChatCards ? ` (${pause.openChatCards})` : ""}
                 </button>
               ) : null}
               {pause.onOpenAgents ? (
@@ -316,7 +317,7 @@ export function PageShell({
           >
             {pause.onOpenChat ? (
               <button type="button" className="btn text-sm min-h-11" onClick={pause.onOpenChat}>
-                Chat
+                Chat{pause.openChatCards ? ` (${pause.openChatCards})` : ""}
               </button>
             ) : null}
             {pause.onOpenAgents ? (

@@ -547,3 +547,51 @@ test("the beginning of a credential isn't written down while the main agent's an
   const said = at.events().flatMap((event) => (event.is === "activity" && event.activity.kind === "message" ? [event.activity.result] : []));
   expect(said).toEqual(["It is ", "It is ***."]);
 });
+
+test("the main MCP server forwards an active turn's call and returns the server reply", async () => {
+  const at = lab({ main: true });
+  at.start();
+  const server = await line(at.folder);
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, "ask.ts"), `runvo-lab-${at.folder}`, "--main"], { stdin: "pipe", stdout: "pipe" });
+  const reader = child.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
+  const call = (id: number, method: string, params?: object) => {
+    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    child.stdin.flush();
+  };
+  const result = async () => JSON.parse((await reader.next()).value ?? "null").result;
+  const params = { name: "runvo_overview", arguments: {} };
+  try {
+    call(1, "tools/list");
+    expect((await result()).tools.map(({ name }: { name: string }) => name)).toEqual(["runvo_overview", "runvo_find", "runvo_read", "runvo_change", "ask_owner"]);
+    call(2, "tools/call", params);
+    expect(await result()).toMatchObject({ isError: true });
+    expect(server.main).toHaveLength(0);
+    expect(await server.ask({ do: "message", text: "until carry-on" }, "owner-message")).toEqual(done);
+    call(3, "tools/call", params);
+    await until("the authenticated server receives the tool call", () => server.main.length === 1);
+    const request = server.main[0];
+    expect(request).toMatchObject({ tool: "runvo_overview", message: "owner-message", args: {} });
+    if (!request) throw new Error("No tool call reached the server.");
+    server.replyMain({ id: request.id, sent: true, text: "There are 2 pipelines." });
+    expect(await result()).toEqual({ content: [{ type: "text", text: "There are 2 pipelines." }], isError: false });
+  } finally {
+    child.stdin.end();
+    await child.exited;
+  }
+});
+
+test.each(["claude", "codex", "agy"] as const)("%s discovers Runvo and shows the MCP call and its arguments", async (agent) => {
+  const at = lab({ main: true, agent });
+  at.start();
+  const server = await line(at.folder);
+  const args = { words: "start.now" };
+  const text = `mcp ${JSON.stringify({ name: "runvo_find", arguments: args })}`;
+  expect(await server.ask({ do: "message", text }, "owner-message")).toEqual(done);
+  await until("the CLI calls its configured Runvo server", () => server.main.length === 1);
+  const request = server.main[0];
+  if (!request) throw new Error("No Runvo call.");
+  expect(request).toMatchObject({ tool: "runvo_find", args, message: "owner-message" });
+  server.replyMain({ id: request.id, sent: true, text: "Found start.now." });
+  await until("the CLI reports the result", () => at.events().some((event) => event.is === "activity" && event.activity.kind === "mcp_call" && event.activity.status === "done"));
+  expect(at.events()).toContainEqual(expect.objectContaining({ is: "activity", activity: expect.objectContaining({ kind: "mcp_call", title: "runvo_find", input: args }) }));
+});

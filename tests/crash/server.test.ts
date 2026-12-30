@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PipelineId, Point, RunId } from "@runvo/core";
+import { id, type PipelineId, type Point, type RunId } from "@runvo/core";
 import { closeOpenLabs, docker, HELPER, labs, until, value } from "./lab";
 import { WebLab, waitForRelease } from "./web-lab";
 
@@ -348,6 +349,47 @@ row("row 40 · lost start confirmation repeats the same request and creates one 
   const writes = lab.writes.filter(({ path }) => path === "/api/start.now");
   expect(writes.length).toBeGreaterThan(1);
   expect(new Set(writes.map(({ request }) => request)).size).toBe(1);
+  expect(lab.startsOf(run, "script")).toHaveLength(1);
+});
+
+row("row 40 · a lost chat-card approval creates one run", async (lab) => {
+  const pipeline = await lab.pipeline(step("script", "echo once"));
+  const conversation = await lab.call("chat.open", { kind: "normal" });
+  const card = id<"proposal">().parse(Bun.randomUUIDv7());
+  const db = new Database(join(lab.env.RUNVO_APP_DIR, "app.db"));
+  try {
+    // Start at the approval boundary. The shim and chat tests cover how the proposal is staged.
+    const basis = createHash("sha256")
+      .update(JSON.stringify([1, null, null, null]))
+      .digest("hex");
+    db.run("INSERT INTO chat_cards (id, body) VALUES (?, ?)", [
+      card,
+      JSON.stringify({
+        id: card,
+        conversation: conversation.id,
+        message: "review",
+        delivery: "review",
+        at: Date.now(),
+        state: "open",
+        operation: "start.now",
+        input: { pipeline, version: 1, inputs: {} },
+        shown: "Start C1, version 1.\nInputs:\n{}",
+        basis,
+      }),
+    ]);
+  } finally {
+    db.close();
+  }
+  const press = { id: card, approve: true, basis: card };
+  lab.arm("server", "server.start_saved");
+  const approving = lab.client.call("chat.decide_proposal", press).catch(() => undefined);
+  await killed(lab, "server.start_saved");
+  await lab.server();
+  await approving;
+  await lab.call("chat.decide_proposal", press);
+  const run = await runOf(lab, pipeline);
+  await lab.step(run, "script", "succeeded");
+  await until("the chat card to recover", async () => (await lab.call("chat.get", { id: conversation.id })).cards?.find((entry) => entry.id === card && entry.state === "done"));
   expect(lab.startsOf(run, "script")).toHaveLength(1);
 });
 

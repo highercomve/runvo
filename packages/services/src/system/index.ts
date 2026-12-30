@@ -273,6 +273,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
       });
       const signedIn = "user" in who.actor;
       const status: Operations["system.status"]["out"] = { version: VERSION, api: API, needsSetUp, signedIn, problems: [], recoveryConfirmed: false };
+      if (who.entry === "main_agent" && "service" in who.actor && who.actor.setUpBy === store.read(ownerOf)?.id && who.actor.setUpBy) {
+        const paused = pause(pauseId(), clock.now());
+        return ok({ ...status, signedIn: true, ...(paused && { paused }), locked: locked() });
+      }
       // A stranger learns nothing about the state of the app.
       if (!signedIn) return ok(status);
       const paused = pause(pauseId(), clock.now());
@@ -285,8 +289,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         return countStoppingStatus(tx, record);
       });
       const backupProblem = !who.key && !sb ? backups.problem() : undefined;
+      const openChatCards = !who.key && (who.entry === "app" || who.entry === "public_app") ? all().chat.openCount() : 0;
       return ok({
         ...status,
+        ...(openChatCards && { openChatCards }),
         ...(backupProblem && { backupProblem }),
         ...(!who.key && !sb && why === undefined && backups.needsZone() && { backupTimeZoneNeeded: true }),
         ...(updating && { updating: true as const }),

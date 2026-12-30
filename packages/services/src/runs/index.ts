@@ -182,7 +182,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           const { project, pipeline, state, begin, end, trust } = row;
           const { name } = row.facts.compiled.pipeline;
           const steps = row.facts.attempts.map(({ step, state }) => ({ name: step, state }));
-          return ok({ run: { id, project, pipeline, state, begin, end, trust, name, steps }, questions: [], needsOwner, hidden: true });
+          return ok({ run: { id, project, pipeline, state, begin, end, trust, name, steps, basis: String(row.facts.basis) }, questions: [], needsOwner, hidden: true });
         }
         const mask = maskRunText(tx, ports.vault, id);
         const questions = open.map(({ id, step, kind, title, text, choices, until }) => ({ id, step, kind, title: mask(title), text: mask(text), choices: choices?.map(mask), until }));
@@ -408,9 +408,11 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     async "run.given"(_who, input) {
       return store.read((tx) => stepGiven(tx, ports.vault, input));
     },
-    async "run.files"(_who, { id }) {
+    async "run.files"(who, { id }) {
       return store.read((tx) => {
-        if (!tx.table("runs").get(id)) return missing();
+        const row = tx.table("runs").get(id);
+        if (!row) return missing();
+        if (who.entry === "main_agent" && row.trust !== "trusted") return ok([]);
         const kept = tx
           .table("artifacts")
           .find({ run: id })

@@ -12,10 +12,11 @@ import { providerOfStart } from "../triggers/provider";
 export const startKeyOf = (what: "page" | "again" | "idea", { key }: Caller, request: RequestId): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
 
 /** A start by the person who asks, with nobody else's code or text. A key is a program and no tap: a pause refuses it. */
-export const byOwner = ({ actor, key }: Caller): Pick<StartRequest, "by" | "origin" | "tapped"> => ({
-  by: actor,
+export const byOwner = ({ actor, key, chatStart, chatStops }: Caller): Pick<StartRequest, "by" | "origin" | "tapped" | "chatStops"> => ({
+  by: chatStart && "user" in actor ? { service: "main_agent", id: chatStart, setUpBy: actor.user } : actor,
   origin: { starter: "user" in actor ? "owner" : "authenticated", code: { none: true }, text: [] },
-  tapped: !key,
+  tapped: !key && !chatStart,
+  chatStops,
 });
 
 export function recordTriggerTrust(tx: Tx, clock: Clock, row: Pick<Row<"start_requests">, "by" | "httpTrigger" | "runTrigger">, allowed: boolean): void {
@@ -135,6 +136,7 @@ export function startRun(
       state: "checking",
       repo: workspace.value.repo,
       ref: workspace.value.ref,
+      chatStops: start.chatStops,
       githubRepositoryId: eventCheckout?.repositoryId,
       ...(connectionName && connectionName !== "public" && connection?.ok && { connection: connectionName, connectionId: connection.value.id, connectionVersion: connection.value.version }),
       ...(!tapped && { untapped: true }),
