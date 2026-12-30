@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
+import { version } from "../../package.json";
 
 const distDir = join(import.meta.dir, "dist");
 const outDir = process.env.OUT_DIR ?? join(import.meta.dir, "screenshots");
@@ -186,7 +187,7 @@ const server = Bun.serve({
 
       if (action === "system.status") {
         return ok({
-          version: "0.1.0",
+          version,
           api: 1,
           needsSetUp,
           signedIn,

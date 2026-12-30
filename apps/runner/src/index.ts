@@ -3,9 +3,10 @@ import { dirname, join } from "node:path";
 import type { Problem } from "@runvo/core";
 import { openInstallation } from "@runvo/installation";
 import type { RunnerRequests } from "@runvo/protocol";
-import { AGENT_HOMES, LABEL, PROXY_SOCKET, RUNNER_SOCKET } from "@runvo/protocol";
+import { AGENT_HOMES, LABEL, PROXY_SOCKET, RUNNER_SOCKET, runningVersion } from "@runvo/protocol";
 import {
   agentFiles,
+  askVersions,
   connectProxy,
   journalProblem,
   makeContainers,
@@ -66,11 +67,12 @@ const settings: RunnerSettings = {
 
 const containers = makeContainers(settings, settings.helperImage);
 const installation = openInstallation(installationId);
-const locked = (why: string): RunnerRequests => {
+const build = runningVersion();
+const locked = (why: string): Omit<RunnerRequests, "versions"> => {
   console.error(`Locked: ${why}`);
   return makeLockedRunner(containers, why, settings.graceSeconds);
 };
-async function start(): Promise<RunnerRequests> {
+async function start(): Promise<Omit<RunnerRequests, "versions">> {
   for (const [volume, folder] of [
     ["runner", runnerFolder],
     ["files", settings.filesFolder],
@@ -127,5 +129,5 @@ process.once("SIGINT", shutdown);
 
 // Into a volume of another installation nothing is written, also no socket.
 const run = await installation.check("run", dirname(socket));
-if (run.ok) serving = await serve(socket, await start(), [Number(env.RUNVO_SERVER_USER ?? 2000)]);
+if (run.ok) serving = await serve(socket, { ...(await start()), versions: async () => ({ runner: build, ...(await askVersions(settings)) }) }, [Number(env.RUNVO_SERVER_USER ?? 2000)]);
 else locked(wordsOf(run));

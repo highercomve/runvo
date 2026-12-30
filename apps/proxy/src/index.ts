@@ -2,7 +2,7 @@ import { lookup } from "node:dns/promises";
 import { chmodSync, readFileSync, rmSync } from "node:fs";
 import { BlockList, connect, createServer, isIP, isIPv4, type Socket } from "node:net";
 import { gitLabHost, httpsHostname } from "@runvo/core";
-import { PROXY_PORT, PROXY_SOCKET, type ProxyHosts, type ProxyRule, proxyRule } from "@runvo/protocol";
+import { PROXY_PORT, PROXY_SOCKET, type ProxyHosts, type ProxyRule, proxyRule, runningVersion } from "@runvo/protocol";
 import { greeting, greetingLimit } from "./hello";
 
 const blocked = new BlockList();
@@ -76,6 +76,7 @@ function proxyServers() {
   }
   // A proxy that was killed leaves its socket behind.
   rmSync(PROXY_SOCKET, { force: true });
+  const build = runningVersion();
   const control = Bun.serve({
     unix: PROXY_SOCKET,
     async fetch(request) {
@@ -104,6 +105,7 @@ function proxyServers() {
           return new Response(null, { status: 204 });
         }
       }
+      if (request.method === "GET" && pathname === "/version") return Response.json(build);
       if (request.method === "DELETE" && /^\/rules\/[^/]+$/.test(pathname)) {
         const id = decodeURIComponent(pathname.slice(7));
         remove(id);

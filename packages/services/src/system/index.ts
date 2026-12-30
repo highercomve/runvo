@@ -8,10 +8,10 @@ import { freeUpSpace, spaceToFree } from "../retention";
 import { stopCheckingStarts } from "../starts/check";
 import { endToolCheck } from "../tools";
 import { toolImageCheckPrefix } from "../tools/definitions";
+import { aboutRunvo } from "./about";
 import { type BackupRuntimeOptions, beginBackupHold, isBackupHoldActive, type StandbyInfo, waitForRetention } from "./backup";
 import { scheduledBackups } from "./scheduled-backups";
 
-const VERSION = "0.1.0";
 const PAGE = 50;
 const MAX_PAUSE_HISTORY = 200;
 
@@ -140,7 +140,7 @@ export async function lockRunner({ store, backend }: Pick<Ports, "store" | "back
   if (reason !== undefined) await backend.lock(reason);
 }
 
-export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) => {
+export const makeSystem: Make<System> = ({ store, clock, backend, vault, about }, all) => {
   // Only this module writes these settings. Kept in memory, because others ask in the middle of their own transaction.
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
@@ -272,8 +272,8 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         return { needsSetUp: !ownerOf(tx) && !settings.get("owner_set_up"), updating: settings.get("update")?.value === true };
       });
       const signedIn = "user" in who.actor;
-      const status: Operations["system.status"]["out"] = { version: VERSION, api: API, needsSetUp, signedIn, problems: [], recoveryConfirmed: false };
-      // A stranger learns nothing about the state of the app.
+      const status: Operations["system.status"]["out"] = { version: signedIn ? (about?.build.version ?? "") : "", api: API, needsSetUp, signedIn, problems: [], recoveryConfirmed: false };
+      // A stranger learns nothing about the state of the app, nor its version.
       if (!signedIn) return ok(status);
       const paused = pause(pauseId(), clock.now());
       const why = locked();
@@ -298,6 +298,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault }, all) 
         ...(sb && { standby: { ...(sb.backupAt !== undefined && { backupAt: sb.backupAt }), originals: sb.originals, ...(sb.recoveryMissing && { recoveryMissing: true }) } }),
       });
     },
+    "system.about": aboutRunvo({ store, backend, about, clock }),
     async "system.pause"(who, { project, on, until, note }) {
       if (project) {
         const found = store.read((tx) => tx.table("projects").get(project));

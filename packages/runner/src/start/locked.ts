@@ -2,7 +2,7 @@ import { RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
 import type { RunnerContainers } from "./containers";
 
 /** Stands in for the runner when its database is missing or belongs to another installation: it stops everything of ours, starts nothing and writes nothing. */
-export function makeLockedRunner(containers: Pick<RunnerContainers, "list" | "look" | "signal" | "installations" | "releaseLive">, why: string, graceSeconds = 10): RunnerRequests {
+export function makeLockedRunner(containers: Pick<RunnerContainers, "list" | "look" | "signal" | "installations" | "releaseLive">, why: string, graceSeconds = 10): Omit<RunnerRequests, "versions"> {
   const killAt = new Map<string, number>();
   async function running(): Promise<string[]> {
     const facts = await Promise.all((await containers.list()).map(({ id }) => containers.look(id)));

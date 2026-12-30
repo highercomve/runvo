@@ -95,6 +95,8 @@ flowchart LR
 
 You can run more than one Runvo installation on the same Docker host. Each gets its own id, volumes, local port, and Tailscale name (`runvo`, `runvo-2`, and so on). Copying an installation folder and starting the copy is refused so two instances never share the same volumes.
 
+**About** under **Settings** on the overview shows which version of everything is running; `runvo version` shows the same on the command line.
+
 ## Back up and restore
 
 Open **Backups** from the overview to see the last attempt, disk space, and the command to restore each file. Runvo backs up daily at 04:00 in your time zone once you confirm a recovery key. Choose **Off**, **Daily**, or **Weekly on Monday**, or use **Back up now**. Runvo catches up once after downtime and skips writing another archive when the contents are the same.
@@ -211,6 +213,7 @@ runvo watch <run>
 runvo stop <run>
 runvo resume <run>
 runvo restart <run>
+runvo version
 ```
 
 Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` only stops watching; the run keeps going on the server.
@@ -241,7 +244,7 @@ git pull
 ./update
 ```
 
-Runvo builds the new images, waits for active work to finish, and holds new launches in the queue. Use `./update --stop-runs` to stop active work and proceed. You can also update a stopped installation.
+Runvo builds the new images, waits for active work to finish, and holds new launches in the queue. Use `./update --stop-runs` to stop active work and proceed. You can also update a stopped installation. Afterwards **About** shows the new version, its commit and the time of the update.
 
 When the databases need to change, Runvo enters maintenance and saves a backup in `backups/`. Confirm a key on the **Recovery key** page before updating. To proceed with an unsealed backup, use `./update --without-recovery-key`. A restore from that backup cannot recover saved secrets or verify the backup's authenticity.
 

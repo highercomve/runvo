@@ -154,6 +154,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "person.make_key": { name: "n", may: "read", projects: "all" },
   "person.revoke_key": { id: "k" },
   "system.status": {},
+  "system.about": {},
   "system.pause": { on: true },
   "system.stop_everything": {},
   "system.space_to_free": { id },

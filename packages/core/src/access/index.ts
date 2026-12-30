@@ -154,6 +154,8 @@ const table: AccessTable = {
   "person.make_key": owner,
   "person.revoke_key": owner,
   "system.status": { ...read, ...bots },
+  // Never at the public address: which versions run is only for the owner.
+  "system.about": { app: "yes", cli: "yes" },
   "system.pause": { ...button, ...bots },
   "system.stop_everything": { ...button, ...bots },
   "system.space_to_free": owner,
@@ -178,7 +180,7 @@ const small: Partial<Record<Action, string[]>> = {
 };
 
 /** What a key for chosen projects may do without naming one: these answers contain only its projects, or nothing of any project. */
-const FOR_ANY_KEY: readonly Action[] = ["project.list", "pipeline.list", "pipeline.examples", "run.list", "person.me", "system.status", "tool.names"];
+const FOR_ANY_KEY: readonly Action[] = ["project.list", "pipeline.list", "pipeline.examples", "run.list", "person.me", "system.status", "system.about", "tool.names"];
 
 // A person is the owner or nobody. A service acts only for the owner who set it up, and only from its own entry.
 function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {

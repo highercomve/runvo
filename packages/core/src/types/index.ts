@@ -13,3 +13,4 @@ export * from "./shell";
 export * from "./skills";
 
 export * from "./tools";
+export * from "./version";

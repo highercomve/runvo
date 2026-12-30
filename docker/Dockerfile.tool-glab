@@ -1,3 +1,4 @@
+ARG GLAB_VERSION=1.105.0
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS footer
 ARG TARGETARCH
 COPY tool-footer/main.go /src/main.go
@@ -5,7 +6,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -trimpath -ldflags="-
 
 FROM alpine:3.23 AS download
 ARG TARGETARCH
-ENV GLAB_VERSION=1.105.0
+ARG GLAB_VERSION
 RUN apk add --no-cache curl binutils && \
     case "$TARGETARCH" in \
       amd64) checksum=d8c92c640d7adf84c9dd01d1621fca45471fb61454f025c2fa3046dfc52d0d2f ;; \
@@ -17,8 +18,16 @@ RUN apk add --no-cache curl binutils && \
     echo "$checksum  /tmp/glab.tar.gz" | sha256sum -c - && \
     mkdir /tools && tar xzf /tmp/glab.tar.gz -C /tools --strip-components=1 bin/glab && \
     readelf -l /tools/glab > /tmp/glab.elf && ! grep -q INTERP /tmp/glab.elf
+RUN said="$(/tools/glab --version)" && test "$(printf '%s\n' "$said" | awk 'NR == 1 { print $3 }')" = "$GLAB_VERSION"
+
+FROM download AS stamp
+ARG RUNVO_BUILD="{}"
+RUN mkdir -p /app && printf '%s\n' "$RUNVO_BUILD" > /app/build.json
 
 FROM scratch
+ARG GLAB_VERSION
 COPY --from=download /tools /tools
 COPY --from=footer /footer /tools/footer/glab
-LABEL runvo.tool-footer="1"
+# The label is what the About page shows. The build stops if the program itself names another version.
+LABEL runvo.tool-footer="1" runvo.program-version="$GLAB_VERSION"
+COPY --from=stamp /app/build.json /app/build.json

@@ -1,4 +1,6 @@
 # The image "agent" for agy (Antigravity CLI): the CLI, common tools and our shim.
+# This version is the one that M0 and the driver were tested with.
+ARG CLI_VERSION=1.6.4
 FROM oven/bun:1.5.0-debian AS build
 WORKDIR /app
 COPY package.json bun.lock ./
@@ -10,9 +12,9 @@ RUN bun build --target=bun --outdir=/out --entry-naming=[name].js apps/shim/src/
  && bun build --target=bun --outfile=/out/agy-models.js packages/agents/src/agy/models.ts \
  && bun build --target=bun --outfile=/out/saved.js packages/agents/src/agy/saved.ts
 
-# This version is the one that M0 and the driver were tested with.
 FROM debian:trixie-slim AS agy
-ADD --checksum=sha256:67034c90fbd89a50bf474a1031c2aef8a4af9233ee9bab085a103636cd417ff0 https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_x64.tar.gz /agy.tar.gz
+ARG CLI_VERSION
+ADD --checksum=sha256:67034c90fbd89a50bf474a1031c2aef8a4af9233ee9bab085a103636cd417ff0 https://github.com/google-antigravity/antigravity-cli/releases/download/${CLI_VERSION}/agy_cli_linux_x64.tar.gz /agy.tar.gz
 RUN tar -xzf /agy.tar.gz -C /usr/local/bin --no-same-owner antigravity && mv /usr/local/bin/antigravity /usr/local/bin/agy
 
 FROM node:24-trixie-slim
@@ -22,11 +24,17 @@ RUN apt-get update \
 COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx
 COPY --from=agy /usr/local/bin/agy /usr/local/bin/agy
-RUN agy --version | grep -qF 1.6.4 && rm -rf /root/.gemini
+ARG CLI_VERSION
+RUN said="$(agy --version)" && test "$(printf '%s\n' "$said" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+[.][0-9]+/) { print $i; exit } }')" = "$CLI_VERSION" && rm -rf /root/.gemini
+# The label is what the About page shows. The build stops if the program itself names another version.
+LABEL runvo.program-version="$CLI_VERSION"
 RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
 # agy starts here and never in the project, whose hooks it would run (CONTRACTS 5).
 RUN install -d -m 0555 /opt/runvo/start
 COPY --from=build /out /opt/runvo
 WORKDIR /workspace
 # The shim starts as root and the CLI as user 1000. tini ends what loses its parent, and passes SIGTERM on. For a sign-in or a question to the CLI the runner replaces the entrypoint and the user.
+ARG RUNVO_BUILD="{}"
+RUN mkdir -p /app && printf '%s\n' "$RUNVO_BUILD" > /app/build.json
+
 ENTRYPOINT ["tini", "-s", "--", "bun", "/opt/runvo/index.js"]

@@ -132,6 +132,7 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
       },
     },
     { name: "inbox-empty", shows: "Inbox, all requests and suggestions cleared", path: "/inbox", ready: state("inbox-empty"), prepare: w.clearInbox },
+    { name: "about", shows: "Versions of everything that runs", path: "/about", ready: text("Claude Code") },
   ];
 }
 

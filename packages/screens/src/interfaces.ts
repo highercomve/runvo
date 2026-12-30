@@ -21,6 +21,8 @@ export interface Device {
     unsubscribe(): Promise<void>;
   };
   copy(text: string): Promise<void>;
+  /** The version of the desktop app around the page. */
+  desktopApp?: string;
   remember: { get(name: string): string | undefined; set(name: string, value: string): void };
 }
 

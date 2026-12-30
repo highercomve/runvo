@@ -20,7 +20,8 @@ const logs = fakeLogs();
 const backend = fakeBackend();
 const logins = fakeLogins(backend, realClock);
 const own: typeof backend = new Proxy(backend, { get: (target, name) => Reflect.get(logins.requests, name) ?? Reflect.get(target, name) });
-const services = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents });
+const about = { build: { version: "7.6.5" }, schema: 1, bun: "7.6.6", sqlite: "7.6.7", system: "Linux", processor: "x64" };
+const services = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents, about });
 /** Moves only the beats and time limits of the web layer. */
 const clock = fakeClock();
 const address = "http://localhost:8080";
@@ -72,6 +73,23 @@ test("a write needs the sign-in, the origin and the CSRF value", async () => {
   expect((await post("project.save", { name: "a" }, { [CSRF_HEADER]: "wrong" })).status).toBe(403);
   expect(await call("project.save", { name: "site" })).toMatchObject({ ok: true, value: { name: "site" } });
   expect(await (await get("/api/project.list")).json()).toMatchObject({ ok: true, value: [{ name: "site" }] });
+});
+
+test("only who is signed in, or a key that may read, learns the versions", async () => {
+  const { key } = (await call("person.make_key", { name: "Reader", may: "read", projects: [] })).value ?? (await call("person.make_key", { name: "Reader", may: "read", projects: "all" })).value;
+  for (const headers of [
+    { cookie, authorization: "" },
+    { cookie: "", authorization: `Bearer ${key}` },
+  ]) {
+    const response = await get("/api/system.about", headers);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ ok: true, value: { parts: { server: about.build }, schema: 1 } });
+  }
+  const refused = await get("/api/system.about", { cookie: "" });
+  expect(refused.status).toBe(401);
+  expect(refused.headers.get("cache-control")).toBe("no-store");
+  const seen = [refused, await get("/api/system.status", { cookie: "" }), await get("/", { cookie: "" }), await get("/about", { cookie: "" })];
+  for (const answer of seen) expect((await answer.text()) + JSON.stringify([...answer.headers])).not.toContain("7.6.");
 });
 
 test("what isn't built says so", async () => {

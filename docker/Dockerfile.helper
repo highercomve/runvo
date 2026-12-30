@@ -5,6 +5,9 @@ FROM oven/bun:1.5.0-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 # Create unprivileged user 1000 for helper tasks.
 RUN id -u bun >/dev/null 2>&1 || useradd --uid 1000 --create-home --shell /bin/sh bun
+ARG RUNVO_BUILD="{}"
+RUN mkdir -p /app && printf '%s\n' "$RUNVO_BUILD" > /app/build.json
+
 USER 1000:1000
 WORKDIR /work
 CMD ["bun", "--version"]

@@ -1,13 +1,14 @@
 // The program "server". `./setup` has made the database before.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { release, type } from "node:os";
 import { dirname, join } from "node:path";
 import { agentCatalog } from "@runvo/agents";
 import { connectRunner } from "@runvo/backend";
 import { gitlabCodeHost, telegramConnect, webhookHistory } from "@runvo/connectors";
-import { cleanupBackupTemps, openFiles, openLogs, openStore, openVault, storeProblem } from "@runvo/db";
+import { appVersion, cleanupBackupTemps, openFiles, openLogs, openStore, openVault, sqliteVersion, storeProblem } from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
-import { RUNNER_SOCKET } from "@runvo/protocol";
+import { RUNNER_SOCKET, runningVersion } from "@runvo/protocol";
 import { changed, makeServices, pollTelegram } from "@runvo/services";
 import { serveBackupSocket } from "./backup-socket";
 import { backupWorker } from "./backups";
@@ -90,6 +91,16 @@ if (wrong !== undefined) {
   await new Promise(() => {});
 }
 
+const { updatedAt, ...build } = runningVersion();
+const about = {
+  build,
+  schema: appVersion(join(data, "app.db")),
+  bun: Bun.version,
+  sqlite: sqliteVersion(),
+  system: `${type()} ${release()}`,
+  processor: process.arch,
+  ...(updatedAt !== undefined && { updatedAt }),
+};
 const store = openStore(join(data, "app.db"), installationId);
 cleanupBackupTemps(env("RUNVO_BACKUPS", join(data, "backups")));
 const files = openFiles(join(data, "files"));
@@ -114,6 +125,7 @@ const ports = {
   repositoryRecovery: process.env.NODE_ENV === "production",
   ...(process.env.RUNVO_FUNNEL_STATE && { publicHooksAddress: publicHooks.address }),
   agents: agentCatalog,
+  about,
   gitlab: gitlabCodeHost,
   webhookHistory,
   push: browserPush(),

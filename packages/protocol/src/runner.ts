@@ -231,6 +231,16 @@ export type SignInSpec = z.infer<typeof signInSpec>;
 
 export type PublishedWorkspace = { hash: string; lower?: c.FileId; reuse?: { key: string; bytes: number } | { from: c.FileId; installed?: true } };
 
+/** What runs beside the server. Images are asked for the label that their build checked. */
+export type RunnerVersions = {
+  runner: c.RunningBuild;
+  proxy: c.RunningBuild | { unknown: string };
+  agents: Record<string, c.Told>;
+  tools: Record<"gh" | "glab", { image?: string; version: c.Told }>;
+  docker: c.Told;
+  tailscale: c.Told;
+};
+
 /** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
 export interface RunnerRequests {
   launch(spec: LaunchSpec): Promise<
@@ -267,6 +277,8 @@ export interface RunnerRequests {
   claim_live(firstOriginal: string, originals: string[]): Promise<c.Result<{ container: string }>>;
   release_live(firstOriginal: string): Promise<null>;
   usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; gitlabTools?: true; toolFooters?: true; locked?: string }>;
+  /** Asks everything anew, for at most two seconds. A runner from before this request answers 404. */
+  versions(): Promise<RunnerVersions>;
   collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
   /** Files are safely on disk before this answers. */
   publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch, reuse?: Record<string, c.FileId>): Promise<c.Result<PublishedWorkspace>>;
@@ -314,6 +326,7 @@ export const runnerInputs = {
   claim_live: z.tuple([z.string().min(1), z.array(z.string().min(1))]),
   release_live: z.tuple([z.string().min(1)]),
   usage: z.tuple([]),
+  versions: z.tuple([]),
   collect: z.tuple([execution]),
   publish: z.tuple([execution, file, epoch, z.record(hash, file).optional()]),
   take_back: z.tuple([file, execution]),
