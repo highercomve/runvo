@@ -1,3 +1,7 @@
+import { equal } from "node:assert/strict";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
 type Broken = { law: string; before: string; after: string; test: string; matches: string };
 
 export const brokenRules: Broken[] = [
@@ -93,3 +97,22 @@ export const brokenRules: Broken[] = [
     matches: "seeded resumes of tolerated steps",
   },
 ];
+
+const sourceDir = resolve(import.meta.dir, "../../packages/core/src");
+
+/** Copies a folder of core with one text replaced, and returns the entry of the copy. The text must be there exactly once. */
+export async function brokenCopy(folder: "runs" | "queue", to: string, { law, before, after }: Pick<Broken, "law" | "before" | "after">) {
+  const names = (await readdir(join(sourceDir, folder))).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
+  const files = await Promise.all(names.map(async (name) => ({ name, text: await readFile(join(sourceDir, folder, name), "utf8") })));
+  equal(
+    files.reduce((found, { text }) => found + text.split(before).length - 1, 0),
+    1,
+    law,
+  );
+  await mkdir(to);
+  for (const { name, text } of files) {
+    const source = text.replace(before, after).replace(/"\.\.\/(\w+)"/g, (_, other: string) => JSON.stringify(join(sourceDir, other, "index.ts")));
+    await writeFile(join(to, name), source);
+  }
+  return join(to, "index.ts");
+}
