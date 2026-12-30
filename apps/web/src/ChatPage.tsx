@@ -1,12 +1,12 @@
 import type { Client } from "@runvo/client";
 import type { ConversationId, RunId } from "@runvo/core";
-import { agentName, chatDraftName, chatTitle, openChat, words } from "@runvo/screens";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AskCard } from "./AskCard";
+import { agentName, chatDraftName, chatTitle, chatTranscript, openChat } from "@runvo/screens";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChatBox } from "./ChatBox";
 import { ChatCard } from "./ChatCard";
 import { Icon } from "./ChatFiles";
 import { AgentMark, ChatNotes } from "./ChatModelMenu";
+import { ChatRunAsk, ChatRunBar, ChatRunLine } from "./ChatRuns";
 import { ChatTitle } from "./ChatTitle";
 import { Announcer, Background, ChatTurn, type TurnActions } from "./ChatTurn";
 import { PageShell, ProblemsList } from "./components";
@@ -14,13 +14,23 @@ import { browserDevice } from "./device";
 import { SecretCard } from "./SecretCard";
 import { useScreen } from "./useScreen";
 
+const NEAR_NEWEST = 48;
+
 /** What stands at the upper edge of the messages, so that it can stay there. */
-function anchorOf(log: HTMLElement): { element: Element; top: number } | undefined {
+function anchorsOf(log: HTMLElement): { element: Element; top: number }[] {
   const { left, top, width } = log.getBoundingClientRect();
+  const transcript = log.firstElementChild;
+  if (!transcript) return [];
+  const position = (element: Element) => ({ element, top: element.getBoundingClientRect().top - top });
   for (const below of [8, 32, 64]) {
     const element = document.elementFromPoint(left + Math.min(width / 2, 200), top + below);
-    if (element && log.contains(element) && !element.contains(log.firstElementChild)) return { element, top: element.getBoundingClientRect().top };
+    if (!element || element === transcript || !transcript.contains(element)) continue;
+    let entry = element;
+    while (entry.parentElement && entry.parentElement !== transcript) entry = entry.parentElement;
+    return [position(element), ...(entry.nextElementSibling ? [position(entry.nextElementSibling)] : []), position(entry)];
   }
+  const element = [...transcript.children].find((child) => child.getBoundingClientRect().bottom > top);
+  return element ? [position(element)] : [];
 }
 
 function threadGroup(at?: number) {
@@ -31,8 +41,8 @@ function threadGroup(at?: number) {
   return at !== undefined && at >= today.getTime() ? "Yesterday" : "Earlier";
 }
 
-type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onRun(id: RunId): void };
-export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
+type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onRun(id: RunId): void; appLink(href: string): boolean };
+export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) {
   const { screen, state } = useScreen(() => openChat(client, id), [client, id]);
   const [threads, setThreads] = useState(() => window.matchMedia("(min-width: 640px)").matches);
   const [searching, setSearching] = useState(false);
@@ -46,9 +56,11 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const lastBottom = useRef<number | undefined>(undefined);
+  /** Where the messages began on the screen. The rows above them can come back when the last run ends. */
+  const lastTop = useRef(0);
   const lastMessages = useRef<unknown>(undefined);
   const page = useRef<HTMLDivElement>(null);
-  const anchor = useRef<ReturnType<typeof anchorOf>>(undefined);
+  const anchors = useRef<ReturnType<typeof anchorsOf>>([]);
   /** Whether the person is further up, and whether something came since. */
   const [away, setAway] = useState<"no" | "yes" | "news">("no");
   const actions = useMemo(
@@ -61,18 +73,25 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   );
   const selected = state?.conversation;
   const conversation = selected?.is === "ready" ? selected.value : undefined;
-  // What waits stands at the box.
-  const messages = conversation?.messages.filter(({ state }) => state !== "waiting") ?? [];
-  const messageIds = new Set(messages.map(({ id }) => id));
-  const secretPlacement = new Map(
-    conversation?.secretCards?.map(({ id, message, at }) => [
-      id,
-      message ? (messageIds.has(message) ? message : undefined) : messages.find((item) => at !== undefined && (item.at > at || (item.at === at && item.id > id)))?.id,
-    ]),
+  const transcript = useMemo(() => chatTranscript(conversation ?? { messages: [] }), [conversation]);
+  const draw = useCallback(
+    (entry: (typeof transcript.unplaced)[number]) => {
+      switch (entry.is) {
+        case "card":
+          return entry.replaced ? null : <ChatCard key={entry.card.id} card={entry.card} client={client} />;
+        case "secret":
+          return <SecretCard key={entry.card.id} card={entry.card} client={client} />;
+        case "run":
+          return <ChatRunLine key={entry.run.id} run={entry.run} asks={entry.asks} client={client} onRun={onRun} />;
+        case "ask":
+          return <ChatRunAsk key={entry.ask.id} ask={entry.ask} client={client} onRun={onRun} />;
+      }
+    },
+    [client, onRun],
   );
   const allThreads = state?.conversations;
   const list = query.trim() ? results?.conversations : allThreads;
-  const last = messages.at(-1);
+  const last = transcript.turns.at(-1)?.message;
   const quota = last?.quota && last.model ? { ...last.quota, agent: last.model.agent } : undefined;
   const begin = () => {
     if (id) onOpen();
@@ -115,17 +134,28 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
     if (!el || !conversation) return;
     const bottom = el.scrollHeight - el.clientHeight;
     const previous = lastBottom.current;
-    if (follow.current && previous !== undefined && el.scrollTop < Math.min(previous, bottom) - 48) follow.current = false;
-    if (follow.current) el.scrollTop = el.scrollHeight;
-    else {
+    if (follow.current && previous !== undefined && el.scrollTop < Math.min(previous, bottom) - NEAR_NEWEST) follow.current = false;
+    if (follow.current) {
+      el.style.removeProperty("--chat-reading-space");
+      el.scrollTop = el.scrollHeight;
+    } else {
       // Not every browser keeps the place by itself when something above it folds.
-      const kept = anchor.current;
-      if (kept?.element.isConnected) el.scrollTop += kept.element.getBoundingClientRect().top - kept.top;
-      anchor.current = anchorOf(el);
+      const kept = anchors.current.find(({ element }) => element.isConnected);
+      if (kept) {
+        const top = el.scrollTop + kept.element.getBoundingClientRect().top - lastTop.current - kept.top;
+        const space = Number.parseFloat(el.style.getPropertyValue("--chat-reading-space")) || 0;
+        // When the bar shrinks, the larger viewport can put the reading position past the new scroll limit.
+        const needed = Math.ceil(top - bottom + space) + NEAR_NEWEST;
+        if (needed > 0) el.style.setProperty("--chat-reading-space", `${needed}px`);
+        else if (space) el.style.removeProperty("--chat-reading-space");
+        el.scrollTop = top;
+      }
+      anchors.current = anchorsOf(el);
       // The messages stay the same object while nothing in them changed.
       if (previous !== undefined && lastMessages.current !== conversation.messages) setAway("news");
     }
-    lastBottom.current = bottom;
+    lastBottom.current = el.scrollHeight - el.clientHeight;
+    lastTop.current = el.getBoundingClientRect().top;
     lastMessages.current = conversation.messages;
   }, [conversation]);
   const shown = conversation !== undefined;
@@ -134,6 +164,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
     if (!shown || !el) return;
     // The box below grows with its text, its files and the messages that wait.
     const watch = new ResizeObserver(() => {
+      lastTop.current = el.getBoundingClientRect().top;
       if (follow.current) el.scrollTop = el.scrollHeight;
     });
     watch.observe(el);
@@ -151,7 +182,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
       const el = scroller.current;
       if (el && follow.current) el.scrollTop = el.scrollHeight;
       // A larger window can show the end without any scrolling.
-      if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 48) setAway("no");
+      if (el && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_NEWEST) setAway("no");
     };
     viewport.addEventListener("resize", resize);
     const watch = new ResizeObserver(resize);
@@ -162,6 +193,30 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
       watch.disconnect();
     };
   }, []);
+  /** In a very low view the rows above the messages step aside, see styles.css. */
+  const makeRoom = useCallback((on = true) => void page.current?.closest(".chat-shell")?.toggleAttribute("data-chat-room", on), []);
+  useEffect(() => {
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const inside = (target: EventTarget | null) => target instanceof Element && !!target.closest(".chat-conversation");
+    const focus = ({ target }: FocusEvent) => {
+      clearTimeout(later);
+      if (!inside(target)) makeRoom(false);
+      // A field, or somebody who uses the keyboard. A button that was pressed changes nothing.
+      else if (target instanceof Element && target.matches(":focus-visible")) makeRoom();
+    };
+    // After the press: Safari's buttons don't take the focus, and nothing may move before the click.
+    const blur = () => {
+      clearTimeout(later);
+      later = setTimeout(() => !inside(document.activeElement) && makeRoom(false), 400);
+    };
+    document.addEventListener("focusin", focus);
+    document.addEventListener("focusout", blur);
+    return () => {
+      clearTimeout(later);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("focusout", blur);
+    };
+  }, [makeRoom]);
   const toEnd = () => {
     follow.current = true;
     lastBottom.current = undefined;
@@ -171,8 +226,13 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const look = () => {
     const el = scroller.current;
     if (!el) return;
-    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-    anchor.current = follow.current ? undefined : anchorOf(el);
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_NEWEST;
+    if (follow.current && el.style.getPropertyValue("--chat-reading-space")) {
+      el.style.removeProperty("--chat-reading-space");
+      el.scrollTop = el.scrollHeight;
+    }
+    anchors.current = follow.current ? [] : anchorsOf(el);
+    lastTop.current = el.getBoundingClientRect().top;
     setAway((before) => (follow.current ? "no" : before === "no" ? "yes" : before));
   };
   const toNewest = () => {
@@ -180,8 +240,9 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
     if (!el) return;
     follow.current = true;
     setAway("no");
+    if (!page.current?.querySelector(".chat-draft:focus")) el.focus({ preventScroll: true });
+    el.style.removeProperty("--chat-reading-space");
     el.scrollTop = el.scrollHeight;
-    el.focus({ preventScroll: true });
   };
   return (
     <PageShell onHome={onHome} wide chat>
@@ -283,7 +344,14 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
               </>
             ) : null}
           </nav>
-          <section className="chat-conversation" aria-label="Open conversation">
+          <section
+            className="chat-conversation"
+            aria-label="Open conversation"
+            onMouseDown={(event) => {
+              // Keep the keyboard and layout in place until the button activates.
+              if (event.target instanceof Element && event.target.closest(".chat-newest") && event.currentTarget.querySelector(".chat-draft:focus")) event.preventDefault();
+            }}
+          >
             {selected?.is === "failed" ? <ProblemsList problems={selected.problems} /> : null}
             {conversation ? (
               <>
@@ -330,62 +398,26 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                   >
                     <div className="chat-transcript">
                       {conversation.restored ? <p className="text-sm text-[var(--muted)]">The saved agent session was unavailable. The agent uses the conversation record.</p> : null}
-                      {messages.map((message, place) => (
+                      {transcript.unplaced.map(draw)}
+                      {transcript.turns.map(({ message, before, entries, atCall, hidePrompt, keepText }, place) => (
                         <Fragment key={message.id}>
-                          {conversation.secretCards
-                            ?.filter((card) => !card.message && secretPlacement.get(card.id) === message.id)
-                            .map((card) => (
-                              <SecretCard key={card.id} client={client} card={card} />
-                            ))}
-                          <ChatNotes before={messages[place - 1]?.model} message={message} />
-                          <ChatTurn message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
-                          {conversation.secretCards
-                            ?.filter((card) => card.message === message.id)
-                            .map((card) => (
-                              <SecretCard key={card.id} client={client} card={card} />
-                            ))}
-                          {conversation.cards
-                            ?.filter((card) => card.message === message.id)
-                            .map((card) => (
-                              <ChatCard key={card.id} card={card} client={client} />
-                            ))}
+                          {before.map(draw)}
+                          <ChatNotes before={transcript.turns[place - 1]?.message.model} message={message} />
+                          <ChatTurn
+                            message={message}
+                            paused={conversation.paused}
+                            crowded={conversation.crowded}
+                            ahead={state?.ahead ?? 0}
+                            actions={actions}
+                            hidePrompt={hidePrompt}
+                            keepText={keepText}
+                            appLink={appLink}
+                            atCall={atCall.size ? atCall : undefined}
+                            drawCard={draw}
+                          />
+                          {entries.map(draw)}
                         </Fragment>
                       ))}
-                      {conversation.secretCards
-                        ?.filter((card) => !secretPlacement.get(card.id))
-                        .map((card) => (
-                          <SecretCard key={card.id} client={client} card={card} />
-                        ))}
-                      {conversation.cards
-                        ?.filter((card) => !messages.some(({ id }) => id === card.message))
-                        .map((card) => (
-                          <ChatCard key={card.id} card={card} client={client} />
-                        ))}
-                      {conversation.runs?.map((run) => (
-                        <section key={run.id} className="card min-w-0 space-y-2 p-4" aria-label="Live run">
-                          <h3 className="font-semibold break-words">{run.name}</h3>
-                          <p role="status">{words.state(run.state).label}</p>
-                          <ul className="text-sm">
-                            {run.steps.map(({ name, state }) => (
-                              <li key={name}>
-                                {name} · {words.state(state).label}
-                              </li>
-                            ))}
-                          </ul>
-                          <button type="button" className="btn min-h-11" onClick={() => onRun(run.id)}>
-                            Open run
-                          </button>
-                        </section>
-                      ))}
-                      {conversation.asks?.map((ask) =>
-                        ask.closed ? (
-                          <p key={ask.id} className="text-sm">
-                            {ask.title} · Closed
-                          </p>
-                        ) : (
-                          <AskCard key={ask.id} client={client} device={browserDevice} ask={ask} onOpenRun={onRun} />
-                        ),
-                      )}
                       {conversation.awake ? (
                         <Background
                           messages={conversation.messages}
@@ -433,6 +465,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                     {cardError}
                   </p>
                 ) : null}
+                <ChatRunBar active={transcript.active} makeRoom={makeRoom} />
                 <ChatBox client={client} id={conversation.id} onSend={toEnd} quota={quota} onOpen={onOpen} />
               </>
             ) : !id ? (

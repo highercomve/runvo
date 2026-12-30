@@ -14,7 +14,7 @@ export type InlinePart =
   | { kind: "code"; text: string }
   | { kind: "strong" | "em" | "strike"; parts: InlinePart[] }
   /** `parts` only if the label is more than text. */
-  | { kind: "link"; label: string; href: string; parts?: InlinePart[] }
+  | { kind: "link"; label: string; href: string; app?: true; parts?: InlinePart[] }
   /** A link whose address is still being written. */
   | { kind: "unfinished_link"; parts: InlinePart[] }
   | { kind: "note"; label: string };
@@ -36,6 +36,23 @@ export type MarkdownBlock =
 export type MarkdownPiece = { block: MarkdownBlock; source: string; start: number };
 export type MarkdownText = { text: string; pieces: MarkdownPiece[]; references: string };
 
+function isAppLink(url: string, known: (path: string) => boolean) {
+  if (!url.startsWith("/") || url.startsWith("//") || /[\s\\]/.test(url)) return false;
+  const [path = ""] = url.split(/[?#]/, 1);
+  try {
+    if (
+      path.split("/").some((segment) => {
+        const decoded = decodeURIComponent(segment);
+        return decoded === "." || decoded === ".." || /[/\\]/.test(decoded) || [...decoded].some((char) => char < " " || char === "\x7f");
+      })
+    )
+      return false;
+    return known(path);
+  } catch {
+    return false;
+  }
+}
+
 const DEEPEST = 20;
 const WIDEST = 100;
 const LONGEST = 400_000;
@@ -50,7 +67,11 @@ export function parseSafeMarkdown(input: string, webLinksOnly = false): Markdown
 }
 
 /** `writing`: more will come. `before` is what was read of the same text a moment ago: only its end is read again, from the last block that follows an empty line. */
-export function readMarkdown(input: string, { webLinksOnly = false, writing = false }: { webLinksOnly?: boolean; writing?: boolean }, before?: MarkdownText): MarkdownText {
+export function readMarkdown(
+  input: string,
+  { webLinksOnly = false, writing = false, appLink }: { webLinksOnly?: boolean; writing?: boolean; appLink?: (path: string) => boolean },
+  before?: MarkdownText,
+): MarkdownText {
   const text = input.replace(/\r\n?/g, "\n");
   if (tooHard(text)) return { text, references: "", pieces: [{ block: { kind: "paragraph", parts: [{ kind: "text", text: showHiddenChars(text) }] }, source: text, start: 0 }] };
   // A reference can change what comes before it.
@@ -61,7 +82,7 @@ export function readMarkdown(input: string, { webLinksOnly = false, writing = fa
   const start = kept.length ? from : 0;
   const source = writing ? finishMarkdown(text.slice(start)) : text.slice(start);
   const tree = fromMarkdown(source, options);
-  const read = reader(source, tree.children, webLinksOnly, writing);
+  const read = reader(source, tree.children, webLinksOnly, writing, appLink);
   const fresh = tree.children.flatMap((node): MarkdownPiece[] => {
     const block = read.block(node, 0);
     const at = source.lastIndexOf("\n", (node.position?.start.offset ?? 0) - 1) + 1;
@@ -124,7 +145,7 @@ function nesting(line: string): number {
   }
 }
 
-function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, writing: boolean) {
+function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, writing: boolean, appLink?: (path: string) => boolean) {
   const definitions = new Map<string, Definition>();
   const used = new Set<string>();
   const look = (node: Nodes) => {
@@ -145,6 +166,7 @@ function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, wri
     const growing = writing && end >= lastLine && !cut(node).startsWith("[") && /^[*_~`|\s-]*$/.test(source.slice(end).replace(/^\S+/, ""));
     if (writing && (url === UNFINISHED || growing)) return [{ kind: "unfinished_link", parts }];
     const shown = showHiddenChars(url);
+    if (shown === url && appLink && isAppLink(url, appLink)) return [{ kind: "link", app: true, href: url, label: label || url, parts }];
     const href = shown === url && (!webLinksOnly || /^https?:\/\//i.test(url)) ? safeHref(url) : undefined;
     if (href) return [{ kind: "link", label: label || href, href, ...(parts.some(({ kind }) => kind !== "text") && { parts }) }];
     return !url || label === shown || `mailto:${label}` === url ? parts : [...parts, { kind: "text", text: ` (${shown})` }];

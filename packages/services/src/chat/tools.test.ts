@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type Caller, id, onPoint } from "@runvo/core";
-import { pipeline, request, savePipeline, script, who } from "../runs/world.test";
+import { agent, pipeline, request, savePipeline, script, who } from "../runs/world.test";
 import { chatWorld, value } from "./chat.test";
 
 test.each(["claude", "codex", "agy"] as const)("%s can look up a failed run, propose a start and report the outcome", async (agent) => {
@@ -8,7 +8,7 @@ test.each(["claude", "codex", "agy"] as const)("%s can look up a failed run, pro
   try {
     await w.login(agent);
     const conversation = await w.create();
-    const pipe = await savePipeline(w.program, pipeline(script("one")));
+    const pipe = await savePipeline(w.program, pipeline(script("one", "    replay_safe: true\n    fix: { agent: claude }\n")));
     const first = value(await w.program.services.starts["start.now"](who, { pipeline: pipe, inputs: {} }, request("first")));
     if (!first.run) throw new Error("The initial run didn't start.");
     const firstRun = first.run;
@@ -26,6 +26,7 @@ test.each(["claude", "codex", "agy"] as const)("%s can look up a failed run, pro
     expect((await call("runvo_overview", {})).text).toContain(firstRun);
     expect((await call("runvo_find", { words: "start.now" })).text).toContain("inputSchema");
     expect((await call("runvo_read", { operation: "run.inspect", args: { id: firstRun } })).text).toContain("Run as trusted");
+    expect(await w.status(conversation)).toMatchObject({ cards: [], runs: [] });
     expect(await call("runvo_change", { operation: "inbox.approve", args: {} })).toMatchObject({ sent: false });
     expect(await call("runvo_change", { operation: "chat.without_asking", args: { id: conversation, on: true } })).toMatchObject({ sent: false });
     expect(await call("runvo_change", { operation: "start.now", args: { pipeline: pipe, inputs: {} } })).toMatchObject({ sent: true });
@@ -53,7 +54,7 @@ test.each(["claude", "codex", "agy"] as const)("%s can look up a failed run, pro
           .filter(({ by }) => "service" in by && by.service === "main_agent"),
       );
     expect(starts()).toHaveLength(1);
-    expect((await w.status(conversation)).runs).toContainEqual(expect.objectContaining({ id: starts()[0]?.id }));
+    expect((await w.status(conversation)).runs).toContainEqual(expect.objectContaining({ id: starts()[0]?.id, message: message.id, steps: [expect.objectContaining({ name: "one" })] }));
     const heard = () => [...w.cli.conversations.values()].flat().filter((text) => text.includes("ended with state"));
     expect(await w.pass(150, () => heard().length > 0)).toBe(true);
     expect(heard()).toHaveLength(1);
@@ -221,6 +222,7 @@ test("a tracked approval is available to the owner in chat and closes when decid
     if (!shim) throw new Error("No chat tools.");
     expect(await shim.main({ id: "8".repeat(64), tool: "runvo_read", args: { operation: "run.get", args: { id: run } } })).toMatchObject({ sent: true });
     const ownerView = await w.status(conversation);
+    expect(ownerView.runs).toEqual([]);
     const ask = ownerView.asks?.find(({ kind }) => kind === "approval");
     if (!ask) throw new Error("No approval in chat.");
     expect(ask).toMatchObject({ closed: false, whole: { message: "Publish the report?", shown: expect.arrayContaining([expect.objectContaining({ value: "from prepare" })]) } });
@@ -273,8 +275,8 @@ test("large reads can continue and a wait returns by 50 seconds", async () => {
   }
 });
 
-async function toolTurn() {
-  const w = await chatWorld(() => ({ holds: true }));
+async function toolTurn(think: Parameters<typeof chatWorld>[0] = () => ({ holds: true })) {
+  const w = await chatWorld(think);
   await w.login();
   const conversation = await w.create();
   await w.send(conversation, "hold");
@@ -292,6 +294,70 @@ async function toolTurn() {
   };
   return { ...w, conversation, stage, readTool: read, press };
 }
+
+test.each(["resume_run", "resume_step", "restart_step"] as const)("chat shows a run after %s even if it was only inspected before", async (button) => {
+  const w = await toolTurn();
+  try {
+    const pipe = await savePipeline(w.program, pipeline(script("one", "    replay_safe: true\n    fix: { agent: claude }\n")));
+    const run = value(await w.program.services.starts["start.now"](who, { pipeline: pipe, inputs: {} }, request("start"))).run;
+    if (!run) throw new Error("No run.");
+    const { runs } = w.program.services;
+    const basis = () => String(w.facts(run).basis);
+    value(await runs["run.press"](who, { id: run, button: "stop_run", basis: basis() }, request("stop")));
+    expect(await w.pass(100, () => w.facts(run).state === "stopped")).toBe(true);
+    expect((await w.readTool("run.inspect", { id: run })).sent).toBe(true);
+    expect((await w.status(w.conversation)).runs).toEqual([]);
+    expect(await w.stage("run.press", { id: run, button, basis: basis(), ...(button !== "resume_run" && { step: "one" }) })).toMatchObject({ sent: true });
+    value(await w.press(button.replaceAll("_", " ")));
+    expect(await w.status(w.conversation)).toMatchObject({
+      cards: [{ state: "done", run }],
+      runs: [{ id: run, message: w.read(w.conversation)[0]?.id, steps: [{ name: "one" }] }],
+    });
+  } finally {
+    await w.engine.stop();
+  }
+});
+
+test("stopping a chat run leaves unused repair steps out of its progress", async () => {
+  const w = await toolTurn();
+  try {
+    const pipe = await savePipeline(w.program, pipeline(script("one", "    replay_safe: true\n    fix: { agent: claude }\n")));
+    expect((await w.stage("start.now", { pipeline: pipe, inputs: {} })).sent).toBe(true);
+    value(await w.press("Start Build"));
+    const before = (await w.status(w.conversation)).runs?.[0];
+    if (!before) throw new Error("No chat run.");
+    const { id } = before;
+    value(await w.program.services.runs["run.press"](who, { id, button: "stop_run", basis: String(w.facts(id).basis) }, request("stop")));
+    expect(await w.pass(100, () => w.facts(id).state === "stopped")).toBe(true);
+    // A Stop can reach a ready repair attempt before the engine checks its condition.
+    w.store.change((tx) => {
+      const runs = tx.table("runs");
+      const row = runs.get(id);
+      if (!row) throw new Error("No saved run.");
+      const attempts = row.facts.attempts.map((attempt) => (attempt.step === "one-fix-1" ? { ...attempt, state: "stopped" as const } : attempt));
+      runs.replace(row, { ...row, facts: { ...row.facts, attempts } });
+    });
+    expect((await w.status(w.conversation)).runs?.[0]?.steps).toEqual([{ name: "one", state: "stopped" }]);
+  } finally {
+    await w.engine.stop();
+  }
+});
+
+test("an interactive run started in chat exposes its finish request at the starting turn", async () => {
+  const w = await toolTurn((heard) => (heard[0] === "Do one." ? { says: "Ready" } : { holds: true }));
+  try {
+    const pipe = await savePipeline(w.program, pipeline(agent("one", "    interactive: true\n")));
+    expect((await w.stage("start.now", { pipeline: pipe, inputs: {} })).sent).toBe(true);
+    value(await w.press("Start Build"));
+    const card = (await w.status(w.conversation)).cards?.[0];
+    const run = card?.run;
+    if (!run) throw new Error("No chat run.");
+    expect(await w.pass(120, () => w.facts(run).state === "waiting")).toBe(true);
+    expect((await w.status(w.conversation)).asks).toMatchObject([{ kind: "finish", run, message: card.message, closed: false }]);
+  } finally {
+    await w.engine.stop();
+  }
+});
 
 test("a named schedule can be deleted after another schedule fires; ordinary changes run without asking", async () => {
   const w = await toolTurn();

@@ -279,6 +279,10 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
             event.preventDefault();
             void attach(files);
           }}
+          onBlur={(event) => {
+            // Where the box gets lower without the focus, the first lines show which text it is.
+            event.currentTarget.scrollTop = 0;
+          }}
           onKeyDown={keys}
         />
         <div className="chat-tools">
