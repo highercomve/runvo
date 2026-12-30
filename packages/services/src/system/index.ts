@@ -3,6 +3,7 @@ import { type Actor, type ExecutionId, type FileId, id, nextScheduleTime, ok, ty
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { resumeLearningSchedules, stopLearning } from "../knowledge/learner";
+import { NOBODY_LINKED, nobodyLinked } from "../notifications/telegram/settings";
 import { ownerOf } from "../people";
 import { freeUpSpace, spaceToFree } from "../retention";
 import { stopCheckingStarts } from "../starts/check";
@@ -140,7 +141,7 @@ export async function lockRunner({ store, backend }: Pick<Ports, "store" | "back
   if (reason !== undefined) await backend.lock(reason);
 }
 
-export const makeSystem: Make<System> = ({ store, clock, backend, vault, about }, all) => {
+export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, telegram }, all) => {
   // Only this module writes these settings. Kept in memory, because others ask in the middle of their own transaction.
   const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
@@ -298,7 +299,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about }
         ...(!who.key && !sb && why === undefined && backups.needsZone() && { backupTimeZoneNeeded: true }),
         ...(updating && { updating: true as const }),
         recoveryConfirmed: Boolean((saved.get("recovery") as { confirmedAt?: Time } | undefined)?.confirmedAt),
-        problems: currentProblems,
+        problems: [...currentProblems, ...(store.read((tx) => nobodyLinked(tx, telegram)) ? [{ code: "unavailable" as const, text: NOBODY_LINKED }] : [])],
         ...(paused && { paused }),
         ...(stopping && { stopping }),
         ...(why !== undefined && { locked: why }),

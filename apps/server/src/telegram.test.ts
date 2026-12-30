@@ -192,7 +192,10 @@ test("Telegram tests a sealed token, reports plain errors and switches, replaces
   expect((await f.status()).notices).toEqual(["failed", "unclear", "waiting"]);
   expect(await f.call("notification.telegram_test", {})).toMatchObject({ ok: false });
   await f.pair();
-  expect(use(await f.call("notification.telegram_test", {}))).toEqual({ name: "runvo_test_bot" });
+  const problems = async () => use(await f.call("system.status", {})).problems.map(({ text }) => text);
+  expect(await problems()).toEqual([]);
+  expect(use(await f.call("notification.telegram_test", {}))).toEqual({ name: "runvo_test_bot", sent: true });
+  expect(f.remote.sent.at(-1)).toMatchObject({ text: "Runvo: a test. Messages arrive here." });
   expect(JSON.stringify(await f.status()).includes(f.token)).toBe(false);
   expect(f.store.read((tx) => JSON.stringify(tx.table("telegram_bot").find()).includes(f.token))).toBe(false);
   expect(JSON.stringify(use(await f.call("system.audit", {}))).includes(f.token)).toBe(false);
@@ -200,9 +203,11 @@ test("Telegram tests a sealed token, reports plain errors and switches, replaces
   expect(await f.call("notification.telegram_test", {})).toMatchObject({ problems: [{ text: "Telegram rejected the bot token. Check it with BotFather." }] });
   use(await f.call("notification.telegram_unlink", {}));
   expect((await f.status()).account).toBeUndefined();
+  expect(await problems()).toEqual([expect.stringContaining("isn't linked, so nothing is sent")]);
+  const before = f.remote.sent.length;
   f.remote.text("/help");
   await f.tick(3000);
-  expect(f.remote.sent).toHaveLength(1);
+  expect(f.remote.sent).toHaveLength(before);
   use(await f.call("notification.telegram_switch", { on: false }));
   expect((await f.status()).on).toBe(false);
   const pollCalls = f.remote.polled.length;
