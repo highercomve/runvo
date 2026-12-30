@@ -489,6 +489,7 @@ test(
       await browser(cards.nth(1).locator("img")).toBeVisible();
       await browser(cards.nth(1)).toContainText("dropped[U+0009].png");
       world.steer.working = true;
+      world.state.messages = [{ id: "running", at, from: "person", via: "app", state: "running", parts: [{ is: "text", markdown: "work" }] }];
       await page.reload();
       for (const name of ["chosen.png", "dropped[U+0009].png"]) await page.getByRole("button", { name: `Remove ${name}` }).click();
       await browser(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
