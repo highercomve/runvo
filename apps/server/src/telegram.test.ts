@@ -1162,3 +1162,47 @@ test.each([false, true])("Telegram handles an ignored unclear notice through del
   }
   expect(ask()?.state).toBe("open");
 });
+
+test.each(["queued", "sent in a batch", "sent after upgrade"])("Telegram handles a pre-upgrade unclear notice (%s)", async (when) => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const batched = when === "sent in a batch";
+  if (batched) await f.launch();
+  const { run, attempt, ask } = await f.launch(lastStep);
+  f.store.change((tx) => {
+    use(f.services.runs.apply(tx, run, { is: "started", attempt }));
+    use(f.services.runs.apply(tx, run, { is: "ended", attempt, ending: { known: false } }));
+  });
+  if (batched) await f.until(() => f.remote.sent.length === 2, "legacy batch delivered");
+  f.store.change((tx) => {
+    const entry = tx.table("asks").find({ run, kind: "unclear" })[0];
+    if (!entry) throw new Error("Missing unclear entry.");
+    const index = tx.table("telegram_questions").find({ ask: entry.id })[0];
+    const table = tx.table("telegram_messages");
+    const row = index && table.get(index.message);
+    if (!index || !row?.items) throw new Error("Missing Telegram notice.");
+    const items = row.items.map((item) => ("unclear" in item ? { run, state: "unclear" as const, step: entry.step, ...item.unclear } : item));
+    table.replace(row, { ...row, items, question: items.some((item) => "ask" in item) || undefined });
+    tx.table("telegram_questions").remove(index.id);
+  });
+  await f.restart();
+  if (when === "sent after upgrade") await f.until(() => f.remote.sent.length === 2, "queued legacy notice delivered after upgrade");
+  const delivered = f.remote.sent[1];
+  const entry = ask();
+  if (!entry) throw new Error("Missing unclear entry.");
+  expect(use(await f.call("inbox.ignore", { ids: [entry.id] }))).toHaveLength(1);
+  if (when !== "queued") {
+    expect(delivered?.text).toContain("Run stopped as unclear");
+    await f.until(() => f.remote.edited.length === 1, "legacy notice closed");
+    expect(f.remote.edited[0]).toMatchObject({ message_id: delivered?.id, text: expect.stringContaining("This request is closed.") });
+    if (batched) expect(f.remote.edited[0]?.text).toContain("Ship this?");
+    expect(f.remote.edited[0]?.text).not.toMatch(/Run stopped as unclear|already answered/);
+    expect(f.remote.edited[0]?.reply_markup).toEqual(delivered?.reply_markup);
+  } else {
+    await f.launch();
+    await f.until(() => f.remote.sent.some(({ text }) => text.includes("Ship this?")), "unrelated approval notice");
+    expect(f.remote.sent).toHaveLength(2);
+    expect(f.remote.sent[1]?.text).not.toMatch(/Run stopped as unclear|This request is closed/);
+  }
+});

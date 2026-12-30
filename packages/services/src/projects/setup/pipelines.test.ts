@@ -6,7 +6,7 @@ import type { SetupPipeline } from "@runvo/api";
 import { type AgentStep, type FileId, id, pipelineText, type Result, type RunFacts, type ScriptStep, type Value } from "@runvo/core";
 import { fakeClock } from "@runvo/fakes";
 import { filesForStep } from "../../runs/launch";
-import { pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
+import { pipelineChoices, pipelineYaml, recipeOf, repositoryOf } from "./pipelines";
 
 const github = `
   const fs = require("node:fs");
@@ -100,7 +100,7 @@ function take<T>(result: Result<T>) {
   throw Error(result.problems.map(({ text }) => text).join("\n"));
 }
 
-function fixture(withStatus = true, merge = true, runvo?: "model" | "generated", transientCheck = false, checkName = "unit", validationCheck?: string) {
+function fixture(withStatus = true, merge = true, runvo?: "model" | "generated", transientCheck = false, checkName = "unit", validationCheck?: string, browser?: object) {
   const repository = runvo ? "highercomve/runvo" : "team/widget";
   const base = runvo ? "main" : "release";
   const status = runvo ? "docker-tests" : "site-ci";
@@ -173,6 +173,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
     checks: [{ name: checkName, command: "! grep -q ^broken bug.txt" }],
     ...(transientCheck && { validationChecks: [{ name: "types", command: "bun run check" }] }),
     ...(validationCheck && { validationChecks: [{ name: checkName, command: validationCheck }] }),
+    ...(browser && { browserTry: true, browserStart: "npm start" }),
     protectedPaths: ["LOCKED"],
     ownerAccountId: 17,
     commitName: "Robot Builder",
@@ -185,6 +186,7 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
     const useWorkingValidator = role === "validate" && runvo === "model";
     const yaml = useWorkingValidator ? readFileSync("plan/pipelines/validate.yml", "utf8") : pipelineYaml(role, repo, workingRecipe);
     const source = take(pipelineText.read(yaml));
+    for (const item of source.steps) if ("type" in item && item.type === "script" && item.id === "browser-proof") item.run = `printf '%s' '${JSON.stringify(browser)}' > "$RUNVO_OUTPUT"`;
     if (role === "validate" && useWorkingValidator) {
       for (const item of source.steps) {
         if ("parallel" in item && item.id === "checks") {
@@ -250,7 +252,15 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
         const launch = () =>
           Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], {
             cwd,
-            env: { ...env, ...variables, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }) },
+            env: {
+              ...env,
+              ...variables,
+              ...(variables.RUNVO_ARTIFACT_STEPS === "browser-proof" && {
+                RUNVO_RUN_ID: facts.id,
+                RUNVO_RUN_ARTIFACTS: JSON.stringify([{ step: "browser-proof", name: "390-1.png" }]),
+              }),
+              ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }),
+            },
           });
         let result = launch();
         for (let retry = 0; result.exitCode !== 0 && retry < (step.retry ?? 0); retry++) {
@@ -848,4 +858,46 @@ test("generated agent prompts preserve the working models' disk safety rules", (
       expect(prompt).toMatch(/Never (copy or )?write gigabytes to the disk/);
     }
   }
+});
+
+test("a fault of the guided browser check is in the report with its steps and reaches the fixer", () => {
+  const fault = '390px, action 1 (click "Save", expect "Saved"): Timeout 5000ms exceeded.';
+  const f = fixture(false, true, undefined, false, "unit", undefined, { fine: false, faults: [fault], did: ['click "Save", expect "Saved"'], pictures: ["390-1.png"] });
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  expect(f.run("validate", { pull_request: 42, merge: true }, evaluator("met", "met"))).toMatchObject({ failed: "verdict" });
+  expect(f.read().merged).toBeUndefined();
+  const report = f.read().comments.at(-1)?.body;
+  expect(report).toContain(`### Browser faults\n**T1** ${fault}`);
+  expect(report).toMatch(
+    /\| Playwright, phone and desktop \| click "Save", expect "Saved" \| Broken \| \[390-1\.png\]\(http:\/\/localhost:8080\/runs\/[\w-]+\?step=browser-proof#artifact-browser-proof-390-1\.png\) \|/,
+  );
+  let told = "";
+  f.run("fix", { pull_request: 42, commit: f.pushHead() }, (step, prompt) => {
+    if (step === "repair") told = prompt;
+    f.writeChange("repaired\n");
+    return { fixed: "T1: repaired", disputed: false, open: "", unresolved: "" };
+  });
+  expect(told).toContain(`**T1** ${fault}`);
+  expect(f.read().comments.at(-1)?.body).not.toContain("T1: 390px");
+});
+
+test("guided browser choice adds a Playwright check to the merge gate and round-trips its settings", () => {
+  const repo = take(repositoryOf("https://github.com/team/widget"));
+  const choices = { browserTry: true, browserStart: "npm run serve -- --port 4173", browserAddress: "http://127.0.0.1:4173/" };
+  const chosen = take(pipelineText.read(pipelineYaml("validate", repo, recipeOf(choices))));
+  const compiled = take(pipelineText.compile(chosen));
+  const browser = compiled.steps.find(({ step }) => step.id === "browser-proof")?.step;
+  expect(browser).toMatchObject({ type: "script", env: { START: choices.browserStart, ADDRESS: choices.browserAddress } });
+  expect(browser?.type === "script" && browser.run).toContain('require("playwright")');
+  expect(compiled.steps.find(({ step }) => step.id === "verdict")?.step).toMatchObject({ env: { CHECKS: expect.stringContaining("steps.browser-result.status") } });
+  expect(pipelineChoices("validate", compiled)).toMatchObject(choices);
+  expect(pipelineYaml("validate", repo, recipeOf({}))).not.toContain("browser-proof");
+});
+
+test("guided validation cannot merge when its reported pictures were never saved", () => {
+  const f = fixture(false, true, undefined, false, "unit", undefined, { fine: true, faults: [], did: ["Opened Home"], pictures: ["390-2.png"] });
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  expect(f.run("validate", { pull_request: 42, merge: true }, evaluator("met", "met"))).toMatchObject({ failed: "verdict" });
+  expect(f.read().merged).toBeUndefined();
+  expect(f.read().comments.at(-1)?.body).toContain("browser evidence failed");
 });

@@ -202,7 +202,7 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           device={device}
           onHome={() => void navigate({ to: "/" })}
-          onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
           onOpenAgents={() => void navigate({ to: "/agents" })}
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
           focus={inboxRoute.useSearch().ask}

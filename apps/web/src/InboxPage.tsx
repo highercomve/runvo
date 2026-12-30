@@ -27,7 +27,7 @@ export function InboxPage({
   client: Client;
   device: Device;
   onHome: () => void;
-  onOpenRun: (id: c.RunId) => void;
+  onOpenRun: (id: c.RunId, step?: c.StepName) => void;
   onOpenTools?: () => void;
   onOpenAgents: () => void;
   focus?: c.AskId;

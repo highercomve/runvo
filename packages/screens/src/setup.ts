@@ -75,7 +75,7 @@ function stepFor(field: string | undefined, fallback: SetupStep): SetupStep {
   const name = field?.split(/[.[]/)[0];
   if (name === "notifications") return "notifications";
   if (name && ["modelList", "buildReviewers", "validationReviewers"].includes(name)) return "models";
-  if (name && ["pipelines", "merge", "validationTrigger", "fixTrigger"].includes(name)) return "work";
+  if (name && ["pipelines", "merge", "browserTry", "browserStart", "browserAddress", "validationTrigger", "fixTrigger"].includes(name)) return "work";
   if (name && ["image", "install", "checks", "validationChecks", "protectedPaths", "commitName", "commitEmail"].includes(name)) return "checks";
   if (name && ["repository", "connection", "credentials", "baseBranch", "ownerAccountId"].includes(name)) return "repository";
   return fallback;
@@ -89,7 +89,7 @@ function plain(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
 }
 
-const textFields = ["repository", "baseBranch", "image", "install", "commitName", "commitEmail"] as const;
+const textFields = ["repository", "baseBranch", "image", "install", "commitName", "commitEmail", "browserStart", "browserAddress"] as const;
 const checkFields = ["checks", "validationChecks"] as const;
 const fieldMessages: Record<string, string> = {
   repository: "Enter a GitHub repository address.",
@@ -103,6 +103,7 @@ const fieldMessages: Record<string, string> = {
 
 const lostMessages: Partial<Record<SetupStep, string>> = {
   repository: "Runvo did not keep the repository address, because it seems to contain a secret. Enter it without a password or token.",
+  work: "Runvo could not keep the browser check settings. Enter them again using stand-in values.",
   checks: "Runvo could not keep every command. Enter what is missing, and use a secret by its name, such as $NPM_TOKEN.",
 };
 
@@ -221,6 +222,11 @@ function storageEdits(draft: SetupChoices, refused?: Set<string>): { edits: Setu
     lost.push("repository");
   }
   if (edits.install && !safe(edits.install)) delete edits.install;
+  for (const field of ["browserStart", "browserAddress"] as const) {
+    if (!sensitive(edits[field])) continue;
+    delete edits[field];
+    if (!lost.includes("work")) lost.push("work");
+  }
   for (const field of checkFields) {
     if (!edits[field]) continue;
     edits[field] = edits[field].map((check) => ({
@@ -265,17 +271,22 @@ export function openSetup(client: Client, project: ProjectId, keep?: SetupDraftS
   function storeDraft(leaving = false) {
     if (!keep) return;
     const { edits, lost } = storageEdits(draft.edits, refused);
-    const { install, checks, validationChecks, ...other } = edits;
-    const commands = JSON.stringify({ install, checks, validationChecks });
+    const { install, checks, validationChecks, browserStart, browserAddress, ...other } = edits;
+    const commands = JSON.stringify({ install, checks, validationChecks, browserStart, browserAddress });
     const waiting = commands !== "{}" && commands !== screenedCommands;
     const heldBack = waiting && !leaving;
     if (closed && keep.get() !== lastStored) return;
-    lastStored = JSON.stringify({ ...draft, edits: heldBack ? other : edits, lost: [...new Set([...draft.lost, ...lost, ...(heldBack ? ["checks"] : [])])] });
+    const pending: SetupStep[] = [];
+    if (heldBack && (install !== undefined || checks || validationChecks)) pending.push("checks");
+    if (heldBack && (browserStart !== undefined || browserAddress !== undefined)) pending.push("work");
+    lastStored = JSON.stringify({ ...draft, edits: heldBack ? other : edits, lost: [...new Set([...draft.lost, ...lost, ...pending])] });
     keep.set(lastStored);
     if (leaving || commands === checkingCommands) return;
     checkingCommands = commands;
     if (!waiting) return;
     const draftCommands = [install ?? "", ...[...(checks ?? []), ...(validationChecks ?? [])].flatMap(({ name, command, image, memory }) => [name, command, image ?? "", memory ?? ""])];
+    if (browserStart !== undefined) draftCommands.push(browserStart);
+    if (browserAddress !== undefined) draftCommands.push(browserAddress);
     void client.call("project.setup_preview", { project, choices: {}, draftCommands }).then((result) => {
       if (checkingCommands !== commands) return;
       if (result.ok) screenedCommands = commands;

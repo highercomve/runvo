@@ -23,10 +23,23 @@ function unclearGuidance(ask: Row<"asks">, run: Row<"runs">) {
   const attempt = unclearAttempt(run, ask);
   const buttons = runButtons(run).filter(({ step }) => !step || step === ask.step);
   const offers = (name: (typeof buttons)[number]["name"]) => buttons.some((button) => button.name === name);
+  const answerInDoubt = attempt?.agent?.messages.some(({ state }) => state === "in_doubt");
+  const runAnswerInDoubt =
+    answerInDoubt ||
+    (offers("resume_run") &&
+      run.facts.compiled.steps.some(({ step }) => {
+        const latest = run.facts.attempts.findLast((item) => item.step === step.id);
+        return latest?.state === "lost" && latest.agent?.messages.some(({ state }) => state === "in_doubt");
+      }));
+  const offersAnswerChoice = answerInDoubt && (offers("resume_step") || offers("resume_run"));
   return [
     unclearText(!!attempt?.agent),
-    offers("resume_run") && "Resume run goes on with the saved files and may run steps again.",
-    offers("resume_step") && (attempt?.agent ? `Resume ${ask.step} goes on with the saved files.` : `Resume ${ask.step} uses the saved files and may run the step again.`),
+    offers("stop_run") && "Stop run stops the run and its active steps.",
+    offers("stop_step") && `Stop ${ask.step} stops this step.`,
+    offers("resume_run") && !runAnswerInDoubt && "Resume run goes on with the saved files and may run steps again.",
+    offers("resume_step") && !answerInDoubt && (attempt?.agent ? `Resume ${ask.step} goes on with the saved files.` : `Resume ${ask.step} uses the saved files and may run the step again.`),
+    offersAnswerChoice && "Send my answer again goes on with the saved files and sends your answer again.",
+    offersAnswerChoice && "Go on without it goes on with the saved files without sending your answer again.",
     offers("restart_step") && `Restart ${ask.step} does the step again from the beginning.`,
     offers("restart_run") && "Restart run starts a new run from the beginning.",
     offers("continue_anyway") && `Continue anyway without ${ask.step} lets later steps go on.`,

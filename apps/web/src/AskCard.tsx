@@ -36,7 +36,7 @@ export function AskCard({
   client: Client;
   device: Device;
   ask: api.Ask;
-  onOpenRun?: (runId: c.RunId) => void;
+  onOpenRun?: (runId: c.RunId, step?: c.StepName) => void;
   onOpenTools?: () => void;
   onOpenAgents?: () => void;
   onResolved?: (summary: string) => void;
@@ -127,7 +127,11 @@ export function AskCard({
         </div>
         <div className={inboxActions ? "flex flex-wrap gap-2" : "contents"}>
           {ask.run && onOpenRun ? (
-            <button type="button" className={`btn text-xs min-h-[44px] shrink-0${inboxActions ? "" : " sm:min-h-[34px]"}`} onClick={() => ask.run && onOpenRun(ask.run)}>
+            <button
+              type="button"
+              className={`btn text-xs min-h-[44px] shrink-0${inboxActions ? "" : " sm:min-h-[34px]"}`}
+              onClick={() => ask.run && onOpenRun(ask.run, unclear ? ask.step : undefined)}
+            >
               Open run
             </button>
           ) : null}

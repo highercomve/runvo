@@ -134,11 +134,13 @@ for (const [width, colorScheme] of [
         }
       }
       await pageExpect(page.getByRole("region", { name: "Question: Review files" }).getByRole("button", { name: "Ignore" })).toHaveCount(0);
+      const announcement = await page.getByRole("status").filter({ hasText: /^$/ }).elementHandle({ timeout: 5000 });
       await ignore.focus();
       await page.keyboard.press("Enter");
       await pageExpect(first).toHaveCount(0);
       await pageExpect(second).toBeFocused();
       await pageExpect(status).toHaveCount(1);
+      expect(await announcement.textContent()).toBe("Ignored one unclear entry.");
       await pageExpect(page.getByText("2 open", { exact: true })).toBeVisible();
       await pageExpect(secondDevice.getByText("2 open", { exact: true })).toBeVisible();
       const undo = page.getByRole("button", { name: "Undo", exact: true });
@@ -161,7 +163,12 @@ for (const [width, colorScheme] of [
       await pageExpect(first.getByRole("button", { name: "Ignore" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await secondDevice.goto(new URL(`/inbox?ask=${sampleId<"ask">(3)}#ignored`, server.url).href);
-      await pageExpect(secondDevice.getByRole("region", { name: "Unclear: Check the release" })).toBeFocused();
+      const ignoredEntry = secondDevice.getByRole("region", { name: "Unclear: Check the release" });
+      await pageExpect(ignoredEntry).toBeFocused();
+      await ignoredEntry.getByRole("button", { name: "Open run" }).click();
+      await pageExpect(secondDevice).toHaveURL(new URL(`/runs/${run}?step=build`, server.url).href);
+      await second.getByRole("button", { name: "Open run" }).click();
+      await pageExpect(page).toHaveURL(new URL(`/runs/${run}?step=codex`, server.url).href);
     } finally {
       await browser.close();
       server.stop(true);
