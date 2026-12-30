@@ -187,7 +187,19 @@ export const inputs = {
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page, words: z.string().min(1).max(200).optional(), one: z.string().min(1).optional() }),
   "run.given": z.union([z.strictObject({ attempt: id<"attempt">(), id: run }), z.strictObject({ id: run, step: stepName })]),
   "run.files": z.strictObject({ id: run }),
-  "inbox.list": z.strictObject({ ...perProject, focus: ask.optional(), group: ask.optional() }),
+  "inbox.list": z.strictObject({ ...perProject, focus: ask.optional(), group: ask.optional(), ignored: z.boolean().optional().describe("List ignored entries that are still unsettled.") }),
+  "inbox.ignore": z.strictObject({ ids: z.array(ask).min(1).describe("IDs of the unclear Inbox entries to ignore.") }),
+  "inbox.move_back": z.strictObject({
+    entries: z
+      .array(
+        z.strictObject({
+          id: ask.describe("ID of an ignored Inbox entry."),
+          token: z.string().min(1).describe("The token returned when the entry was ignored or listed."),
+        }),
+      )
+      .min(1)
+      .describe("Ignored Inbox entries to move back to the open list."),
+  }),
   "inbox.get": z.strictObject({ id: ask }),
   "inbox.answer": z.strictObject({ id: ask, text: z.string().min(1) }),
   "inbox.permit": z.strictObject({ id: ask, allow: z.boolean(), basis: z.string() }),

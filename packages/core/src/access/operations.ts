@@ -60,6 +60,8 @@ export const operationCatalog = {
   "run.given": read("Read what a step received."),
   "run.files": read("List artifacts of a trusted run, with download links."),
   "inbox.list": read("List open questions and decisions in the Inbox."),
+  "inbox.ignore": owner("change", "Ignore unclear steps in the Inbox (mark as read). The owner confirms this.", "/inbox"),
+  "inbox.move_back": owner("change", "Mark ignored Inbox entries unread by moving them back to the open list. The owner confirms this.", "/inbox"),
   "inbox.get": read("Read the details of an Inbox item."),
   "inbox.answer": change("Answer an ordinary question from an agent."),
   "inbox.permit": owner("change", "A permission is decided by the owner.", "/inbox"),

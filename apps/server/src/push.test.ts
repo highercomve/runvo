@@ -507,6 +507,30 @@ test("a process killed immediately after the Inbox commit leaves the push job fo
   expect(f.remote.seen[0]?.message.path).toBe(`/inbox?ask=${saved?.id}`);
 });
 
+test("ignoring an existing unclear entry survives reopening SQLite and skips its pending notification", async () => {
+  const f = await fixture();
+  const { run, attempt } = f.launch('type: script, image: "alpine:3", run: echo hi');
+  f.store.change((tx) => {
+    takeValue(f.services.runs.apply(tx, run, { is: "started", attempt }));
+    takeValue(f.services.runs.apply(tx, run, { is: "ended", attempt, ending: { known: false } }));
+  });
+  const id = takeValue(await f.call("inbox.list", {})).items[0]?.id;
+  if (!id) throw new Error("Missing unclear entry.");
+  await f.restart();
+  expect(takeValue(await f.call("inbox.list", {})).items).toMatchObject([{ id, kind: "unclear", canIgnore: true }]);
+  const second = await f.other();
+  const ignored = takeValue(await f.call("inbox.ignore", { ids: [id] }, second));
+  expect(ignored).toHaveLength(1);
+  await f.restart();
+  expect(takeValue(await f.call("inbox.list", {}))).toMatchObject({ items: [] });
+  expect(takeValue(await f.call("inbox.list", { ignored: true })).items).toMatchObject([{ id }]);
+  const approval = f.launch("type: approval, message: Review");
+  f.work();
+  await f.saw(2);
+  expect(f.remote.seen.map(({ message }) => message.path)).toEqual(expect.arrayContaining([`/runs/${run}`, `/inbox?ask=${f.store.read((tx) => tx.table("asks").find({ run: approval.run })[0]?.id)}`]));
+  expect(f.remote.seen.some(({ message }) => message.path === `/inbox?ask=${id}`)).toBe(false);
+});
+
 test("restarting after delivery but before saving its reply sends the same tag", async () => {
   const f = await fixture();
   const firstKey = takeValue(await f.call("notification.prepare", {})).publicKey;

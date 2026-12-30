@@ -202,7 +202,7 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           device={device}
           onHome={() => void navigate({ to: "/" })}
-          onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
           onOpenAgents={() => void navigate({ to: "/agents" })}
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
           focus={inboxRoute.useSearch().ask}
@@ -709,7 +709,7 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
   const openChatCards = status.is === "ready" ? (status.value.openChatCards ?? 0) : 0;
-  const openAsks = inbox.is === "ready" ? inbox.value.items.length + (inbox.value.textReviews?.length ?? 0) + (inbox.value.openSecretRequests ?? 0) : 0;
+  const openAsks = inbox.is === "ready" ? (inbox.value.openCount ?? inbox.value.items.length) + (inbox.value.textReviews?.length ?? 0) + (inbox.value.openSecretRequests ?? 0) : 0;
   const needsBackupZone = status.is === "ready" && status.value.backupTimeZoneNeeded === true;
   useEffect(() => {
     if (needsBackupZone) void client.call("system.backup_settings", { browserTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });

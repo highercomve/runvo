@@ -6,6 +6,7 @@ export * from "./chatFiles";
 export * from "./chatTools";
 export * from "./credentialText";
 export * from "./events";
+export * from "./inbox";
 export * from "./knowledge";
 export * from "./notifications";
 export * from "./pipeline";

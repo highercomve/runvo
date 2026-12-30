@@ -1,6 +1,8 @@
 import type { Action } from "@runvo/core";
 
 export const operations: Partial<Record<Action, string>> = {
+  "inbox.ignore": "Ignore unclear Inbox entries (mark as read).",
+  "inbox.move_back": "Mark ignored Inbox entries unread by moving them back to the open list.",
   "project.save": "Save a project name.",
   "project.delete": "Delete a project.",
   "project.footer.save": "Save a project's footer.",
@@ -72,7 +74,7 @@ export const operations: Partial<Record<Action, string>> = {
   "run.log": "Read log lines of a trusted run.",
   "run.activity": "Read agent activity of a trusted run.",
   "run.given": "Read what Runvo gave a step of a trusted run.",
-  "inbox.list": "List the kinds of decisions waiting for the owner.",
+  "inbox.list": "Read open or ignored entries in the Inbox.",
   "agent.choices": "Read the models already offered by an agent login.",
   "system.standby": "Read the standby state of a restored installation.",
   "run.inspect": "Read a run's current state and steps, or wait for it.",

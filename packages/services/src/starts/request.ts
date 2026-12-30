@@ -79,6 +79,7 @@ export function startRun(
   const runTrust = outside ? "untrusted" : "trusted";
   const workspaceConfig = saved.compiled.pipeline.workspace;
   const keep = (row: Row<"start_requests">) => {
+    if (start.restartOf) row.restartOf = start.restartOf;
     if (start.idea) row.idea = start.idea;
     if (start.endedStates?.length) row.endedStates = start.endedStates;
     if (pending) tx.table("start_requests").replace(pending, { ...pending, untapped: undefined, ...row, at: pending.at });

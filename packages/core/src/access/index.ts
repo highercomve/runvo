@@ -50,6 +50,8 @@ const table: AccessTable = {
   "run.given": read,
   "run.files": read,
   "inbox.list": { ...read, ...bots },
+  "inbox.ignore": inApp,
+  "inbox.move_back": inApp,
   "inbox.get": { ...read, ...bots },
   "inbox.answer": { ...owner, ...bots, email_link: "yes" },
   "inbox.permit": { ...owner, ...bots },
@@ -215,6 +217,7 @@ const entryOfSetupDenied = ({ entry, key }: Caller) => entry === "main_agent" ||
 
 /** For `run.press`, `fields` names the button. */
 function can(caller: Caller, action: Action, on: Subject): Verdict {
+  if (caller.key && (action === "inbox.ignore" || action === "inbox.move_back")) return "no";
   if (!isOwners(caller, on.owner)) return "no";
   if (caller.key?.may === "desktop_notifications" || action === "notification.desktop_read") {
     return caller.entry === "cli" && caller.key?.may === "desktop_notifications" && action === "notification.desktop_read" ? "yes" : "no";

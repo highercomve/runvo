@@ -190,6 +190,8 @@ export type Ask = {
   step?: c.StepName;
   kind: c.AskKind;
   waitLeavesUnclear?: true;
+  canIgnore?: true;
+  ignored?: { token: string; startedAgain?: c.RunId };
   tool?: c.ToolName;
   title: string;
   text: string;
@@ -197,6 +199,7 @@ export type Ask = {
   until?: c.Time;
   basis: string;
 };
+export type IgnoredAsk = { id: c.AskId; token: string };
 export type AgentUsage = { windows: (Omit<c.UsageWindow, "used"> & { used?: number })[]; at?: c.Time; checking: boolean; failed: boolean };
 export type Choice = { id: string; name: string; description?: string; efforts?: string[]; default?: true; defaultEffort?: string };
 export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
@@ -467,8 +470,10 @@ export interface Outputs {
   "run.activity": Page<c.Activity & { held?: number }>;
   "run.given": StepGiven;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
-  "inbox.list": Page<Ask> & { textReviews?: TextReviewSummary[]; outsideOverflow?: number; openSecretRequests?: number };
+  "inbox.list": Page<Ask> & { openCount?: number; textReviews?: TextReviewSummary[]; outsideOverflow?: number; openSecretRequests?: number };
   /** An approval with its whole texts, exactly as they were asked. */
+  "inbox.ignore": IgnoredAsk[];
+  "inbox.move_back": c.AskId[];
   "inbox.get": { message: string; shown: { name: string; value: string }[] };
   "inbox.answer": null;
   "inbox.permit": null;

@@ -49,6 +49,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "run.given": { id, attempt: id },
   "run.files": { id },
   "inbox.list": {},
+  "inbox.ignore": { ids: [id] },
+  "inbox.move_back": { entries: [{ id, token: "ignored" }] },
   "inbox.get": { id },
   "inbox.answer": { id, text: "t" },
   "inbox.permit": { id, allow: true, basis: "1" },
@@ -610,6 +612,24 @@ test("every offered operation dispatches through the Door for a full key and che
         expect([...dispatched], action).toEqual([]);
       }
     }
+  }
+});
+
+test("Inbox changes require an app session and program handoffs point to the right list", async () => {
+  const { door, visitor, owner } = await start();
+  const app = visitor(owner);
+  const noSession = { ...app, session: undefined };
+  const cli = {
+    ...noSession,
+    caller: { actor: { user: owner }, entry: "cli" as const, key: { id: "testing", name: "Program", projects: "all" as const, may: "use_everything" as const } },
+  };
+  for (const [action, path] of [
+    ["inbox.ignore", "/inbox"],
+    ["inbox.move_back", "/inbox#ignored"],
+  ] as const) {
+    expect(code(await door.handle(noSession, action, good[action], request(1)))).toBe("not_allowed");
+    expect(await door.handle(cli, action, good[action], request(2))).toMatchObject({ ok: false, problems: [{ code: "not_allowed", url: path }] });
+    expect(code(await door.handle(app, action, good[action], request(action === "inbox.ignore" ? 3 : 4)))).toBe("ok");
   }
 });
 

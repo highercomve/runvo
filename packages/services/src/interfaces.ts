@@ -31,6 +31,7 @@ export interface Pipelines extends Handles<"pipeline"> {
   compiled(id: c.PipelineId, version?: number): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }
 export type StartRequest = {
+  restartOf?: c.RunId;
   idea?: c.KnowledgeId;
   eventCheckout?: { repo: string; commit?: string; repositoryId: c.ProviderId };
   pipeline: c.PipelineId;

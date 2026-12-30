@@ -1,6 +1,7 @@
 import { connectionPreparation, inputs, keyPreparation, operationInputSchema, programSettings, secretPreparation } from "@runvo/api";
 import { type Action, id, operationCatalog, type Problem, type ProjectId, refuse } from "@runvo/core";
 import type { ReadTx } from "@runvo/ports";
+import { canIgnore, unclearAttempt } from "../inbox/ignored";
 
 const field = (input: object, key: string): unknown => Reflect.get(input, key);
 const one = <T>(input: object, key: string, parse: (value: unknown) => T | undefined) => parse(field(input, key));
@@ -252,7 +253,8 @@ export function programConfirmation(action: Action, input: object, confirm: unkn
 export function ownerHandoff(tx: ReadTx, scope: ProjectId[] | "all", action: Action, raw: unknown) {
   const handoff = operationCatalog[action].owner;
   if (!handoff) return;
-  const data = operationInputSchema(action)?.safeParse(raw).data;
+  const schema = action === "inbox.ignore" || action === "inbox.move_back" ? inputs[action] : operationInputSchema(action);
+  const data = schema?.safeParse(raw).data;
   const input = typeof data === "object" && data ? data : undefined;
   const target = input && programTarget(tx, action, input);
   if (scope !== "all" && (!target?.project || !scope.includes(target.project) || target.extra?.some((project) => !project || !scope.includes(project)))) return;
@@ -276,6 +278,21 @@ export function ownerHandoff(tx: ReadTx, scope: ProjectId[] | "all", action: Act
     url += existing ? `?connection=${encodeURIComponent(existing)}` : `?connectionName=${encodeURIComponent(prepared.name)}&kind=${prepared.kind}`;
   } else if (input && (action === "secret.delete" || action === "connection.delete")) {
     url += `?${action === "secret.delete" ? "deleteSecret" : "deleteConnection"}=${encodeURIComponent(inputs[action].parse(input).id)}`;
+  } else if (action === "inbox.ignore" || action === "inbox.move_back") {
+    const ignoring = action === "inbox.ignore";
+    const entries = !input ? [] : ignoring ? inputs[action].parse(input).ids.map((id) => ({ id })) : inputs[action].parse(input).entries;
+    const eligible = new Set(
+      entries.flatMap((entry) => {
+        const ask = tx.table("asks").get(entry.id);
+        const run = ask?.run ? tx.table("runs").get(ask.run) : undefined;
+        if (!ask || !run) return [];
+        const valid = "token" in entry ? ask.ignored?.token === entry.token && unclearAttempt(run, ask) : canIgnore(ask, run);
+        return valid ? [ask.id] : [];
+      }),
+    );
+    const [id] = eligible;
+    if (id && eligible.size === 1) url += `?ask=${id}`;
+    if (!ignoring) url += "#ignored";
   } else if (input && action.startsWith("inbox.")) {
     url += `?ask=${String(field(input, "id"))}`;
   } else if (input && action === "knowledge.decide") {
