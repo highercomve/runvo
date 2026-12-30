@@ -21,9 +21,9 @@ function notice(value: unknown): value is DesktopNotice {
   );
 }
 
-/** This key grants no session or live topics. The cursor is the only input the feed needs. */
-export async function readDesktopNotifications(request: Platform["request"], key: string, after?: string) {
-  const path = pathOf("notification.desktop_read") + "?input=" + encodeURIComponent(JSON.stringify({ after }));
+/** This key grants no session or live topics. */
+export async function readDesktopNotifications(request: Platform["request"], key: string, after?: string, seen?: string[], quiet?: string[]) {
+  const path = `${pathOf("notification.desktop_read")}?input=${encodeURIComponent(JSON.stringify({ after, seen, quiet }))}`;
   const reply = await request(path, { method: "GET", headers: headersOf({ key }) });
   if (reply.status === 401) return { state: "unknown" } as const;
   if (reply.status === 403) return { state: "revoked" } as const;
@@ -31,7 +31,8 @@ export async function readDesktopNotifications(request: Platform["request"], key
     const result: unknown = JSON.parse(reply.body);
     const value = result && typeof result === "object" && "ok" in result && result.ok === true && "value" in result && result.value;
     if (value && typeof value === "object" && "through" in value && cursor(value.through) && "messages" in value && Array.isArray(value.messages) && value.messages.every(notice)) {
-      return { state: "ready", through: value.through, messages: value.messages } as const;
+      const checkpoint = "checkpoint" in value ? value.checkpoint : value.through;
+      if (cursor(checkpoint) && checkpoint <= value.through) return { state: "ready", through: value.through, checkpoint, messages: value.messages } as const;
     }
   }
   throw new Error("Couldn't read desktop notifications.");

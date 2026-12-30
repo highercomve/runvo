@@ -621,7 +621,7 @@ export interface Tables {
     step?: StepName;
     pipeline?: string;
   };
-  desktop_notifications: { id: string; user: UserId; item: PushItem; step?: StepName; pipeline?: string };
+  desktop_notifications: { id: string; user: UserId; item: PushItem; group?: string; step?: StepName; pipeline?: string };
   /** People. `hash` is SHA-256 of the CLI key, never the key itself. */
   pipeline_proposals: {
     id: import("@runvo/core").ProposalId;

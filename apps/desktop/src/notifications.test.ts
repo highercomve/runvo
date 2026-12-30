@@ -19,8 +19,10 @@ function desktop() {
   const file = join(folder, "notifications.json");
   const shown: string[] = [];
   const asked: (string | undefined)[] = [];
+  const cursors: { after?: string; seen?: string[]; quiet?: string[] }[] = [];
   let messages = [notice(1)];
   let through = tag(1);
+  let checkpoint: string | undefined;
   let status = 200;
   let [next, wait] = [() => {}, 0];
   let changes = 0;
@@ -40,9 +42,11 @@ function desktop() {
         expect(to.pathname).toBe("/api/notification.desktop_read");
         expect(init?.redirect).toBe("error");
         expect(new Headers(init?.headers).has("authorization")).toBe(true);
-        asked.push(JSON.parse(to.searchParams.get("input") ?? "{}").after);
+        const cursor = JSON.parse(to.searchParams.get("input") ?? "{}");
+        cursors.push(cursor);
+        asked.push(cursor.after);
         if (status === 0) throw new Error("Offline");
-        return Response.json({ ok: true, value: { messages, through } }, { status });
+        return Response.json({ ok: true, value: { messages, through, checkpoint } }, { status });
       },
       (work, ms) => {
         next = work;
@@ -57,16 +61,18 @@ function desktop() {
     file,
     shown,
     asked,
+    cursors,
     run,
     wait: () => wait,
     changes: () => changes,
     failToShow: (fail: boolean) => {
       showFails = fail;
     },
-    reply: (code: number, items = messages, end = through) => {
+    reply: (code: number, items = messages, end = through, savedThrough?: string) => {
       status = code;
       messages = items;
       through = end;
+      checkpoint = savedThrough;
     },
     tick: async (work = next) => {
       work();
@@ -95,6 +101,25 @@ test("desktop catches up once after lost connections and after restarting", asyn
   await Bun.sleep(1);
   expect(f.asked.at(-1)).toBe(tag(2));
   expect(f.shown).toEqual(["Notice 1", "Notice 2"]);
+});
+
+test("a restart keeps the step cooldown and remembers delivery past a deferred request", async () => {
+  const f = desktop();
+  const app = f.run();
+  await f.tick(app.wake);
+  f.reply(200, [notice(3)], tag(3), tag(1));
+  await f.tick();
+  expect(f.cursors.at(-1)).toEqual({ after: tag(1), quiet: [tag(1)] });
+  expect(f.shown).toEqual(["Notice 1", "Notice 3"]);
+  app.close();
+
+  f.reply(200, [notice(2)], tag(3));
+  const restarted = f.run();
+  await Bun.sleep(5);
+  expect(f.cursors.at(-1)).toEqual({ after: tag(1), seen: [tag(3)], quiet: [tag(1), tag(3)] });
+  expect(f.shown).toEqual(["Notice 1", "Notice 3", "Notice 2"]);
+  expect(loadRegistration(f.file, origin)?.after).toBe(tag(3));
+  restarted.close();
 });
 
 test("four missed notices make one summary, and rejected paths stay silent", async () => {

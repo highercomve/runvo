@@ -582,7 +582,7 @@ export interface Outputs {
   "notification.disable": null;
   "notification.desktop_status": { enabled: boolean; standby: boolean };
   "notification.desktop_switch": null;
-  "notification.desktop_read": { through: string; messages: c.PushMessage[] };
+  "notification.desktop_read": { through: string; checkpoint?: string; messages: c.PushMessage[] };
   "notification.test": null;
   "person.me": { id: c.UserId; name: string; entry: c.Entry /** Sent back in the header `x-runvo-csrf` with every write. */; csrf: string };
   "person.sign_in": null;

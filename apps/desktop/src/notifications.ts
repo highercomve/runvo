@@ -7,6 +7,7 @@ const POLL = 20_000;
 const RETRY = 2_000;
 const MAX_RETRY = 120_000;
 const ACTIVATION = 120_000;
+const MINUTE = 60_000;
 const START = "0000000000000000";
 const ALLOWED = /^\/(?:inbox(?:\?(?:ask|group)=[\da-f-]+)?|backups|runs\/[\da-f-]+|chat\?conversation=[\da-f-]+)$/i;
 export const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -21,15 +22,25 @@ export function notificationUrl(origin: string, path: unknown) {
   return new URL(path, origin).href;
 }
 
-type Registration = { origin: string; id: string; key: string; after?: string; pendingUntil?: number };
+type Receipt = { tag: string; at: number };
+type Registration = { origin: string; id: string; key: string; after?: string; pendingUntil?: number; receipts?: Receipt[] };
 const registration = (origin: string): Registration => ({ origin, id: randomUUID(), key: "runvo_" + randomBytes(32).toString("hex") });
+const receipt = (value: unknown): value is Receipt =>
+  typeof value === "object" &&
+  value !== null &&
+  "tag" in value &&
+  typeof value.tag === "string" &&
+  /^\d{16}$/.test(value.tag) &&
+  "at" in value &&
+  typeof value.at === "number" &&
+  Number.isFinite(value.at);
 
 export function loadRegistration(file: string, origin: string): Registration | undefined {
   try {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = fstatSync(fd);
-      if (!info.isFile() || info.size > 1024 || (info.mode & 0o777) !== 0o600 || (process.getuid && info.uid !== process.getuid())) return;
+      if (!info.isFile() || info.size > 16_384 || (info.mode & 0o777) !== 0o600 || (process.getuid && info.uid !== process.getuid())) return;
       const saved: unknown = JSON.parse(readFileSync(fd, "utf8"));
       if (
         saved &&
@@ -51,6 +62,7 @@ export function loadRegistration(file: string, origin: string): Registration | u
           key: saved.key,
           after: "after" in saved && typeof saved.after === "string" ? saved.after : undefined,
           pendingUntil: "pendingUntil" in saved && typeof saved.pendingUntil === "number" ? saved.pendingUntil : undefined,
+          receipts: "receipts" in saved && Array.isArray(saved.receipts) ? saved.receipts.filter(receipt).slice(-256) : undefined,
         };
     } finally {
       closeSync(fd);
@@ -95,7 +107,7 @@ export function desktopNotifications(
   let wakeRequested = false;
   let retry = RETRY;
   let nextRead = 0;
-  let delivered: string | undefined;
+  let delivered: { notice: Receipt; summary: boolean } | undefined;
   const stop = new AbortController();
 
   function save(next: Registration) {
@@ -105,18 +117,23 @@ export function desktopNotifications(
 
   function checkpoint(after: string) {
     if (saved.after === undefined || after > saved.after || saved.pendingUntil !== undefined) {
-      save({ ...saved, after: saved.after && saved.after > after ? saved.after : after, pendingUntil: undefined });
+      const position = saved.after && saved.after > after ? saved.after : after;
+      const receipts = saved.receipts?.filter(({ tag, at }) => tag > position || Date.now() - at < MINUTE);
+      save({ ...saved, after: position, pendingUntil: undefined, receipts });
     }
   }
 
-  async function deliver(notice: DesktopNotice) {
-    if (delivered !== notice.tag) {
-      await show(notice);
-      delivered = notice.tag;
-    }
-    if (closed) return;
-    checkpoint(notice.tag);
+  function acknowledge() {
+    if (!delivered || closed) return;
+    if (delivered.summary) checkpoint(delivered.notice.tag);
+    else save({ ...saved, receipts: [...(saved.receipts ?? []), delivered.notice].slice(-256) });
     delivered = undefined;
+  }
+
+  async function deliver(notice: DesktopNotice, summary = false) {
+    await show(notice);
+    delivered = { notice: { tag: notice.tag, at: Date.now() }, summary };
+    acknowledge();
   }
 
   function schedule(delay: number) {
@@ -132,6 +149,9 @@ export function desktopNotifications(
     nextRead = performance.now() + RETRY;
     let delay: number | undefined;
     try {
+      acknowledge();
+      const seen = new Set(saved.receipts?.filter(({ tag }) => tag > (saved.after ?? START)).map(({ tag }) => tag));
+      const quiet = saved.receipts?.filter(({ at }) => Date.now() - at < MINUTE).map(({ tag }) => tag);
       const batch = await readDesktopNotifications(
         async (path, init) => {
           const url = new URL(path, origin);
@@ -141,6 +161,8 @@ export function desktopNotifications(
         },
         saved.key,
         saved.after,
+        seen.size ? [...seen] : undefined,
+        quiet?.length ? quiet : undefined,
       );
       if (closed) return;
       if (batch.state !== "ready") {
@@ -153,22 +175,19 @@ export function desktopNotifications(
         return;
       }
       if (saved.after === undefined || saved.pendingUntil !== undefined) checkpoint(saved.after ?? START);
-      if (delivered) {
-        checkpoint(delivered);
-        delivered = undefined;
-      }
-      const messages = batch.messages.filter(({ tag, path }) => tag > (saved.after ?? "") && tag <= batch.through && notificationUrl(origin, path));
+      const messages = batch.messages.filter(({ tag, path }) => tag > (saved.after ?? "") && tag <= batch.through && !seen.has(tag) && notificationUrl(origin, path));
       if (messages.length > 3) {
-        await deliver({ title: "Runvo", body: "You have missed notifications. Open Runvo to catch up.", path: "/inbox", tag: batch.through });
+        await deliver({ title: "Runvo", body: "You have missed notifications. Open Runvo to catch up.", path: "/inbox", tag: batch.through }, true);
       } else {
         for (const message of messages) {
           if (closed) return;
-          if (saved.after !== undefined && message.tag <= saved.after) continue;
+          if (seen.has(message.tag)) continue;
           await deliver(message);
+          seen.add(message.tag);
         }
       }
       if (closed) return;
-      checkpoint(batch.through);
+      checkpoint(batch.checkpoint);
       retry = RETRY;
       delay = POLL;
     } catch {

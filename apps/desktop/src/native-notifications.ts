@@ -2,7 +2,7 @@ import { Utils } from "electrobun/main";
 import { fingerprint } from "./notifications";
 
 type Notice = { title: string; body: string; path: string; tag: string };
-const plainBody = (text: string) => text.replaceAll("\\", "\\\\").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const markupBody = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 export function nativeNotifications(open: (path: unknown) => void) {
   if (process.platform !== "linux") {
@@ -17,6 +17,8 @@ export function nativeNotifications(open: (path: unknown) => void) {
   const PATH = process.env.PATH;
   const command = Bun.which("notify-send", { PATH });
   if (!command) return { blocked: "Install notify-send to turn on desktop notifications." };
+  const gdbus = Bun.which("gdbus", { PATH });
+  if (!gdbus) return { blocked: "Install gdbus to turn on desktop notifications." };
   const help = Bun.spawnSync([command, "--help"], { stderr: "ignore" }).stdout.toString();
   // Older notify-send versions buffer the ID until the action or dismissal.
   const lineBuffer = help.includes("--print-id") && help.includes("--action") ? Bun.which("stdbuf", { PATH }) : undefined;
@@ -26,15 +28,26 @@ export function nativeNotifications(open: (path: unknown) => void) {
       for (const program of waiting) program.kill();
     },
     async show({ title, body, path }: Notice) {
-      const args = [command, "--app-name=Runvo", "--hint=boolean:suppress-sound:true", "--", title, plainBody(body)];
-      if (lineBuffer) args.splice(0, 1, lineBuffer, "-oL", command, "--print-id", "--action=default=Open Runvo");
+      const failed = new Error("The desktop notification service did not accept the message.");
+      const service = "org.freedesktop.Notifications";
+      const query = Bun.spawn([gdbus, "call", "--session", "--dest", service, "--object-path", "/org/freedesktop/Notifications", "--method", service + ".GetCapabilities", "--timeout", "5"], {
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+      waiting.add(query);
+      const [capabilities, code] = await Promise.all([new Response(query.stdout).text(), query.exited]).finally(() => waiting.delete(query));
+      if (code !== 0) throw failed;
+      const actions = lineBuffer && /[[,]\s*'actions'\s*[,\]]/.test(capabilities) ? lineBuffer : undefined;
+      const text = /[[,]\s*'body-markup'\s*[,\]]/.test(capabilities) ? markupBody(body) : body;
+      // notify-send interprets backslash escapes in the body.
+      const args = [command, "--app-name=Runvo", "--hint=boolean:suppress-sound:true", "--", title, text.replaceAll("\\", "\\\\")];
+      if (actions) args.splice(0, 1, actions, "-oL", command, "--print-id", "--action=default=Open Runvo");
       const program = Bun.spawn(args, {
-        stdout: lineBuffer ? "pipe" : "ignore",
+        stdout: actions ? "pipe" : "ignore",
         stderr: "ignore",
       });
       waiting.add(program);
       const timeout = setTimeout(() => program.kill(), 10_000);
-      const failed = new Error("The desktop notification service did not accept the message.");
       if (!program.stdout) {
         try {
           if ((await program.exited) !== 0) throw failed;

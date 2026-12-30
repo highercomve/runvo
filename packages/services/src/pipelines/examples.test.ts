@@ -10,14 +10,14 @@ import { addOwner, makeWorld, request, who } from "../runs/world.test";
 import { trustedReposKey } from "../starts/check";
 import { examples } from "./examples";
 
-test("the catalogue groups eight copies and reports missing setup without saving anything", async () => {
+test("the catalogue groups nine copies and reports missing setup without saving anything", async () => {
   const store = fakeStore();
   const services = makeServices({ store, clock: fakeClock(), backend: fakeBackend(), agents: fakeAgents, files: fakeFiles(), logs: fakeLogs() });
   const project = await services.projects["project.save"](who, { name: "Examples" }, request("project"));
   if (!project.ok) throw new Error("No project");
   const result = await services.pipelines["pipeline.examples"](who, { project: project.value.id }, request("examples"));
   if (!result.ok) throw new Error("No examples");
-  expect(result.value).toHaveLength(8);
+  expect(result.value).toHaveLength(9);
   expect(new Set(result.value.map((item) => item.group)).size).toBeGreaterThan(1);
   expect(result.value.find(({ name }) => name === "Review a pull request")?.needs).toEqual(
     expect.arrayContaining([
@@ -27,7 +27,7 @@ test("the catalogue groups eight copies and reports missing setup without saving
     ]),
   );
   expect(result.value.find(({ name }) => name === "Release notes")?.needs).toContainEqual(expect.objectContaining({ kind: "secret", missing: true }));
-  const repoExamples = ["Build a feature", "Fix a failing check", "Release notes"];
+  const repoExamples = ["Build a feature", "Fix a failing check", "Try to break it", "Release notes"];
   for (const { name, yaml, needs } of result.value) {
     if (repoExamples.includes(name)) expect(needs).toContainEqual(expect.objectContaining({ kind: "repository", missing: true }));
     const parsed = take(pipelineText.read(yaml, { draft: true }));
@@ -551,4 +551,15 @@ test("release notes stop when the current commit is already tagged", () => {
   expect(fixture.run(script, {})).toMatchObject({ success: true, output: expect.stringContaining("Add a feature") });
   fixture.git("tag", "v2");
   expect(fixture.run(script, {})).toMatchObject({ success: false, log: expect.stringContaining("There are no commits since the last tag.") });
+});
+
+test("Try to break it takes a local start command and address and gates its result on Playwright", () => {
+  const example = examples({ agent: "claude" }, "public", () => false).find(({ name }) => name === "Try to break it");
+  const parsed = take(pipelineText.read(example?.yaml ?? ""));
+  expect(take(pipelineText.inputs(parsed, { repo, start: "npm run dev", address: "http://localhost:3000" }))).toMatchObject({ start: "npm run dev", address: "http://localhost:3000" });
+  expect(take(pipelineText.compile(parsed)).steps.map(({ step }) => step.id)).toEqual(["browser-walk", "browser-proof", "browser-result"]);
+  const browser = exampleScript("Try to break it", "browser-proof");
+  expect(browser).toContain('await page.getByRole("button"');
+  expect(browser).toContain("await page.screenshot(");
+  expect(browser).not.toContain("bun run try");
 });

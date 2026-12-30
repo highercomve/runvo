@@ -570,3 +570,50 @@ test("desktop-only notifications survive a server restart, skip answered request
   expect(takeValue(await f.call("person.keys", {}))).toEqual([]);
   expect(f.services.people.callerByKey(nextKey, "local", "127.0.0.1").ok).toBe(false);
 });
+
+test("desktop groups step requests like web push and keeps other steps moving during the cooldown", async () => {
+  const f = await fixture();
+  const key = "runvo_" + f.clock.secret();
+  const fingerprint = new Bun.CryptoHasher("sha256").update(key).digest("hex");
+  takeValue(await f.call("notification.desktop_switch", { id: f.clock.newId(), on: true, fingerprint }));
+  const read = async (after?: string, seen?: string[], quiet?: string[]) => {
+    const caller = takeValue(f.services.people.callerByKey(key, "public_app", "127.0.0.1", true));
+    return takeValue(await f.services.door.handle({ caller, listener: "public_app", address: "127.0.0.1" }, "notification.desktop_read", { after, seen, quiet }));
+  };
+  const baseline = await read();
+  const about = f.launch("type: script, image: alpine:3, run: echo hello");
+  const other = f.launch("type: script, image: alpine:3, run: echo hello");
+  const first = f.ask("question", about);
+  f.ask("permission", about);
+  f.work();
+  await f.saw(1);
+  const initial = await read(baseline.through);
+  expect(initial.messages.map(({ tag: _, ...content }) => content)).toEqual([{ title: "Build a feature", body: "build · 1 question, 1 permission request", path: `/inbox?group=${first}` }]);
+  const web = f.remote.seen[0]?.message;
+  if (!web) throw new Error("No web push.");
+  const { tag: _tag, ...pushed } = web;
+  expect(initial.messages.map(({ tag: _, ...content }) => content)).toEqual([pushed]);
+
+  const live = f.ask("work_limit", about);
+  const middle = f.ask("question", other);
+  const skipped = f.ask("question", about);
+  const last = f.ask("permission", about);
+  f.store.change((tx) => f.services.inbox.close(tx, skipped, "answered"));
+  const quiet = initial.messages.map(({ tag }) => tag);
+  const during = await read(initial.through, undefined, quiet);
+  expect(during.messages.map(({ path }) => path)).toEqual([`/inbox?ask=${middle}`]);
+  const seen = during.messages.map(({ tag }) => tag);
+
+  f.store.change((tx) => {
+    for (const tag of quiet) tx.table("desktop_notifications").remove(tag);
+  });
+  expect((await read(during.checkpoint ?? during.through, seen, quiet)).messages).toEqual([]);
+
+  await f.restart();
+  f.clock.pass(MINUTE);
+  const later = await read(during.checkpoint ?? during.through, seen);
+  expect(later.messages.map(({ body, path }) => ({ body, path }))).toEqual([{ body: "build · 1 work limit, 1 permission request", path: `/inbox?group=${live}` }]);
+  expect(later.through > (seen[0] ?? "")).toBe(true);
+  expect(takeValue(await f.call("inbox.list", { group: live })).items.map(({ id }) => id)).toContain(last);
+  expect((await read(later.through)).messages).toEqual([]);
+});

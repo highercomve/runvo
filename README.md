@@ -380,6 +380,33 @@ Use `github-user` for the name and command. Choose **Command in the terminal** a
 
 Use **Folder in the home** with `.config/gh`, leave **Login changes by itself** off, and enter `github.com api.github.com` in both host lists. After approving the image, add a named login. Paste the token, press Enter and Ctrl-D, then accept the displayed account. Use this example and the built-in `gh` in separate steps because both programs read GitHub CLI settings.
 
+## Try the app before a merge
+
+Install Chromium with `bunx playwright install --with-deps chromium`. Then use the real app with stand-in data:
+
+```sh
+bun run try start day
+bun run try size phone
+bun run try open new-chat
+bun run try record start
+bun run try click "New conversation"
+bun run try look
+bun run try picture chat
+bun run try record stop
+bun run try problems
+bun run try stop
+```
+
+Choose `empty` for first use, `day` for the usual data, or `much` for large lists, a long conversation and an update notice. In `empty`, use `type "Setup code" @setup` to fill the stand-in code. The session closes after 15 idle minutes.
+
+Use `open /path`, or the shortcuts `home`, `new-chat`, `project`, `pipeline`, `run` and `conversation`. Use `open new-tab /path` and `open tab 1` for two tabs. `click` takes a label or a `css=` selector and accepts `--double`. Use `type "text"` for the focused field or `type "field label" "text"` to fill one. Use `press Tab`, `press Back`, `press Reload` or another Playwright key, and `wait "text"` for visible text.
+
+`size` also accepts `tablet`, `desktop` or `412x780`. Use `dark` or `light`, `keyboard on|off`, `network slow|offline|normal`, `server stop|start` and `time` for the last command. `server update` shows the page what a person sees during an update and leaves its notice there until the page is loaded again. Pictures and videos go to the run's artifacts or to `test-results/try` locally.
+
+`problems` lists page errors, elements wider than the screen, controls and menus that can't be reached or are covered, and at phone and tablet sizes buttons under 44 px. To see whether a fault was there before your change, use `stop`, then `start day --base main` and repeat the steps: it runs the app of that commit with this tool and the same data.
+
+Use the [page map](tests/try/map.md) to choose what to exercise. Runvo's validation requires four browser reviews with pictures and video for changes that can affect pages. For another web project, use **Try to break it** under pipeline examples or enable **Let agents try the app before a merge** in guided setup. The app starts in Playwright's image, which has Node and npm, so let the start command install everything else, for example `npm ci && npm start`. It has 8 minutes until the app must answer. In either validation pipeline, set the `evidence_origin` input default to your Runvo address for links from GitHub.
+
 ## Run the tests
 
 You need [Bun](https://bun.sh) 1.5.

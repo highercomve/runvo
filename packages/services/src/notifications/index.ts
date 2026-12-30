@@ -75,7 +75,7 @@ function automatic(tx: Tx, clock: Clock, id: string, address: Address, item: Pus
     const sequence = { id: DESKTOP_SEQUENCE, value: next };
     if (previous) settings.replace(previous, sequence);
     else settings.add(sequence);
-    tx.table("desktop_notifications").add({ ...address, id: next, item });
+    tx.table("desktop_notifications").add({ ...address, id: next, item, ...(address.step && { group: id }) });
   }
   const browser = send.browser && tx.table("push_subscriptions").find({ user }, { limit: 1 }).length > 0;
   if (browser) enqueue(tx, clock, id, address, item);
@@ -177,13 +177,13 @@ export function notificationHandlers(ports: Ports, session?: string, keyUser?: U
         return ok(null);
       });
     },
-    async "notification.desktop_read"(who, { after }) {
+    async "notification.desktop_read"(who, { after, seen, quiet }) {
       return store.read((tx) => {
         const key = who.key && tx.table("api_keys").get(who.key.id);
         if (key?.may !== "desktop_notifications" || !("user" in who.actor) || key.user !== who.actor.user) return signedOut();
         const start = key.notificationStart ?? FIRST;
         const since = after && after > start ? after : start;
-        return ok(standby(tx) ? { through: since, messages: [] } : desktopMessages(tx, vault, key.user, since, clock.now()));
+        return ok(standby(tx) ? { through: since, messages: [] } : desktopMessages(tx, vault, key.user, since, clock.now(), seen ?? [], quiet ?? []));
       });
     },
     async "notification.status"(_who, { device }) {
@@ -302,17 +302,49 @@ function message(tx: ReadTx, vault: Vault | undefined, batch: Address, active: P
   return rules.message(items, active.tag, batch.pipeline, batch.step);
 }
 
-function desktopMessages(tx: ReadTx, vault: Vault | undefined, user: UserId, since: string, now: number) {
+function desktopMessages(tx: ReadTx, vault: Vault | undefined, user: UserId, since: string, now: number, seen: string[], quiet: string[]) {
+  const rows = tx.table("desktop_notifications").find({ user }, { limit: DESKTOP_HISTORY });
+  const through = rows[0]?.id;
+  if (!through || through <= since) return { through: since, messages: [] };
+  const groups = new Map(
+    rows.map((row) => {
+      if (row.group) return [row.id, row.group] as const;
+      const ask = row.step && "ask" in row.item ? tx.table("asks").get(row.item.ask) : undefined;
+      return [row.id, ask?.run ? rules.askGroup(user, ask.id, ask.run, row.step) : row.id] as const;
+    }),
+  );
+  const cooling = new Set(quiet.map((tag) => groups.get(tag)));
+  // A burst can trim a recent receipt's group from the feed before its minute is up.
+  const trimmedReceipt = cooling.has(undefined);
+  // A receipt covers its group through the newest event included in that notice.
+  const delivered = new Map<string, string>();
+  for (const tag of seen) {
+    const group = groups.get(tag);
+    if (group && tag > (delivered.get(group) ?? since)) delivered.set(group, tag);
+  }
   const messages: NonNullable<ReturnType<typeof message>>[] = [];
-  let through = since;
-  for (const row of tx.table("desktop_notifications").find({ user }, { limit: DESKTOP_HISTORY })) {
+  let deferred: string | undefined;
+  const batches = new Map<string, { address: Address; items: PushItem[]; tag: string }>();
+  for (const row of rows) {
     if (row.id <= since) break;
-    if (row.id > through) through = row.id;
-    const content = message(tx, vault, row, { items: [row.item], tag: row.id }, now);
+    const group = groups.get(row.id) ?? row.id;
+    if (row.id <= (delivered.get(group) ?? since)) continue;
+    if (cooling.has(group) || (trimmedReceipt && group !== row.id)) {
+      deferred = row.id;
+      continue;
+    }
+    const batch = batches.get(group);
+    if (!batch) batches.set(group, { address: row, items: [row.item], tag: row.id });
+    else if (!batch.items.some((item) => itemId(item) === itemId(row.item))) batch.items.push(row.item);
+  }
+  for (const { address, items, tag } of batches.values()) {
+    const content = message(tx, vault, address, { items: items.reverse(), tag }, now);
     if (content) messages.push(content);
     if (messages.length > 3) break;
   }
-  return { through, messages: messages.reverse() };
+  // A catch-up summary covers the whole feed. Otherwise, keep the cursor before the first deferred event.
+  const checkpoint = deferred && messages.length <= 3 ? String(BigInt(deferred) - 1n).padStart(FIRST.length, "0") : undefined;
+  return { through, checkpoint, messages: messages.reverse() };
 }
 
 export async function sendPush({ store, clock, push, vault }: Ports, id: string, task: PushTask) {

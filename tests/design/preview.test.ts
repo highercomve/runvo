@@ -12,7 +12,8 @@ test("the phone run page previews a real image download and rejects an interrupt
       const separator = fixture.cookie.indexOf("=");
       await context.addCookies([{ name: fixture.cookie.slice(0, separator), value: fixture.cookie.slice(separator + 1), url: fixture.origin }]);
       const page = await context.newPage();
-      await page.goto(`${fixture.origin}/runs/${fixture.failed}`);
+      await page.goto(`${fixture.origin}/runs/${fixture.failed}?step=check-guide#artifact-check-guide-proof-preview.png`);
+      await browserExpect(page.getByText("proof-preview.png", { exact: true })).toBeInViewport();
       const preview = (name: string) => page.getByText(name, { exact: true }).locator("../..").getByRole("button", { name: "Preview" });
       await preview("proof-preview.png").click();
       const image = page.getByRole("img", { name: "proof-preview.png" });

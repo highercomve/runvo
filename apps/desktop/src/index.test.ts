@@ -122,11 +122,26 @@ process.exit(args.includes("failed") ? 1 : 0);
 `,
   );
   chmodSync(command, 0o755);
+  const gdbus = join(folder, "gdbus");
+  const capabilities = join(folder, "capabilities");
+  writeFileSync(
+    gdbus,
+    `#!${process.execPath}
+const args = process.argv.slice(2);
+if (!args.includes("org.freedesktop.Notifications.GetCapabilities")) process.exit(1);
+console.log(await Bun.file(${JSON.stringify(capabilities)}).text());
+`,
+  );
+  chmodSync(gdbus, 0o755);
+  writeFileSync(capabilities, "(['body', 'actions'],)");
   process.env.PATH = folder;
   try {
     const native = nativeNotifications(() => {});
     const notice = { title: "Runvo", body: String.raw`C:\new \d+ \377 <&>`, path: "/inbox", tag: "0000000000000001" };
     if (!native.show) throw new Error("The test notification sender was not found.");
+    await native.show(notice);
+    expect((await Bun.file(received).json()).slice(-3)).toEqual(["--", "Runvo", String.raw`C:\\new \\d+ \\377 <&>`]);
+    writeFileSync(capabilities, "(['body', 'body-markup'],)");
     await native.show(notice);
     expect((await Bun.file(received).json()).slice(-3)).toEqual(["--", "Runvo", String.raw`C:\\new \\d+ \\377 &lt;&amp;&gt;`]);
     await expect(native.show({ ...notice, title: "failed" })).rejects.toThrow("did not accept");

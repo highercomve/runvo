@@ -120,7 +120,7 @@ export const inputs = {
     choices: setupChoices,
     draftCommands: z
       .array(z.string().max(16000))
-      .max(1 + 2 * setupCheckLimit * 4)
+      .max(3 + 2 * setupCheckLimit * 4)
       .optional(),
   }),
   "project.setup_save": z.strictObject({ project, choices: setupChoices }),
@@ -427,6 +427,14 @@ export const inputs = {
     after: z
       .string()
       .regex(/^\d{16}$/)
+      .optional(),
+    seen: z
+      .array(z.string().regex(/^\d{16}$/))
+      .max(256)
+      .optional(),
+    quiet: z
+      .array(z.string().regex(/^\d{16}$/))
+      .max(256)
       .optional(),
   }),
   "notification.test": z.strictObject({ device: z.uuid() }),

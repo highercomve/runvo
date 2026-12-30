@@ -75,7 +75,7 @@ steps:
           if (!latest) throw Error("There is no finished validation of the newest commit. Validate it first.");
           if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
           const report = latest.split("<details>")[0].trim();
-          const findings = [...report.matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
+          const findings = [...report.matchAll(/^\*\*([RT][1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
           const checks = /^\d+ of \d+ requirements met, .*? Checks: (.*?)\. (?:Commit status|Docker tests): (.*?)\./m.exec(report);
           for (const check of checks?.[1].split(", ") ?? []) {
             const problem = /^(.*?) (failed|lost|skipped)$/.exec(check);
@@ -145,7 +145,7 @@ __INSTALL__
     knowledge: suggest
     prompt: |
       A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with the target branch. Read the repository instructions.
-      Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
+      Take every point under "Not met", "Browser faults" and "Unclear", and every check that failed. A browser fault names the width of the window and the steps that led to it; "browser proof" is repaired once they are. Look in the code whether it is right.
       - If it is right, fix the cause, with a test that fails without the fix. If only a test was missing, add it and see it fail once with the protection removed.
       - A validation names one place, not every place. Look for the same fault in the rest of the change and fix it there too. Then follow what you repaired from start to end as it really runs, not only as its tests run it, and fix what would stop it there.
       - If it isn't a fault, because the definition or the project documentation decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
