@@ -56,6 +56,8 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const lastBottom = useRef<number | undefined>(undefined);
+  /** Where the messages began on the screen. The rows above them can come back when the last run ends. */
+  const lastTop = useRef(0);
   const lastMessages = useRef<unknown>(undefined);
   const page = useRef<HTMLDivElement>(null);
   const anchors = useRef<ReturnType<typeof anchorsOf>>([]);
@@ -140,7 +142,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
       // Not every browser keeps the place by itself when something above it folds.
       const kept = anchors.current.find(({ element }) => element.isConnected);
       if (kept) {
-        const top = el.scrollTop + kept.element.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top;
+        const top = el.scrollTop + kept.element.getBoundingClientRect().top - lastTop.current - kept.top;
         const space = Number.parseFloat(el.style.getPropertyValue("--chat-reading-space")) || 0;
         // When the bar shrinks, the larger viewport can put the reading position past the new scroll limit.
         const needed = Math.ceil(top - bottom + space) + NEAR_NEWEST;
@@ -153,6 +155,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
       if (previous !== undefined && lastMessages.current !== conversation.messages) setAway("news");
     }
     lastBottom.current = el.scrollHeight - el.clientHeight;
+    lastTop.current = el.getBoundingClientRect().top;
     lastMessages.current = conversation.messages;
   }, [conversation]);
   const shown = conversation !== undefined;
@@ -161,6 +164,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
     if (!shown || !el) return;
     // The box below grows with its text, its files and the messages that wait.
     const watch = new ResizeObserver(() => {
+      lastTop.current = el.getBoundingClientRect().top;
       if (follow.current) el.scrollTop = el.scrollHeight;
     });
     watch.observe(el);
@@ -204,6 +208,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
       el.scrollTop = el.scrollHeight;
     }
     anchors.current = follow.current ? [] : anchorsOf(el);
+    lastTop.current = el.getBoundingClientRect().top;
     setAway((before) => (follow.current ? "no" : before === "no" ? "yes" : before));
   };
   const toNewest = () => {
