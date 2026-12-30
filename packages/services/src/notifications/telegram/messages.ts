@@ -1,5 +1,5 @@
 import type { AskId, RunTriggerEnding } from "@runvo/core";
-import { failureText, reached, SECRET_CHAT_NOTICE, SECRET_INBOX_NOTICE } from "@runvo/core";
+import { failureText, id as makeId, reached, SECRET_CHAT_NOTICE, SECRET_INBOX_NOTICE } from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, TelegramAction, TelegramButton, TelegramItem, TelegramResult, Tx } from "@runvo/ports";
 import { explainerMask, maskRunText } from "../../connections";
 import { causeOf } from "../../runs/ending";
@@ -80,7 +80,11 @@ export function telegramEnding(tx: Tx, clock: Clock, run: Run, state: RunTrigger
   const chosen = projectNotices(tx, run.project, "telegram");
   if (!bot || !(chosen ? chosen.includes(state) : state !== "stopped" && bot.notices.includes(state))) return;
   const attempt = causeOf(run, state, before);
-  queue(tx, clock, bot, { run: run.id, state, step: attempt?.step, reason: attempt?.reason, ...(attempt?.words && { words: attempt.words }), ...(attempt?.agent && { agent: true }) });
+  const details = { reason: attempt?.reason, ...(attempt?.words && { words: attempt.words }), ...(attempt?.agent && { agent: true as const }) };
+  if (state === "unclear" && attempt && !run.facts.restartsExpired) {
+    // The Inbox uses the attempt ID for this entry and saves it in the same transaction.
+    queue(tx, clock, bot, { ask: makeId<"ask">().parse(attempt.id), unclear: details });
+  } else queue(tx, clock, bot, { run: run.id, state, step: attempt?.step, ...details });
 }
 
 export function telegramAsk(tx: Tx, clock: Clock, ask: Ask, run: Run) {
@@ -151,8 +155,8 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
   const runId = "run" in item ? item.run : ask?.run;
   const run = runId && tx.table("runs").get(runId);
   if (!run) return;
-  const state = "state" in item ? item.state : "waiting";
-  const closed = ask && (ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now()) || ("basis" in item && ask.basis !== item.basis));
+  const state = "state" in item ? item.state : "unclear" in item ? "unclear" : "waiting";
+  const closed = ask && (ask.ignored || ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now()) || ("basis" in item && ask.basis !== item.basis));
   const label = closed
     ? ask.state === "answered"
       ? "This was already answered."
@@ -170,9 +174,10 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
   const step = "run" in item ? item.step : (ask?.step ?? run.facts.attempts.find(({ id }) => id === ask?.attempt)?.step);
   const where = [brief(project, 70), brief(run.facts.compiled.pipeline.name, 70), title && brief(title, 90), step && brief(step, 70)].filter(Boolean).join(" · ");
   const header = `${where}\n${label}`;
-  if (closed || !ask) {
-    const why = "run" in item ? failureText(item) : undefined;
-    const reason = why && "run" in item ? `\n${item.agent ? "Agent: " : ""}${brief(why, item.words ? 220 : 140)}` : "";
+  if (closed || !ask || "unclear" in item) {
+    const details = "run" in item ? item : "unclear" in item && !closed ? item.unclear : undefined;
+    const why = details && failureText(details);
+    const reason = why && details ? `\n${details.agent ? "Agent: " : ""}${brief(why, details.words ? 220 : 140)}` : "";
     return { text: header + reason + opened };
   }
 
@@ -264,7 +269,7 @@ function retire(tx: Tx, row: Message, now: number) {
   const open = row.items?.some((item) => {
     if (!("ask" in item)) return false;
     const ask = tx.table("asks").get(item.ask);
-    return ask?.state === "open" && ask.basis === item.basis && (ask.until === undefined || ask.until > now);
+    return ask?.state === "open" && !ask.ignored && (!("basis" in item) || ask.basis === item.basis) && (ask.until === undefined || ask.until > now);
   });
   if (!open) tx.jobs.add({ key: `telegram:expire:${row.id}`, notBefore: now + DAY, job: { do: "telegram_message", message: row.id, expire: true } });
 }
@@ -303,7 +308,12 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
   const unsent = !edits && row.shown === undefined && row.items?.length ? row.items : undefined;
   if (unsent) {
     // Answered before it was sent, also while Telegram couldn't be reached.
-    const over = (item: TelegramItem) => "ask" in item && store.read((tx) => tx.table("asks").get(item.ask)?.state !== "open");
+    const over = (item: TelegramItem) =>
+      "ask" in item &&
+      store.read((tx) => {
+        const ask = tx.table("asks").get(item.ask);
+        return ask?.state !== "open" || !!ask.ignored;
+      });
     if (unsent.every(over)) return remove();
     // Later the numbers of the buttons must stay as they were sent.
     if (row.pending && unsent.some(over)) {

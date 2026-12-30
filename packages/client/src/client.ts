@@ -55,7 +55,10 @@ export const makeClient: MakeClient = (address, platform) => {
 
   const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }) => {
     await check();
-    return state.now() === "update_needed" ? updateNeeded() : calls.call(action, input, request, operation);
+    if (state.now() === "update_needed") return updateNeeded();
+    const result = await calls.call(action, input, request, operation);
+    if (result.ok && (action === "inbox.ignore" || action === "inbox.move_back")) views.inboxChanged();
+    return result;
   };
 
   const live = makeLiveLine(server, platform, {

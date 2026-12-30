@@ -125,7 +125,7 @@ function recoverCopy(ports: Ports, source: Row<"telegram_messages">, remote: num
     const closed = row.items?.some((item) => {
       if (!("ask" in item)) return false;
       const ask = tx.table("asks").get(item.ask);
-      return ask?.state !== "open" || ask.basis !== item.basis || (ask.until !== undefined && ask.until <= clock.now());
+      return ask?.state !== "open" || !!ask.ignored || ("basis" in item && ask.basis !== item.basis) || (ask.until !== undefined && ask.until <= clock.now());
     });
     if (closed) requeueMessage(tx, row.id, clock.now());
   });
@@ -145,7 +145,7 @@ async function answer(ports: Ports, services: Services, who: Visitor, update: Up
   const ask = ports.store.read((tx) => tx.table("asks").get(action.ask));
   if (!ask || ask.basis !== action.basis) return OLD;
   if (ask.state === "answered") return ANSWERED;
-  if (ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now())) return OLD;
+  if (ask.ignored || ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now())) return OLD;
   const args = { id: ask.id, basis: action.basis };
   const request = update.id;
   const result = await (() => {

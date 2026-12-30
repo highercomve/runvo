@@ -266,6 +266,8 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       action.startsWith("system.backup") ||
       retention ||
       action.startsWith("notification.") ||
+      action === "inbox.ignore" ||
+      action === "inbox.move_back" ||
       action.startsWith("chat.") ||
       (action === "agent.sign_in" && "main" in (parsed.data as object)) ||
       action.startsWith("skill.") ||

@@ -2,6 +2,7 @@ import type { LiveEvent, Topic } from "@runvo/api";
 import type { Caller, ExecutionId, RequestId, RunId } from "@runvo/core";
 import type { SavedEvent } from "@runvo/ports";
 import { lighten } from "../held";
+import { openInInbox } from "../inbox/ignored";
 import type { Live, Make } from "../interfaces";
 import { allowsPipeline, allowsProject } from "../people";
 import { canReadOutside } from "../triggers/text-review";
@@ -48,7 +49,7 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
           tx
             .table("asks")
             .find({ state: "open" })
-            .filter((ask) => "user" in who.actor && ask.mayAnswer.includes(who.actor.user)).length,
+            .filter((ask) => "user" in who.actor && ask.mayAnswer.includes(who.actor.user) && openInInbox(tx, ask)).length,
       );
       return { number, is: "asks", open };
     }

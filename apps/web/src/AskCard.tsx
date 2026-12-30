@@ -29,6 +29,9 @@ export function AskCard({
   onOpenAgents,
   onOpenTools,
   onResolved,
+  onIgnore,
+  onMoveBack,
+  changingInbox,
 }: {
   client: Client;
   device: Device;
@@ -37,6 +40,9 @@ export function AskCard({
   onOpenTools?: () => void;
   onOpenAgents?: () => void;
   onResolved?: (summary: string) => void;
+  onIgnore?: () => void;
+  onMoveBack?: () => void;
+  changingInbox?: boolean;
 }) {
   const [draft, setDraft] = useState(() => device.remember.get(draftKey(ask.id)) ?? "");
   const [comment, setComment] = useState("");
@@ -90,13 +96,18 @@ export function AskCard({
   const inputId = `ask-input-${ask.id}`;
   const commentId = `ask-comment-${ask.id}`;
   const full = whole ?? ask.whole;
-  const messageText = full?.message ?? ask.text;
+  const text = full?.message ?? ask.text;
+  const messageText = onIgnore ? `${text} Ignore leaves the step as it is.` : text;
+  const inboxActions = !!(onIgnore || onMoveBack);
   const kindLabel = ask.kind === "work_limit" && ask.choices ? "Usage limit" : KIND_LABELS[ask.kind];
   const work = workLimitButtons(ask);
+  const unclear = ask.kind === "unclear" && !!onOpenRun;
+  const title = unclear ? (ask.runName ?? ask.title) : ask.title;
+  const subtitle = unclear ? ask.step : ask.runName;
   const waitNotice = ask.kind === "quota_switch" ? (ask.waitLeavesUnclear ? "The step is unclear and still needs your decision after the reset." : "Waiting for the reset.") : "Stopped.";
 
   return (
-    <section id={`ask-${ask.id}`} tabIndex={-1} className="card p-4 space-y-3" aria-label={`${kindLabel}: ${ask.title}`}>
+    <section id={`ask-${ask.id}`} tabIndex={-1} className="card p-4 space-y-3" aria-label={`${kindLabel}: ${title}`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -107,20 +118,48 @@ export function AskCard({
               {kindLabel}
             </span>
           </div>
-          <h3 className="text-base font-semibold break-words">{showHiddenChars(ask.title)}</h3>
-          {ask.runName && onOpenRun ? (
+          <h3 className="text-base font-semibold break-words">{showHiddenChars(title)}</h3>
+          {subtitle && onOpenRun ? (
             <p className="text-sm break-words" style={{ color: "var(--muted)" }}>
-              {showHiddenChars(ask.runName)}
+              {showHiddenChars(subtitle)}
             </p>
           ) : null}
         </div>
-        {ask.run && onOpenRun ? (
-          <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[34px] shrink-0" onClick={() => ask.run && onOpenRun(ask.run)}>
-            Open run
-          </button>
-        ) : null}
+        <div className={inboxActions ? "flex flex-wrap gap-2" : "contents"}>
+          {ask.run && onOpenRun ? (
+            <button type="button" className={`btn text-xs min-h-[44px] shrink-0${inboxActions ? "" : " sm:min-h-[34px]"}`} onClick={() => ask.run && onOpenRun(ask.run)}>
+              Open run
+            </button>
+          ) : null}
+          {onIgnore && (
+            <button type="button" className="btn text-xs min-h-[44px]" aria-disabled={changingInbox} onClick={onIgnore}>
+              Ignore
+            </button>
+          )}
+          {onMoveBack && (
+            <button type="button" className="btn text-xs min-h-[44px]" aria-disabled={changingInbox} onClick={onMoveBack}>
+              Move back
+            </button>
+          )}
+        </div>
       </div>
 
+      {ask.ignored?.startedAgain && onMoveBack ? (
+        <p className="text-sm">
+          Started again.{" "}
+          <a
+            className="underline"
+            href={`/runs/${ask.ignored.startedAgain}`}
+            onClick={(event) => {
+              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !onOpenRun || !ask.ignored?.startedAgain) return;
+              event.preventDefault();
+              onOpenRun(ask.ignored.startedAgain);
+            }}
+          >
+            Open new run
+          </a>
+        </p>
+      ) : null}
       {messageText ? <p className="text-sm whitespace-pre-wrap break-words">{showHiddenChars(messageText)}</p> : null}
 
       {full?.shown.map((item) => (

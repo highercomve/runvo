@@ -41,6 +41,8 @@ export type Action =
   | "run.given"
   | "run.files"
   | "inbox.list"
+  | "inbox.ignore"
+  | "inbox.move_back"
   | "inbox.get"
   | "inbox.answer"
   | "inbox.permit"

@@ -145,6 +145,7 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
   return {
     watch,
     renew: (event: LiveEvent) => (event.is === "reply" ? putReply(event) : renewWhere((action, input) => madeOld(event, action, input))),
+    inboxChanged: () => renewWhere((action) => action === "inbox.list" || action === "project.list"),
     retryFailed: () => renewWhere((_action, _input, failed) => failed),
     /** Another person, or nobody: nothing that was loaded may be shown. */
     forget: () => void queries.resetQueries(),

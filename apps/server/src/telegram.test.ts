@@ -1129,3 +1129,36 @@ test("Telegram preserves the reason and step from the ending that queued the not
   await f.until(() => f.remote.sent.some(({ text }) => text.includes("I gave up.")), "a long reason");
   expect(f.remote.sent.find(({ text }) => text.includes("I gave up."))?.text.length).toBeLessThan(500);
 });
+
+test.each([false, true])("Telegram handles an ignored unclear notice through delivery (sent: %s)", async (sent) => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const { run, attempt, ask } = await f.launch(lastStep);
+  f.store.change((tx) => {
+    use(f.services.runs.apply(tx, run, { is: "started", attempt }));
+    use(f.services.runs.apply(tx, run, { is: "ended", attempt, ending: { known: false } }));
+  });
+  const unclear = ask();
+  if (unclear?.kind !== "unclear") throw new Error("Missing unclear entry.");
+  if (sent) await f.until(() => f.remote.sent.length === 2, "unclear notice");
+  const delivered = f.remote.sent[1];
+  expect(use(await f.call("inbox.ignore", { ids: [unclear.id] }))).toHaveLength(1);
+  if (sent) {
+    expect(delivered?.text).toContain("Run stopped as unclear");
+    expect(delivered?.text).toContain(`/inbox?ask=${unclear.id}`);
+    await f.until(() => f.remote.edited.length === 1, "closed notice");
+    expect(f.remote.edited[0]).toMatchObject({
+      message_id: delivered?.id,
+      text: expect.stringContaining("This request is closed."),
+      reply_markup: { inline_keyboard: [] },
+    });
+    expect(f.remote.edited[0]?.text).not.toContain("answered");
+  } else {
+    await f.launch();
+    await f.until(() => f.remote.sent.some(({ text }) => text.includes("Ship this?")), "approval notice");
+    expect(f.remote.sent).toHaveLength(2);
+    expect(f.remote.sent[1]?.text).not.toMatch(/Run stopped as unclear|This request is closed/);
+  }
+  expect(ask()?.state).toBe("open");
+});

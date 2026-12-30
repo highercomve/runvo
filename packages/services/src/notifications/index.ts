@@ -218,7 +218,7 @@ function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: Non
       return run && runEnding(run) === item.ending ? [{ kind: "ending", ending: item.ending, run: item.ended, ...(item.ending === "failed" && whyFailed(tx, vault, run)) }] : [];
     }
     const row = tx.table("asks").get(item.ask);
-    if (!row || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user)) return [];
+    if (!row || row.ignored || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user)) return [];
     const run = row.run && tx.table("runs").get(row.run);
     const tracked =
       run &&

@@ -215,7 +215,7 @@ export interface ActivityScreen
   /** One with everything in it. */
   whole(id: string): Promise<c.Result<c.Activity>>;
 }
-export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: api.Ask; draft: string; busy: boolean; problems: c.Problem[]; notice?: string }> {
+export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; openCount?: number; picked?: api.Ask; draft: string; busy: boolean; problems: c.Problem[]; notice?: string }> {
   pick(id?: c.AskId): void;
   type(text: string): void;
   answer(text?: string): Promise<c.Result<null>>;
@@ -223,6 +223,8 @@ export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; picked?: 
   decide(yes: boolean, comment?: string): Promise<c.Result<null>>;
   allowMoreWork(goOn: boolean): Promise<c.Result<null>>;
   finish(): Promise<c.Result<null>>;
+  ignore(ids: c.AskId[]): Promise<c.Result<api.IgnoredAsk[]>>;
+  moveBack(entries: api.IgnoredAsk[]): Promise<c.Result<c.AskId[]>>;
 }
 export interface ChatScreen
   extends Screen<{
