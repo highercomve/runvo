@@ -573,6 +573,25 @@ test(
       await field.fill("at once");
       await field.press("Control+Enter");
       await browser.poll(() => world.inputs("chat.send").at(-1)).toMatchObject({ text: "at once", now: true });
+      // Files alone can be sent, and the turn can be stopped as well.
+      await bring(page, "paste", [{ name: "alone.png", base64: PNG }]);
+      await browser(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+      await browser(stop).toBeVisible();
+      await page.getByRole("button", { name: "Remove alone.png" }).click();
+      // With nothing in the box, Ctrl+Enter is for the message that waits.
+      await field.fill("later");
+      await field.press("Enter");
+      await browser(waiting.getByText("later")).toBeVisible();
+      const before = world.inputs("chat.pending").length;
+      await field.press("Control+Enter");
+      await browser
+        .poll(() =>
+          world
+            .inputs("chat.pending")
+            .slice(before)
+            .map(({ action }) => action),
+        )
+        .toEqual(["now"]);
       await browser(field).toHaveValue("");
       await field.press("Escape");
       await browser(page.getByText("Press Escape again to stop.")).toBeVisible();
@@ -620,7 +639,7 @@ test(
   () =>
     withChat(
       360,
-      async (page) => {
+      async (page, world) => {
         await browser(page.getByRole("button", { name: "Take a picture" })).toBeVisible();
         await browser(page.getByRole("button", { name: "Conversations" })).toBeVisible();
         const field = page.getByRole("textbox", { name: "Message the main agent" });
@@ -629,10 +648,36 @@ test(
         await browser(field).toHaveValue("one\n");
         await page.setViewportSize({ width: 360, height: 380 });
         await field.fill("line\n".repeat(30));
-        const send = await page.getByRole("button", { name: "Send", exact: true }).boundingBox();
-        expect((send?.y ?? 999) + (send?.height ?? 0)).toBeLessThanOrEqual(380);
+        const button = page.getByRole("button", { name: "Send", exact: true });
+        await browser.poll(async () => ((await button.boundingBox())?.y ?? 999) + 44).toBeLessThanOrEqual(380);
+        const send = await button.boundingBox();
         expect(send?.y).toBeGreaterThan(300);
         expect(send?.height).toBeGreaterThanOrEqual(44);
+        // From the camera, and then a tap while the keyboard is open: the first one counts.
+        const chooser = page.waitForEvent("filechooser");
+        await page.getByRole("button", { name: "Take a picture" }).tap();
+        await (await chooser).setFiles([{ name: "photo.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") }]);
+        await browser(page.getByRole("button", { name: "Remove photo.png" })).toBeVisible();
+        await browser(button).toBeEnabled();
+        for (const [height, lines] of [
+          [320, 4],
+          [380, 30],
+          [420, 6],
+        ] as const) {
+          await page.setViewportSize({ width: 360, height });
+          await field.tap();
+          await field.fill("some more words on a line\n".repeat(lines));
+          await browser.poll(async () => ((await button.boundingBox())?.y ?? 999) + 44).toBeLessThanOrEqual(height);
+          const at = await button.boundingBox();
+          await page.touchscreen.tap((at?.x ?? 0) + 22, (at?.y ?? 0) + 22);
+          await browser(field).toHaveValue("");
+          await browser(field).toBeFocused();
+        }
+        expect(world.inputs("chat.send").map(({ files }) => (files as string[] | undefined)?.length ?? 0)).toEqual([1, 0, 0]);
+        await page.setViewportSize({ width: 360, height: 740 });
+        await page.getByRole("button", { name: "Conversations", exact: true }).tap();
+        await page.getByRole("button", { name: "Hide conversations" }).tap();
+        await browser(page.getByRole("button", { name: "Conversations", exact: true })).toBeVisible();
       },
       { hasTouch: true, isMobile: true },
     ),

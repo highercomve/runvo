@@ -134,6 +134,9 @@ export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; 
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
   const send = (now?: boolean) => {
+    const first = state?.waiting[0]?.message;
+    // With nothing in the box it is the message that waits first.
+    if (now && first && state?.empty) return void screen?.pending(first, "now");
     if (!state?.canSend) return;
     onSend();
     void adding.current.then(() => screen?.send(now));
@@ -152,7 +155,14 @@ export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; 
   const stops = state?.button === "stop";
   const unsent = state?.files.some(({ state }) => state === "sending");
   return (
-    <div className="chat-bottom">
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the field in focus.
+    <div
+      className="chat-bottom"
+      onMouseDown={(event) => {
+        // A press on a button leaves the field in focus: without it a phone's keyboard closes, the box moves, and the press misses.
+        if (document.activeElement === field.current && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+      }}
+    >
       {screen && state ? <Waiting waiting={state.waiting} screen={screen} onEdit={() => field.current?.focus()} /> : null}
       {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
       {state?.problem ? (
@@ -202,6 +212,11 @@ export function ChatBox({ client, id, onSend, openTerminal }: { client: Client; 
           <Pick name="Take a picture" camera picked={(files) => void attach(files)} />
           <span className="mr-auto" />
           {screen ? <ChatModelMenu screen={screen} menu={state?.menu} model={state?.model} openTerminal={openTerminal} /> : null}
+          {state?.alsoStop ? (
+            <button type="button" className="chat-round chat-stop" aria-label="Stop" title="Stop" disabled={state.stopping} onClick={() => void screen?.stop()}>
+              <Icon name="stop" />
+            </button>
+          ) : null}
           <button
             type="submit"
             className={stops ? "chat-round chat-stop" : "chat-round chat-send"}

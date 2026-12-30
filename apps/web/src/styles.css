@@ -954,6 +954,17 @@ body {
   .chat-shell:has(.chat-draft:focus) .chat-heading {
     display: none;
   }
+  /* So that text, files and the buttons fit above a phone's keyboard. */
+  .chat-shell:has(.chat-draft:focus) .chat-draft {
+    max-height: calc(var(--chat-height, 100dvh) * 0.28);
+  }
+  .chat-shell .chat-box .chat-files {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .chat-shell .chat-box .chat-files > * {
+    flex-shrink: 0;
+  }
 }
 .chat-main {
   flex: 1;

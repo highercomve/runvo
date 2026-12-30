@@ -268,6 +268,9 @@ export interface ChatBoxScreen
     waiting: { message: api.Message; status?: string }[];
     /** What the round button does now. */
     button: "send" | "stop";
+    /** "Send" is there because of files alone: "Stop" stays beside it. */
+    alsoStop: boolean;
+    empty: boolean;
     canSend: boolean;
     stopping: boolean;
     /** Escape was pressed once. */

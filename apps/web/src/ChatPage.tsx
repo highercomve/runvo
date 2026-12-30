@@ -122,7 +122,7 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
         <div className="chat-heading flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-bold mr-auto">Chat</h1>
           <button type="button" className="btn min-h-11 chat-show-list" aria-expanded={threads} aria-controls="chat-conversations" onClick={() => setThreads(!threads)}>
-            Conversations
+            {threads ? "Hide conversations" : "Conversations"}
           </button>
           <button
             type="button"
