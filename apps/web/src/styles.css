@@ -1298,12 +1298,17 @@ body {
   display: grid;
   grid-template-columns: 3.5rem minmax(0, 1fr) 9rem;
   width: min(38rem, calc(100vw - 2rem));
+  grid-template-rows: minmax(0, 1fr);
   max-height: min(30rem, calc(var(--chat-height, 100dvh) * 0.66));
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 0.75rem;
   background: var(--surface);
   box-shadow: 0 8px 30px rgb(0 0 0 / 20%);
+}
+/* There the message box stands in the middle, with less room above it. */
+.chat-welcome .chat-menu {
+  max-height: calc(var(--chat-height, 100dvh) * 0.36);
 }
 .chat-menu:focus {
   outline: none;
@@ -1559,7 +1564,8 @@ body {
   .chat-welcome h2 {
     margin-bottom: 0.65rem;
   }
-  .chat-menu {
+  .chat-menu,
+  .chat-welcome .chat-menu {
     position: fixed;
     inset: auto 0 0;
     width: 100vw;

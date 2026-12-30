@@ -43,13 +43,14 @@ export function activityFor(item: Record<string, unknown>, ownServer: string, co
             : type === "plan"
               ? "plan"
               : (kinds[type] ?? "unknown");
-  if (!completed && (kind === "message" || kind === "thinking")) return;
   const changes = rows(item.changes);
   const words =
     text(item.text) ??
     rows(item.summary)
       .filter((part) => typeof part === "string")
       .join("\n");
+  // Codex also reports texts without a word in them.
+  if ((kind === "message" || kind === "thinking") && (!completed || (!words.trim() && !before))) return;
   const name = text(item.command) ?? text(item.tool) ?? text(item.query) ?? text(fields(changes[0]).path) ?? (words || undefined);
   const code = item.exitCode;
   const output = text(item.aggregatedOutput) ?? "";
