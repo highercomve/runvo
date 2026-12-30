@@ -281,6 +281,7 @@ for (const size of sizes)
         });
         expect(selected).toContain("A paragraph");
         expect(selected).toContain("The last words words");
+        expect(selected).not.toMatch(/Copy|Wrap lines|Worked for|Times/);
         await answer.getByRole("button", { name: "Times" }).click();
         await browser(answer.getByText(/^Sent .*, ended /)).toBeVisible();
       }),
@@ -565,6 +566,11 @@ test(
         await line.locator(".call-line").click();
         await browser(line.locator(".call-output")).toHaveText(/all that it printed/);
         expect(world.asked[0]).toContain("one");
+        // Its Stop would end a newer answer too, so it isn't there while one is written.
+        const before = world.messages;
+        world.show(...before, turn("two", "running", half("More")));
+        await browser(line.getByRole("button", { name: "Stop" })).toHaveCount(0);
+        world.show(...before);
         await line.getByRole("button", { name: "Stop" }).click();
         await browser(line).toHaveCount(0);
         expect(world.stopped).toBe(1);

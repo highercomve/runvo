@@ -41,7 +41,7 @@ function specOf(id: ConversationId, box: Box, resume: Conversation["resume"], na
       agent: box.agent,
       model: native ? undefined : box.model,
       effort: box.effort,
-      permissions: box.agent === "agy" ? "ask" : "allow",
+      permissions: "allow",
       callLimit: CALL_LIMIT,
       main: true,
       ...(resume && { session: resume.id, sessionCheck: resume.check }),

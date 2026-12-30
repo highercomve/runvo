@@ -46,7 +46,7 @@ async function open() {
   if (shown !== window) return;
   ready = !problem;
   if (problem) window.webview.loadURL(page("Runvo can't start", `${problem}\n\nTo try again, choose Open Runvo in the tray.`));
-  else window.webview.loadURL(runvo.address());
+  else window.webview.loadURL(runvo.page());
 }
 
 // Before the tray: a second app has no icon of its own.

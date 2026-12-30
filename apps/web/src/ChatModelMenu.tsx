@@ -54,7 +54,23 @@ export function quotaText(until?: number) {
   return until === undefined ? "The provider reached its usage limit." : `Usage resets ${new Date(until).toLocaleString()}.`;
 }
 
-function Picker({ menu, model, screen, preferences, connect, close }: { menu: Menu; model?: ChatModel; screen: ChatBoxScreen; preferences: State["preferences"]; connect: Connect; close(): void }) {
+function Picker({
+  menu,
+  model,
+  screen,
+  preferences,
+  usage,
+  connect,
+  close,
+}: {
+  menu: Menu;
+  usage: string;
+  model?: ChatModel;
+  screen: ChatBoxScreen;
+  preferences: State["preferences"];
+  connect: Connect;
+  close(): void;
+}) {
   const [source, setSource] = useState(model?.agent ?? "favorites");
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -225,6 +241,7 @@ function Picker({ menu, model, screen, preferences, connect, close }: { menu: Me
         ) : (
           <p className="chat-picker-message">CLI default</p>
         )}
+        {usage ? <p className="chat-picker-message">{usage}</p> : null}
       </div>
     </div>
   );
@@ -237,6 +254,7 @@ export function ChatModelMenu({ screen, menu, model, connections, preferences, c
   const windows = model && connections.is === "ready" ? connections.value.find(({ agent }) => agent === model.agent)?.windows : undefined;
   const usage = model ? usageForModel(windows ?? [], model.model, Date.now()).filter(({ used }) => used !== undefined) : [];
   const details = usage.map(({ name, used, resetsAt }) => `${showHiddenChars(name)}: ${used}% used.${resetsAt ? ` Resets ${new Date(resetsAt).toLocaleString()}.` : ""}`).join(" ");
+  const fullest = usage.toSorted((a, b) => (b.used ?? 0) - (a.used ?? 0))[0];
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -251,7 +269,11 @@ export function ChatModelMenu({ screen, menu, model, connections, preferences, c
   };
   return (
     <div className="chat-model" ref={around}>
-      {details ? <span className="chat-model-usage">{details}</span> : null}
+      {fullest ? (
+        <span className="chat-model-usage" title={details}>
+          {showHiddenChars(fullest.name)} {fullest.used}%
+        </span>
+      ) : null}
       <button
         ref={button}
         type="button"
@@ -271,6 +293,7 @@ export function ChatModelMenu({ screen, menu, model, connections, preferences, c
           model={model}
           screen={screen}
           preferences={preferences}
+          usage={details}
           close={close}
           connect={(agent) => {
             close();

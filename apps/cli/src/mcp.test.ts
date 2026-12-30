@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import root from "../../../package.json";
 import { saveConnection } from "./config";
 import { execution, KEY, RUN, testServer } from "./server.test";
 
@@ -34,7 +35,7 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
   const call = (id: number, name: string, args: object) => send(id, "tools/call", { name, arguments: args });
   try {
     send(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
-    expect(await receive()).toMatchObject({ id: 1, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} } } });
+    expect(await receive()).toMatchObject({ id: 1, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "runvo", version: root.version } } });
     send(2, "tools/list");
     const listed = (await receive()).result.tools;
     expect(listed.map(({ name }: { name: string }) => name)).toContain("propose_pipeline");

@@ -30,12 +30,14 @@ steps:
     message: Publish the corrected elevation chart?
 `;
 
+const about = { build: { version: "1.0.0" }, schema: 1, bun: "1.0.8", sqlite: "1.0.9", system: "Linux 1.0.0", processor: "x64", updatedAt: now };
+
 async function start(pages: string) {
   const clock = fakeClock(now);
   const store = fakeStore();
   const files = fakeFiles();
   const backend = fakeBackend();
-  const services = makeServices({ store, files, backend, logs: fakeLogs(), agents: fakeChatAgents, clock });
+  const services = makeServices({ store, files, backend, logs: fakeLogs(), agents: fakeChatAgents, clock, about });
   const address = "http://localhost";
   const server = await serve({ services, store, files, pages, clock, backend }, { listener: "local", address, hostname: "127.0.0.1", port: 0 });
   const origin = `http://127.0.0.1:${server.port}`;

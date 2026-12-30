@@ -124,6 +124,14 @@ export function fakeBackend(): Backend & {
     inspect: async (id) => executions.get(id)?.facts ?? (fencedBefore.has(id) ? { execution: id, state: "never_started", log: "complete", result: "none", spool: "complete" } : null),
     list: async () => [...executions.values()].map((e) => e.facts),
     usage: async () => ({ diskFreeMb: 100_000, memoryFreeMb: 10_000, protocolVersion: RUNNER_PROTOCOL_VERSION, ...(lockedBy !== undefined && { locked: lockedBy }) }),
+    versions: async () => ({
+      runner: { version: "1.0.0" },
+      proxy: { version: "1.0.0" },
+      agents: { claude: { version: "1.0.1" }, codex: { version: "1.0.2" }, agy: { version: "1.0.3" } },
+      tools: { gh: { image: "sha256:gh", version: { version: "1.0.4" } }, glab: { image: "sha256:glab", version: { version: "1.0.5" } } },
+      docker: { version: "1.0.6" },
+      tailscale: { version: "1.0.7" },
+    }),
     collect: async (id) => (find(id).facts.state === "over" ? ok({ output: find(id).output, artifacts: [] }) : refuse("unavailable", "It is still running.")),
     async publish(id, as, epoch) {
       const e = find(id);

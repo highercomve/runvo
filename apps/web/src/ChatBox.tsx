@@ -116,7 +116,7 @@ function useDrop(field: { current: HTMLElement | null }, screen: ChatBoxScreen |
 
 const touch = () => window.matchMedia("(pointer: coarse)").matches;
 
-const examples = ["Explain what this project does", "Help me plan a small change", "Review an attached file"];
+const examples = ["Explain what this error means: ", "Write a small script that ", "Compare two ways to "];
 export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client; id?: ConversationId; quota?: { agent: string; until?: number }; onSend(): void; onOpen(id: ConversationId): void }) {
   const { screen, state } = useScreen(() => openChatBox(client, id, { remember: browserDevice.remember, newId, opened: onOpen }), [client, id]);
   const [terminal, setTerminal] = useState<{ id: string; agent: string }>();
@@ -149,6 +149,9 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
   const send = (now?: boolean) => {
+    const first = state?.waiting[0]?.message;
+    // With nothing in the box it is the message that waits first.
+    if (now && first && state?.empty) return void screen?.pending(first, "now");
     if (!state?.canSend) return;
     onSend();
     void adding.current.then(() => screen?.send(now));
@@ -172,7 +175,14 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
   const limit = windows.find(({ used }) => (used ?? 0) >= 100);
   const otherAgents = quota && agents.filter(({ agent, state, defaultModel }) => agent !== quota.agent && state === "ready" && defaultModel);
   return (
-    <div className="chat-bottom">
+    // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the field in focus.
+    <div
+      className="chat-bottom"
+      onMouseDown={(event) => {
+        // A press on a button leaves the field in focus: without it a phone's keyboard closes, the box moves, and the press misses.
+        if (document.activeElement === field.current && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+      }}
+    >
       {terminal ? (
         <dialog ref={dialog} className="chat-sign-in" aria-label={`Connect ${agentName(terminal.agent)}`} onClose={close}>
           <button className="btn min-h-11 mb-3" type="button" onClick={close}>
@@ -210,7 +220,7 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
             : null}
         </div>
       ) : null}
-      {state?.model?.agent === "agy" ? <p className="chat-picker-message">Antigravity’s web search stays on. Images are available as workspace files.</p> : null}
+      {state?.model?.agent === "agy" && state.files.some(({ picture }) => picture) ? <p className="chat-picker-message">Antigravity gets pictures as files in its workspace.</p> : null}
       {screen && state ? <Waiting waiting={state.waiting} screen={screen} onEdit={() => field.current?.focus()} /> : null}
       {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
       {state?.problem ? (
@@ -260,6 +270,11 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
           <Pick name="Take a picture" camera picked={(files) => void attach(files)} />
           <span className="mr-auto" />
           {screen && state ? <ChatModelMenu screen={screen} menu={state.menu} model={state.model} connections={state.connections} preferences={state.preferences} connect={connect} /> : null}
+          {state?.alsoStop ? (
+            <button type="button" className="chat-round chat-stop" aria-label="Stop" title="Stop" disabled={state.stopping} onClick={() => void screen?.stop()}>
+              <Icon name="stop" />
+            </button>
+          ) : null}
           <button
             type="submit"
             className={stops ? "chat-round chat-stop" : "chat-round chat-send"}
@@ -284,15 +299,15 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
                 field.current?.focus();
               }}
             >
-              {example}
+              {example.trim()}…
             </button>
           ))}
         </section>
       ) : null}
-      {screen && agents.length ? (
+      {screen && !id && agents.length ? (
         <div className="chat-connection-footer">
           <ChatConnections agents={agents} screen={screen} connect={connect} />
-          <p className="chat-picker-message">Chat uses separate sign-ins so conversations and pipeline steps can run without sharing credentials.</p>
+          <p className="chat-picker-message">Chat has sign-ins of its own, so it and pipeline steps never wait for each other.</p>
         </div>
       ) : null}
     </div>

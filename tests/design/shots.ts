@@ -146,6 +146,7 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
         await page.getByRole("button", { name: "Claude Opus 5.6", exact: true }).waitFor();
       },
     },
+    { name: "about", shows: "Versions of everything that runs", path: "/about", ready: text("Claude Code") },
     {
       name: "chat",
       shows: "A long conversation with the main agent, everything folded",

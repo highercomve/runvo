@@ -33,7 +33,6 @@ import { mainWork } from "./work";
 
 const missing = () => refuse("not_found", "There is no such conversation.");
 const unavailable = () => refuse("unavailable", "Choose a model and sign in to the main agent in Chat.");
-const view = ({ id, title, at, choice, lastAgent }: Row<"conversations">): Conversation => ({ id, title, at, agent: lastAgent ?? choice?.agent, kind: "normal" });
 function preferences(tx: ReadTx): Record<string, ChatPreference> {
   const stored = tx.table("settings").get("chat_preferences")?.value;
   if (!stored || typeof stored !== "object") return {};
@@ -56,6 +55,14 @@ function turnTimes({ began, ended, state, activities = [] }: Row<"chat_messages"
 export const makeChat: Make<Chat> = (ports, all) => {
   const { store, clock, backend, agents, vault } = ports;
   const cutoff = () => clock.now() - CHAT_HISTORY;
+  /** A title comes from the first message, which can hold what became a known secret later. It may be cut within one. */
+  const view = (tx: ReadTx, { id, title, at, choice, lastAgent }: Row<"conversations">): Conversation => ({
+    id,
+    title: explainerMask(tx, vault, title.length >= 80)(title),
+    at,
+    agent: lastAgent ?? choice?.agent,
+    kind: "normal",
+  });
   const show = (tx: ReadTx, row: Row<"chat_messages">, hide = explainerMask(tx, vault)): Message => ({
     id: row.id,
     from: "person",
@@ -87,7 +94,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
     return offeredInChat(login, choice, agents.facts(choice.agent).name, "for the main agent");
   };
   const open = (tx: ReadTx, row: Row<"conversations">, hide = explainerMask(tx, vault)): OpenConversation => ({
-    ...view(row),
+    ...view(tx, row),
     crowded: crowded(tx, row),
     messages: tx
       .table("chat_messages")
@@ -234,7 +241,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
           .sort((a, b) => b.at - a.at || (b.updated ?? b.id).localeCompare(a.updated ?? a.id));
         const start = next ? rows.findIndex(({ id }) => id === next) + 1 : 0;
         const page = rows.slice(start, start + 50);
-        return ok({ items: page.map(view), next: rows.length > start + page.length ? page.at(-1)?.id : undefined });
+        return ok({ items: page.map((row) => view(tx, row)), next: rows.length > start + page.length ? page.at(-1)?.id : undefined });
       });
     },
     async "chat.get"(_who, { id }) {

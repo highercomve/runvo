@@ -154,6 +154,7 @@ export type Action =
   | "person.make_key"
   | "person.revoke_key"
   | "system.status"
+  | "system.about"
   | "system.pause"
   | "system.stop_everything"
   | "system.space_to_free"

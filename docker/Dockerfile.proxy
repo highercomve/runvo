@@ -20,6 +20,10 @@ COPY --from=prod-deps /app/packages/core ./packages/core
 COPY --from=prod-deps /app/packages/protocol ./packages/protocol
 COPY --from=prod-deps /app/apps/proxy ./apps/proxy
 
+# Comes last: another commit changes only this small file, and all layers above stay in the cache.
+ARG RUNVO_BUILD="{}"
+RUN printf '%s\n' "$RUNVO_BUILD" > build.json
+
 USER 2001:2001
 
 # Healthcheck: verify the proxy control socket answers GET /rules.

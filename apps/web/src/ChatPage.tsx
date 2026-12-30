@@ -167,7 +167,7 @@ export function ChatPage({ client, id, onHome, onOpen }: Props) {
         <div className="chat-heading flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-bold mr-auto">Chat</h1>
           <button type="button" className="btn min-h-11 chat-show-list" aria-expanded={threads} aria-controls="chat-conversations" onClick={() => setThreads(!threads)}>
-            Conversations
+            {threads ? "Hide conversations" : "Conversations"}
           </button>
           <button type="button" className="btn min-h-11 chat-new" aria-label="New conversation" onClick={begin}>
             New<span> conversation</span>
@@ -312,7 +312,14 @@ export function ChatPage({ client, id, onHome, onOpen }: Props) {
                         </Fragment>
                       ))}
                       {conversation.awake ? (
-                        <Background messages={conversation.messages} ahead={state?.ahead ?? 0} stopping={state?.busy ?? false} stop={() => void screen?.stop()} whole={actions.whole} />
+                        <Background
+                          messages={conversation.messages}
+                          ahead={state?.ahead ?? 0}
+                          stopping={state?.busy ?? false}
+                          // It ends the turn that runs too, and that one has its own Stop.
+                          stop={conversation.working ? undefined : () => void screen?.stop()}
+                          whole={actions.whole}
+                        />
                       ) : null}
                     </div>
                   </section>

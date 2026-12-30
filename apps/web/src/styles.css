@@ -954,6 +954,17 @@ body {
   .chat-shell:has(.chat-draft:focus) .chat-heading {
     display: none;
   }
+  /* So that text, files and the buttons fit above a phone's keyboard. */
+  .chat-shell:has(.chat-draft:focus) .chat-draft {
+    max-height: calc(var(--chat-height, 100dvh) * 0.28);
+  }
+  .chat-shell .chat-box .chat-files {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .chat-shell .chat-box .chat-files > * {
+    flex-shrink: 0;
+  }
 }
 .chat-main {
   flex: 1;
@@ -1258,6 +1269,9 @@ body {
 }
 .chat-model {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
   min-width: 0;
 }
 .chat-model-button {
@@ -1506,12 +1520,11 @@ body {
   padding: 0.65rem;
 }
 .chat-model-usage {
-  display: block;
-  max-width: min(20rem, 48vw);
-  padding: 0.15rem 0.35rem;
-  border-radius: 0.35rem;
-  background: var(--surface-alt);
-  font-size: 0.72rem;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chat-sign-in {
   width: min(44rem, calc(100vw - 1rem));
@@ -1572,7 +1585,6 @@ body {
 }
 
 @container chat (max-height: 560px) {
-  .chat-log-frame ~ .chat-bottom > .chat-connection-footer,
   .chat-log-frame ~ .chat-bottom > .chat-picker-message {
     display: none;
   }
@@ -1682,4 +1694,11 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.8rem;
+}
+
+/* What the page adds isn't copied with the text. */
+.quiet-button,
+.code-name,
+.turn-line {
+  user-select: none;
 }

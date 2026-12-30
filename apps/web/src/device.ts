@@ -18,6 +18,24 @@ const remember: Device["remember"] = {
   },
 };
 
+const DESKTOP = "desktop";
+/** The desktop app opens its first page with `?desktop=<its version>`. Kept while the window is open, and taken out of the address. */
+export function desktopApp(): string | undefined {
+  const url = new URL(location.href);
+  const given = url.searchParams.get(DESKTOP);
+  if (given !== null) {
+    url.searchParams.delete(DESKTOP);
+    history.replaceState(history.state, "", url);
+  }
+  const version = given && /^\d[\w.+-]{0,40}$/.test(given) ? given : undefined;
+  try {
+    if (version) sessionStorage.setItem(DESKTOP, version);
+    return version ?? sessionStorage.getItem(DESKTOP) ?? undefined;
+  } catch {
+    return version;
+  }
+}
+
 export const browserDevice: Device = {
   openLink(url) {
     window.open(url, "_blank", "noopener,noreferrer");

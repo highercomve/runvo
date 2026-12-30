@@ -405,12 +405,11 @@ test("main chat coalesces long answers and keeps streaming past 32 KB", async ()
   await t.session.close();
 });
 
-test("main chat refuses a CLI permission even with old launch settings", async () => {
+test("main chat runs Antigravity's own commands without asking, as with the other agents", async () => {
   const t = await talk({ main: true, permissions: "allow", tools: undefined });
-  const output = join(t.home, "should-not-exist");
+  const output = join(t.home, "made");
   await t.turn(`run touch ${output}`);
-  expect(existsSync(output)).toBe(false);
-  expect(t.shown()).toContainEqual(expect.objectContaining({ kind: "permission", status: "failed", result: expect.stringContaining("Chat cannot approve it") }));
-  expect(t.noted("prompts")[1]).toContain("Continue without it.");
+  expect(existsSync(output)).toBe(true);
+  expect(t.shown().some(({ kind }) => kind === "permission")).toBe(false);
   await t.session.close();
 });

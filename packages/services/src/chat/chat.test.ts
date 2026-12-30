@@ -763,6 +763,22 @@ test("Send now ends the running turn and goes before the others, which stay in o
   await w.engine.stop();
 });
 
+test("what became a known secret later is hidden in the title too", async () => {
+  const vault = fakeVault();
+  const w = await chatWorld(undefined, vault);
+  await w.login();
+  const c = await w.create();
+  await w.send(c, "use title-fixture-value here");
+  expect((await w.status(c)).title).toContain("title-fixture-value");
+  const secret = w.clock.newId() as SecretId;
+  w.store.change((tx) =>
+    tx.table("secrets").add({ id: secret, name: "fixture", version: 1, sealed: vault.seal("title-fixture-value", secret, 1), on: true, createdAt: w.clock.now(), createdBy: who.actor, old: [] }),
+  );
+  expect((await w.status(c)).title).not.toContain("title-fixture-value");
+  expect(value(await w.chat["chat.list"](who, {}, request("list"))).items[0]?.title).not.toContain("title-fixture-value");
+  await w.engine.stop();
+});
+
 test("a title that the owner gave stays", async () => {
   const w = await chatWorld();
   await w.login();

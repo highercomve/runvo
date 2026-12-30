@@ -215,7 +215,7 @@ function conversation(options: StartOptions): AgentSession {
     const path: unknown =
       typeof call.args === "object" && call.args !== null ? (Reflect.get(call.args, "AbsolutePath") ?? Reflect.get(call.args, "DirectoryPath") ?? Reflect.get(call.args, "Path")) : undefined;
     const readMemory = options.memoryIndex && isMemoryRead(call.name, path);
-    if (!options.main && (options.permissions === "allow" || isOurs(call) || readMemory)) return choose(ask, true);
+    if (options.permissions === "allow" || isOurs(call) || readMemory) return choose(ask, true);
     const text = permissionText(call.name, call.args);
     const id = askId.parse(Bun.randomUUIDv7());
     const activity: Activity = {
@@ -227,10 +227,10 @@ function conversation(options: StartOptions): AgentSession {
       input: short(call.args),
       parent: call.toolCallId,
     };
-    if (options.main || text === undefined) {
+    if (text === undefined) {
       turn.refused.add(call.toolCallId);
-      turn.tell = options.main ? "That permission was refused because Chat cannot approve it. Continue without it." : TOO_LARGE;
-      show({ ...activity, status: "failed", end: Date.now(), result: turn.tell });
+      turn.tell = TOO_LARGE;
+      show({ ...activity, status: "failed", end: Date.now(), result: TOO_LARGE });
       return choose(ask, false);
     }
     asks.set(id, { ...ask, activity });

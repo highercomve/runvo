@@ -103,7 +103,7 @@ test("main agent mounts only its own login, private workspace and shim; its work
       const execution = id<"execution">().parse(Bun.randomUUIDv7());
       const login = { id: spec.login?.id, folder: loginPath(signIn, true) };
       await files.prepare(cli, launchSpec.parse({ ...loginLaunch, login, execution: signIn, ask: { agent: cli, command: [cli, "login"] } }), undefined, true);
-      const next = launchSpec.parse({ ...spec, execution, login, agent: { ...spec.agent, agent: cli, permissions: cli === "agy" ? "ask" : "allow" } });
+      const next = launchSpec.parse({ ...spec, execution, login, agent: { ...spec.agent, agent: cli, permissions: "allow" } });
       const mounts = await files.prepare(cli, next, execution, false);
       const place = mounts.find(({ at }) => at === "/workspace")?.subpath;
       if (!place) throw new Error("Missing workspace mount.");

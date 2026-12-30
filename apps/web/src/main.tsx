@@ -3,9 +3,11 @@ import { browserPlatform } from "@runvo/client/browser";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { browserDevice } from "./device";
+import { browserDevice, desktopApp } from "./device";
 import "./styles.css";
 
+// Before the router reads the address.
+const device = { ...browserDevice, desktopApp: desktopApp() };
 const client = makeClient(location.origin, browserPlatform());
 function Runvo() {
   const [updating, setUpdating] = useState(false);
@@ -55,7 +57,7 @@ function Runvo() {
         </div>
       )}
       <div hidden={updating}>
-        <App client={client} device={browserDevice} />
+        <App client={client} device={device} />
       </div>
     </>
   );

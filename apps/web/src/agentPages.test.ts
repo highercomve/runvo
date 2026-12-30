@@ -115,7 +115,7 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in on wid
       title: "Summary",
       begin: Date.now() - 8000,
       end: Date.now() - 7000,
-      result: "Done with **tests** and [docs](https://runvo.dev/docs). ![x](https://evil.example/a.png)",
+      result: "Done with **tests** and [docs](https://runvo.dev/docs), [mail](mailto:team@runvo.dev). ![x](https://evil.example/a.png)",
     },
     { id: "a2", kind: "subagent", status: "done", title: "Check diff", begin: Date.now() - 6000, end: Date.now() - 4000 },
     {
@@ -380,6 +380,7 @@ Final answer line.`;
       }
 
       await page.getByLabel("Activity list").getByText("tests", { exact: true }).waitFor();
+      expect(await page.getByLabel("Activity list").getByRole("link", { name: "mail" }).getAttribute("href")).toBe("mailto:team@runvo.dev");
       await page.getByRole("button", { name: /asked 1 helper/i }).click();
       await page.getByRole("button", { name: /Check diff/ }).click();
       await page.getByRole("button", { name: /changed 1 file/ }).click();

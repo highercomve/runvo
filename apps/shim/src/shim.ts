@@ -2,9 +2,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { AgentDriver, AgentProcess, AgentSession, GivenPicture, Said } from "@runvo/agents";
-import { id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
+import { ATTACHMENTS, id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
 import {
   AGENT_HOMES,
   explainerCredential,
@@ -30,6 +30,8 @@ export type Surroundings = {
   /** `SHIM_FOLDER`. */
   folder: string;
   workspace: string;
+  /** The folder with the attachments. */
+  attachments: string;
   drivers: Record<string, AgentDriver>;
   spawn(command: string[], options: { cwd: string; env: Record<string, string>; helper?: true; path?: string }): ShimProcess;
   /** Every process of the agent's user. */
@@ -263,7 +265,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       let pictures: GivenPicture[];
       try {
         // Before the turn is noted, so that a picture that can't be read never costs a turn.
-        pictures = (command.pictures ?? []).map((picture) => ({ ...picture, bytes: readFileSync(join(around.workspace, picture.path)) }));
+        pictures = (command.pictures ?? []).map((picture) => ({ ...picture, bytes: readFileSync(join(around.attachments, relative(ATTACHMENTS, picture.path))) }));
       } catch {
         return no("no_picture");
       }

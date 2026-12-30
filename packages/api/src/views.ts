@@ -1,5 +1,6 @@
 // A contract: everything a client can ask of the server, and what the server tells by itself. Nothing here is ever a secret's value.
 import type * as c from "@runvo/core";
+import type { About } from "./about";
 import type { SetupSave, SetupState, SetupSuggestion } from "./project-setup";
 
 export type ProjectView = {
@@ -549,6 +550,7 @@ export interface Outputs {
   "system.status": {
     backupProblem?: string;
     backupTimeZoneNeeded?: boolean;
+    /** Empty for a stranger. */
     version: string;
     api: number;
     needsSetUp: boolean;
@@ -561,6 +563,7 @@ export interface Outputs {
     problems: c.Problem[];
     recoveryConfirmed: boolean;
   };
+  "system.about": About;
   "system.pause": null;
   "system.stop_everything": null;
   "system.space_to_free": { runs: number; bytes?: number; basis: string };

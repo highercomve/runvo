@@ -26,6 +26,8 @@ import { SafeMarkdown, Tick } from "./Markdown";
 export type TurnView = {
   /** Nothing of it goes on, so what is still "running" was left. */
   over: boolean;
+  /** Addresses for mail are links too, as in the activity of a step. */
+  mail?: boolean;
   isOpen(key: string): boolean | undefined;
   toggle(key: string, open: boolean): void;
   /** Asks for a call that was too large to be sent at once. */
@@ -86,10 +88,10 @@ export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
 }
 
 export function Row({ row }: { row: TimelineRow }) {
-  const { part, over } = use(Turn);
+  const { part, over, mail } = use(Turn);
   switch (row.is) {
     case "text":
-      return <SafeMarkdown text={row.markdown} webLinksOnly writing={row.writing && !over} />;
+      return <SafeMarkdown text={row.markdown} webLinksOnly={!mail} writing={row.writing && !over} />;
     case "line":
       return <CallRow call={{ activity: row.activity, held: row.held, inside: [] }} />;
     case "calls": {
@@ -297,7 +299,7 @@ function BodyOf({ body, running }: { body: CallBody; running: boolean }) {
               ))}
             </ul>
           ) : null}
-          {body.markdown ? <SafeMarkdown text={body.markdown} webLinksOnly /> : null}
+          {body.markdown ? <SafeMarkdown text={body.markdown} webLinksOnly={!use(Turn).mail} /> : null}
         </>
       );
     case "plan":
@@ -310,7 +312,7 @@ function BodyOf({ body, running }: { body: CallBody; running: boolean }) {
           {body.markdown ? (
             <>
               <h4 className="call-title">Answer</h4>
-              <SafeMarkdown text={body.markdown} webLinksOnly />
+              <SafeMarkdown text={body.markdown} webLinksOnly={!use(Turn).mail} />
             </>
           ) : null}
         </>
@@ -318,7 +320,7 @@ function BodyOf({ body, running }: { body: CallBody; running: boolean }) {
     case "text":
       return <Output text={body.text} />;
     case "markdown":
-      return <SafeMarkdown text={body.markdown} webLinksOnly />;
+      return <SafeMarkdown text={body.markdown} webLinksOnly={!use(Turn).mail} />;
     case "fields":
       return <Fields body={body} running={running} />;
   }

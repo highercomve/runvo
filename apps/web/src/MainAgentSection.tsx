@@ -14,7 +14,7 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
       <h2 id="main-agent-heading" className="text-lg font-semibold">
         Main agent
       </h2>
-      <p className="text-sm text-[var(--muted)]">Chat uses separate sign-ins so conversations and pipeline steps can run without sharing credentials.</p>
+      <p className="text-sm text-[var(--muted)]">Chat has sign-ins of its own, so it and pipeline steps never wait for each other.</p>
       {settings.is === "failed" ? <ProblemsList problems={settings.problems} /> : null}
       {settings.is === "ready" ? (
         <>
