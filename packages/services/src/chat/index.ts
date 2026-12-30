@@ -100,7 +100,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
   };
   const open = (tx: ReadTx, row: Row<"conversations">, hide = explainerMask(tx, vault), withCards = true): OpenConversation => ({
     ...view(tx, row),
-    ...(withCards && { ...chatCards(tx, row.id, clock.now()), secretCards: secrets.view(tx, row.id), withoutAsking: row.withoutAsking === true }),
+    ...(withCards && { ...chatCards(tx, row.id, clock.now(), vault), secretCards: secrets.view(tx, row.id), withoutAsking: row.withoutAsking === true }),
     crowded: crowded(tx, row),
     messages: withCards
       ? tx

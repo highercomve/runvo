@@ -356,6 +356,8 @@ export type SecretCard = {
 };
 export type SecretRequestStatus = { id: string; state: SecretCard["state"]; name?: string };
 export type ChatCard = {
+  at?: c.Time;
+  run?: c.RunId;
   id: c.ProposalId;
   message?: string;
   state: "open" | "doing" | "done" | "declined" | "expired" | "failed";
@@ -366,12 +368,21 @@ export type ChatCard = {
   result?: string;
   blocked?: string;
 };
-export type ChatRun = { id: c.RunId; name: string; state: c.RunState; steps: Pick<StepLine, "name" | "state">[] };
+export type ChatRun = {
+  id: c.RunId;
+  message?: string;
+  at?: c.Time;
+  name: string;
+  state: c.RunState;
+  waitingFor?: "usage_reset";
+  steps: Pick<StepLine, "name" | "state">[];
+};
+type ChatAsk = Ask & { at?: c.Time; message?: string };
 export type OpenConversation = Conversation & {
   cards?: ChatCard[];
   secretCards?: SecretCard[];
   runs?: ChatRun[];
-  asks?: Ask[];
+  asks?: ChatAsk[];
   withoutAsking?: boolean;
   messages: Message[];
   paused: boolean;

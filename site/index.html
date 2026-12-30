@@ -98,7 +98,7 @@
     <p class="time"><time>03:20</time></p>
     <div>
       <h3>Somebody else checks the work</h3>
-      <p>The agent that wrote the code shouldn't be the one saying that it works. A different agent reviews it beside your real tests, and what they find can go back for repair.</p>
+      <p>The agent that wrote the code shouldn't be the one saying that it works. A different agent reviews it beside your real tests. Other agents can open your app like a visitor and try to break it. What they find can go back for repair.</p>
     </div>
     <img src="pictures/overview.webp" width="1440" height="720" alt="The overview of Runvo: two runs waiting for the owner and one running, each with its steps as coloured bars" loading="lazy">
   </article>
@@ -125,6 +125,7 @@
     <div><dt>Knowledge</dt><dd>What one run learned helps the next one. Nothing is used before you approved it.</dd></div>
     <div><dt>For other agents</dt><dd>The application over MCP and on the command line, with keys that you limit. Approvals stay with you.</dd></div>
     <div><dt>Private</dt><dd>Reachable on your own devices through Tailscale. Your data stays in a database on your computer.</dd></div>
+    <div><dt>On your desktop</dt><dd>A window with a tray icon and notifications of your system, if you want one. Everything also works in the browser.</dd></div>
     <div><dt>Backups</dt><dd>Checked, sealed with your recovery key, and restored into a fresh installation.</dd></div>
   </dl>
 </section>
@@ -172,8 +173,8 @@
 <section class="install" id="install">
   <div>
     <h2 class="title">Install</h2>
-    <p>You need Docker with Docker Compose. Runvo builds itself on your computer, prints its address and asks you for a password.</p>
-    <p>It is an early version, made for one owner per installation, and developed on Linux. The <a href="https://github.com/highercomve/runvo#readme">README</a> has the private address, updates and backups.</p>
+    <p>You need Docker with Docker Compose. Runvo builds itself on your computer and prints its address. <code>./start logs server</code> shows the setup code that the first page asks for.</p>
+    <p>It is an early version, made for one owner per installation, and developed on Linux. The <a href="https://github.com/highercomve/runvo#quick-start">quick start</a> goes on with the agents, your phone and the desktop app.</p>
   </div>
   <div class="shell">
     <button type="button" id="copy">Copy</button>

@@ -5,6 +5,7 @@ export * from "./calls";
 export { agentName, chatNotes, chatPreferenceKey, chatStatus, chatTitle, modelText, openChat, openMainAgent } from "./chat";
 export { chatDraftName, openChatBox } from "./chatBox";
 export { secretInDraft } from "./chatSecrets";
+export { chatRunStatus, chatTranscript } from "./chatTranscript";
 export * from "./diff";
 export {
   artifactPreviewKind,

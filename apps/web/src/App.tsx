@@ -3,8 +3,8 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
 import { type Device, type KnowledgeFilters, scheduleAt } from "@runvo/screens";
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AboutPage } from "./AboutPage";
 import { AgentsPage } from "./AgentsPage";
 import { BackupsPage } from "./BackupsPage";
@@ -221,13 +221,23 @@ function buildRouter(client: Client, device: Device) {
     component: function ChatRoute() {
       const navigate = useNavigate();
       const { conversation } = chatRoute.useSearch();
+      const router = useRouter();
+      const appLink = useCallback(
+        (path: string) => {
+          const [, params, route] = router.getMatchedRoutes(path);
+          return !!route && !Object.hasOwn(params, "**");
+        },
+        [router],
+      );
+      const openRun = useCallback((id: c.RunId) => void navigate({ to: "/runs/$runId", params: { runId: id } }), [navigate]);
       return (
         <ChatPage
           key={conversation ?? ""}
           client={client}
           id={conversation}
+          appLink={appLink}
           onHome={() => void navigate({ to: "/" })}
-          onRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
+          onRun={openRun}
           onOpen={(next) => void navigate({ to: "/chat", search: { conversation: next } })}
         />
       );

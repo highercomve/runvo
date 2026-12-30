@@ -1,14 +1,15 @@
 import { type InlinePart, type MarkdownBlock, type MarkdownPiece, type MarkdownTable, type MarkdownText, readMarkdown, tableAsMarkdown, tableAsRows } from "@runvo/screens";
+import { Link } from "@tanstack/react-router";
 import { memo, type ReactNode, useMemo, useRef, useState } from "react";
 import { CodeBlock, CopyButton, DiffBlock, ShowAll } from "./CodeBlock";
 
 /** Text of an agent or a stranger. `writing`: more of it will come. */
-export function SafeMarkdown({ text, webLinksOnly = false, writing = false }: { text: string; webLinksOnly?: boolean; writing?: boolean }) {
+export function SafeMarkdown({ text, webLinksOnly = false, writing = false, appLink }: { text: string; webLinksOnly?: boolean; writing?: boolean; appLink?: (path: string) => boolean }) {
   const before = useRef<MarkdownText>(undefined);
   const read = useMemo(() => {
-    before.current = readMarkdown(text, { webLinksOnly, writing }, before.current);
+    before.current = readMarkdown(text, { webLinksOnly, writing, appLink }, before.current);
     return before.current;
-  }, [text, webLinksOnly, writing]);
+  }, [text, webLinksOnly, writing, appLink]);
   const notes = read.pieces.filter(({ block }) => block.kind === "note");
   return (
     <div className="md">
@@ -133,6 +134,12 @@ function InlineOf({ part }: { part: InlinePart }): ReactNode {
         </span>
       );
     case "link":
+      if (part.app)
+        return (
+          <Link to={part.href} className="md-link">
+            {part.parts ? <Inline parts={part.parts} /> : part.label}
+          </Link>
+        );
       return (
         <>
           <a href={part.href} target="_blank" rel="noopener noreferrer" className="md-link">

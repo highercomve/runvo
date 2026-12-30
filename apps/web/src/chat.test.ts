@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { expect as browser, chromium, type Page } from "@playwright/test";
-import type { ChatFile, ChatModel, ChatPreference, MainAgentLogin, Message } from "@runvo/api";
+import type { ChatFile, ChatModel, ChatPreference, MainAgentLogin, Message, OpenConversation } from "@runvo/api";
 import { type FileId, id } from "@runvo/core";
 
 const dist = join(import.meta.dir, "../dist");
@@ -282,7 +282,11 @@ function chatServer(story = false) {
     { id: "sonnet", name: "Sonnet 5.6", efforts: ["medium"] },
     { id: "plain", name: "Plain Model" },
   ];
-  const state: { messages: Message[]; title: string; model: ChatModel } = { messages: [], title: "Plans", model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" } };
+  const state: { messages: Message[]; title: string; model: ChatModel; extras?: Pick<OpenConversation, "cards" | "runs" | "asks"> } = {
+    messages: [],
+    title: "Plans",
+    model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" },
+  };
   const proposal = { id: login, basis: "start-basis", shown: 'Start Guide, version 2.\nInputs: { "edition": "winter" }' };
   const question = {
     id: first,
@@ -309,6 +313,10 @@ function chatServer(story = false) {
   };
   let cardState = "";
   let questionState = "";
+  let questionMessage: string | undefined;
+  let answerText: string | undefined;
+  let startMessage: string | undefined;
+  const guide = id<"run">().parse(login);
   let runState = "";
   let withoutAsking = false;
   const changed = (what = "chat") => {
@@ -320,8 +328,12 @@ function chatServer(story = false) {
     title: state.title,
     withoutAsking,
     openCards: Number(cardState === "open") + Number(questionState === "open"),
-    cards: [...(cardState ? [{ ...proposal, state: cardState }] : []), ...(questionState ? [{ ...question, state: questionState }] : [])],
-    runs: runState ? [{ id: login, name: "Guide", state: runState, steps: [{ name: "print", state: runState }] }] : [],
+    cards: [
+      ...(cardState ? [{ ...proposal, state: cardState, message: startMessage, run: runState ? guide : undefined }] : []),
+      ...(questionState ? [{ ...question, state: questionState, message: questionMessage, result: answerText }] : []),
+    ],
+    runs: runState ? [{ id: guide, message: startMessage, name: "Guide", state: runState, steps: [{ name: "print", state: runState }] }] : [],
+    ...state.extras,
     kind: "normal",
     messages: state.messages,
     paused: false,
@@ -385,6 +397,20 @@ function chatServer(story = false) {
         return ok(null);
       case "chat.answer_owner":
         questionState = "done";
+        answerText = `You chose: ${Array.isArray(input.answers) ? input.answers.map((choices) => choices.join(", ")).join(" / ") : ""}`;
+        state.messages = [
+          ...state.messages,
+          {
+            id: "choice",
+            at,
+            from: "runvo",
+            via: "app",
+            state: "answered",
+            request: `card/${question.id}`,
+            parts: [{ is: "text", markdown: answerText }],
+            reply: [{ is: "text", markdown: "I will prepare those versions." }],
+          },
+        ];
         changed();
         return ok(null);
       case "chat.decide_proposal":
@@ -408,8 +434,21 @@ function chatServer(story = false) {
         };
         if (!steer.working) message.state = "answered";
         if (story && input.text === "What failed today?") message.reply = [{ is: "text", markdown: "Guide failed at print." }];
-        if (story && input.text === "start it") cardState = "open";
-        if (story && input.text === "which edition") questionState = "open";
+        if (story && input.text === "start it") {
+          cardState = "open";
+          startMessage = message.id;
+        }
+        if (story && input.text === "which edition") {
+          questionState = "open";
+          questionMessage = message.id;
+          message.began = at;
+          message.ended = at + 17_000;
+          message.reply = [
+            { is: "text", markdown: "Both editions are ready to format." },
+            { is: "activity", activity: { id: "ask-edition", begin: at + 5_000, kind: "mcp_call", title: "runvo: ask_owner", status: "done" } },
+            { is: "text", markdown: "I will wait for your choice." },
+          ];
+        }
         state.messages = [...state.messages.map((one) => (input.now && one.state === "running" ? { ...one, state: "stopped" as const } : one)), message];
         changed();
         return ok(message);
@@ -476,7 +515,7 @@ function chatServer(story = false) {
     state.messages = state.messages.map((message, index) => (index === state.messages.length - 1 ? { ...message, reply: [{ is: "text", markdown: "Guide finished successfully." }] } : message));
     changed();
   };
-  return { server, steer, state, agents, inputs, finish, url: new URL(`/chat?conversation=${first}`, server.url).href };
+  return { server, steer, state, agents, inputs, finish, changed, url: new URL(`/chat?conversation=${first}`, server.url).href };
 }
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -808,6 +847,7 @@ test.each([360, 1400])(
       await browser(page.getByText("A web page or a log the agent reads could trick it into making a change.")).toBeVisible();
       await send("which edition");
       const question = page.getByRole("region", { name: "Question from the main agent" });
+      await browser(page.getByRole("region", { name: "Messages" }).getByText("Both editions are ready to format.", { exact: true })).toBeVisible();
       const choice = question.getByRole("button", { name: /Winter/ });
       await choice.press("1");
       await browser(choice).toHaveAttribute("aria-pressed", "true");
@@ -822,7 +862,9 @@ test.each([360, 1400])(
       await digital.press("Enter");
       await browser(digital).toHaveAttribute("aria-pressed", "true");
       await question.getByRole("button", { name: "Send answers" }).press("Enter");
-      await browser(question).toContainText("Done.");
+      await browser(question).toContainText("You chose: Summer / Print, Digital");
+      await browser(page.getByText("You chose: Summer / Print, Digital", { exact: true })).toHaveCount(1);
+      await browser(page.getByRole("region", { name: "Messages" }).getByText("I will prepare those versions.", { exact: true })).toBeVisible();
       expect(fixture.inputs("chat.answer_owner")).toEqual([{ id: first, answers: [["Summer"], ["Print", "Digital"]] }]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     } finally {
@@ -924,4 +966,461 @@ test("a notice above the page doesn't push the message box off a phone's screen"
     await page.evaluate(() => document.querySelector("#notice")?.remove());
     await browser.poll(bottom).toBeGreaterThan(700);
     expect(await bottom()).toBeLessThanOrEqual(740);
+  }));
+
+test.each([390, 1400])("chat runs stay with their turns and the active bar jumps to a question at %i px", (width) =>
+  withChat(
+    width,
+    async (page, world) => {
+      const run = id<"run">().parse("01900000-0000-7000-8000-000000000021");
+      const other = id<"run">().parse("01900000-0000-7000-8000-000000000022");
+      const ask = id<"ask">().parse("01900000-0000-7000-8000-000000000023");
+      world.state.messages = Array.from({ length: 12 }, (_, i) => ({
+        id: `message-${i}`,
+        at: at + i * 1000,
+        from: "person",
+        via: "app",
+        state: "answered",
+        parts: [{ is: "text", markdown: `Message ${i}` }],
+        reply: [
+          {
+            is: "text",
+            markdown: i === 11 ? `See [the run](/runs/${run}?step=print), [unknown](/unknown), [unknown chat](/chat/nope) and [unknown run](/runs/${run}/unknown).` : "The guide is ready to review.",
+          },
+        ],
+      }));
+      const runs: NonNullable<OpenConversation["runs"]> = [
+        {
+          id: run,
+          name: "Field guide",
+          message: "message-0",
+          state: "running",
+          steps: [
+            { name: "print", state: "running" },
+            { name: "pack", state: "pending" },
+          ],
+        },
+        { id: other, name: "Route map", message: "message-1", state: "waiting", steps: [{ name: "review", state: "waiting_input" }] },
+      ];
+      const question = { id: ask, kind: "question", run: other, title: "Use the winter route?", text: "", basis: "1" } as const;
+      world.state.extras = { runs, asks: [question] };
+      await page.reload();
+      const log = page.getByRole("region", { name: "Messages" });
+      const bar = page.getByRole("region", { name: "Active runs" });
+      const lines = log.getByRole("region", { name: "Live run" });
+      await browser(lines).toHaveCount(2);
+      expect(
+        await log.locator(".chat-transcript > :is(.chat-turn, .chat-run)").evaluateAll((items) => items.slice(0, 5).map((item) => item.querySelector(".chat-run-name, .chat-owner p")?.textContent)),
+      ).toEqual(["Message 0", "Field guide", "Message 1", "Route map", "Message 2"]);
+      await browser(log.locator(".chat-transcript > :last-child")).toContainText("Message 11");
+      await browser(bar.getByRole("button", { name: /2 runs.*Waiting for you/ })).toBeVisible();
+      await bar.getByRole("button", { name: /2 runs/ }).press("Enter");
+      expect(await bar.getByRole("list").getByRole("button").first().textContent()).toContain("Route map");
+      await bar.getByRole("button", { name: /Route map/ }).press("Enter");
+      await browser(log.getByRole("region", { name: /Use the winter route/ })).toBeFocused();
+      const toggle = lines.first().getByRole("button", { name: /Field guide.*step 1 of 2/ });
+      await toggle.press("Enter");
+      await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      await browser(lines.first().getByText("pack · Waiting")).toBeVisible();
+      expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await toggle.press("Enter");
+      await browser(lines.first().getByText("pack · Waiting")).toBeHidden();
+      const openQuestion = log.getByRole("region", { name: /Use the winter route/ });
+      await openQuestion.evaluate(async (node) => {
+        const log = node.closest(".chat-log");
+        if (log) log.scrollTop += node.getBoundingClientRect().top - log.getBoundingClientRect().top + 20;
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+      const afterQuestion = log.getByText("Message 2", { exact: true });
+      const afterQuestionTop = (await afterQuestion.boundingBox())?.y ?? 0;
+      world.state.extras = { runs, asks: [{ ...question, closed: true }] };
+      world.changed();
+      await browser(log.getByText("Use the winter route? · Closed")).toBeVisible();
+      expect((await afterQuestion.boundingBox())?.y).toBeCloseTo(afterQuestionTop, 0);
+      const reading = log.getByText("Message 5", { exact: true });
+      await reading.evaluate(async (node) => {
+        node.scrollIntoView({ block: "center" });
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+      const jump = page.getByRole("button", { name: /Jump to the newest/ });
+      await browser(jump).toBeVisible();
+      const top = (await reading.boundingBox())?.y;
+      world.state.extras = { runs: runs.map((item) => ({ ...item, state: "succeeded" })), asks: [{ ...question, closed: true }] };
+      world.changed();
+      await browser(bar).toHaveCount(0);
+      await browser(log.getByText("Use the winter route? · Closed")).toHaveCount(1);
+      expect((await reading.boundingBox())?.y).toBeCloseTo(top ?? 0, 0);
+
+      const parallel: NonNullable<OpenConversation["runs"]> = runs.map((item) =>
+        item.id === other ? { ...item, state: "running", steps: [...item.steps, { name: "print", state: "running" }] } : item,
+      );
+      world.state.extras = { runs: parallel, asks: [question] };
+      world.changed();
+      await browser(lines.nth(1).getByRole("button", { name: /Route map.*Running.*step 2 of 2.*Waiting for you/ })).toBeAttached();
+      await bar.getByRole("button", { name: /2 runs/ }).press("Enter");
+      await browser(bar.getByRole("button", { name: /Route map.*Running.*step 2 of 2.*Waiting for you/ })).toBeVisible();
+      await log.evaluate(async (node) => {
+        node.scrollTop = node.scrollHeight - node.clientHeight - 70;
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+      const last = log.getByText("Message 11", { exact: true });
+      const lastTop = (await last.boundingBox())?.y ?? 0;
+      world.state.extras = { runs: runs.map((item) => ({ ...item, state: "succeeded" })), asks: [{ ...question, closed: true }] };
+      world.changed();
+      await browser(bar).toHaveCount(0);
+      expect((await last.boundingBox())?.y).toBeCloseTo(lastTop, 0);
+      await browser(jump).toBeVisible();
+
+      if (width === 390) {
+        world.state.extras = { runs: runs.slice(0, 1) };
+        world.changed();
+        const box = page.getByRole("textbox", { name: "Message the main agent" });
+        await box.focus();
+        await page.setViewportSize({ width, height: 390 });
+        await browser(bar).toBeHidden();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await page.setViewportSize({ width, height: 740 });
+        await box.blur();
+        await browser(bar.getByRole("button", { name: /Field guide.*step 1 of 2/ })).toBeVisible();
+        // The higher window can already show the end. Further up there is always a way back.
+        await log.evaluate((node) => {
+          node.scrollTop = 0;
+        });
+        await browser(jump).toBeVisible();
+        // Measured in one go, once the page has its new height.
+        await browser
+          .poll(() =>
+            page.evaluate(() => {
+              const [newest, runs, draft] = [".chat-newest", ".chat-run-bar", ".chat-draft"].map((part) => document.querySelector(part)?.getBoundingClientRect());
+              return !!newest && !!runs && !!draft && newest.top < runs.top && runs.bottom <= draft.top;
+            }),
+          )
+          .toBe(true);
+      }
+      await jump.click();
+      await browser(log.getByRole("link", { name: /^unknown/ })).toHaveCount(0);
+      // A document reload would reset this value.
+      await page.evaluate(() => {
+        document.documentElement.dataset.chatNavigation = "same document";
+      });
+      await log.getByRole("link", { name: "the run" }).click();
+      await browser(page).toHaveURL(new RegExp(`/runs/${run}\\?step=print$`));
+      expect(await page.evaluate(() => document.documentElement.dataset.chatNavigation)).toBe("same document");
+    },
+    { colorScheme: width === 390 ? "dark" : "light" },
+  ),
+);
+
+test.each([
+  [320, false],
+  [380, false],
+  [461, false],
+  [480, false],
+  [500, false],
+  [511, false],
+  [520, false],
+  [525, false],
+  [530, false],
+  [561, false],
+  [600, false],
+  [640, false],
+  [701, false],
+  [821, false],
+  [320, true],
+  [380, true],
+  [461, true],
+  [500, true],
+  [511, true],
+  [520, true],
+  [525, true],
+  [530, true],
+  [561, true],
+  [701, true],
+  [780, true],
+  [821, true],
+  [640, true],
+] as const)("the phone's run bar, messages and draft fit with %i px left and queued messages %s", (height, queued) =>
+  withChat(
+    390,
+    async (page, world) => {
+      world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+        id: `message-${i}`,
+        at: at + i * 1000,
+        from: "person",
+        via: "app",
+        state: "answered",
+        parts: [{ is: "text", markdown: `Message ${i}` }],
+        reply: [{ is: "text", markdown: i === 17 ? "The newest reply." : "The guide is ready to review." }],
+      }));
+      if (queued) {
+        for (const i of [18, 19]) {
+          world.state.messages.push({ id: `message-${i}`, at: at + i * 1000, from: "person", via: "app", state: "waiting", parts: [{ is: "text", markdown: `Queued ${i}` }] });
+        }
+      }
+      world.state.extras = {
+        runs: [1, 2, 3].map((i) => ({
+          id: id<"run">().parse(`01900000-0000-7000-8000-00000000002${i}`),
+          name: `Guide ${i}`,
+          message: `message-${i}`,
+          state: "running",
+          steps: [{ name: "print", state: "running" }],
+        })),
+      };
+      await page.reload();
+      const log = page.getByRole("region", { name: "Messages" });
+      const bar = page.getByRole("region", { name: "Active runs" });
+      const toggle = bar.getByRole("button", { name: "3 runs" });
+      const draft = page.getByRole("textbox", { name: "Message the main agent" });
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      const jump = page.getByRole("button", { name: /Jump to the newest/ });
+      await page.setViewportSize({ width: 390, height });
+      if (queued) await browser(page.getByText("Queued 18", { exact: true })).toBeVisible();
+      await browser(bar).toBeVisible();
+      await draft.fill(Array.from({ length: 9 }, (_, i) => `Line ${i}`).join("\n"));
+      await browser(draft).toBeFocused();
+      // The bar steps aside while somebody types.
+      await browser(bar).toBeHidden();
+      await log.evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      await browser(jump).toBeVisible();
+      const messages = await log.boundingBox();
+      const box = await page.locator(".chat-box").boundingBox();
+      const button = await send.boundingBox();
+      if (!messages || !box || !button) throw new Error("The chat controls are missing.");
+      expect({
+        messagesFit: messages.height >= (queued ? 0 : 44) && messages.y + messages.height <= box.y,
+        composerFits: box.y + box.height <= height && button.y + button.height <= height,
+      }).toEqual({ messagesFit: true, composerFits: true });
+      await jump.tap();
+      await browser(jump).toHaveCount(0);
+      await browser.poll(() => log.evaluate((node) => Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop))).toBeLessThanOrEqual(1);
+      await browser(draft).toBeFocused();
+
+      await draft.fill("");
+      await draft.blur();
+      // The keyboard closes with it.
+      await page.setViewportSize({ width: 390, height: 740 });
+      await browser(bar).toBeVisible();
+      await toggle.tap();
+      await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      const active = await bar.boundingBox();
+      const below = await page.locator(".chat-box").boundingBox();
+      expect((active?.y ?? 0) + (active?.height ?? 0)).toBeLessThanOrEqual(below?.y ?? 0);
+      expect((below?.y ?? 0) + (below?.height ?? 0)).toBeLessThanOrEqual(740);
+      const heading = await page.locator(".chat-heading").boundingBox();
+      await bar.getByRole("button", { name: /Guide 1/ }).tap();
+      await browser(log.getByRole("button", { name: /Guide 1/ })).toBeFocused();
+      await browser(log.getByRole("button", { name: /Guide 1/ })).toBeInViewport();
+      expect(await page.locator(".chat-heading").boundingBox()).toEqual(heading);
+    },
+    { hasTouch: true, isMobile: true },
+  ),
+);
+
+const heights = [320, 380, 420, 461, 500, 511, 520, 530, 560, 600, 640, 700, 740];
+test.each([...heights.map((height) => [height, "middle"] as const), ...heights.map((height) => [height, "beginning"] as const)])(
+  "the message being read stays in place on a phone with %i px left at the %s when the last run ends",
+  (height, place) =>
+    withChat(
+      390,
+      async (page, world) => {
+        world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+          id: `message-${i}`,
+          at: at + i * 1000,
+          from: "person",
+          via: "app",
+          state: "answered",
+          parts: [{ is: "text", markdown: `Message ${i}` }],
+          reply: [{ is: "text", markdown: "The guide is ready to review." }],
+        }));
+        const run = (state: "running" | "succeeded") => ({
+          runs: [{ id: id<"run">().parse("01900000-0000-7000-8000-000000000021"), name: "Guide", message: "message-1", state, steps: [{ name: "print", state }] }],
+        });
+        world.state.extras = run("running");
+        await page.reload();
+        await page.setViewportSize({ width: 390, height });
+        const log = page.getByRole("region", { name: "Messages" });
+        const bar = page.getByRole("region", { name: "Active runs" });
+        await browser(bar).toBeVisible();
+        await page.getByRole("textbox", { name: "Message the main agent" }).fill("First line\nSecond line\nThird line\nFourth line");
+        // The page follows the newest message until the layout with the keyboard has settled.
+        const settled = () => page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 100)));
+        await settled();
+        await log.evaluate((node, at) => {
+          node.scrollTop = at === "middle" ? node.scrollHeight / 2 : 0;
+        }, place);
+        await settled();
+        await browser(page.getByRole("button", { name: /Jump to the newest/ })).toBeVisible();
+        const seen = await log.evaluate((node) => {
+          const top = node.getBoundingClientRect().top;
+          const texts = [...node.querySelectorAll("*")].filter((part) => /^Message \d+$/.test(part.textContent ?? "") && !part.children.length);
+          const first = texts.find((part) => part.getBoundingClientRect().top >= top);
+          return { text: first?.textContent ?? "", y: first?.getBoundingClientRect().top ?? 0 };
+        });
+        expect(seen.text).not.toBe("");
+        world.state.extras = run("succeeded");
+        world.changed();
+        await browser(bar).toHaveCount(0);
+        const y = await page.getByText(seen.text, { exact: true }).evaluate((part) => part.getBoundingClientRect().top);
+        expect(Math.abs(y - seen.y)).toBeLessThanOrEqual(2);
+        expect(y).toBeGreaterThanOrEqual((await log.boundingBox())?.y ?? Number.POSITIVE_INFINITY);
+      },
+      { hasTouch: true, isMobile: true },
+    ),
+);
+
+test("a run chosen in the bar moves only the messages in a low window, and a long name stays beside its arrow", () =>
+  withChat(1440, async (page, world) => {
+    const long = "Pocket edition without the route photographs and with a long name";
+    world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+      id: `message-${i}`,
+      at: at + i * 1000,
+      from: "person",
+      via: "app",
+      state: "answered",
+      parts: [{ is: "text", markdown: `Message ${i}` }],
+      reply: [{ is: "text", markdown: "The guide is ready to review." }],
+    }));
+    world.state.extras = {
+      runs: [{ id: id<"run">().parse("01900000-0000-7000-8000-000000000021"), name: long, message: "message-1", state: "running", steps: [{ name: "print", state: "running" }] }],
+    };
+    await page.setViewportSize({ width: 1440, height: 480 });
+    await page.reload();
+    const line = page.getByRole("region", { name: "Messages" }).getByRole("button", { name: new RegExp(long) });
+    const heading = await page.locator(".chat-heading").boundingBox();
+    await page
+      .getByRole("region", { name: "Active runs" })
+      .getByRole("button", { name: new RegExp(long) })
+      .press("Enter");
+    await browser(line).toBeFocused();
+    await browser(line).toBeInViewport();
+    expect(await page.locator(".chat-heading").boundingBox()).toEqual(heading);
+    await page.setViewportSize({ width: 390, height: 740 });
+    const arrow = await line.locator(".chat-run-chevron").boundingBox();
+    const name = await line.locator(".chat-run-name").boundingBox();
+    if (!arrow || !name) throw new Error("The run line is missing.");
+    expect(name.x).toBeGreaterThan(arrow.x + arrow.width);
+    expect(name.y).toBeLessThan(arrow.y + arrow.height);
+    expect(name.y + name.height).toBeGreaterThan(arrow.y);
+  }));
+
+test.each([340, 432, 544, 844])("a question chosen in the bar can be answered with %i px left and a long draft in the box", (height) =>
+  withChat(
+    390,
+    async (page, world) => {
+      const run = id<"run">().parse("01900000-0000-7000-8000-000000000021");
+      world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+        id: `message-${i}`,
+        at: at + i * 1000,
+        from: "person",
+        via: "app",
+        state: "answered",
+        parts: [{ is: "text", markdown: `Message ${i}` }],
+        reply: [{ is: "text", markdown: "The guide is ready to review." }],
+      }));
+      world.state.extras = {
+        runs: [
+          { id: run, name: "Guide", message: "message-1", state: "waiting", steps: [{ name: "print", state: "waiting_input" }] },
+          { id: id<"run">().parse("01900000-0000-7000-8000-000000000022"), name: "Map", message: "message-2", state: "running", steps: [{ name: "print", state: "running" }] },
+        ],
+        asks: [{ id: id<"ask">().parse("01900000-0000-7000-8000-000000000031"), kind: "approval", run, title: "Print it?", text: "Print the winter guide?", basis: "1" }],
+      };
+      await page.reload();
+      await page.setViewportSize({ width: 390, height });
+      const draft = page.getByRole("textbox", { name: "Message the main agent" });
+      await draft.fill(Array.from({ length: 9 }, (_, i) => `Line ${i}`).join("\n"));
+      await draft.blur();
+      expect(await draft.evaluate((node) => node.scrollTop)).toBe(0);
+      const log = page.getByRole("region", { name: "Messages" });
+      const bar = page.getByRole("region", { name: "Active runs" });
+      const toggle = bar.getByRole("button", { name: /2 runs/ });
+      // The opened list floats like a menu: it moves nothing.
+      const places = async () => [await log.boundingBox(), await page.locator(".chat-box").boundingBox(), await toggle.boundingBox()];
+      // The first tap counts, also if the rows above step aside for it.
+      await toggle.tap();
+      await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      await toggle.tap();
+      const before = await places();
+      await toggle.tap();
+      await browser(bar.getByRole("button", { name: /Map/ })).toBeInViewport({ ratio: 1 });
+      expect(await places()).toEqual(before);
+      await page.keyboard.press("Escape");
+      await browser(toggle).toHaveAttribute("aria-expanded", "false");
+      await browser(toggle).toBeFocused();
+      await toggle.tap();
+      await page.touchscreen.tap(12, (await log.boundingBox())?.y ?? 0);
+      await browser(toggle).toHaveAttribute("aria-expanded", "false");
+      await toggle.tap();
+      await bar.getByRole("button", { name: /Guide/ }).tap();
+      await browser(page.getByRole("button", { name: /Jump to the newest/ })).toBeHidden();
+      expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(height === 340 ? 60 : 120);
+      const send = await page.getByRole("button", { name: "Send", exact: true }).boundingBox();
+      expect((send?.y ?? height) + (send?.height ?? 0)).toBeLessThanOrEqual(height);
+      const reject = log.getByRole("button", { name: "Reject" });
+      await page.keyboard.press("Tab");
+      await reject.focus();
+      await browser(reject).toBeInViewport({ ratio: 1 });
+      // Nothing lies over it: a tap reaches the button itself.
+      await reject.tap({ trial: true });
+    },
+    { hasTouch: true, isMobile: true },
+  ),
+);
+
+test.each([
+  [932, 430],
+  [1440, 440],
+  [390, 420],
+] as const)("the first press on Approve counts in a low view of %i by %i px", (width, height) =>
+  withChat(width, async (page, world) => {
+    const run = id<"run">().parse("01900000-0000-7000-8000-000000000021");
+    world.state.messages = [
+      { id: "message-0", at, from: "person", via: "app", state: "answered", parts: [{ is: "text", markdown: "Print it." }], reply: [{ is: "text", markdown: "It waits for you." }] },
+    ];
+    world.state.extras = {
+      runs: [
+        { id: run, name: "Guide", message: "message-0", state: "waiting", steps: [{ name: "print", state: "waiting_input" }] },
+        { id: id<"run">().parse("01900000-0000-7000-8000-000000000022"), name: "Map", message: "message-0", state: "running", steps: [{ name: "print", state: "running" }] },
+      ],
+      asks: [{ id: id<"ask">().parse("01900000-0000-7000-8000-000000000031"), kind: "approval", run, title: "Print it?", text: "Print the winter guide?", basis: "1" }],
+    };
+    await page.reload();
+    await page.setViewportSize({ width, height });
+    const approve = page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Approve" });
+    await approve.scrollIntoViewIfNeeded();
+    await approve.evaluate((node) => node.addEventListener("click", () => document.body.setAttribute("data-pressed", "")));
+    const place = await approve.boundingBox();
+    if (!place) throw new Error("Approve is missing.");
+    await page.mouse.move(place.x + place.width / 2, place.y + place.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(50);
+    await page.mouse.up();
+    expect(await page.evaluate(() => document.body.hasAttribute("data-pressed"))).toBe(true);
+  }),
+);
+
+test("the menu of runs closes with Escape and with the focus, wherever that goes", () =>
+  withChat(1440, async (page, world) => {
+    world.state.messages = [{ id: "message-0", at, from: "person", via: "app", state: "answered", parts: [{ is: "text", markdown: "Print it." }], reply: [{ is: "text", markdown: "It runs." }] }];
+    world.state.extras = {
+      runs: [1, 2].map((i) => ({
+        id: id<"run">().parse(`01900000-0000-7000-8000-00000000002${i}`),
+        name: `Guide ${i}`,
+        message: "message-0",
+        state: "running",
+        steps: [{ name: "print", state: "running" }],
+      })),
+    };
+    await page.reload();
+    const toggle = page.getByRole("region", { name: "Active runs" }).getByRole("button", { name: /2 runs/ });
+    await toggle.press("Enter");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+    await browser(page.getByRole("textbox", { name: "Message the main agent" })).toBeFocused();
+    await browser(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await browser(toggle).toHaveAttribute("aria-expanded", "false");
+    await browser(toggle).toBeFocused();
   }));

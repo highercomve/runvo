@@ -1039,6 +1039,7 @@ body {
   display: grid;
   gap: 1rem;
   padding: 0.75rem;
+  padding-bottom: calc(0.75rem + var(--chat-reading-space, 0px));
   min-width: 0;
 }
 .chat-owner {
@@ -1718,4 +1719,55 @@ body {
 .code-name,
 .turn-line {
   user-select: none;
+}
+
+/* While somebody types on a phone, the room above the keyboard belongs to the messages and the box. The bar comes back afterwards. */
+@container chat (max-height: 460px) or (max-width: 640px) {
+  .chat-conversation:has(.chat-draft:focus, .chat-log :is(textarea, input):focus) .chat-run-bar {
+    display: none;
+  }
+}
+/* Somebody answers a question: nothing may lie over its buttons. */
+.chat-log-frame:has(.chat-log [id^="ask-"]:focus-within) .chat-newest {
+  display: none;
+}
+/* The browser brings what gets the focus clear of "Jump to the newest". */
+@container chat (min-height: 641px) {
+  .chat-log {
+    scroll-padding-bottom: 4rem;
+  }
+}
+/* A phone with its keyboard open, or a low window. */
+@container chat (max-height: 640px) {
+  /* There is no room for both. */
+  .chat-log-frame:has(.chat-log :focus-visible) .chat-newest {
+    display: none;
+  }
+  /* A long text must not take the messages' room. Two lines still show that there is one. */
+  .chat-shell .chat-draft:not(:focus) {
+    max-height: 4.25rem;
+  }
+}
+/* With hardly any height left, the rows above step aside while somebody works in the conversation. ChatPage says when:
+   never because of a press on a button, or the button would move away under the finger. */
+@container chat (max-height: 460px) {
+  .chat-shell[data-chat-room] > header,
+  .chat-shell[data-chat-room] .chat-heading,
+  .chat-shell[data-chat-room] .chat-switch {
+    display: none;
+  }
+  .chat-shell .chat-draft:not(:focus) {
+    max-height: 44px;
+  }
+}
+/* The bar takes the place of the switch: together they push the box out of the view. */
+@container chat (max-height: 380px) {
+  .chat-conversation:has(.chat-run-bar) .chat-switch {
+    display: none;
+  }
+}
+@container chat (min-height: 461px) and (max-height: 640px) and (max-width: 640px) {
+  .chat-shell .chat-draft:focus {
+    max-height: calc(var(--chat-height, 100dvh) * 0.2);
+  }
 }

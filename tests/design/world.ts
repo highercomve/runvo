@@ -382,6 +382,28 @@ export async function world(pages: string, size?: "day" | "much") {
         },
       });
       tx.table("chat_cards").add({ ...card, id: next<"proposal">(), delivery: "watch", state: "done", operation: "run.inspect", run: waiting.run });
+      const runsChat = next<"conversation">();
+      tx.table("conversations").add({ id: runsChat, request: "run-pictures", title: "Preparing the winter guide", at: now });
+      const pocket = tx
+        .table("runs")
+        .find({ state: "running" })
+        .find(({ facts }) => facts.inputs.edition === "Pocket edition without the route photographs")?.id;
+      const updates = [
+        ["Start preparing the pocket edition.", "I started the guide. It is checking the updated route and captions."],
+        ["Start the field guide as well.", "The field guide needs approval before publishing."],
+        ...Array.from({ length: 10 }, (_, index) => [
+          `Review trail note ${index + 1}.`,
+          index === 9 ? "The orchard diversion is the last change. The print notes now agree with the map." : "The route notes are ready for the next proof.",
+        ]),
+      ];
+      for (const [index, [text, answer]] of updates.entries()) {
+        if (!text) continue;
+        const message = clock.newId();
+        const at = now - (updates.length - index) * 1000;
+        tx.table("chat_messages").add({ id: message, request: message, order: message, conversation: runsChat, text, answer, via: "app", at, state: "answered" });
+        const run = index === 0 ? pocket : index === 1 ? waiting.run : undefined;
+        if (run) tx.table("chat_cards").add({ id: next<"proposal">(), conversation: runsChat, message, at, delivery: message, state: "done", operation: "start.now", run });
+      }
       const secretsChat = next<"conversation">();
       tx.table("conversations").add({ id: secretsChat, request: "secret-pictures", title: "Connect the guide repository", at: now });
       const secretMessage = clock.newId();
@@ -454,7 +476,7 @@ export async function world(pages: string, size?: "day" | "much") {
         purpose: "Check the trail guide before printing.",
         definition: { cli: "codex", instructions: "Check distances and captions." },
       });
-      return { chat, cardsChat, secretsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
+      return { chat, cardsChat, runsChat, secretsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
     });
     // Let the real run create its Inbox item and the matching agent wait.
     const started = await (await call("start.now", { pipeline, inputs: { edition: much ? "Work limit proof" : "Winter diversion proof" } }, { cookie, [CSRF_HEADER]: me.value.csrf })).json();

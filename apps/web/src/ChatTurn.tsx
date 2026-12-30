@@ -1,6 +1,6 @@
 import type { Message } from "@runvo/api";
 import type { Activity, Result } from "@runvo/core";
-import { chatStatus, foldRows, inBackground, parseSafeMarkdown, showHiddenChars, type TimelineRow, textOfBlock, timelineRows, turnLine } from "@runvo/screens";
+import { chatStatus, type chatTranscript, foldRows, inBackground, parseSafeMarkdown, showHiddenChars, type TimelineRow, textOfBlock, timelineRows, turnLine } from "@runvo/screens";
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { MessageFiles } from "./ChatFiles";
 import { AgentMark } from "./ChatModelMenu";
@@ -19,7 +19,29 @@ export type TurnActions = {
   part?(part: Extract<TimelineRow, { is: "part" }>["part"]): ReactNode;
 };
 
-export const ChatTurn = memo(function ChatTurn({ message, paused, crowded, ahead, actions }: { message: Message; paused: boolean; crowded: boolean; ahead: number; actions: TurnActions }) {
+export const ChatTurn = memo(function ChatTurn({
+  message,
+  paused,
+  crowded,
+  ahead,
+  actions,
+  hidePrompt,
+  keepText,
+  atCall,
+  drawCard,
+  appLink,
+}: {
+  message: Message;
+  paused: boolean;
+  crowded: boolean;
+  ahead: number;
+  actions: TurnActions;
+  hidePrompt?: boolean;
+  keepText?: boolean;
+  atCall?: ReturnType<typeof chatTranscript>["turns"][number]["atCall"];
+  drawCard?: (entry: ReturnType<typeof chatTranscript>["unplaced"][number]) => ReactNode;
+  appLink?: (href: string) => boolean;
+}) {
   const running = message.state === "running";
   const opened = useOpened();
   const [unfolded, setUnfolded] = useState(false);
@@ -29,44 +51,56 @@ export const ChatTurn = memo(function ChatTurn({ message, paused, crowded, ahead
     // Nothing goes away under the eyes of somebody who reads or has opened something.
     if (!running) setUnfolded(opened.any || actions.reading());
   }
-  const rows = useMemo(() => timelineRows(message.reply ?? []), [message.reply]);
-  const { steps, rest, count } = foldRows(rows, message.state === "answered");
+  const rows = useMemo(() => timelineRows(message.reply ?? [], false, (id) => atCall?.get(id)?.card.id), [message.reply, atCall]);
+  const card =
+    atCall && drawCard
+      ? (id: string) => {
+          const entry = [...atCall.values()].find(({ card }) => card.id === id);
+          return entry ? drawCard(entry) : null;
+        }
+      : undefined;
+  const { steps, rest, count } = foldRows(rows, message.state === "answered", keepText);
   const status = running && message.began !== undefined ? undefined : chatStatus(message, { paused, crowded });
   const folded = steps.length > 0 && !unfolded;
   const line = turnLine(message, 0);
   // What one sees of it is copied.
+  if (hidePrompt && !running && !rows.length && !status && !message.problem) return null;
   const said = (folded ? rest : rows).flatMap((row) => (row.is === "text" ? [row.markdown] : [])).join("\n\n");
   return (
     <article className="chat-turn">
-      <div className={message.from === "runvo" ? "chat-answer" : "chat-owner"}>
-        {message.from === "runvo" ? <p className="text-xs text-[var(--muted)]">Runvo</p> : null}
-        {textsOf(message).map(({ key, text }) => (
-          <p key={key} className="whitespace-pre-wrap wrap-anywhere">
-            {showHiddenChars(text)}
-          </p>
-        ))}
-        <MessageFiles files={message.files} />
-        {status ? <span className="text-xs text-[var(--muted)]">{status}</span> : null}
-        {message.problem ? <p className="text-xs">{showHiddenChars(message.problem)}</p> : null}
-        {message.state === "not_sent" && message.from === "person" ? (
-          <div className="flex flex-wrap gap-2 mt-2">
-            <button type="button" className="btn text-sm min-h-11" onClick={() => actions.pending(message.id, "send")}>
-              Send
-            </button>
-            <button type="button" className="btn text-sm min-h-11" onClick={() => actions.pending(message.id, "remove")}>
-              Remove
-            </button>
-          </div>
-        ) : null}
-      </div>
-      {line || rows.length ? (
-        <TurnProvider value={{ over: !running, isOpen: opened.isOpen, toggle: opened.toggle, whole: (activity) => actions.whole(message.id, activity), part: actions.part, ahead }}>
+      {hidePrompt ? null : (
+        <div className={message.from === "runvo" ? "chat-answer" : "chat-owner"}>
+          {message.from === "runvo" ? <p className="text-xs text-[var(--muted)]">Runvo</p> : null}
+          {textsOf(message).map(({ key, text }) => (
+            <p key={key} className="whitespace-pre-wrap wrap-anywhere">
+              {showHiddenChars(text)}
+            </p>
+          ))}
+          <MessageFiles files={message.files} />
+          {status ? <span className="text-xs text-[var(--muted)]">{status}</span> : null}
+          {message.problem ? <p className="text-xs">{showHiddenChars(message.problem)}</p> : null}
+          {message.state === "not_sent" && message.from === "person" ? (
+            <div className="flex flex-wrap gap-2 mt-2">
+              <button type="button" className="btn text-sm min-h-11" onClick={() => actions.pending(message.id, "send")}>
+                Send
+              </button>
+              <button type="button" className="btn text-sm min-h-11" onClick={() => actions.pending(message.id, "remove")}>
+                Remove
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
+      {line || rows.length || (hidePrompt && (status || message.problem)) ? (
+        <TurnProvider value={{ over: !running, isOpen: opened.isOpen, toggle: opened.toggle, whole: (activity) => actions.whole(message.id, activity), part: actions.part, ahead, card, appLink }}>
           <div className="chat-answer">
             {message.model ? (
               <div className="chat-author">
                 <AgentMark agent={message.model.agent} /> {showHiddenChars(message.model.name)}
               </div>
             ) : null}
+            {hidePrompt && status ? <p className="text-xs">{status}</p> : null}
+            {hidePrompt && message.problem ? <p className="text-xs">{showHiddenChars(message.problem)}</p> : null}
             {line ? (
               <div className="turn-line">
                 {running && message.began !== undefined ? (

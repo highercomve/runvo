@@ -157,7 +157,7 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
     },
     {
       name: "chat-cards",
-      shows: "A proposed start, choices for the owner, a live run and its Inbox question",
+      shows: "A proposed start, choices for the owner, and an approval from an inspected run",
       path: `/chat?conversation=${w.cardsChat}`,
       ready: text("Which edition should the proof show?"),
       whole: ".chat-log",
@@ -198,6 +198,32 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
         },
       }),
     ),
+    {
+      name: "chat-active-runs",
+      shows: "The newest messages and the active runs above the message box",
+      path: `/chat?conversation=${w.runsChat}`,
+      ready: async (page) => {
+        await page.getByText("Review trail note 10.", { exact: true }).waitFor();
+        await page.getByRole("button", { name: /2 runs/ }).click();
+      },
+      widths: [1440, 390],
+    },
+    {
+      name: "chat-run-question",
+      shows: "A run by the turn that started it, with its approval and the active runs bar",
+      path: `/chat?conversation=${w.runsChat}`,
+      ready: async (page) => {
+        await page.getByRole("button", { name: /2 runs/ }).click();
+        await page
+          .getByRole("region", { name: "Active runs" })
+          .getByRole("button", { name: /Winter field guide/ })
+          .click();
+        const approval = page.getByRole("region", { name: /Approval: Review before publishing/ });
+        const run = page.getByRole("region", { name: "Live run" }).filter({ has: approval });
+        await run.evaluate((element) => element.scrollIntoView({ block: "start" }));
+      },
+      widths: [1440, 390],
+    },
   ];
 }
 
