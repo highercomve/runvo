@@ -184,6 +184,16 @@ function Work({ state: { choices, canStartFix }, screen }: StepProps) {
           </p>
           {role === "validate" && (
             <>
+              <Toggle asSwitch label="Let agents try the app before a merge" on={Boolean(choices.browserTry)} disabled={!picked.includes(role)} change={(browserTry) => screen.edit({ browserTry })} />
+              {picked.includes(role) && choices.browserTry && (
+                <>
+                  <TextField label="Command to start the app" value={choices.browserStart} lines={2} change={(browserStart) => screen.edit({ browserStart })} />
+                  <p className="text-xs" style={{ color: "var(--muted)" }}>
+                    It runs in Playwright's image, which has Node and npm. Install everything else first, for example: npm ci && npm start
+                  </p>
+                  <TextField label="App address inside the step" value={choices.browserAddress} change={(browserAddress) => screen.edit({ browserAddress })} />
+                </>
+              )}
               <Toggle asSwitch label="Merge by itself when everything is proved" on={Boolean(choices.merge)} disabled={!picked.includes(role)} change={(merge) => screen.edit({ merge })} />
               <Toggle
                 asSwitch

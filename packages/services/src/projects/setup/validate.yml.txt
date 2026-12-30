@@ -8,6 +8,7 @@ inputs:
   event_repository: { type: string, default: "" }
   event_body: { type: string, default: "" }
   merge: { type: boolean, default: true }
+__BROWSER_EVIDENCE_INPUT__
   # The commit that GitHub told about, if its message started this.
   commit: { type: string, default: "" }
 # Different pull requests side by side. A newer commit of the same one makes the older validation useless. The last step refuses to merge if the target branch moved meanwhile.
@@ -254,6 +255,7 @@ __INSTALL__
       git --literal-pathspecs diff --exit-code --stat pr-base pr-head -- __PROTECTED_SHELL__
   # Again, because the target branch may have moved since the pull request was built.
 __CHECKS__
+__BROWSER_TRY__
   - id: verdict
     type: script
     timeout: 35m
@@ -276,6 +278,9 @@ __CHECKS__
       SECOND: "${{ steps.second.output }}"
       SETTLED: "${{ steps.settle.output }}"
       CHECKS: __CHECK_STATUS__
+      BROWSER: "__BROWSER_RESULT__"
+      EVIDENCE_ORIGIN: "__BROWSER_EVIDENCE_ORIGIN__"
+      RUNVO_ARTIFACT_STEPS: "__BROWSER_ARTIFACT_STEPS__"
     run: |
       set -eu
       __LOGIN__
@@ -286,6 +291,23 @@ __CHECKS__
         const settled = read(SETTLED);
         // Agents wrote these texts: they may neither call a person nor break the table.
         const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 700);
+        const browser = (() => { try { return JSON.parse(process.env.BROWSER); } catch { return undefined; } })();
+        const { EVIDENCE_ORIGIN, RUNVO_ARTIFACT_STEPS, RUNVO_RUN_ID, RUNVO_RUN_ARTIFACTS } = process.env;
+        const origin = URL.parse(EVIDENCE_ORIGIN || "");
+        const artifacts = JSON.parse(RUNVO_RUN_ARTIFACTS || "[]");
+        const link = origin && !origin.username && !origin.password &&
+          (origin.protocol === "https:" || (origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname))) && /^[\w-]+$/.test(RUNVO_RUN_ID || "")
+          ? origin.origin + "/runs/" + RUNVO_RUN_ID + "?step=" + RUNVO_ARTIFACT_STEPS + "#artifact-" + RUNVO_ARTIFACT_STEPS + "-"
+          : "";
+        const pictures = !link || !browser ? [] : browser.pictures
+          .filter(name => /^\d+-\d+\.png$/.test(name) && artifacts.some(artifact => artifact.step === RUNVO_ARTIFACT_STEPS && artifact.name === name))
+          .map(name => "[" + name + "](" + link + name + ")");
+        const tried = browser && [
+          "### Tried in the app",
+          "| Tried by | What | Result | Pictures |",
+          "| --- | --- | --- | --- |",
+          `| Playwright, phone and desktop | ${clean(browser.did.join("; then ") || "Could not begin")} | ${browser.fine ? "Fine" : "Broken"} | ${pictures.join(", ") || "None"} |`,
+        ].join("\n");
         let docker = "not run";
         const words = () => ({ met: "yes", not_met: "**NO**", external_check: `by an external check (${docker})`, unclear: "unclear" });
         const proved = ({ verdict }) => verdict === "met" || (verdict === "external_check" && docker === "passed");
@@ -319,7 +341,8 @@ __CHECKS__
           }
         };
         (async () => {
-          const broken = CHECKS.split(", ").some((check) => !check.endsWith(" succeeded"));
+          const checks = RUNVO_ARTIFACT_STEPS && pictures.length === 0 ? CHECKS + ", browser evidence failed" : CHECKS;
+          const broken = checks.split(", ").some((check) => !check.endsWith(" succeeded"));
           // Waiting makes sense only if everything would be proved with them.
           docker = "passed";
           const mainMoved = async () => (await ask("git/ref/heads/" + encodeURIComponent(process.env.BASE_BRANCH))).object.sha !== MAIN;
@@ -339,7 +362,9 @@ __CHECKS__
             `## Validation: ${head}`,
             // The fixer only accepts a report about the current commit.
             `<!-- validated ${HEAD} -->`,
-            `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}. Commit status: ${docker}.`,
+            `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${checks}. Commit status: ${docker}.`,
+            tried,
+            browser?.faults.length && `### Browser faults\n${browser.faults.slice(0, 20).map((fault, index) => `**T${index + 1}** ${clean(fault)}`).join("\n")}`,
             of("not_met").length && `### Not met\n${detail(of("not_met"))}`,
             of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,
             later.length && `### For later\n${later.join("\n")}`,

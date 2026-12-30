@@ -226,7 +226,7 @@ steps:
       fi
       PR="$pr" node -e '
         const { TITLE, TASK, REPORT, FIXES, CHECKS, BRANCH, PR } = process.env;
-        const body = `${TASK}\n\n## Report\n${REPORT}\n\n## After the review\n${FIXES}\n\nChecks: ${CHECKS}`.slice(0, 60000);
+        const body = `${TASK}\n\n## Report\n${REPORT}\n\n## After the review\n${FIXES}\n\nChecks: ${CHECKS}\n\nPage changes get a browser evidence table from pull request validation.`.slice(0, 60000);
         console.log(JSON.stringify(PR ? { title: TITLE, body } : { title: TITLE, head: `runvo/${BRANCH}`, base: "main", draft: /failed|lost/.test(CHECKS), body }));
       ' > /tmp/request.json
       if [ -n "$pr" ]; then
