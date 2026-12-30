@@ -235,7 +235,6 @@ export interface ChatScreen
   }> {
   /** One call with everything in it, which wasn't sent because it is large. */
   whole(message: string, activity: string): Promise<c.Result<c.Activity>>;
-  create(): Promise<c.ConversationId | undefined>;
   more(): void;
   pending(message: string, action: "send" | "remove"): Promise<void>;
   /** Ends what goes on in the background too. */
@@ -259,7 +258,7 @@ export type BoxFile = {
   problem?: string;
   again: boolean;
 };
-export type MenuAgent = { agent: string; name: string; state: api.AgentView["state"]; models: Loaded<api.Choice[]> };
+export type MenuAgent = api.MainAgentLogin & { models: Loaded<api.Choice[]> };
 /** What stands at the bottom of a conversation: the draft with its files, the messages that wait, the model, Send and Stop. */
 export interface ChatBoxScreen
   extends Screen<{
@@ -278,7 +277,9 @@ export interface ChatBoxScreen
     /** Why nothing can be sent now. */
     problem?: string;
     problems: c.Problem[];
-    menu?: { agents: Loaded<MenuAgent[]>; efforts: string[]; saved: boolean };
+    connections: Loaded<MenuAgent[]>;
+    preferences: Record<string, api.ChatPreference>;
+    menu?: { agents: Loaded<MenuAgent[]>; efforts: string[] };
   }> {
   type(text: string): void;
   pasted(text: string): void;
@@ -294,7 +295,8 @@ export interface ChatBoxScreen
   pending(message: api.Message, action: "now" | "edit" | "remove"): Promise<void>;
   openMenu(show: boolean): void;
   choose(choice: c.ModelChoice): Promise<void>;
-  keepForNew(): Promise<void>;
+  favorite(choice: c.ModelChoice, favorite: boolean): Promise<void>;
+  accept(account: Pick<MenuAgent, "login" | "candidate">, accept: boolean): Promise<void>;
   signIn(agent: string): Promise<string | undefined>;
 }
 export interface KnowledgeScreen extends Screen<{ entries: Loaded<c.KnowledgeEntry[]>; picked?: c.KnowledgeEntry; marked: c.KnowledgeId[] }> {

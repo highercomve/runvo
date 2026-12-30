@@ -129,7 +129,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     if (spec.kind === "main_agent") {
       if (spec.conversation && deletingChats.has(spec.conversation)) return no("blocked", true);
       const open = journal.open().filter(({ conversation, outcome }) => conversation && outcome === undefined);
-      if (open.length >= 2 || open.some((row) => row.conversation === spec.conversation || (row.cli === "codex" && spec.agent?.agent === "codex"))) return no("blocked", true);
+      if (open.length >= 2 || open.some((row) => row.conversation === spec.conversation || ((row.cli === "codex" || row.cli === "agy") && row.cli === spec.agent?.agent))) return no("blocked", true);
     }
     const startedRun = journal.noted(`start/${spec.startKey}`);
     if (journal.noted("lock")) return no("locked");
@@ -178,7 +178,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     }
     if (cli) {
       const folder = spec.login?.folder;
-      if (cli === "codex" && folder?.startsWith("main/login/") && journal.open().some((row) => row.outcome === undefined && usesFolder(row, folder))) return no("blocked", true);
+      if ((cli === "codex" || cli === "agy") && folder?.startsWith("main/login/") && journal.open().some((row) => row.outcome === undefined && usesFolder(row, folder))) return no("blocked", true);
       const using = isolatedHelper(spec.kind) && journal.open().some((row) => row.cli === cli && usesFolder(row, folder));
       const renewing = journal.agentRows?.().some((row) => row.explainerDiskMb !== undefined && !row.cleaned && row.cli === cli && usesFolder(row, folder));
       if (using || renewing) return no("blocked", true);

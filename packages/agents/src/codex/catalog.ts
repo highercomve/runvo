@@ -17,6 +17,7 @@ const modelList = z.object({
     .array(
       z.object({
         model: z.string().min(1),
+        isDefault: z.boolean().optional(),
         displayName: z.string(),
         description: z.string(),
         supportedReasoningEfforts: z.array(z.object({ reasoningEffort: z.string() })),
@@ -37,9 +38,10 @@ export const codexEntry = {
       const found = jsonIn(output, modelList);
       if (!found) return refuse("unavailable", "Codex didn't say which models this login may use.");
       return ok(
-        found.data.map(({ model, displayName, description, supportedReasoningEfforts }) => ({
+        found.data.map(({ model, displayName, description, supportedReasoningEfforts, isDefault }) => ({
           id: model,
           name: displayName,
+          ...(isDefault && { default: true as const }),
           ...(description && { description }),
           ...(supportedReasoningEfforts.length && { efforts: supportedReasoningEfforts.map((choice) => choice.reasoningEffort) }),
         })),

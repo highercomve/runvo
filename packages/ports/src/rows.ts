@@ -69,10 +69,12 @@ export interface Tables {
     title: string;
     /** The owner gave the title, so it stays. */
     named?: true;
+    draft?: true;
     titleMessage?: string;
     /** Counts from the next message. */
     choice?: Choice;
     updated?: string;
+    lastAgent?: string;
     request: string;
     at: Time;
     deleted?: true;
@@ -100,6 +102,7 @@ export interface Tables {
       handed?: true;
     };
     sessions?: Record<string, ExecutionId>;
+    resumes?: Record<string, NonNullable<Tables["conversations"]["resume"]>>;
     resume?: { id: string; check: SessionCheck; agent: string; folder: string; model: string; effort?: string };
   };
   chat_messages: {
@@ -123,6 +126,9 @@ export interface Tables {
     problem?: string;
     began?: Time;
     ended?: Time;
+    turnOrder?: string;
+    contextFiles?: string[];
+    quota?: { until?: Time };
   };
   chat_files: {
     id: FileId;
@@ -520,6 +526,7 @@ export interface Tables {
     id: LoginId;
     agent: AgentName;
     main?: true;
+    connectedAt?: Time;
     folder?: string;
     /** The sign-in that made `folder`. Cleaning it up deletes the folder too. */
     madeBy?: ExecutionId;

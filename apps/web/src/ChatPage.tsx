@@ -1,10 +1,10 @@
 import type { Client } from "@runvo/client";
 import type { ConversationId } from "@runvo/core";
-import { chatDraftName, chatTitle, openChat } from "@runvo/screens";
+import { agentName, chatDraftName, chatTitle, openChat } from "@runvo/screens";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChatBox } from "./ChatBox";
 import { Icon } from "./ChatFiles";
-import { ChatNotes } from "./ChatModelMenu";
+import { AgentMark, ChatNotes } from "./ChatModelMenu";
 import { ChatTitle } from "./ChatTitle";
 import { Announcer, Background, ChatTurn, type TurnActions } from "./ChatTurn";
 import { PageShell, ProblemsList } from "./components";
@@ -20,10 +20,24 @@ function anchorOf(log: HTMLElement): { element: Element; top: number } | undefin
   }
 }
 
-type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onAgents(): void; openTerminal(id: string): void };
-export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }: Props) {
+function threadGroup(at?: number) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  if (at !== undefined && at >= today.getTime()) return "Today";
+  today.setDate(today.getDate() - 1);
+  return at !== undefined && at >= today.getTime() ? "Yesterday" : "Earlier";
+}
+
+type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void };
+export function ChatPage({ client, id, onHome, onOpen }: Props) {
   const { screen, state } = useScreen(() => openChat(client, id), [client, id]);
-  const [threads, setThreads] = useState(false);
+  const [threads, setThreads] = useState(() => window.matchMedia("(min-width: 640px)").matches);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [help, setHelp] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const shortcuts = useRef<HTMLDialogElement>(null);
+  const { screen: searched, state: results } = useScreen(() => openChat(client, undefined, query.trim().slice(0, 200)), [client, query]);
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const lastBottom = useRef<number | undefined>(undefined);
@@ -44,9 +58,40 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
   const conversation = selected?.is === "ready" ? selected.value : undefined;
   // What waits stands at the box.
   const messages = conversation?.messages.filter(({ state }) => state !== "waiting") ?? [];
-  const list = state?.conversations;
+  const allThreads = state?.conversations;
+  const list = query.trim() ? results?.conversations : allThreads;
+  const last = messages.at(-1);
+  const quota = last?.quota && last.model ? { ...last.quota, agent: last.model.agent } : undefined;
+  const begin = () => {
+    if (id) onOpen();
+    else page.current?.querySelector<HTMLTextAreaElement>(".chat-draft")?.focus();
+  };
+  useEffect(() => {
+    if (searching && threads) search.current?.focus();
+  }, [searching, threads]);
+  useEffect(() => {
+    if (help && !shortcuts.current?.open) shortcuts.current?.showModal();
+  }, [help]);
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      if (event.isComposing || document.querySelector("dialog[open], .chat-menu")) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setThreads(true);
+        setSearching(true);
+        search.current?.focus();
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        onOpen();
+        page.current?.querySelector<HTMLTextAreaElement>(".chat-draft")?.focus();
+      } else if (event.key === "?" && !(event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable]"))) setHelp(true);
+    };
+    document.addEventListener("keydown", keys);
+    return () => document.removeEventListener("keydown", keys);
+  }, [onOpen]);
+
   const show = (next?: ConversationId) => {
-    setThreads(false);
+    if (window.matchMedia("(max-width: 639px)").matches) setThreads(false);
     onOpen(next);
   };
   useLayoutEffect(() => {
@@ -124,41 +169,89 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
           <button type="button" className="btn min-h-11 chat-show-list" aria-expanded={threads} aria-controls="chat-conversations" onClick={() => setThreads(!threads)}>
             Conversations
           </button>
-          <button
-            type="button"
-            className="btn min-h-11"
-            disabled={!screen || state?.busy}
-            onClick={() =>
-              void screen?.create().then((created) => {
-                if (created) show(created);
-              })
-            }
-          >
-            New conversation
+          <button type="button" className="btn min-h-11 chat-new" aria-label="New conversation" onClick={begin}>
+            New<span> conversation</span>
+          </button>
+          <button type="button" className="btn min-h-11 min-w-11" aria-label="Keyboard shortcuts" onClick={() => setHelp(true)}>
+            ?
           </button>
         </div>
-        {state?.setup && !id ? (
-          <p className="text-sm text-[var(--muted)]">
-            {state.setup}{" "}
-            <button type="button" className="underline min-h-11 cursor-pointer" onClick={onAgents}>
-              Open Agents
+        {help ? (
+          <dialog ref={shortcuts} className="chat-sign-in" aria-label="Keyboard shortcuts" onClose={() => setHelp(false)}>
+            <h2 className="text-lg font-semibold">Keyboard shortcuts</h2>
+            <ul className="space-y-2 my-3">
+              <li>
+                <kbd>Ctrl+K</kbd> Search conversations
+              </li>
+              <li>
+                <kbd>Ctrl+Shift+O</kbd> New conversation
+              </li>
+              <li>
+                <kbd>Ctrl+1–9</kbd> Choose a model from the open menu
+              </li>
+              <li>
+                <kbd>Enter</kbd> Send. <kbd>Shift+Enter</kbd> New line
+              </li>
+              <li>
+                <kbd>Escape</kbd> Close the model menu
+              </li>
+            </ul>
+            <button className="btn min-h-11" type="button" onClick={() => shortcuts.current?.close()}>
+              Close
             </button>
-          </p>
+          </dialog>
         ) : null}
         {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
-        <div className="chat-layout card">
-          <nav id="chat-conversations" aria-label="Conversations" className={threads ? "chat-conversations is-open" : "chat-conversations"}>
+        <div className={threads ? "chat-layout with-threads" : "chat-layout"}>
+          <nav id="chat-conversations" aria-label="Conversations" className="chat-conversations" hidden={!threads}>
+            {searching || query || (allThreads?.is === "ready" && allThreads.value.items.length >= 10) ? (
+              <input
+                ref={search}
+                className="input chat-thread-search"
+                aria-label="Search conversations"
+                placeholder="Search conversations"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setQuery("");
+                    setSearching(false);
+                  }
+                  if (event.key === "Enter" && list?.is === "ready" && list.value.items[0]) show(list.value.items[0].id);
+                }}
+              />
+            ) : null}
             {list?.is === "failed" ? <ProblemsList problems={list.problems} /> : null}
             {list?.is === "ready" ? (
               <>
-                {list.value.items.length === 0 ? <p className="text-sm text-[var(--muted)] px-2">No conversations yet.</p> : null}
-                {list.value.items.map(({ id: key, title }) => (
-                  <button type="button" key={key} aria-current={key === id ? "page" : undefined} className="chat-thread min-h-11" onClick={() => show(key)}>
-                    {chatTitle(title)}
-                  </button>
-                ))}
+                {list.value.items.length === 0 ? <p className="text-sm text-[var(--muted)] px-2">{query ? "No matching conversations." : "No conversations yet."}</p> : null}
+                {["Today", "Yesterday", "Earlier"].map((label) => {
+                  const group = list.value.items.filter(({ at }) => threadGroup(at) === label);
+                  return group.length ? (
+                    <div key={label}>
+                      <h2 className="chat-thread-group">{label}</h2>
+                      {group.map(({ id: key, title, agent, at }) => (
+                        <button type="button" key={key} aria-current={key === id ? "page" : undefined} className="chat-thread" onClick={() => show(key)}>
+                          {agent ? (
+                            <span title={agentName(agent)}>
+                              <AgentMark agent={agent} />
+                            </span>
+                          ) : null}
+                          <span>{chatTitle(title)}</span>
+                          {at !== undefined ? (
+                            <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>
+                              {label === "Today"
+                                ? new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+                                : new Date(at).toLocaleDateString([], { month: "short", day: "numeric" })}
+                            </time>
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null;
+                })}
                 {list.value.next ? (
-                  <button type="button" className="btn min-h-11" onClick={() => screen?.more()}>
+                  <button type="button" className="btn min-h-11" onClick={() => (query.trim() ? searched : screen)?.more()}>
                     More conversations
                   </button>
                 ) : null}
@@ -218,7 +311,6 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
                           <ChatTurn message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
                         </Fragment>
                       ))}
-                      <ChatNotes before={messages.at(-1)?.model} message={{ model: conversation.model }} />
                       {conversation.awake ? (
                         <Background messages={conversation.messages} ahead={state?.ahead ?? 0} stopping={state?.busy ?? false} stop={() => void screen?.stop()} whole={actions.whole} />
                       ) : null}
@@ -232,10 +324,13 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
                   )}
                 </div>
                 <Announcer key={conversation.id} messages={conversation.messages} />
-                <ChatBox client={client} id={conversation.id} onSend={toEnd} openTerminal={openTerminal} />
+                <ChatBox client={client} id={conversation.id} onSend={toEnd} quota={quota} onOpen={onOpen} />
               </>
-            ) : !selected ? (
-              <p className="p-4 text-sm text-[var(--muted)]">Open a conversation or start a new one.</p>
+            ) : !id ? (
+              <div className="chat-welcome">
+                <h2>What are we working on?</h2>
+                <ChatBox client={client} onSend={toEnd} onOpen={onOpen} />
+              </div>
             ) : null}
           </section>
         </div>

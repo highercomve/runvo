@@ -97,6 +97,13 @@ const steps: Record<string, (rest: string) => unknown> = {
     chunk(text.slice(0, 2));
     chunk(text.slice(2));
   },
+  stream: async (text) => {
+    last++;
+    for (let at = 0; at < text.length; at += 20) {
+      chunk(text.slice(at, at + 20));
+      if (at === 40_000 || at === 80_000) await Bun.sleep(220);
+    }
+  },
   think: (text) => {
     last++;
     chunk(text, "agent_thought_chunk");

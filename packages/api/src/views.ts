@@ -194,7 +194,7 @@ export type Ask = {
   basis: string;
 };
 export type AgentUsage = { windows: (Omit<c.UsageWindow, "used"> & { used?: number })[]; at?: c.Time; checking: boolean; failed: boolean };
-export type Choice = { id: string; name: string; description?: string; efforts?: string[] };
+export type Choice = { id: string; name: string; description?: string; efforts?: string[]; default?: true; defaultEffort?: string };
 export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
   projects: c.ProjectId[];
   defaults: c.ProjectId[];
@@ -324,8 +324,15 @@ export type ChatMessageState = "waiting" | "not_sent" | "running" | "answered" |
 export type ChatFile = { id: c.FileId; name: string; size: number; picture?: c.PictureType /** A restored backup did not have it. */; missing?: true };
 /** `name` is what the CLI calls the model. */
 export type ChatModel = c.ModelChoice & { name: string };
-export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId };
-export type MainAgent = { agents: MainAgentLogin[]; choice?: c.ModelChoice /** Why no turn can begin with this choice now. */; problem?: string };
+export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId; windows?: AgentUsage["windows"]; defaultModel?: ChatModel };
+export type ChatPreference = { favorite?: boolean; effort?: string };
+export type MainAgent = {
+  agents: MainAgentLogin[];
+  model?: ChatModel;
+  preferences?: Record<string, ChatPreference>;
+  choice?: c.ModelChoice /** Why no turn can begin with this choice now. */;
+  problem?: string;
+};
 export type OpenConversation = Conversation & {
   messages: Message[];
   paused: boolean;
@@ -359,12 +366,13 @@ export type Message = {
   files?: ChatFile[];
   /** The id of the request that sent it, so that a page that lost the answer knows. */
   request?: string;
+  quota?: { until?: c.Time };
   /** What it was sent with. */
   model?: ChatModel;
   /** The agent began a new session here, with the record of the conversation. */
   fresh?: true;
 };
-export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
+export type Conversation = { id: c.ConversationId; title: string; at?: c.Time; agent?: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
@@ -501,6 +509,7 @@ export interface Outputs {
   "chat.settings": MainAgent;
   "chat.configure": null;
   "chat.choose": null;
+  "chat.preference": null;
   "chat.rename": null;
   "chat.upload": ChatFile;
   "chat.drop_file": null;

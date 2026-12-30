@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type Caller, type ConversationId, id, type Result, type SecretId } from "@runvo/core";
-import { fakeClock, fakeVault, type Turn } from "@runvo/fakes";
+import { fakeChatAgents, fakeClock, fakeVault } from "@runvo/fakes";
 import { addOwner, agent, LOGIN, makeWorld, pipeline, request, savePipeline, who } from "../runs/world.test";
 import { ageChat, CHAT_HISTORY } from "./state";
 
@@ -9,8 +9,8 @@ export function value<T>(result: Result<T>): T {
   return result.value;
 }
 
-export async function chatWorld(think: (heard: string[], step: string) => Turn = () => ({ says: "Done" }), vault?: ReturnType<typeof fakeVault>) {
-  const world = makeWorld(undefined, undefined, vault, think);
+export async function chatWorld(think: NonNullable<Parameters<typeof makeWorld>[3]> = () => ({ says: "Done" }), vault?: ReturnType<typeof fakeVault>) {
+  const world = makeWorld(undefined, undefined, vault, think, fakeChatAgents);
   addOwner(world);
   const program = world.live();
   await program.services.runs.reconcile();
@@ -26,7 +26,7 @@ export async function chatWorld(think: (heard: string[], step: string) => Turn =
     );
   const states = (conversation: ConversationId) => read(conversation).map(({ state }) => state);
   const boxes = () => [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "main_agent");
-  async function login(agent: "claude" | "codex" = "claude") {
+  async function login(agent: "claude" | "codex" | "agy" = "claude") {
     world.logins.models.set(agent, JSON.stringify([{ id: "offered", name: "Offered by CLI", efforts: ["deep"] }]));
     const signedIn = value(await agents["agent.sign_in"](who, { agent, main: true }, request("main-login")));
     world.logins.signIn(id<"execution">().parse(signedIn.terminal), "Main owner");
@@ -36,28 +36,33 @@ export async function chatWorld(think: (heard: string[], step: string) => Turn =
   const create = async (key = world.clock.newId()) => value(await chat["chat.open"](who, { kind: "normal" }, request(key))).id;
   const send = async (to: ConversationId, text: string, key = world.clock.newId()) => value(await chat["chat.send"](who, { to, text }, request(key)));
   const status = async (id: ConversationId) => value(await chat["chat.get"](who, { id }, request("read")));
-  return { ...world, engine, program, login, create, send, states, boxes, read, status, chat, system };
+  const checkpoint = () => {
+    for (const { spec, facts } of boxes()) {
+      const shim = world.runner.shims.get(spec.execution);
+      if (facts.state === "running" && shim?.commands.some(({ do: action }) => action === "checkpoint")) shim.emit({ is: "checkpointed" });
+    }
+  };
+  return { ...world, checkpoint, engine, program, login, create, send, states, boxes, read, status, chat, system };
 }
 
 type World = Awaited<ReturnType<typeof chatWorld>>;
 /** What the CLI offers from now on. */
-function offer(w: World, models: { id: string; name: string; efforts: string[] }[], agent = "claude") {
+function offer(w: World, models: { id: string; name: string; efforts: string[]; default?: true }[], agent = "claude") {
   w.store.change((tx) => {
     const row = tx.table("logins").find({ agent, main: true })[0];
     if (row) tx.table("logins").replace(row, { ...row, models });
   });
 }
-const choose = async (w: World, id: ConversationId, model: string, effort?: string, agent: "claude" | "codex" = "claude") =>
+const choose = async (w: World, id: ConversationId, model: string, effort?: string, agent: "claude" | "codex" | "agy" = "claude") =>
   value(await w.chat["chat.choose"](who, { id, choice: { agent, model, effort } }, request(w.clock.newId())));
 const launches = (w: World) => w.boxes().map(({ spec }) => [spec.agent?.agent, spec.agent?.model, spec.agent?.effort, spec.agent?.session !== undefined]);
 
 test("main agent signs in separately and accepts only models and effort from that login", async () => {
   const w = await chatWorld();
   const { agents } = w.program.services;
-  expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).agents.map(({ agent }) => agent)).toEqual(["claude", "codex"]);
+  expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).agents.map(({ agent }) => agent)).toEqual(["claude", "codex", "agy"]);
   const c = await w.create();
   expect(await w.chat["chat.send"](who, { to: c, text: "hello" }, request("before"))).toMatchObject({ ok: false });
-  expect(await agents["agent.sign_in"](who, { agent: "agy", main: true }, request("agy"))).toMatchObject({ ok: false });
   await w.login();
   const settings = value(await w.chat["chat.settings"](who, {}, request("settings")));
   const main = settings.agents.find(({ agent }) => agent === "claude")?.login;
@@ -423,7 +428,7 @@ test("a model that is no longer offered is named and never replaced: new message
   const gone = expect.stringContaining('doesn\'t offer the model "offered"');
   expect(await w.status(c)).toMatchObject({ problem: gone, model: { model: "offered" }, messages: [{}, { problem: gone }] });
   expect(await w.chat["chat.pending"](who, { id: c, message: next.id, action: "send" }, request("too early"))).toMatchObject({ ok: false });
-  expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).problem).toContain('doesn\'t offer the model "offered"');
+  expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).choice).toEqual({ agent: "claude", model: "default" });
   expect(await w.chat["chat.send"](who, { to: c, text: "more" }, request("more"))).toMatchObject({ ok: false });
   expect(await w.chat["chat.choose"](who, { id: c, choice: { agent: "claude", model: "offered" } }, request("old"))).toMatchObject({ ok: false });
   await choose(w, c, "newer");
@@ -431,11 +436,11 @@ test("a model that is no longer offered is named and never replaced: new message
   expect(chosen).toMatchObject({ model: { model: "newer", name: "Newer" } });
   expect(chosen.problem).toBeUndefined();
   value(await w.chat["chat.pending"](who, { id: c, message: next.id, action: "send" }, request("again")));
-  expect(await w.pass(120, () => w.states(c)[1] === "answered")).toBe(true);
+  expect(await w.pass(120, () => w.states(c)[1] === "answered", w.checkpoint)).toBe(true);
   await w.engine.stop();
 });
 
-test.each(["claude", "codex"] as const)("an idle %s container makes room for another conversation; a working one is named as the reason", async (cli) => {
+test.each(["claude", "codex", "agy"] as const)("an idle %s container makes room for another conversation; a working one is named as the reason", async (cli) => {
   const w = await chatWorld((heard) => (heard.at(-1)?.endsWith("hold") ? { holds: true } : {}));
   await w.login(cli);
   const saved = () => {
@@ -455,7 +460,7 @@ test.each(["claude", "codex"] as const)("an idle %s container makes room for ano
   expect(w.boxes().filter(({ facts }) => facts.state === "running").length).toBeLessThanOrEqual(ids.length);
   // The oldest one ended, with its session.
   expect(w.boxes()[0]?.facts.state).toBe("over");
-  if (cli === "codex") {
+  if (cli !== "claude") {
     const [first] = ids;
     if (!first) throw new Error("No conversation.");
     await w.send(first, "me too");
@@ -679,7 +684,7 @@ test("the choice belongs to the conversation and counts from the next message; t
   await w.send(c, "sent after the change");
   expect(launches(w)).toEqual([["claude", "offered", "deep", false]]);
   end("Done");
-  expect(await w.pass(200, () => w.states(c)[2] === "answered")).toBe(true);
+  expect(await w.pass(200, () => w.states(c)[2] === "answered", w.checkpoint)).toBe(true);
   expect(launches(w)).toEqual([
     ["claude", "offered", "deep", false],
     ["claude", "other", "low", true],
@@ -712,7 +717,7 @@ test("another agent begins a new session with the record of the conversation, an
   expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
   await choose(w, c, "offered", "deep", "codex");
   await w.send(c, "second question");
-  expect(await w.pass(160, () => w.states(c)[1] === "answered")).toBe(true);
+  expect(await w.pass(160, () => w.states(c)[1] === "answered", w.checkpoint)).toBe(true);
   expect(launches(w).map(([agent, , , session]) => [agent, session])).toEqual([
     ["claude", false],
     ["codex", false],
@@ -767,5 +772,52 @@ test("a title that the owner gave stays", async () => {
   expect((await w.status(c)).title).toBe("My plan");
   expect(value(await w.chat["chat.list"](who, {}, request("list"))).items[0]?.title).toBe("My plan");
   expect(await w.chat["chat.rename"](who, { id: w.clock.newId() as ConversationId, title: "x" }, request("nobody"))).toMatchObject({ ok: false });
+  await w.engine.stop();
+});
+
+test("uses a CLI default from the first connected main login without a saved configuration", async () => {
+  const w = await chatWorld();
+  await w.login();
+  await w.login("codex");
+  offer(w, [
+    { id: "another", name: "Another", efforts: [] },
+    { id: "offered", name: "Offered by CLI", efforts: [], default: true },
+  ]);
+  w.store.change((tx) => tx.table("settings").remove("main_agent"));
+  const c = await w.create();
+  expect((await w.status(c)).model).toMatchObject({ agent: "claude", model: "offered" });
+  await w.send(c, "hello");
+  expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
+  await w.engine.stop();
+});
+
+test("model preferences are shared by devices and favorite changes preserve the remembered effort", async () => {
+  const w = await chatWorld();
+  await w.login();
+  const choice = { agent: "claude", model: "offered", effort: "deep" } as const;
+  value(await w.chat["chat.preference"](who, { choice }, request("effort")));
+  value(await w.chat["chat.preference"](who, { choice: { agent: "claude", model: "offered" }, favorite: true }, request("star")));
+  expect(value(await w.live().services.chat["chat.settings"](who, {}, request("device"))).preferences).toEqual({
+    '["claude","offered"]': { favorite: true, effort: "deep" },
+  });
+  await w.engine.stop();
+});
+
+test("new chats fall back to the first usable login and leave an unmarked catalog to the CLI", async () => {
+  const w = await chatWorld();
+  await w.login("claude");
+  w.clock.pass(1000);
+  await w.login("codex");
+  offer(w, [
+    { id: "first", name: "First", efforts: [] },
+    { id: "second", name: "Second", efforts: [] },
+  ]);
+  offer(w, [], "codex");
+  const settings = value(await w.chat["chat.settings"](who, {}, request("settings")));
+  expect(settings.model).toEqual({ agent: "claude", model: "default", name: "CLI default" });
+  const c = await w.create();
+  await w.send(c, "Use the CLI's default");
+  expect(await w.pass(100, () => w.states(c)[0] === "answered")).toBe(true);
+  expect(w.boxes()[0]?.spec.agent?.model).toBeUndefined();
   await w.engine.stop();
 });
