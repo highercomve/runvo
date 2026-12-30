@@ -1293,3 +1293,42 @@ test("a run chosen in the bar moves only the messages in a low window, and a lon
     expect(name.y).toBeLessThan(arrow.y + arrow.height);
     expect(name.y + name.height).toBeGreaterThan(arrow.y);
   }));
+
+test.each([432, 544])("a question chosen in the bar can be answered with %i px left and a long draft in the box", (height) =>
+  withChat(
+    390,
+    async (page, world) => {
+      const run = id<"run">().parse("01900000-0000-7000-8000-000000000021");
+      world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+        id: `message-${i}`,
+        at: at + i * 1000,
+        from: "person",
+        via: "app",
+        state: "answered",
+        parts: [{ is: "text", markdown: `Message ${i}` }],
+        reply: [{ is: "text", markdown: "The guide is ready to review." }],
+      }));
+      world.state.extras = {
+        runs: [{ id: run, name: "Guide", message: "message-1", state: "waiting", steps: [{ name: "print", state: "waiting_input" }] }],
+        asks: [{ id: id<"ask">().parse("01900000-0000-7000-8000-000000000031"), kind: "approval", run, title: "Print it?", text: "Print the winter guide?", basis: "1" }],
+      };
+      await page.reload();
+      await page.setViewportSize({ width: 390, height });
+      const draft = page.getByRole("textbox", { name: "Message the main agent" });
+      await draft.fill(Array.from({ length: 9 }, (_, i) => `Line ${i}`).join("\n"));
+      await draft.blur();
+      await page.getByRole("region", { name: "Active runs" }).getByRole("button", { name: /Guide/ }).tap();
+      const log = page.getByRole("region", { name: "Messages" });
+      expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(120);
+      const send = await page.getByRole("button", { name: "Send", exact: true }).boundingBox();
+      expect((send?.y ?? height) + (send?.height ?? 0)).toBeLessThanOrEqual(height);
+      const reject = log.getByRole("button", { name: "Reject" });
+      await page.keyboard.press("Tab");
+      await reject.focus();
+      await browser(reject).toBeInViewport({ ratio: 1 });
+      // Nothing lies over it: a tap reaches the button itself.
+      await reject.tap({ trial: true });
+    },
+    { hasTouch: true, isMobile: true },
+  ),
+);

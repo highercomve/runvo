@@ -1723,13 +1723,37 @@ body {
 
 /* While somebody types on a phone, the room above the keyboard belongs to the messages and the box. The bar comes back afterwards. */
 @container chat (max-height: 460px) or (max-width: 640px) {
-  .chat-conversation:has(.chat-draft:focus) .chat-run-bar {
+  .chat-conversation:has(.chat-draft:focus, .chat-log :is(textarea, input):focus) .chat-run-bar {
     display: none;
   }
 }
-/* With all rows above still there, a long text must not take the messages' room. */
+/* A phone with its keyboard open, or a low window. */
+@container chat (max-height: 640px) {
+  /* The browser brings what gets the focus clear of "Jump to the newest". If there is no room for both, the button goes. */
+  .chat-log {
+    scroll-padding-bottom: 4rem;
+  }
+  .chat-log-frame:has(.chat-log :focus-visible) .chat-newest {
+    display: none;
+  }
+  /* A long text must not take the messages' room. Two lines still show that there is one. */
+  .chat-shell .chat-draft:not(:focus) {
+    max-height: 4.25rem;
+  }
+}
+/* With hardly any height left, the rows above also make room for a question that has the focus, as they do for the box. */
+@container chat (max-height: 460px) {
+  .chat-shell:has(.chat-log :focus) > header,
+  .chat-shell:has(.chat-log :focus) .chat-heading,
+  .chat-shell:has(.chat-log :focus) .chat-switch {
+    display: none;
+  }
+  .chat-shell .chat-draft:not(:focus) {
+    max-height: 44px;
+  }
+}
 @container chat (min-height: 461px) and (max-height: 640px) and (max-width: 640px) {
-  .chat-shell:has(.chat-draft:focus) .chat-draft {
+  .chat-shell .chat-draft:focus {
     max-height: calc(var(--chat-height, 100dvh) * 0.2);
   }
 }
