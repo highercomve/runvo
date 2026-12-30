@@ -99,15 +99,15 @@ export function ChatCard({ card, client }: { card: Card; client: Client }) {
               <button
                 type="button"
                 key={label}
-                className={`btn chat-choice min-h-11 w-full text-left whitespace-normal ${selected.includes(label) ? "btn-primary" : ""}`}
+                className={`btn chat-pick min-h-11 w-full ${selected.includes(label) ? "btn-primary" : ""}`}
                 aria-pressed={selected.includes(label)}
                 onClick={() => choose(label)}
               >
-                <span className="font-semibold">
+                <span className="block font-semibold">
                   {index + 1}. {label}
                   {recommended ? " · Recommended" : ""}
                 </span>
-                <span className="block text-sm">{explanation}</span>
+                <span className="block text-sm font-normal">{explanation}</span>
               </button>
             ))}
             <label className="block text-sm">

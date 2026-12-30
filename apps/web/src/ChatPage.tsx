@@ -369,9 +369,14 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                       ) : null}
                     </div>
                   </section>
+                  {away === "no" ? null : (
+                    <button type="button" className="chat-newest" onClick={toNewest}>
+                      Jump to the newest
+                      {away === "news" ? <span className="chat-news">New</span> : null}
+                    </button>
+                  )}
                 </div>
-                <Announcer key={conversation.id} messages={conversation.messages} />
-                <div className="flex flex-wrap items-center justify-between px-3">
+                <div className="chat-switch">
                   <label className="flex min-h-11 items-center gap-2 text-sm">
                     <input
                       type="checkbox"
@@ -391,12 +396,6 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                     />
                     Do it without asking
                   </label>
-                  {away === "no" ? null : (
-                    <button type="button" className="btn min-h-11 text-xs" onClick={toNewest}>
-                      Jump to the newest
-                      {away === "news" ? <span className="chat-news">New</span> : null}
-                    </button>
-                  )}
                 </div>
                 <Announcer key={conversation.id} messages={conversation.messages} />
                 {withoutAsking ? <p className="px-3 text-sm">A web page or a log the agent reads could trick it into making a change.</p> : null}
