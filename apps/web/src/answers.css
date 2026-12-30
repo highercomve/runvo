@@ -728,6 +728,8 @@
 .chat-run-name {
   font-weight: 600;
   min-width: 0;
+  /* A long name wraps beside the arrow, not below it. */
+  max-width: calc(100% - 1.5rem);
   overflow-wrap: anywhere;
 }
 .chat-run-link {

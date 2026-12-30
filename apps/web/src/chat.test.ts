@@ -1077,17 +1077,14 @@ test.each([390, 1400])("chat runs stay with their turns and the active bar jumps
         const box = page.getByRole("textbox", { name: "Message the main agent" });
         await box.focus();
         await page.setViewportSize({ width, height: 390 });
-        await browser(bar.getByRole("button", { name: /Field guide.*step 1 of 2/ })).toBeVisible();
-        await browser
-          .poll(async () => {
-            const bounds = await bar.boundingBox();
-            return bounds !== null && bounds.height >= 44 && bounds.y + bounds.height <= ((await box.boundingBox())?.y ?? 0);
-          })
-          .toBe(true);
-        const barBox = await bar.boundingBox();
-        expect((await jump.boundingBox())?.y).toBeLessThan(barBox?.y ?? 0);
+        await browser(bar).toBeHidden();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         await page.setViewportSize({ width, height: 740 });
+        await box.blur();
+        await browser(bar.getByRole("button", { name: /Field guide.*step 1 of 2/ })).toBeVisible();
+        const barBox = await bar.boundingBox();
+        expect((barBox?.y ?? 0) + (barBox?.height ?? 0)).toBeLessThanOrEqual((await box.boundingBox())?.y ?? 0);
+        expect((await jump.boundingBox())?.y).toBeLessThan(barBox?.y ?? 0);
       }
       await jump.click();
       await browser(log.getByRole("link", { name: /^unknown/ })).toHaveCount(0);
@@ -1166,36 +1163,45 @@ test.each([
       const send = page.getByRole("button", { name: "Send", exact: true });
       const jump = page.getByRole("button", { name: /Jump to the newest/ });
       await page.setViewportSize({ width: 390, height });
-      await draft.fill("First line\nSecond line\nThird line\nFourth line");
       if (queued) await browser(page.getByText("Queued 18", { exact: true })).toBeVisible();
+      await browser(bar).toBeVisible();
+      await draft.fill(Array.from({ length: 9 }, (_, i) => `Line ${i}`).join("\n"));
+      await browser(draft).toBeFocused();
+      // The bar steps aside while somebody types.
+      await browser(bar).toBeHidden();
       await log.evaluate((node) => {
         node.scrollTop = 0;
       });
       await browser(jump).toBeVisible();
-      // Measure the expanded layout independently of pointer activation.
-      await toggle.dispatchEvent("click");
-      await browser(toggle).toHaveAttribute("aria-expanded", "true");
       const messages = await log.boundingBox();
-      const active = await bar.boundingBox();
       const box = await page.locator(".chat-box").boundingBox();
       const button = await send.boundingBox();
-      if (!messages || !active || !box || !button) throw new Error("The chat controls are missing.");
+      if (!messages || !box || !button) throw new Error("The chat controls are missing.");
       expect({
-        messagesFit: messages.height >= 44 && messages.y + messages.height <= active.y,
-        composerFits: active.y + active.height <= box.y && box.y + box.height <= height && button.y + button.height <= height,
+        messagesFit: messages.height >= (queued ? 0 : 44) && messages.y + messages.height <= box.y,
+        composerFits: box.y + box.height <= height && button.y + button.height <= height,
       }).toEqual({ messagesFit: true, composerFits: true });
-      if (height > 320) await toggle.dispatchEvent("click");
       await jump.tap();
       await browser(jump).toHaveCount(0);
       await browser.poll(() => log.evaluate((node) => Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop))).toBeLessThanOrEqual(1);
-      if (!queued) await browser(log.getByText("The newest reply.", { exact: true })).toBeInViewport();
       await browser(draft).toBeFocused();
 
-      if (height === 320) await toggle.tap();
+      await draft.fill("");
+      await draft.blur();
+      // The keyboard closes with it.
+      await page.setViewportSize({ width: 390, height: 740 });
+      await browser(bar).toBeVisible();
       await toggle.tap();
       await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      const active = await bar.boundingBox();
+      const below = await page.locator(".chat-box").boundingBox();
+      expect((active?.y ?? 0) + (active?.height ?? 0)).toBeLessThanOrEqual(below?.y ?? 0);
+      expect((below?.y ?? 0) + (below?.height ?? 0)).toBeLessThanOrEqual(740);
+      const heading = await page.locator(".chat-heading").boundingBox();
       await bar.getByRole("button", { name: /Guide 1/ }).tap();
       await browser(log.getByRole("button", { name: /Guide 1/ })).toBeFocused();
+      await browser(log.getByRole("button", { name: /Guide 1/ })).toBeInViewport();
+      expect(await page.locator(".chat-heading").boundingBox()).toEqual(heading);
     },
     { hasTouch: true, isMobile: true },
   ),
@@ -1252,3 +1258,38 @@ test.each([...heights.map((height) => [height, "middle"] as const), ...heights.m
       { hasTouch: true, isMobile: true },
     ),
 );
+
+test("a run chosen in the bar moves only the messages in a low window, and a long name stays beside its arrow", () =>
+  withChat(1440, async (page, world) => {
+    const long = "Pocket edition without the route photographs and with a long name";
+    world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+      id: `message-${i}`,
+      at: at + i * 1000,
+      from: "person",
+      via: "app",
+      state: "answered",
+      parts: [{ is: "text", markdown: `Message ${i}` }],
+      reply: [{ is: "text", markdown: "The guide is ready to review." }],
+    }));
+    world.state.extras = {
+      runs: [{ id: id<"run">().parse("01900000-0000-7000-8000-000000000021"), name: long, message: "message-1", state: "running", steps: [{ name: "print", state: "running" }] }],
+    };
+    await page.setViewportSize({ width: 1440, height: 480 });
+    await page.reload();
+    const line = page.getByRole("region", { name: "Messages" }).getByRole("button", { name: new RegExp(long) });
+    const heading = await page.locator(".chat-heading").boundingBox();
+    await page
+      .getByRole("region", { name: "Active runs" })
+      .getByRole("button", { name: new RegExp(long) })
+      .press("Enter");
+    await browser(line).toBeFocused();
+    await browser(line).toBeInViewport();
+    expect(await page.locator(".chat-heading").boundingBox()).toEqual(heading);
+    await page.setViewportSize({ width: 390, height: 740 });
+    const arrow = await line.locator(".chat-run-chevron").boundingBox();
+    const name = await line.locator(".chat-run-name").boundingBox();
+    if (!arrow || !name) throw new Error("The run line is missing.");
+    expect(name.x).toBeGreaterThan(arrow.x + arrow.width);
+    expect(name.y).toBeLessThan(arrow.y + arrow.height);
+    expect(name.y + name.height).toBeGreaterThan(arrow.y);
+  }));

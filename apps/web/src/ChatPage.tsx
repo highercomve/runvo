@@ -325,7 +325,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
             aria-label="Open conversation"
             onMouseDown={(event) => {
               // Keep the keyboard and layout in place until the button activates.
-              if (event.target instanceof Element && event.target.closest(".chat-newest, .chat-run-bar button") && event.currentTarget.querySelector(".chat-draft:focus")) event.preventDefault();
+              if (event.target instanceof Element && event.target.closest(".chat-newest") && event.currentTarget.querySelector(".chat-draft:focus")) event.preventDefault();
             }}
           >
             {selected?.is === "failed" ? <ProblemsList problems={selected.problems} /> : null}

@@ -70,8 +70,13 @@ export function ChatRunBar({ active }: { active: Active }) {
     setOpen(false);
     target.focus({ preventScroll: true });
     const log = target.closest(".chat-log");
-    const fitsWithLine = ask && line && log && target.getBoundingClientRect().bottom - line.getBoundingClientRect().top <= log.clientHeight;
-    (fitsWithLine ? line : target).scrollIntoView({ block: ask ? "start" : "nearest" });
+    if (!log) return;
+    const fitsWithLine = ask && line && target.getBoundingClientRect().bottom - line.getBoundingClientRect().top <= log.clientHeight;
+    // Only the messages move. `scrollIntoView` would also push the page's heading out of a low window.
+    const { top, bottom } = (fitsWithLine ? line : target).getBoundingClientRect();
+    const view = log.getBoundingClientRect();
+    if (ask || top < view.top) log.scrollTop += top - view.top;
+    else if (bottom > view.bottom) log.scrollTop += bottom - view.bottom;
   }
   const multiple = active.length > 1;
   return (
