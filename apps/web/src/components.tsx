@@ -188,6 +188,16 @@ export function ProjectName({ client, id }: { client: Client; id: c.ProjectId })
   return <>{project ? showHiddenChars(project.name) : "Project"}</>;
 }
 
+export function preparedDraft(): unknown {
+  if (typeof window === "undefined") return;
+  try {
+    const draft = new URLSearchParams(window.location.search).get("draft");
+    return draft ? JSON.parse(draft) : undefined;
+  } catch {
+    return;
+  }
+}
+
 export function useTriggerTarget(items?: readonly { id: c.TriggerId }[]) {
   const target = typeof window === "undefined" ? undefined : items?.find(({ id }) => window.location.hash === `#trigger-${id}`)?.id;
   useEffect(() => {

@@ -117,7 +117,8 @@ export function acceptExplanation(tx: Tx, ports: Ports, run: Run, step: StepName
 }
 
 export function pressExplanation(tx: Tx, ports: Ports, run: Run, who: Caller, step: StepName | undefined, failedAttempt: string | undefined, stopping: boolean, explanation: ExecutionId | undefined) {
-  if (who.key || !("user" in who.actor) || (who.entry !== "app" && who.entry !== "public_app")) return refuse("not_allowed", "Only a person in the app can do this.");
+  if (!("user" in who.actor) || (who.key?.may !== "use_everything" && (who.key || (who.entry !== "app" && who.entry !== "public_app"))))
+    return refuse("not_allowed", "Only the owner or a Use everything key can request an explanation.");
   if (run.trust !== "trusted") return refuse("not_allowed", "Only trusted runs can use a failure explainer.");
   const { clock, agents } = ports;
   const rows = tx.table("executions").find({ run: run.id });
@@ -156,7 +157,7 @@ export function pressExplanation(tx: Tx, ports: Ports, run: Run, who: Caller, st
     explanation: { source: attempt.id, ...settings },
   });
   tx.jobs.add({ key: `explain_failure:${execution}`, job: { do: "explain_failure", execution }, notBefore: now });
-  tx.table("audit").add({ id: clock.newId(), at: now, by: who.actor, entry: who.entry, action: "run.explain_failure", about: run.id, allowed: true });
+  tx.table("audit").add({ id: clock.newId(), at: now, by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action: "run.explain_failure", about: run.id, allowed: true });
   changed(tx, now, run.id);
   return ok(null);
 }

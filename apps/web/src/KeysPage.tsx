@@ -15,7 +15,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
   const [keys, setKeys] = useState<{ is: "loading" } | { is: "failed"; problems: c.Problem[] } | { is: "ready"; value: KeyView[] }>({ is: "loading" });
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
   const [name, setName] = useState("");
-  const [may, setMay] = useState<"read" | "read_and_run">("read");
+  const [may, setMay] = useState<c.KeyScope["may"]>("read");
   const [propose, setPropose] = useState(false);
   const [limitPipelines, setLimitPipelines] = useState(false);
   const [pipelines, setPipelines] = useState<PipelineView[]>([]);
@@ -103,6 +103,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
       if (result.ok) {
         setCreatedKey({ key: result.value.key, name: result.value.view.name });
         setName("");
+        setMay("read");
         setPropose(false);
         setLimitPipelines(false);
         setPipelineIds([]);
@@ -162,7 +163,8 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Keys</h1>
           <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-            Create limited keys for the command line and agents. A key can never approve, permit, answer, change settings, or read a secret.
+            Use everything lets an agent save changes, start or stop work, and answer ordinary questions in the projects you choose. With all projects it can also change shared settings. You still
+            decide approvals, permissions and work limits, manage credentials and keys, approve checked tool images, finish sign-ins and go live.
           </p>
         </div>
 
@@ -215,9 +217,20 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
               <label htmlFor="key-may" className="text-sm font-medium">
                 May
               </label>
-              <select id="key-may" className="input w-full min-h-[44px]" value={may} onChange={(e) => setMay(e.target.value === "read_and_run" ? "read_and_run" : "read")} disabled={creating}>
+              <select
+                id="key-may"
+                className="input w-full min-h-[44px]"
+                value={may}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setMay(value === "use_everything" || value === "read_and_run" ? value : "read");
+                  if (value === "use_everything") setLimitPipelines(false);
+                }}
+                disabled={creating}
+              >
                 <option value="read">Read only</option>
                 <option value="read_and_run">Read and run</option>
+                <option value="use_everything">Use everything</option>
               </select>
             </div>
           </div>
@@ -255,7 +268,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
           <fieldset className="space-y-2 border-0 p-0">
             <legend className="text-sm font-medium">Pipelines</legend>
             <label className="flex items-center gap-2 text-sm min-h-[44px]">
-              <input type="checkbox" checked={limitPipelines} onChange={(event) => setLimitPipelines(event.target.checked)} disabled={creating} />
+              <input type="checkbox" checked={limitPipelines} onChange={(event) => setLimitPipelines(event.target.checked)} disabled={creating || may === "use_everything"} />
               Limit to chosen pipelines
             </label>
             {limitPipelines ? (
@@ -308,7 +321,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
                   <div className="min-w-0 space-y-1">
                     <div className="font-semibold text-base break-words">{showHiddenChars(key.name)}</div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: "var(--muted)" }}>
-                      <span>{key.may === "read_and_run" ? "Read and run" : "Read only"}</span>
+                      <span>{key.may === "use_everything" ? "Use everything" : key.may === "read_and_run" ? "Read and run" : "Read only"}</span>
                       <span>{key.projects === "all" ? "All projects" : key.projects.map(projectName).join(", ")}</span>
                       {key.pipelines ? (
                         <span>

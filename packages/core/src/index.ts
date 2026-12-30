@@ -13,7 +13,7 @@ export * from "./pipeline/tools";
 export * from "./queue";
 export * from "./runs";
 export { failureText } from "./runs/words";
-export { type RunTriggerEnding, readRunTrigger, runEndings, runInputRef } from "./runTriggers";
+export { type RunTriggerEnding, readRunTrigger, runEndings, runInputRef, runTrigger } from "./runTriggers";
 export * from "./schedules";
 export * from "./skills";
 export * from "./trust";

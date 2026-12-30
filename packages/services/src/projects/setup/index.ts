@@ -748,9 +748,16 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         ...(writing && proof && { writer: proof }),
       });
       for (const change of changes.filter(({ status }) => status === "made" || status === "changed")) {
-        apply
-          .table("audit")
-          .add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "project.setup_save", about: `${project} ${change.part} ${change.status}`, allowed: true });
+        apply.table("audit").add({
+          id: clock.newId(),
+          at: clock.now(),
+          by: who.actor,
+          entry: who.entry,
+          ...(who.key && { key: who.key.name }),
+          action: "project.setup_save",
+          about: `${project} ${change.part} ${change.status}`,
+          allowed: true,
+        });
       }
     }
     return ok(answer);

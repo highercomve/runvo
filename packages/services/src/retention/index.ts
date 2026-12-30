@@ -220,7 +220,8 @@ export function freeUpSpace(store: Ports["store"], clock: Ports["clock"], who: C
         if (!expired.ok || tx.table("runs").get(run)?.facts.spaceReleasedAt === undefined) throw new Error("A selected run must be finished.");
       }
       tx.jobs.add({ key: `tidy_up:${auditId}:${offset}`, job: { do: "tidy_up", spaceCleanup: batch } });
-      if (offset === 0) tx.table("audit").add({ id: auditId, at, by: who.actor, entry: who.entry, action: "system.free_up_space", about: id ?? "", allowed: true });
+      if (offset === 0)
+        tx.table("audit").add({ id: auditId, at, by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action: "system.free_up_space", about: id ?? "", allowed: true });
     });
   }
   return ok({ runs: selected.length });

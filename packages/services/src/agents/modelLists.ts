@@ -91,12 +91,25 @@ export const makeModelLists: Make<Lists> = ({ store, clock, agents }) => {
         const table = tx.table("model_lists");
         const before = table.get(name);
         if (basedOn === undefined && before && !before.deleted) return refuse("invalid", `A model list named "${name}" already exists. Choose another name.`);
-        if ((before?.deleted ? undefined : before?.version) !== basedOn) return refuse("changed_meanwhile", "This model list changed meanwhile. Open it again.");
+        if ((before?.deleted ? undefined : before?.version) !== basedOn)
+          return refuse(
+            "changed_meanwhile",
+            who.key?.may === "use_everything" ? `This model list is now version ${before?.version ?? 0}. Read it again before saving.` : "This model list changed meanwhile. Open it again.",
+          );
         const version = (before?.version ?? 0) + 1;
         const row = { id: name, levels: parsed.data, version, ...(onLimit && { onLimit }) };
         if (before) table.replace(before, row);
         else table.add(row);
-        tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "agent.save_model_list", about: name, allowed: true });
+        tx.table("audit").add({
+          id: clock.newId(),
+          at: clock.now(),
+          by: who.actor,
+          entry: who.entry,
+          ...(who.key && { key: who.key.name }),
+          action: "agent.save_model_list",
+          about: name,
+          allowed: true,
+        });
         changed(tx, clock.now(), "agents", who.actor);
         return ok({ name, levels: row.levels, version, ...(onLimit && { onLimit }) });
       });
@@ -108,7 +121,16 @@ export const makeModelLists: Make<Lists> = ({ store, clock, agents }) => {
         if (!before || before.deleted) return refuse("not_found", "There is no such model list.");
         if (used(tx, name)) return refuse("invalid", "A pipeline or saved agent still uses this model list.");
         table.replace(before, { ...before, deleted: true });
-        tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "agent.delete_model_list", about: name, allowed: true });
+        tx.table("audit").add({
+          id: clock.newId(),
+          at: clock.now(),
+          by: who.actor,
+          entry: who.entry,
+          ...(who.key && { key: who.key.name }),
+          action: "agent.delete_model_list",
+          about: name,
+          allowed: true,
+        });
         changed(tx, clock.now(), "agents", who.actor);
         return ok(null);
       });

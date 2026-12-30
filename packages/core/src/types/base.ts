@@ -27,6 +27,7 @@ export type Given = { now: Time; newId: () => string };
 export const problem = z.object({
   code: z.enum(["invalid", "not_found", "not_allowed", "signed_out", "changed_meanwhile", "paused", "locked", "unavailable"]),
   text: z.string(),
+  url: z.string().optional(),
   at: z.object({ step: z.string().optional(), field: z.string().optional(), line: z.number().optional() }).optional(),
 });
 /** What went wrong, in words for a person. Expected problems are values, never exceptions. */

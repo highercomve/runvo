@@ -8,7 +8,7 @@ type Of<Group extends string> = Extract<c.Action, `${Group}.${string}`>;
 export type Handles<Group extends string> = { [A in Of<Group>]: (who: c.Caller, input: Operations[A]["in"], request: c.RequestId) => Promise<c.Result<Operations[A]["out"]>> };
 
 /** Somebody at the door: not signed in yet, or a caller. `session` and `listener` come from the web layer. */
-export type Visitor = { caller?: c.Caller; session?: string; listener: Listener; address: string };
+export type Visitor = { caller?: c.Caller; operation?: { confirm: unknown }; session?: string; listener: Listener; address: string };
 /** The one way in: checks sign-in, input and access, then calls the module, then writes the audit row. A repeated request id gets the first answer again.
  *  If the app stopped before it could answer, a repeat isn't done again: the person is told to look first. */
 export interface Door {

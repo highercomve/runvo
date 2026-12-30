@@ -26,7 +26,9 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       const row = tx.table("asks").get(ask);
       const owner = tx.table("users").find()[0]?.id;
       if (!row || !kinds.includes(row.kind)) return refuse("not_found", "There is no such question.");
-      if (!owner || accessRules.can(who, action, { owner }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user)) return refuse("not_allowed", "You can't answer this.");
+      const project = row.run ? tx.table("runs").get(row.run)?.project : row.project;
+      if (!owner || accessRules.can(who, action, { owner, project }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
+        return refuse("not_allowed", "You can't answer this.");
       if (basis !== undefined && row.basis !== basis) return refuse("changed_meanwhile", "This question changed. Open it again.");
       if (row.state === "answered") return refuse("changed_meanwhile", "This was already answered.");
       if (row.state === "expired") return refuse("changed_meanwhile", "This expired before your answer.");
@@ -92,12 +94,23 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       return ok(
         store.read((tx) => {
           const owner = tx.table("users").find()[0]?.id;
-          if (!owner || accessRules.can(who, "inbox.list", { owner }) !== "yes") return { items: [] };
-          const maySee = (row: Row<"asks">) => "user" in who.actor && row.mayAnswer.includes(who.actor.user);
-          const rows = tx
-            .table("asks")
-            .find({ state: "open", ...(project && { project }) }, { limit: PAGE + 1, ...(next && { next }) })
-            .filter(maySee);
+          if (!owner || accessRules.can(who, "inbox.list", { owner, project }) !== "yes") return { items: [] };
+          const maySee = (row: Row<"asks">) => {
+            if (!("user" in who.actor) || !row.mayAnswer.includes(who.actor.user)) return false;
+            if (who.key?.may !== "use_everything") return true;
+            const run = row.run && tx.table("runs").get(row.run);
+            const scope = run ? run.project : row.project;
+            return (!row.run || run?.trust === "trusted") && (!project || project === scope) && (who.key.projects === "all" || (scope !== undefined && who.key.projects.includes(scope)));
+          };
+          const rows: Row<"asks">[] = [];
+          const where = { state: "open" as const, ...(project && who.key?.may !== "use_everything" && { project }) };
+          let cursor = next;
+          while (rows.length <= PAGE) {
+            const batch = tx.table("asks").find(where, { limit: PAGE + 1, next: cursor });
+            rows.push(...batch.filter(maySee));
+            if (batch.length <= PAGE) break;
+            cursor = batch.at(-1)?.id;
+          }
           const page = rows.slice(0, PAGE);
           const target = focus && !next ? tx.table("asks").get(focus) : undefined;
           // The first request still identifies the step after someone answers it.
@@ -109,9 +122,9 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
             groupRun && anchor && step && maySee(anchor)
               ? tx
                   .table("asks")
-                  .find({ run: groupRun.id, state: "open", ...(project && { project }) })
+                  .find({ ...where, run: groupRun.id })
                   .filter((row) => maySee(row) && stepOf(row) === step && notificationRules.waits(row.state, row.until, clock.now()))
-              : target?.state === "open" && (!project || target.project === project) && maySee(target)
+              : target?.state === "open" && (!where.project || target.project === where.project) && maySee(target)
                 ? [target]
                 : [];
           const first = new Set(prioritized.map((row) => row.id));
@@ -165,7 +178,8 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       return store.read((tx) => {
         const row = tx.table("asks").get(id);
         const owner = tx.table("users").find()[0]?.id;
-        if (!row?.parts || !owner || accessRules.can(who, "inbox.get", { owner }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
+        const project = row?.run ? tx.table("runs").get(row.run)?.project : row?.project;
+        if (!row?.parts || !owner || accessRules.can(who, "inbox.get", { owner, project }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
           return refuse("not_found", "There is no such question.");
         return ok({ message: row.parts.message, shown: row.parts.results });
       });
@@ -192,7 +206,7 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       return decided;
     },
     async "inbox.answer"(who, { id: ask, text }, request) {
-      return answer(who, "inbox.answer", ask, who.entry === "telegram" ? ["question"] : ["question", "finish"], request, { is: "answer", ask, text });
+      return answer(who, "inbox.answer", ask, who.entry === "telegram" || who.key ? ["question"] : ["question", "finish"], request, { is: "answer", ask, text });
     },
     async "inbox.permit"(who, { id: ask, allow, basis }, request) {
       return answer(who, "inbox.permit", ask, ["permission"], request, { is: "permission", ask, allow }, basis);

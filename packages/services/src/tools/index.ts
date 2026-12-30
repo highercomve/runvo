@@ -111,7 +111,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
   const get = (id: LoginId) => store.read((tx) => tx.table("tool_logins").get(id));
   const paused = () => all().system.standby() || all().system.locked() !== undefined || store.read((tx) => tx.table("settings").get("update")?.value === true);
   function audit(tx: Tx, who: Caller, action: Action, about: LoginId) {
-    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about, allowed: true });
+    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action, about, allowed: true });
     changed(tx, clock.now(), "tools", who.actor);
   }
   function offerFooter(tx: Tx, login: Login) {

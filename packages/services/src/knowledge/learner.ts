@@ -138,7 +138,16 @@ function select(tx: ReadTx, ports: Ports, settings: LearningSettings) {
 }
 
 function audit(tx: Tx, clock: Clock, who: Caller, action: "knowledge.learning_save" | "knowledge.learning_start", project: ProjectId, value?: string) {
-  tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: value ? `${project} · ${value}` : project, allowed: true });
+  tx.table("audit").add({
+    id: clock.newId(),
+    at: clock.now(),
+    by: who.actor,
+    entry: who.entry,
+    ...(who.key && { key: who.key.name }),
+    action,
+    about: value ? `${project} · ${value}` : project,
+    allowed: true,
+  });
 }
 
 function blocked(tx: ReadTx, all: Parameters<Make<Knowledge>>[1], project: ProjectId, at: number) {
@@ -214,7 +223,7 @@ export const learnerActions: Make<Actions> = (ports, all) => {
         put(tx, { ...current, id: project, settings, nextAt });
         plan(tx, project, nextAt);
         if (!settings.on) stopLearning(tx, clock, "Learning was switched off.", { project });
-        if (settings.on !== (current?.settings.on ?? false)) audit(tx, clock, who, "knowledge.learning_save", project, settings.on ? "Switched on" : "Switched off");
+        if (who.key || settings.on !== (current?.settings.on ?? false)) audit(tx, clock, who, "knowledge.learning_save", project, settings.on ? "Switched on" : "Switched off");
         changed(tx, project, now);
         return ok(null);
       });

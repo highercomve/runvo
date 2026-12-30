@@ -61,7 +61,7 @@ export function launchSkills(tx: ReadTx, snapshot: SkillSnapshot | undefined): P
 export const makeSkills: Make<Handles<"skill">> = ({ store, clock }) => {
   const missing = () => refuse("not_found", "There is no such skill.");
   const changed = (tx: Tx, who: Caller, action: Action, about: string) => {
-    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about, allowed: true });
+    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action, about, allowed: true });
     tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "skills" } });
   };
   return {
@@ -93,7 +93,11 @@ export const makeSkills: Make<Handles<"skill">> = ({ store, clock }) => {
         const skills = tx.table("skills");
         const before = id ? skills.get(id) : undefined;
         if (id && !before) return missing();
-        if (before && before.revision !== revision) return refuse("changed_meanwhile", "This skill changed. Open it again before saving.");
+        if (before && before.revision !== revision)
+          return refuse(
+            "changed_meanwhile",
+            who.key?.may === "use_everything" ? `This skill is now at revision ${before.revision}. Read it again before saving.` : "This skill changed. Open it again before saving.",
+          );
         const named = skills.find({ name: content.name })[0];
         if (named && named.id !== id) return refuse("invalid", "A skill already has that name.");
         if (!before && skills.find({}, { limit: MAX_SKILLS }).length >= MAX_SKILLS) return refuse("invalid", "You can have at most 50 skills.");

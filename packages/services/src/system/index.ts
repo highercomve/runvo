@@ -1,4 +1,4 @@
-import { API, type Operations } from "@runvo/api";
+import { API, type Operations, programSettings } from "@runvo/api";
 import { type Actor, type ExecutionId, type FileId, id, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, reached, refuse, type Time } from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
@@ -275,6 +275,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about }
       const status: Operations["system.status"]["out"] = { version: signedIn ? (about?.build.version ?? "") : "", api: API, needsSetUp, signedIn, problems: [], recoveryConfirmed: false };
       // A stranger learns nothing about the state of the app, nor its version.
       if (!signedIn) return ok(status);
+      if (who.key?.may === "use_everything" && who.key.projects !== "all") return ok({ ...status, ...(updating && { updating: true }) });
       const paused = pause(pauseId(), clock.now());
       const why = locked();
       const sb = standby();
@@ -367,8 +368,10 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about }
     async "system.free_up_space"(who, { id, basis }) {
       return freeUpSpace(store, clock, who, basis, id);
     },
-    async "system.settings"() {
-      return ok((saved.get("app") ?? {}) as Record<string, unknown>);
+    async "system.settings"(who) {
+      const app = (saved.get("app") ?? {}) as Record<string, unknown>;
+      if (who.key?.may !== "use_everything") return ok(app);
+      return ok(Object.fromEntries(Object.entries(app).filter(([key]) => Object.hasOwn(programSettings.shape, key))));
     },
     async "system.save_settings"(who, input) {
       const limit = input.modelPickUsageLimit;

@@ -322,6 +322,8 @@ export function MemoriesPage({
   client,
   project,
   filters,
+  item,
+  version,
   onFilters,
   onIdeas,
   onLearningLog,
@@ -332,6 +334,8 @@ export function MemoriesPage({
   client: Client;
   project?: ProjectId;
   filters: KnowledgeFilters;
+  item?: Memory["id"];
+  version?: number;
   onFilters: (filters: KnowledgeFilters) => void;
   onIdeas: () => void;
   onLearningLog?: (execution: ExecutionId) => void;
@@ -353,6 +357,9 @@ export function MemoriesPage({
   useEffect(() => {
     screen?.page({ kind, topic, state: filterState, words, next, unused });
   }, [screen, kind, topic, filterState, words, next, unused]);
+  useEffect(() => {
+    if (item) void screen?.show(item);
+  }, [screen, item]);
   const pickedId = state?.picked?.id;
   useEffect(() => {
     if (pickedId) heading.current?.focus();
@@ -694,6 +701,11 @@ export function MemoriesPage({
                   )}
                 </div>
                 {connection && picked.state === "in_use" && <ConnectEntry screen={screen} entry={picked} busy={busy} connection={connection} />}
+                {picked.id === item && version !== undefined && picked.version !== version && (
+                  <p role="status">
+                    This item changed from version {version} to {picked.version}. Review the current version below.
+                  </p>
+                )}
                 <EntryDetails entry={picked} onRun={onRun} show={show} restore={picked.state === "in_use" && !busy ? (version) => void screen.save(editableMemory(picked), version) : undefined} />
               </section>
             )

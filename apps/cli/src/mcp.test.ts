@@ -80,6 +80,20 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     const page = (await receive()).result.content[0].text;
     expect(page).toContain("newer");
     expect(page.includes(KEY)).toBe(false);
+    const yaml = `version: 1\nname: Large pipeline\n# ${"λ".repeat(25_000)}\n`;
+    server.answers["pipeline.get"] = () => ({ id: RUN, project: RUN, version: 1, name: "Large pipeline", yaml });
+    let offset: number | undefined = 0;
+    let combined = "";
+    do {
+      call(12, "get_pipeline", { id: RUN, version: 1, offset });
+      const { result } = await receive();
+      expect(result.isError).toBe(false);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(50_000);
+      const page = JSON.parse(result.content[0].text);
+      combined += page.yaml;
+      offset = page.nextOffset;
+    } while (offset !== undefined);
+    expect(combined).toBe(yaml);
     call(4, "wait_run", { id: RUN, seconds: 30 });
     await Bun.sleep(350);
     server.revoke();

@@ -1,3 +1,7 @@
+import { operationCatalog, runOwnerDecision } from "./operations";
+
+export * from "./operations";
+
 import type { AccessRules, AccessTable, Action, Caller, Entry, Subject, Verdict } from "../types";
 
 type Line = Partial<Record<Entry, Verdict>>;
@@ -200,6 +204,13 @@ const entryOfSetupDenied = ({ entry, key }: Caller) => entry === "main_agent" ||
 /** For `run.press`, `fields` names the button. */
 function can(caller: Caller, action: Action, on: Subject): Verdict {
   if (!isOwners(caller, on.owner)) return "no";
+  if (caller.entry === "cli" && caller.key?.may === "use_everything") {
+    const key = caller.key;
+    if (operationCatalog[action].owner || key.pipelines) return "no";
+    if (action === "run.press" && on.fields?.some(runOwnerDecision)) return "no";
+    if (key.projects === "all") return "yes";
+    return on.project ? (key.projects.includes(on.project) ? "yes" : "no") : ["project.list", "pipeline.list", "run.list", "person.me"].includes(action) ? "yes" : "no";
+  }
   if (action === "project.setup_save" && (caller.key || !("user" in caller.actor))) return "no";
   if ((action === "project.setup" || action === "project.setup_look" || action === "project.setup_preview") && entryOfSetupDenied(caller)) return "no";
   const { entry } = caller;

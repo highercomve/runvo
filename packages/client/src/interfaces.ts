@@ -29,7 +29,7 @@ export type Loaded<T> = { is: "loading" } | { is: "ready"; value: T; old: boolea
 
 /** Ask once. A write is sent again after a lost connection with the same id, so it counts once. */
 export interface Calls {
-  call<A extends c.Action>(action: A, input: Operations[A]["in"], request?: string): Promise<c.Result<Operations[A]["out"]>>;
+  call<A extends c.Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }): Promise<c.Result<Operations[A]["out"]>>;
 }
 /** Ask and stay up to date. Two places that look at the same thing share one request. */
 export interface Views {

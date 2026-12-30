@@ -249,7 +249,16 @@ export function scheduledBackups({ store, clock }: Pick<Ports, "store" | "clock"
         const row = { id, value: capture ? zone.value : { ...next, timeZone: zone.value } };
         if (old) table.replace(old, row);
         else table.add(row);
-        tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "system.backup_settings", about: "", allowed: true });
+        tx.table("audit").add({
+          id: clock.newId(),
+          at: clock.now(),
+          by: who.actor,
+          entry: who.entry,
+          ...(who.key && { key: who.key.name }),
+          action: "system.backup_settings",
+          about: "",
+          allowed: true,
+        });
         changed(tx, clock.now(), "system");
       });
       if (!capture) {
