@@ -753,8 +753,14 @@
 .chat-run-bar {
   width: min(100% - 1.5rem, 54rem);
   margin-inline: auto;
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 46px;
+  display: flex;
+  flex-direction: column;
   background: var(--surface-alt);
+}
+.chat-run-bar > .chat-run-button {
+  flex-shrink: 0;
 }
 .chat-run-bar .chat-run-name {
   overflow: hidden;

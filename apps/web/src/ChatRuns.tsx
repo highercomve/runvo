@@ -15,10 +15,11 @@ function Summary({ run, needsAnswer }: { run: ChatRun; needsAnswer: boolean }) {
   return (
     <>
       <span className="chat-run-name">{showHiddenChars(run.name)}</span>
-      <span className={needsAnswer ? "chat-run-answer" : "chat-run-status"}>
+      <span className={needsAnswer && run.state === "waiting" ? "chat-run-answer" : "chat-run-status"}>
         {state}
         {progress ? ` · ${progress}` : ""}
       </span>
+      {needsAnswer && run.state !== "waiting" ? <span className="chat-run-answer">Waiting for you</span> : null}
     </>
   );
 }

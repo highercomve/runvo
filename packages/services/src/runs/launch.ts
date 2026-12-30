@@ -15,6 +15,7 @@ import {
   refuse,
   type ScriptStep,
   STEP_TIMEOUT,
+  utf8Length,
 } from "@runvo/core";
 import type { AgentCatalog, Backend, ReadTx, Row } from "@runvo/ports";
 import { callLimitOf, modelOffered } from "../agents/steps";
@@ -47,8 +48,26 @@ function environment(step: ScriptStep | AgentStep, facts: RunFacts): Result<Reco
     if (!filled.ok) return refuse("invalid", `${name}: ${filled.problems[0]?.text ?? "can't be filled in."}`);
     env[name] = filled.value;
   }
-  const fits = envFits(env);
-  return fits.ok ? ok(env) : fits;
+  return ok(env);
+}
+
+function savedArtifacts(tx: ReadTx, facts: RunFacts, requested: string) {
+  const steps = new Set(requested.split(/\s+/));
+  // One variable holds 100 KB.
+  let room = 90_000;
+  const current = new Map(facts.attempts.filter(({ step }) => steps.has(step)).map((attempt) => [attempt.step, attempt]));
+  return tx
+    .table("artifacts")
+    .find({ run: facts.id })
+    .filter(({ step, execution, removedAt, size, name }) => {
+      const attempt = current.get(step);
+      return attempt?.state === "succeeded" && removedAt === undefined && size > 0 && name.length <= 100 && tx.table("executions").get(execution)?.attempt === attempt.id;
+    })
+    .map(({ step, name }) => ({ step, name }))
+    .filter((file) => {
+      room -= utf8Length(JSON.stringify(file)) + 1;
+      return room > 0;
+    });
 }
 
 const mayHaveFailed = (attempt: Attempt | undefined) => attempt?.state === "failed" && continuedOnError(attempt);
@@ -195,8 +214,18 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   const env = environment(step, facts);
   if (!env.ok) return env;
   delete env.value.RUNVO_FAILED_SIBLINGS;
+  if (step.type === "script") {
+    const requested = env.value.RUNVO_ARTIFACT_STEPS;
+    if (requested) {
+      env.value.RUNVO_RUN_ARTIFACTS = JSON.stringify(savedArtifacts(tx, facts, requested));
+      // Only here: a value of its own in every run would make each saved install useless.
+      env.value.RUNVO_RUN_ID = run.id;
+    }
+  }
   const { files, failed } = stepFiles(facts, step, checkoutFile);
   if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.join(",");
+  const fits = envFits(env.value);
+  if (!fits.ok) return fits;
   const source = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
   // An agent that waited goes on with its own files and conversation.
   const own = step.type === "agent" ? lastThatRan(tx, attempt.id) : undefined;

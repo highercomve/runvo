@@ -14,6 +14,8 @@ import { browserDevice } from "./device";
 import { SecretCard } from "./SecretCard";
 import { useScreen } from "./useScreen";
 
+const NEAR_NEWEST = 48;
+
 /** What stands at the upper edge of the messages, so that it can stay there. */
 function anchorsOf(log: HTMLElement): { element: Element; top: number }[] {
   const { left, top, width } = log.getBoundingClientRect();
@@ -130,17 +132,27 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
     if (!el || !conversation) return;
     const bottom = el.scrollHeight - el.clientHeight;
     const previous = lastBottom.current;
-    if (follow.current && previous !== undefined && el.scrollTop < Math.min(previous, bottom) - 48) follow.current = false;
-    if (follow.current) el.scrollTop = el.scrollHeight;
-    else {
+    if (follow.current && previous !== undefined && el.scrollTop < Math.min(previous, bottom) - NEAR_NEWEST) follow.current = false;
+    if (follow.current) {
+      el.style.removeProperty("--chat-reading-space");
+      el.scrollTop = el.scrollHeight;
+    } else {
       // Not every browser keeps the place by itself when something above it folds.
       const kept = anchors.current.find(({ element }) => element.isConnected);
-      if (kept) el.scrollTop += kept.element.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top;
+      if (kept) {
+        const top = el.scrollTop + kept.element.getBoundingClientRect().top - el.getBoundingClientRect().top - kept.top;
+        const space = Number.parseFloat(el.style.getPropertyValue("--chat-reading-space")) || 0;
+        // When the bar shrinks, the larger viewport can put the reading position past the new scroll limit.
+        const needed = Math.ceil(top - bottom + space) + NEAR_NEWEST;
+        if (needed > 0) el.style.setProperty("--chat-reading-space", `${needed}px`);
+        else if (space) el.style.removeProperty("--chat-reading-space");
+        el.scrollTop = top;
+      }
       anchors.current = anchorsOf(el);
       // The messages stay the same object while nothing in them changed.
       if (previous !== undefined && lastMessages.current !== conversation.messages) setAway("news");
     }
-    lastBottom.current = bottom;
+    lastBottom.current = el.scrollHeight - el.clientHeight;
     lastMessages.current = conversation.messages;
   }, [conversation]);
   const shown = conversation !== undefined;
@@ -166,7 +178,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
       const el = scroller.current;
       if (el && follow.current) el.scrollTop = el.scrollHeight;
       // A larger window can show the end without any scrolling.
-      if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 48) setAway("no");
+      if (el && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_NEWEST) setAway("no");
     };
     viewport.addEventListener("resize", resize);
     const watch = new ResizeObserver(resize);
@@ -186,7 +198,11 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
   const look = () => {
     const el = scroller.current;
     if (!el) return;
-    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_NEWEST;
+    if (follow.current && el.style.getPropertyValue("--chat-reading-space")) {
+      el.style.removeProperty("--chat-reading-space");
+      el.scrollTop = el.scrollHeight;
+    }
     anchors.current = follow.current ? [] : anchorsOf(el);
     setAway((before) => (follow.current ? "no" : before === "no" ? "yes" : before));
   };
@@ -195,8 +211,9 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
     if (!el) return;
     follow.current = true;
     setAway("no");
+    if (!page.current?.querySelector(".chat-draft:focus")) el.focus({ preventScroll: true });
+    el.style.removeProperty("--chat-reading-space");
     el.scrollTop = el.scrollHeight;
-    el.focus({ preventScroll: true });
   };
   return (
     <PageShell onHome={onHome} wide chat>
@@ -298,7 +315,14 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
               </>
             ) : null}
           </nav>
-          <section className="chat-conversation" aria-label="Open conversation">
+          <section
+            className="chat-conversation"
+            aria-label="Open conversation"
+            onMouseDown={(event) => {
+              // Keep the keyboard and layout in place until the button activates.
+              if (event.target instanceof Element && event.target.closest(".chat-newest, .chat-run-bar button") && event.currentTarget.querySelector(".chat-draft:focus")) event.preventDefault();
+            }}
+          >
             {selected?.is === "failed" ? <ProblemsList problems={selected.problems} /> : null}
             {conversation ? (
               <>

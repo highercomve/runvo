@@ -1051,6 +1051,26 @@ test.each([390, 1400])("chat runs stay with their turns and the active bar jumps
       await browser(log.getByText("Use the winter route? · Closed")).toHaveCount(1);
       expect((await reading.boundingBox())?.y).toBeCloseTo(top ?? 0, 0);
 
+      const parallel: NonNullable<OpenConversation["runs"]> = runs.map((item) =>
+        item.id === other ? { ...item, state: "running", steps: [...item.steps, { name: "print", state: "running" }] } : item,
+      );
+      world.state.extras = { runs: parallel, asks: [question] };
+      world.changed();
+      await browser(lines.nth(1).getByRole("button", { name: /Route map.*Running.*step 2 of 2.*Waiting for you/ })).toBeAttached();
+      await bar.getByRole("button", { name: /2 runs/ }).press("Enter");
+      await browser(bar.getByRole("button", { name: /Route map.*Running.*step 2 of 2.*Waiting for you/ })).toBeVisible();
+      await log.evaluate(async (node) => {
+        node.scrollTop = node.scrollHeight - node.clientHeight - 70;
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+      const last = log.getByText("Message 11", { exact: true });
+      const lastTop = (await last.boundingBox())?.y ?? 0;
+      world.state.extras = { runs: runs.map((item) => ({ ...item, state: "succeeded" })), asks: [{ ...question, closed: true }] };
+      world.changed();
+      await browser(bar).toHaveCount(0);
+      expect((await last.boundingBox())?.y).toBeCloseTo(lastTop, 0);
+      await browser(jump).toBeVisible();
+
       if (width === 390) {
         world.state.extras = { runs: runs.slice(0, 1) };
         world.changed();
@@ -1080,5 +1100,80 @@ test.each([390, 1400])("chat runs stay with their turns and the active bar jumps
       expect(await page.evaluate(() => document.documentElement.dataset.chatNavigation)).toBe("same document");
     },
     { colorScheme: width === 390 ? "dark" : "light" },
+  ),
+);
+
+test.each([
+  [320, false],
+  [380, false],
+  [320, true],
+  [380, true],
+] as const)("the phone's run bar, messages and draft fit with %i px left and queued messages %s", (height, queued) =>
+  withChat(
+    390,
+    async (page, world) => {
+      world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+        id: `message-${i}`,
+        at: at + i * 1000,
+        from: "person",
+        via: "app",
+        state: "answered",
+        parts: [{ is: "text", markdown: `Message ${i}` }],
+        reply: [{ is: "text", markdown: i === 17 ? "The newest reply." : "The guide is ready to review." }],
+      }));
+      if (queued) {
+        for (const i of [18, 19]) {
+          world.state.messages.push({ id: `message-${i}`, at: at + i * 1000, from: "person", via: "app", state: "waiting", parts: [{ is: "text", markdown: `Queued ${i}` }] });
+        }
+      }
+      world.state.extras = {
+        runs: [1, 2, 3].map((i) => ({
+          id: id<"run">().parse(`01900000-0000-7000-8000-00000000002${i}`),
+          name: `Guide ${i}`,
+          message: `message-${i}`,
+          state: "running",
+          steps: [{ name: "print", state: "running" }],
+        })),
+      };
+      await page.reload();
+      const log = page.getByRole("region", { name: "Messages" });
+      const bar = page.getByRole("region", { name: "Active runs" });
+      const toggle = bar.getByRole("button", { name: "3 runs" });
+      const draft = page.getByRole("textbox", { name: "Message the main agent" });
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      const jump = page.getByRole("button", { name: /Jump to the newest/ });
+      await page.setViewportSize({ width: 390, height });
+      await draft.fill("First line\nSecond line\nThird line\nFourth line");
+      if (queued) await browser(page.getByText("Queued 18", { exact: true })).toBeVisible();
+      await log.evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      await browser(jump).toBeVisible();
+      // Measure the expanded layout independently of pointer activation.
+      await toggle.dispatchEvent("click");
+      await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      const messages = await log.boundingBox();
+      const active = await bar.boundingBox();
+      const box = await page.locator(".chat-box").boundingBox();
+      const button = await send.boundingBox();
+      if (!messages || !active || !box || !button) throw new Error("The chat controls are missing.");
+      expect({
+        messagesFit: messages.height >= 44 && messages.y + messages.height <= active.y,
+        composerFits: active.y + active.height <= box.y && box.y + box.height <= height && button.y + button.height <= height,
+      }).toEqual({ messagesFit: true, composerFits: true });
+      if (height > 320) await toggle.dispatchEvent("click");
+      await jump.tap();
+      await browser(jump).toHaveCount(0);
+      await browser.poll(() => log.evaluate((node) => Math.abs(node.scrollHeight - node.clientHeight - node.scrollTop))).toBeLessThanOrEqual(1);
+      if (!queued) await browser(log.getByText("The newest reply.", { exact: true })).toBeInViewport();
+      await browser(draft).toBeFocused();
+
+      if (height === 320) await toggle.tap();
+      await toggle.tap();
+      await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      await bar.getByRole("button", { name: /Guide 1/ }).tap();
+      await browser(log.getByRole("button", { name: /Guide 1/ })).toBeFocused();
+    },
+    { hasTouch: true, isMobile: true },
   ),
 );

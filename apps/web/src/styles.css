@@ -1039,6 +1039,7 @@ body {
   display: grid;
   gap: 1rem;
   padding: 0.75rem;
+  padding-bottom: calc(0.75rem + var(--chat-reading-space, 0px));
   min-width: 0;
 }
 .chat-owner {
@@ -1723,5 +1724,29 @@ body {
 @container chat (max-height: 460px) {
   .chat-shell:has(.chat-draft:focus) .chat-switch {
     display: none;
+  }
+  .chat-conversation:has(.chat-draft:focus):has(.chat-run-bar) .chat-log-frame {
+    min-height: 3rem;
+  }
+  .chat-conversation:has(.chat-draft:focus):has(.chat-run-bar) .chat-newest {
+    bottom: 0.25rem;
+  }
+  .chat-conversation:has(.chat-draft:focus):has(.chat-run-bar) .chat-bottom {
+    flex: none;
+  }
+  .chat-conversation:has(.chat-draft:focus):has(.chat-run-bar) .chat-waiting {
+    max-height: 3rem;
+  }
+  .chat-conversation:has(.chat-run-bar):has(.chat-waiting, .chat-active-runs:not([hidden])) .chat-draft:focus {
+    max-height: 20cqh;
+  }
+}
+
+@container chat (max-height: 360px) {
+  .chat-conversation:has(.chat-draft:focus):has(.chat-run-bar) > header {
+    display: none;
+  }
+  .chat-conversation:has(.chat-run-bar):has(.chat-waiting, .chat-active-runs:not([hidden])) .chat-draft:focus {
+    max-height: 44px;
   }
 }

@@ -258,6 +258,9 @@ test("a new project goes through all six steps and follows a pending webhook", a
     await page.getByLabel("Repository address", { exact: true }).fill(repository);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     expect(await page.getByRole("switch", { name: "Merge by itself when everything is proved" }).isChecked()).toBe(false);
+    await page.getByRole("switch", { name: "Let agents try the app before a merge" }).click();
+    await page.getByLabel("Command to start the app").fill("npm run serve");
+    await page.getByLabel("App address inside the step").fill("http://localhost:4173");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     expect(calls).not.toContain("project.setup_look");
     const list = page.getByRole("navigation", { name: "Setup steps" });
@@ -287,7 +290,13 @@ test("a new project goes through all six steps and follows a pending webhook", a
     await page.getByRole("button", { name: "Set up", exact: true }).click();
     await page.getByRole("button", { name: "Set up again", exact: true }).waitFor();
     await page.getByText("Webhook pending", { exact: true }).waitFor();
-    expect(submitted[0]).toMatchObject({ notifications: { browser: [] }, checks: [{ name: "unit-tests", command: "npm test" }] });
+    expect(submitted[0]).toMatchObject({
+      browserTry: true,
+      browserStart: "npm run serve",
+      browserAddress: "http://localhost:4173",
+      notifications: { browser: [] },
+      checks: [{ name: "unit-tests", command: "npm test" }],
+    });
     expect(await page.getByRole("link", { name: "Start checks on pull requests" }).getAttribute("href")).toContain(`#trigger-${trigger}`);
     await page.getByRole("link", { name: "Check pull requests", exact: true }).waitFor();
     await page.getByRole("link", { name: "Fix what the check found", exact: true }).waitFor();

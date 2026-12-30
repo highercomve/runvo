@@ -76,17 +76,18 @@ export function chatTranscript({ messages, cards = [], secretCards = [], runs = 
   const active = runs
     .flatMap((run) => {
       const ask = asks.find((ask) => ask.run === run.id && !ask.closed);
-      return ask || ["queued", "running", "waiting"].includes(run.state) ? [{ run, ask }] : [];
+      return ask || run.state === "queued" || run.state === "running" ? [{ run, ask }] : [];
     })
     .sort((a, b) => Number(!!b.ask) - Number(!!a.ask));
   return { turns, unplaced, active };
 }
 
 export function chatRunStatus(run: ChatRun, needsAnswer: boolean) {
-  const state = needsAnswer ? "Waiting for you" : run.state === "waiting" && run.waitingFor === "usage_reset" ? "Waiting for usage to reset" : words.state(run.state).label;
-  const working = run.steps.findIndex(({ state }) => ["starting", "running", "waiting_input", "collecting"].includes(state));
+  const state = run.state === "waiting" ? (needsAnswer ? "Waiting for you" : run.waitingFor === "usage_reset" ? "Waiting for usage to reset" : "Waiting") : words.state(run.state).label;
+  const working = run.steps.findIndex(({ state }) => ["starting", "running", "collecting"].includes(state));
+  const waiting = run.steps.findIndex(({ state }) => state === "waiting_input");
   const next = run.steps.findIndex(({ state }) => state === "pending" || state === "waiting");
-  const step = working >= 0 ? working + 1 : next >= 0 ? next + 1 : run.steps.length;
+  const step = (working >= 0 ? working : waiting >= 0 ? waiting : next >= 0 ? next : run.steps.length - 1) + 1;
   return {
     state,
     progress: (run.state === "running" || run.state === "waiting") && step ? `step ${step} of ${run.steps.length}` : undefined,

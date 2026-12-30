@@ -10,7 +10,7 @@ const turn = (id: string, at: number): Message => ({ id, at, from: "person", via
 const text = (markdown: string): MessagePart => ({ is: "text", markdown });
 const call = (id: string, title = id): MessagePart => ({ is: "activity", activity: { id, title, begin: 1, kind: "mcp_call", status: "done" } });
 
-test("a saved start is replaced by its run with its asks, before later messages", () => {
+test("messages, displayed cards, runs and asks stay in transcript order", () => {
   const running: ChatRun = {
     id: key<"run">(1),
     name: "Guide",
@@ -23,16 +23,17 @@ test("a saved start is replaced by its run with its asks, before later messages"
   };
   const waiting: ChatRun = { ...running, name: "Map", id: key<"run">(2), message: "next", state: "waiting" };
   const old: ChatCard = { id: key<"proposal">(3), basis: "start", state: "done", run: running.id, shown: "Start Guide" };
+  const displayed: ChatCard = { id: key<"proposal">(7), basis: "change", message: "next", state: "open", shown: "Change the route" };
   type Ask = NonNullable<OpenConversation["asks"]>[number];
   const asks: [Ask, Ask, Ask] = [
     { id: key<"ask">(4), run: waiting.id, kind: "approval", title: "Publish?", text: "", basis: "1" },
     { id: key<"ask">(5), run: running.id, kind: "question", title: "Which?", text: "", basis: "2", closed: true },
     { id: key<"ask">(6), run: key<"run">(9), kind: "permission", title: "Allow?", text: "", basis: "3", at: 21 },
   ];
-  const transcript = chatTranscript({ messages: [turn("start", 10), turn("next", 20), { ...turn("latest", 50), state: "running" }], cards: [old], runs: [running, waiting], asks });
+  const transcript = chatTranscript({ messages: [turn("start", 10), turn("next", 20), { ...turn("latest", 50), state: "running" }], cards: [old, displayed], runs: [running, waiting], asks });
   expect(transcript.turns.map(({ message, entries }) => [message.id, ...entries])).toEqual([
     ["start", { is: "run", run: running, asks: [asks[1]] }],
-    ["next", { is: "run", run: waiting, asks: [asks[0]] }, { is: "ask", ask: asks[2] }],
+    ["next", { is: "card", card: displayed }, { is: "run", run: waiting, asks: [asks[0]] }, { is: "ask", ask: asks[2] }],
     ["latest"],
   ]);
   expect(transcript.active.map(({ run }) => run.name)).toEqual(["Map", "Guide"]);
@@ -117,15 +118,30 @@ test("a remark before unrelated work stays folded and overlapping proposals keep
   expect(foldRows(rows, true).rest.filter(({ is }) => is === "text")).toMatchObject([text("I will wait.")]);
 });
 
-test("a usage reset stays active without taking priority from an owner request", () => {
+test("the active bar includes owner waits and excludes automatic waits", () => {
   const waiting: ChatRun = { id: key<"run">(1), name: "Guide", state: "waiting", waitingFor: "usage_reset", steps: [] };
   const finishing: ChatRun = { id: key<"run">(2), name: "Map", state: "waiting", steps: [] };
+  const retry: ChatRun = { id: key<"run">(4), name: "Retry", state: "waiting", steps: [] };
+  const queued: ChatRun = { id: key<"run">(5), name: "Proof", state: "queued", steps: [] };
   const finish = { id: key<"ask">(3), run: finishing.id, kind: "finish", title: "Finish?", text: "", basis: "1" } as const;
-  const { active } = chatTranscript({ messages: [], runs: [waiting, finishing], asks: [finish] });
+  const { active } = chatTranscript({ messages: [], runs: [queued, waiting, retry, finishing], asks: [finish] });
   expect(active.map(({ run, ask }) => [run.id, ask?.id])).toEqual([
     [finishing.id, finish.id],
-    [waiting.id, undefined],
+    [queued.id, undefined],
   ]);
   expect(chatRunStatus(waiting, false).state).toBe("Waiting for usage to reset");
   expect(chatRunStatus(finishing, true).state).toBe("Waiting for you");
+});
+
+test("an open approval leaves the state and progress visible while a sibling step runs", () => {
+  const run: ChatRun = {
+    id: key<"run">(1),
+    name: "Guide",
+    state: "running",
+    steps: [
+      { name: "Approve", state: "waiting_input" },
+      { name: "Print", state: "running" },
+    ],
+  };
+  expect(chatRunStatus(run, true)).toEqual({ state: "Running", progress: "step 2 of 2" });
 });
