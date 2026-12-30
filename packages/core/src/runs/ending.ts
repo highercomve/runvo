@@ -1,5 +1,5 @@
 // How an attempt ends: retry, tolerated failure, kept files, and what it means for the steps beside it.
-// A step that ran and failed, stopped or became unclear goes through `finish`; an agent gets there through `updateAgent`.
+// A step that ran and failed, stopped or became unclear goes through `finish`. `updateAgent` takes every event of an agent, because any of them can end it; agents.ts has the rest.
 import { agentRules, STEP_TIMEOUT } from "../agents";
 import { parseDuration } from "../pipeline";
 import type { AgentEvent, AgentSettings, AgentStep, Attempt, Given, RunFacts, RunJob, ScriptStep } from "../types";

@@ -1,12 +1,11 @@
-// What the runner reports about a step, one function for each kind of event.
+// What the runner reports about a step, one function for each kind of event; the reports of an agent are in agents.ts.
 // Reports can come late or twice, so each one counts only while the attempt is in the state it belongs to.
-import { quotaDelay } from "../agents";
 import type { Attempt, Given, RunEvent, RunFacts, RunJob } from "../types";
+import { agentRefused, agentReported } from "./agents";
 import { closeApproval } from "./approval";
-import { agentSettings, finish, tryLimit, updateAgent } from "./ending";
+import { finish, tryLimit } from "./ending";
 import { fileId, keep, needsFiles, release, releaseDeferred, releaseSource } from "./files";
-import { canChangeModel } from "./limits";
-import { active, current, entryOf, fresh, restartRoots, willBeReplaced } from "./steps";
+import { active, entryOf, fresh, restartRoots, willBeReplaced } from "./steps";
 
 export function observe(
   facts: RunFacts,
@@ -40,50 +39,6 @@ export function observe(
   if (event.is === "publish_failed" && attempt.publication === "publishing") publishFailed(attempt, event, jobs);
   if (event.is === "not_saved" && attempt.publication !== "publishing") finish(facts, attempt, "failed", event.reason, given, jobs);
   if (event.is === "saved" && attempt.publication === "publishing" && event.files === attempt.publicationFile) filesSaved(facts, attempt, event, given, jobs);
-}
-
-function agentReported(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent, { is: "agent" }>, given: Given, jobs: RunJob[]) {
-  if ("launchVersion" in event && event.launchVersion !== attempt.launchVersion) return;
-  if (!("launchVersion" in event) && !current(facts).some((item) => item.id === attempt.id)) return;
-  const agent = attempt.agent;
-  const wasQuiet = attempt.quiet;
-  const turn = event.event.is === "spool" ? event.event.event : undefined;
-  const login = "quotaLogin" in event ? event.quotaLogin : undefined;
-  const step = entryOf(facts, attempt.step)?.step;
-  if (
-    login &&
-    step?.type === "agent" &&
-    Array.isArray(step.pick_from) &&
-    agent?.active &&
-    !agent.ending &&
-    turn?.is === "turn_ended" &&
-    turn.how === "quota" &&
-    turn.turn === agent.turn &&
-    turn.number > agent.spool
-  ) {
-    const until = Math.min(turn.until ?? given.now + quotaDelay(agent.quota?.count ?? 0), given.now + agentSettings(step).waitMs);
-    attempt.quotaReached = {
-      login,
-      until,
-      launchVersion: attempt.launchVersion ?? 0,
-      resetAt: turn.until,
-      calls: turn.used ? (agent.usedBefore?.calls ?? 0) + turn.used.calls : turn.calls.total,
-      summary: agent.lastWork ?? turn.calls.open[0],
-    };
-  }
-  updateAgent(facts, attempt, event.event, given, jobs);
-  if (turn?.is === "turn_ended" && turn.how === "quota" && attempt.quotaReached?.launchVersion === attempt.launchVersion) {
-    const wait = attempt.agent?.waits.find(({ for: kind }) => kind === "quota");
-    if (wait && attempt.quotaReached) attempt.quotaReached = { ...attempt.quotaReached, until: Math.min(wait.until, attempt.agent?.quota?.deadline ?? Infinity) };
-  }
-  if (!wasQuiet && attempt.quiet && canChangeModel(facts, attempt) && (attempt.quotaReached?.until ?? 0) > given.now)
-    jobs.push({ do: "quota_pick", attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0, at: given.now });
-}
-
-function agentRefused(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent, { is: "refused" }>, given: Given, jobs: RunJob[]) {
-  if (event.launchVersion !== attempt.launchVersion) return;
-  if (attempt.agent?.box === "starting") attempt.mayHaveRun = attempt.ranBefore === true;
-  updateAgent(facts, attempt, { is: "gone", spool: "read", ...(event.again ? { again: true } : { ending: { state: "failed", reason: event.reason } }) }, given, jobs);
 }
 
 function resumeExpired(facts: RunFacts, attempt: Attempt, now: number, jobs: RunJob[]) {
