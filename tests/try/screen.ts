@@ -38,9 +38,14 @@ export async function screen(page: Page, inspect: boolean) {
     const clipped = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
       const rect = element.getBoundingClientRect();
       const area = { left, top, right: left + width, bottom };
+      // What floats isn't cut off by the boxes between it and the one it is placed in.
+      let floats = getComputedStyle(element).position;
       for (const parent of ancestors) {
         if (parent === document.scrollingElement || parent === document.body) continue;
         const css = getComputedStyle(parent);
+        const holds = css.transform !== "none" || css.filter !== "none" || /paint|layout|strict|content/.test(css.contain);
+        if (!holds && (floats === "fixed" || (floats === "absolute" && css.position === "static"))) continue;
+        floats = css.position;
         const bounds = parent.getBoundingClientRect();
         if (css.overflowX !== "visible") {
           area.left = Math.max(area.left, bounds.left + parent.clientLeft);

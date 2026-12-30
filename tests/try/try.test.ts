@@ -202,6 +202,15 @@ test("problems finds a model menu clipped above new chat and a composer pushed o
         await page.evaluate(keyboardKeys, 300);
         expect(await page.evaluate(() => innerHeight - (window.visualViewport?.height ?? 0))).toBe(300);
         await healthy();
+        // The menu floats over the box that would cut it off, so all of it can be reached.
+        await page.evaluate(keyboardKeys, 0);
+        await page.getByRole("button", { name: "New conversation" }).click();
+        await model.click();
+        await search.waitFor();
+        await healthy();
+        await page.keyboard.press("Escape");
+        await page.goBack();
+        await draft.waitFor();
         const lost = "Outside visible area and unreachable: textarea Message the main agent";
         await page.addStyleTag({ content: "html, body { overflow: hidden } .chat-shell { height: 100dvh !important; }" });
         for (const height of [300, 0]) {
