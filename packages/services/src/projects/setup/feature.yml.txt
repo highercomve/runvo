@@ -1,5 +1,6 @@
 version: 1
 name: Build a feature
+title: "${{ inputs.title }}"
 inputs:
   branch: { type: string, required: true }
   title: { type: string, required: true }

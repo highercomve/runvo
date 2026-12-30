@@ -74,6 +74,7 @@ inputs:
   commit:  { type: string, default: main }
 workspace: { connection: github-main, repo: "${{ inputs.repo }}", ref: "${{ inputs.commit }}" }
 concurrency: { key: "${{ inputs.pr_url }}", on_conflict: cancel_previous }   # or queue, skip
+title: "Review of ${{ inputs.pr_url }}"   # what its runs are called; optional
 steps:
   - id: prepare
     type: script
@@ -110,6 +111,8 @@ steps:
   One to three rounds, two by default. A check with secrets, network or publish needs `replay_safe: true` to allow repair rounds. An unclear check still waits for the owner. Later lookups see the last check that ran.
   For a repair of one parallel member, a sibling’s published files pass into the repair. A repair of the whole group starts from the group’s input and reruns its publisher.
   Generated names must be free, and the generated steps count toward the 100-step limit for pipelines with fixes.
+- `title` says what a run is called in every list. It may use `inputs` and the output of any step, never a secret, and counts as soon as every value in it is there. Until then, or if a step it needs failed or was skipped, the run is called after its input `title` or its first text input that isn't just a commit id, or else after the pipeline.
+- A script that failed shows the last line it wrote, in quotes so that it can't pass for a reason of Runvo. Nothing is ever decided by that line.
 - `concurrency` with `cancel_previous`: the new run stays `queued` until every execution of the old one is quiet, so two never overlap.
 - `retry: n` says that running the step again after any failure is fine. `replay_safe: true`, for scripts only, says the same for a step that became `lost`. A lost agent step always asks the owner. Without them, a step that may have done something is never run again by itself.
 - `interaction.permissions` is `allow` (default: the agent isn't asked about commands and edits, the container is the wall) or `ask`. The form shows which one applies.

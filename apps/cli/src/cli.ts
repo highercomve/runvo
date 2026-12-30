@@ -1,8 +1,8 @@
 import { parseArgs } from "node:util";
-import type { Operations } from "@runvo/api";
+import type { Operations, RunLine } from "@runvo/api";
 import { type Client, makeClient } from "@runvo/client";
 import { bunPlatform } from "@runvo/client/bun";
-import { type ButtonName, ok, type PipelineId, type Problem, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
+import { type ButtonName, failureText, ok, type PipelineId, type Problem, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
 import { configDir, connectionFile, readConnection, saveConnection } from "./config";
 import { followRun } from "./follow";
 import { safeTerminalText as safe, safeJson } from "./safe";
@@ -127,6 +127,13 @@ async function press(client: Client, id: RunId, button: ButtonName) {
   return started.ok ? client.call("run.get", { id: started.value }) : started;
 }
 
+/** The step that ended the run badly, and what happened. */
+function whyFailed({ state, progress }: RunLine): string | undefined {
+  const step = state === "failed" ? progress.find((step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway) : undefined;
+  const text = step && failureText(step);
+  return step && text && `(${step.name}: ${text})`;
+}
+
 /** 0 only if the run succeeded. */
 async function watchRun(client: Client, run: RunId, io: CliIo, json: boolean): Promise<number> {
   const quit = new AbortController();
@@ -146,7 +153,8 @@ async function watchRun(client: Client, run: RunId, io: CliIo, json: boolean): P
         const { execution, lines, step } = event;
         await io.stdout(lines.map((line) => (json ? safeJson({ is: "log", execution, ...(step && { step }), ...line }) : `${step ? `${safe(step)} | ` : ""}${safe(line.text)}\n`)).join(""));
       } else if (json) await io.stdout(safeJson({ run, ...event }));
-      else if (event.is === "step") await io.stdout(`[step] ${safe(event.step)}: ${event.state === "lost" ? "unclear" : event.state}${event.reason ? ` (${safe(event.reason)})` : ""}\n`);
+      else if (event.is === "step")
+        await io.stdout(`[step] ${safe(event.step)}: ${event.state === "lost" ? "unclear" : event.state}${event.reason ? ` (${safe([event.reason, event.words].filter(Boolean).join(": "))})` : ""}\n`);
       else if (event.is === "waiting") await io.stdout("[run] waiting for your decision in the app\n");
       else if (event.is === "gap") await io.stdout(`[log] ${safe(event.why)}\n`);
       else await io.stdout(`[run] ${event.state}\n`);
@@ -240,7 +248,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const where = await projectOf(client, about);
     const page = where.ok ? await client.call("run.list", where.value) : where;
     if (page.ok && page.value.next) await io.stderr(`Only the newest ${page.value.items.length} runs are shown.\n`);
-    return show(page.ok ? ok(page.value.items) : page, (runs) => runs.map((run) => `${run.id}  ${run.state}  ${run.name}`));
+    return show(page.ok ? ok(page.value.items) : page, (runs) => runs.map((run) => [run.id, run.state, run.title ?? run.name, whyFailed(run)].filter(Boolean).join("  ")));
   }
 
   if (command === "start") {

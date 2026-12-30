@@ -130,6 +130,16 @@ export const cases: Record<string, Case> = {
     );
     line.stop();
   },
+  async "a changed run may have a new name, so the Inbox is asked again"({ client, control, seen }) {
+    const view = client.watch("inbox.list", {});
+    const asked = async () => (await seen()).reads.filter((action) => action === "inbox.list").length;
+    await until(() => view.now().is !== "loading" && client.live.state.now() === "connected");
+    const before = await asked();
+    await control("tell", { is: "run", run: { id: uuid(1), pipeline: uuid(2) } });
+    await settle();
+    equal(await asked(), before + 1);
+    view.close();
+  },
   async "a break before the first event asks everything again"({ client, control, seen }) {
     const view = client.watch("project.list", {});
     const line = follow(client);

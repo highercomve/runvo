@@ -60,7 +60,7 @@ export type RunLine = {
   end?: c.Time;
   trust: c.Trust;
   waitingFor?: { id: c.RunId; name: string };
-  /** What tells this run from the others of its pipeline: the input `title`, or else the first text that was given. */
+  /** What tells this run from the others of its pipeline: the pipeline's own `title`, or else the input `title` or the first text that was given. */
   title?: string;
   progress: StepLine[];
 };
@@ -73,6 +73,8 @@ export type StepLine = {
   continuedAnyway?: true;
   fixResult?: true;
   reason?: string;
+  /** The last line of a script that failed, beside its reason. */
+  words?: string;
   doing?: { title: string; kind?: c.ActivityKind; at?: c.Time };
   begin?: c.Time;
   end?: c.Time;
@@ -89,6 +91,8 @@ export type StepView = {
   attempt?: c.AttemptId;
   state: c.AttemptState | "waiting";
   reason?: string;
+  /** The last line of a script that failed, beside its reason. */
+  words?: string;
   begin?: c.Time;
   end?: c.Time;
   tool?: { name: c.ToolName; login?: string };
@@ -177,6 +181,8 @@ export type StepGiven =
 export type Ask = {
   id: c.AskId;
   run?: c.RunId;
+  /** What the run is called in every list. */
+  runName?: string;
   step?: c.StepName;
   kind: c.AskKind;
   waitLeavesUnclear?: true;
