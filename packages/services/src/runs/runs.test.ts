@@ -841,6 +841,8 @@ test("a later script can require evidence from artifacts saved by earlier steps"
   await until("succeeded");
   const env = world.launched("verify")[0]?.spec.env;
   expect(env?.RUNVO_RUN_ID).toBe(run);
+  // Another step has the same variables in every run, so that a saved install fits the next one.
+  expect(world.launched("one")[0]?.spec.env).not.toHaveProperty("RUNVO_RUN_ID");
   const files: { step: string; name: string }[] = JSON.parse(env?.RUNVO_RUN_ARTIFACTS ?? "[]");
   expect(files.map(({ name }) => name).toSorted()).toEqual(names.toSorted());
   expect(new Set(files.map(({ step }) => step))).toEqual(new Set(["one"]));

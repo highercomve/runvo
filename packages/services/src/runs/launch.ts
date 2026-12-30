@@ -215,9 +215,12 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   if (!env.ok) return env;
   delete env.value.RUNVO_FAILED_SIBLINGS;
   if (step.type === "script") {
-    env.value.RUNVO_RUN_ID = run.id;
     const requested = env.value.RUNVO_ARTIFACT_STEPS;
-    if (requested) env.value.RUNVO_RUN_ARTIFACTS = JSON.stringify(savedArtifacts(tx, facts, requested));
+    if (requested) {
+      env.value.RUNVO_RUN_ARTIFACTS = JSON.stringify(savedArtifacts(tx, facts, requested));
+      // Only here: a value of its own in every run would make each saved install useless.
+      env.value.RUNVO_RUN_ID = run.id;
+    }
   }
   const { files, failed } = stepFiles(facts, step, checkoutFile);
   if (failed.length > 0) env.value.RUNVO_FAILED_SIBLINGS = failed.join(",");
