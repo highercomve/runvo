@@ -1355,3 +1355,60 @@ test.each([340, 432, 544])("a question chosen in the bar can be answered with %i
     { hasTouch: true, isMobile: true },
   ),
 );
+
+test.each([
+  [932, 430],
+  [1440, 440],
+  [390, 420],
+] as const)("the first press on Approve counts in a low view of %i by %i px", (width, height) =>
+  withChat(width, async (page, world) => {
+    const run = id<"run">().parse("01900000-0000-7000-8000-000000000021");
+    world.state.messages = [
+      { id: "message-0", at, from: "person", via: "app", state: "answered", parts: [{ is: "text", markdown: "Print it." }], reply: [{ is: "text", markdown: "It waits for you." }] },
+    ];
+    world.state.extras = {
+      runs: [
+        { id: run, name: "Guide", message: "message-0", state: "waiting", steps: [{ name: "print", state: "waiting_input" }] },
+        { id: id<"run">().parse("01900000-0000-7000-8000-000000000022"), name: "Map", message: "message-0", state: "running", steps: [{ name: "print", state: "running" }] },
+      ],
+      asks: [{ id: id<"ask">().parse("01900000-0000-7000-8000-000000000031"), kind: "approval", run, title: "Print it?", text: "Print the winter guide?", basis: "1" }],
+    };
+    await page.reload();
+    await page.setViewportSize({ width, height });
+    const approve = page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Approve" });
+    await approve.scrollIntoViewIfNeeded();
+    await approve.evaluate((node) => node.addEventListener("click", () => document.body.setAttribute("data-pressed", "")));
+    const place = await approve.boundingBox();
+    if (!place) throw new Error("Approve is missing.");
+    await page.mouse.move(place.x + place.width / 2, place.y + place.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(50);
+    await page.mouse.up();
+    expect(await page.evaluate(() => document.body.hasAttribute("data-pressed"))).toBe(true);
+  }),
+);
+
+test("the menu of runs closes with Escape and with the focus, wherever that goes", () =>
+  withChat(1440, async (page, world) => {
+    world.state.messages = [{ id: "message-0", at, from: "person", via: "app", state: "answered", parts: [{ is: "text", markdown: "Print it." }], reply: [{ is: "text", markdown: "It runs." }] }];
+    world.state.extras = {
+      runs: [1, 2].map((i) => ({
+        id: id<"run">().parse(`01900000-0000-7000-8000-00000000002${i}`),
+        name: `Guide ${i}`,
+        message: "message-0",
+        state: "running",
+        steps: [{ name: "print", state: "running" }],
+      })),
+    };
+    await page.reload();
+    const toggle = page.getByRole("region", { name: "Active runs" }).getByRole("button", { name: /2 runs/ });
+    await toggle.press("Enter");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+    await browser(page.getByRole("textbox", { name: "Message the main agent" })).toBeFocused();
+    await browser(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.press("Enter");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await browser(toggle).toHaveAttribute("aria-expanded", "false");
+    await browser(toggle).toBeFocused();
+  }));

@@ -193,6 +193,30 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
       watch.disconnect();
     };
   }, []);
+  /** In a very low view the rows above the messages step aside, see styles.css. */
+  const makeRoom = useCallback((on = true) => void page.current?.closest(".chat-shell")?.toggleAttribute("data-chat-room", on), []);
+  useEffect(() => {
+    let later: ReturnType<typeof setTimeout> | undefined;
+    const inside = (target: EventTarget | null) => target instanceof Element && !!target.closest(".chat-conversation");
+    const focus = ({ target }: FocusEvent) => {
+      clearTimeout(later);
+      if (!inside(target)) makeRoom(false);
+      // A field, or somebody who uses the keyboard. A button that was pressed changes nothing.
+      else if (target instanceof Element && target.matches(":focus-visible")) makeRoom();
+    };
+    // After the press: Safari's buttons don't take the focus, and nothing may move before the click.
+    const blur = () => {
+      clearTimeout(later);
+      later = setTimeout(() => !inside(document.activeElement) && makeRoom(false), 400);
+    };
+    document.addEventListener("focusin", focus);
+    document.addEventListener("focusout", blur);
+    return () => {
+      clearTimeout(later);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("focusout", blur);
+    };
+  }, [makeRoom]);
   const toEnd = () => {
     follow.current = true;
     lastBottom.current = undefined;
@@ -441,7 +465,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
                     {cardError}
                   </p>
                 ) : null}
-                <ChatRunBar active={transcript.active} />
+                <ChatRunBar active={transcript.active} makeRoom={makeRoom} />
                 <ChatBox client={client} id={conversation.id} onSend={toEnd} quota={quota} onOpen={onOpen} />
               </>
             ) : !id ? (

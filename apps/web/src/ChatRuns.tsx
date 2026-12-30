@@ -59,16 +59,20 @@ export function ChatRunLine({ run, asks, client, onRun }: { run: ChatRun; asks: 
 
 type Active = ReturnType<typeof chatTranscript>["active"];
 
-export function ChatRunBar({ active }: { active: Active }) {
+export function ChatRunBar({ active, makeRoom }: { active: Active; makeRoom(): void }) {
   const [open, setOpen] = useState(false);
   const bar = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!open) return;
-    const outside = (event: PointerEvent) => {
+    const outside = (event: Event) => {
       if (event.target instanceof Node && !bar.current?.contains(event.target)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside);
-    return () => document.removeEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+    };
   }, [open]);
   const first = active[0];
   if (!first) return null;
@@ -77,6 +81,7 @@ export function ChatRunBar({ active }: { active: Active }) {
     const target = ask ? document.getElementById(`ask-${ask.id}`) : line;
     if (!target) return;
     setOpen(false);
+    makeRoom();
     target.focus({ preventScroll: true });
     const log = target.closest(".chat-log");
     if (!log) return;
@@ -106,10 +111,8 @@ export function ChatRunBar({ active }: { active: Active }) {
         className="chat-run-button"
         aria-expanded={multiple ? open : undefined}
         aria-controls={multiple ? "chat-active-runs" : first.ask ? `ask-${first.ask.id}` : `chat-run-${first.run.id}`}
-        // The rows above step aside for the focus. That must not move the button away under the finger.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          event.currentTarget.focus({ preventScroll: true });
+        onClick={() => {
+          makeRoom();
           if (multiple) setOpen(!open);
           else jump(first);
         }}
