@@ -1,5 +1,6 @@
 import { type Action, type AgentEvent, type AskId, accessRules, type Caller, canChangeModel, id, notificationRules, ok, type RequestId, type Result, type RunId, reached, refuse } from "@runvo/core";
 import type { Row } from "@runvo/ports";
+import { openSecretCount } from "../chat/secrets";
 import type { Inbox, Make } from "../interfaces";
 import { askNotification } from "../notifications";
 import { telegramChange } from "../notifications/telegram/decisions";
@@ -178,7 +179,8 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
               .table("start_requests")
               .find({ state: "held" })
               .filter((row) => row.outside?.overflow && row.at + eventLifetime > clock.now() && (!project || tx.table("pipelines").get(row.pipeline)?.project === project)).length;
-          return { items, ...(last && { next: last }), ...(textReviews?.length && { textReviews }), ...(outsideOverflow && { outsideOverflow }) };
+          const openSecretRequests = textReviews && !project ? openSecretCount(tx, undefined, clock.now()) : 0;
+          return { items, ...(last && { next: last }), ...(textReviews?.length && { textReviews }), ...(outsideOverflow && { outsideOverflow }), ...(openSecretRequests && { openSecretRequests }) };
         }),
       );
     },

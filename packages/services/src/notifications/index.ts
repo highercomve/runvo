@@ -6,9 +6,9 @@ import { ownerOf } from "../people";
 import { unfinished } from "../projects";
 import { causeOf, runEnding } from "../runs/ending";
 import { projectNotices } from "./project";
-import { privateRun, telegramAsk, visibleTelegramText } from "./telegram/messages";
+import { privateRun, telegramAsk, telegramSecret, visibleTelegramText } from "./telegram/messages";
 import { telegramSettings } from "./telegram/settings";
-import { runWebhook, webhookHandlers } from "./webhooks";
+import { runWebhook, secretWebhook, webhookHandlers } from "./webhooks";
 
 const KEY = "push_vapid";
 const DEVICES = 8;
@@ -28,7 +28,20 @@ function savedKey(tx: ReadTx): Key | undefined {
 }
 const onDevice = (tx: ReadTx, user: UserId, device: string) => tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
 
-const itemId = (item: PushItem) => ("ask" in item ? item.ask : "failed" in item ? item.failed : "ended" in item ? item.ended : "backup" in item ? item.backup : "chat" in item ? item.chat : item.test);
+const itemId = (item: PushItem) =>
+  "ask" in item
+    ? item.ask
+    : "failed" in item
+      ? item.failed
+      : "ended" in item
+        ? item.ended
+        : "backup" in item
+          ? item.backup
+          : "chat" in item
+            ? item.chat
+            : "secretRequest" in item
+              ? item.secretRequest
+              : item.test;
 
 function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushItem) {
   const batches = tx.table("push_batches");
@@ -63,6 +76,13 @@ export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Ro
 export function chatNotification(tx: Tx, clock: Clock, user: UserId, card: Row<"chat_cards">["id"], conversation: Row<"conversations">["id"]) {
   if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
   enqueue(tx, clock, user + "/chat/" + conversation, { user }, { chat: card });
+}
+
+export function secretNotification(tx: Tx, clock: Clock, user: UserId, card: Row<"chat_secrets">) {
+  if (standby(tx)) return;
+  if (tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) enqueue(tx, clock, user + "/chat-secret/" + (card.conversation ?? "inbox"), { user }, { secretRequest: card.id });
+  telegramSecret(tx, clock, card);
+  secretWebhook(tx, clock, card);
 }
 
 export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
@@ -179,6 +199,10 @@ function whyFailed(tx: ReadTx, vault: Vault | undefined, run: Row<"runs">): { wh
 
 function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
   const items = active.items.flatMap<PushNotice>((item) => {
+    if ("secretRequest" in item) {
+      const card = tx.table("chat_secrets").get(item.secretRequest);
+      return card?.state === "open" && card.at + 86_400_000 > now ? [card.conversation ? { kind: "chat", conversation: card.conversation, secret: true } : { kind: "secret_inbox" }] : [];
+    }
     if ("chat" in item) {
       const card = tx.table("chat_cards").get(item.chat);
       return card?.state === "open" && card.at + 24 * 60 * 60_000 > now ? [{ kind: "chat", conversation: card.conversation }] : [];

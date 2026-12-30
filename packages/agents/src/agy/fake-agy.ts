@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { linesOf, parse } from "../claude/messages";
-import { fakeMcp, mcpCommand } from "../fake-mcp";
+import { fakeMcp, mcpCommand, printSecretFile } from "../fake-mcp";
 
 const home = process.env.RUNVO_FAKE_HOME ?? process.env.HOME ?? "/tmp";
 const folder = join(home, ".gemini/antigravity-cli/conversations");
@@ -122,7 +122,9 @@ const steps: Record<string, (rest: string) => unknown> = {
       name = `mcp_runvo_${input.name}`;
       tell({ sessionUpdate: "tool_call", toolCallId, name, args: input.arguments, status: "in_progress" });
     });
-    tell({ sessionUpdate: "tool_call_update", toolCallId, name, status: "completed", rawOutput: result });
+    const printed = printSecretFile(json, result);
+    if (printed) saveCall(toolCallId, 6, printed);
+    tell({ sessionUpdate: "tool_call_update", toolCallId, name, status: "completed", rawOutput: printed ?? result });
   },
   /** Its own question tool: only text, and the turn is over. */
   question: () => {

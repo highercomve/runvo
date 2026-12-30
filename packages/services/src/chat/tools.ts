@@ -28,6 +28,7 @@ import { resolveWorkspace } from "../starts/request";
 import { globalPaused, pausedIn } from "../system";
 import { basisOf } from "./basis";
 import { operations } from "./operations";
+import type { chatSecrets, SecretHandoff } from "./secrets";
 import { chatChanged, hideIn, wakeChat } from "./state";
 
 type Card = Row<"chat_cards">;
@@ -271,7 +272,7 @@ function cap(text: string, offset: number, more: string) {
   return text.length <= size && offset === 0 ? text : JSON.stringify({ text: text.slice(offset, end), ...(end < text.length && { nextOffset: end, next: more }) });
 }
 
-export function chatTools(ports: Ports, all: () => Services) {
+export function chatTools(ports: Ports, all: () => Services, secrets: ReturnType<typeof chatSecrets>) {
   const { store, clock, vault } = ports;
   const executing = new Set<ProposalId>();
   const current = (tx: ReadTx, conversation: ConversationId, message: string) => {
@@ -464,7 +465,7 @@ export function chatTools(ports: Ports, all: () => Services) {
     return all().door.handle(asVisitor(caller), operation, input);
   }
 
-  async function call(conversation: ConversationId, message: string, delivery: string, name: string, args: unknown, wanted: () => boolean): Promise<Result<unknown>> {
+  async function call(conversation: ConversationId, message: string, delivery: string, name: string, args: unknown, wanted: () => boolean, give: SecretHandoff): Promise<Result<unknown>> {
     if (!wanted()) return stopped();
     const now = clock.now();
     const rate = store.change((tx) => {
@@ -476,6 +477,7 @@ export function chatTools(ports: Ports, all: () => Services) {
       return ok(null);
     });
     if (!rate.ok) return rate;
+    if (name === "request_secret") return secrets.request(conversation, message, delivery, args, wanted, give);
     const owner = store.read(ownerOf);
     if (!owner) return stopped();
     const caller: Caller = { actor: { service: "main_agent", id: conversation, setUpBy: owner.id }, entry: "main_agent" };

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { compileSecretMask, secretForms } from "@runvo/core";
 import { makeMask } from "./mask";
 
 test("raw, JSON, base64, base64url, hex, URL and compact forms are hidden", () => {
@@ -100,4 +101,21 @@ test("a short secret that is printed very often costs no more than its text", ()
   while (stream.take() === "**** ".repeat(200)) taken++;
   expect(taken).toBe(3000);
   expect(performance.now() - begin).toBeLessThan(2000);
+});
+
+test("vault JSON masks extracted fields and their encoded forms", () => {
+  const token = `fixture+" ${crypto.randomUUID()}`;
+  const code = 42_764_913;
+  const mask = makeMask([JSON.stringify({ TOKEN: token, CODE: code })]);
+  const forms = [token, encodeURIComponent(token), Buffer.from(token).toString("base64"), String(code)];
+  for (const form of forms) expect(mask.text(form)).toBe("*".repeat(form.length));
+});
+
+test("separate completed chunks hide both halves of a printed value", () => {
+  const value = `fixture+${crypto.randomUUID()}`;
+  const print = compileSecretMask(secretForms([value])).fragments();
+  const left = value.slice(0, 12);
+  const right = value.slice(12);
+  expect(print(`First ${left}\n`)).toBe(`First ${"*".repeat(left.length)}\n`);
+  expect(print(`${right} after!`)).toBe(`${"*".repeat(right.length)} after!`);
 });

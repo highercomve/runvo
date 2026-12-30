@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { linesOf, parse } from "../claude/messages";
-import { fakeMcp, mcpCommand } from "../fake-mcp";
+import { fakeMcp, mcpCommand, printSecretFile } from "../fake-mcp";
 
 const home = process.env.RUNVO_FAKE_HOME ?? process.env.CODEX_HOME ?? "";
 const session = "0198ab00-0123-7000-8000-0123456789ab";
@@ -88,7 +88,9 @@ for await (const line of linesOf(Bun.stdin.stream())) {
         notify("item/started", { turnId, item });
       });
       notify("item/completed", { turnId, item: { ...item, status: "completed", result } });
-      end("Done");
+      const printed = printSecretFile(text.slice(4), result);
+      if (printed) record({ type: "item_completed", turn_id: turnId, item: { type: "AgentMessage", text: printed } });
+      end(printed ?? "Done");
       continue;
     }
     switch (text) {

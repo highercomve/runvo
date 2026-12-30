@@ -110,6 +110,10 @@ export function stoppingChat(tx: Tx, clock: Clock, row: Row<"conversations">, pr
   for (const message of messages.find({ conversation: id, state: "waiting" })) messages.replace(message, { ...message, state: "not_sent" });
   const cards = tx.table("chat_cards");
   for (const card of cards.find({ conversation: id, state: "open" })) cards.replace(card, { ...card, state: "expired" });
+  const secrets = tx.table("chat_secrets");
+  for (const card of secrets.find({ conversation: id })) {
+    if (card.state === "open" || card.state === "pending") secrets.replace(card, { ...card, state: card.state === "open" ? "expired" : "again" });
+  }
   tx.table("conversations").replace(row, { ...row, stopMark: clock.newId(), ...(box && { box: { ...box, stop: true } }) });
   if (box) {
     const active = box.message && messages.get(box.message);
@@ -153,6 +157,7 @@ export function deleteChat(tx: Tx, clock: Clock, row: Row<"conversations">) {
   const rows = tx.table("conversations");
   const current = rows.get(row.id);
   if (current) rows.replace(current, { ...current, deleted: true });
+  for (const { id } of tx.table("chat_secrets").find({ conversation: row.id })) tx.table("chat_secrets").remove(id);
   for (const { id } of tx.table("chat_cards").find({ conversation: row.id })) tx.table("chat_cards").remove(id);
   for (const message of tx.table("chat_messages").find({ conversation: row.id })) {
     dropContext(tx, clock, message);
@@ -172,6 +177,8 @@ export function ageChat(tx: Tx, clock: Clock) {
   const cutoff = clock.now() - CHAT_HISTORY;
   const conversations = tx.table("conversations");
   const messages = tx.table("chat_messages");
+  const secrets = tx.table("chat_secrets");
+  for (const row of secrets.find()) if (row.at <= cutoff) secrets.remove(row.id);
   for (const row of messages.find()) {
     if (row.at > cutoff) continue;
     dropFiles(tx, filesOf(tx, row));

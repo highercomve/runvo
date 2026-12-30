@@ -1,3 +1,4 @@
+import { SECRET_CHAT_NOTICE, SECRET_INBOX_NOTICE } from "@runvo/core";
 import type { Telegram, TelegramButton, TelegramResult, TelegramUpdate } from "@runvo/ports";
 
 function record(value: unknown): Record<string, unknown> {
@@ -20,13 +21,15 @@ function readUpdate(value: unknown): TelegramUpdate[] {
   const text = string(message.text);
   const quoted = record(message.reply_to_message);
   const replyTo = integer(quoted.message_id);
-  const replyRef = record(quoted.from).is_bot === true ? /\nReply reference: ([\w-]+\/[a-f0-9]{16})$/.exec(string(quoted.text) ?? "")?.[1] : undefined;
+  const quotedBot = record(quoted.from).is_bot === true;
+  const secretReply = quotedBot && [SECRET_CHAT_NOTICE, SECRET_INBOX_NOTICE].some((notice) => string(quoted.text)?.startsWith(notice));
+  const replyRef = quotedBot ? /\nReply reference: ([\w-]+\/[a-f0-9]{16})$/.exec(string(quoted.text) ?? "")?.[1] : undefined;
   const callbackId = string(callback.id);
   const data = string(callback.data);
   const messageId = integer(message.message_id);
   const direct = { account: String(account), name };
   if (update.callback_query) return [{ id, ...(callbackId && data && messageId !== undefined && { direct: { ...direct, callback: { id: callbackId, data, message: messageId } } }) }];
-  return [{ id, direct: { ...direct, text, replyTo, ...(replyRef && { replyRef }) } }];
+  return [{ id, direct: { ...direct, text, replyTo, ...(secretReply && { secretReply: true }), ...(replyRef && { replyRef }) } }];
 }
 
 const keyboard = (buttons: TelegramButton[]) => ({ inline_keyboard: buttons.map(({ label, id }) => [{ text: label, callback_data: id }]) });

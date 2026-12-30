@@ -1,6 +1,8 @@
 import type { AskId, ConversationId, ProjectId, ProposalId, RunId, Time } from "./base";
 
 export type AskKind = "approval" | "question" | "permission" | "work_limit" | "finish" | "knowledge" | "start" | "sign_in" | "quota_switch" | "model_pick" | "tool_busy" | "unclear";
+export const SECRET_INBOX_NOTICE = "A program needs a secret.";
+export const SECRET_CHAT_NOTICE = "The main agent needs a secret.";
 export type PushSubscription = { endpoint: string; p256dh: string; auth: string };
 export type PushMessage = { title: string; body: string; path: string; tag: string };
 export type PushNotice =
@@ -9,8 +11,9 @@ export type PushNotice =
   | { kind: "ending"; ending: WebhookEnding; run: RunId; why?: string }
   | { kind: "test" }
   | { kind: "backup"; text: string }
-  | { kind: "chat"; conversation: ConversationId };
-export type PushItem = { ask: AskId } | { failed: RunId } | { ended: RunId; ending: WebhookEnding } | { test: string } | { backup: string } | { chat: ProposalId };
+  | { kind: "chat"; conversation: ConversationId; secret?: true }
+  | { kind: "secret_inbox" };
+export type PushItem = { ask: AskId } | { failed: RunId } | { ended: RunId; ending: WebhookEnding } | { test: string } | { backup: string } | { chat: ProposalId } | { secretRequest: string };
 export type PushDelivery = { tag: string; items: PushItem[]; devices: string[]; failures: number };
 export type PushQueue = { pending: PushItem[]; nextAt: Time; active?: PushDelivery };
 
@@ -25,21 +28,24 @@ export type WebhookView = {
   ownNetwork: boolean;
   sign: boolean;
   waits: boolean;
+  chatSecrets?: boolean;
   pipelines: import("./base").PipelineId[] | "all";
   endings: WebhookEnding[];
   on: boolean;
   last?: WebhookResult;
 };
 
-export type WebhookMessage = {
-  id: string;
-  event: "run_ended" | "run_waits" | "test";
-  run: RunId | null;
-  pipeline: string | null;
-  project: string;
-  state: WebhookEnding | "waiting" | "test";
-  at: Time;
-};
+export type WebhookMessage =
+  | {
+      id: string;
+      event: "run_ended" | "run_waits" | "test";
+      run: RunId | null;
+      pipeline: string | null;
+      project: string;
+      state: WebhookEnding | "waiting" | "test";
+      at: Time;
+    }
+  | { id: string; event: "chat_needs_secret"; path: string; text: string; at: Time; state: "waiting" };
 
 export const telegramNotices = ["failed", "unclear", "waiting", "succeeded"] as const;
 export type TelegramNotice = (typeof telegramNotices)[number];

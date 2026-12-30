@@ -12,7 +12,11 @@ function answerOf(message: unknown) {
   const answer = message.answer;
   if (typeof answer !== "object" || answer === null || !("id" in answer) || typeof answer.id !== "string" || !("done" in answer)) throw unavailable();
   if (answer.done === true) return { id: answer.id, value: { done: true } satisfies ShimAnswer };
-  if (answer.done === false && "why" in answer && (answer.why === "too_late" || answer.why === "turn_active" || answer.why === "newer_turn" || answer.why === "no_picture")) {
+  if (
+    answer.done === false &&
+    "why" in answer &&
+    (answer.why === "too_late" || answer.why === "turn_active" || answer.why === "newer_turn" || answer.why === "no_picture" || answer.why === "no_secret")
+  ) {
     const value: ShimAnswer = { done: false, why: answer.why };
     return { id: answer.id, value };
   }
@@ -155,11 +159,12 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
     knowledge(handle) {
       knowledge = handle;
     },
-    async send(command) {
+    async send(command, beforeWrite) {
       if (ended) throw unavailable();
       if (!reading) throw new Error("Read agent events before sending a command.");
       const pending = answers.get(command.id);
       if (pending) return pending.promise;
+      beforeWrite?.();
       const answer = Promise.withResolvers<ShimAnswer>();
       answers.set(command.id, answer);
       socket.write(`${JSON.stringify(command)}\n`);

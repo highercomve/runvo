@@ -273,6 +273,37 @@ export async function world(pages: string) {
         },
       });
       tx.table("chat_cards").add({ ...card, id: next<"proposal">(), delivery: "watch", state: "done", operation: "run.inspect", run: waiting.run });
+      const secretsChat = next<"conversation">();
+      tx.table("conversations").add({ id: secretsChat, request: "secret-pictures", title: "Connect the guide repository", at: now });
+      const secretMessage = clock.newId();
+      tx.table("chat_messages").add({
+        id: secretMessage,
+        conversation: secretsChat,
+        request: secretMessage,
+        order: secretMessage,
+        text: "Check the open issues in the guide repository.",
+        via: "app",
+        at: now,
+        state: "answered",
+        answer: "Could you give me a repository token?",
+      });
+      tx.table("chat_secrets").add({
+        id: clock.newId(),
+        conversation: secretsChat,
+        message: secretMessage,
+        state: "open",
+        at: now,
+        requester: "claude",
+        request: {
+          purpose: "Read open issues in the guide repository.",
+          destination: { mode: "once" },
+          link: "https://github.com/settings/personal-access-tokens",
+          fields: [
+            { name: "GITHUB_TOKEN", label: "GitHub token", secret: true, optional: false },
+            { name: "EMAIL", label: "Account email", secret: false, optional: true },
+          ],
+        },
+      });
       const note = (item: typeof knowledge, kind: "lesson" | "idea", title: string, body: string) => {
         tx.table("knowledge_items").add({ id: item, project_id: project, kind, state: kind === "lesson" ? "in_use" : "suggested", version: 1, created_at: now });
         tx.table("knowledge_versions").add({ id: `${item}/1`, item_id: item, version: 1, title, body, applies_when: "When preparing a new print edition", actor: by, created_at: now });
@@ -314,7 +345,7 @@ export async function world(pages: string) {
         purpose: "Check the trail guide before printing.",
         definition: { cli: "codex", instructions: "Check distances and captions." },
       });
-      return { chat, cardsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
+      return { chat, cardsChat, secretsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
     });
     const artifact = async (name: string, bytes: Uint8Array) => {
       const file = next<"file">();

@@ -1,6 +1,6 @@
 // For tests: one execution's folders with the shim in it (lab.ts), and the server's end of the line.
 import { afterEach, setDefaultTimeout } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,9 @@ type Command = ShimCommand extends infer One ? (One extends ShimCommand ? Omit<O
 
 /** One execution's folders, and the shim in it. */
 export function lab(more: Partial<ShimStart> = {}) {
-  const folder = mkdtempSync(join(tmpdir(), "runvo-shim-"));
+  const temporary = tmpdir();
+  const base = more.main && statfsSync(temporary).type !== 0x01021994 ? "/dev/shm" : temporary;
+  const folder = mkdtempSync(join(base, "runvo-shim-"));
   for (const name of ["shim", "workspace", "home"]) mkdirSync(join(folder, name));
   writeFileSync(join(folder, "shim", "token"), `${token}\n`);
   writeFileSync(join(folder, "shim", "start.json"), JSON.stringify({ execution: Bun.randomUUIDv7(), agent: "claude", permissions: "allow", callLimit: 100, seconds: 60, env: {}, ...more }));
@@ -127,7 +129,7 @@ export async function line(folder: string, after = 0, hello: object = { token, a
     async ask(command: Command, id?: string) {
       const known = id ? (answers.get(id)?.length ?? 0) : 0;
       const sent = send(command, id);
-      await until(`an answer to ${JSON.stringify(command)}`, () => (answers.get(sent)?.length ?? 0) > known);
+      await until(`an answer to ${command.do}`, () => (answers.get(sent)?.length ?? 0) > known);
       return answers.get(sent)?.at(-1);
     },
   };

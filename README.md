@@ -300,6 +300,14 @@ Ask about failed runs, start a pipeline, or ask the agent to draft pipeline YAML
 
 When the agent asks a question, choose an answer or enter your own. Use number keys to select choices. On a focused choice, Enter selects it. Use **Next question** or **Send answers** to continue. You can also reply in the message box.
 
+**Secrets:** use the key beside the paperclip, or answer a **Secret request** card from Claude, Codex or Antigravity. Enter values in the protected fields and choose **Give it** or **No**. Chat can offer to move a detected token or password out of the message box.
+
+- **Use once here** gives the agent file paths for the current turn or the next one. The files live in container memory and expire when the turn ends, when you stop it, or after 15 minutes. Runvo masks known values in the output it records. A value the agent prints can reach its provider. The CLI session stays in container memory. After a turn with a temporary secret, the container closes. The next turn starts from Runvo’s masked conversation record.
+- **Save in Runvo** stores the value in the selected project's vault and tells the agent only the name. The card marks replacements. If there are several fields, the saved secret is a JSON object keyed by field name.
+- The agent waits up to five minutes. An open card expires after 24 hours. If a temporary answer is lost, the card says **Ask again**. Give answers in Runvo. Telegram, Slack and email cannot receive them.
+- To send these notices to a webhook, enable **Also for secret requests in Chat or the Inbox** on its address. The message gives a link to Runvo.
+- From `runvo mcp`, a **Use everything** key can call `request_secret` to ask you to save a new credential in the Inbox. The program gets the saved name after you approve it. The tool waits up to 50 seconds. If it returns an open request, use `get_secret_request` with the returned ID or retry with the original `requestId`.
+
 **Model:** press the model beside **Send** to choose another agent, model or effort for this conversation. It counts from your next message. Another model of the same agent goes on in the same session. Another agent begins a new session with the record of the conversation. **Use for new conversations** also changes the choice on the Agents page.
 
 **Attachments:** use the paperclip, paste, or drop files on the conversation. On a phone you can also take a picture. A message can have 20 files, together up to 100 MB: pictures (PNG, JPEG, GIF, WebP) up to 10 MB each, other files up to 50 MB. The agent finds them in its folder under `attachments/` and sees pictures directly. Only you can open them, after signing in. They are part of backups and are removed with their message, with the conversation or after 90 days; files that you never send are removed after 24 hours.

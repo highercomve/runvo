@@ -5,6 +5,7 @@ import { explainerMask } from "../connections";
 import type { Chat, Make } from "../interfaces";
 import { globalPaused } from "../system";
 import { chatFiles, dropContext, dropFiles, filesOf, fileView, freeFiles, takeFiles, unsentFiles } from "./files";
+import { chatSecrets, openSecretCount } from "./secrets";
 import {
   CHAT_HISTORY,
   chatChanged,
@@ -55,7 +56,8 @@ function turnTimes({ began, ended, state, activities = [] }: Row<"chat_messages"
 
 export const makeChat: Make<Chat> = (ports, all) => {
   const { store, clock, backend, agents, vault } = ports;
-  const tools = chatTools(ports, all);
+  const secrets = chatSecrets(ports);
+  const tools = chatTools(ports, all, secrets);
   const cutoff = () => clock.now() - CHAT_HISTORY;
   /** A title comes from the first message, which can hold what became a known secret later. It may be cut within one. */
   const view = (tx: ReadTx, { id, title, at, choice, lastAgent }: Row<"conversations">): Conversation => ({
@@ -64,7 +66,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
     at,
     agent: lastAgent ?? choice?.agent,
     kind: "normal",
-    openCards: openCards(tx, id, clock.now()),
+    openCards: openCards(tx, id, clock.now()) + openSecretCount(tx, id, clock.now()),
   });
   const show = (tx: ReadTx, row: Row<"chat_messages">, hide = explainerMask(tx, vault)): Message => ({
     id: row.id,
@@ -98,7 +100,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
   };
   const open = (tx: ReadTx, row: Row<"conversations">, hide = explainerMask(tx, vault), withCards = true): OpenConversation => ({
     ...view(tx, row),
-    ...(withCards && { ...chatCards(tx, row.id, clock.now()), withoutAsking: row.withoutAsking === true }),
+    ...(withCards && { ...chatCards(tx, row.id, clock.now()), secretCards: secrets.view(tx, row.id), withoutAsking: row.withoutAsking === true }),
     crowded: crowded(tx, row),
     messages: withCards
       ? tx
@@ -123,20 +125,18 @@ export const makeChat: Make<Chat> = (ports, all) => {
   };
   const working = new Set<ConversationId>();
   const files = chatFiles(ports);
-  const { work, recover } = mainWork(ports, files, tools);
+  const { work, recover } = mainWork(ports, files, tools, secrets);
   return {
+    ...secrets.handlers,
     openCount() {
       return store.read((tx) => {
-        const ids = new Set(
-          tx
-            .table("chat_cards")
-            .find()
-            .map(({ conversation }) => conversation),
-        );
         return tx
           .table("conversations")
           .find()
-          .reduce((count, row) => (!row.deleted && row.at > cutoff() && ids.has(row.id) ? count + openCards(tx, row.id, clock.now()) : count), 0);
+          .reduce(
+            (count, row) => (!row.deleted && row.at > cutoff() ? count + openCards(tx, row.id, clock.now()) + openSecretCount(tx, row.id, clock.now()) : count),
+            openSecretCount(tx, undefined, clock.now()),
+          );
       });
     },
     async work(id, allowed) {
@@ -159,7 +159,10 @@ export const makeChat: Make<Chat> = (ports, all) => {
       return tx
         .table("conversations")
         .find()
-        .flatMap((row) => stoppingChat(tx, clock, row, "Everything was stopped.") ?? []);
+        .flatMap((row) => {
+          secrets.forget(tx, row.id);
+          return stoppingChat(tx, clock, row, "Everything was stopped.") ?? [];
+        });
     },
     async rest() {
       const idle = store.change((tx) =>
@@ -399,6 +402,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
       const result = store.change((tx) => {
         const row = tx.table("conversations").get(id);
         if (!row || row.deleted) return missing();
+        secrets.forget(tx, row.id);
         stoppingChat(tx, clock, row);
         return ok(null);
       });
@@ -408,7 +412,10 @@ export const makeChat: Make<Chat> = (ports, all) => {
     async "chat.delete"(_who, { id }) {
       return store.change((tx) => {
         const row = tx.table("conversations").get(id);
-        if (row && !row.deleted) deleteChat(tx, clock, row);
+        if (row && !row.deleted) {
+          secrets.forget(tx, id);
+          deleteChat(tx, clock, row);
+        }
         return ok(null);
       });
     },

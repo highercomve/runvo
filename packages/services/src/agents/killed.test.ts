@@ -1,7 +1,7 @@
 // The server is killed after every single transaction, and before and after every request to the runner, while an agent works.
 // Whatever the moment: the step ends as plan/model/agent.model.ts says, and the agent hears everything exactly once.
 import { expect, test } from "bun:test";
-import type { AgentCommand, Attempt, RunFacts, RunId } from "@runvo/core";
+import type { Attempt, RunFacts, RunId } from "@runvo/core";
 import { askIdOf, type Turn } from "@runvo/fakes";
 import type { Services } from "../interfaces";
 import { addOwner, agent, makeWorld, pipeline, request, savePipeline, who } from "../runs/world.test";
@@ -71,7 +71,7 @@ async function tell(story: Story, kills: (life: number) => number): Promise<{ po
   if (story.output !== undefined) expect(last(facts)?.output).toBe(story.output);
   const open = world.store.read((tx) => tx.table("asks").find({ state: "open" }));
   expect(open.map((ask) => ask.text)).toEqual([]);
-  const sent = [...world.runner.shims.values()].flatMap((shim) => shim.commands.map((command: AgentCommand) => command.id));
+  const sent = [...world.runner.shims.values()].flatMap((shim) => shim.commands.map((command) => command.id));
   expect(new Set(sent).size).toBe(sent.length);
   // Only the newest container's files are kept, and only as long as Resume needs them.
   const kept = [...world.runner.executions.values()].filter((entry) => entry.files === "copy");

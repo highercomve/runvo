@@ -1,6 +1,6 @@
 import type { ConnectionView, SecretView } from "@runvo/api";
-import { maskToolTokens, ok, type ProjectId, type RunId, refuse, type SecretId, toolTokenStream } from "@runvo/core";
-import type { Mask, ReadTx, Row, Tx, Vault } from "@runvo/ports";
+import { type Caller, maskToolTokens, ok, type ProjectId, type RunId, refuse, type SecretId, toolTokenStream } from "@runvo/core";
+import type { Clock, Mask, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import type { Connections, Make } from "../interfaces";
 import { textRetentionEnded } from "../retention/age";
 
@@ -215,6 +215,32 @@ function addressOf(input: unknown): string | undefined {
   }
 }
 
+export const secretRevision = (row: Pick<Row<"secrets">, "id" | "version"> | undefined) => row && `${row.id}/${row.version}`;
+
+export function saveSecret(tx: Tx, clock: Clock, vault: Vault | undefined, who: Caller, input: { project?: ProjectId; name: string; value: string }, replaces?: { basis?: string }) {
+  if (!vault) return refuse("unavailable", "Secrets are unavailable. Check the master key.");
+  if (!VALID_NAME.test(input.name) || RESERVED.test(input.name)) return refuse("invalid", "Use capital letters, numbers and underscores. This name is reserved.");
+  if (input.value.length < 4) return refuse("invalid", "A secret must have at least 4 characters so it can be hidden in logs.");
+  if (new TextEncoder().encode(input.value).length > 65_536) return refuse("invalid", "A secret must be 64 KB or less.");
+  if (input.project && !tx.table("projects").get(input.project)) return refuse("not_found", "There is no such project.");
+  const before = tx
+    .table("secrets")
+    .find({ name: input.name, ...(input.project && { project: input.project }) })
+    .find((row) => row.project === input.project && row.removedAt === undefined);
+  if (replaces && replaces.basis !== secretRevision(before)) return refuse("changed_meanwhile", "The saved secret changed. Review the replacement before giving it.");
+  const id = before?.id ?? (clock.newId() as SecretId);
+  const version = (before?.version ?? 0) + 1;
+  const sealed = vault.seal(input.value, id, version);
+  const row: Row<"secrets"> = before
+    ? { ...before, version, sealed, old: [...before.old, { version: before.version, sealed: before.sealed }], on: true, problem: undefined, replacedAt: clock.now() }
+    : { id, ...(input.project && { project: input.project }), name: input.name, version, sealed, old: [], on: true, createdAt: clock.now(), createdBy: who.actor };
+  if (before) tx.table("secrets").replace(before, row);
+  else tx.table("secrets").add(row);
+  pruneOldSecrets(tx, clock.now());
+  tx.events.add({ at: clock.now(), about: { ...(input.project && { project: input.project }) }, is: "connections", data: null });
+  return ok(view(tx, row));
+}
+
 export const makeConnections: Make<Connections> = ({ store, clock, vault }) => ({
   async "connection.list"() {
     return ok(
@@ -372,28 +398,7 @@ export const makeConnections: Make<Connections> = ({ store, clock, vault }) => (
     );
   },
   async "secret.save"(who, input) {
-    if (!vault) return refuse("unavailable", "Secrets are unavailable. Check the master key.");
-    if (!VALID_NAME.test(input.name) || RESERVED.test(input.name)) return refuse("invalid", "Use capital letters, numbers and underscores. This name is reserved.");
-    if (input.value.length < 4) return refuse("invalid", "A secret must have at least 4 characters so it can be hidden in logs.");
-    if (new TextEncoder().encode(input.value).length > 65_536) return refuse("invalid", "A secret must be 64 KB or less.");
-    return store.change((tx) => {
-      if (input.project && !tx.table("projects").get(input.project)) return refuse("not_found", "There is no such project.");
-      const before = tx
-        .table("secrets")
-        .find({ name: input.name, ...(input.project && { project: input.project }) })
-        .find((row) => row.project === input.project && row.removedAt === undefined);
-      const id = before?.id ?? (clock.newId() as SecretId);
-      const version = (before?.version ?? 0) + 1;
-      const sealed = vault.seal(input.value, id, version);
-      const row: Row<"secrets"> = before
-        ? { ...before, version, sealed, old: [...before.old, { version: before.version, sealed: before.sealed }], on: true, problem: undefined, replacedAt: clock.now() }
-        : { id, ...(input.project && { project: input.project }), name: input.name, version, sealed, old: [], on: true, createdAt: clock.now(), createdBy: who.actor };
-      if (before) tx.table("secrets").replace(before, row);
-      else tx.table("secrets").add(row);
-      pruneOldSecrets(tx, clock.now());
-      tx.events.add({ at: clock.now(), about: { ...(input.project && { project: input.project }) }, is: "connections", data: null });
-      return ok(view(tx, row));
-    });
+    return store.change((tx) => saveSecret(tx, clock, vault, who, input));
   },
   async "secret.switch"(_who, input) {
     return store.change((tx) => {

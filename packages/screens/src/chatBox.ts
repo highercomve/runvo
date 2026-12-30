@@ -3,6 +3,7 @@ import type { Client, Loaded } from "@runvo/client";
 import { type ConversationId, chatFileProblem, type FileId, type ModelChoice, ok, type Problem, type Result, refuse, utf8Length } from "@runvo/core";
 import { box } from "./box";
 import { chatPreferenceKey, chatStatus } from "./chat";
+import { draftWithoutSecrets } from "./chatSecrets";
 import type { BoxFile, ChatBoxScreen, Device, MenuAgent, NewFile } from "./interfaces";
 
 const LONG_PASTE = 5000;
@@ -127,7 +128,15 @@ export function openChatBox(
   const state = box(read());
   const update = () => state.set(read());
   function save() {
-    const kept: Draft = { text, files: files.map(({ key, id, name, size, picture, state }) => ({ key, id, name, size, picture, state })), sending, editing, opening, draftId, selection };
+    const kept: Draft = {
+      text: draftWithoutSecrets(text),
+      files: files.map(({ key, id, name, size, picture, state }) => ({ key, id, name, size, picture, state })),
+      sending: sending && draftWithoutSecrets(sending.text) === sending.text ? sending : undefined,
+      editing,
+      opening,
+      draftId,
+      selection,
+    };
     remember.set(name, text || files.length || sending || editing || selection ? JSON.stringify(kept) : "");
     update();
   }
@@ -388,6 +397,7 @@ export function openChatBox(
       if (paste && !text.includes(paste)) paste = "";
       save();
     },
+    secretConversation: () => (id ? Promise.resolve(id) : ensureDraft()),
     pasted(value) {
       paste = value.length > LONG_PASTE ? value.replace(/\r\n?/g, "\n") : "";
       update();

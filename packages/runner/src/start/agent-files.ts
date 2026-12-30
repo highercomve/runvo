@@ -223,6 +223,7 @@ export function agentFiles(settings: RunnerSettings) {
       for (const name of isolatedLogin ? [] : layout.private) {
         // Docker must not resolve a symlink supplied by a sign-in CLI at a mount target.
         await checkTarget(name);
+        if (spec.kind === "main_agent") continue;
         const parts = name.split("/");
         const leaf = parts.pop();
         if (!leaf) throw new Error("A private folder has no name.");
@@ -240,7 +241,12 @@ export function agentFiles(settings: RunnerSettings) {
       const env: Record<string, string> = { ...spec.env, ...stepEnvironment, ...Object.fromEntries(spec.secrets.map(({ as, value }) => [as, value])), ...toolEnv };
       if (spec.tools.some(({ tool }) => tool === "glab")) delete env.NO_PROMPT;
       const toolPath = spec.tools.some(({ definition }) => definition) ? toolEnv?.PATH : undefined;
-      await save(join(root, SHIM_FILES.start), JSON.stringify({ ...spec.agent, execution: spec.execution, seconds: spec.limits.seconds, env, toolPath }), serverGroup);
+      const agent = { ...spec.agent };
+      if (spec.kind === "main_agent") {
+        delete agent.session;
+        delete agent.sessionCheck;
+      }
+      await save(join(root, SHIM_FILES.start), JSON.stringify({ ...agent, execution: spec.execution, seconds: spec.limits.seconds, env, toolPath }), serverGroup);
       await save(join(root, SHIM_FILES.token), randomBytes(32).toString("hex"), serverGroup);
       await syncDirectory(root);
       await syncDirectory(steps);

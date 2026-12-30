@@ -1,12 +1,13 @@
 import type { Client } from "@runvo/client";
 import { newId } from "@runvo/client/browser";
 import { type ConversationId, pictureOf, usageForModel, visibleName } from "@runvo/core";
-import { agentName, type ChatBoxScreen, chatPreferenceKey, openChatBox, showHiddenChars } from "@runvo/screens";
+import { agentName, type ChatBoxScreen, chatPreferenceKey, openChatBox, secretInDraft, showHiddenChars } from "@runvo/screens";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BoxFiles, Icon, MessageFiles } from "./ChatFiles";
 import { AgentMark, ChatConnections, ChatModelMenu, quotaText } from "./ChatModelMenu";
 import { ProblemsList } from "./components";
 import { browserDevice } from "./device";
+import { SecretCard } from "./SecretCard";
 import { TerminalSignIn } from "./TerminalSignInPage";
 import { useScreen } from "./useScreen";
 
@@ -119,6 +120,7 @@ const touch = () => window.matchMedia("(pointer: coarse)").matches;
 const examples = ["What failed today, and why?", "Start a pipeline", "Make a pipeline that "];
 export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client; id?: ConversationId; quota?: { agent: string; until?: number }; onSend(): void; onOpen(id: ConversationId): void }) {
   const { screen, state } = useScreen(() => openChatBox(client, id, { remember: browserDevice.remember, newId, opened: onOpen }), [client, id]);
+  const [secret, setSecret] = useState<{ value?: string }>();
   const [terminal, setTerminal] = useState<{ id: string; agent: string }>();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -141,6 +143,7 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
   };
   useDrop(field, screen, adding);
   const text = state?.text ?? "";
+  const suggestion = secretInDraft(text);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the height follows the text.
   useLayoutEffect(() => {
     const el = field.current;
@@ -238,6 +241,19 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
           Attach the pasted text as a file
         </button>
       ) : null}
+      {secret && screen ? <SecretCard client={client} draft={{ value: secret.value, conversation: screen.secretConversation, close: () => setSecret(undefined) }} /> : null}
+      {suggestion && !secret ? (
+        <button
+          type="button"
+          className="chat-link self-start text-sm"
+          onClick={() => {
+            screen?.type(suggestion.text);
+            setSecret({ value: suggestion.value });
+          }}
+        >
+          Send this as a secret instead
+        </button>
+      ) : null}
       <form
         className="chat-box"
         onSubmit={(event) => {
@@ -267,6 +283,9 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
         />
         <div className="chat-tools">
           <Pick name="Attach files" picked={(files) => void attach(files).then(() => field.current?.focus())} />
+          <button type="button" className="chat-round" title="Give a secret" aria-label="Give a secret" aria-expanded={!!secret} onClick={() => setSecret((open) => (open ? undefined : {}))}>
+            <Icon name="key" />
+          </button>
           <Pick name="Take a picture" camera picked={(files) => void attach(files)} />
           <span className="mr-auto" />
           {screen && state ? <ChatModelMenu screen={screen} menu={state.menu} model={state.model} connections={state.connections} preferences={state.preferences} connect={connect} /> : null}

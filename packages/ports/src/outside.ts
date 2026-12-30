@@ -118,6 +118,7 @@ export type TelegramUpdate = {
     name: string;
     text?: string;
     replyTo?: number;
+    secretReply?: true;
     replyRef?: string;
     callback?: { id: string; data: string; message: number };
   };

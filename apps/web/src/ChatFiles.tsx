@@ -4,6 +4,7 @@ import { type BoxFile, formatBytes, showHiddenChars } from "@runvo/screens";
 import { useEffect, useRef, useState } from "react";
 
 const PATHS = {
+  key: "M14 10a4 4 0 1 0-3 3.9L5 20H2v-3l6-6M16 8h.01",
   attach: "M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6",
   send: "M12 19V5M5.5 11.5 12 5l6.5 6.5",

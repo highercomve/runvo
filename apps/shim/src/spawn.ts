@@ -1,5 +1,7 @@
 import type { ShimProcess } from "./shim";
 
+export const asUser = (user: number) => ["/usr/bin/setpriv", `--reuid=${user}`, `--regid=${user}`, "--clear-groups", "--inh-caps=-all", "--no-new-privs"];
+
 /** Enters the folder, sets the variables that come as the first line of the input, and becomes the program. `read` takes no more than that line. */
 const LAST_STEP = 'cd "$0" && read -r _set && eval "unset _set; $(printf %s "$_set" | base64 -d)" && exec "$@"';
 const isName = (name: string) => /^[A-Za-z_]\w*$/.test(name);

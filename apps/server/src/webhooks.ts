@@ -107,7 +107,7 @@ export function runWebhooks(listeners: At[], resolveHost = resolve): Webhooks {
         if (signal.aborted) return "no_answer";
         if (!allowed()) return "cancelled";
         if (!ip || !base) return "blocked";
-        const link = message.run ? `/runs/${message.run}` : `/projects/${project}`;
+        const link = message.event === "chat_needs_secret" ? message.path : message.run ? `/runs/${message.run}` : `/projects/${project}`;
         const body = JSON.stringify({ ...message, url: new URL(link, base).href });
         const hostname = hostOf(url);
         const request = url.protocol === "https:" ? https : http;

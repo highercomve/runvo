@@ -339,6 +339,18 @@ export type MainAgent = {
   choice?: c.ModelChoice /** Why no turn can begin with this choice now. */;
   problem?: string;
 };
+export type SecretCard = {
+  id: string;
+  at?: c.Time;
+  message?: string;
+  requester: string;
+  request: c.ChatSecretRequest;
+  state: "open" | "pending" | "once" | "saved" | "declined" | "expired" | "again";
+  name?: string;
+  inbox?: true;
+  expiresIn: number;
+};
+export type SecretRequestStatus = { id: string; state: SecretCard["state"]; name?: string };
 export type ChatCard = {
   id: c.ProposalId;
   message?: string;
@@ -353,6 +365,7 @@ export type ChatCard = {
 export type ChatRun = { id: c.RunId; name: string; state: c.RunState; steps: Pick<StepLine, "name" | "state">[] };
 export type OpenConversation = Conversation & {
   cards?: ChatCard[];
+  secretCards?: SecretCard[];
   runs?: ChatRun[];
   asks?: Ask[];
   withoutAsking?: boolean;
@@ -454,7 +467,7 @@ export interface Outputs {
   "run.activity": Page<c.Activity & { held?: number }>;
   "run.given": StepGiven;
   "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
-  "inbox.list": Page<Ask> & { textReviews?: TextReviewSummary[]; outsideOverflow?: number };
+  "inbox.list": Page<Ask> & { textReviews?: TextReviewSummary[]; outsideOverflow?: number; openSecretRequests?: number };
   /** An approval with its whole texts, exactly as they were asked. */
   "inbox.get": { message: string; shown: { name: string; value: string }[] };
   "inbox.answer": null;
@@ -528,6 +541,11 @@ export interface Outputs {
   "knowledge.decide": null;
   "knowledge.export": Uint8Array<ArrayBuffer>[];
   "knowledge.link": null;
+  "chat.secret_give": null;
+  "chat.secret_answer": null;
+  "chat.secret_inbox": SecretCard[];
+  "secret.request": SecretRequestStatus;
+  "secret.request_status": SecretRequestStatus;
   "chat.settings": MainAgent;
   "chat.configure": null;
   "chat.choose": null;

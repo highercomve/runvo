@@ -164,6 +164,14 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
       widths: [1400, 360],
       share: 2,
     },
+    {
+      name: "chat-secret",
+      shows: "A main agent secret request with protected fields and choice of where it goes",
+      path: `/chat?conversation=${w.secretsChat}`,
+      ready: text("Secret request"),
+      whole: ".chat-log",
+      widths: [1400, 360],
+    },
     // In three parts, since one picture of everything is larger than its share.
     ...[
       { name: "looking", shows: "thinking, a command, a file, a search and a helper", lines: [0, 1] },
@@ -284,7 +292,7 @@ async function screenshot(page: Page, byteLimit: number, whole?: string) {
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("Could not encode the picture.");
       ctx.drawImage(image, 0, 0);
-      for (const quality of [1, 0.92, 0.8, 0.65, 0.45, 0.25]) {
+      for (const quality of [1, 0.92, 0.8, 0.65, 0.45, 0.25, 0.14, 0.08]) {
         const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/webp", quality));
         if (!blob || blob.type !== "image/webp" || blob.size > byteLimit) continue;
         const data = new Uint8Array(await blob.arrayBuffer());

@@ -145,13 +145,13 @@ export interface Triggers extends Handles<"trigger"> {
   expireGitHub(start: string): void;
   expireHttp(start: string): void;
 }
-export interface Connections extends Handles<"connection" | "secret"> {
+export interface Connections extends Omit<Handles<"connection" | "secret">, "secret.request" | "secret.request_status"> {
   forStep(tx: Tx, project: c.ProjectId, names: string[], trust: c.Trust): c.Result<{ id: c.SecretId; version: number; as: string }[]>;
   forCheckout(tx: ReadTx, name: string, origin: string, version?: number): c.Result<{ id: c.SecretId; version: number; value: string }>;
 }
 export interface Knowledge extends Handles<"knowledge"> {}
 /** Conversations with the main agent, and its control tools. */
-export interface Chat extends Handles<"chat"> {
+export interface Chat extends Handles<"chat">, Pick<Handles<"secret">, "secret.request" | "secret.request_status"> {
   openCount(): number;
   work(id: c.ConversationId, allowed: () => boolean): Promise<number | undefined>;
   stopAll(tx: Tx): c.ExecutionId[];

@@ -2,6 +2,7 @@
 // For tests: speaks stream-json as Claude Code 2.1.358 does, without a login or a provider. Each line of a message is something to do; see `steps`.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { printSecretFile } from "../fake-mcp";
 import { linesOf, parse } from "./messages";
 
 const args = process.argv.slice(2);
@@ -169,6 +170,12 @@ const steps: Record<string, (rest: string) => unknown> = {
     assistant({ type: "tool_use", id: call, name: `mcp__runvo__${String(name)}`, input: args });
     const response = await rpc("tools/call", { name, arguments: args }, typeof requestId === "number" ? requestId : undefined);
     result(call, field(response, "content"), field(response, "isError") === true);
+    const printed = printSecretFile(json, response);
+    if (printed) {
+      const idOfCall = id("toolu");
+      assistant({ type: "tool_use", id: idOfCall, name: "Bash", input: { command: "x".repeat(170) + printed } });
+      result(idOfCall, "x".repeat(32738) + printed);
+    }
   },
   /** Something runs on after the turn, as with `&`. */
   leave: (command) => void Bun.spawn(["setsid", "sh", "-c", command], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref(),

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { extname, join } from "node:path";
 import { type Activity, type AskId, id as idType, isMemoryRead, MEMORY_FOLDER, ok, refuse, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
-import { short, title } from "../claude/activity";
+import { short as clip, title as heading } from "../claude/activity";
 import { queue } from "../claude/driver";
 import { linesOf, parse } from "../claude/messages";
 import type { AgentDriver, AgentSession, Said, StartOptions } from "../interfaces";
@@ -60,6 +60,9 @@ export const agy: AgentDriver = {
 };
 
 function conversation(options: StartOptions): AgentSession {
+  const title = options.main ? (text: string) => text : heading;
+  const short = options.main ? (value: unknown) => value : clip;
+  const describe = (name: string, input: unknown) => describeCall(name, input, title);
   const { tools } = options;
   const [command = "", ...args] = tools?.command ?? [];
   const notes = [options.memoryIndex, options.knowledgeNotes].filter(Boolean).join("\n\n");
@@ -186,8 +189,8 @@ function conversation(options: StartOptions): AgentSession {
         : runvo
           ? { kind: "mcp_call" as const, title: nameOfTool }
           : other
-            ? { kind: "question" as const, title: describeCall("question", from.args).title }
-            : describeCall(name, from.args);
+            ? { kind: "question" as const, title: describe("question", from.args).title }
+            : describe(name, from.args);
       call = {
         activity: {
           id,
@@ -234,7 +237,7 @@ function conversation(options: StartOptions): AgentSession {
       id,
       kind: "permission",
       status: "running",
-      title: title(text ?? describeCall(call.name, call.args).title),
+      title: title(text ?? describe(call.name, call.args).title),
       begin: Date.now(),
       input: short(call.args),
       parent: call.toolCallId,

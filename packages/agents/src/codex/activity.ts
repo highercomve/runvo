@@ -23,8 +23,10 @@ function helper(item: Record<string, unknown>) {
   return { title: `${tool}: ${task}`, input: { prompt: task, agents: rows(item.receiverThreadIds) }, answer: answers.join("\n\n") || undefined };
 }
 
-export function activityFor(item: Record<string, unknown>, ownServer: string, completed: boolean, before?: Activity): Activity | undefined {
+export function activityFor(item: Record<string, unknown>, ownServer: string, completed: boolean, before?: Activity, uncut = false): Activity | undefined {
   const id = text(item.id);
+  const clip = uncut ? (value: unknown) => value : short;
+  const heading = uncut ? (text: string) => text : title;
   const type = text(item.type);
   if (!id || !type || type === "userMessage" || type === "functionCallOutput") return;
   const ours = type === "mcpToolCall" && item.server === ownServer;
@@ -62,11 +64,11 @@ export function activityFor(item: Record<string, unknown>, ownServer: string, co
   return {
     id,
     kind,
-    title: title(help?.title ?? name ?? `Codex: ${type}`),
+    title: heading(help?.title ?? name ?? `Codex: ${type}`),
     begin: before?.begin ?? now,
     status: completed ? (failed ? "failed" : "done") : "running",
-    ...(completed && { end: now, result: short(result) }),
-    ...(!remember && { input: short(help?.input ?? item.command ?? item.changes ?? item.arguments ?? (type === "webSearch" ? (item.action ?? item.query) : undefined)) }),
+    ...(completed && { end: now, result: clip(result) }),
+    ...(!remember && { input: clip(help?.input ?? item.command ?? item.changes ?? item.arguments ?? (type === "webSearch" ? (item.action ?? item.query) : undefined)) }),
   };
 }
 

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { type ExecutionId, type LogLine, ok, type Result, refuse, type Time, type ToolName } from "@runvo/core";
+import { CHAT_SECRET_FOLDER, type ExecutionId, type LogLine, ok, type Result, refuse, type Time, type ToolName } from "@runvo/core";
 import { AGENT_HOMES, AGENT_USER, isolatedHelper, LABEL, type LaunchSpec } from "@runvo/protocol";
 import { checkoutTemplate } from "../checkout";
 import { stepEnvironment, stepWorkingDirectory } from "../files";
@@ -135,7 +135,14 @@ export function template(spec: LaunchSpec, network: string, mounts: Mount[], lab
       Memory: memory,
       MemorySwap: memory,
       // Files here never reach the disk, and count as the step's memory. Docker's own /dev/shm would refuse to run programs, which /tmp allows.
-      Tmpfs: { "/dev/shm": `rw,exec,nosuid,nodev,mode=1777,size=${Math.floor(memory / 2)}` },
+      Tmpfs: {
+        "/dev/shm": `rw,exec,nosuid,nodev,mode=1777,size=${Math.floor(memory / 2)}`,
+        // Main chat can receive a temporary credential at any point. Native transcripts are never checkpointed to disk.
+        ...(spec.kind === "main_agent" && {
+          [CHAT_SECRET_FOLDER]: `rw,noexec,nosuid,nodev,gid=${AGENT_USER},mode=2710,size=4194304`,
+          ...Object.fromEntries((home?.private ?? []).map((name) => [`${home?.config}/${name}`, `rw,nosuid,nodev,uid=${AGENT_USER},gid=${AGENT_USER},mode=0700,size=${Math.floor(memory / 4)}`])),
+        }),
+      },
       NanoCpus: Math.round(spec.limits.cpu * 1e9),
       LogConfig: signIn ? { Type: "none" } : { Type: "json-file", Config: { "max-size": `${spec.limits.logMb}m`, "max-file": "2" } },
     },

@@ -11,6 +11,7 @@ import { ChatTitle } from "./ChatTitle";
 import { Announcer, Background, ChatTurn, type TurnActions } from "./ChatTurn";
 import { PageShell, ProblemsList } from "./components";
 import { browserDevice } from "./device";
+import { SecretCard } from "./SecretCard";
 import { useScreen } from "./useScreen";
 
 /** What stands at the upper edge of the messages, so that it can stay there. */
@@ -62,6 +63,13 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const conversation = selected?.is === "ready" ? selected.value : undefined;
   // What waits stands at the box.
   const messages = conversation?.messages.filter(({ state }) => state !== "waiting") ?? [];
+  const messageIds = new Set(messages.map(({ id }) => id));
+  const secretPlacement = new Map(
+    conversation?.secretCards?.map(({ id, message, at }) => [
+      id,
+      message ? (messageIds.has(message) ? message : undefined) : messages.find((item) => at !== undefined && (item.at > at || (item.at === at && item.id > id)))?.id,
+    ]),
+  );
   const allThreads = state?.conversations;
   const list = query.trim() ? results?.conversations : allThreads;
   const last = messages.at(-1);
@@ -318,8 +326,18 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                       {conversation.restored ? <p className="text-sm text-[var(--muted)]">The saved agent session was unavailable. The agent uses the conversation record.</p> : null}
                       {messages.map((message, place) => (
                         <Fragment key={message.id}>
+                          {conversation.secretCards
+                            ?.filter((card) => !card.message && secretPlacement.get(card.id) === message.id)
+                            .map((card) => (
+                              <SecretCard key={card.id} client={client} card={card} />
+                            ))}
                           <ChatNotes before={messages[place - 1]?.model} message={message} />
                           <ChatTurn message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
+                          {conversation.secretCards
+                            ?.filter((card) => card.message === message.id)
+                            .map((card) => (
+                              <SecretCard key={card.id} client={client} card={card} />
+                            ))}
                           {conversation.cards
                             ?.filter((card) => card.message === message.id)
                             .map((card) => (
@@ -327,6 +345,11 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                             ))}
                         </Fragment>
                       ))}
+                      {conversation.secretCards
+                        ?.filter((card) => !secretPlacement.get(card.id))
+                        .map((card) => (
+                          <SecretCard key={card.id} client={client} card={card} />
+                        ))}
                       {conversation.cards
                         ?.filter((card) => !messages.some(({ id }) => id === card.message))
                         .map((card) => (

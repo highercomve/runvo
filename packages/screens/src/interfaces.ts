@@ -287,6 +287,7 @@ export interface ChatBoxScreen
     menu?: { agents: Loaded<MenuAgent[]>; efforts: string[] };
   }> {
   type(text: string): void;
+  secretConversation(): Promise<c.ConversationId | undefined>;
   pasted(text: string): void;
   pasteAsFile(): void;
   add(files: NewFile[]): void;

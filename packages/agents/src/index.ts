@@ -3,6 +3,7 @@ import { agyEntry } from "./agy/catalog";
 import { claudeEntry } from "./claude/catalog";
 import { codexEntry } from "./codex/catalog";
 
+export { short as shortActivity, title as activityTitle } from "./claude/activity";
 export * from "./interfaces";
 
 type Entry = { [K in "models" | "account" | "usage"]: ReturnType<AgentCatalog[K]> } & { facts: ReturnType<AgentCatalog["facts"]> };

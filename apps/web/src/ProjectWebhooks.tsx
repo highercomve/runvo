@@ -49,14 +49,14 @@ export function ProjectWebhooks({ client, project }: { client: Client; project: 
       const { project: _project, ...draft } = parsed;
       setDraft({ ...draft, address: "" });
     } else if (row) {
-      const { id, name, ownNetwork, sign, waits, pipelines, endings } = row;
-      setDraft({ id, name, ownNetwork, sign, waits, pipelines, endings, address: "" });
+      const { id, name, ownNetwork, sign, waits, chatSecrets, pipelines, endings } = row;
+      setDraft({ id, name, ownNetwork, sign, waits, chatSecrets, pipelines, endings, address: "" });
     } else setDraft(empty);
   }, [list, project]);
 
   function edit(row?: WebhookView) {
-    const { id, name, ownNetwork, sign, waits, pipelines, endings } = row ?? empty;
-    setDraft({ id, name, address: "", ownNetwork, sign, waits, pipelines, endings });
+    const { id, name, ownNetwork, sign, waits, chatSecrets, pipelines, endings } = row ?? empty;
+    setDraft({ id, name, address: "", ownNetwork, sign, waits, chatSecrets, pipelines, endings });
     setProblems([]);
     setNote("");
   }
@@ -209,6 +209,10 @@ export function ProjectWebhooks({ client, project }: { client: Client; project: 
                 Also when a run waits for you
               </label>
               <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={draft.chatSecrets ?? false} onChange={(event) => setDraft({ ...draft, chatSecrets: event.target.checked })} />
+                Also for secret requests in Chat or the Inbox
+              </label>
+              <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={draft.ownNetwork} onChange={(event) => setDraft({ ...draft, ownNetwork: event.target.checked })} />
                 This address is in my own network
               </label>
@@ -217,7 +221,7 @@ export function ProjectWebhooks({ client, project }: { client: Client; project: 
                 Sign the message
               </label>
               <div className="flex flex-wrap gap-2">
-                <button type="submit" className="btn btn-primary min-h-[44px]" disabled={busy || draft.pipelines.length === 0 || (!draft.endings.length && !draft.waits)}>
+                <button type="submit" className="btn btn-primary min-h-[44px]" disabled={busy || draft.pipelines.length === 0 || (!draft.endings.length && !draft.waits && !draft.chatSecrets)}>
                   Save address
                 </button>
                 <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => setDraft(undefined)}>

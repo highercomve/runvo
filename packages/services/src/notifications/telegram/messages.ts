@@ -1,5 +1,5 @@
 import type { AskId, RunTriggerEnding } from "@runvo/core";
-import { failureText, reached } from "@runvo/core";
+import { failureText, reached, SECRET_CHAT_NOTICE, SECRET_INBOX_NOTICE } from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, TelegramAction, TelegramButton, TelegramItem, TelegramResult, Tx } from "@runvo/ports";
 import { explainerMask, maskRunText } from "../../connections";
 import { causeOf } from "../../runs/ending";
@@ -19,6 +19,7 @@ type Section = { text: string; actions?: { label: string; action: TelegramAction
 
 /** The step that a message is about, as one word. */
 function stepOf(tx: ReadTx, item: TelegramItem) {
+  if ("secretRequest" in item) return;
   const { run, step } = "ask" in item ? (tx.table("asks").get(item.ask) ?? {}) : item;
   return run && step && `${run}/${step}`;
 }
@@ -37,7 +38,10 @@ function queue(tx: Tx, clock: Clock, bot: Row<"telegram_bot">, item: TelegramIte
   const recent = table.find({ generation: bot.generation }, { limit: 100 });
   if (recent.some(({ pending, items }) => pending && items?.some((other) => Bun.deepEquals(other, item)))) return;
   const quiet = quietUntil(tx, bot.generation, [item]);
-  const open = recent.find(({ pending, items, sendAt }) => pending && items && items.length < BATCH && sendAt && now < sendAt && sendAt >= quiet);
+  const open =
+    "secretRequest" in item
+      ? undefined
+      : recent.find(({ pending, items, sendAt }) => pending && items && !items.some((one) => "secretRequest" in one) && items.length < BATCH && sendAt && now < sendAt && sendAt >= quiet);
   if (open?.items) {
     table.replace(open, { ...open, items: [...open.items, item], ...("ask" in item && { question: true }) });
     indexQuestion(tx, item, open.id);
@@ -88,6 +92,12 @@ export function telegramAsk(tx: Tx, clock: Clock, ask: Ask, run: Run) {
     queue(tx, clock, bot, { ask: ask.id, basis: ask.basis });
 }
 
+export function telegramSecret(tx: Tx, clock: Clock, card: Row<"chat_secrets">) {
+  const bot = botOf(tx);
+  const project = card.request.destination.mode === "save" ? card.request.destination.project : undefined;
+  if (bot?.on && bot.account && bot.notices.includes("waiting") && (bot.projects === "all" || (project && bot.projects.includes(project)))) queue(tx, clock, bot, { secretRequest: card.id });
+}
+
 export function telegramClosed(tx: Tx, clock: Clock, ask: AskId) {
   if (standby(tx)) return;
   for (const { message } of tx.table("telegram_questions").find({ ask })) {
@@ -129,6 +139,14 @@ export function privateRun(tx: ReadTx, run: Run) {
 }
 
 function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text: string) => string, room: number): Section | undefined {
+  if ("secretRequest" in item) {
+    const card = tx.table("chat_secrets").get(item.secretRequest);
+    if (card?.state !== "open" || card.at + DAY <= ports.clock.now()) return;
+    const link = telegramLink(ports, card.conversation ? "/chat?conversation=" + card.conversation : "/inbox");
+    return {
+      text: [`${card.conversation ? SECRET_CHAT_NOTICE : SECRET_INBOX_NOTICE} Open Runvo to give it. Telegram, Slack and email cannot receive secret answers.`, link].filter(Boolean).join("\n"),
+    };
+  }
   const ask = "ask" in item ? tx.table("asks").get(item.ask) : undefined;
   const runId = "run" in item ? item.run : ask?.run;
   const run = runId && tx.table("runs").get(runId);
@@ -360,7 +378,7 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
         const latest = table.get(id);
         if (!latest) return;
         const sentAt = edits ? latest.sentAt : clock.now();
-        if (!row.question && !row.buttons) {
+        if (!row.question && !row.buttons && !row.items?.some((item) => "secretRequest" in item)) {
           if (!row.items) return removeMessage(tx, latest);
           // Kept for a minute, so that its step stays quiet.
           table.replace(latest, { ...latest, retryFrom: undefined, failures: undefined, shown: text, sentAt });
