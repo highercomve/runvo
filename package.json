@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "check": "bun tests/check.ts",
-    "fix": "biome check --write packages apps tests",
+    "fix": "biome check --write packages apps deploy tests",
     "shots": "bun tests/design/shots.ts",
     "test:web": "sh tests/web.sh",
     "laws": "go run github.com/pantacor/lawgate/cmd/lawgate@v0.2.0 check"

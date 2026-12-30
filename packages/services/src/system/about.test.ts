@@ -13,9 +13,10 @@ const facts = { build: { version: "0.1.0" }, schema: 38, bun: "1.5.0", sqlite: "
 function start(change: Partial<ReturnType<typeof fakeBackend>> = {}) {
   const fake = fakeBackend();
   const backend: typeof fake = new Proxy(fake, { get: (target, name) => Reflect.get(change, name) ?? Reflect.get(target, name) });
-  const ports: Partial<Ports> = { store: fakeStore(), clock: fakeClock(), backend, about: facts };
+  const clock = fakeClock();
+  const ports: Partial<Ports> = { store: fakeStore(), clock, backend, about: facts };
   const { system } = makeServices(ports as Ports);
-  return { system, fake, ports };
+  return { system, fake, ports, clock };
 }
 
 test("the versions come from the server itself and once from the runner", async () => {
@@ -58,14 +59,16 @@ test("the versions come from the server itself and once from the runner", async 
   expect(fake.asked.map((one) => one.request)).toEqual(["versions"]);
 });
 
-test("a runner that can't be asked leaves its versions unknown, until the next start", async () => {
-  const { system, fake } = start();
+test("a runner that can't be asked reports unknown and can answer again", async () => {
+  const { system, fake, clock } = start();
   fake.power(false);
   const unknown = { unknown: "the runner didn't answer, or is too old to say it" };
   const seen = { ok: true, value: { parts: { server: { version: "0.1.0" }, runner: unknown, proxy: unknown }, schema: 38 } };
   expect(await system["system.about"](who, {}, request)).toMatchObject(seen);
   fake.power(true);
   expect(await system["system.about"](who, {}, request)).toMatchObject(seen);
+  clock.pass(5_000);
+  expect(await system["system.about"](who, {}, request)).toMatchObject({ ok: true, value: { parts: { runner: { version: "1.0.0" } } } });
 });
 
 test("the page gets local facts immediately and is told when the runner times out", async () => {

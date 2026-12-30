@@ -432,3 +432,38 @@ test("the ordinary repository check creates a run linked to the idea only when i
     value: [{ id: saved.value.id, column: "building", runs: [{ id: run?.id }] }],
   });
 });
+
+test("a new manual checkout closes the old approval before the new run exists", async () => {
+  const yaml =
+    'version: 1\nname: Review\nworkspace: { connection: public, repo: "' +
+    REPO +
+    '", ref: main }\nconcurrency: { key: shared, on_conflict: cancel_previous }\nsteps:\n  - { id: approve, type: approval, message: Continue? }\n';
+  const world = await start(yaml);
+  addOwner(world);
+  configureRepo(world.store, world.project, [REPO]);
+  const launch = world.runner.launch;
+  world.runner.launch = async (spec) => {
+    const answer = await launch(spec);
+    if (spec.kind === "source_check") world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+    if (spec.kind === "source_check" || spec.kind === "checkout") world.runner.end(spec.execution, { success: true, output: "" });
+    return answer;
+  };
+  await world.now("first");
+  await drainChecks(world, world.services, "page:first");
+  const first = world.runs()[0]?.id;
+  if (!first) throw Error("The first checkout did not start a run.");
+  const program = world.live();
+  world.boot(program);
+  expect(await world.pass(150, () => world.facts(first).attempts.some(({ state }) => state === "waiting_input"))).toBe(true);
+  program.dead = true;
+  expect(await world.now("second")).toMatchObject({ value: { checking: "page:second" } });
+  expect(world.runs()).toHaveLength(1);
+  expect(await world.services.runs["run.get"](who, { id: first }, request("replaced"))).toMatchObject({
+    value: { state: "stopped", replacedByStart: true },
+  });
+  await world.now("third");
+  await drainChecks(world, world.services, "page:third");
+  await drainChecks(world, world.services, "page:second");
+  expect(await world.get("page:second")).toMatchObject({ value: { state: "refused", problem: "A newer start replaced this request." } });
+  expect(await world.get("page:third")).toMatchObject({ value: { state: "started" } });
+});

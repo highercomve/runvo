@@ -1,5 +1,5 @@
 {
   "formatter": { "indentStyle": "space", "lineWidth": 200 },
   "linter": { "rules": { "preset": "recommended", "suspicious": { "noExplicitAny": "error" }, "style": { "noNonNullAssertion": "error", "useImportType": "error" } } },
-  "files": { "includes": ["packages/**", "apps/**", "tests/**", "!**/dist", "!apps/desktop/.hutch", "!apps/desktop/build", "!apps/desktop/artifacts"] }
+  "files": { "includes": ["packages/**", "apps/**", "deploy/**", "tests/**", "!**/dist", "!apps/desktop/.hutch", "!apps/desktop/build", "!apps/desktop/artifacts"] }
 }

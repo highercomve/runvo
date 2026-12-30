@@ -7,6 +7,7 @@ STATE_DIR="${RUNVO_STATE_DIR:-$ROOT/.runvo}"
 STATE="$STATE_DIR/update"
 PLAN="$STATE_DIR/update-plan"
 CANCEL="$STATE_DIR/update-cancel"
+DEPLOY="$STATE_DIR/deployer-update"
 . "$ROOT/docker/backup-folder.sh"
 
 die() { echo "$*" >&2; exit 1; }
@@ -91,6 +92,13 @@ save_phase() {
 
 . "$ROOT/docker/stamp.sh"
 read_stamp
+if [ -n "${RUNVO_DEPLOY_RUN:-}" ]; then
+  [[ "$RUNVO_DEPLOY_RUN" =~ ^[a-f0-9-]{36}$ && "${RUNVO_DEPLOY_COMMIT:-}" =~ ^[a-f0-9]{40}$ ]] || die "The deploy intent is invalid."
+  [[ "$stamp" == *\"commit\":\""$RUNVO_DEPLOY_COMMIT"\"* && "$stamp" != *\"modified\":true* ]] || die "The checkout changed after approval."
+  if [ -f "$STATE" ]; then
+    [ -f "$DEPLOY" ] && [ "$(cat "$DEPLOY")" = "$RUNVO_DEPLOY_RUN $RUNVO_DEPLOY_COMMIT" ] || die "This update belongs to another start."
+  fi
+fi
 build_args=("${stamp_labels[@]}" "${stamp_file[@]}")
 if [ -n "$test_id" ]; then build_args+=(--label "runvo.test=$test_id"); fi
 
@@ -203,6 +211,7 @@ has_recovery_key() {
 }
 finish() {
   rm -f "$STATE" "$CANCEL"
+  rm -f "$DEPLOY"
   rm -f "$PLAN"
   sync "$STATE_DIR"
 }
@@ -261,6 +270,7 @@ if [ ! -f "$STATE" ]; then
   fi
   stamp="$(date -u +%Y%m%dT%H%M%S)-$$"
   save_plan "$tag" "$target_app" "$target_runner"
+  if [ -n "${RUNVO_DEPLOY_RUN:-}" ]; then save "$DEPLOY" "$RUNVO_DEPLOY_RUN $RUNVO_DEPLOY_COMMIT"; else rm -f "$DEPLOY"; fi
   save_phase drain
 fi
 read -r tag old_app old_runner target_app target_runner was_server was_runner was_proxy stamp app_changed < "$PLAN"

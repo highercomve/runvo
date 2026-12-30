@@ -17,6 +17,7 @@ const PAGE = 50;
 const MAX_PAUSE_HISTORY = 200;
 
 const STOP_ALL_KEY = "stop_all";
+const LAST_STOP = "last_stop_at";
 type Pause = { since?: Time; until?: Time; note?: string };
 type PauseEntry = Pause & { endedAt?: Time };
 type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[]; explainers?: ExecutionId[]; learning?: ExecutionId[]; chat?: ExecutionId[] };
@@ -290,6 +291,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
         if (!record) return undefined;
         return countStoppingStatus(tx, record);
       });
+      const lastStopAt = saved.get(LAST_STOP);
       const backupProblem = !who.key && !sb ? backups.problem() : undefined;
       const openChatCards = !who.key && (who.entry === "app" || who.entry === "public_app") ? all().chat.openCount() : 0;
       return ok({
@@ -302,6 +304,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
         problems: [...currentProblems, ...(store.read((tx) => nobodyLinked(tx, telegram)) ? [{ code: "unavailable" as const, text: NOBODY_LINKED }] : [])],
         ...(paused && { paused }),
         ...(stopping && { stopping }),
+        ...(typeof lastStopAt === "number" && { lastStopAt }),
         ...(why !== undefined && { locked: why }),
         ...(sb && { standby: { ...(sb.backupAt !== undefined && { backupAt: sb.backupAt }), originals: sb.originals, ...(sb.recoveryMissing && { recoveryMissing: true }) } }),
       });
@@ -363,6 +366,7 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
           .map(({ id }) => id);
         const record: StopAllRecord = { at: now, learning, chat, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns], explainers };
         put(tx, STOP_ALL_KEY, record);
+        put(tx, LAST_STOP, now);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);
       });

@@ -402,3 +402,14 @@ Leave out `-t "row 5 "` to run the whole file. What each row must prove is in [p
 ## License
 
 Runvo is free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, change and share it. Commercial use needs written permission from the owner.
+
+### Deploy Runvo with your approval
+
+Use a clean checkout of a running installation that includes the deployer, on Linux with a systemd user session. Run `bun install --frozen-lockfile`.
+Save `plan/pipelines/deploy.yml` as a pipeline in Runvo, trust this repository and supply `GITHUB_TOKEN` for GitHub reads and `DEPLOY_STATUS_PUBLISHER` with the host's GitHub login.
+Sign in with `gh` on the host using that account, with permission to write commit statuses. Enable lingering with `loginctl enable-linger` so logout keeps the service running.
+Run `./deployer on` and enter a Runvo key with `may: "read"` and proposals off, then the pipeline ID on a separate line.
+Start Deploy Runvo by hand. Leave the commit blank for main, or enter its full SHA.
+The host rehearses the update in a disposable installation and Runvo shows the GitHub proof before asking.
+Your approval lets the host fast-forward the checkout and run `./update`. It checks all three services and records the result in `.runvo/deploys.log`.
+Use `./deployer status` to see the service and its journal. Run `./deployer off` to remove the service and its saved key once any update has finished.

@@ -4,7 +4,7 @@ import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
 import { maskRunText } from "../connections";
 import { unfinished } from "../projects";
-import { waitingForOf } from "../queue";
+import { latestCheckedStart, waitingForOf } from "../queue";
 import { spaceToFree } from "../retention";
 import { formatStartedBy } from "../triggers";
 import { canReadOutside } from "../triggers/text-review";
@@ -410,6 +410,8 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
     return choice ? { ...view, repairDefault: choice } : view;
   });
   const start = tx.table("start_requests").get(run.startKey);
+  const latest = run.queueKey && tx.table("settings").get(latestCheckedStart(run.queueKey))?.value;
+  const newer = typeof latest === "string" && latest !== run.startKey ? tx.table("start_requests").get(latest) : undefined;
   const ref = run.repo && start?.ref;
   const startedRuns = tx
     .table("start_requests")
@@ -419,6 +421,7 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
   return {
     ...runLine(tx, run, vault, undefined, mask, who),
     version: run.version,
+    ...(newer && newer.at >= (start?.at ?? run.begin) && { replacedByStart: true }),
     ...(run.trust === "untrusted" && { outsideReason: start?.outside?.reason }),
     ...(start?.follows && { follows: start.follows }),
     ...(startedRuns.length && { startedRuns }),

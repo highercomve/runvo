@@ -4,6 +4,8 @@ import { maskRunText } from "../connections";
 import { unfinished } from "../projects";
 import { titleOf } from "../runs/view";
 
+export const latestCheckedStart = (key: string) => `latest_checked_start:${key}`;
+
 /** Computes the concurrency key scoped to one pipeline (not its version), if declared. */
 export function queueKeyOf(pipeline: PipelineId, compiled: Compiled, inputs: Record<string, Value>): Result<string | undefined> {
   const key = compiled.pipeline.concurrency?.key;

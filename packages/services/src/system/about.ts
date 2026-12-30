@@ -6,10 +6,11 @@ import type { System } from "../interfaces";
 const LIMIT = 3000;
 const AGENTS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 
-/** The versions of everything that runs. The runner is asked once; its answer, or that it gave none, is kept until the server starts again. */
+/** The versions of everything that runs. Keep a good answer and retry when a caller waits for one after a failure. */
 export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store" | "backend" | "about" | "clock">): System["system.about"] {
   type Answer = Awaited<ReturnType<typeof backend.versions>> | { unknown: string };
   let asked: Promise<Answer> | undefined;
+  let retryAt = 0;
   let answer: Answer = { unknown: "asking the runner" };
   async function ask(): Promise<Answer> {
     const late = Promise.withResolvers<Answer>();
@@ -24,7 +25,14 @@ export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store"
   }
   return async (_who, { wait = true }) => {
     if (!about) return refuse("unavailable", "This server doesn't know its version.");
+    if (wait && retryAt > 0 && clock.now() >= retryAt) {
+      retryAt = 0;
+      asked = undefined;
+    }
     asked ??= ask().then((result) => {
+      const commit = about.build.commit;
+      const incomplete = "unknown" in result || !result.proxy || "unknown" in result.proxy || (commit && (result.runner.commit !== commit || result.proxy.commit !== commit));
+      retryAt = incomplete ? clock.now() + 5_000 : 0;
       answer = result;
       store.change((tx) => tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "system" } }));
       return result;

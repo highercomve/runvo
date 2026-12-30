@@ -85,6 +85,7 @@ test("lists and door access respect a key's chosen projects and read/run mode", 
   if (!caller.ok) throw new Error("key failed");
   const cliVisitor: Visitor = { caller: caller.value, listener: "local", address: "3.3.3.3" };
 
+  expect(await door.handle(cliVisitor, "person.me", {})).toMatchObject({ ok: true, value: { keyMay: "read" } });
   const projects = await door.handle(cliVisitor, "project.list", {});
   expect(projects.ok && projects.value.map((p) => p.id)).toEqual([p1.value.id]);
 

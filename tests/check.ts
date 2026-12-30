@@ -2,7 +2,7 @@
 const jobs = {
   types: ["bunx", "tsc", "-p", "tsconfig.json"],
   portable: ["bunx", "tsc", "-p", "tsconfig.portable.json"],
-  lint: ["bunx", "biome", "check", "packages", "apps", "tests"],
+  lint: ["bunx", "biome", "check", "packages", "apps", "deploy", "tests"],
   layers: ["bun", "test", "tests/layers"],
 };
 const results = await Promise.all(

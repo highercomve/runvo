@@ -23,6 +23,11 @@ test("an approval survives a server restart and one answer starts the follower",
   const decision = await second.services.inbox["inbox.approve"](who, { id: ask.id, approve: true, basis: ask.basis, comment: "Ready" }, request("decide"));
   expect(decision.ok).toBe(true);
   expect(await world.pass(150, () => world.facts(run).state === "succeeded")).toBe(true);
+  const reader = { ...who, entry: "cli" as const, key: { id: "reader", name: "Deployer", may: "read" as const, projects: "all" as const } };
+  expect(await second.services.runs["run.get"](reader, { id: run }, request("view-decision"))).toMatchObject({
+    ok: true,
+    value: { steps: [expect.anything(), { approval: { answer: "approved" } }, expect.anything()] },
+  });
   expect(world.launched("after")).toHaveLength(1);
   expect(await second.services.inbox["inbox.approve"](who, { id: ask.id, approve: false, basis: ask.basis }, request("late"))).toMatchObject({ ok: false });
   expect(world.store.read((tx) => tx.table("asks").get(ask.id))).toMatchObject({ state: "answered", answer: "approved", comment: "Ready" });
