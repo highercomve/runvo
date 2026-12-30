@@ -3,7 +3,7 @@
   <img alt="Runvo" src="brand/logo.svg" height="48">
 </picture>
 
-Runvo runs pipelines of scripts and AI agents on your own computer using Docker. See [one night with it](https://highercomve.github.io/runvo/).
+Runvo is a software factory for your own computer: it runs pipelines of scripts and AI agents in Docker. See [one night with it](https://highercomve.github.io/runvo/).
 
 AI agents can work for hours, but somebody still has to watch them: they stop to ask, the computer restarts in the middle of a step, and the agent that wrote the code is the one saying that it works. Runvo sends the question to you, never runs a step twice by surprise, and lets another agent and real tests check the work.
 
