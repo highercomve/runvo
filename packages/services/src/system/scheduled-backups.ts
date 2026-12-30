@@ -36,6 +36,7 @@ type Status = {
   writeFailure?: boolean;
   problem?: string;
   notified?: boolean;
+  desktopNotified?: boolean;
 };
 
 const emptyFolder: BackupFolder = { files: [], totalBytes: 0, automaticBytes: 0 };
@@ -87,8 +88,15 @@ export function scheduledBackups({ store, clock }: Pick<Ports, "store" | "clock"
       const old = table.get(STATUS);
       const next = { ...current.status, ...patch };
       next.problem = problem(current, folder, next);
-      if (next.problem && !next.notified && current.owner) next.notified = backupNotification(tx, clock, current.owner, next.problem);
-      if (!next.problem) next.notified = false;
+      if (next.problem && current.owner && (!next.notified || !next.desktopNotified)) {
+        const sent = backupNotification(tx, clock, current.owner, next.problem, { browser: !next.notified, desktop: !next.desktopNotified });
+        next.notified ||= sent.browser;
+        if (sent.desktop) next.desktopNotified = true;
+      }
+      if (!next.problem) {
+        next.notified = false;
+        next.desktopNotified = undefined;
+      }
       if (automaticFailure) {
         tx.table("audit").add({
           id: clock.newId(),

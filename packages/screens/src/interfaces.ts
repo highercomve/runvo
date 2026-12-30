@@ -26,6 +26,12 @@ export interface Device {
   remember: { get(name: string): string | undefined; set(name: string, value: string): void };
 }
 
+export type DesktopNotificationState = { id: string; fingerprint: string } | { blocked?: string };
+export interface DesktopNotificationDevice extends Watched<DesktopNotificationState | undefined> {
+  prepare(id: string): Promise<boolean>;
+  wake(): void;
+}
+
 export type GettingStartedStep = {
   id: "recovery" | "project" | "example";
   title: string;

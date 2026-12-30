@@ -180,14 +180,25 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const cookie = bearer === undefined ? jar.read(request) : undefined;
     const csrf = request.headers.get(CSRF_HEADER) ?? undefined;
     const sameOrigin = originAllowed(request.headers.get("origin") ?? undefined, address);
-    const callerOf = (write: boolean): Result<Caller> =>
-      bearer !== undefined ? people.callerByKey(bearer, listener, from) : people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
-    return { jar, bearer, cookie, sameOrigin, callerOf };
+    const desktopFeed = request.method === "GET" && new URL(request.url).pathname === "/api/notification.desktop_read";
+    const recheck = (write: boolean): Result<Caller> =>
+      bearer !== undefined ? people.callerByKey(bearer, listener, from, desktopFeed) : people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
+    let keyCaller: Result<Caller> | undefined;
+    const callerOf = (write: boolean) => {
+      if (bearer === undefined) return recheck(write);
+      keyCaller ??= recheck(write);
+      return keyCaller;
+    };
+    return { jar, bearer, cookie, sameOrigin, callerOf, recheck };
   }
 
   /** Only whoever may sign in to an agent, from our own pages, and only while that sign-in is open. */
-  async function terminalOf(request: Request, from: string): Promise<{ terminal: Terminal; signedIn: () => boolean; isOpen: () => boolean } | { refused: Response; over?: true }> {
-    const { sameOrigin, callerOf } = proofOf(request, from);
+  async function terminalOf(
+    request: Request,
+    from: string,
+    proof = proofOf(request, from),
+  ): Promise<{ terminal: Terminal; signedIn: () => boolean; isOpen: () => boolean } | { refused: Response; over?: true }> {
+    const { sameOrigin, callerOf, recheck } = proof;
     if (!sameOrigin) return { refused: wrongOrigin() };
     const caller = callerOf(false);
     if (!caller.ok) return { refused: answer(caller) };
@@ -199,7 +210,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const execution = terminalExecution();
     if (!execution) return { refused: gone, over: true };
     try {
-      return { terminal: await backend.open_terminal(execution), signedIn: () => callerOf(false).ok, isOpen: () => terminalExecution() !== undefined };
+      return { terminal: await backend.open_terminal(execution), signedIn: () => recheck(false).ok, isOpen: () => terminalExecution() !== undefined };
     } catch {
       return { refused: gone };
     }
@@ -246,8 +257,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   }
 
   /** Only the signed-in owner. A key, and so a program, never. */
-  function chatOwner(request: Request, from: string, action: "chat.upload" | "chat.get"): Result<Caller> {
-    const { bearer, sameOrigin, callerOf } = proofOf(request, from);
+  function chatOwner(request: Request, from: string, action: "chat.upload" | "chat.get", proof = proofOf(request, from)): Result<Caller> {
+    const { bearer, sameOrigin, callerOf } = proof;
     const write = action === "chat.upload";
     if (write && bearer === undefined && !sameOrigin) return refuse("not_allowed", "This request came from another address.");
     const caller = callerOf(write);
@@ -317,8 +328,14 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const url = new URL(request.url);
     if (hooksPath(url.pathname)) return noSuch();
     if (!url.pathname.startsWith("/api/")) return request.method === "GET" ? page(pages, url.pathname) : noSuch();
-    const { jar, bearer, cookie, sameOrigin, callerOf } = proofOf(request, from);
+    const proof = proofOf(request, from);
+    const { jar, bearer, cookie, sameOrigin, callerOf, recheck } = proof;
 
+    if (bearer !== undefined && url.pathname !== "/api/notification.desktop_read") {
+      const caller = callerOf(false);
+      if (listener === "public_app" && !caller.ok) return answer(caller);
+      if (caller.ok && caller.value.key?.may === "desktop_notifications") return answer(refuse("not_allowed", "This key only reads desktop notifications."));
+    }
     if (url.pathname === LIVE_PATH) {
       const caller = callerOf(false);
       if (!caller.ok) return answer(caller);
@@ -326,7 +343,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       const after = url.searchParams.get("after");
       if (!wanted.success || (after !== null && !/^\d+$/.test(after))) return answer(refuse("invalid", "This request isn't right."));
       const events = live.follow(caller.value, wanted.data, after === null ? undefined : Number(after));
-      return stream(events[Symbol.asyncIterator](), () => callerOf(false).ok, clock);
+      return stream(events[Symbol.asyncIterator](), () => recheck(false).ok, clock);
     }
     const workspace = /^\/api\/workspace\/([^/]+)\/([^/]+)$/.exec(url.pathname);
     if (request.method === "GET" && workspace?.[1] && workspace[2]) {
@@ -354,7 +371,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       return new Response(body, { headers: { "content-type": "application/x-tar", "content-disposition": `attachment; filename="workspace-${workspace[2]}.tar"`, "cache-control": "no-store" } });
     }
     if (request.method === "GET" && url.pathname.startsWith(CHAT_FILES)) {
-      const owner = chatOwner(request, from, "chat.get");
+      const owner = chatOwner(request, from, "chat.get", proof);
       return owner.ok ? attachment(url.pathname.slice(CHAT_FILES.length)) : answer(owner);
     }
     if (url.pathname.startsWith("/api/files/")) {
@@ -363,7 +380,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       return download(caller.value, url.pathname.slice("/api/files/".length));
     }
     if (url.pathname.startsWith(TERMINALS)) {
-      const found = await terminalOf(request, from);
+      const found = await terminalOf(request, from, proof);
       if ("refused" in found) return found.refused;
       found.terminal.close();
       return answer(refuse("invalid", "A terminal needs a WebSocket."));
@@ -372,7 +389,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const name = url.pathname.slice("/api/".length);
     if (!isAction(name)) return noSuch();
     const secretSubmission = name === "chat.secret_give" || name === "chat.secret_answer";
-    const aboutHeaders = name === "system.about" || secretSubmission || name === "chat.secret_inbox" ? { "cache-control": "no-store" } : undefined;
+    const desktopRead = name === "notification.desktop_read";
+    const aboutHeaders = desktopRead || name === "system.about" || secretSubmission || name === "chat.secret_inbox" ? { "cache-control": "no-store" } : undefined;
     const operation = request.headers.has(OPERATION_HEADER);
     if (operation && (name === "person.sign_in" || name === "person.set_up")) return answer(refuse("not_allowed", "The owner signs in or sets up Runvo in the app."));
     const write = !READS.includes(name);

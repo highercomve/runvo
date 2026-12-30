@@ -523,3 +523,97 @@ test("restarting after delivery but before saving its reply sends the same tag",
   await f.saw(2);
   expect(f.remote.seen[1]?.message).toEqual(f.remote.seen[0]?.message);
 });
+
+test("desktop-only notifications survive a server restart, skip answered requests and use the push texts", async () => {
+  const f = await fixture();
+  takeValue(await f.call("notification.disable", { device: f.device }));
+  f.ask("question");
+  const desktop = f.clock.newId();
+  const key = "runvo_" + f.clock.secret();
+  const fingerprint = new Bun.CryptoHasher("sha256").update(key).digest("hex");
+  takeValue(await f.call("notification.desktop_switch", { id: desktop, on: true, fingerprint }));
+  expect(takeValue(await f.call("person.keys", {}))).toMatchObject([{ id: desktop, name: "Runvo desktop notifications", may: "desktop_notifications" }]);
+
+  const read = async (after?: string) => {
+    const caller = takeValue(f.services.people.callerByKey(key, "public_app", "127.0.0.1", true));
+    return takeValue(await f.services.door.handle({ caller, listener: "public_app", address: "127.0.0.1" }, "notification.desktop_read", { after }));
+  };
+  const baseline = await read();
+  expect(baseline.messages).toEqual([]);
+
+  const answered = f.ask("question");
+  const permission = f.ask("permission");
+  const approval = f.ask("approval");
+  const { run, attempt } = f.launch("type: script, image: alpine:3, run: echo hello");
+  f.store.change((tx) => {
+    f.services.inbox.close(tx, answered, "answered");
+    takeValue(f.services.runs.apply(tx, run, { is: "refused", attempt, reason: "Private error", again: false }));
+  });
+
+  await f.restart();
+  const batch = await read(baseline.through);
+  expect(batch.messages.map(({ title, body, path }) => ({ title, body, path }))).toEqual([
+    { title: "Runvo", body: "permission request", path: `/inbox?ask=${permission}` },
+    { title: "Runvo", body: "approval", path: `/inbox?ask=${approval}` },
+    { title: "Build a feature", body: "Run failed", path: `/runs/${run}` },
+  ]);
+  expect((await read(batch.through)).messages).toEqual([]);
+  takeValue(await f.call("person.revoke_key", { id: desktop }));
+  expect(takeValue(await f.call("notification.desktop_status", { id: desktop })).enabled).toBe(false);
+  expect(f.services.people.callerByKey(key, "local", "127.0.0.1").ok).toBe(false);
+
+  const second = f.clock.newId();
+  expect(await f.call("notification.desktop_switch", { id: second, on: true, fingerprint })).toMatchObject({ ok: false, problems: [{ code: "changed_meanwhile" }] });
+  const nextKey = "runvo_" + f.clock.secret();
+  takeValue(await f.call("notification.desktop_switch", { id: second, on: true, fingerprint: new Bun.CryptoHasher("sha256").update(nextKey).digest("hex") }));
+  takeValue(await f.call("notification.desktop_switch", { id: second, on: false }));
+  expect(takeValue(await f.call("person.keys", {}))).toEqual([]);
+  expect(f.services.people.callerByKey(nextKey, "local", "127.0.0.1").ok).toBe(false);
+});
+
+test("desktop groups step requests like web push and keeps other steps moving during the cooldown", async () => {
+  const f = await fixture();
+  const key = "runvo_" + f.clock.secret();
+  const fingerprint = new Bun.CryptoHasher("sha256").update(key).digest("hex");
+  takeValue(await f.call("notification.desktop_switch", { id: f.clock.newId(), on: true, fingerprint }));
+  const read = async (after?: string, seen?: string[], quiet?: string[]) => {
+    const caller = takeValue(f.services.people.callerByKey(key, "public_app", "127.0.0.1", true));
+    return takeValue(await f.services.door.handle({ caller, listener: "public_app", address: "127.0.0.1" }, "notification.desktop_read", { after, seen, quiet }));
+  };
+  const baseline = await read();
+  const about = f.launch("type: script, image: alpine:3, run: echo hello");
+  const other = f.launch("type: script, image: alpine:3, run: echo hello");
+  const first = f.ask("question", about);
+  f.ask("permission", about);
+  f.work();
+  await f.saw(1);
+  const initial = await read(baseline.through);
+  expect(initial.messages.map(({ tag: _, ...content }) => content)).toEqual([{ title: "Build a feature", body: "build · 1 question, 1 permission request", path: `/inbox?group=${first}` }]);
+  const web = f.remote.seen[0]?.message;
+  if (!web) throw new Error("No web push.");
+  const { tag: _tag, ...pushed } = web;
+  expect(initial.messages.map(({ tag: _, ...content }) => content)).toEqual([pushed]);
+
+  const live = f.ask("work_limit", about);
+  const middle = f.ask("question", other);
+  const skipped = f.ask("question", about);
+  const last = f.ask("permission", about);
+  f.store.change((tx) => f.services.inbox.close(tx, skipped, "answered"));
+  const quiet = initial.messages.map(({ tag }) => tag);
+  const during = await read(initial.through, undefined, quiet);
+  expect(during.messages.map(({ path }) => path)).toEqual([`/inbox?ask=${middle}`]);
+  const seen = during.messages.map(({ tag }) => tag);
+
+  f.store.change((tx) => {
+    for (const tag of quiet) tx.table("desktop_notifications").remove(tag);
+  });
+  expect((await read(during.checkpoint ?? during.through, seen, quiet)).messages).toEqual([]);
+
+  await f.restart();
+  f.clock.pass(MINUTE);
+  const later = await read(during.checkpoint ?? during.through, seen);
+  expect(later.messages.map(({ body, path }) => ({ body, path }))).toEqual([{ body: "build · 1 work limit, 1 permission request", path: `/inbox?group=${live}` }]);
+  expect(later.through > (seen[0] ?? "")).toBe(true);
+  expect(takeValue(await f.call("inbox.list", { group: live })).items.map(({ id }) => id)).toContain(last);
+  expect((await read(later.through)).messages).toEqual([]);
+});

@@ -418,6 +418,25 @@ export const inputs = {
       .regex(/^[A-Za-z0-9_-]+$/),
   }),
   "notification.disable": z.strictObject({ device: z.uuid() }),
+  "notification.desktop_status": z.strictObject({ id: z.uuid() }),
+  "notification.desktop_switch": z.discriminatedUnion("on", [
+    z.strictObject({ id: z.uuid(), on: z.literal(true), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) }),
+    z.strictObject({ id: z.uuid(), on: z.literal(false) }),
+  ]),
+  "notification.desktop_read": z.strictObject({
+    after: z
+      .string()
+      .regex(/^\d{16}$/)
+      .optional(),
+    seen: z
+      .array(z.string().regex(/^\d{16}$/))
+      .max(256)
+      .optional(),
+    quiet: z
+      .array(z.string().regex(/^\d{16}$/))
+      .max(256)
+      .optional(),
+  }),
   "notification.test": z.strictObject({ device: z.uuid() }),
   "person.set_up": z.strictObject({ code: z.string(), name, password: z.string().min(12).max(1000), timeZone: z.string().max(100).optional() }),
   "person.me": none,

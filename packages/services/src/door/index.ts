@@ -276,6 +276,7 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       action === "pipeline.proposals" ||
       action === "pipeline.decide_proposal" ||
       (action === "pipeline.proposal" && !who.caller.key);
+    if (action === "notification.desktop_read" && verdict === "yes") return ok(parsed.data);
     if (full && verdict === "yes") {
       if (action === "trigger.save") {
         const trigger = programTriggerSave.safeParse(body);
@@ -307,6 +308,7 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     const cookie = who.session;
     const csrf = cookie ? store.read((tx) => tx.table("sessions").get(sessionId(cookie))?.csrf) : undefined;
     const own = ofSession(services, ports, cookie, csrf ?? "");
+    if (action === "notification.desktop_read") Object.assign(own, notifications(ports));
     if (who.caller?.key?.may === "use_everything" && "user" in who.caller.actor) Object.assign(own, notifications(ports, undefined, who.caller.actor.user));
     const webhooks = action.startsWith("notification.webhook_") && (who.chatApproved || who.caller?.entry === "main_agent") ? webhookHandlers(ports, undefined, store.read(ownerOf)?.id) : undefined;
     const module: Partial<Handlers> | undefined = webhooks ?? (own[action] ? own : moduleOf(services, action));
@@ -449,7 +451,8 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     const checked = check<A>(who, action, input);
     if (!checked.ok) return checked;
     const turnsTelegramOff = action === "notification.telegram_switch" && "on" in checked.value && checked.value.on === false;
-    const locked = WHILE_LOCKED.includes(action) || turnsTelegramOff ? undefined : all().system.locked();
+    const turnsDesktopOff = action === "notification.desktop_switch" && "on" in checked.value && checked.value.on === false;
+    const locked = WHILE_LOCKED.includes(action) || turnsTelegramOff || turnsDesktopOff ? undefined : all().system.locked();
     if (locked) return refuse("locked", `The app is locked: ${locked}. Ask the owner to restore a backup into a new installation. Open /backups.`);
     if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
     if (!request) return refuse("invalid", "This request has no id.");

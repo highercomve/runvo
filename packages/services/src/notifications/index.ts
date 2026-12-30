@@ -2,7 +2,7 @@ import { failureText, ok, type PushItem, type PushNotice, type RunTriggerEnding,
 import type { Clock, Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import { explainerMask, maskRunText } from "../connections";
 import type { Handles } from "../interfaces";
-import { ownerOf } from "../people";
+import { desktopRevocation, ownerOf, revokeKey } from "../people";
 import { unfinished } from "../projects";
 import { causeOf, runEnding } from "../runs/ending";
 import { projectNotices } from "./project";
@@ -17,6 +17,14 @@ const restored = () => refuse("paused", "Go live before turning on notifications
 const unavailable = () => refuse("unavailable", "Notifications are unavailable.");
 type Batch = Row<"push_batches">;
 type Address = Pick<Batch, "user" | "step" | "pipeline">;
+const FIRST = "0000000000000000";
+const DESKTOP_SEQUENCE = "desktop_notification_sequence";
+const DESKTOP_HISTORY = 256;
+const latest = (tx: ReadTx) => {
+  const value = tx.table("settings").get(DESKTOP_SEQUENCE)?.value;
+  return typeof value === "string" ? value : (tx.table("desktop_notifications").find(undefined, { limit: 1 })[0]?.id ?? FIRST);
+};
+
 type Key = { publicKey: string; sealed: string };
 export type PushTask = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
 
@@ -56,6 +64,24 @@ function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushI
   }
 }
 
+function automatic(tx: Tx, clock: Clock, id: string, address: Address, item: PushItem, send = { browser: true, desktop: true }) {
+  const { user } = address;
+  const desktop = send.desktop && tx.table("api_keys").find({ user, may: "desktop_notifications" }, { limit: 1 }).length > 0;
+  if (desktop) {
+    // Use a monotonic cursor even when the server clock moves back.
+    const next = String(BigInt(latest(tx)) + 1n).padStart(FIRST.length, "0");
+    const settings = tx.table("settings");
+    const previous = settings.get(DESKTOP_SEQUENCE);
+    const sequence = { id: DESKTOP_SEQUENCE, value: next };
+    if (previous) settings.replace(previous, sequence);
+    else settings.add(sequence);
+    tx.table("desktop_notifications").add({ ...address, id: next, item, ...(address.step && { group: id }) });
+  }
+  const browser = send.browser && tx.table("push_subscriptions").find({ user }, { limit: 1 }).length > 0;
+  if (browser) enqueue(tx, clock, id, address, item);
+  return { desktop, browser };
+}
+
 export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Row<"runs">) {
   if (standby(tx)) return;
   if (run) telegramAsk(tx, clock, ask, run);
@@ -68,19 +94,18 @@ export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Ro
   const preference = run && projectNotices(tx, run.project, "browser");
   if (preference && !preference.includes("waiting")) return;
   for (const user of ask.mayAnswer) {
-    if (!tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) continue;
-    enqueue(tx, clock, rules.askGroup(user, ask.id, run?.id, step), { user, step, pipeline }, { ask: ask.id });
+    automatic(tx, clock, rules.askGroup(user, ask.id, run?.id, step), { user, step, pipeline }, { ask: ask.id });
   }
 }
 
 export function chatNotification(tx: Tx, clock: Clock, user: UserId, card: Row<"chat_cards">["id"], conversation: Row<"conversations">["id"]) {
-  if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
-  enqueue(tx, clock, user + "/chat/" + conversation, { user }, { chat: card });
+  if (standby(tx)) return;
+  automatic(tx, clock, user + "/chat/" + conversation, { user }, { chat: card });
 }
 
 export function secretNotification(tx: Tx, clock: Clock, user: UserId, card: Row<"chat_secrets">) {
   if (standby(tx)) return;
-  if (tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) enqueue(tx, clock, user + "/chat-secret/" + (card.conversation ?? "inbox"), { user }, { secretRequest: card.id });
+  automatic(tx, clock, user + "/chat-secret/" + (card.conversation ?? "inbox"), { user }, { secretRequest: card.id });
   telegramSecret(tx, clock, card);
   secretWebhook(tx, clock, card);
 }
@@ -88,22 +113,21 @@ export function secretNotification(tx: Tx, clock: Clock, user: UserId, card: Row
 export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
   if (projectNotices(tx, run.project, "browser")) return;
   const user = rules.failed(before.state, run.state, run.by);
-  if (!user || standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
-  enqueue(tx, clock, rules.failureGroup(user, run.id), { user, pipeline: run.facts.compiled.pipeline.name }, { failed: run.id });
+  if (!user || standby(tx)) return;
+  automatic(tx, clock, rules.failureGroup(user, run.id), { user, pipeline: run.facts.compiled.pipeline.name }, { failed: run.id });
 }
 
 export function projectBrowserEnding(tx: Tx, clock: Clock, run: Row<"runs">, ending: RunTriggerEnding) {
   const chosen = projectNotices(tx, run.project, "browser");
   if (!chosen?.includes(ending) || standby(tx)) return;
   const user = ownerOf(tx)?.id;
-  if (!user || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
-  enqueue(tx, clock, `${user}/ending/${ending}/${run.id}`, { user, pipeline: run.facts.compiled.pipeline.name }, { ended: run.id, ending });
+  if (!user) return;
+  automatic(tx, clock, `${user}/ending/${ending}/${run.id}`, { user, pipeline: run.facts.compiled.pipeline.name }, { ended: run.id, ending });
 }
 
-export function backupNotification(tx: Tx, clock: Clock, user: UserId, text: string) {
-  if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return false;
-  enqueue(tx, clock, `${user}/backup`, { user }, { backup: text });
-  return true;
+export function backupNotification(tx: Tx, clock: Clock, user: UserId, text: string, send: { browser: boolean; desktop: boolean }) {
+  if (standby(tx)) return { browser: false, desktop: false };
+  return automatic(tx, clock, `${user}/backup`, { user }, { backup: text }, send);
 }
 
 export function notificationHandlers(ports: Ports, session?: string, keyUser?: UserId): Handles<"notification"> {
@@ -117,6 +141,51 @@ export function notificationHandlers(ports: Ports, session?: string, keyUser?: U
   return {
     ...telegramSettings(ports),
     ...webhookHandlers(ports, session, keyUser),
+    async "notification.desktop_status"(_who, { id }) {
+      return store.read((tx) => {
+        const owner = session && user(tx);
+        if (!owner) return signedOut();
+        const key = tx.table("api_keys").get(id);
+        return ok({ enabled: key?.user === owner && key.may === "desktop_notifications", standby: standby(tx) });
+      });
+    },
+    async "notification.desktop_switch"(_who, input) {
+      return store.change((tx) => {
+        const owner = session && user(tx);
+        if (!owner) return signedOut();
+        const keys = tx.table("api_keys");
+        const key = keys.get(input.id);
+        if (key && (key.user !== owner || key.may !== "desktop_notifications")) return refuse("not_allowed", "This key belongs to something else.");
+        if (!input.on) {
+          if (key) revokeKey(tx, key);
+          return ok(null);
+        }
+        if (standby(tx)) return restored();
+        if (tx.table("settings").get(desktopRevocation(input.fingerprint))) return refuse("changed_meanwhile", "This desktop key was revoked. Try again in a moment.");
+        if (key?.hash === input.fingerprint) return ok(null);
+        if (key || keys.find({ hash: input.fingerprint }, { limit: 1 }).length) return refuse("not_allowed", "This desktop already has a key.");
+        keys.add({
+          id: input.id,
+          user: owner,
+          name: "Runvo desktop notifications",
+          may: "desktop_notifications",
+          hash: input.fingerprint,
+          projects: "all",
+          createdAt: clock.now(),
+          notificationStart: latest(tx),
+        });
+        return ok(null);
+      });
+    },
+    async "notification.desktop_read"(who, { after, seen, quiet }) {
+      return store.read((tx) => {
+        const key = who.key && tx.table("api_keys").get(who.key.id);
+        if (key?.may !== "desktop_notifications" || !("user" in who.actor) || key.user !== who.actor.user) return signedOut();
+        const start = key.notificationStart ?? FIRST;
+        const since = after && after > start ? after : start;
+        return ok(standby(tx) ? { through: since, messages: [] } : desktopMessages(tx, vault, key.user, since, clock.now(), seen ?? [], quiet ?? []));
+      });
+    },
     async "notification.status"(_who, { device }) {
       return store.read((tx) => {
         const id = user(tx);
@@ -197,7 +266,7 @@ function whyFailed(tx: ReadTx, vault: Vault | undefined, run: Row<"runs">): { wh
   return { why: visibleTelegramText(explainerMask(tx, vault)(maskRunText(tx, vault, run.id)(text))) };
 }
 
-function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
+function message(tx: ReadTx, vault: Vault | undefined, batch: Address, active: Pick<NonNullable<Batch["active"]>, "items" | "tag">, now: number) {
   const items = active.items.flatMap<PushNotice>((item) => {
     if ("secretRequest" in item) {
       const card = tx.table("chat_secrets").get(item.secretRequest);
@@ -231,6 +300,51 @@ function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: Non
     return [{ kind: row.kind === "work_limit" && row.choices ? "quota" : row.kind, ask: row.id }];
   });
   return rules.message(items, active.tag, batch.pipeline, batch.step);
+}
+
+function desktopMessages(tx: ReadTx, vault: Vault | undefined, user: UserId, since: string, now: number, seen: string[], quiet: string[]) {
+  const rows = tx.table("desktop_notifications").find({ user }, { limit: DESKTOP_HISTORY });
+  const through = rows[0]?.id;
+  if (!through || through <= since) return { through: since, messages: [] };
+  const groups = new Map(
+    rows.map((row) => {
+      if (row.group) return [row.id, row.group] as const;
+      const ask = row.step && "ask" in row.item ? tx.table("asks").get(row.item.ask) : undefined;
+      return [row.id, ask?.run ? rules.askGroup(user, ask.id, ask.run, row.step) : row.id] as const;
+    }),
+  );
+  const cooling = new Set(quiet.map((tag) => groups.get(tag)));
+  // A burst can trim a recent receipt's group from the feed before its minute is up.
+  const trimmedReceipt = cooling.has(undefined);
+  // A receipt covers its group through the newest event included in that notice.
+  const delivered = new Map<string, string>();
+  for (const tag of seen) {
+    const group = groups.get(tag);
+    if (group && tag > (delivered.get(group) ?? since)) delivered.set(group, tag);
+  }
+  const messages: NonNullable<ReturnType<typeof message>>[] = [];
+  let deferred: string | undefined;
+  const batches = new Map<string, { address: Address; items: PushItem[]; tag: string }>();
+  for (const row of rows) {
+    if (row.id <= since) break;
+    const group = groups.get(row.id) ?? row.id;
+    if (row.id <= (delivered.get(group) ?? since)) continue;
+    if (cooling.has(group) || (trimmedReceipt && group !== row.id)) {
+      deferred = row.id;
+      continue;
+    }
+    const batch = batches.get(group);
+    if (!batch) batches.set(group, { address: row, items: [row.item], tag: row.id });
+    else if (!batch.items.some((item) => itemId(item) === itemId(row.item))) batch.items.push(row.item);
+  }
+  for (const { address, items, tag } of batches.values()) {
+    const content = message(tx, vault, address, { items: items.reverse(), tag }, now);
+    if (content) messages.push(content);
+    if (messages.length > 3) break;
+  }
+  // A catch-up summary covers the whole feed. Otherwise, keep the cursor before the first deferred event.
+  const checkpoint = deferred && messages.length <= 3 ? String(BigInt(deferred) - 1n).padStart(FIRST.length, "0") : undefined;
+  return { through, checkpoint, messages: messages.reverse() };
 }
 
 export async function sendPush({ store, clock, push, vault }: Ports, id: string, task: PushTask) {

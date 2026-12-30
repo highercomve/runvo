@@ -18,6 +18,7 @@ const browserAvailable = await chromium.launch().then(
 
 function appServer() {
   let enabled = false;
+  let desktopEnabled = false;
   let bot = {
     saved: false,
     on: false,
@@ -95,6 +96,14 @@ function appServer() {
           return ok(null);
         case "/api/person.pair":
           return ok({ code: "fixture-code", until: Date.now() + 600_000 });
+        case "/api/notification.desktop_status":
+          return ok({ enabled: desktopEnabled, standby: false });
+        case "/api/notification.desktop_switch": {
+          const { input } = await request.json();
+          desktopEnabled = input.on;
+          writes.push(desktopEnabled ? "desktop on" : "desktop off");
+          return ok(null);
+        }
         case "/api/notification.status":
           return ok({ enabled, standby: false });
         case "/api/notification.prepare":
@@ -124,6 +133,9 @@ function appServer() {
     writes,
     inbox: new URL("/inbox", server.url).href,
     notifications: new URL("/notifications", server.url).href,
+    revokeDesktop: () => {
+      desktopEnabled = false;
+    },
     paired: () => {
       bot = { ...bot, account: { id: "7304", name: "Sam" } };
       changed();
@@ -210,6 +222,62 @@ test.skipIf(!browserAvailable)("Inbox notifications explain browser blockers and
       await page.close();
     }
     expect(app.writes).toEqual([]);
+  } finally {
+    await browser.close();
+    app.server.stop(true);
+  }
+});
+
+test.skipIf(!browserAvailable)("the desktop Inbox asks for confirmation and controls the desktop key while browsers keep their push card", async () => {
+  const app = appServer();
+  const browser = await chromium.launch();
+  try {
+    const desktop = await browser.newPage();
+    await desktop.addInitScript((id) => {
+      Reflect.deleteProperty(window, "PushManager");
+      window.runvoDesktopNotifications = {
+        state: { id, fingerprint: "a".repeat(64) },
+        async prepare() {
+          document.documentElement.dataset.prepared = "yes";
+          return true;
+        },
+        wake() {
+          document.documentElement.dataset.woke = "yes";
+        },
+      };
+    }, user);
+    await desktop.goto(app.inbox);
+    const panel = desktop.getByRole("region", { name: "Notifications" });
+    await panel.getByText("Off for this desktop.").waitFor();
+    expect(await panel.getByText("This browser doesn't support push notifications.").count()).toBe(0);
+    await panel.getByRole("button", { name: "Turn on" }).click();
+    await panel.getByText("This creates a read-only key", { exact: false }).waitFor();
+    expect(app.writes).toEqual([]);
+    await panel.getByRole("button", { name: "Cancel" }).click();
+    await panel.getByRole("button", { name: "Turn on" }).click();
+    await panel.getByRole("button", { name: "Allow notifications" }).click();
+    await panel.getByText("On for this desktop.").waitFor();
+    expect(await desktop.locator("html").getAttribute("data-prepared")).toBe("yes");
+    expect(await desktop.locator("html").getAttribute("data-woke")).toBe("yes");
+    await panel.getByRole("button", { name: "Turn off" }).click();
+    await panel.getByText("Off for this desktop.").waitFor();
+    expect(app.writes).toEqual(["desktop on", "desktop off"]);
+
+    await panel.getByRole("button", { name: "Turn on" }).click();
+    await panel.getByRole("button", { name: "Allow notifications" }).click();
+    await panel.getByText("On for this desktop.").waitFor();
+    app.revokeDesktop();
+    await desktop.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await panel.getByText("Off for this desktop.").waitFor();
+
+    const web = await browser.newPage();
+    await web.addInitScript(() => {
+      Reflect.deleteProperty(window, "PushManager");
+    });
+    await web.goto(app.inbox + "?desktop=0.1.0");
+    const webPanel = web.getByRole("region", { name: "Notifications" });
+    await webPanel.getByText("This browser doesn't support push notifications.").waitFor();
+    expect(await webPanel.getByRole("button", { name: "Turn on" }).isDisabled()).toBe(true);
   } finally {
     await browser.close();
     app.server.stop(true);
