@@ -632,7 +632,8 @@ export function makeRunner(
   };
   const isOver = (execution: ExecutionId) => known(execution).outcome !== undefined;
 
-  async function cleanup(execution: ExecutionId, keep: "files" | "nothing") {
+  /** `forget`: also what a CLI noted about its conversation, while the files stay. */
+  async function cleanup(execution: ExecutionId, keep: "files" | "nothing", forget = false) {
     if (!journal.row(execution)) return null;
     if (!isOver(execution)) throw new Error("It is still running, so it can't be cleaned up.");
     reached("runner.cleaning");
@@ -645,14 +646,15 @@ export function makeRunner(
     await agents?.removeRun(execution);
     if (row.conversation) {
       const conversation = row.conversation;
-      if (keep === "nothing") {
+      if (keep === "nothing" || forget) {
         await gate.through(async () => {
           if (deletingChats.has(conversation) || journal.open().some((other) => other.conversation === conversation && other.outcome === undefined))
             throw new Error("The conversation is still in use.");
           deletingChats.add(conversation);
         });
         try {
-          await agents?.removeConversation(rowCli(row), conversation);
+          if (keep === "nothing") await agents?.removeConversation(rowCli(row), conversation);
+          else await agents?.forgetConversation(rowCli(row), conversation);
         } finally {
           deletingChats.delete(conversation);
         }
@@ -877,8 +879,8 @@ export function makeRunner(
       yield* files.workspace(execution);
     },
     read_artifact: (file) => files.artifact(file),
-    cleanup(execution, _disposition, keep) {
-      const clean = (cleanups.get(execution) ?? Promise.resolve()).catch(() => {}).then(() => cleanup(execution, keep));
+    cleanup(execution, disposition, keep) {
+      const clean = (cleanups.get(execution) ?? Promise.resolve()).catch(() => {}).then(() => cleanup(execution, keep, disposition === "dropped"));
       cleanups.set(execution, clean);
       return clean.finally(() => {
         if (cleanups.get(execution) === clean) cleanups.delete(execution);

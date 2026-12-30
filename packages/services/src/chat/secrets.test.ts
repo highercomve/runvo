@@ -301,6 +301,15 @@ test("a container lost after receiving a file asks again and the next container 
     const command = shim?.commands.find((command) => command.do === "message" && command.id === next.id);
     expect(command?.do === "message" && command.chatSecrets === undefined).toBe(true);
     expect(JSON.stringify(command).includes(marker)).toBe(false);
+    expect(w.boxes()[0]?.spec.agent?.session).toBeUndefined();
+    expect(w.boxes()[1]?.spec.agent?.session).toBeUndefined();
+    // Without a secret the agent goes on with its own session.
+    w.runner.end(replacement?.id ?? execution, { success: false });
+    expect(await w.pass(100, () => !w.active(w.conversation))).toBe(true);
+    await w.send(w.conversation, "And once more.");
+    expect(await w.pass(100, () => w.active(w.conversation)?.handed === true)).toBe(true);
+    expect(w.boxes()[2]?.spec.agent?.session).toBeDefined();
+    expect((await w.status(w.conversation)).restored).toBe(false);
   } finally {
     await w.engine.stop();
   }

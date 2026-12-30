@@ -63,7 +63,6 @@ test.skipIf(!enabled)(
     expect(spool).toContain("****");
     expect(spool.includes(marker)).toBe(false);
     expect((await docker("logs", container)).includes(marker)).toBe(false);
-    expect(await docker("exec", "--user", "1000:1000", container, "stat", "-f", "-c", "%T", "/home/agent/.claude/projects")).toBe("tmpfs");
     await docker("exec", "--user", "1000:1000", container, "touch", "/workspace/release-secret");
     await until(
       "the turn ends and the private session is gone",
@@ -76,6 +75,10 @@ test.skipIf(!enabled)(
     await lab.call("chat.send", { to: id, text: "say A fresh turn" });
     const next = await until("the next turn uses the conversation record", async () => (await lab.call("chat.get", { id })).messages[1]?.state === "answered", 20_000);
     expect(next).toBe(true);
+    const [later] = await lab.detached("container", ["--filter", "status=running", "--filter", "label=runvo.role=execution"]);
+    if (!later) throw new Error("The next container is gone.");
+    const found = await docker("exec", "--user", "1000:1000", later, "sh", "-c", `grep -rl '${marker}' /home/agent/.claude /workspace 2>/dev/null || true`);
+    expect(found).toBe("");
   },
   60_000,
 );

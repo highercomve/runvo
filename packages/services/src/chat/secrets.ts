@@ -127,6 +127,10 @@ export function chatSecrets({ clock, store, vault }: Ports) {
       write(tx, row, { ...row, state: "again" });
       return;
     }
+    const conversations = tx.table("conversations");
+    const conversation = row.conversation && conversations.get(row.conversation);
+    // Before the value leaves: also after a crash the agent's own notes of it are deleted.
+    if (conversation?.box) conversations.replace(conversation, { ...conversation, box: { ...conversation.box, secret: true } });
     write(tx, row, { ...row, state: "again", target: message });
     return { id: row.id, ms: ticket.expires - clock.now(), files: ticket.files };
   }

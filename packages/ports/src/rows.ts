@@ -93,6 +93,8 @@ export interface Tables {
       effort?: string;
       attempted?: true;
       toolAccess?: true;
+      /** It was given a secret to use once. Its own notes may hold it, so they go when it ends. */
+      secret?: true;
       resumed?: true;
       ready?: true;
       stop?: true;

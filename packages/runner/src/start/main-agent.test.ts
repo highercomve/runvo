@@ -73,6 +73,7 @@ test("main agent mounts only its own login, private workspace and shim; its work
     expect(mounts.find(({ at }) => at === "/workspace")).toMatchObject({ subpath: `main/private/${conversation}/workspace`, readOnly: false });
     expect(mounts.find(({ at }) => at === "/workspace/attachments")).toMatchObject({ subpath: `main/private/${conversation}/attachments`, readOnly: true });
     expect(mounts.filter(({ volume }) => volume.endsWith("-agent-home-claude")).every(({ subpath }) => subpath?.startsWith("main/"))).toBe(true);
+    expect(mounts.find(({ at }) => at === "/home/agent/.claude/projects")).toMatchObject({ subpath: `main/private/${conversation}/projects`, readOnly: false });
     expect(mounts.some(({ at }) => at.includes("docker") || at.includes("runvo/output"))).toBe(false);
     expect(template(spec, "isolated-network", mounts, {}, "http://192.0.2.1:3128")).toMatchObject({
       WorkingDir: "/workspace",
@@ -124,6 +125,12 @@ test("main agent mounts only its own login, private workspace and shim; its work
       { tools: [{ tool: "gh", id: Bun.randomUUIDv7(), folder: `${Bun.randomUUIDv7()}/${Bun.randomUUIDv7()}` }] },
     ])
       expect(launchSpec.safeParse({ ...spec, ...change }).success).toBe(false);
+    // After a secret only the CLI's own notes go.
+    const notes = join(home, "main", "private", conversation, "projects");
+    await writeFile(join(notes, "session.jsonl"), "a value that was printed");
+    await files.forgetConversation("claude", conversation);
+    await expect(stat(notes)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(join(workspace, "keep"), "utf8")).toBe("private codex agy claude");
     await files.removeConversation("claude", conversation);
     await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await stat(join(home, login.folder))).isDirectory()).toBe(true);

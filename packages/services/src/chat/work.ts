@@ -292,7 +292,8 @@ export function mainWork(
       if (event.is === "checkpoint_failed") resume = undefined;
     }
     if (before && message !== before && message) messages.replace(before, message);
-    if (row.resume && !resume) restored = true;
+    // After a secret the session goes on purpose.
+    if (row.resume && !resume && !box.secret) restored = true;
     keep(tx, row, { ...row, box, resume, restored });
     if (ended || restored !== row.restored) chatChanged(tx, clock.now());
     else for (const index of changed) tx.events.add({ at: clock.now(), about: {}, is: "reply", data: { conversation: row.id, message: before?.id, index } });
@@ -329,7 +330,8 @@ export function mainWork(
   /** `unheard`: the agent never got the message. It waits for the next container, or for the owner if its turn was stopped. */
   async function clearBox(id: ConversationId, box: Box, unheard: boolean, failure?: string) {
     lines.get(box.id)?.close();
-    await backend.cleanup(box.id, "saved", "files");
+    const secret = get(id)?.box?.secret === true;
+    await backend.cleanup(box.id, secret ? "dropped" : "saved", "files");
     if (box.checkpoint !== undefined) reached("server.chat_session_saved");
     update(id, box.id, (tx, row) => {
       if (row.box.message) {
@@ -344,9 +346,10 @@ export function mainWork(
       }
       endAll(tx, id);
       const resumes = { ...row.resumes };
-      if (row.resume) resumes[box.agent] = row.resume;
+      const resume = secret ? undefined : row.resume;
+      if (resume) resumes[box.agent] = resume;
       else delete resumes[box.agent];
-      keep(tx, row, { ...row, resumes, box: undefined });
+      keep(tx, row, { ...row, resume, resumes, box: undefined });
       chatChanged(tx, clock.now());
     });
     recovery.delete(box.id);
