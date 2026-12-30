@@ -7,7 +7,7 @@ import { connectRunner } from "../../packages/backend/src";
 import { makeServices } from "../../packages/services/src";
 import { addOwner, request, who } from "../../packages/services/src/runs/world.test";
 import { fakeFiles, fakeLogs, fakeStore, fakeVault } from "../fakes/src";
-import { docker, Lab, until, value } from "./lab";
+import { docker, HELPER, Lab, until, value } from "./lab";
 
 const repository = "team/repo";
 const alice = { id: 5, login: "alice", type: "User" };
@@ -59,7 +59,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
       await lab.prepare();
       const build = join(lab.root, "tool");
       mkdirSync(build);
-      writeFileSync(join(build, "Dockerfile"), "FROM debian:stable-slim\nCOPY --chmod=755 gh /tools/gh\n");
+      writeFileSync(join(build, "Dockerfile"), `FROM ${HELPER}\nCOPY --chmod=755 gh /tools/gh\n`);
       writeFileSync(
         join(build, "gh"),
         '#!/bin/sh\nset -eu\nif [ "$1" = auth ]; then echo "{}" > "$GH_CONFIG_DIR/hosts.yml"; else test -r "$GH_CONFIG_DIR/hosts.yml"; printf "17\\tfixture-tool\\n"; fi\n',
@@ -130,7 +130,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
         });
       });
 
-      const script = (id: string, run: string, extra: Partial<ScriptStep> = {}) => ({ id, type: "script" as const, image: "debian:stable-slim", run, resources: { memory: "64m" }, ...extra });
+      const script = (id: string, run: string, extra: Partial<ScriptStep> = {}) => ({ id, type: "script" as const, image: HELPER, run, resources: { memory: "64m" }, ...extra });
       const seed = script("seed", "touch /workspace/bun.lock");
       const reuse = script("reuse", "test ! -e /workspace/cached-by-script\ntouch /workspace/cached-by-script", { network: ["example.com"], reuse: { files: ["bun.lock"] } });
       const save = async (name: string, steps: ScriptStep[]) =>

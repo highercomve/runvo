@@ -19,8 +19,7 @@ setDefaultTimeout(60_000);
 const DOCKER = "/var/run/docker.sock";
 const docker = openDocker(DOCKER);
 const folder = mkdtempSync(join(tmpdir(), "runvo-docker-"));
-const { RepoDigests } = await docker.ask<{ RepoDigests: string[] }>("GET", "/images/debian:stable-slim/json");
-const IMAGE = RepoDigests[0] ?? "";
+const IMAGE = "runvo-helper-test";
 const settingsOf = (installation: string): RunnerSettings => ({
   installation,
   dockerSocket: DOCKER,
@@ -60,14 +59,14 @@ afterAll(async () => {
 
 let made = 0;
 function specOf(script: string, change: object = {}): LaunchSpec {
-  return launchSpec.parse({
+  const spec = launchSpec.parse({
     owner: "run/build",
     epoch: 1,
     execution: Bun.randomUUIDv7(),
     startKey: "test",
     generation: ++made,
     kind: "script",
-    image: IMAGE,
+    image: `${IMAGE}@sha256:${"0".repeat(64)}`,
     script,
     env: { COLOUR: "blue" },
     secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "TOKEN", value: "hidden" }],
@@ -77,6 +76,8 @@ function specOf(script: string, change: object = {}): LaunchSpec {
     limits: { seconds: 60, cpu: 0.5, memoryMb: 64, diskMb: 10, logMb: 1 },
     ...change,
   });
+  // An image that was never in a registry may have no digest, so Docker gets its name.
+  return { ...spec, image: IMAGE };
 }
 async function until(check: () => unknown): Promise<void> {
   for (const end = Date.now() + 20_000; !(await check()); await Bun.sleep(50)) if (Date.now() > end) throw new Error("it didn't happen");
@@ -197,7 +198,7 @@ test.concurrent("a program that crashes doesn't write its memory to the disk", a
   ]);
 });
 test.concurrent("an image that is here is described, one that isn't is refused in words", async () => {
-  expect(await images.look(IMAGE)).toEqual({ user: "", volumes: [], path: expect.stringContaining("/usr/bin") });
+  expect(await images.look(IMAGE)).toEqual({ user: "1000:1000", volumes: [], path: expect.stringContaining("/usr/bin") });
   await expect(images.look(`debian@sha256:${"0".repeat(64)}`)).rejects.toThrow("No such image");
   await expect(images.look("../containers/json?x=")).rejects.toThrow("isn't the name");
 });

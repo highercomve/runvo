@@ -174,7 +174,8 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
     writeFileSync(
       join(standinDir, "Dockerfile"),
       [
-        "FROM oven/bun:1.5.0-slim",
+        "FROM runvo-helper-test",
+        "USER 0:0",
         // Returns 1.2.3.4 on first netcheck, then 5.6.7.8 on subsequent calls (no outside request, nothing printed).
         'RUN printf \'#!/bin/sh\\nif [ "$1" = "--socket=/tmp/ts.sock" ]; then shift; fi\\nif [ "$1" = "netcheck" ]; then c=/tmp/nc.count; n=$(cat "$c" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$c"; if [ "$n" -eq 1 ]; then echo "{\\"GlobalV4\\":\\"1.2.3.4:1234\\"}"; else echo "{\\"GlobalV4\\":\\"5.6.7.8:1234\\"}"; fi; exit 0; fi\\nif [ "$1" = "status" ]; then echo "{\\"BackendState\\":\\"NeedsLogin\\",\\"Self\\":{\\"DNSName\\":\\"\\"}}"; exit 0; fi\\nexit 0\\n\' > /usr/local/bin/tailscale && chmod +x /usr/local/bin/tailscale',
         "RUN printf '#!/bin/sh\\nexec sleep 300\\n' > /usr/local/bin/tailscaled && chmod +x /usr/local/bin/tailscaled",
@@ -379,7 +380,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       expect(Bun.spawnSync([join(install1, "start"), "stop"], { cwd: install1 }).exitCode).toBe(0);
       copyRepo(install2);
       for (const cli of ["codex", "agy"]) {
-        writeFileSync(join(install2, "docker", `Dockerfile.agent-${cli}`), 'FROM alpine:3\nCMD ["true"]\n');
+        writeFileSync(join(install2, "docker", `Dockerfile.agent-${cli}`), 'FROM runvo-helper-test\nCMD ["true"]\n');
       }
       const setup2 = Bun.spawnSync([join(install2, "setup")], {
         cwd: install2,

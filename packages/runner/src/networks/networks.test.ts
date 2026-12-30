@@ -88,7 +88,7 @@ dockerTest(
         `${controlFolder}:/run/runvo-proxy`,
         "-v",
         `${root}:/work:ro`,
-        "harnessnitor-m0",
+        "runvo-helper-test",
         "/work/apps/proxy/src/index.ts",
       );
       const settings = {
@@ -101,7 +101,7 @@ dockerTest(
         filesVolume: "",
         labels: { "runvo-test": "R7" },
         graceSeconds: 1,
-        helperImage: "harnessnitor-m0",
+        helperImage: "runvo-helper-test",
         outsideAddresses: ["192.0.2.55"],
       };
       const proxy = fakeProxy();
