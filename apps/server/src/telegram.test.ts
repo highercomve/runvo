@@ -1163,12 +1163,13 @@ test.each([false, true])("Telegram handles an ignored unclear notice through del
   expect(ask()?.state).toBe("open");
 });
 
-test.each(["queued", "sent in a batch", "sent after upgrade"])("Telegram handles a pre-upgrade unclear notice (%s)", async (when) => {
+test.each(["queued", "queued after a retry", "sent in a batch", "sent after upgrade"])("Telegram handles a pre-upgrade unclear notice (%s)", async (when) => {
   const f = await fixture();
   f.start();
   await f.pair();
   const batched = when === "sent in a batch";
   if (batched) await f.launch();
+  const earlier = id<"ask">().parse(f.clock.newId());
   const { run, attempt, ask } = await f.launch(lastStep);
   f.store.change((tx) => {
     use(f.services.runs.apply(tx, run, { is: "started", attempt }));
@@ -1178,6 +1179,7 @@ test.each(["queued", "sent in a batch", "sent after upgrade"])("Telegram handles
   f.store.change((tx) => {
     const entry = tx.table("asks").find({ run, kind: "unclear" })[0];
     if (!entry) throw new Error("Missing unclear entry.");
+    if (when === "queued after a retry") tx.table("asks").add({ ...entry, id: earlier, attempt: id<"attempt">().parse(f.clock.newId()), state: "cancelled" });
     const index = tx.table("telegram_questions").find({ ask: entry.id })[0];
     const table = tx.table("telegram_messages");
     const row = index && table.get(index.message);
@@ -1192,7 +1194,7 @@ test.each(["queued", "sent in a batch", "sent after upgrade"])("Telegram handles
   const entry = ask();
   if (!entry) throw new Error("Missing unclear entry.");
   expect(use(await f.call("inbox.ignore", { ids: [entry.id] }))).toHaveLength(1);
-  if (when !== "queued") {
+  if (!when.startsWith("queued")) {
     expect(delivered?.text).toContain("Run stopped as unclear");
     await f.until(() => f.remote.edited.length === 1, "legacy notice closed");
     expect(f.remote.edited[0]).toMatchObject({ message_id: delivered?.id, text: expect.stringContaining("This request is closed.") });

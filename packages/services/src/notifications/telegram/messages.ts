@@ -18,9 +18,8 @@ type Ask = Row<"asks">;
 type Section = { text: string; actions?: { label: string; action: TelegramAction }[]; reply?: { ask: AskId; basis: string } };
 
 function legacyUnclearAsk(tx: ReadTx, run: NonNullable<Ask["run"]>, step: NonNullable<Ask["step"]>) {
-  // Old notices identify the step, so use them only when its attempt is unambiguous.
-  const [ask, other] = tx.table("asks").find({ run, step, kind: "unclear" }, { limit: 2 });
-  return other ? undefined : ask;
+  // Old notices name only the step. Its newest entry is the one that still counts.
+  return tx.table("asks").find({ run, step, kind: "unclear" }, { limit: 1 })[0];
 }
 
 export function telegramItemAsk(tx: ReadTx, item: TelegramItem) {
