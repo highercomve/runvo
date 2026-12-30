@@ -283,6 +283,7 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
               toggle: (key, open) => (opened.has(key) ? screen?.toggle(key) : groups.toggle(key, open)),
               whole: (id) => screen?.whole(id) ?? Promise.reject(new Error("The page is closed.")),
               ahead: 0,
+              mail: true,
             }}
           >
             <div className="activity-lines" style={{ height: totalHeight, position: "relative" }}>

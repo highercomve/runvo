@@ -109,7 +109,7 @@ function Times({ sent, ended }: { sent: number; ended?: number }) {
 }
 
 /** What the agent left running when it answered. */
-export function Background({ messages, ahead, stopping, stop, whole }: { messages: Message[]; ahead: number; stopping: boolean; stop(): void; whole: TurnActions["whole"] }) {
+export function Background({ messages, ahead, stopping, stop, whole }: { messages: Message[]; ahead: number; stopping: boolean; stop?(): void; whole: TurnActions["whole"] }) {
   const items = useMemo(() => inBackground(messages), [messages]);
   const opened = useOpened();
   const [open, setOpen] = useState(false);
@@ -124,9 +124,11 @@ export function Background({ messages, ahead, stopping, stop, whole }: { message
         <button type="button" className="quiet-button" aria-expanded={open} onClick={() => setOpen(!open)}>
           Details
         </button>
-        <button type="button" className="quiet-button is-danger" disabled={stopping} onClick={stop}>
-          Stop
-        </button>
+        {stop ? (
+          <button type="button" className="quiet-button is-danger" disabled={stopping} onClick={stop}>
+            Stop
+          </button>
+        ) : null}
       </div>
       {open
         ? items.map(({ message, call }) => (

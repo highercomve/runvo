@@ -220,7 +220,14 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }:
                       ))}
                       <ChatNotes before={messages.at(-1)?.model} message={{ model: conversation.model }} />
                       {conversation.awake ? (
-                        <Background messages={conversation.messages} ahead={state?.ahead ?? 0} stopping={state?.busy ?? false} stop={() => void screen?.stop()} whole={actions.whole} />
+                        <Background
+                          messages={conversation.messages}
+                          ahead={state?.ahead ?? 0}
+                          stopping={state?.busy ?? false}
+                          // It ends the turn that runs too, and that one has its own Stop.
+                          stop={conversation.working ? undefined : () => void screen?.stop()}
+                          whole={actions.whole}
+                        />
                       ) : null}
                     </div>
                   </section>

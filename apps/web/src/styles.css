@@ -1359,3 +1359,9 @@ body {
 .chat-log:focus-visible {
   outline-offset: -2px;
 }
+/* What the page adds isn't copied with the text. */
+.quiet-button,
+.code-name,
+.turn-line {
+  user-select: none;
+}
