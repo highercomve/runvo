@@ -7,9 +7,9 @@ export async function screen(page: Page, inspect: boolean) {
     const height = viewport?.height ?? innerHeight;
     const left = viewport?.offsetLeft ?? 0;
     const top = viewport?.offsetTop ?? 0;
-    const controls =
-      "button, a[href], input:not([type=hidden]), textarea, select, summary, [contenteditable=true], [role=button], [role=menuitem], [role=option], [role=combobox], [role=tab], [role=checkbox], [role=switch]";
-    const popups = "dialog, [role=dialog], [role=menu], [role=listbox], [popover]";
+    const buttons = "button, [role=button], input:is([type=button], [type=submit], [type=reset], [type=image])";
+    const popups = "dialog, [role=dialog], [role=alertdialog], menu, [role=menu], [role=listbox], [popover]";
+    const controls = `${buttons}, ${popups}, a[href], input:not([type=hidden]), textarea, select, summary, [contenteditable=true], [role=menuitem], [role=option], [role=combobox], [role=tab], [role=checkbox], [role=switch]`;
     const notices = "[role=alert], [role=status], [aria-live]:not([aria-live=off])";
     const name = (el: HTMLElement) => {
       const labels = el
@@ -88,6 +88,22 @@ export async function screen(page: Page, inspect: boolean) {
       return { inside, outside, covered: blocking.length > 0 && !(fills && over.length < points.length), behind: over.length > blocking.length };
     };
     if (document.documentElement.scrollWidth > width + 1) issues.add(`Page wider than screen (${document.documentElement.scrollWidth}px / ${Math.round(width)}px)`);
+    if (inspect) {
+      // Name the wide box without listing every row of a table or every line of a code block.
+      const wide = new WeakSet<Element>();
+      for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
+        if (element.parentElement && wide.has(element.parentElement)) {
+          wide.add(element);
+          continue;
+        }
+        const rect = element.getBoundingClientRect();
+        if (rect.width > width + 1 && rect.height > 1 && element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+          wide.add(element);
+          const kind = element.getAttribute("role") || element.localName;
+          issues.add(`Wider than screen: ${`${kind} ${name(element)}`.trim()} (${Math.round(rect.width)}px / ${Math.round(width)}px)`);
+        }
+      }
+    }
     for (const element of elements) {
       if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || element.closest("[inert], [aria-hidden=true], [aria-busy=true]")) continue;
       const rect = element.getBoundingClientRect();
@@ -104,9 +120,7 @@ export async function screen(page: Page, inspect: boolean) {
         );
       // Without a word, what is wholly cut off would be missing from the answer.
       if (!control || (!inspect && initial.inside)) continue;
-      // The size is for fingers; a mouse needs less.
-      if (inspect && navigator.maxTouchPoints > 1 && element.matches("button, [role=button]") && (rect.width < 43.9 || rect.height < 43.9))
-        issues.add(`Under 44 px: ${label} (${Math.round(rect.width)}×${Math.round(rect.height)})`);
+      if (inspect && element.matches(buttons) && (rect.width < 43.9 || rect.height < 43.9)) issues.add(`Under 44 px: ${label} (${Math.round(rect.width)}×${Math.round(rect.height)})`);
       if (!initial.outside && !initial.covered) continue;
 
       // Try real scroll positions, then put every scroller back where the person left it.

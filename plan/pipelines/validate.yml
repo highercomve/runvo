@@ -291,12 +291,12 @@ steps:
     run: |
       set -eu
       pages=$(mktemp)
+      trap 'rm -f "$pages"' EXIT
       git diff --name-only -z pr-base pr-head -- apps packages package.json bun.lock bunfig.toml ':(glob)tsconfig*.json' \
         ':(exclude)apps/cli' ':(exclude)apps/desktop' ':(exclude)apps/proxy' ':(exclude)apps/runner' ':(exclude)apps/setup' ':(exclude)apps/shim' ':(exclude)packages/runner' \
         ':(exclude,glob)**/*.test.*' ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/*.md' > "$pages"
       if [ -s "$pages" ]; then
         node tests/try/scope.ts "$pages"
-        node -e 'const fs = require("fs"), path = process.env.RUNVO_OUTPUT; fs.writeFileSync(path, JSON.stringify({ ...JSON.parse(fs.readFileSync(path, "utf8")), required: true }));'
       else
         printf '{"required":false}' > "$RUNVO_OUTPUT"
       fi
@@ -482,7 +482,8 @@ steps:
           const video = /^try-[1-9]\d*\.webm$/.test(result?.video) && saved(step, result.video) && result.video;
           const linked = evidenceBase && /^[\w-]+$/.test(RUNVO_RUN_ID || "");
           const good = TRY_STATUS?.split(" ")[index] === "succeeded" && result?.tried === true && typeof result.did === "string" && result.did.trim() &&
-            typeof result.observed === "string" && result.observed.trim() && Array.isArray(result.faults) && faults.every(({ seen }) => seen !== "no picture") && pictures.length > 0 && video && linked;
+            typeof result.observed === "string" && result.observed.trim() && Array.isArray(result.faults) &&
+            faults.every(({ seen, steps }) => seen !== "no picture" && typeof steps === "string" && steps.trim()) && pictures.length > 0 && video && linked;
           const url = evidenceBase + "/runs/" + RUNVO_RUN_ID + "?step=" + step + "#artifact-" + step + "-";
           const link = linked && [...pictures.slice(0, 20), video].filter(Boolean).map((file) => "[" + file + "](" + url + file + ")").join(", ");
           const more = told.length > faultLimit ? " " + (told.length - faultLimit) + " more faults are in the answer of this step." : "";
@@ -497,7 +498,7 @@ steps:
           "| --- | --- | --- | --- |",
           ...tryRows.map(({ who, did, observed, good, faults, link }) => "| " + who + " | " + did + ". " + observed + " | " + (faults.some(({ baseline }) => baseline !== true) ? "Broken" : good ? "Fine" : "Unclear") + " | " + link + " |"),
         ].join("\n");
-        const reproduce = (fault) => clean(fault.summary, 300) + " (" + fault.who + ", " + fault.seen + "). Steps: " + clean(fault.steps || "not given", 500);
+        const reproduce = (fault) => clean(fault.summary, 300) + " (" + fault.who + ", " + fault.seen + "). Steps: " + (clean(fault.steps || "", 500).trim() || "not given");
         let docker = "not run";
         const words = () => ({ met: "yes", not_met: "**NO**", docker_test: `by a Docker test (${docker})`, unclear: "unclear" });
         const proved = ({ verdict }) => verdict === "met" || (verdict === "docker_test" && docker === "passed");

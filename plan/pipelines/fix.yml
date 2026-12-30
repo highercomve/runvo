@@ -136,6 +136,7 @@ steps:
     when: { steps.fetch.output.browser: true }
     timeout: 5m
     continue_on_error: true
+    network: [deb.debian.org, cdn.playwright.dev, storage.googleapis.com, playwright.download.prss.microsoft.com]
     resources: { memory: 2g }
     run: sh tests/try/prepare.sh
   - id: repair
@@ -145,12 +146,13 @@ steps:
     knowledge: suggest
     # Made by tests/try/prepare.sh, as in validate.yml.
     env:
-      PLAYWRIGHT_BROWSERS_PATH: /workspace/.git/try-browser
-      LD_LIBRARY_PATH: "/workspace/.git/try-libs/usr/lib/x86_64-linux-gnu:/workspace/.git/try-libs/usr/lib/aarch64-linux-gnu"
-      FONTCONFIG_FILE: /workspace/.git/try-libs/fonts.conf
+      PLAYWRIGHT_BROWSERS_PATH: &browser_path /workspace/.git/try-browser
+      LD_LIBRARY_PATH: &browser_libs "/workspace/.git/try-libs/usr/lib/x86_64-linux-gnu:/workspace/.git/try-libs/usr/lib/aarch64-linux-gnu"
+      FONTCONFIG_FILE: &browser_fonts /workspace/.git/try-libs/fonts.conf
     prompt: |
       A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with today's main. Read CLAUDE.md and LAWS.md first.
       Take every point under "Not met", "Browser faults" and "Unclear", and every check that failed. Reproduce browser faults with bun run try (see README.md; Chromium is ready if the step "browser" worked), then add a test that fails before the repair. Look in the code whether it is right.
+      Start the Bun regression test name with the browser finding ID and a space, for example "T1 Model picker fits". The checks run the updated test with and without your repair.
       - If it is right, fix the cause, with a test that fails without the fix. If only a test was missing, add it and see it fail once with the protection removed.
       - A validation names one place, not every place. Look for the same fault in the rest of the change and fix it there too. Then follow what you repaired from start to end as it really runs, not only as its tests run it, and fix what would stop it there.
       - If it isn't a fault, because the definition, plan/PLAN.md or plan/CONTRACTS.md decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
@@ -257,6 +259,23 @@ steps:
           set -e
           TMPDIR=/dev/shm bun test --timeout 120000 packages/agents apps/setup apps/cli apps/server apps/shim
           bun test tests/setup/update.test.ts
+  - id: regressions
+    type: script
+    when: { steps.fetch.output.browser: true }
+    workspace: read_only
+    image: "node:24"
+    timeout: 10m
+    resources: { memory: 3g }
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: *browser_path
+      LD_LIBRARY_PATH: *browser_libs
+      FONTCONFIG_FILE: *browser_fonts
+      FIXED: "${{ steps.repair.output.fixed }}"
+    run: |
+      set -eu
+      export TMPDIR=/dev/shm
+      npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+      /tmp/bun/node_modules/.bin/bun tests/try/regressions.ts
   # The change leaves the agents' folder as a patch. The step with the token never runs git in a folder that an agent could change.
   - id: patch
     type: script
@@ -293,12 +312,18 @@ steps:
       AGREED: "${{ steps.agree.output }}"
       CHECKS: "types ${{ steps.types.status }}, rules ${{ steps.rules.status }}, services ${{ steps.services.status }}, programs ${{ steps.programs.status }}"
       PATCH_STATUS: "${{ steps.patch.status }}"
+      FROM_BROWSER: "${{ steps.fetch.output.browser }}"
+      REGRESSIONS_STATUS: "${{ steps.regressions.status }}"
     run: |
       set -eu
       patch="$PWD/change.patch"
       agreed=false
       case "$AGREED" in *'"answer":"approved"'*) agreed=true ;; esac
       case "$CHECKS, " in *" failed, "*|*" lost, "*) echo "The checks still fail: $CHECKS. Nothing was pushed." >&2; exit 1 ;; esac
+      if [ "$FROM_BROWSER" = true ] && [ "$REGRESSIONS_STATUS" != succeeded ]; then
+        echo "The browser regression checks did not succeed. Nothing was pushed." >&2
+        exit 1
+      fi
       if [ "$PATCH_STATUS" != succeeded ]; then
         echo "The patch step did not succeed. Nothing was pushed." >&2
         exit 1

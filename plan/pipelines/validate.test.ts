@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipelineText } from "@runvo/core";
@@ -125,6 +125,9 @@ test("page validation needs four browser reports with pictures and video", () =>
   expect(preexisting.merged).toBe(true);
   expect(preexisting.said).toContain("### Already present");
   expect(preexisting.said).not.toContain("### Browser faults");
+  const undocumented = verdict({ marks: ["success"], browser: { ...browser, TRY_PHONE: JSON.stringify({ ...answer, faults: [{ ...fault, baseline: true, steps: "  " }] }) } });
+  expect(undocumented.merged).toBe(false);
+  expect(undocumented.said).toContain("Browser evidence is incomplete");
 });
 
 test("a tester's faults are reported and block even if the rest of the report is incomplete", () => {
@@ -179,16 +182,22 @@ test("only what surely can't change a page skips the browser", () => {
     git("init", "--quiet");
     cpSync(join(root, "tests/try"), join(folder, "tests/try"), { recursive: true });
     writeFileSync(join(folder, "node"), '#!/bin/sh\nexec "$TEST_BUN" "$@"\n', { mode: 0o700 });
-    git("add", ".");
+    mkdirSync(join(folder, "node_modules"));
+    symlinkSync(join(root, "node_modules/vite"), join(folder, "node_modules/vite"));
+    const chatPage = "apps/web/src/ChatPage.tsx";
+    mkdirSync(dirname(join(folder, chatPage)), { recursive: true });
+    const original = 'export const page = <button>Open</button>;\n';
+    writeFileSync(join(folder, chatPage), original);
+    git("add", ".", ":!node_modules");
     git("commit", "--quiet", "-m", "Base");
     git("tag", "pr-base");
-    const changed = (...files: string[]) => {
+    const changed = (files: string[], body = "{}\n") => {
       git("checkout", "--quiet", "--detach", "pr-base");
       for (const file of files) {
         mkdirSync(dirname(join(folder, file)), { recursive: true });
-        writeFileSync(join(folder, file), "{}\n");
+        writeFileSync(join(folder, file), body);
       }
-      git("add", ".");
+      git("add", ".", ":!node_modules");
       git("commit", "--quiet", "-m", "Change");
       git("tag", "--force", "pr-head");
       const output = join(folder, ".git/output");
@@ -196,13 +205,16 @@ test("only what surely can't change a page skips the browser", () => {
       expect({ exitCode, stderr: stderr.toString() }).toEqual({ exitCode: 0, stderr: "" });
       return JSON.parse(readFileSync(output, "utf8"));
     };
-    expect(changed("README.md", "plan/PLAN.md", "tests/x.ts", "apps/cli/src/a.ts", "packages/runner/src/a.ts", "apps/web/src/a.test.ts", "packages/core/src/fixtures/a.ts")).toEqual({ required: false });
+    expect(changed(["README.md", "plan/PLAN.md", "tests/x.ts", "apps/cli/src/a.ts", "packages/runner/src/a.ts", "apps/web/src/a.test.ts", "packages/core/src/fixtures/a.ts"])).toEqual({ required: false });
     for (const file of ["bun.lock", "package.json", "tsconfig.json", "apps/web/vite.config.ts", "apps/web/src/main.tsx", "packages/connectors/src/a.ts"]) {
-      const found = changed(file);
+      const found = changed([file]);
       expect(found).toMatchObject({ required: true, files: file });
       expect(found.map).toContain("`/backups`");
     }
-    const chat = changed("apps/web/src/ChatPage.tsx", "plan/PLAN.md");
+    expect(changed([chatPage], "// The chat action.\n" + original)).toEqual({ required: false });
+    expect(changed([chatPage], original.replace("Open", "Close"))).toMatchObject({ required: true });
+    expect(changed([chatPage], "// @jsx customFactory\n" + original)).toMatchObject({ required: true });
+    const chat = changed([chatPage, "plan/PLAN.md"]);
     expect(chat).toMatchObject({ required: true, files: "apps/web/src/ChatPage.tsx\nplan/PLAN.md" });
     expect(chat.map).toContain("`/chat`");
     expect(chat.map).not.toContain("`/backups`");

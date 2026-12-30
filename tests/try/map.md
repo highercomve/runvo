@@ -6,6 +6,22 @@ Each entry gives the route, the action and what to check. Use the in-memory worl
 Set up the empty world, sign in, or open a project or recent run in day.
 The right page opens and a signed-out visitor sees no owner data.
 
+`/` — Home → Overview in day.
+Open Pause everything, pause with a note, then use Go on.
+The pause and note are visible, and the pause clears when work goes on.
+
+`/` — Home → Overview in day.
+Open Stop everything, cancel, then reopen and confirm.
+Cancel leaves work alone. Confirm stops live work and pauses new automatic starts.
+
+`/` — Home → Projects in day.
+Create a stand-in project and open it from Home.
+The new project appears once and opens to its own page.
+
+`/` — Home → Settings in day.
+Sign out, reload Home, then sign back in with the stand-in owner's password.
+The signed-out page hides projects and runs. They return after sign-in.
+
 `/keys` — Settings → Keys.
 Create a stand-in limited key and revoke it.
 The chosen access is shown and revocation removes access.
@@ -41,6 +57,14 @@ The correct item opens and the result survives a reload.
 `/chat` — Main menu → Chat, or open conversation.
 Start a chat, choose a model, type a draft and reload with the keyboard open.
 The menu, message box and send action are reachable even with a notice above them.
+
+`/chat` — Main menu → Chat → Conversations in day.
+Search for the stand-in conversation, open it and use Delete. Cancel, then reopen and confirm Delete conversation.
+Cancel keeps the conversation. Confirm removes it from the list after a reload.
+
+`/chat` — Open an existing conversation in day.
+Open Keyboard shortcuts, dismiss it, then send a message and queue another while it runs.
+The shortcuts can be reached by keyboard, and editing or removing a queued message changes only that message.
 
 `/agents` — Main menu → Agents.
 Inspect signed-in and signed-out agents and pick a main model.
@@ -106,9 +130,17 @@ The terminal and return action stay reachable and no real login is used.
 Find a pipeline or run in much and open it.
 Long and right-to-left names remain readable and the link opens the right item.
 
+`/projects/$projectId` — Home → Lantern Trail Editions in day.
+Pause this project with a note, open another project, then go on in Lantern Trail Editions.
+Only Lantern Trail Editions is paused and its banner clears when it goes on.
+
 `/projects/$projectId/setup` — Project → Set up.
 Change workflow choices, preview and go back.
 Choices survive navigation and the preview shows the expected pipelines.
+
+`/projects/$projectId/setup` — Project → Set up → Checks.
+Enable Let agents try the app before a merge, supply a start command and localhost address, and preview validation.
+The preview shows the browser steps and the start command and address survive going back.
 
 `/projects/$projectId/pipelines/new` — Project → New pipeline.
 Choose an example and switch between form and YAML.
@@ -126,6 +158,22 @@ The original and copy open as separate pipelines.
 Inspect versions, starts and triggers, and start with stand-in inputs.
 The right version and inputs appear in the new run.
 
+`/projects/$projectId/pipelines/$pipelineId` — Project → Pipeline → Start with inputs.
+Save a set of stand-in inputs, reload, use the saved values, then delete that preset.
+Only the selected preset fills the fields and only that preset is removed.
+
+`/projects/$projectId/pipelines/$pipelineId` — Open a disposable copy of a pipeline.
+Open Delete, cancel, then delete the copy and return to the project.
+Cancel keeps the copy. Confirm removes it from the list and its past runs stay.
+
 `/runs/$runId` — Open run or follow a project run link.
 Pick a step, inspect logs, preview an artifact, and reload or go back.
 The selection stays understandable and an interrupted artifact reports an error.
+
+`/runs/$runId` — Open a run waiting for approval in day.
+Read the approval and answer it, then reload the run.
+The answer appears once and the run shows what happened next.
+
+`/runs/$runId` — Open a running stand-in run.
+Open Stop, cancel, then stop it and open Restart.
+Cancel leaves it running, Stop ends live work, and restarting opens a new run.

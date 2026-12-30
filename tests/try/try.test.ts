@@ -20,11 +20,44 @@ test("the map gives every router page an action and an expected result", async (
     return /^\x60([^\x60]+)\x60/.exec(entry)?.[1];
   });
   expect(routes.length).toBeGreaterThan(0);
-  expect(paths.toSorted()).toEqual(routes.toSorted());
+  expect([...new Set(paths)].toSorted()).toEqual(routes.toSorted());
   expect(fittingMap(map, ["apps/web/src/ChatPage.tsx"])).toContain("message box");
+  expect(fittingMap(map, ["apps/web/src/ChatPage.tsx"])).toContain("Delete conversation");
+  expect(fittingMap(map, ["apps/web/src/HomePage.tsx"])).toContain("Stop everything");
+  expect(fittingMap(map, ["apps/web/src/HomePage.tsx"])).toContain("Pause everything");
+  expect(fittingMap(map, ["apps/web/src/HomePage.tsx"])).not.toContain("Backups");
   expect(fittingMap(map, ["apps/web/src/ChatPage.tsx"])).not.toContain("Backups");
   expect(fittingMap(map, ["apps/web/src/RunPage.tsx"])).toContain("`/runs/$runId`");
-  for (const file of ["main.tsx", "App.tsx", "styles.css"]) expect(fittingMap(map, [`apps/web/src/${file}`]).split("\n\n")).toHaveLength(routes.length);
+  expect(fittingMap(map, ["apps/web/src/RunPage.tsx"])).toContain("open Restart");
+  expect(fittingMap(map, ["apps/web/src/ProjectSetupPage.tsx"])).toContain("Let agents try the app before a merge");
+  for (const file of ["main.tsx", "App.tsx", "styles.css"]) expect(fittingMap(map, [`apps/web/src/${file}`]).split("\n\n")).toEqual(entries);
+});
+
+test("problems reports wide elements, small desktop buttons and faults in the menu itself", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.setContent(`
+      <button style="width:90px;height:21px">Model</button>
+      <div style="width:300px;overflow:hidden"><section aria-label="Wide panel" style="width:1600px">Text</section></div>
+      <div role="menu" aria-label="Clipped menu" style="position:fixed;top:-40px;left:350px;width:200px;background:white">
+        <div style="height:70px">Heading</div><button role="menuitem" style="height:44px">Choose</button>
+      </div>
+      <div role="menu" aria-label="Covered menu" style="position:fixed;top:100px;left:350px;width:200px;background:white">
+        <div style="height:70px">Heading</div><button role="menuitem" style="height:44px">Select</button>
+      </div>
+      <div style="position:fixed;top:100px;left:350px;width:200px;height:70px;background:black"></div>
+    `);
+    const { issues } = await screen(page, true);
+    expect(issues).toContain("Wider than screen: section Wide panel (1600px / 1440px)");
+    expect(issues).toContain("Under 44 px: button Model (90×21)");
+    expect(issues).toContain("Outside visible area and unreachable: menu Clipped menu");
+    expect(issues).toContain("Covered: menu Covered menu");
+    expect(issues).not.toContain("Covered: menuitem Select");
+    expect(issues.some((issue) => issue.startsWith("Page wider"))).toBe(false);
+  } finally {
+    await browser.close();
+  }
 });
 
 function tool(output: string, folder = tmpdir()) {
@@ -105,7 +138,9 @@ test("the much world opens its cards and shows its update notice again after a p
   try {
     expect(await call("start", "much")).toBe("Started much");
     expect(await call("look")).toContain("Runvo was updated.");
-    expect(await call("problems")).toBe("No problems found");
+    const issues = (await call("problems")).split(" | ");
+    expect(issues).toContain("Under 44 px: button Reload (86×40)");
+    expect(issues.filter((issue) => !issue.startsWith("Under 44 px:"))).toEqual([]);
     await call("size", "phone");
     await call("open", "home");
     await call("click", "Open Pocket edition without the route photographs");
@@ -165,7 +200,10 @@ test("problems finds a model menu clipped above new chat and a composer pushed o
         const separator = fixture.cookie.indexOf("=");
         await context.addCookies([{ name: fixture.cookie.slice(0, separator), value: fixture.cookie.slice(separator + 1), url: fixture.origin }]);
         const page = await context.newPage();
-        const healthy = async () => expect((await screen(page, true)).issues).toEqual([]);
+        const healthy = async () => {
+          const { issues } = await screen(page, true);
+          expect(issues.filter((issue) => !/^(Under 44 px|Wider than screen):/.test(issue))).toEqual([]);
+        };
         await page.goto(fixture.origin);
         await page.getByRole("button", { name: /^Open Pocket edition/ }).waitFor();
         await healthy();
@@ -190,6 +228,7 @@ test("problems finds a model menu clipped above new chat and a composer pushed o
         });
         expect((await search.boundingBox())?.y).toBeLessThan(0);
         expect((await screen(page, true)).issues).toContain("Outside visible area and unreachable: input Search models");
+        expect((await screen(page, true)).issues).toContain("Outside visible area and unreachable: dialog Model");
         await oldMenu.evaluate((node) => node.parentNode?.removeChild(node));
         await page.keyboard.press("Escape");
         await page.goto(`${fixture.origin}/chat?conversation=${fixture.chat}`);

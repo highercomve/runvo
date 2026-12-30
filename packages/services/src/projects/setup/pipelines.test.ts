@@ -252,7 +252,15 @@ function fixture(withStatus = true, merge = true, runvo?: "model" | "generated",
         const launch = () =>
           Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], {
             cwd,
-            env: { ...env, ...variables, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }) },
+            env: {
+              ...env,
+              ...variables,
+              ...(variables.RUNVO_ARTIFACT_STEPS === "browser-proof" && {
+                RUNVO_RUN_ID: facts.id,
+                RUNVO_RUN_ARTIFACTS: JSON.stringify([{ step: "browser-proof", name: "390-1.png" }]),
+              }),
+              ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: githubToken }),
+            },
           });
         let result = launch();
         for (let retry = 0; result.exitCode !== 0 && retry < (step.retry ?? 0); retry++) {
@@ -860,7 +868,9 @@ test("a fault of the guided browser check is in the report with its steps and re
   expect(f.read().merged).toBeUndefined();
   const report = f.read().comments.at(-1)?.body;
   expect(report).toContain(`### Browser faults\n**T1** ${fault}`);
-  expect(report).toContain('| Playwright, phone and desktop | click "Save", expect "Saved" | Broken | 390-1.png in the browser step of run ');
+  expect(report).toMatch(
+    /\| Playwright, phone and desktop \| click "Save", expect "Saved" \| Broken \| \[390-1\.png\]\(http:\/\/localhost:8080\/runs\/[\w-]+\?step=browser-proof#artifact-browser-proof-390-1\.png\) \|/,
+  );
   let told = "";
   f.run("fix", { pull_request: 42, commit: f.pushHead() }, (step, prompt) => {
     if (step === "repair") told = prompt;
@@ -882,4 +892,12 @@ test("guided browser choice adds a Playwright check to the merge gate and round-
   expect(compiled.steps.find(({ step }) => step.id === "verdict")?.step).toMatchObject({ env: { CHECKS: expect.stringContaining("steps.browser-result.status") } });
   expect(pipelineChoices("validate", compiled)).toMatchObject(choices);
   expect(pipelineYaml("validate", repo, recipeOf({}))).not.toContain("browser-proof");
+});
+
+test("guided validation cannot merge when its reported pictures were never saved", () => {
+  const f = fixture(false, true, undefined, false, "unit", undefined, { fine: true, faults: [], did: ["Opened Home"], pictures: ["390-2.png"] });
+  expect(f.run("build", buildInputs, () => f.writeChange("working\n")).failed).toBeUndefined();
+  expect(f.run("validate", { pull_request: 42, merge: true }, evaluator("met", "met"))).toMatchObject({ failed: "verdict" });
+  expect(f.read().merged).toBeUndefined();
+  expect(f.read().comments.at(-1)?.body).toContain("browser evidence failed");
 });

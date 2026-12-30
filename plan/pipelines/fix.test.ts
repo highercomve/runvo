@@ -187,6 +187,7 @@ function fixture() {
     repairs?: string[];
     agreed?: boolean;
     patchFailed?: boolean;
+    regressionsFailed?: boolean;
   } = {}) => {
     const step = steps.find(({ step }) => step.id === "update")?.step;
     if (step?.type !== "script") throw new Error("Expected update script");
@@ -194,11 +195,12 @@ function fixture() {
     const known = {
       inputs: { pull_request: 42 },
       steps: {
-        fetch: done({ branch: "topic", head: given.head ?? head, main: given.main ?? base, round: given.round ?? "1", findings: given.findings ?? [] }),
+        fetch: done({ branch: "topic", head: given.head ?? head, main: given.main ?? base, round: given.round ?? "1", findings: given.findings ?? [], browser: Boolean(given.regressionsFailed) }),
         checkout: { status: "succeeded" as const, output: given.main ?? base, tolerated: false },
         repair: done({ fixed: given.fixed ?? "R1: Repaired the bug.", open: given.open ?? "", unresolved: given.unresolved ?? "" }),
         agree: done({ answer: given.agreed ? "approved" : "rejected" }),
         patch: { status: given.patchFailed ? "failed" as const : "succeeded" as const, output: "", tolerated: given.patchFailed ?? false },
+        regressions: { status: given.regressionsFailed ? "failed" as const : "skipped" as const, output: "", tolerated: given.regressionsFailed ?? false },
         "checks-fix-1": repair(given.repairs?.[0]),
         "checks-fix-2": repair(given.repairs?.[1]),
         ...Object.fromEntries(["types", "rules", "services", "programs"].map((name) => [name, { status: given.checks ?? "succeeded", output: "", tolerated: given.checks === "failed" }])),
@@ -522,6 +524,47 @@ test("the fixer gets the reviewers' browser before it repairs a fault of a page"
   if (browser?.type !== "script" || repair?.type !== "agent" || reviewer?.type !== "agent" || prepare?.type !== "script") throw new Error("Expected the browser steps");
   expect(browser.when).toEqual({ "steps.fetch.output.browser": true });
   expect({ image: browser.image, run: browser.run }).toEqual({ image: prepare.image, run: prepare.run });
+  expect(browser.network).toEqual(prepare.network);
   const { TMPDIR: _, ...paths } = reviewer.env ?? {};
   expect(repair.env).toEqual(paths);
+});
+
+test("green checks cannot publish a browser repair without a red-then-green regression", () => {
+  const f = fixture();
+  f.save({ ...f.state, comments: [report(f.head, "### Browser faults\n**T1** The repaired value is missing.")] });
+  expect(f.fetchReport().code).toBe(0);
+  const workspace = join(f.root, "workspace");
+  f.git(f.root, "clone", f.origin, workspace);
+  f.git(workspace, "tag", "joined");
+  mkdirSync(join(workspace, "tests/try"), { recursive: true });
+  mkdirSync(join(workspace, "node_modules"));
+  for (const file of ["base.ts", "regressions.ts"]) {
+    writeFileSync(join(workspace, "tests/try", file), readFileSync(join(import.meta.dir, "../../tests/try", file)));
+  }
+  writeFileSync(join(workspace, "bug.txt"), "repaired\n");
+  const regressions = steps.find(({ step }) => step.id === "regressions")?.step;
+  if (regressions?.type !== "script") throw Error("Expected the regression checks.");
+  // The ordinary checks and the Bun install have already succeeded.
+  const run = () =>
+    Bun.spawnSync(["sh", "-e", "-c", regressions.run.split("\n").filter((line) => !line.includes("npm install")).join("\n").replace("/tmp/bun/node_modules/.bin/bun", "bun")], {
+      cwd: workspace,
+      env: { ...process.env, FIXED: "T1: Repaired the value." },
+    });
+  const absent = run();
+  expect(absent.exitCode).toBe(1);
+  expect(absent.stderr.toString()).toContain("T1");
+  writeFileSync(join(workspace, "tests/repair.test.ts"), 'import { test, expect } from "bun:test"; test("T1 always passes", () => expect(true).toBe(true));');
+  const alwaysGreen = run();
+  expect(alwaysGreen.exitCode).toBe(1);
+  expect(alwaysGreen.stderr.toString()).toContain("T1");
+  writeFileSync(join(workspace, "tests/repair.test.ts"), 'import { test, expect } from "bun:test"; test("T1 checks the repair", async () => expect(await Bun.file("bug.txt").text()).toBe("repaired\\n"));');
+  expect(run().exitCode).toBe(0);
+});
+
+test("a failed regression check cannot push a browser repair even if the patch was made", () => {
+  const f = fixture();
+  f.save();
+  f.patch();
+  expect(f.update({ regressionsFailed: true, fixed: "T1: Repaired the value." })).toMatchObject({ code: 1, log: expect.stringContaining("browser regression checks") });
+  expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
 });
