@@ -3,7 +3,7 @@ import { type AttemptState, id, pipelineText, type RunState } from "@runvo/core"
 import { serve } from "../../apps/server/src/web";
 import { makeServices } from "../../packages/services/src";
 import { activityId } from "../../packages/services/src/agents/line";
-import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "../fakes/src";
+import { fakeBackend, fakeChatAgents, fakeClock, fakeFiles, fakeLogs, fakeStore } from "../fakes/src";
 import { conversation } from "./conversation";
 
 export const now = Date.UTC(2026, 11, 29, 12);
@@ -30,12 +30,14 @@ steps:
     message: Publish the corrected elevation chart?
 `;
 
+const about = { build: { version: "1.0.0" }, schema: 1, bun: "1.0.8", sqlite: "1.0.9", system: "Linux 1.0.0", processor: "x64", updatedAt: now };
+
 async function start(pages: string) {
   const clock = fakeClock(now);
   const store = fakeStore();
   const files = fakeFiles();
   const backend = fakeBackend();
-  const services = makeServices({ store, files, backend, logs: fakeLogs(), agents: fakeAgents, clock });
+  const services = makeServices({ store, files, backend, logs: fakeLogs(), agents: fakeChatAgents, clock, about });
   const address = "http://localhost";
   const server = await serve({ services, store, files, pages, clock, backend }, { listener: "local", address, hostname: "127.0.0.1", port: 0 });
   const origin = `http://127.0.0.1:${server.port}`;
@@ -184,7 +186,29 @@ export async function world(pages: string) {
       const chat = next<"conversation">();
       const login = next<"login">();
       const execution = next<"execution">();
-      tx.table("logins").add({ id: login, agent: "claude", main: true, folder: "main", models: [{ id: "offered", name: "Offered", efforts: ["deep"] }], modelsAt: now });
+      tx.table("logins").add({
+        id: login,
+        agent: "claude",
+        main: true,
+        folder: "main",
+        account: "owner@example.com",
+        models: [
+          { id: "offered", name: "Claude Opus 5.6", efforts: ["low", "medium", "deep"], default: true },
+          { id: "sonnet", name: "Claude Sonnet 5.6", efforts: ["low", "medium"] },
+        ],
+        modelsAt: now,
+        usage: { at: now, windows: [{ name: "Week", counts: "all", used: 45, resetsAt: now + 86_400_000 }] },
+      });
+      tx.table("logins").add({
+        id: next<"login">(),
+        agent: "codex",
+        main: true,
+        folder: "main/codex",
+        account: "owner@example.com",
+        modelsAt: now,
+        models: [{ id: "codex-example", name: "Codex", default: true }],
+      });
+      tx.table("settings").add({ id: "chat_preferences", value: { '["claude","offered"]': { favorite: true, effort: "deep" } } });
       tx.table("settings").add({ id: "main_agent", value: { agent: "claude", model: "offered", effort: "deep" } });
       const talk = conversation(now).map((message) => ({ ...message, id: clock.newId() }));
       tx.table("conversations").add({

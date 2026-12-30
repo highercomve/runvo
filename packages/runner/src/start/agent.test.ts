@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id } from "@runvo/core";
 import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
-import { type ExecutionFacts, explainerHosts, launchSpec, SHIM_FILES } from "@runvo/protocol";
+import { type ExecutionFacts, explainerHosts, launchSpec, SHIM_ATTACHMENTS, SHIM_FILES } from "@runvo/protocol";
 import type { RunnerSettings } from "../interfaces";
 import { agentFiles } from "./agent-files";
 import { makeContainers, nameOf } from "./containers";
@@ -194,7 +195,7 @@ for (const { cli, config, privateFolder } of layouts) {
         expect(await Array.fromAsync(runner.read_spool(resumed.execution, 0))).toEqual([{ number: 1, at: 1, is: "finished", output: "resumed" }]);
         await runner.cleanup(step.execution, "saved", "nothing");
         await runner.cleanup(resumed.execution, "saved", "nothing");
-        if (cli === "claude" || cli === "codex") {
+        {
           const mainLogin = id<"login">().parse(Bun.randomUUIDv7());
           const own = await runner.auth_session({ ...loginSpec, login: mainLogin, main: true });
           if (!own.ok) throw new Error("The main agent sign-in did not start.");
@@ -227,6 +228,35 @@ for (const { cli, config, privateFolder } of layouts) {
           );
           expect(JSON.stringify(inspected)).not.toContain(loginFolder);
           expect(JSON.stringify(inspected)).not.toContain("/var/run/docker.sock");
+          // As the shim: root without the right to enter what belongs to the agent.
+          const bytes = Buffer.from("a picture");
+          const message = Bun.randomUUIDv7();
+          const files = [{ name: "a.png", size: bytes.length, hash: createHash("sha256").update(bytes).digest("hex") }];
+          await runner.attach({ conversation, message, files });
+          expect(await runner.attach({ conversation, message, files }, { file: 0, from: 0, data: bytes.toString("base64") })).toEqual({ ok: true, value: {} });
+          const mounts: { Source: string; Target: string; VolumeOptions?: { Subpath?: string } }[] = inspected;
+          const seen = mounts
+            .filter(({ VolumeOptions }) => VolumeOptions?.Subpath?.startsWith("main/private/"))
+            .flatMap(({ Source, Target, VolumeOptions }) => ["--mount", `type=volume,src=${Source},dst=${Target},volume-subpath=${VolumeOptions?.Subpath},readonly`]);
+          const asShim = [
+            "run",
+            "--rm",
+            "--label",
+            "runvo-test=attachments",
+            "--network",
+            "none",
+            "--user",
+            "0:0",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "SETUID",
+            "--cap-add",
+            "SETGID",
+            "--cap-add",
+            "KILL",
+          ];
+          expect(await docker([...asShim, ...seen, "--entrypoint", "cat", tag, `${SHIM_ATTACHMENTS}/${message}/a.png`])).toBe("a picture");
           await runner.cleanup(chat.execution, "saved", "files");
           const next = { ...chat, generation: 2, execution: id<"execution">().parse(Bun.randomUUIDv7()) };
           expect(await runner.launch(next)).toEqual({ admitted: true });

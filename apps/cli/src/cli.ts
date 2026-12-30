@@ -1,8 +1,9 @@
 import { parseArgs } from "node:util";
-import type { Operations, RunLine } from "@runvo/api";
-import { type Client, makeClient } from "@runvo/client";
+import { aboutText, describeOperation, findOperations, isOperation, type Operations, operationChange, type RunLine } from "@runvo/api";
+import { type Client, callOperation, makeClient } from "@runvo/client";
 import { bunPlatform } from "@runvo/client/bun";
-import { type ButtonName, failureText, ok, type PipelineId, type Problem, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
+import { type ButtonName, failureText, ok, operationCatalog, type PipelineId, type Problem, type ProjectId, pipelineText, type Result, type RunId, refuse, type Value } from "@runvo/core";
+import { version } from "../../../package.json";
 import { configDir, connectionFile, readConnection, saveConnection } from "./config";
 import { followRun } from "./follow";
 import { safeTerminalText as safe, safeJson } from "./safe";
@@ -20,6 +21,9 @@ const HELP = `runvo — Runvo command line
 Usage:
   runvo connect <address>                    Sign in with a key (asked for, or from standard input)
   runvo mcp                                  Serve tools over standard input and output
+  runvo operations [words]                   Find available operations
+  runvo describe <operation>                 Show its input, with an example
+  runvo call <operation> [json]              Run an operation with JSON input
   runvo projects                             List projects
   runvo pipelines [project]                  List pipelines
   runvo check <file.yaml>                    Check a pipeline YAML file
@@ -27,6 +31,7 @@ Usage:
   runvo runs [project]                       List the newest runs
   runvo watch <run>                          Follow steps and logs live (Ctrl+C only stops watching)
   runvo stop|resume|restart <run>            Stop a run, or let it go on
+  runvo version                              Show this program's version, and of everything on the server
   runvo --help                               Show this help
 
 Add --json for scripts. Projects and pipelines by name or id.
@@ -42,14 +47,15 @@ function parse(argv: string[]) {
     options: { json: { type: "boolean" }, watch: { type: "boolean" }, help: { type: "boolean", short: "h" }, input: { type: "string", multiple: true } },
   });
   const [command, about, ...rest] = positionals;
-  if (rest.length || (command === "projects" && about)) throw new Error(`Unexpected: ${rest[0] ?? about}`);
+  if ((command !== "operations" && !(command === "call" && rest.length === 1) && rest.length) || ((command === "projects" || command === "version") && about))
+    throw new Error(`Unexpected: ${rest[0] ?? about}`);
   if (command !== "start" && (values.watch || values.input)) throw new Error("--watch and --input belong to `runvo start`.");
   const inputs = (values.input ?? []).map((pair): [string, string] => {
     const at = pair.indexOf("=");
     if (at < 1) throw new Error("Use --input name=value.");
     return [pair.slice(0, at), pair.slice(at + 1)];
   });
-  return { command, about, inputs, json: values.json ?? false, watch: values.watch ?? false, help: values.help ?? false };
+  return { command, about, rest, inputs, json: values.json ?? false, watch: values.watch ?? false, help: values.help ?? false };
 }
 
 /** The address without a path. Without https, only on this computer: the key would travel in clear text. */
@@ -120,8 +126,10 @@ async function startedRun(client: Client, { run, checking }: { run?: RunId; chec
 
 async function press(client: Client, id: RunId, button: ButtonName) {
   const before = await client.call("run.get", { id });
-  if (!before.ok) return before;
-  const pressed = await client.call("run.press", { id, button, basis: before.value.basis });
+  const inspected = !before.ok && button === "stop_run" ? await client.call("run.inspect", { id }) : undefined;
+  const basis = before.ok ? before.value.basis : inspected?.ok ? inspected.value.run.basis : undefined;
+  if (basis === undefined) return before;
+  const pressed = await client.call("run.press", { id, button, basis });
   if (!pressed.ok || !pressed.value.checking) return pressed;
   const started = await startedRun(client, { checking: pressed.value.checking });
   return started.ok ? client.call("run.get", { id: started.value }) : started;
@@ -183,7 +191,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     await io.stderr(`${safe(error instanceof Error ? error.message : "This can't be read.")}\nSee runvo --help.\n`);
     return 1;
   }
-  const { command, about, inputs, json, watch, help } = parsed;
+  const { command, about, rest, inputs, json, watch, help } = parsed;
   /** Prints an answer, as JSON or line by line. */
   async function show<T>(answer: Result<T>, lines: (value: T) => string[]): Promise<number> {
     if (!answer.ok) return fail(io, answer.problems, json);
@@ -201,8 +209,34 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     await io.stdout(HELP);
     return 0;
   }
-  const needs = { connect: "<address>", check: "<file.yaml>", start: "<pipeline>", watch: "<run>", stop: "<run>", resume: "<run>", restart: "<run>" }[command];
-  if (!needs && !["projects", "pipelines", "runs"].includes(command)) return fail(io, [{ text: `There is no command "${command}". See runvo --help.` }], json);
+  if (command === "operations") {
+    const words = [about, ...rest].filter(Boolean).join(" ");
+    const items = [];
+    let offset: number | undefined = 0;
+    while (offset !== undefined) {
+      const page = findOperations(words, offset);
+      items.push(...page.items);
+      offset = page.nextOffset;
+    }
+    return show(ok(items), (entries) => entries.map(({ name, kind, decides, description }) => `${name}  ${kind}  ${decides}  ${description}`));
+  }
+  if (command === "describe" && about) {
+    if (!isOperation(about)) return fail(io, [{ text: "Unknown operation. Find its name with runvo operations." }], json);
+    await io.stdout(JSON.stringify(describeOperation(about), null, 2));
+    return 0;
+  }
+  const needs = {
+    describe: "<operation>",
+    call: "<operation> [json]",
+    connect: "<address>",
+    check: "<file.yaml>",
+    start: "<pipeline>",
+    watch: "<run>",
+    stop: "<run>",
+    resume: "<run>",
+    restart: "<run>",
+  }[command];
+  if (!needs && !["projects", "pipelines", "runs", "version"].includes(command)) return fail(io, [{ text: `There is no command "${command}". See runvo --help.` }], json);
   if (needs && !about) return fail(io, [{ text: `Usage: runvo ${command} ${needs}` }], json);
   const wanted = about ?? "";
 
@@ -233,11 +267,47 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     return show(signedIn.ok ? ok({ ok: true, address }) : signedIn, () => [`Connected to ${address}`]);
   }
 
+  // Also without a server.
+  if (command === "version" && !json) await io.stdout(`Command line: ${version}\n`);
   const kept = await readConnection(dir);
   if (!kept) return fail(io, [{ text: "Not connected. Run: runvo connect <address>" }], json);
   const client = makeClient(kept.address, bunPlatform({ server: kept.address, keepIn: connectionFile(dir), onMaintenance }));
 
+  if (command === "call") {
+    if (!isOperation(wanted)) return fail(io, [{ text: "Unknown operation. Find its name with runvo operations." }], json);
+    let given: unknown = {};
+    try {
+      given = JSON.parse(rest[0] ?? "{}");
+    } catch {
+      return fail(io, [{ text: "Operation input must be JSON." }], json);
+    }
+    if (!given || typeof given !== "object" || Array.isArray(given) || JSON.stringify(given).includes(kept.key))
+      return fail(io, [{ text: "Give a JSON object and keep the connection key out of it." }], json);
+    const wrapped = "input" in given || "confirm" in given || "requestId" in given || "offset" in given || "data" in given;
+    const args = operationChange.safeParse(wrapped ? { ...given, operation: wanted } : { operation: wanted, input: given });
+    if (!args.success) return fail(io, [{ text: "Check the operation input, requestId, confirm or offset." }], json);
+    if (args.data.data && Buffer.from(args.data.data, "base64").includes(kept.key)) return fail(io, [{ text: "Keep the connection key out of the file." }], json);
+    const answer = await callOperation(client, kept.address, operationCatalog[wanted].kind === "read" ? "read" : "change", args.data, {
+      newId: () => crypto.randomUUID(),
+      encode: (bytes) => Buffer.from(bytes).toString("base64"),
+      upload: args.data.data === undefined ? undefined : new Blob([Buffer.from(args.data.data, "base64")]),
+    });
+    if (!answer.ok)
+      return fail(
+        io,
+        answer.problems.map((problem) => ({ ...problem, text: problem.text.replaceAll(kept.key, "[hidden]") })),
+        json,
+      );
+    await io.stdout(safeJson(answer.value).replaceAll(kept.key, "[hidden]"));
+    return 0;
+  }
+
   if (command === "projects") return show(await client.call("project.list", {}), (projects) => projects.map((project) => `${project.id}  ${project.name}${project.paused ? "  (paused)" : ""}`));
+
+  if (command === "version") {
+    const about = await client.call("system.about", {});
+    return show(about.ok ? ok({ commandLine: version, ...about.value }) : about, aboutText);
+  }
 
   if (command === "pipelines") {
     const where = await projectOf(client, about);

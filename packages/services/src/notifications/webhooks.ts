@@ -32,7 +32,7 @@ function changed(tx: Tx, clock: Clock, project: ProjectId) {
 }
 
 function audit(tx: Tx, clock: Clock, who: Caller, action: `notification.webhook_${"save" | "switch" | "delete" | "test"}`, address: string) {
-  tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: address, allowed: true });
+  tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action, about: address, allowed: true });
 }
 
 function add(tx: Tx, project: ProjectId, address: SavedWebhook, message: WebhookMessage, failures = 0, notBefore?: number) {
@@ -66,10 +66,10 @@ export function runWebhook(tx: Tx, clock: Clock, run: Row<"runs">, state: Exclud
 export function webhookHandlers(
   { store, clock, vault, webhooks }: Ports,
   session?: string,
-  chat = false,
+  keyUser?: string,
 ): Pick<Handles<"notification">, `notification.webhook_${"list" | "save" | "switch" | "delete" | "test"}`> {
   const sessionProblem = (tx: ReadTx, write = true) => {
-    if (!chat && (!session || (tx.table("sessions").get(session)?.until ?? 0) <= clock.now())) return refuse("signed_out", "Please sign in.");
+    if (!keyUser && (!session || (tx.table("sessions").get(session)?.until ?? 0) <= clock.now())) return refuse("signed_out", "Please sign in.");
     if (write && locked(tx)) return refuse("locked", "The app is locked.");
   };
   return {
@@ -88,7 +88,6 @@ export function webhookHandlers(
       });
     },
     async "notification.webhook_save"(who, { project, id, address, ...input }) {
-      if (!vault || !webhooks) return unavailable();
       const checked = store.read((tx) => {
         const problem = sessionProblem(tx);
         if (problem) return problem;
@@ -99,6 +98,12 @@ export function webhookHandlers(
       });
       if (!checked.ok) return checked;
       const before = checked.value;
+      if (who.key?.may === "use_everything" && (!before?.sealed || address !== undefined || input.sign !== !!before.signing || input.ownNetwork !== before.ownNetwork))
+        return refuse(
+          "not_allowed",
+          `The owner manages webhook credentials and network access. Open /projects/${project}?webhook=${id ?? "new"}&draft=${encodeURIComponent(JSON.stringify(input))}#project-webhooks.`,
+        );
+      if (!vault || !webhooks) return unavailable();
       const addressId = before?.id ?? clock.newId();
       if (address === undefined && before && !before.sealed) return cannotOpen();
       let value = address;

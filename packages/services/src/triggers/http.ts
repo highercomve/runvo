@@ -1,4 +1,4 @@
-import type { Operations, WebCall } from "@runvo/api";
+import { type Operations, type WebCall, webCallSettings } from "@runvo/api";
 import { type Caller, maskToolTokens, ok, pipelineText, reached, refuse, type TriggerId, trustRules, type Value } from "@runvo/core";
 import type { Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import type { Services } from "../interfaces";
@@ -10,23 +10,18 @@ import { canStartRunTrigger, launchRunTrigger } from "./run";
 import { isTextReview } from "./text-review";
 
 const KEEP_BODY = 14 * 24 * 60 * 60_000;
-const PATH = /^[\w-]+(?:\.[\w-]+)*$/;
 const DUMMY = "0".repeat(64);
 
-type HttpSettings = { name: string; proof: "bearer" | "hmac"; outside: boolean; paths: Record<string, string> };
-
 function settingsOf(raw: Record<string, unknown>) {
-  const { name, proof = "bearer", outside = true, paths = {}, rotate = false } = raw;
-  if (typeof name !== "string" || !name.trim() || name.length > 100) return refuse("invalid", "Give this web call a name of up to 100 characters.");
-  if ((proof !== "bearer" && proof !== "hmac") || typeof outside !== "boolean" || typeof rotate !== "boolean") return refuse("invalid", "Check the web call settings.");
-  if (!object(paths)) return refuse("invalid", "Use a field path like issue.title for each mapping.");
-  const entries: [string, string][] = [];
-  for (const [input, path] of Object.entries(paths)) {
-    if (typeof path !== "string" || path.length > 250 || !PATH.test(path)) return refuse("invalid", "Use a field path like issue.title for each mapping.");
-    entries.push([input, path]);
+  const parsed = webCallSettings.strip().safeParse(raw);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    if (field === "name") return refuse("invalid", "Give this web call a name of up to 100 characters.");
+    if (field === "paths") return refuse("invalid", "Use a field path like issue.title for each mapping.");
+    return refuse("invalid", "Check the web call settings.");
   }
-  const settings: HttpSettings = { name: name.trim(), proof, outside, paths: Object.fromEntries(entries) };
-  return ok({ settings, rotate });
+  const { name, proof = "bearer", outside = true, paths = {}, rotate = false } = parsed.data;
+  return ok({ settings: { name, proof, outside, paths }, rotate });
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -206,6 +201,7 @@ export function makeHttp({ store, clock, vault, hooksAddress }: Ports, all: () =
           pipeline: pipelineId,
           project: pipeline.project,
           kind: "http",
+          revision: (before?.revision ?? 0) + 1,
           on: on ?? before?.on ?? true,
           settings,
           by: before?.by ?? who.actor,

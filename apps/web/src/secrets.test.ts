@@ -179,3 +179,26 @@ for (const width of [1200, 390])
       server.stop(true);
     }
   });
+
+test("a prepared connection replacement keeps the saved self-hosted address", async () => {
+  const { server } = mock();
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const url = `http://127.0.0.1:${server.port}/connections-and-secrets`;
+    await page.goto(url);
+    await page.getByLabel("Name", { exact: true }).fill("Internal GitLab");
+    await page.getByLabel("Provider").selectOption("gitlab");
+    await page.getByLabel("HTTPS address").fill("https://gitlab.example.org");
+    await page.getByLabel("Token", { exact: true }).fill("test-connection-value");
+    await page.getByRole("button", { name: "Save connection" }).click();
+    await page.getByRole("heading", { name: "Internal GitLab" }).waitFor();
+    await page.goto(`${url}?connection=connection-1&kind=github&connectionName=Different`);
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>("#connection-address")?.value === "https://gitlab.example.org");
+    expect(await page.getByLabel("Name", { exact: true }).inputValue()).toBe("Internal GitLab");
+    expect(await page.getByLabel("Provider").inputValue()).toBe("gitlab");
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+});

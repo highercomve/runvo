@@ -21,7 +21,17 @@ export const bunPlatform = ({ server, keepIn, onMaintenance, key }: { server: st
   const web = browserPlatform();
   return {
     ...web,
-    upload: undefined,
+    upload(path, body, headers, sent) {
+      const controller = new AbortController();
+      const reply = (async () => {
+        const file = typeof body === "string" ? new Blob([body]) : body;
+        if (!(file instanceof Blob)) throw new Error("Give a file to upload.");
+        const response = await fetch(at(path), { method: "PUT", body: file, headers, signal: controller.signal, redirect: "error" });
+        sent(file.size);
+        return { status: response.status, body: await response.text() };
+      })();
+      return { reply, stop: () => controller.abort() };
+    },
     async request(path, options) {
       for (;;) {
         const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), redirect: "error" });

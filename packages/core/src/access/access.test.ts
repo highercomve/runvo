@@ -74,6 +74,7 @@ test("a CLI key honours its read/run permission and chosen projects", () => {
     "tool.names",
     "person.me",
     "system.status",
+    "system.about",
   ]);
 
   expect(accessRules.can(readOnly, "start.now", { owner, project: p1 })).toBe("no");
@@ -100,4 +101,9 @@ test("only the owner in the app may fix a failure, explain it or stop an explana
     const key = { ...me("app"), key: { id: "key", name: "CLI", may: "read_and_run" as const, projects: "all" as const } };
     expect(can(key, "run.press", [button])).toBe("no");
   }
+});
+
+test("the versions are for the owner in the app and for a key that may read, never at the public address", () => {
+  expect(entries.filter((entry) => can(me(entry), "system.about") !== "no")).toEqual(["app", "cli"]);
+  expect(can(agent, "system.about")).toBe("no");
 });

@@ -166,7 +166,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         if (row.trust === "untrusted" && !canReadOutside(who)) return missing();
         const link = canManageKnowledge(tx, who, "knowledge.ideas") && tx.table("idea_runs").get(id);
         const entry = link ? tx.table("knowledge_items").get(link.item_id) : undefined;
-        return ok({ ...runView(tx, row, ports), ...(entry?.kind === "idea" && { idea: { id: entry.id, project: entry.project_id } }) });
+        return ok({ ...runView(tx, row, ports, who), ...(entry?.kind === "idea" && { idea: { id: entry.id, project: entry.project_id } }) });
       });
     },
     async "run.inspect"(_who, { id }) {
@@ -215,6 +215,8 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       const pressed = telegramChange(store, clock, who, request, "run.press", id, (tx) => {
         const row = tx.table("runs").get(id);
         if (!row) return missing();
+        if (who.key?.may === "use_everything" && basis !== String(row.facts.basis))
+          return refuse("changed_meanwhile", `The run changed to basis ${row.facts.basis}. Read it again before pressing the button.`);
         if (who.entry === "telegram" && button === "stop_run" && (!unfinished(row.state) || basis !== String(row.facts.basis)))
           return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
         if (row.facts.spaceReleasedAt !== undefined && (button.startsWith("restart_") || button.startsWith("resume_")))
@@ -223,12 +225,12 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           if (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app"))
             return refuse("not_allowed", "Only the owner can accept an explanation.");
           const answer = acceptExplanation(tx, ports, row, step, explanation);
-          return answer.ok ? ok(runView(tx, row, ports)) : answer;
+          return answer.ok ? ok(runView(tx, row, ports, who)) : answer;
         }
         if (button === "explain_failure" || button === "stop_explanation") {
           if (button === "explain_failure" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
           const answer = pressExplanation(tx, ports, row, who, step, failedAttempt, button === "stop_explanation", explanation);
-          return answer.ok ? ok(runView(tx, row, ports)) : answer;
+          return answer.ok ? ok(runView(tx, row, ports, who)) : answer;
         }
         if (button !== "stop_run" && button !== "stop_step" && all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
         if (who.key && button !== "stop_run" && button !== "stop_step" && all().system.pausedAt(row.project, clock.now())) return refuse("paused", "Runvo is paused.");
@@ -244,11 +246,11 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           nextPick = pick;
         }
         if (button === "fix_failure") {
-          if (who.key || !("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.entry !== "app" && who.entry !== "public_app"))
+          if (!("user" in who.actor) || ownerOf(tx)?.id !== who.actor.user || (who.key?.may !== "use_everything" && (who.key || (who.entry !== "app" && who.entry !== "public_app"))))
             return refuse("not_allowed", "Only a person in the app can do this.");
           const locked = all().system.locked();
           if (locked) return refuse("locked", `The app is locked: ${locked}`);
-          if (basis !== String(row.facts.basis)) return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.");
+          if (basis !== String(row.facts.basis)) return refuse("changed_meanwhile", `The run changed to basis ${row.facts.basis}. Check it again before choosing an action.`);
           if (row.trust !== "trusted") return refuse("not_allowed", "Only trusted runs can use a fixing agent.");
           if (
             row.state === "queued" ||
@@ -359,9 +361,10 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             if (execution.explanation && (button === "stop_run" || execution.step === step)) stopExplanation(tx, clock, execution);
           }
         }
-        if (button === "fix_failure") tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "run.fix_failure", about: id, allowed: true });
+        if (button === "fix_failure")
+          tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action: "run.fix_failure", about: id, allowed: true });
         const now = shown && tx.table("runs").get(shown);
-        return now ? ok({ ...runView(tx, now, ports), ...(checking && { checking }) }) : missing();
+        return now ? ok({ ...runView(tx, now, ports, who), ...(checking && { checking }) }) : missing();
       });
       if (pressed.ok && button !== "explain_failure")
         reached(

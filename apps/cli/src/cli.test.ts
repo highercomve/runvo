@@ -2,6 +2,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { version } from "../../../package.json";
 import { runCli } from "./cli";
 import { connectionFile } from "./config";
 import { safeJson, safeTerminalText } from "./safe";
@@ -209,4 +210,33 @@ test("a slow reader of a pipe gets everything", async () => {
     env: { ...process.env, RUNVO_CONFIG_DIR: dir },
   });
   expect((await new Response(program.stdout).text()).trim().split(/\s+/)).toEqual(["5002", "0"]);
+});
+
+test("version shows this program's version and everything on the server", async () => {
+  const known = { version: "0.0.1", commit: "a".repeat(40), after: 0 };
+  server.answers["system.about"] = () => ({
+    parts: { server: known, runner: known, proxy: { unknown: "the proxy didn't answer" } },
+    schema: 38,
+    agents: [{ name: "Codex", version: { version: "0.180.0" } }],
+    tools: [],
+    added: [{ name: "jq", image: "registry.example/jq:1", version: { unknown: "this image has no verified version" } }],
+    underneath: [{ name: "Bun", version: { version: "1.5.0" } }],
+  });
+  const shown = await runvo(["version"]);
+  expect(shown.code).toBe(0);
+  for (const line of [
+    `Command line: ${version}`,
+    "server: 0.0.1, commit aaaaaaa, commit date unknown: the build didn't record a commit date, updated unknown: it wasn't noted yet",
+    "proxy: unknown: the proxy didn't answer",
+    "Codex: 0.180.0",
+    "jq: unknown: this image has no verified version (image registry.example/jq:1)",
+    "Bun: 1.5.0",
+  ])
+    expect(shown.out.split("\n")).toContain(line);
+  expect(JSON.parse((await runvo(["version", "--json"])).out)).toMatchObject({ commandLine: version, schema: 38 });
+  rmSync(connectionFile(dir));
+  const alone = await runvo(["version"]);
+  expect([alone.code, alone.out]).toEqual([1, `Command line: ${version}\n`]);
+  expect(alone.err).toContain("Not connected");
+  expect((await runvo(["version", "extra"])).code).toBe(1);
 });

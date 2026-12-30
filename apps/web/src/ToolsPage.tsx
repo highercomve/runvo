@@ -3,7 +3,7 @@ import type { Client } from "@runvo/client";
 import { builtInTool, GH, isBuiltInTool, type ProjectId, type SavedTool, TOOLS, type ToolName, toolLabel } from "@runvo/core";
 import { openTools, showHiddenChars } from "@runvo/screens";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge, PageShell, ProblemsList } from "./components";
 import { ToolDefinitionForm } from "./ToolDefinitionForm";
 import { useScreen } from "./useScreen";
@@ -76,9 +76,37 @@ function LoginForm({ tool, login, projects, screen, busy, close }: { tool: ToolN
   );
 }
 
-export function ToolsPage({ client, onHome, onBack, onOpenTerminal }: { client: Client; onHome: () => void; onBack: () => void; onOpenTerminal: (terminal: string, tool: ToolName) => void }) {
+export function ToolsPage({
+  client,
+  onHome,
+  onBack,
+  onOpenTerminal,
+  pending,
+}: {
+  client: Client;
+  onHome: () => void;
+  onBack: () => void;
+  onOpenTerminal: (terminal: string, tool: ToolName) => void;
+  pending?: { tool: ToolName; ticket: import("@runvo/core").ExecutionId };
+}) {
   const { screen, state } = useScreen(() => openTools(client), [client]);
   const [definitionForm, setDefinitionForm] = useState<SavedTool | "new">();
+  const [checked, setChecked] = useState<{ tool: SavedTool; ticket: NonNullable<typeof pending>["ticket"] }>();
+  const [checkProblem, setCheckProblem] = useState("");
+  const ticket = pending?.ticket;
+  const pendingTool = pending?.tool;
+  useEffect(() => {
+    if (!ticket || !pendingTool) return;
+    let active = true;
+    void client.call("tool.definitions", { pending: { tool: pendingTool, ticket } }).then((result) => {
+      if (!active) return;
+      if (result.ok && result.value[0]) setChecked({ tool: result.value[0], ticket });
+      else setCheckProblem("This image check expired. Check the image again.");
+    });
+    return () => {
+      active = false;
+    };
+  }, [client, ticket, pendingTool]);
   const [removeTool, setRemoveTool] = useState<string>();
   const [editor, setEditor] = useState<ToolLoginView | { tool: ToolName }>();
   const [confirm, setConfirm] = useState<{ login: ToolLoginView; action: "tool.switch_off" | "tool.delete" }>();
@@ -129,7 +157,17 @@ export function ToolsPage({ client, onHome, onBack, onOpenTerminal }: { client: 
           </Link>
           .
         </p>
-        {definitionForm && screen ? (
+        {checkProblem && <p role="alert">{checkProblem}</p>}
+        {checked && screen ? (
+          <ToolDefinitionForm
+            key={checked.ticket}
+            current={checked.tool}
+            initialCheck={{ ticket: checked.ticket, digest: checked.tool.digest, previous: defined.find(({ id }) => id === checked.tool.id)?.digest }}
+            screen={screen}
+            busy={busy}
+            close={() => setChecked(undefined)}
+          />
+        ) : definitionForm && screen ? (
           <ToolDefinitionForm
             key={definitionForm === "new" ? "new" : `tool:${definitionForm.id}`}
             current={definitionForm === "new" ? undefined : definitionForm}

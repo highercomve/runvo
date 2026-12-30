@@ -1,9 +1,19 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Package } from "../../plan/interfaces/layers";
 
 const CLIENT = ["core", "api", "client", "screens", "apps/cli", "apps/web", "apps/desktop", "apps/mobile"];
 const SERVER = ["protocol", "ports", "services", "db", "backend", "connectors", "agents", "runner", "installation"];
+const RELEASE_FILES = [
+  "apps/cli/cli.ts",
+  "apps/cli/cli.test.ts",
+  "apps/cli/mcp.ts",
+  "apps/cli/mcp.test.ts",
+  "apps/desktop/runvo.ts",
+  "apps/desktop/index.test.ts",
+  "protocol/build.ts",
+  "protocol/build.test.ts",
+];
 const folderOf = (name: string) => (name.startsWith("apps/") ? name : `packages/${name}`);
 
 /** Compares the list of layers with the real folders and imports. An empty answer means that all is well. */
@@ -38,7 +48,9 @@ export function problems(root: string, list: Record<string, Package>): string[] 
       for (const match of text.matchAll(/(?:\bfrom|\bimport|\bimport\(|\brequire\()\s*["']([^"']+)["']/g)) {
         const from = match[1] ?? "";
         const depth = file.split("/").length - 1;
-        if (from.startsWith(".") && (from.match(/\.\.(\/|$)/g)?.length ?? 0) > depth) wrong.push(`${name}/${file} leaves its package with ${from}`);
+        // Runvo's version is written only there.
+        const readsRelease = RELEASE_FILES.includes(`${name}/${file}`) && join(folder, dirname(file), from) === join(root, "package.json");
+        if (from.startsWith(".") && !readsRelease && (from.match(/\.\.(\/|$)/g)?.length ?? 0) > depth) wrong.push(`${name}/${file} leaves its package with ${from}`);
         if (!from.startsWith("@runvo/")) continue;
         // Without its name there, the package is missing in the finished images, although everything works here.
         const needed = from.split("/", 2).join("/");

@@ -119,6 +119,8 @@ export const shimStart = z.strictObject({
 export type ShimStart = z.infer<typeof shimStart>;
 /** An execution's own folder, mounted at `SHIM_FOLDER`: root and the server's group, never the agent's user. */
 export const SHIM_FOLDER = "/run/runvo-shim";
+/** The attachments once more, for the shim: it may not enter the workspace, which belongs to the agent. */
+export const SHIM_ATTACHMENTS = "/run/runvo-attachments";
 export const SHIM_FILES = {
   start: "start.json",
   /** 64 hex digits from the runner. Who can read it may use the socket. */

@@ -1,7 +1,8 @@
 import type { ElectrobunConfig } from "electrobun";
+import { version } from "../../package.json";
 
 export default {
-  app: { name: "Runvo", identifier: "dev.runvo.desktop", version: "0.0.1" },
+  app: { name: "Runvo", identifier: "dev.runvo.desktop", version },
   build: {
     mainProcess: "bun",
     bun: { entrypoint: "src/index.ts" },

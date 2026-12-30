@@ -4,6 +4,7 @@ import type { ExecutionFacts } from "@runvo/protocol";
 import type { fakeBackend } from "./backend";
 
 type Runner = ReturnType<typeof fakeBackend>;
+type Launch = Parameters<Backend["launch"]>[0];
 type How = Extract<AgentSpoolEvent, { is: "turn_ended" }>["how"];
 
 /** The test CLIs. Their answers are one line of JSON. */
@@ -28,7 +29,7 @@ export type Turn = {
   how?: How;
   says?: string;
   /** Titles of finished calls. */
-  calls?: string[];
+  calls?: (string | { title: string; input?: unknown; result?: unknown })[];
   /** Milliseconds of work in each turn. */
   worked?: number;
   /** The container dies in the middle of it. */
@@ -41,7 +42,7 @@ const uuid = (text: string) => `01890000-0000-7000-9000-${Bun.hash(text).toStrin
 export const askIdOf = (text: string): AskId => id<"ask">().parse(uuid(text));
 
 /** A CLI behind the shim of every agent execution. Its conversations outlive the containers, as the session files do. `heard`: what this conversation got so far, the newest last. */
-export function fakeAgent(runner: Runner, think: (heard: string[], step: string) => Turn) {
+export function fakeAgent(runner: Runner, think: (heard: string[], step: string, launch: Launch) => Turn) {
   const conversations = new Map<string, string[]>();
   const works = new Map<ExecutionId, { session: string; done: number; turn: number; says: string; calls: number; waits?: { ask: AskId; turn: Turn } }>();
   const calls = { total: 0, open: [], failed: [] };
@@ -60,7 +61,10 @@ export function fakeAgent(runner: Runner, think: (heard: string[], step: string)
     }
     const heard = conversations.get(work.session) ?? [];
     const endTurn = ({ how = "normal", says = `turn ${heard.length}`, calls: titles = [], worked = 0 }: Turn) => {
-      for (const title of titles) shim.emit({ is: "activity", activity: { id: `${title}-${++made}`, kind: "command", status: "done", title, begin: 0 } });
+      for (const item of titles) {
+        const call = typeof item === "string" ? { title: item } : item;
+        shim.emit({ is: "activity", activity: { id: `${call.title}-${++made}`, kind: "command", status: "done", begin: 0, ...call } });
+      }
       if (work) work.says = says;
       if (work) work.calls += titles.length;
       shim.emit({
@@ -78,7 +82,7 @@ export function fakeAgent(runner: Runner, think: (heard: string[], step: string)
       if (command?.do === "message") {
         shim.emit({ is: "turn_began", turn: ++work.turn, message: command.id });
         heard.push(command.text);
-        const turn = think([...heard], step);
+        const turn = think([...heard], step, found.spec);
         for (const text of turn.asks ?? []) shim.emit({ is: "asks", ask: askIdOf(text), kind: "question", text });
         if (turn.dies) return runner.end(execution, "unknown");
         if (turn.holds) continue;
@@ -214,3 +218,9 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
     },
   };
 }
+
+export const fakeChatAgents: AgentCatalog = {
+  ...fakeAgents,
+  list: () => [...fakeAgents.list(), "agy"],
+  facts: (agent) => (agent === "agy" ? { ...fakeAgents.facts(agent), name: "Antigravity" } : fakeAgents.facts(agent)),
+};

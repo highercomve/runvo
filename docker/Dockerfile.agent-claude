@@ -16,7 +16,10 @@ RUN apt-get update \
 COPY --from=build /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx
 # This version is the one that M0 and the driver were tested with.
-RUN npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.358 && npm cache clean --force && claude --version | grep -qF 2.1.358
+ARG CLI_VERSION=2.1.358
+RUN npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@$CLI_VERSION" && npm cache clean --force && said="$(claude --version)" && test "${said%% *}" = "$CLI_VERSION"
+# The label is what the About page shows. The build stops if the program itself names another version.
+LABEL runvo.program-version="$CLI_VERSION"
 RUN usermod --login agent --home /home/agent node && groupmod --new-name agent node && install -d -o 1000 -g 1000 /home/agent /workspace
 # Only our settings count (CONTRACTS 5).
 RUN install -d /etc/claude-code/.claude/skills
@@ -24,4 +27,7 @@ COPY docker/agent-claude/managed-settings.json /etc/claude-code/managed-settings
 COPY --from=build /out /opt/runvo
 WORKDIR /workspace
 # The shim starts as root and the CLI as user 1000. tini ends what loses its parent, and passes SIGTERM on. For a sign-in or a question to the CLI the runner replaces the entrypoint and the user.
+ARG RUNVO_BUILD="{}"
+RUN mkdir -p /app && printf '%s\n' "$RUNVO_BUILD" > /app/build.json
+
 ENTRYPOINT ["tini", "-s", "--", "bun", "/opt/runvo/index.js"]

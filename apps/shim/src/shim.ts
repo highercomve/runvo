@@ -2,9 +2,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { AgentDriver, AgentProcess, AgentSession, GivenPicture, Said } from "@runvo/agents";
-import { id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
+import { ATTACHMENTS, id, memoryText, REQUEST_LIMIT, reached, sessionTurn, suggestsKnowledge } from "@runvo/core";
 import {
   AGENT_HOMES,
   explainerCredential,
@@ -32,6 +32,8 @@ export type Surroundings = {
   /** `SHIM_FOLDER`. */
   folder: string;
   workspace: string;
+  /** The folder with the attachments. */
+  attachments: string;
   drivers: Record<string, AgentDriver>;
   spawn(command: string[], options: { cwd: string; env: Record<string, string>; helper?: true; path?: string }): ShimProcess;
   /** Every process of the agent's user. */
@@ -88,9 +90,17 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   if (!driver) throw new Error(`There is no agent "${start.agent}" in this image.`);
 
   const home = AGENT_HOMES[start.agent];
-  const credentialNames = start.agent === "agy" ? ["antigravity-cli/antigravity-oauth-token-unified", "antigravity-cli/antigravity-oauth-token-unified-session"] : [explainerCredential(start.agent)];
   const credentials =
-    (start.explainer || start.main) && home ? maskCredentials(...(around.credentialFile ? [around.credentialFile] : credentialNames.map((name) => join(home.config, name)))) : undefined;
+    (start.explainer || start.main) && home
+      ? maskCredentials(
+          around.credentialFile
+            ? [around.credentialFile]
+            : start.agent === "agy"
+              ? ["antigravity-cli/antigravity-oauth-token-unified", "antigravity-cli/antigravity-oauth-token-unified-session"].map((path) => join(home.config, path))
+              : [join(home.config, explainerCredential(start.agent))],
+          start.agent === "agy",
+        )
+      : undefined;
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
   const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
@@ -263,7 +273,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       let pictures: GivenPicture[];
       try {
         // Before the turn is noted, so that a picture that can't be read never costs a turn.
-        pictures = (command.pictures ?? []).map((picture) => ({ ...picture, bytes: readFileSync(join(around.workspace, picture.path)) }));
+        pictures = (command.pictures ?? []).map((picture) => ({ ...picture, bytes: readFileSync(join(around.attachments, relative(ATTACHMENTS, picture.path))) }));
       } catch {
         return no("no_picture");
       }

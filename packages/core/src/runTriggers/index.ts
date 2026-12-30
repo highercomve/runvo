@@ -5,7 +5,7 @@ import { id, ok, refuse, value } from "../types";
 export const runEndings = ["succeeded", "failed", "stopped", "unclear"] as const;
 export type RunTriggerEnding = (typeof runEndings)[number];
 const binding = z.union([value, z.strictObject({ from: z.string().max(250) })]);
-const runTrigger = z.strictObject({
+export const runTrigger = z.strictObject({
   source: id<"pipeline">(),
   endings: z.array(z.enum(runEndings)).min(1).max(runEndings.length).default(["succeeded"]),
   inputs: z.record(z.string(), binding).default({}),

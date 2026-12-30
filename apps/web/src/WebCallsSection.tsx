@@ -1,13 +1,13 @@
-import type { TriggerView } from "@runvo/api";
+import { programTriggerSave, type TriggerView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { InputRule, PipelineId, ProjectId, Value } from "@runvo/core";
 import { openWebCalls, showHiddenChars } from "@runvo/screens";
-import { useState } from "react";
-import { ProblemsList } from "./components";
+import { useEffect, useRef, useState } from "react";
+import { ProblemsList, preparedDraft, useTriggerTarget } from "./components";
 import { TriggerStart } from "./TriggerStart";
 import { useScreen } from "./useScreen";
 
-type Draft = { item?: TriggerView; name: string; proof: "bearer" | "hmac"; outside: boolean; paths: Record<string, string> };
+type Draft = { item?: TriggerView; rotate?: boolean; on?: boolean; name: string; proof: "bearer" | "hmac"; outside: boolean; paths: Record<string, string> };
 const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
 function fieldPath(paths: unknown, name: string): string | undefined {
@@ -54,6 +54,21 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
   const [deleteItem, setDeleteItem] = useState<TriggerView>();
   const items = state?.items ?? [];
   const saving = state?.saving ?? false;
+  useTriggerTarget(state?.items);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) return;
+    const target = new URLSearchParams(window.location.search).get("trigger");
+    if (!target) return;
+    const item = state?.items?.find(({ id }) => id === target);
+    if (!item && target !== "http") return;
+    const draft = preparedDraft();
+    const parsed = programTriggerSave.safeParse({ ...(typeof draft === "object" && draft), id: item?.id, pipeline }).data;
+    if (parsed?.kind !== "http") return;
+    opened.current = true;
+    const { name, proof = "bearer", outside = true, paths = {}, rotate } = parsed.settings;
+    setDraft({ item, name, proof, outside, paths, rotate, on: parsed.on });
+  }, [pipeline, state?.items]);
 
   function edit(item?: TriggerView) {
     const settings = item?.settings;
@@ -75,13 +90,14 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
   async function save(value: Draft) {
     const result = await screen?.save({
       id: value.item?.id,
-      ...(!value.item && { on: true }),
+      on: value.on ?? (value.item ? undefined : true),
       pipeline,
       kind: "http",
       settings: {
         name: value.name,
         proof: value.proof,
         outside: value.outside,
+        ...(value.rotate && { rotate: true }),
         paths: Object.fromEntries(
           Object.entries(value.paths)
             .filter(([, path]) => path.trim())
@@ -100,7 +116,7 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
   }
 
   return (
-    <section aria-label="Web calls" className="card p-5 flex flex-col gap-4 mt-6 min-w-0">
+    <section id="pipeline-http-trigger" aria-label="Web calls" className="card p-5 flex flex-col gap-4 mt-6 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-bold">Web calls</h2>
         {!draft ? (
@@ -156,6 +172,7 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
             void save(draft);
           }}
         >
+          {draft.rotate && <p className="text-sm">Saving makes a new credential. Existing callers will need to use it.</p>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-xs font-semibold">
               Name
@@ -208,7 +225,7 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
         </p>
       ) : null}
       {items.map((item) => (
-        <div key={item.id} className="rounded-lg border p-3.5 space-y-2.5 min-w-0" style={border}>
+        <div key={item.id} id={`trigger-${item.id}`} tabIndex={-1} className="rounded-lg border p-3.5 space-y-2.5 min-w-0" style={border}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold text-sm break-all">{showHiddenChars(String(item.settings.name))}</h3>
             <div className="flex flex-wrap items-center gap-2">

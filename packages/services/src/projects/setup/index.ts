@@ -36,12 +36,15 @@ const fixTriggerSettings = "Project → Fix a pull request → After another pip
 const denied = () => refuse("not_allowed", "This project setup is unavailable to this caller.");
 const missing = () => refuse("not_found", "There is no such project.");
 const key = (project: ProjectId) => `project_setup:${project}`;
+const scopedProgram = (who: Caller) => who.key?.may === "use_everything" && who.key.projects !== "all";
 
 function put(tx: Tx, id: string, value: unknown) {
   const table = tx.table("settings");
   const before = table.get(id);
-  if (!before) table.add({ id, value });
-  else if (!Bun.deepEquals(before.value, value)) table.replace(before, { id, value });
+  if (before && Bun.deepEquals(before.value, value)) return false;
+  if (before) table.replace(before, { id, value });
+  else table.add({ id, value });
+  return true;
 }
 
 function trusted(tx: ReadTx, project: ProjectId): unknown[] {
@@ -133,7 +136,7 @@ function triggerFor(
   return { row: matching.length === 1 ? matching[0] : undefined, ambiguous: matching.length > 1 };
 }
 
-function inventory(tx: ReadTx, project: ProjectId, containsSecret: (text: string) => boolean) {
+function inventory(tx: ReadTx, project: ProjectId, containsSecret: (text: string) => boolean, scoped: boolean) {
   const saved = record(tx.table("settings").get(key(project))?.value);
   const markers = record(saved.pipelines);
   const triggerMarkers = record(saved.triggers);
@@ -167,7 +170,7 @@ function inventory(tx: ReadTx, project: ProjectId, containsSecret: (text: string
     ...pending,
     ...live,
     repository,
-    connection: typeof connection === "string" ? connection : active.find(({ address }) => address === (repository ? URL.parse(repository)?.origin : "https://github.com"))?.name,
+    connection: typeof connection === "string" ? connection : scoped ? undefined : active.find(({ address }) => address === (repository ? URL.parse(repository)?.origin : "https://github.com"))?.name,
     ...(workspace?.ref && { baseBranch: workspace.ref }),
     ...(!live.credentials &&
       !pending?.credentials &&
@@ -176,7 +179,7 @@ function inventory(tx: ReadTx, project: ProjectId, containsSecret: (text: string
     modelList:
       live.modelList ??
       pending?.modelList ??
-      (modelListOf(tx, "building")
+      (scoped || modelListOf(tx, "building")
         ? "building"
         : (tx
             .table("model_lists")
@@ -352,9 +355,9 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     return missing;
   }
 
-  function state(tx: ReadTx, project: ProjectId): SetupState {
+  function state(tx: ReadTx, project: ProjectId, scoped: boolean): SetupState {
     const hasSecret = knownSecretIn(tx, vault);
-    const data = inventory(tx, project, hasSecret);
+    const data = inventory(tx, project, hasSecret, scoped);
     const { defaults: choices } = data;
     const { repo, connection } = getRepo(tx, choices);
     const ready = repo?.ok && listedRepo(repoEntry(tx, project, repo.value.url));
@@ -443,7 +446,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         tx
           .table("secrets")
           .find()
-          .filter(({ project: scope }) => !scope || scope === project)
+          .filter(({ project: scope }) => scope === project || (!scoped && !scope))
           .map(({ name }) => name),
       ),
     ];
@@ -453,9 +456,9 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     }
     const options = {
       repositories: data.repos,
-      connections: data.active.map(({ name, address }) => ({ name, address })),
+      connections: scoped ? [] : data.active.map(({ name, address }) => ({ name, address })),
       credentials: credentials.filter((choice) => credentialReady(tx, project, choice, repo?.ok ? repo.value.host : undefined)),
-      modelLists,
+      modelLists: scoped ? [] : modelLists,
       endings: setupEndings,
     };
     const triggers: SetupState["triggers"] = {};
@@ -478,7 +481,7 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
     proof: ReturnType<typeof writer>["proof"],
     apply?: Tx,
   ): Result<SetupSave> {
-    const data = inventory(tx, project, knownSecretIn(tx, vault));
+    const data = inventory(tx, project, knownSecretIn(tx, vault), scopedProgram(who));
     const { repo, connection } = getRepo(tx, recipe);
     if (repo && !repo.ok) return repo;
     const repository = repo?.value;
@@ -740,17 +743,26 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
       if (recipe.pipelines.length !== setupPipelines.length) pending.pipelines = recipe.pipelines;
       if (!triggerMarkers.validationTrigger && !recipe.validationTrigger) pending.validationTrigger = false;
       if (!triggerMarkers.fixTrigger && !recipe.fixTrigger) pending.fixTrigger = false;
-      put(apply, key(project), {
+      const preferencesChanged = put(apply, key(project), {
         ...(Object.keys(pending).length && { pending }),
         pipelines: markers,
         triggers: triggerMarkers,
         ...(trustedId !== undefined && { trustedId }),
         ...(writing && proof && { writer: proof }),
       });
-      for (const change of changes.filter(({ status }) => status === "made" || status === "changed")) {
-        apply
-          .table("audit")
-          .add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "project.setup_save", about: `${project} ${change.part} ${change.status}`, allowed: true });
+      const applied = changes.filter(({ status }) => status === "made" || status === "changed").map(({ part, status }) => `${part} ${status}`);
+      if (preferencesChanged && !applied.length) applied.push("preferences changed");
+      for (const change of applied) {
+        apply.table("audit").add({
+          id: clock.newId(),
+          at: clock.now(),
+          by: who.actor,
+          entry: who.entry,
+          ...(who.key && { key: who.key.name }),
+          action: "project.setup_save",
+          about: `${project} ${change}`,
+          allowed: true,
+        });
       }
     }
     return ok(answer);
@@ -767,10 +779,12 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
         const sensitive = Object.entries(input).find(([, value]) => containsSecret(JSON.stringify(value) ?? ""));
         return refuse("invalid", "Use credential names in setup choices.", { field: sensitive?.[0] });
       }
-      const current = inventory(tx, project, containsSecret);
+      const scoped = scopedProgram(who);
+      const current = inventory(tx, project, containsSecret, scoped);
       const origin = input.repository && URL.parse(input.repository)?.origin;
       const previous = current.active.find(({ name }) => name === current.defaults.connection);
-      const connectionName = input.connection ?? (origin && previous?.address !== origin ? current.active.find(({ address }) => address === origin)?.name : current.defaults.connection);
+      const connectionName =
+        input.connection ?? (origin && previous?.address !== origin ? (scoped ? undefined : current.active.find(({ address }) => address === origin)?.name) : current.defaults.connection);
       const target = input.repository ?? current.defaults.repository;
       const repoChanged =
         target
@@ -835,13 +849,13 @@ export function projectSetup(ports: Ports, all: () => Services): Actions {
 
   return {
     async "project.setup"(who, { project }) {
-      return store.read((tx) => (!allowed(tx, who, "project.setup", project) ? denied() : projectOf(tx, project) ? ok(state(tx, project)) : missing()));
+      return store.read((tx) => (!allowed(tx, who, "project.setup", project) ? denied() : projectOf(tx, project) ? ok(state(tx, project, scopedProgram(who))) : missing()));
     },
     async "project.setup_look"(who, { project, repository, connection, branch }) {
       const prepared = store.read((tx) => {
         if (!allowed(tx, who, "project.setup_look", project)) return denied();
         if (!projectOf(tx, project)) return missing();
-        const recipe = recipeOf({ repository, connection: connection ?? inventory(tx, project, knownSecretIn(tx, vault)).defaults.connection });
+        const recipe = recipeOf({ repository, connection: connection ?? inventory(tx, project, knownSecretIn(tx, vault), scopedProgram(who)).defaults.connection });
         const selected = getRepo(tx, recipe);
         if (!selected.repo?.ok) return selected.repo ?? refuse("invalid", "Choose a GitHub repository.", { field: "repository" });
         const repo = selected.repo.value;

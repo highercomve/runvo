@@ -13,6 +13,8 @@ export type Point =
   | "server.chat_turn_saved"
   | "server.chat_sent"
   | "server.chat_end_saved"
+  | "server.chat_checkpoint_sent"
+  | "server.chat_session_saved"
   | "server.chat_stop_saved"
   | "server.chat_file_saved"
   | "server.chat_files_handed"

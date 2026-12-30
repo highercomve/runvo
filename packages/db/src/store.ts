@@ -129,6 +129,15 @@ export function appVersion(file: string): number {
   }
 }
 
+export function sqliteVersion(): string {
+  const db = new Database(":memory:");
+  try {
+    return queries(db)<{ version: string }>("SELECT sqlite_version() AS version").get()?.version ?? "";
+  } finally {
+    db.close(true);
+  }
+}
+
 export function migrateApp(file: string, installation?: string, beforeCommit?: () => void): void {
   if (installation !== undefined) {
     const problem = storeProblem(file, installation);

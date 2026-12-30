@@ -38,7 +38,7 @@ type End = Extract<Said, { is: "turn_ended" }>;
 type Call = { activity: Activity; open: boolean };
 type Ask = { request: string | number; options: { optionId: string; kind: string }[]; tool: string; activity: Activity; answered?: { allow: boolean; tell(taken: boolean): void } };
 /** What agy says in pieces, until it is whole. */
-type Speech = { kind: "message" | "thinking"; id: string | undefined; text: string };
+type Speech = { activity?: Activity; emittedAt?: number; kind: "message" | "thinking"; id: string | undefined; text: string };
 class Failed extends Error {
   constructor(
     readonly code: number,
@@ -53,15 +53,18 @@ export const agy: AgentDriver = {
   agent: "agy",
   async start(options) {
     if (options.session && !(await inspect(options, options.session, options.sessionCheck ?? { turns: [] }))) return unreadableSession();
-    return options.tools && !options.explainer ? ok(conversation({ ...options, tools: options.tools })) : refuse("invalid", "Antigravity cannot run as an explainer.");
+    return !options.explainer && !options.noProviderWebSearch && (options.tools || options.main)
+      ? ok(conversation(options))
+      : refuse("invalid", "Antigravity needs its web search and cannot run as an explainer.");
   },
 };
 
-function conversation(options: StartOptions & Required<Pick<StartOptions, "tools">>): AgentSession {
-  const [command = "", ...args] = options.tools.command;
+function conversation(options: StartOptions): AgentSession {
+  const { tools } = options;
+  const [command = "", ...args] = tools?.command ?? [];
   const notes = [options.memoryIndex, options.knowledgeNotes].filter(Boolean).join("\n\n");
-  const ownTool = `mcp_${options.tools.name}_`;
-  const wanted = options.model && [options.model, options.effort].filter(Boolean).join("-");
+  const ownTool = `mcp_${tools?.name}_`;
+  let wanted = options.model && [options.model, options.effort].filter(Boolean).join("-");
   const cli = options.spawn(["agy", "acp", ...(options.memoryIndex ? ["--add-dir", MEMORY_FOLDER] : [])], { cwd: START, env });
   const said = queue<Said>();
   let session = options.session;
@@ -134,26 +137,38 @@ function conversation(options: StartOptions & Required<Pick<StartOptions, "tools
     const text: unknown = typeof content === "object" && content !== null ? Reflect.get(content, "text") : undefined;
     if (typeof text !== "string") return;
     if (speech?.kind !== kind || speech.id !== messageId) finishSpeech();
-    speech = { kind, id: messageId, text: (speech?.text ?? "") + text };
+    speech ??= { kind, id: messageId, text: "" };
+    const current = speech;
+    current.text += text;
+    if (!options.main || kind !== "message" || !messageId) return;
+    if (!current.activity && (!current.text.trim() || current.text.trimStart().startsWith("⚠"))) return;
+    const now = Date.now();
+    const previous = current.activity;
+    // The spool stores snapshots. Space them further apart as the answer grows.
+    if (previous && (now - (current.emittedAt ?? previous.begin) < 180 || current.text.length - String(previous.result).length < current.text.length / 16)) return;
+    current.activity = { id: previous?.id ?? randomUUID(), kind, status: "running", title: "Writing", begin: previous?.begin ?? now, result: current.text };
+    current.emittedAt = now;
+    show(current.activity);
   }
   function finishSpeech() {
     if (!speech) return;
-    const { kind, id, text } = speech;
+    const { kind, id, text, activity } = speech;
     speech = undefined;
     // An error comes as if the agent had said it, always in this form.
     const problem = kind === "message" ? /^\n⚠ ([\s\S]+)\n$/.exec(text)?.[1] : undefined;
     turn.problem = problem;
     if (problem) return once("error", problem, { status: "failed" });
+    if (activity) show({ ...activity, status: "done", end: Date.now(), title: "Message", result: text.trim() });
     if (!text.trim()) return;
     // Without an id it isn't from the agent, but its own question tool.
     if (kind === "message" && id) {
       turn.text = text.trim();
       turn.tell = undefined;
     }
-    once(kind, text, { result: short(text.trim()) });
+    if (!activity) once(kind, text, { result: short(text.trim()) });
   }
   const isOurs = ({ name = "", args }: ToolCall) =>
-    name.startsWith(ownTool) || (name === "call_mcp_tool" && typeof args === "object" && args !== null && Reflect.get(args, "ServerName") === options.tools.name);
+    !!tools && (name.startsWith(ownTool) || (name === "call_mcp_tool" && typeof args === "object" && args !== null && Reflect.get(args, "ServerName") === tools.name));
   function onCall(from: ToolCall) {
     const { toolCallId: id, name = from.kind ?? "tool" } = from;
     if (!id) return;
@@ -286,7 +301,7 @@ function conversation(options: StartOptions & Required<Pick<StartOptions, "tools
   }
   async function listenToErrors() {
     for await (const line of linesOf(cli.errors)) {
-      console.error(line);
+      if (!options.main) console.error(line);
       // The rest is its log, where every line begins with a letter and the date.
       if (line.trim() && !/^[IWEF]\d{4} /.test(line)) lastWords = title(line);
     }
@@ -296,13 +311,18 @@ function conversation(options: StartOptions & Required<Pick<StartOptions, "tools
   async function openConversation() {
     const about = {
       cwd: START,
-      mcpServers: [{ name: options.tools.name, command, args, env: [] }],
+      mcpServers: tools ? [{ name: tools.name, command, args, env: [] }] : [],
       // Otherwise the agent only finds our tool if it looks for it.
-      _meta: { antigravity: { eagerMcpServers: [options.tools.name] } },
+      ...(tools && { _meta: { antigravity: { eagerMcpServers: [tools.name] } } }),
     };
     const found = opened.safeParse(await request(session ? "session/load" : "session/new", session ? { ...about, sessionId: session } : about)).data;
     session ??= found?.sessionId;
     isOpen = true;
+    // ACP can expose only the model-and-level ids, even when the owner leaves reasoning at the CLI default.
+    if (wanted && !options.effort && found?.models && !found.models.availableModels.some(({ modelId }) => modelId === wanted)) {
+      const variants = found.models.availableModels.filter(({ modelId }) => modelId.startsWith(`${wanted}-`));
+      wanted = variants.find(({ modelId }) => modelId === found.models?.currentModelId)?.modelId ?? variants[0]?.modelId ?? wanted;
+    }
     const model = wanted || found?.models?.currentModelId;
     said.push({ is: "ready", ...(session && { session }), ...(model && { model }) });
   }

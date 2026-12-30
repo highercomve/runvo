@@ -116,6 +116,7 @@ export type Action =
   | "chat.settings"
   | "chat.configure"
   | "chat.choose"
+  | "chat.preference"
   | "chat.rename"
   | "chat.upload"
   | "chat.drop_file"
@@ -155,6 +156,7 @@ export type Action =
   | "person.make_key"
   | "person.revoke_key"
   | "system.status"
+  | "system.about"
   | "system.pause"
   | "system.stop_everything"
   | "system.space_to_free"
@@ -175,7 +177,7 @@ export type AuditAction = Action | "person.reset_password" | "knowledge.suggest"
 /** Where a request came in. The same person may do less from some places. */
 export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
 /** The scope of a CLI key, carried on the caller when authenticated by `Authorization: Bearer`. */
-export type KeyScope = { id: string; name: string; may: "read" | "read_and_run"; projects: ProjectId[] | "all"; pipelines?: PipelineId[]; propose?: boolean };
+export type KeyScope = { id: string; name: string; may: "read" | "read_and_run" | "use_everything"; projects: ProjectId[] | "all"; pipelines?: PipelineId[]; propose?: boolean };
 export type Caller = { actor: Actor; entry: Entry; key?: KeyScope; chatStart?: ConversationId; chatStops?: RunId[] };
 export type Verdict = "yes" | "needs_button" | "needs_button_in_app" | "no";
 export type Subject = { pipeline?: PipelineId; project?: ProjectId; owner?: UserId; fields?: string[]; trust?: Trust };

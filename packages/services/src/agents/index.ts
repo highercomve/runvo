@@ -213,6 +213,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
         changeLogin(tx, clock, id, {
           folder: undefined,
           madeBy: undefined,
+          connectedAt: undefined,
           expired: undefined,
           problem: undefined,
           usage: undefined,

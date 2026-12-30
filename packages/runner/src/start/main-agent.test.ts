@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id } from "@runvo/core";
@@ -14,6 +14,10 @@ test("main agent mounts only its own login, private workspace and shim; its work
     const home = join(base, "home");
     const run = join(base, "run");
     await mkdir(home);
+    const codex = join(base, "codex");
+    const agy = join(base, "agy");
+    await mkdir(codex);
+    await mkdir(agy);
     await mkdir(run);
     const settings: RunnerSettings = {
       installation: "chat-test",
@@ -25,7 +29,11 @@ test("main agent mounts only its own login, private workspace and shim; its work
       proxyContainer: "",
       labels: {},
       graceSeconds: 0,
-      agent: { homes: { claude: { image: "agent", homeFolder: home } }, runFolder: run, serverGroup: process.getgid?.() ?? 2000 },
+      agent: {
+        homes: { claude: { image: "agent", homeFolder: home }, codex: { image: "agent", homeFolder: codex }, agy: { image: "agent", homeFolder: agy } },
+        runFolder: run,
+        serverGroup: process.getgid?.() ?? 2000,
+      },
     };
     const files = agentFiles(settings);
     if (!files) throw new Error("Agent files unavailable.");
@@ -88,16 +96,30 @@ test("main agent mounts only its own login, private workspace and shim; its work
     expect(await numbers(1)).toEqual([2, 3, 4]);
     const workspace = join(run, "main", "private", conversation, "workspace");
     await writeFile(join(workspace, "keep"), "private");
-    const next = id<"execution">().parse(Bun.randomUUIDv7());
     await files.removeRun(execution);
-    await files.prepare("claude", { ...spec, execution: next }, next, false);
-    expect(await readFile(join(workspace, "keep"), "utf8")).toBe("private");
-    expect(launchSpec.safeParse({ ...spec, agent: { ...spec.agent, agent: "agy" } }).success).toBe(true);
+    let contents = "private";
+    for (const cli of ["codex", "agy", "claude"]) {
+      const signIn = id<"execution">().parse(Bun.randomUUIDv7());
+      const execution = id<"execution">().parse(Bun.randomUUIDv7());
+      const login = { id: spec.login?.id, folder: loginPath(signIn, true) };
+      await files.prepare(cli, launchSpec.parse({ ...loginLaunch, login, execution: signIn, ask: { agent: cli, command: [cli, "login"] } }), undefined, true);
+      const next = launchSpec.parse({ ...spec, execution, login, agent: { ...spec.agent, agent: cli, permissions: "allow" } });
+      const mounts = await files.prepare(cli, next, execution, false);
+      const place = mounts.find(({ at }) => at === "/workspace")?.subpath;
+      if (!place) throw new Error("Missing workspace mount.");
+      const sharedFile = join(run, place, "keep");
+      expect(await readFile(sharedFile, "utf8")).toBe(contents);
+      await appendFile(sharedFile, ` ${cli}`);
+      contents += ` ${cli}`;
+      await files.removeRun(execution);
+    }
+    expect(await readFile(join(workspace, "keep"), "utf8")).toBe("private codex agy claude");
     for (const change of [
       { files: { from: Bun.randomUUIDv7(), siblings: {} } },
       { login: { ...login, folder: loginPath(signIn) } },
       { env: { HOME: "/elsewhere" } },
-      { agent: { ...spec.agent, agent: "unknown" } },
+      { agent: { ...spec.agent, agent: "agy", noProviderWebSearch: true } },
+      { agent: { ...spec.agent, agent: "opencode" } },
       { run: Bun.randomUUIDv7() },
       { tools: [{ tool: "gh", id: Bun.randomUUIDv7(), folder: `${Bun.randomUUIDv7()}/${Bun.randomUUIDv7()}` }] },
     ])

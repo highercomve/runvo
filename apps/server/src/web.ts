@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse, STATUS_CODES } from "node:http";
 import type { Duplex } from "node:stream";
-import { BODY_READS, CSRF_HEADER, chatFilePath, fileId, inputs, LIVE_PATH, READS, statusOf, topics } from "@runvo/api";
+import { BODY_READS, CSRF_HEADER, chatFilePath, fileId, inputs, LIVE_PATH, OPERATION_HEADER, READS, statusOf, topics } from "@runvo/api";
 import { type Action, accessRules, type Caller, CHAT_FILES as CHAT_LIMITS, ok, type RequestId, type Result, refuse } from "@runvo/core";
 import type { Backend, Clock, Files, Listener, Store, Terminal } from "@runvo/ports";
 import { beyondKey, originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
@@ -192,7 +192,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const caller = callerOf(false);
     if (!caller.ok) return { refused: answer(caller) };
     const owner = store.read((tx) => ownerOf(tx)?.id);
-    if (accessRules.can(caller.value, "agent.sign_in", { ...(owner && { owner }) }) !== "yes") return { refused: answer(refuse("not_allowed", "You aren't allowed to do this.")) };
+    if (caller.value.key || accessRules.can(caller.value, "agent.sign_in", { ...(owner && { owner }) }) !== "yes") return { refused: answer(refuse("not_allowed", "You aren't allowed to do this.")) };
     const gone = answer(refuse("not_found", "This sign-in is over. Open it again."));
     const id = new URL(request.url).pathname.slice(TERMINALS.length);
     const terminalExecution = () => services.agents.terminal(id) ?? services.tools.terminal(id);
@@ -248,11 +248,11 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   /** Only the signed-in owner. A key, and so a program, never. */
   function chatOwner(request: Request, from: string, action: "chat.upload" | "chat.get"): Result<Caller> {
     const { bearer, sameOrigin, callerOf } = proofOf(request, from);
-    if (bearer !== undefined) return beyondKey();
     const write = action === "chat.upload";
-    if (write && !sameOrigin) return refuse("not_allowed", "This request came from another address.");
+    if (write && bearer === undefined && !sameOrigin) return refuse("not_allowed", "This request came from another address.");
     const caller = callerOf(write);
     if (!caller.ok) return caller;
+    if (caller.value.key && caller.value.key.may !== "use_everything") return beyondKey();
     const owner = store.read((tx) => ownerOf(tx)?.id);
     if (accessRules.can(caller.value, action, { ...(owner && { owner }) }) !== "yes") return refuse("not_allowed", "You aren't allowed to do this.");
     // Looking at things stays possible while Runvo is locked.
@@ -371,11 +371,14 @@ export async function serve({ services, store, files, pages, clock, backend }: W
 
     const name = url.pathname.slice("/api/".length);
     if (!isAction(name)) return noSuch();
+    const aboutHeaders = name === "system.about" ? { "cache-control": "no-store" } : undefined;
+    const operation = request.headers.has(OPERATION_HEADER);
+    if (operation && (name === "person.sign_in" || name === "person.set_up")) return answer(refuse("not_allowed", "The owner signs in or sets up Runvo in the app."));
     const write = !READS.includes(name);
-    const hasBody = write || (BODY_READS.includes(name) && request.method === "POST");
+    const hasBody = write || ((operation || BODY_READS.includes(name)) && request.method === "POST");
     if (request.method !== (hasBody ? "POST" : "GET")) return noSuch();
     const body = hasBody ? parse(await request.text()) : { input: parse(url.searchParams.get("input")) };
-    if (typeof body !== "object" || body === null || !("input" in body)) return answer(refuse("invalid", "This request can't be read."));
+    if (typeof body !== "object" || body === null || !("input" in body)) return answer(refuse("invalid", "This request can't be read."), aboutHeaders);
     const id = "request" in body && typeof body.request === "string" && body.request.length <= 100 ? (body.request as RequestId) : undefined;
 
     if (name === "person.sign_in" || name === "person.set_up") {
@@ -389,8 +392,13 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     if (write && cookie && !sameOrigin) return wrongOrigin();
     const caller = bearer !== undefined || cookie ? callerOf(write) : undefined;
     // Anybody may ask for the status, also with a cookie or key that no longer counts.
-    if (caller && !caller.ok && name !== "system.status") return answer(caller);
-    const who: Visitor = { listener, address: from, ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }) };
+    if (caller && !caller.ok && name !== "system.status") return answer(caller, aboutHeaders);
+    const who: Visitor = {
+      listener,
+      address: from,
+      ...(operation && { operation: { confirm: "confirm" in body ? body.confirm : undefined } }),
+      ...(caller?.ok && { caller: caller.value, ...(cookie && { session: cookie }) }),
+    };
     if (name === "knowledge.export") {
       const result = await door.handle(who, name, body.input, id);
       const headers = { "cache-control": "no-store" };
@@ -410,7 +418,7 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const result = await door.handle(who, name, body.input, id);
     if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
     if (name === "trigger.save" || name === "trigger.text_review") return answer(result, { "cache-control": "no-store" });
-    if (name !== "person.sign_out" || !result.ok) return answer(result);
+    if (name !== "person.sign_out" || !result.ok) return answer(result, aboutHeaders);
     return answer(result, { "set-cookie": jar.set("", 0) });
   }
 
@@ -421,10 +429,11 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       const run = found && tx.table("runs").get(found.run);
       return { artifact: found, project: run?.project, pipeline: run?.pipeline, owner: ownerOf(tx)?.id, trust: run?.trust };
     });
+    if (!artifact || artifact.removedAt !== undefined) return answer(who.key && (who.key.projects !== "all" || who.key.pipelines) ? beyondKey() : refuse("not_found", "There is no such file."));
+    if (trust !== "trusted" && who.key?.may === "use_everything") return answer(beyondKey());
     if (trust === "untrusted" && (who.key || (who.entry !== "app" && who.entry !== "public_app"))) return answer(beyondKey());
     if (accessRules.can(who, "run.files", { ...(owner && { owner }), ...(project && { project }), ...(pipeline && { pipeline }) }) !== "yes")
       return answer(who.key ? beyondKey() : refuse("not_allowed", "You aren't allowed to do this."));
-    if (!artifact || artifact.removedAt !== undefined) return answer(refuse("not_found", "There is no such file."));
     return new Response(streamed(files.read(artifact.id)), {
       headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${headerName(artifact.name)}`, "cache-control": "no-store" },
     });

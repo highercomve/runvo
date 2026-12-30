@@ -28,6 +28,7 @@ onPoint((point) => {
 const shim = startShim({
   folder: shimFolder,
   workspace: join(folder, "workspace"),
+  attachments: join(folder, "workspace", "attachments"),
   drivers: stalled
     ? {
         ...drivers,

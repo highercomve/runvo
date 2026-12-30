@@ -1,3 +1,7 @@
+import { operationCatalog, runOwnerDecision } from "./operations";
+
+export * from "./operations";
+
 import type { AccessRules, AccessTable, Action, Caller, Entry, Subject, Verdict } from "../types";
 
 type Line = Partial<Record<Entry, Verdict>>;
@@ -120,6 +124,7 @@ const table: AccessTable = {
   "knowledge.idea_compare": { ...owner, main_agent: "yes" },
   "chat.settings": { ...owner, main_agent: "yes" },
   "chat.configure": button,
+  "chat.preference": button,
   "chat.choose": button,
   "chat.rename": button,
   "chat.upload": { app: "yes", public_app: "yes" },
@@ -161,6 +166,8 @@ const table: AccessTable = {
   "person.make_key": owner,
   "person.revoke_key": owner,
   "system.status": { ...read, ...bots },
+  // Never at the public address: which versions run is only for the owner.
+  "system.about": { app: "yes", cli: "yes" },
   "system.pause": { ...button, ...bots },
   "system.stop_everything": { ...button, ...bots },
   "system.space_to_free": owner,
@@ -185,7 +192,7 @@ const small: Partial<Record<Action, string[]>> = {
 };
 
 /** What a key for chosen projects may do without naming one: these answers contain only its projects, or nothing of any project. */
-const FOR_ANY_KEY: readonly Action[] = ["project.list", "pipeline.list", "pipeline.examples", "run.list", "person.me", "system.status", "tool.names"];
+const FOR_ANY_KEY: readonly Action[] = ["project.list", "pipeline.list", "pipeline.examples", "run.list", "person.me", "system.status", "system.about", "tool.names"];
 
 // A person is the owner or nobody. A service acts only for the owner who set it up, and only from its own entry.
 function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
@@ -201,6 +208,13 @@ const entryOfSetupDenied = ({ entry, key }: Caller) => entry === "main_agent" ||
 /** For `run.press`, `fields` names the button. */
 function can(caller: Caller, action: Action, on: Subject): Verdict {
   if (!isOwners(caller, on.owner)) return "no";
+  if (caller.entry === "cli" && caller.key?.may === "use_everything") {
+    const key = caller.key;
+    if (operationCatalog[action].owner || key.pipelines) return "no";
+    if (action === "run.press" && on.fields?.some(runOwnerDecision)) return "no";
+    if (key.projects === "all") return "yes";
+    return on.project ? (key.projects.includes(on.project) ? "yes" : "no") : ["project.list", "pipeline.list", "run.list", "person.me"].includes(action) ? "yes" : "no";
+  }
   if (action === "project.setup_save" && (caller.key || !("user" in caller.actor))) return "no";
   if ((action === "project.setup" || action === "project.setup_look" || action === "project.setup_preview") && entryOfSetupDenied(caller)) return "no";
   const { entry } = caller;

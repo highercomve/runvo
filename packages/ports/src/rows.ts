@@ -69,10 +69,12 @@ export interface Tables {
     title: string;
     /** The owner gave the title, so it stays. */
     named?: true;
+    draft?: true;
     titleMessage?: string;
     /** Counts from the next message. */
     choice?: Choice;
     updated?: string;
+    lastAgent?: string;
     request: string;
     at: Time;
     deleted?: true;
@@ -104,6 +106,7 @@ export interface Tables {
       handed?: true;
     };
     sessions?: Record<string, ExecutionId>;
+    resumes?: Record<string, NonNullable<Tables["conversations"]["resume"]>>;
     resume?: { id: string; check: SessionCheck; agent: string; folder: string; model: string; effort?: string };
   };
   chat_cards: {
@@ -153,6 +156,9 @@ export interface Tables {
     problem?: string;
     began?: Time;
     ended?: Time;
+    turnOrder?: string;
+    contextFiles?: string[];
+    quota?: { until?: Time };
   };
   chat_files: {
     id: FileId;
@@ -325,7 +331,7 @@ export interface Tables {
   /** Projects */
   projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen"; webhooks?: SavedWebhook[] };
   /** Pipelines */
-  pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
+  pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; savedInputsRevision?: number; removedAt?: Time };
   model_lists: { id: string; levels: import("@runvo/core").ModelLevels; version: number; onLimit?: import("@runvo/core").OnModelLimit; deleted?: true };
   saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };
   saved_agent_versions: import("@runvo/core").SavedAgentVersion & { id: string; name: string };
@@ -551,6 +557,7 @@ export interface Tables {
     id: LoginId;
     agent: AgentName;
     main?: true;
+    connectedAt?: Time;
     folder?: string;
     /** The sign-in that made `folder`. Cleaning it up deletes the folder too. */
     madeBy?: ExecutionId;
@@ -619,7 +626,7 @@ export interface Tables {
     user: UserId;
     name: string;
     hash: string;
-    may: "read" | "read_and_run";
+    may: "read" | "read_and_run" | "use_everything";
     projects: ProjectId[] | "all";
     pipelines?: PipelineId[];
     propose?: boolean;
@@ -671,6 +678,7 @@ export interface Tables {
     project: ProjectId;
     pipeline: PipelineId;
     kind: "http" | "github" | "gitlab" | "gmail" | "schedule" | "run";
+    revision?: number;
     on: boolean;
     settings: Record<string, unknown>;
     runSource?: PipelineId;

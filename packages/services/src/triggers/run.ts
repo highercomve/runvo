@@ -50,6 +50,7 @@ export function saveRunTrigger(tx: Tx, clock: Clock, who: Caller, input: Operati
   const row: Row<"triggers"> = {
     id: before?.id ?? id<"trigger">().parse(clock.newId()),
     kind: "run",
+    revision: (before?.revision ?? 0) + 1,
     on: input.on ?? before?.on ?? true,
     project: pipeline.project,
     pipeline: pipeline.id,

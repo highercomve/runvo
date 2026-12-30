@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { version } from "../../../package.json";
 
 type Env = Record<string, string | undefined>;
 
@@ -47,6 +48,12 @@ export function runvoIn(folder: string, env: Env = process.env) {
 
   return {
     address,
+    /** The first page of the window. It tells the page which app is around it, for About. */
+    page() {
+      const url = new URL(address());
+      url.searchParams.set("desktop", version);
+      return url.href;
+    },
     /** Starts Runvo if it doesn't run yet. Gives the reason if it can't. */
     async start(): Promise<string | undefined> {
       try {

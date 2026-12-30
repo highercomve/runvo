@@ -1,9 +1,9 @@
-import type { Operations } from "@runvo/api";
+import { inputs, type Operations } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import { type Problem, type ProjectId, type WebhookResult, type WebhookView, webhookEndings } from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
-import { useState } from "react";
-import { ProblemsList } from "./components";
+import { useEffect, useRef, useState } from "react";
+import { ProblemsList, preparedDraft } from "./components";
 import { useNow } from "./RunCards";
 import { useWatch } from "./useScreen";
 
@@ -29,6 +29,30 @@ export function ProjectWebhooks({ client, project }: { client: Client; project: 
   const [problems, setProblems] = useState<Problem[]>([]);
   const [secret, setSecret] = useState<string>();
   const [note, setNote] = useState("");
+  const [remove, setRemove] = useState<WebhookView>();
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || list.is !== "ready") return;
+    const query = new URLSearchParams(window.location.search);
+    const target = query.get("webhook");
+    if (!target) return;
+    const row = list.value.addresses.find(({ id }) => id === target);
+    if (!row && target !== "new") return;
+    opened.current = true;
+    if (row && query.get("removeWebhook") === "true") {
+      setRemove(row);
+      return;
+    }
+    const prepared = preparedDraft();
+    const parsed = inputs["notification.webhook_save"].omit({ address: true }).safeParse({ ...(typeof prepared === "object" && prepared), project, id: row?.id }).data;
+    if (parsed) {
+      const { project: _project, ...draft } = parsed;
+      setDraft({ ...draft, address: "" });
+    } else if (row) {
+      const { id, name, ownNetwork, sign, waits, pipelines, endings } = row;
+      setDraft({ id, name, ownNetwork, sign, waits, pipelines, endings, address: "" });
+    } else setDraft(empty);
+  }, [list, project]);
 
   function edit(row?: WebhookView) {
     const { id, name, ownNetwork, sign, waits, pipelines, endings } = row ?? empty;
@@ -59,6 +83,17 @@ export function ProjectWebhooks({ client, project }: { client: Client; project: 
       <h2 id="project-webhooks" className="text-lg font-bold">
         When a run ends
       </h2>
+      {remove && (
+        <div role="alertdialog" aria-label="Confirm webhook deletion" className="card p-4 space-y-2">
+          <p>Delete {showHiddenChars(remove.name)} and its credentials?</p>
+          <button className="btn btn-danger" type="button" disabled={busy} onClick={() => void write("delete", remove).then(() => setRemove(undefined))}>
+            Delete webhook
+          </button>
+          <button className="btn" type="button" onClick={() => setRemove(undefined)}>
+            Cancel
+          </button>
+        </div>
+      )}
       {list.is === "loading" && <p className="text-sm">Loading addresses…</p>}
       {list.is === "failed" && <ProblemsList problems={list.problems} />}
       {list.is === "ready" && (

@@ -48,7 +48,35 @@ function adoptStyles(host: HTMLElement): () => void {
   };
 }
 
-export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }: { client: Client; terminalId: string; onHome: () => void; onBack: () => void; tool?: ToolName }) {
+type TerminalProps = { client: Client; terminalId: string; onBack(): void; tool?: ToolName; agent?: string };
+export function TerminalSignInPage({ onHome, ...terminal }: TerminalProps & { onHome(): void }) {
+  const back = terminal.tool ? "Tools" : "Agents";
+  return (
+    <PageShell
+      onHome={onHome}
+      breadcrumbs={
+        <>
+          <span>/</span>
+          <button type="button" className="cursor-pointer hover:underline" onClick={terminal.onBack}>
+            {back}
+          </button>
+          <span>/</span>
+          <span>Sign in</span>
+        </>
+      }
+      right={
+        <button type="button" className="btn min-h-11" onClick={terminal.onBack}>
+          Back to {back}
+        </button>
+      }
+    >
+      <TerminalSignIn {...terminal} />
+    </PageShell>
+  );
+}
+
+export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: TerminalProps) {
+  const back = agent ? "Chat" : tool ? "Tools" : "Agents";
   const hostRef = useRef<HTMLDivElement>(null);
   const sendRef = useRef<(data: Uint8Array) => void>(() => {});
   const [status, setStatus] = useState<ConnectionState>("connecting");
@@ -235,113 +263,92 @@ export function TerminalSignInPage({ client, terminalId, onHome, onBack, tool }:
             : "Connecting...";
 
   return (
-    <PageShell
-      onHome={onHome}
-      breadcrumbs={
-        <>
-          <span>/</span>
-          <button type="button" onClick={onBack} className="cursor-pointer hover:underline">
-            {tool ? "Tools" : "Agents"}
-          </button>
-          <span>/</span>
-          <span className="font-semibold" style={{ color: "var(--ink)" }}>
-            Sign in
-          </span>
-        </>
-      }
-      right={
-        <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onBack}>
-          Back to {tool ? "Tools" : "Agents"}
-        </button>
-      }
-    >
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">{tool ? `${toolLabel(tool)} sign-in` : "Agent sign-in"}</h1>
-            <p className="text-xs" style={{ color: "var(--muted)" }}>
-              Nothing typed or shown here is stored or logged.
-            </p>
-          </div>
-          <span
-            role="status"
-            className="text-xs font-semibold px-2.5 py-1 rounded-full border"
-            style={
-              status === "connected"
-                ? { backgroundColor: "var(--good-soft)", color: "var(--good)", borderColor: "var(--good)" }
-                : status === "ended"
-                  ? { backgroundColor: "var(--quiet-soft)", color: "var(--quiet)", borderColor: "var(--line)" }
-                  : { backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }
-            }
-          >
-            {statusText}
-          </span>
-        </div>
-
-        {status === "ended" ? (
-          <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-medium">
-              The sign-in terminal ended. Check {tool ? "Tools" : "Agents"} to see whether it worked. If you had not finished on the other page yet, start again: the old code no longer works.
-            </p>
-            <button type="button" className="btn btn-primary min-h-[44px] shrink-0" onClick={onBack}>
-              Back to {tool ? "Tools" : "Agents"}
-            </button>
-          </div>
-        ) : null}
-
-        {error ? (
-          <p role="status" className="text-sm font-medium" style={{ color: "var(--asks-ink)" }}>
-            {showHiddenChars(error)}
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">{tool ? `${toolLabel(tool)} sign-in` : `${agent ?? "Agent"} sign-in`}</h1>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>
+            Nothing typed or shown here is stored or logged.
           </p>
-        ) : null}
-
-        {code && status !== "ended" ? (
-          <div className="card p-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm">
-              Your code: <code className="text-lg font-bold">{code}</code>
-            </p>
-            <button type="button" className="btn min-h-[44px]" onClick={() => void copyCode(code)}>
-              Copy code
-            </button>
-          </div>
-        ) : null}
-
-        {links.length > 0 ? (
-          <section className="card p-3 space-y-2" aria-label="Sign-in links">
-            <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
-              Tap to open sign-in link
-            </div>
-            <div className="flex flex-col gap-2">
-              {links.map((url) => (
-                <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="btn btn-primary min-h-[44px] justify-start text-sm break-all no-underline">
-                  Open {showHiddenChars(url.length > 60 ? `${url.slice(0, 45)}…${url.slice(-10)}` : url)}
-                </a>
-              ))}
-            </div>
-          </section>
-        ) : null}
-
-        <section className="card p-2 overflow-hidden" style={{ backgroundColor: "#000000" }} aria-label="Sign-in terminal">
-          <div ref={hostRef} className="w-full h-[360px] sm:h-[440px]" />
-        </section>
-
-        <div className="flex flex-wrap gap-2" role="toolbar" aria-label="Terminal keys">
-          <button type="button" className="btn min-h-[44px] min-w-[44px]" disabled={status !== "connected"} onClick={() => void pasteFromClipboard()}>
-            Paste
-          </button>
-          {KEYS.filter((item) => tool || item.label !== "Ctrl-D").map((item) => (
-            <button key={item.label} type="button" className="btn min-h-[44px] min-w-[44px]" aria-label={item.aria} onClick={() => sendKey(item.seq)}>
-              {item.label}
-            </button>
-          ))}
         </div>
-
-        {notice ? (
-          <p role="status" className="text-sm font-medium">
-            {notice}
-          </p>
-        ) : null}
+        <span
+          role="status"
+          className="text-xs font-semibold px-2.5 py-1 rounded-full border"
+          style={
+            status === "connected"
+              ? { backgroundColor: "var(--good-soft)", color: "var(--good)", borderColor: "var(--good)" }
+              : status === "ended"
+                ? { backgroundColor: "var(--quiet-soft)", color: "var(--quiet)", borderColor: "var(--line)" }
+                : { backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }
+          }
+        >
+          {statusText}
+        </span>
       </div>
-    </PageShell>
+
+      {status === "ended" ? (
+        <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm font-medium">
+            The sign-in terminal ended. Check {back} to see whether it worked. If you had not finished on the other page yet, start again: the old code no longer works.
+          </p>
+          <button type="button" className="btn btn-primary min-h-[44px] shrink-0" onClick={onBack}>
+            Back to {back}
+          </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <p role="status" className="text-sm font-medium" style={{ color: "var(--asks-ink)" }}>
+          {showHiddenChars(error)}
+        </p>
+      ) : null}
+
+      {code && status !== "ended" ? (
+        <div className="card p-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm">
+            Your code: <code className="text-lg font-bold">{code}</code>
+          </p>
+          <button type="button" className="btn min-h-[44px]" onClick={() => void copyCode(code)}>
+            Copy code
+          </button>
+        </div>
+      ) : null}
+
+      {links.length > 0 ? (
+        <section className="card p-3 space-y-2" aria-label="Sign-in links">
+          <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+            Tap to open sign-in link
+          </div>
+          <div className="flex flex-col gap-2">
+            {links.map((url) => (
+              <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="btn btn-primary min-h-[44px] justify-start text-sm break-all no-underline">
+                Open {showHiddenChars(url.length > 60 ? `${url.slice(0, 45)}…${url.slice(-10)}` : url)}
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="card p-2 overflow-hidden" style={{ backgroundColor: "#000000" }} aria-label="Sign-in terminal">
+        <div ref={hostRef} className="w-full h-[360px] sm:h-[440px]" />
+      </section>
+
+      <div className="flex flex-wrap gap-2" role="toolbar" aria-label="Terminal keys">
+        <button type="button" className="btn min-h-[44px] min-w-[44px]" disabled={status !== "connected"} onClick={() => void pasteFromClipboard()}>
+          Paste
+        </button>
+        {KEYS.filter((item) => tool || item.label !== "Ctrl-D").map((item) => (
+          <button key={item.label} type="button" className="btn min-h-[44px] min-w-[44px]" aria-label={item.aria} onClick={() => sendKey(item.seq)}>
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {notice ? (
+        <p role="status" className="text-sm font-medium">
+          {notice}
+        </p>
+      ) : null}
+    </div>
   );
 }

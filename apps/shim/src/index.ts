@@ -1,7 +1,7 @@
 // The program that an agent's container runs. It starts as root; the CLI runs as the agent's user, without rights.
 import { extname, join } from "node:path";
 import { drivers } from "@runvo/agents/drivers";
-import { AGENT_USER, SHIM_FOLDER } from "@runvo/protocol";
+import { AGENT_USER, SHIM_ATTACHMENTS, SHIM_FOLDER } from "@runvo/protocol";
 import { callerOf } from "./caller";
 import { processesOf } from "./processes";
 import { startShim } from "./shim";
@@ -15,6 +15,7 @@ const asAgent = ["setpriv", `--reuid=${AGENT_USER}`, `--regid=${AGENT_USER}`, "-
 const shim = startShim({
   folder: SHIM_FOLDER,
   workspace: process.cwd(),
+  attachments: SHIM_ATTACHMENTS,
   drivers,
   spawn: spawnWith(asAgent),
   processes: () => processesOf(AGENT_USER),

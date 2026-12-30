@@ -287,7 +287,8 @@ test("Schedules, Web calls and run triggers work on phone and wide screens", asy
 
     const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
     page.setDefaultTimeout(5000);
-    await page.goto(`http://127.0.0.1:${server.port}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`http://127.0.0.1:${server.port}/projects/${p1}/pipelines/${pipe1}#trigger-${trig1}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((id) => document.activeElement?.id === id, `trigger-${trig1}`);
     await page.getByRole("button", { name: "Add schedule" }).click();
     await page.getByLabel("Name (optional)").fill("Nightly sync");
     await page.getByText("Next 3 times").waitFor();

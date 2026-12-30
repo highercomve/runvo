@@ -89,8 +89,10 @@ save_phase() {
   fi
 }
 
-build_labels=()
-if [ -n "$test_id" ]; then build_labels+=(--label "runvo.test=$test_id"); fi
+. "$ROOT/docker/stamp.sh"
+read_stamp
+build_args=("${stamp_labels[@]}" "${stamp_file[@]}")
+if [ -n "$test_id" ]; then build_args+=(--label "runvo.test=$test_id"); fi
 
 image() { printf 'runvo-%s-%s:%s' "${id:0:12}" "$1" "$tag"; }
 versions='
@@ -205,14 +207,14 @@ finish() {
   sync "$STATE_DIR"
 }
 
-# Hash the build inputs, including new migrations in a working copy.
-checkout_tag="$(cd "$ROOT" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=node_modules --exclude=dist -cf - packages apps tests/fakes docker package.json bun.lock | sha256sum | cut -c1-24)"
+# Hash the build inputs, including new migrations in a working copy, and the version they are stamped with.
+checkout_tag="$(cd "$ROOT" && { printf '%s\n' "$stamp"; tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --exclude=node_modules --exclude=dist -cf - packages apps tests/fakes docker package.json bun.lock; } | sha256sum | cut -c1-24)"
 build_image() {
   local part="$1" context="$ROOT"
   if { [ "$part" = helper ] || [[ "$part" == tool-* ]]; }; then context="$ROOT/docker"; fi
   if docker image inspect "$(image "$part")" >/dev/null 2>&1; then return; fi
   echo "Building the new $part image."
-  docker build "${build_labels[@]}" -f "$ROOT/docker/Dockerfile.$part" -t "$(image "$part")" "$context"
+  docker build "${build_args[@]}" -f "$ROOT/docker/Dockerfile.$part" -t "$(image "$part")" "$context"
 }
 build_images() {
   tag="$checkout_tag"
@@ -224,7 +226,7 @@ build_images() {
     local agent_tag
     agent_tag="$(image "agent-$cli")"
     if docker image inspect "$agent_tag" >/dev/null 2>&1; then continue; fi
-    build_agent_image "$cli" "$agent_tag" "${build_labels[@]}"
+    build_agent_image "$cli" "$agent_tag" "${build_args[@]}"
   done
   readarray -t wanted < <(docker run --rm --network none "${labels[@]}" "$(image setup)" sh -c "$versions")
   target_app="${wanted[0]:?Could not check the new app version.}"
@@ -472,8 +474,12 @@ keys
 gh_image="$(docker image inspect --format '{{.Id}}' "$(image tool-gh)")"
 glab_image="$(docker image inspect --format '{{.Id}}' "$(image tool-glab)")"
 helper="$(docker image inspect --format '{{.Id}}' "$(image helper)")"
+# Running ./update again without anything new, or to finish it, is no second update.
+updated_at="$(env_value RUNVO_UPDATED_AT)"
+if [ "$(env_value RUNVO_SERVER_IMAGE)" != "$(image server)" ]; then updated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; fi
 {
-  sed -E -e '/^RUNVO_(HELPER|SETUP|RUNNER|PROXY|SERVER|TOOL_GH|TOOL_GLAB)_IMAGE=/d' -e '/^RUNVO_AGENT_([A-Z]+_(IMAGE|FOLDER)|MOUNTS)=/d' -e '$a\' "$ENV_FILE"
+  sed -E -e '/^RUNVO_(HELPER|SETUP|RUNNER|PROXY|SERVER|TOOL_GH|TOOL_GLAB)_IMAGE=/d' -e '/^RUNVO_AGENT_([A-Z]+_(IMAGE|FOLDER)|MOUNTS)=/d' -e '/^RUNVO_UPDATED_AT=/d' -e '$a\' "$ENV_FILE"
+  printf 'RUNVO_UPDATED_AT=%s\n' "$updated_at"
   printf 'RUNVO_HELPER_IMAGE=%s\n' "$helper"
   printf 'RUNVO_TOOL_GH_IMAGE=%s\n' "$gh_image"
   printf 'RUNVO_TOOL_GLAB_IMAGE=%s\n' "$glab_image"
@@ -493,6 +499,8 @@ prepare_agent_homes "$id" "${agent_labels[@]}"
 broken="The new version did not start. See ./start logs. Run ./update to try again, or after git pull when a repaired version exists."
 compose up -d --wait --wait-timeout 60 runner || die "$broken"
 ask_runner check
+# Replace Tailscale before the new server can record its version.
+if [ -n "$(service tailscale)" ]; then compose up -d --no-deps tailscale || die "$broken"; fi
 if [ "$was_server" -eq 1 ]; then
   compose up -d --wait --wait-timeout 60 --no-deps server || die "$broken"
   ask_server finish >/dev/null
@@ -505,7 +513,6 @@ save "$STATE" opened
 ask_runner off
 if [ "$was_runner" -eq 0 ]; then compose stop runner; fi
 if [ "$was_proxy" -eq 0 ]; then compose stop proxy; fi
-if [ -n "$(service tailscale)" ]; then compose up -d --no-deps tailscale; fi
 if [ -f "$STATE_DIR/hooks-on" ]; then "$ROOT/hooks" resume || echo "Runvo is available. Public hooks need attention." >&2; fi
 prune_update_backups "$(backup_folder)" || echo "Runvo is up to date. Older update backups could not be removed." >&2
 finish

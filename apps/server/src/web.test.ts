@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CSRF_HEADER, LIVE_PATH } from "@runvo/api";
 import { type FileId, id, type RunId } from "@runvo/core";
-import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore } from "@runvo/fakes";
+import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore, fakeVault } from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
 import { realClock } from "./clock";
 import { serve } from "./web";
@@ -21,7 +21,9 @@ const logs = fakeLogs();
 const backend = fakeBackend();
 const logins = fakeLogins(backend, realClock);
 const own: typeof backend = new Proxy(backend, { get: (target, name) => Reflect.get(logins.requests, name) ?? Reflect.get(target, name) });
-const services = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents });
+const about = { build: { version: "7.6.5" }, schema: 1, bun: "7.6.6", sqlite: "7.6.7", system: "Linux", processor: "x64" };
+const vault = fakeVault();
+const services = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents, about, vault });
 /** Moves only the beats and time limits of the web layer. */
 const clock = fakeClock();
 const address = "http://localhost:8080";
@@ -73,6 +75,23 @@ test("a write needs the sign-in, the origin and the CSRF value", async () => {
   expect((await post("project.save", { name: "a" }, { [CSRF_HEADER]: "wrong" })).status).toBe(403);
   expect(await call("project.save", { name: "site" })).toMatchObject({ ok: true, value: { name: "site" } });
   expect(await (await get("/api/project.list")).json()).toMatchObject({ ok: true, value: [{ name: "site" }] });
+});
+
+test("only who is signed in, or a key that may read, learns the versions", async () => {
+  const { key } = (await call("person.make_key", { name: "Reader", may: "read", projects: [] })).value ?? (await call("person.make_key", { name: "Reader", may: "read", projects: "all" })).value;
+  for (const headers of [
+    { cookie, authorization: "" },
+    { cookie: "", authorization: `Bearer ${key}` },
+  ]) {
+    const response = await get("/api/system.about", headers);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ ok: true, value: { parts: { server: about.build }, schema: 1 } });
+  }
+  const refused = await get("/api/system.about", { cookie: "" });
+  expect(refused.status).toBe(401);
+  expect(refused.headers.get("cache-control")).toBe("no-store");
+  const seen = [refused, await get("/api/system.status", { cookie: "" }), await get("/", { cookie: "" }), await get("/about", { cookie: "" })];
+  for (const answer of seen) expect((await answer.text()) + JSON.stringify([...answer.headers])).not.toContain("7.6.");
 });
 
 test("what isn't built says so", async () => {
@@ -487,12 +506,12 @@ test("external agents use stdio against the server with a limited, revocable key
     store.change((tx) => {
       const owner = tx.table("users").find()[0]?.id;
       if (!owner) throw new Error("No owner.");
-      const shared = { version: 1, sealed: "opaque", old: [], createdBy: { user: owner }, createdAt: 1, on: true };
+      const shared = { version: 1, old: [], createdBy: { user: owner }, createdAt: 1, on: true };
       tx.table("logins").add({ id: catalogLogin, agent: "codex", folder: "signed-in", modelsAt: 1, models: [{ id: "model", name: "Model", efforts: ["low", "high"] }] });
       tx.table("model_lists").add({ id: "build", version: 1, levels: [[{ agent: "codex", model: "model", effort: "high" }]] });
-      tx.table("secrets").add({ id: catalogSecret, project, name: "TOKEN_NAME", ...shared });
+      tx.table("secrets").add({ id: catalogSecret, project, name: "TOKEN_NAME", ...shared, sealed: vault.seal(realClock.newId(), catalogSecret, 1) });
       tx.table("tool_definitions").add({ id: "jq", image: "example.org/jq:1", digest: `example.org/jq@sha256:${"a".repeat(64)}`, commands: ["jq"], hosts: [], enabled: true });
-      tx.table("connections").add({ id: catalogConnection, kind: "github", name: "Work", address: "https://example.test", ...shared });
+      tx.table("connections").add({ id: catalogConnection, kind: "github", name: "Work", address: "https://example.test", ...shared, sealed: vault.seal(realClock.newId(), catalogConnection, 1) });
     });
     const catalog = await tool("pipeline_catalog", { project, id: pipeline });
     expect(catalog).toMatchObject({
@@ -504,7 +523,7 @@ test("external agents use stdio against the server with a limited, revocable key
     });
     const withTool = (name: string) => tool("check_yaml", { project, id: pipeline, yaml: yaml.replace("type: script", `type: script, tools: [${name}]`) });
     expect(await withTool("jq")).toEqual({ problems: [] });
-    expect(JSON.stringify(catalog).includes("opaque")).toBe(false);
+    expect(JSON.stringify(catalog).includes("box ")).toBe(false);
     store.change((tx) => {
       tx.table("logins").remove(catalogLogin);
       tx.table("model_lists").remove("build");
@@ -691,7 +710,13 @@ test("opening a text review requires POST, the app origin and CSRF", async () =>
   expect((await get(`/api/trigger.text_review?input=${encodeURIComponent(JSON.stringify(input))}`, headers)).status).toBe(404);
   expect((await post("trigger.text_review", input, { ...headers, origin: "http://evil.example" })).status).toBe(403);
   expect((await post("trigger.text_review", input, { ...headers, [CSRF_HEADER]: "wrong" })).status).toBe(403);
-  const response = await post("trigger.text_review", input, headers);
-  expect(response.headers.get("cache-control")).toBe("no-store");
-  expect(await response.json()).toMatchObject({ problems: [{ code: "unavailable", text: "The master key is unavailable." }] });
+  const noVault = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents, about });
+  const withoutMasterKey = await serve({ services: noVault, store, files, pages, clock, backend: own }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
+  try {
+    const response = await post("trigger.text_review", input, headers, `http://127.0.0.1:${withoutMasterKey.port}`);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toMatchObject({ problems: [{ code: "unavailable", text: "The master key is unavailable." }] });
+  } finally {
+    withoutMasterKey.stop();
+  }
 });

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
+import { maskCredentials } from "./credentials";
 import { cleanUp, done, lab, line, no, token, until } from "./lab-line";
 
 cleanUp();
@@ -594,4 +595,17 @@ test.each(["claude", "codex", "agy"] as const)("%s discovers Runvo and shows the
   server.replyMain({ id: request.id, sent: true, text: "Found start.now." });
   await until("the CLI reports the result", () => at.events().some((event) => event.is === "activity" && event.activity.kind === "mcp_call" && event.activity.status === "done"));
   expect(at.events()).toContainEqual(expect.objectContaining({ is: "activity", activity: expect.objectContaining({ kind: "mcp_call", title: "runvo_find", input: args }) }));
+});
+
+test("Antigravity masks opaque credential files and JSON values under unfamiliar keys", () => {
+  const at = lab();
+  const raw = join(at.folder, "home", "opaque");
+  const json = join(at.folder, "home", "json");
+  const sample = "opaque-fixture";
+  const other = "unfamiliar-fixture";
+  writeFileSync(raw, `${sample}\n`);
+  writeFileSync(json, JSON.stringify({ account: { value: other } }));
+  const mask = maskCredentials([raw, json], true)();
+  expect(mask.hide({ input: sample, result: [other] })).toEqual({ input: "***", result: ["***"] });
+  expect(mask.unfinished(`An answer: ${sample.slice(0, -1)}`)).toBe("An answer: ");
 });

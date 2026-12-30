@@ -233,6 +233,7 @@ export const makePeople: Make<People> = (ports) => {
     async "person.make_key"(who, { name, may, projects, pipelines, propose }) {
       const user = userOf(who);
       if (!user) return refuse("signed_out", "Please sign in.");
+      if (may === "use_everything" && pipelines) return refuse("invalid", "Use everything requires all pipelines in the selected projects.");
       const key = `${KEY_PREFIX}${clock.secret()}`;
       const id = clock.newId();
       const createdAt = clock.now();

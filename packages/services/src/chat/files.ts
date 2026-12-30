@@ -1,5 +1,20 @@
 import type { ChatFile } from "@runvo/api";
-import { ATTACHMENTS, type ConversationId, chatFileProblem, type FileId, ok, type Problem, pictureOf, type Result, reached, refuse, safeFileName, UNSENT_FILE_LIFE, visibleName } from "@runvo/core";
+import {
+  ATTACHMENTS,
+  CHAT_FILES,
+  type ConversationId,
+  chatFileProblem,
+  type FileId,
+  ok,
+  type Problem,
+  pictureOf,
+  type Result,
+  reached,
+  refuse,
+  safeFileName,
+  UNSENT_FILE_LIFE,
+  visibleName,
+} from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import { explainerMask } from "../connections";
 import { beginRetentionHold, isBackupHoldActive } from "../system/backup";
@@ -16,6 +31,13 @@ export const unsentFiles = (tx: ReadTx, conversation: ConversationId): FileRow[]
     .find({ conversation })
     .filter(({ hash, message, gone }) => hash && !message && !gone)
     .reverse();
+export function dropContext(tx: Tx, clock: Clock, message: Row<"chat_messages">) {
+  if (!message.contextFiles?.length) return;
+  for (const archive of message.contextFiles) {
+    tx.table("chat_files").add({ id: clock.newId() as FileId, conversation: message.conversation, at: clock.now(), name: "", size: 0, message: archive, gone: true });
+  }
+  wantTidy(tx);
+}
 export const placeOf = ({ message, as }: FileRow) => `${ATTACHMENTS}/${message}/${as}`;
 
 /** Deletes what is marked, soon. */
@@ -130,6 +152,9 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
       const before = tx.table("chat_files").get(row.id);
       if (!before || before.gone) return;
       const next = { ...before, hash, picture, at: clock.now() };
+      const conversations = tx.table("conversations");
+      const draft = conversations.get(before.conversation);
+      if (draft?.draft && !draft.deleted) conversations.replace(draft, { ...draft, at: next.at });
       tx.table("chat_files").replace(before, next);
       wantUnsentTidy(tx, row.id, next.at);
       return next;
@@ -177,6 +202,7 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
         const hide = explainerMask(tx, vault);
         const row: FileRow = { id: clock.newId() as FileId, conversation, at: clock.now(), name: hide(name) || "file", size };
         tx.table("chat_files").add(row);
+        if (owner.draft) tx.table("conversations").replace(owner, { ...owner, at: row.at });
         wantUnsentTidy(tx, row.id, row.at);
         return ok(fileView(row, hide));
       });
@@ -214,15 +240,45 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
         release();
       }
     },
+    handContext(conversation: ConversationId, message: string, archive: string, text: string, wanted: () => boolean) {
+      return tracked(conversation, handContext(conversation, message, archive, text, wanted));
+    },
     /** Puts the attachments of a message into the agent's folder. Undefined: it isn't wanted any more. */
     handOver(conversation: ConversationId, message: string, rows: FileRow[], wanted: () => boolean): Promise<Result<null> | undefined> {
-      const over = handOver(conversation, message, rows, wanted);
-      handing.set(conversation, over);
-      const settled = () => void (handing.get(conversation) === over && handing.delete(conversation));
-      over.then(settled, settled);
-      return over;
+      return tracked(conversation, handOver(conversation, message, rows, wanted));
     },
   };
+
+  function tracked<T>(conversation: ConversationId, over: Promise<T>) {
+    handing.set(conversation, over);
+    const settled = () => void (handing.get(conversation) === over && handing.delete(conversation));
+    over.then(settled, settled);
+    return over;
+  }
+  async function handContext(conversation: ConversationId, message: string, archive: string, text: string, wanted: () => boolean): Promise<Result<null> | undefined> {
+    const bytes = Buffer.from(text);
+    const pieces = Array.from({ length: Math.ceil(bytes.length / 10_000_000) }, (_, index) => bytes.subarray(index * 10_000_000, (index + 1) * 10_000_000));
+    if (pieces.length > CHAT_FILES.count) return refuse("unavailable", "This conversation's record is too large to hand over.");
+    const fileList = pieces.map((part, index) => ({ name: `record-${index + 1}.jsonl-part`, size: part.length, hash: Bun.CryptoHasher.hash("sha256", part, "hex") }));
+    const known = store.change((tx) => {
+      const row = tx.table("chat_messages").get(message);
+      if (!row || row.removed || row.state !== "running") return false;
+      if (!row.contextFiles?.includes(archive)) tx.table("chat_messages").replace(row, { ...row, contextFiles: [...(row.contextFiles ?? []), archive] });
+      return true;
+    });
+    if (!known) return;
+    const what = { conversation, message: archive, files: fileList };
+    let answer = await backend.attach(what);
+    while (answer.ok && answer.value.wants) {
+      if (!wanted()) return;
+      const { file, from } = answer.value.wants;
+      const part = pieces[file]?.subarray(from, from + PIECE);
+      if (!part?.length) return refuse("unavailable", "The runner couldn't take the conversation record.");
+      answer = await backend.attach(what, { file, from, data: part.toString("base64") });
+      if (answer.ok && answer.value.wants?.file === file && answer.value.wants.from === from) return refuse("unavailable", "The runner couldn't take the conversation record.");
+    }
+    return answer.ok ? ok(null) : answer;
+  }
 
   async function handOver(conversation: ConversationId, message: string, rows: FileRow[], wanted: () => boolean): Promise<Result<null> | undefined> {
     const lost = rows.find(({ missing, hash }) => missing || !hash);

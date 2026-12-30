@@ -21,8 +21,8 @@ const IN_LIST = 200;
 type Run = Row<"runs">;
 
 export function runLineFor(who: Caller, tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
-  const line = runLine(tx, run, vault, knownHolders, undefined, who.entry === "main_agent");
-  if (who.entry === "main_agent" ? run.trust === "trusted" : run.trust !== "untrusted" || canReadOutside(who)) return line;
+  const line = runLine(tx, run, vault, knownHolders, undefined, who);
+  if (run.trust === "trusted" || (who.entry !== "main_agent" && (canReadOutside(who) || (run.trust === "run_as_trusted" && who.key?.may !== "use_everything")))) return line;
   const { title: _title, waitingFor: _waiting, ...state } = line;
   return { ...state, progress: line.progress.map(({ name, state }) => ({ name, state })) };
 }
@@ -49,7 +49,8 @@ export function titleOf(facts: Run["facts"], mask: (text: string) => string): st
 
 /** What this person or program sees a run called. */
 export function runNameFor(who: Caller, tx: ReadTx, { id, facts, trust }: Run, vault: Vault | undefined): string {
-  const title = trust === "untrusted" && !canReadOutside(who) ? undefined : titleOf(facts, (text) => maskRunText(tx, vault, id)(text));
+  const title =
+    (trust === "untrusted" || (trust === "run_as_trusted" && who.key?.may === "use_everything")) && !canReadOutside(who) ? undefined : titleOf(facts, (text) => maskRunText(tx, vault, id)(text));
   return title ?? facts.compiled.pipeline.name;
 }
 
@@ -82,12 +83,12 @@ function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[
 
 const stateOf = (attempt: Attempt | undefined): StepView["state"] => (!attempt || attempt.state === "pending" ? "waiting" : attempt.state);
 
-export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>, mask?: (text: string) => string, main = false): RunLine {
+export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>, mask?: (text: string) => string, who?: Caller): RunLine {
   const { id, project, pipeline, facts, state, by, begin, end, trust } = run;
   const executions = unfinished(state) ? tx.table("executions").find({ run: id }) : [];
   const asks = unfinished(state) ? tx.table("asks").find({ run: id, state: "open" }) : [];
   const startedBy = formatStartedBy(tx, by, begin);
-  const waitingFor = waitingForOf(tx, run, vault, knownHolders, main);
+  const waitingFor = waitingForOf(tx, run, vault, knownHolders, who?.key?.may === "use_everything" || who?.entry === "main_agent");
   const title = titleOf(facts, (text) => (mask ?? maskRunText(tx, vault, id))(text));
   return {
     id,
@@ -367,7 +368,28 @@ function maskInputs(inputs: Run["facts"]["inputs"], mask: (text: string) => stri
   );
 }
 
-export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Ports, "agents" | "vault" | "clock">): RunView {
+export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Ports, "agents" | "vault" | "clock">, who?: Caller): RunView {
+  if (who?.key?.may === "use_everything" && run.trust !== "trusted") {
+    const { id, project, pipeline, state, begin, end, trust, version, facts } = run;
+    return {
+      id,
+      project,
+      pipeline,
+      state,
+      begin,
+      end,
+      trust,
+      version,
+      name: facts.compiled.pipeline.name,
+      startedBy: "Outside event",
+      progress: [],
+      compiled: { pipeline: { steps: [] }, steps: [] },
+      inputs: {},
+      steps: [],
+      buttons: [],
+      basis: String(facts.basis),
+    };
+  }
   const { compiled, inputs, basis } = run.facts;
   const executions = tx.table("executions").find({ run: run.id }).reverse();
   const asks = tx.table("asks").find({ run: run.id });
@@ -395,7 +417,7 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
     .flatMap((row) => (row.run ? [row.run] : []));
   const groups = groupsOf(compiled, steps);
   return {
-    ...runLine(tx, run, vault, undefined, mask),
+    ...runLine(tx, run, vault, undefined, mask, who),
     version: run.version,
     ...(run.trust === "untrusted" && { outsideReason: start?.outside?.reason }),
     ...(start?.follows && { follows: start.follows }),

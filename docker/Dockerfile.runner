@@ -19,6 +19,10 @@ COPY --from=prod-deps /app/packages/runner ./packages/runner
 COPY --from=prod-deps /app/packages/installation ./packages/installation
 COPY --from=prod-deps /app/apps/runner ./apps/runner
 
+# Comes last: another commit changes only this small file, and all layers above stay in the cache.
+ARG RUNVO_BUILD="{}"
+RUN printf '%s\n' "$RUNVO_BUILD" > build.json
+
 # Healthcheck: ask the runner's internal HTTP socket for `usage` (runner.sock rejects unauthorized uid 0 callers).
 HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=10 \
   CMD ["bun", "-e", "const s = (process.env.RUNVO_RUNNER_SOCKET ?? '/run/runvo/runner.sock') + '.inside/http.sock'; const r = await fetch('http://runner/usage', { unix: s, method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]', signal: AbortSignal.timeout(4000) }); process.exit(r.ok ? 0 : 1);"]

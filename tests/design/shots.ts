@@ -135,6 +135,18 @@ export function views(w: Awaited<ReturnType<typeof world>>): View[] {
       },
     },
     { name: "inbox-empty", shows: "Inbox, all requests and suggestions cleared", path: "/inbox", ready: state("inbox-empty"), prepare: w.clearInbox },
+    { name: "chat-empty", shows: "Chat greeting, example prompts, and connections", path: "/chat", ready: text("What are we working on?"), widths: [1400, 360] },
+    {
+      name: "chat-model-menu",
+      shows: "Model picker with providers, favourites, model search and reasoning",
+      path: "/chat",
+      widths: [1400, 360],
+      ready: async (page) => {
+        await page.getByRole("button", { name: /^Model: Claude Opus/ }).click();
+        await page.getByRole("button", { name: "Claude Opus 5.6", exact: true }).waitFor();
+      },
+    },
+    { name: "about", shows: "Versions of everything that runs", path: "/about", ready: text("Claude Code") },
     {
       name: "chat",
       shows: "A long conversation with the main agent, everything folded",

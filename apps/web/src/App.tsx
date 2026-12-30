@@ -1,10 +1,11 @@
-import type { PipelineExample } from "@runvo/api";
+import { keyPreparation, type PipelineExample } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
 import { type Device, type KnowledgeFilters, scheduleAt } from "@runvo/screens";
 import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
+import { AboutPage } from "./AboutPage";
 import { AgentsPage } from "./AgentsPage";
 import { BackupsPage } from "./BackupsPage";
 import { ChatPage } from "./ChatPage";
@@ -117,17 +118,28 @@ function buildRouter(client: Client, device: Device) {
   const keysRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/keys",
+    validateSearch: (search: Record<string, unknown>) => ({ draft: keyPreparation.safeParse(search.draft).data, revoke: typeof search.revoke === "string" ? search.revoke : undefined }),
     component: function KeysRoute() {
       const navigate = useNavigate();
-      return <KeysPage client={client} onHome={() => void navigate({ to: "/" })} />;
+      const { draft, revoke } = keysRoute.useSearch();
+      return <KeysPage client={client} prepare={draft} revoke={revoke} onHome={() => void navigate({ to: "/" })} />;
     },
   });
   const secretsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/connections-and-secrets",
+    validateSearch: (search: Record<string, unknown>) => ({
+      name: typeof search.name === "string" ? search.name : "",
+      project: typeof search.project === "string" ? search.project : "",
+      connectionName: typeof search.connectionName === "string" ? search.connectionName : undefined,
+      connection: typeof search.connection === "string" ? search.connection : undefined,
+      kind: search.kind === "github" || search.kind === "gitlab" ? search.kind : undefined,
+      deleteSecret: typeof search.deleteSecret === "string" ? search.deleteSecret : undefined,
+      deleteConnection: typeof search.deleteConnection === "string" ? search.deleteConnection : undefined,
+    }),
     component: function SecretsRoute() {
       const navigate = useNavigate();
-      return <SecretsPage client={client} onHome={() => void navigate({ to: "/" })} />;
+      return <SecretsPage client={client} prepare={secretsRoute.useSearch()} onHome={() => void navigate({ to: "/" })} />;
     },
   });
   const recoveryRoute = createRoute({
@@ -145,6 +157,15 @@ function buildRouter(client: Client, device: Device) {
     component: function BackupsRoute() {
       const navigate = useNavigate();
       return <BackupsPage client={client} onHome={() => void navigate({ to: "/" })} />;
+    },
+  });
+
+  const aboutRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/about",
+    component: function AboutRoute() {
+      const navigate = useNavigate();
+      return <AboutPage client={client} device={device} onHome={() => void navigate({ to: "/" })} />;
     },
   });
 
@@ -206,9 +227,7 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           id={conversation}
           onHome={() => void navigate({ to: "/" })}
-          onAgents={() => void navigate({ to: "/agents" })}
           onRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
-          openTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })}
           onOpen={(next) => void navigate({ to: "/chat", search: { conversation: next } })}
         />
       );
@@ -264,11 +283,17 @@ function buildRouter(client: Client, device: Device) {
   const toolsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/agents/tools",
+    validateSearch: (search: Record<string, unknown>) => ({
+      tool: toolName.safeParse(search.tool).data,
+      ticket: id<"execution">().safeParse(search.ticket).data,
+    }),
     component: function ToolsRoute() {
       const navigate = useNavigate();
       const setupProject = useSetupReturn();
+      const { tool, ticket } = toolsRoute.useSearch();
       return (
         <ToolsPage
+          pending={tool && ticket ? { tool, ticket } : undefined}
           client={client}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/agents" })}
@@ -307,15 +332,23 @@ function buildRouter(client: Client, device: Device) {
     },
   });
 
+  const knowledgeSearch = (search: Record<string, unknown>) => ({
+    ...knowledgeFilters(search),
+    item: id<"knowledge">().safeParse(search.item).data,
+    version: typeof search.version === "number" ? search.version : undefined,
+  });
+
   const globalKnowledgeRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/agents/knowledge",
-    validateSearch: knowledgeFilters,
+    validateSearch: knowledgeSearch,
     component: function GlobalKnowledgeRoute() {
       const navigate = globalKnowledgeRoute.useNavigate();
       return (
         <MemoriesPage
           client={client}
+          item={globalKnowledgeRoute.useSearch().item}
+          version={globalKnowledgeRoute.useSearch().version}
           filters={globalKnowledgeRoute.useSearch()}
           onIdeas={() => void navigate({ to: "/agents/ideas" })}
           onFilters={(search) => void navigate({ search })}
@@ -330,7 +363,7 @@ function buildRouter(client: Client, device: Device) {
   const projectKnowledgeRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/projects/$projectId/knowledge",
-    validateSearch: knowledgeFilters,
+    validateSearch: knowledgeSearch,
     component: function ProjectKnowledgeRoute() {
       const navigate = projectKnowledgeRoute.useNavigate();
       const { projectId } = projectKnowledgeRoute.useParams();
@@ -339,6 +372,8 @@ function buildRouter(client: Client, device: Device) {
           key={projectId}
           client={client}
           project={id<"project">().parse(projectId)}
+          item={projectKnowledgeRoute.useSearch().item}
+          version={projectKnowledgeRoute.useSearch().version}
           filters={projectKnowledgeRoute.useSearch()}
           onLearningLog={(execution) => void navigate({ to: "/projects/$projectId/knowledge/learning/$execution", params: { projectId, execution } })}
           onIdeas={() => void navigate({ to: "/projects/$projectId/ideas", params: { projectId } })}
@@ -636,6 +671,7 @@ function buildRouter(client: Client, device: Device) {
       secretsRoute,
       recoveryRoute,
       backupsRoute,
+      aboutRoute,
       goLiveRoute,
       inboxRoute,
       chatRoute,

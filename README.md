@@ -95,6 +95,8 @@ flowchart LR
 
 You can run more than one Runvo installation on the same Docker host. Each gets its own id, volumes, local port, and Tailscale name (`runvo`, `runvo-2`, and so on). Copying an installation folder and starting the copy is refused so two instances never share the same volumes.
 
+**About** under **Settings** on the overview shows which version of everything is running; `runvo version` shows the same on the command line.
+
 ## Back up and restore
 
 Open **Backups** from the overview to see the last attempt, disk space, and the command to restore each file. Runvo backs up daily at 04:00 in your time zone once you confirm a recovery key. Choose **Off**, **Daily**, or **Weekly on Monday**, or use **Back up now**. Runvo catches up once after downtime and skips writing another archive when the contents are the same.
@@ -211,22 +213,55 @@ runvo watch <run>
 runvo stop <run>
 runvo resume <run>
 runvo restart <run>
+runvo version
 ```
 
 Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` only stops watching; the run keeps going on the server.
 
 The exit code is 0 only if the command worked, and with `watch` or `--watch` only if the run succeeded. While Runvo or the project is paused, a key can stop runs, but not start, resume or restart them. Without `https://`, only `http://localhost` is accepted, so that nobody can read your key on the way.
 
-### Use Runvo from an agent
+### Use Runvo from Claude Code, Codex or another agent
 
-After `runvo connect`, register the local MCP server in your agent.
+In **Keys**, choose **Use everything**. Choose **All projects** for shared settings and server-wide operations, or pick the projects the agent should manage. Connect once from the agent's computer. Use your server's private address in place of the example.
+
+```sh
+runvo connect https://runvo.example.ts.net
+```
+
+For Claude Code
 
 ```sh
 claude mcp add --transport stdio --scope user runvo -- runvo mcp
+```
+
+For Codex
+
+```sh
 codex mcp add runvo -- runvo mcp
 ```
 
-The server uses the address and key saved by `runvo connect`. For a pipeline proposal, tick **Propose pipelines** when making the key. Review proposals in the **Inbox** or on the pipeline page. To start a new run through MCP, choose a new UUID request ID and reuse that ID when the reply is missing or Runvo is paused. After any other explicit refusal, use a new ID only when you are ready to try a new start.
+For any other MCP client, register a **stdio** server with command `runvo` and argument `mcp`. For a client that reads JSON configuration
+
+```json
+{
+  "mcpServers": {
+    "runvo": { "command": "runvo", "args": ["mcp"] }
+  }
+}
+```
+
+Ask the agent to use `find_operations` and `describe_operation`, then `read` or `change`. Give a change a UUID in `requestId` and reuse it if the reply is lost. For a delete, set `confirm` to the target's name. For Stop everything, use `"everything"`. To include an attachment, pass its base64 bytes as `data` to `change` with `chat.upload`. Read pipeline YAML with `pipeline.get` or fetch artifact bytes with `get_artifact`.
+
+The same operations work in a terminal.
+
+```sh
+runvo operations schedule
+runvo describe trigger.switch
+runvo call project.list
+runvo call project.save '{"name":"Example"}'
+```
+
+The owner handles permissions, approvals, work limits, Continue anyway, knowledge decisions, checked tool images, credentials, key rights, account security and going live. The agent can start a provider sign-in and give the owner a link to finish. Keys with the earlier rights continue to use the original tools.
 
 ## Run on a cloud machine
 
@@ -241,7 +276,7 @@ git pull
 ./update
 ```
 
-Runvo builds the new images, waits for active work to finish, and holds new launches in the queue. Use `./update --stop-runs` to stop active work and proceed. You can also update a stopped installation.
+Runvo builds the new images, waits for active work to finish, and holds new launches in the queue. Use `./update --stop-runs` to stop active work and proceed. You can also update a stopped installation. Afterwards **About** shows the new version, its commit and the time of the update.
 
 When the databases need to change, Runvo enters maintenance and saves a backup in `backups/`. Confirm a key on the **Recovery key** page before updating. To proceed with an unsealed backup, use `./update --without-recovery-key`. A restore from that backup cannot recover saved secrets or verify the backup's authenticity.
 

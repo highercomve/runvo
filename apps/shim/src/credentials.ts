@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
-function values(path: string): string[] {
+function values(path: string, opaque: boolean): string[] {
   try {
     const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -14,7 +14,20 @@ function values(path: string): string[] {
         if (!value || typeof value !== "object") return [];
         return Object.entries(value).flatMap(([name, item]) => strings(item, secret || /token|secret|password|api.?key/i.test(name)));
       };
-      return strings(JSON.parse(data.toString("utf8", 0, length)));
+      const text = data.toString("utf8", 0, length).trim();
+      try {
+        return strings(JSON.parse(text), opaque).filter(Boolean);
+      } catch {
+        return opaque && text
+          ? [
+              text,
+              ...text
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean),
+            ]
+          : [];
+      }
     } finally {
       closeSync(file);
     }
@@ -23,11 +36,12 @@ function values(path: string): string[] {
   }
 }
 
-export function maskCredentials(...paths: string[]) {
-  const known = new Set(paths.flatMap(values));
+export function maskCredentials(paths: string[], opaque = false) {
+  const read = () => paths.flatMap((path) => values(path, opaque));
+  const known = new Set(read());
   return () => {
-    for (const value of paths.flatMap(values)) known.add(value);
-    const forms = [...known].flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]).sort((a, b) => b.length - a.length);
+    for (const value of read()) known.add(value);
+    const forms = [...new Set([...known].flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]))].sort((a, b) => b.length - a.length);
     const pattern = forms.length ? new RegExp(forms.map((value) => RegExp.escape(value)).join("|"), "g") : undefined;
     const hide = (value: unknown): unknown => {
       if (!pattern) return value;

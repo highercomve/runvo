@@ -16,7 +16,7 @@ export function toolDefinitions(
 ): Pick<Tools, Actions | "prepared"> {
   const pending = new Map<string, { ticket: ExecutionId; previous?: SavedTool; next: SavedTool }>();
   const audit = (tx: Tx, who: Caller, action: Action, about: string, allowed = true) => {
-    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about, allowed });
+    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action, about, allowed });
     changed(tx, clock.now(), "tools", who.actor);
   };
   const sync = (tx: Tx) => tx.jobs.add({ key: `allow_tool_images:${clock.newId()}`, job: { do: "allow_tool_images" } });
@@ -37,7 +37,11 @@ export function toolDefinitions(
         ]),
       );
     },
-    async "tool.definitions"() {
+    async "tool.definitions"(_who, { pending: requested }) {
+      if (requested) {
+        const check = pending.get(requested.tool);
+        return check?.ticket === requested.ticket ? ok([check.next]) : refuse("changed_meanwhile", "This image check expired. Check the image again.");
+      }
       return ok(store.read((tx) => tx.table("tool_definitions").find()));
     },
     async "tool.prepare"(who, input) {
@@ -71,7 +75,12 @@ export function toolDefinitions(
         if (oldest) pending.delete(oldest);
       }
       pending.set(definition.id, { ticket, previous, next: { ...definition, digest, enabled: previous?.enabled ?? true } });
-      return ok({ ticket, previous: previous?.digest, digest });
+      return ok({
+        ticket,
+        previous: previous?.digest,
+        digest,
+        ...(who.key?.may === "use_everything" && { url: `/agents/tools?tool=${definition.id}&ticket=${ticket}` }),
+      });
     },
     async "tool.install"(who, { tool, ticket }) {
       if (paused()) return refuse("paused", "Tool images can't be approved during maintenance.");

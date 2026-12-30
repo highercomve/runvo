@@ -596,6 +596,7 @@ async function finishRun(ports: Ports, services: Services, startId: string, repo
     if (current.outsideAgain && tx.table("runs").get(current.outsideAgain.run)?.facts.basis !== current.outsideAgain.basis) return refuseIt("The run changed. Request a restart again.");
     const pipeline = tx.table("pipelines").get(current.pipeline);
     if (!pipeline || pipeline.removedAt !== undefined) return refuseIt("The pipeline was deleted.");
+    if (!pipeline.on) return refuseIt("The pipeline was switched off.");
     const trigger = current.httpTrigger ? tx.table("triggers").get(current.httpTrigger) : undefined;
     if (current.httpTrigger && (!trigger?.on || trigger.removedAt !== undefined))
       return refuseIt(current.githubEvent ? `The ${providerName(providerOfStart(current.id))} trigger was switched off.` : "The web call was switched off.");

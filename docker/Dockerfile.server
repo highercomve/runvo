@@ -29,6 +29,10 @@ COPY --from=prod-deps /app/packages ./packages
 COPY --from=prod-deps /app/apps/server ./apps/server
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 
+# Comes last: another commit changes only this small file, and all layers above stay in the cache.
+ARG RUNVO_BUILD="{}"
+RUN printf '%s\n' "$RUNVO_BUILD" > build.json
+
 USER 2000:2000
 EXPOSE 8080 8081
 

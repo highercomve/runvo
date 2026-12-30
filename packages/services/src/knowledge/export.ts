@@ -215,7 +215,11 @@ export function makeKnowledgeExport({ store, vault, clock }: Ports) {
         }
       }
       if (!zip.add("index.md", `${index.join("\n")}\n`)) return tooLarge();
-      store.change((tx) => tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action: "knowledge.export", about: project ?? "", allowed: true }));
+      store.change((tx) =>
+        tx
+          .table("audit")
+          .add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action: "knowledge.export", about: project ?? "", allowed: true }),
+      );
       return ok(zip.finish());
     } finally {
       building = false;

@@ -2,21 +2,31 @@ import type { ConnectionView, SecretView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 
-export function SecretsPage({ client, onHome }: { client: Client; onHome: () => void }) {
+export function SecretsPage({
+  client,
+  onHome,
+  prepare,
+}: {
+  client: Client;
+  onHome: () => void;
+  prepare?: { name: string; project: string; connectionName?: string; connection?: string; kind?: "github" | "gitlab"; deleteSecret?: string; deleteConnection?: string };
+}) {
   const [items, setItems] = useState<SecretView[]>([]);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [projects, setProjects] = useState<{ id: c.ProjectId; name: string }[]>([]);
-  const [name, setName] = useState("");
-  const [project, setProject] = useState("");
+  const [name, setName] = useState(prepare?.name ?? "");
+  const [project, setProject] = useState(prepare?.project ?? "");
   const [value, setValue] = useState("");
-  const [connectionName, setConnectionName] = useState("");
-  const [connectionKind, setConnectionKind] = useState<"github" | "gitlab">("github");
-  const [address, setAddress] = useState("https://github.com");
+  const [connectionName, setConnectionName] = useState(prepare?.connectionName ?? "");
+  const [connectionKind, setConnectionKind] = useState<"github" | "gitlab">(prepare?.kind ?? "github");
+  const [address, setAddress] = useState(prepare?.connection ? "" : prepare?.kind === "gitlab" ? "https://gitlab.com" : "https://github.com");
+  const pendingConnection = useRef(prepare?.connection);
+  const [loadingConnection, setLoadingConnection] = useState(!!prepare?.connection);
   const [token, setToken] = useState("");
-  const [connectionId, setConnectionId] = useState<string | undefined>();
+  const [connectionId, setConnectionId] = useState<string | undefined>(prepare?.connection);
   const [confirmConnection, setConfirmConnection] = useState<{ row: ConnectionView; action: "off" | "delete" } | undefined>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{ row: SecretView; action: "off" | "delete" } | undefined>();
@@ -29,11 +39,29 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
     if (secrets.ok) setItems(secrets.value);
     else setProblems(secrets.problems);
     if (foundProjects.ok) setProjects(foundProjects.value.map(({ id, name }) => ({ id, name })));
-    if (foundConnections.ok) setConnections(foundConnections.value);
+    if (foundConnections.ok) {
+      setConnections(foundConnections.value);
+      if (pendingConnection.current) {
+        const row = foundConnections.value.find(({ id }) => id === pendingConnection.current);
+        pendingConnection.current = undefined;
+        if (row) {
+          setConnectionName(row.name);
+          setConnectionKind(row.kind === "gitlab" ? "gitlab" : "github");
+          setAddress(row.address ?? "");
+          setLoadingConnection(false);
+        } else setProblems([{ code: "not_found", text: "This connection no longer exists." }]);
+      }
+    }
   }, [client]);
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    const secret = items.find(({ id }) => id === prepare?.deleteSecret);
+    const connection = connections.find(({ id }) => id === prepare?.deleteConnection);
+    if (secret) setConfirm({ row: secret, action: "delete" });
+    if (connection) setConfirmConnection({ row: connection, action: "delete" });
+  }, [items, connections, prepare?.deleteSecret, prepare?.deleteConnection]);
   useEffect(() => {
     if (confirm || confirmConnection || replaceSecret || replaceConnection || problems.length) {
       const target = document.querySelector<HTMLElement>("[role='alertdialog']") ?? document.querySelector<HTMLElement>("[role='alert']");
@@ -80,6 +108,7 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
     }
   };
   const saveConnection = async (approved = false) => {
+    if (busy || loadingConnection) return;
     if (!approved && connections.some((row) => row.name === connectionName)) {
       setReplaceConnection(true);
       return;
@@ -192,6 +221,8 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
                     type="button"
                     className="btn min-h-11"
                     onClick={() => {
+                      pendingConnection.current = undefined;
+                      setLoadingConnection(false);
                       setConnectionId(row.id);
                       setConnectionName(row.name);
                       setConnectionKind(row.kind === "gitlab" ? "gitlab" : "github");
@@ -269,7 +300,7 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
             Token
           </label>
           <input id="connection-token" className="input min-h-11" type="password" value={token} onChange={(event) => setToken(event.target.value)} autoComplete="new-password" required />
-          <button type="submit" className="btn btn-primary min-h-11 self-start" disabled={busy}>
+          <button type="submit" className="btn btn-primary min-h-11 self-start" disabled={busy || loadingConnection}>
             Save connection
           </button>
           {connectionId ? (
@@ -277,6 +308,8 @@ export function SecretsPage({ client, onHome }: { client: Client; onHome: () => 
               type="button"
               className="btn min-h-11 self-start"
               onClick={() => {
+                pendingConnection.current = undefined;
+                setLoadingConnection(false);
                 setConnectionId(undefined);
                 setConnectionName("");
                 setToken("");

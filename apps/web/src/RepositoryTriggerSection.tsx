@@ -8,13 +8,14 @@ import {
   githubSubscriptions,
   gitlabSettings,
   gitlabSubscriptions,
+  programTriggerSave,
   type TriggerView,
 } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { EventProvider, InputRule, PipelineId, ProjectId } from "@runvo/core";
 import { openTriggerList, showHiddenChars } from "@runvo/screens";
-import { useEffect, useState } from "react";
-import { ProblemsList, useTriggerTarget } from "./components";
+import { useEffect, useRef, useState } from "react";
+import { ProblemsList, preparedDraft, useTriggerTarget } from "./components";
 import { TriggerStart } from "./TriggerStart";
 import { useScreen } from "./useScreen";
 
@@ -133,6 +134,8 @@ export function RepositoryTriggerSection({
   const reviewConnections = connections.filter(({ address, on, state }) => address === reviewOrigin && on && state !== "broken");
   const [newOff, setNewOff] = useState(false);
   const [editing, setEditing] = useState<TriggerView>();
+  const [rotateDraft, setRotateDraft] = useState(false);
+  const opened = useRef(false);
   const [credential, setCredential] = useState<{ item: TriggerView; value: string }>();
   const [authorProblem, setAuthorProblem] = useState(false);
   const [deleting, setDeleting] = useState<TriggerView>();
@@ -148,7 +151,26 @@ export function RepositoryTriggerSection({
     };
   }, [client, kind]);
 
+  useEffect(() => {
+    if (opened.current) return;
+    const target = new URLSearchParams(window.location.search).get("trigger");
+    if (!target) return;
+    const item = state?.items?.find(({ id }) => id === target);
+    if (!item && target !== kind) return;
+    const draft = preparedDraft();
+    const parsed = programTriggerSave.safeParse({ ...(typeof draft === "object" && draft), id: item?.id, pipeline }).data;
+    if (!parsed || parsed.kind !== kind) return;
+    opened.current = true;
+    const { rotate, ...settings } = parsed.settings;
+    setNewOff(!(parsed.on ?? item?.on ?? true));
+    setRotateDraft(rotate === true);
+    setEditing(item);
+    setDraft(settings);
+    setLists({ branches: settings.filter.branches?.join(", ") ?? "", labels: settings.filter.labels?.join(", ") ?? "", authors: settings.filter.authors?.join(", ") ?? "" });
+  }, [kind, pipeline, state?.items]);
+
   function edit(item?: TriggerView) {
+    setRotateDraft(false);
     const parsed = item && provider.settings.safeParse(item.settings);
     const settings = parsed?.success
       ? parsed.data
@@ -166,7 +188,7 @@ export function RepositoryTriggerSection({
   }
 
   async function save(settings: GitHubSettings, item?: TriggerView, rotate = false) {
-    const result = await screen?.save({ id: item?.id, pipeline, kind, on: item?.on ?? !newOff, settings: { ...settings, rotate } });
+    const result = await screen?.save({ id: item?.id, pipeline, kind, on: item ? (rotateDraft ? !newOff : item.on) : !newOff, settings: { ...settings, rotate: rotate || rotateDraft } });
     if (result?.ok) {
       const { credential, ...item } = result.value;
       if (credential) setCredential({ item, value: credential });

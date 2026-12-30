@@ -1,5 +1,6 @@
 // A contract: everything a client can ask of the server, and what the server tells by itself. Nothing here is ever a secret's value.
 import type * as c from "@runvo/core";
+import type { About } from "./about";
 import type { SetupSave, SetupState, SetupSuggestion } from "./project-setup";
 
 export type ProjectView = {
@@ -20,6 +21,7 @@ export type PipelineView = {
   version: number;
   lastRun?: RunLine;
   images: { name: string; state: "fetching" | "ready" | "failed"; problem?: string }[];
+  savedInputsRevision?: number;
   savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
 };
 export type PipelineProposalStatus = {
@@ -196,7 +198,7 @@ export type Ask = {
   basis: string;
 };
 export type AgentUsage = { windows: (Omit<c.UsageWindow, "used"> & { used?: number })[]; at?: c.Time; checking: boolean; failed: boolean };
-export type Choice = { id: string; name: string; description?: string; efforts?: string[] };
+export type Choice = { id: string; name: string; description?: string; efforts?: string[]; default?: true; defaultEffort?: string };
 export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
   projects: c.ProjectId[];
   defaults: c.ProjectId[];
@@ -268,6 +270,8 @@ export type PipelineExample = {
   offer?: "weekly" | "pull_request";
 };
 export type TriggerView = {
+  project?: c.ProjectId;
+  revision?: number;
   id: c.TriggerId;
   pipeline: c.PipelineId;
   kind: "http" | "github" | "gitlab" | "gmail" | "schedule" | "run";
@@ -326,8 +330,15 @@ export type ChatMessageState = "waiting" | "not_sent" | "running" | "answered" |
 export type ChatFile = { id: c.FileId; name: string; size: number; picture?: c.PictureType /** A restored backup did not have it. */; missing?: true };
 /** `name` is what the CLI calls the model. */
 export type ChatModel = c.ModelChoice & { name: string };
-export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId };
-export type MainAgent = { agents: MainAgentLogin[]; choice?: c.ModelChoice /** Why no turn can begin with this choice now. */; problem?: string };
+export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId; windows?: AgentUsage["windows"]; defaultModel?: ChatModel };
+export type ChatPreference = { favorite?: boolean; effort?: string };
+export type MainAgent = {
+  agents: MainAgentLogin[];
+  model?: ChatModel;
+  preferences?: Record<string, ChatPreference>;
+  choice?: c.ModelChoice /** Why no turn can begin with this choice now. */;
+  problem?: string;
+};
 export type ChatCard = {
   id: c.ProposalId;
   message?: string;
@@ -377,12 +388,13 @@ export type Message = {
   files?: ChatFile[];
   /** The id of the request that sent it, so that a page that lost the answer knows. */
   request?: string;
+  quota?: { until?: c.Time };
   /** What it was sent with. */
   model?: ChatModel;
   /** The agent began a new session here, with the record of the conversation. */
   fresh?: true;
 };
-export type Conversation = { id: c.ConversationId; title: string; openCards?: number; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
+export type Conversation = { id: c.ConversationId; title: string; at?: c.Time; agent?: string; openCards?: number; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
@@ -433,7 +445,7 @@ export interface Outputs {
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
   "run.inspect": {
-    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { steps: Pick<StepView, "name" | "state">[]; basis: string });
+    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { basis: string; steps: Pick<StepView, "name" | "state">[] });
     questions: Pick<Ask, "id" | "step" | "kind" | "title" | "text" | "choices" | "until">[];
     needsOwner: boolean;
     hidden?: true;
@@ -490,12 +502,12 @@ export interface Outputs {
   "tool.list": ToolLoginView[];
   "tool.names": c.ToolName[];
   "tool.definitions": c.SavedTool[];
-  "tool.prepare": { ticket: c.ExecutionId; previous?: string; digest: string };
+  "tool.prepare": { ticket: c.ExecutionId; previous?: string; digest: string; url?: string };
   "tool.install": null;
   "tool.enable": null;
   "tool.remove": null;
   "tool.save": c.LoginId;
-  "tool.sign_in": { terminal: string };
+  "tool.sign_in": { terminal: string; tool?: c.ToolName };
   "tool.accept": null;
   "tool.test": null;
   "tool.switch_off": null;
@@ -519,6 +531,7 @@ export interface Outputs {
   "chat.settings": MainAgent;
   "chat.configure": null;
   "chat.choose": null;
+  "chat.preference": null;
   "chat.rename": null;
   "chat.upload": ChatFile;
   "chat.drop_file": null;
@@ -561,6 +574,7 @@ export interface Outputs {
     openChatCards?: number;
     backupProblem?: string;
     backupTimeZoneNeeded?: boolean;
+    /** Empty for a stranger. */
     version: string;
     api: number;
     needsSetUp: boolean;
@@ -573,6 +587,7 @@ export interface Outputs {
     problems: c.Problem[];
     recoveryConfirmed: boolean;
   };
+  "system.about": About;
   "system.pause": null;
   "system.stop_everything": null;
   "system.space_to_free": { runs: number; bytes?: number; basis: string };

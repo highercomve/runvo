@@ -26,6 +26,10 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
         resolvedInputs = merged;
       }
       const result = startRun(tx, ports.clock, all(), { pipeline, inputs: resolvedInputs, startKey, ...byOwner(who) }, undefined, version);
+      if (who.key?.may === "use_everything" && !result.ok && result.problems[0]?.code === "changed_meanwhile") {
+        const latest = tx.table("pipelines").get(pipeline)?.version;
+        if (latest !== undefined) return refuse("changed_meanwhile", `This pipeline is now version ${latest}. Load it again.`);
+      }
       if (result.ok && !existed)
         tx.table("audit").add({
           id: ports.clock.newId(),
@@ -68,6 +72,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
           .filter(
             (row) =>
               (row.httpTrigger || row.runTrigger) &&
+              (who.key?.may !== "use_everything" || (!row.outside && !isTextReview(row))) &&
               (!recovered || (row.githubRecoveryHold && !row.githubTapped && !isTextReview(row))) &&
               (!next || row.id < next) &&
               (!project || tx.table("pipelines").get(row.pipeline)?.project === project),

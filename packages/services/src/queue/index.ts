@@ -40,19 +40,26 @@ export function queueStops(tx: ReadTx, key: string | undefined): RunId[] {
   return [...(holder ? [holder.id] : []), ...waiting.map(({ id }) => id)];
 }
 
-const nameOf = (tx: ReadTx, vault: Vault | undefined, holder: Row<"runs">, main: boolean) =>
-  (holder.trust === "untrusted" || (main && holder.trust !== "trusted") ? undefined : titleOf(holder.facts, (text) => maskRunText(tx, vault, holder.id)(text))) ?? holder.facts.compiled.pipeline.name;
+const nameOf = (tx: ReadTx, vault: Vault | undefined, holder: Row<"runs">, hideOutside: boolean) =>
+  (holder.trust === "untrusted" || (hideOutside && holder.trust === "run_as_trusted") ? undefined : titleOf(holder.facts, (text) => maskRunText(tx, vault, holder.id)(text))) ??
+  holder.facts.compiled.pipeline.name;
 
 /** Who this run is waiting for, if it is currently queued behind a holder. */
-export function waitingForOf(tx: ReadTx, run: Row<"runs">, vault: Vault | undefined, knownHolders?: Map<string, { id: RunId; name: string }>, main = false): { id: RunId; name: string } | undefined {
+export function waitingForOf(
+  tx: ReadTx,
+  run: Row<"runs">,
+  vault: Vault | undefined,
+  knownHolders?: Map<string, { id: RunId; name: string }>,
+  hideOutside = false,
+): { id: RunId; name: string } | undefined {
   if (!run.queueKey || run.queueState !== "waiting") return undefined;
   if (knownHolders) {
     if (!knownHolders.has(run.queueKey)) {
       const holder = tx.table("runs").find({ queueKey: run.queueKey, queueState: "holder" }, { limit: 1 })[0];
-      if (holder) knownHolders.set(run.queueKey, { id: holder.id, name: nameOf(tx, vault, holder, main) });
+      if (holder) knownHolders.set(run.queueKey, { id: holder.id, name: nameOf(tx, vault, holder, hideOutside) });
     }
     return knownHolders.get(run.queueKey);
   }
   const holder = tx.table("runs").find({ queueKey: run.queueKey, queueState: "holder" }, { limit: 1 })[0];
-  return holder ? { id: holder.id, name: nameOf(tx, vault, holder, main) } : undefined;
+  return holder ? { id: holder.id, name: nameOf(tx, vault, holder, hideOutside) } : undefined;
 }
