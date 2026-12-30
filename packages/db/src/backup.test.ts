@@ -985,3 +985,55 @@ test("a stopped backup cannot enter while the server owns the database", async (
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("a restored chat keeps messages and the main agent choice but needs a new sign-in", async () => {
+  const base = makeTemp();
+  const src = setupSource(base);
+  try {
+    const conversation = id<"conversation">().parse(Bun.randomUUIDv7());
+    const execution = id<"execution">().parse(Bun.randomUUIDv7());
+    const login = id<"login">().parse(Bun.randomUUIDv7());
+    src.store.change((tx) => {
+      tx.table("logins").add({ id: login, agent: "claude", main: true, folder: `main/login/${execution}` });
+      tx.table("settings").add({ id: "main_agent", value: { agent: "claude", model: "cli-model" } });
+      tx.table("conversations").add({
+        id: conversation,
+        title: "Chat from backup",
+        request: "open",
+        at: 5000,
+        box: { id: execution, generation: 1, agent: "claude", folder: `main/login/${execution}`, login, model: "cli-model", cursor: 3, turn: 1, idleAt: 5000, message: "one" },
+        sessions: { claude: execution },
+        resume: { id: "provider-session", agent: "claude", folder: `main/login/${execution}`, model: "cli-model", check: { turns: [] } },
+      });
+      tx.table("chat_messages").add({ id: "one", conversation, request: "send-one", at: 5000, text: "First message", via: "app", state: "running", order: "one", answer: "Partial reply" });
+      tx.table("chat_messages").add({ id: "two", conversation, request: "send-two", at: 5001, text: "Second message", via: "app", state: "waiting", order: "two" });
+    });
+    const file = join(base, "chat.rvb");
+    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    const extracted = join(base, "extracted");
+    const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
+    if (!verified.ok) throw new Error("Could not read the backup.");
+    const database = join(extracted, "app", "app.db");
+    const installation = "restored-chat";
+    expect(prepareRestoredStore({ database, installation, keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 6000 }).ok).toBe(true);
+    const store = openStore(database, 0, installation);
+    try {
+      expect(store.read((tx) => tx.table("settings").get("main_agent")?.value)).toEqual({ agent: "claude", model: "cli-model" });
+      expect(store.read((tx) => tx.table("logins").get(login))).toBeUndefined();
+      const found = store.read((tx) => tx.table("conversations").get(conversation));
+      expect(found).toMatchObject({ title: "Chat from backup", restored: true });
+      expect(found?.box).toBeUndefined();
+      expect(found?.resume).toBeUndefined();
+      expect(found?.sessions).toBeUndefined();
+      expect(store.read((tx) => tx.table("chat_messages").find({ conversation }).reverse())).toMatchObject([
+        { text: "First message", state: "interrupted", answer: "Partial reply" },
+        { text: "Second message", state: "not_sent" },
+      ]);
+    } finally {
+      store.close();
+    }
+  } finally {
+    src.store.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

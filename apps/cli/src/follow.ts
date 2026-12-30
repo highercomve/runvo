@@ -3,7 +3,7 @@ import type { Client } from "@runvo/client";
 import type { ExecutionId, LogLine, Problem, RunId, RunState } from "@runvo/core";
 
 export type Followed =
-  | { is: "step"; step: string; state: StepView["state"]; reason?: string }
+  | { is: "step"; step: string; state: StepView["state"]; reason?: string; words?: string }
   /** The run goes on only after a decision in the app. */
   | { is: "waiting" }
   /** `step`: whose lines these are, when the run has more than one. */
@@ -91,9 +91,9 @@ export async function* followRun(client: Client, id: RunId, signal: AbortSignal,
 
       const changed = run.steps.filter((step) => shown.get(step.name) !== step.state);
       const tell = function* (steps: StepView[]): Generator<Followed> {
-        for (const { name, state, reason } of steps) {
+        for (const { name, state, reason, words } of steps) {
           shown.set(name, state);
-          yield { is: "step", step: name, state, ...(reason && { reason }) };
+          yield { is: "step", step: name, state, ...(reason && { reason }), ...(words && { words }) };
         }
       };
       yield* tell(changed.filter((step) => !STEP_OVER.includes(step.state)));

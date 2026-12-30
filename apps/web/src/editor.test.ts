@@ -422,6 +422,31 @@ test("390 px real touch drag by handle, second finger ignored, no sideways scrol
   }
 }, 30_000);
 
+test("the owner says what the runs are called, and a renamed input stays in it", async () => {
+  const { server, base, savedInputs } = startServer();
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, { waitUntil: "domcontentloaded" });
+    await page.locator('[data-step-card="prepare"]').waitFor();
+    await page.getByRole("button", { name: /Build the site/ }).click();
+    await page.getByLabel("Runs are called").fill("On ${{ inputs.branch }}");
+    await page.getByLabel("Input branch", { exact: true }).fill("place");
+    await page.keyboard.press("Enter");
+    await page.getByLabel("Input place", { exact: true }).waitFor();
+    expect(await page.getByLabel("Runs are called").inputValue()).toBe("On ${{ inputs.place }}");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.waitForURL(`**/pipelines/${pipe1}`);
+    const saved = pipelineText.read(savedInputs[0]?.yaml ?? "");
+    expect(saved).toMatchObject({ ok: true, value: { title: "On ${{ inputs.place }}", inputs: { place: { default: "main" } } } });
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+});
+
 test("typing during in-flight save keeps user in editor and next save updates the same pipeline", async () => {
   let releaseFirstSave = () => {};
   const firstSaveGate = new Promise<void>((resolve) => {

@@ -286,6 +286,41 @@ test("messages are protected until the owner says otherwise, and the choice surv
   expect(use(await f.call("notification.telegram_status", {})).protect).toBe(false);
 });
 
+test("Telegram says a run's name and the last words of its failed script, but not those of a run from outside", async () => {
+  const f = await fixture();
+  f.start();
+  await f.pair();
+  const fail = async (words: string, from: { trust?: Trust; stranger?: boolean } = {}) => {
+    const run = await f.launch(lastStep, from);
+    f.store.change((tx) => {
+      const row = tx.table("runs").get(run.run);
+      if (!row) throw new Error("No run");
+      const { compiled } = row.facts;
+      tx.table("runs").replace(row, {
+        ...row,
+        facts: { ...row.facts, inputs: { number: 56 }, compiled: { ...compiled, pipeline: { ...compiled.pipeline, title: "#${{ inputs.number }} Desktop app" } } },
+      });
+      use(f.services.runs.apply(tx, run.run, { is: "admitted", attempt: run.attempt }));
+      use(f.services.runs.apply(tx, run.run, { is: "ended", attempt: run.attempt, ending: { known: true, success: false, endedBeforeSignal: true, reason: "exit code 1" }, words }));
+    });
+  };
+  await fail("main moved during the validation. Start it again.");
+  await f.until(() => f.remote.sent.length === 2, "the words");
+  expect(f.remote.sent[1]?.text).toContain("#56 Desktop app");
+  expect(f.remote.sent[1]?.text).toContain(" · ship\nRun failed\n“main moved during the validation. Start it again.”");
+  expect(f.remote.sent[1]?.text).not.toContain("exit code");
+  await fail("timeout");
+  await f.until(() => f.remote.sent.some(({ text }) => text.includes("timeout")), "a word of Runvo");
+  expect(f.remote.sent.find(({ text }) => text.includes("timeout"))?.text).toContain("“timeout”");
+  await fail("Bearer abcdefghijkl");
+  await fail("words from outside", { trust: "untrusted" });
+  await fail("words of a stranger", { stranger: true });
+  await f.tick(120_000);
+  f.remote.text("/runs");
+  await f.until(() => f.remote.sent.some(({ text }) => text.includes("ship: “Bearer ***”")), "the list of runs");
+  expect(f.remote.sent.some(({ text }) => /words (from|of)/.test(text))).toBe(false);
+});
+
 test("Telegram batches waits and endings, honors selected projects and step notify, and excludes text from untrusted runs and strangers", async () => {
   const f = await fixture();
   f.start();

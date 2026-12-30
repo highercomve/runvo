@@ -1,5 +1,6 @@
 import { type AgentName, canChangeModel, type ExecutionId, type LoginId, refuse } from "@runvo/core";
 import type { AgentCatalog, Backend, Clock, Job, Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import { stopMainLogin } from "../chat/state";
 import type { Services } from "../interfaces";
 import { addJobs, apply, loginOf, startWaiting, syncSignIn, unfinishedRuns } from "../runs/change";
 import { changed, signInEnded } from "../system";
@@ -94,6 +95,11 @@ export function changeLogin(tx: Tx, clock: Clock, id: LoginId, fields: Partial<L
   if (!row) return;
   const next = { ...row, ...fields };
   tx.table("logins").replace(row, next);
+  if (row.main) {
+    if (row.folder && row.folder !== next.folder) stopMainLogin(tx, clock, id);
+    changed(tx, clock.now(), "agents");
+    return;
+  }
   if (row.folder !== undefined && !row.expired && (next.folder === undefined || next.expired)) {
     for (const run of unfinishedRuns(tx)) {
       if (run.facts.compiled.steps.some(({ step }) => step.type === "agent" && step.agent === row.agent) || run.facts.attempts.some((attempt) => attempt.modelPick?.choice?.agent === row.agent))
@@ -117,6 +123,17 @@ export function changeLogin(tx: Tx, clock: Clock, id: LoginId, fields: Partial<L
 export function dropSignIn(tx: Tx, clock: Clock, login: LoginId, { execution, folder, check }: SignIn, problem?: string) {
   changeLogin(tx, clock, login, { signIn: undefined, ...(problem && { problem }) });
   removeFolder(tx, login, folder, [execution, check]);
+}
+
+/** The provider refused the login that this folder holds. */
+export function signedOut(tx: Tx, clock: Clock, agents: AgentCatalog | undefined, { id, folder }: { id: LoginId; folder: string }) {
+  const login = tx.table("logins").get(id);
+  if (!login) return;
+  // Somebody signed in while this step still had the folder of before.
+  if (!login.main && login.folder !== undefined && login.folder !== folder && !login.expired) return signedIn(tx, clock, login.agent);
+  if (login.folder !== folder) return;
+  const name = agents?.facts(login.agent).name ?? login.agent;
+  changeLogin(tx, clock, id, { expired: true, problem: `${name} doesn't accept this sign-in any more. Sign in again.` });
 }
 
 /** `executions`: the sign-in that made the folder, and questions that may still be asked with it. */
@@ -245,11 +262,14 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
         expired: undefined,
         problem: undefined,
         asking: undefined,
+        ...(row.main && { models: undefined, modelsAt: undefined }),
         ...((account === undefined || previous !== account) && { usage: undefined, usageFailedAt: undefined }),
       });
-      signedIn(tx, clock, row.agent);
       askModels(tx, id);
-      askUsage(tx, clock, id, "now");
+      if (!row.main) {
+        signedIn(tx, clock, row.agent);
+        askUsage(tx, clock, id, "now");
+      }
     });
     return undefined;
   }
@@ -325,7 +345,13 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
         .find({ logOver: false })
         .some((row) => row.login?.folder === folder || (row.slotAt !== undefined && row.tools?.some((tool) => tool.folder === folder))),
     );
-    if (used) return 5 * SECOND;
+    const inChat = store.read((tx) =>
+      tx
+        .table("conversations")
+        .find()
+        .some(({ box }) => box?.folder === folder),
+    );
+    if (used || inChat) return 5 * SECOND;
     for (const execution of executions) await backend.cleanup(execution, "dropped", "nothing");
     await backend.clean_login(login, folder);
     return undefined;
@@ -349,10 +375,10 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
 }
 
 /** Every CLI has one login, also before anybody signed in. */
-export function ensureLogin(tx: Tx, clock: Clock, agent: AgentName): Login {
-  const found = loginOf(tx, agent);
+export function ensureLogin(tx: Tx, clock: Clock, agent: AgentName, main?: true): Login {
+  const found = main ? tx.table("logins").find({ agent, main })[0] : loginOf(tx, agent);
   if (found) return found;
-  const row: Login = { id: clock.newId() as LoginId, agent };
+  const row: Login = { id: clock.newId() as LoginId, agent, ...(main && { main }) };
   tx.table("logins").add(row);
   return row;
 }

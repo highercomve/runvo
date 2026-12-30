@@ -22,6 +22,7 @@ export const message = z.object({
   uuid: text,
   parent_tool_use_id: text,
   isReplay: maybe(z.boolean()),
+  event: maybe(z.object({ type: z.string(), index: maybe(z.int()), delta: maybe(z.object({ type: text, text })), content_block: maybe(block) })),
   message: maybe(z.object({ content: z.union([z.string().transform((text): Block[] => [{ type: "text", text }]), z.array(block)]) })),
   /** Of an answer that Claude Code wrote itself because the provider gave an error. */
   is_api_error_message: maybe(z.boolean()),

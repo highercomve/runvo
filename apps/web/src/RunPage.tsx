@@ -736,7 +736,7 @@ export function RunPage({
             </>
           ) : null}
           <span className="font-semibold truncate" style={{ color: "var(--ink)" }}>
-            {showHiddenChars(run.name)}
+            {showHiddenChars(run.title ?? run.name)}
           </span>
         </>
       }
@@ -758,11 +758,12 @@ export function RunPage({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight break-words min-w-0">{breakableName(showHiddenChars(run.name))}</h1>
+              <h1 className="text-2xl font-bold tracking-tight break-words min-w-0">{breakableName(showHiddenChars(run.title ?? run.name))}</h1>
               <StateBadge state={run.state} />
             </div>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
-              Started by {run.startedBy.startsWith("schedule ") ? `the ${showHiddenChars(run.startedBy)}` : showHiddenChars(run.startedBy)} · {words.time(run.begin, Date.now())}
+              {run.title ? `${showHiddenChars(run.name)} · ` : ""}Started by {run.startedBy.startsWith("schedule ") ? `the ${showHiddenChars(run.startedBy)}` : showHiddenChars(run.startedBy)} ·{" "}
+              {words.time(run.begin, Date.now())}
               {run.end !== undefined ? ` · took ${formatDuration(run.begin, run.end)}` : ""} · v{run.version}
               {run.trust === "untrusted" ? " · From outside" : run.trust === "run_as_trusted" ? " · Run as trusted" : ""}
             </p>
@@ -1020,6 +1021,7 @@ export function RunPage({
               </p>
             ) : pickedStep?.reason ? (
               <p className="text-sm" style={{ color: pickedStep.state === "succeeded" || pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
+                {pickedStep.words ? <span className="block font-semibold [overflow-wrap:anywhere]">“{showHiddenChars(pickedStep.words)}”</span> : null}
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}

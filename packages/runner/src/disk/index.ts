@@ -216,6 +216,10 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
           : await partsOf(attempt);
       if (explainer && settings.agent) roots.push(join(settings.agent.runFolder, "steps", execution));
       if (home) roots.push(join(home, "steps/private", execution));
+      const { cli, conversation } = configured?.chat ?? {};
+      if (cli && conversation) {
+        for (const volume of [settings.agent?.runFolder, settings.agent?.homes[cli]?.homeFolder]) if (volume) roots.push(join(volume, "main/private", conversation));
+      }
       const limit = Math.min(maxStepBytes, configured?.bytes ?? (overlay ? overlay.limit : maxStepBytes));
       const total: AttemptUsage = { bytes: 0, files: 0, overLimit: false };
       for (const root of roots) {

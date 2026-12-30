@@ -138,7 +138,7 @@ for (const width of [360, 1400]) {
       await page.getByText("11 open", { exact: true }).waitFor();
       await page.getByRole("button", { name: "Older proposals" }).click();
       await page.getByRole("button", { name: "Newest proposals" }).waitFor();
-      expect(await page.getByText("11 open", { exact: true }).isVisible()).toBe(true);
+      await page.getByText("11 open", { exact: true }).waitFor();
       // The focused proposal stays in the page when the cursor changes.
       await page.locator(`#proposal-${proposal.id}:focus`).waitFor();
       for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");

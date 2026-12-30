@@ -94,7 +94,7 @@ function fixture(pr = 42) {
   const main = git(origin, "rev-parse", "HEAD");
   git(root, "clone", origin, workspace);
   const save = (name = "highercomve/runvo") => writeFileSync(response, JSON.stringify({
-    head: { sha: head, ref: "topic", repo: { full_name: name } }, base: { ref: "main", sha: main }, state: "open",
+    head: { sha: head, ref: "topic", repo: { full_name: name } }, base: { ref: "main", sha: main }, state: "open", title: "Winter guide",
     body: "Keep the winter guide readable.\n\n## Report\n\nEarlier notes.",
   }));
   save();
@@ -197,6 +197,12 @@ test("publication refuses an unrelated edit in an otherwise approved file", () =
   f.known.steps.scope = done({ within_scope: false, reason: "The footer was outside D1." });
   expect(f.run("publish")).toMatchObject({ code: 1, log: expect.stringContaining("outside the approved design changes") });
   expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
+});
+
+test.each([[42, "#42 Winter guide"], [0, "main"]])("a review of pull request %d is called %s", (pr, name) => {
+  const f = fixture(pr);
+  expect(f.run("fetch")).toMatchObject({ code: 0 });
+  expect(pipelineText.fillKnown(compiled.value.pipeline.title ?? "", f.known)).toBe(name);
 });
 
 test("checkout refuses a fork before fetching its code", () => {

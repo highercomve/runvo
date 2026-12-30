@@ -52,6 +52,8 @@ const WAITS = {
   /** How long the CLI may take until it is ready for the first message. */
   ready: 180_000,
   checkpoint: 120_000,
+  /** How long the main agent's container waits for the next message. */
+  idle: 600_000,
   alive: 30_000,
 };
 /** As for every log of a step. */
@@ -84,7 +86,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   if (!driver) throw new Error(`There is no agent "${start.agent}" in this image.`);
 
   const home = AGENT_HOMES[start.agent];
-  const credentials = start.explainer && home ? maskCredentials(around.credentialFile ?? join(home.config, explainerCredential(start.agent))) : undefined;
+  const credentials = (start.explainer || start.main) && home ? maskCredentials(around.credentialFile ?? join(home.config, explainerCredential(start.agent))) : undefined;
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
   const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
@@ -122,6 +124,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   /** We paused the turn, and why. */
   let paused: "work_limit" | "timeout" | undefined;
   let overLimit: Timer | undefined;
+  let mainTurn: Timer | undefined;
+  let idleAt = Date.now();
   let closing = false;
   /** From here on nothing is written down any more: what the CLI still says is only its end. */
   let cut = false;
@@ -137,8 +141,9 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         if (whole.reason) whole.reason = mask.text(whole.reason);
         whole.calls = { ...whole.calls, open: whole.calls.open.map(mask.text), failed: whole.calls.failed.map(mask.text) };
       } else if (whole.is === "activity") {
-        const { title, input, result } = whole.activity;
-        whole.activity = { ...whole.activity, title: mask.text(title), ...(input !== undefined && { input: mask.hide(input) }), ...(result !== undefined && { result: mask.hide(result) }) };
+        const { kind, status, title, input, result } = whole.activity;
+        const hidden = kind === "message" && status === "running" && typeof result === "string" ? mask.unfinished(result) : mask.hide(result);
+        whole.activity = { ...whole.activity, title: mask.text(title), ...(input !== undefined && { input: mask.hide(input) }), ...(result !== undefined && { result: hidden }) };
       } else if (whole.is === "finished") whole.output = mask.text(whole.output);
     }
     if (!spool.add(whole, (around.spoolLimit ?? SPOOL_LIMIT) - LAST_EVENT)) {
@@ -146,6 +151,14 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       spool.add(whole);
     }
     progress.note(whole);
+    if (start.main && whole.is === "turn_began") {
+      progress.worked = 0;
+      mainTurn = setTimeout(() => void leave(TIMED_OUT), start.seconds * 1000);
+    }
+    if (whole.is === "turn_ended") {
+      clearTimeout(mainTurn);
+      idleAt = Date.now();
+    }
     for (const follow of followers) follow();
     if (whole.is === "log_limit") void leave(1);
     return whole.is === event.is;
@@ -235,7 +248,8 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     }
     if (progress.active) return no("turn_active");
     if (command.do === "message") {
-      if (command.moreCalls) callLimit = progress.calls + command.moreCalls;
+      if (start.main) callLimit = progress.calls + start.callLimit;
+      else if (command.moreCalls) callLimit = progress.calls + command.moreCalls;
       quiet = processKeys();
       reached("shim.message_came");
       record({ is: "turn_began", turn: progress.turn + 1, message: command.id, ...(command.ownerAnswer && { ownerAnswer: true }) });
@@ -401,7 +415,10 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     setInterval(alive, waits.alive),
     setInterval(() => {
       progress.pass(Date.now());
-      if (progress.active && progress.worked >= start.seconds * 1000) pause("timeout");
+      if (!start.main && progress.active && progress.worked >= start.seconds * 1000) pause("timeout");
+      if (start.main && !closing && !progress.active && Date.now() - idleAt >= waits.idle) {
+        onCommand({ do: "checkpoint", id: "main-idle", turn: progress.turn }, () => {});
+      }
     }, 1000),
   ];
 
@@ -417,6 +434,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       cut = true;
       for (const timer of timers) clearInterval(timer);
       clearTimeout(starting);
+      clearTimeout(mainTurn);
       await endAll(around.processes);
       for (const server of servers) server.close();
       const last = [...sockets].map((socket) => new Promise<void>((resolve) => socket.once("close", () => resolve()).end()));
@@ -431,7 +449,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   async function run(agent: AgentDriver) {
     const control = join(folder, SHIM_FILES.socket);
     rmSync(control, { force: true });
-    await Promise.all([listenAt(control, onServer), ...(!start.explainer ? [listenAt(`\0${around.askSocket}`, onAgent)] : [])]);
+    await Promise.all([listenAt(control, onServer), ...(!start.explainer && !start.main ? [listenAt(`\0${around.askSocket}`, onAgent)] : [])]);
     chmodSync(control, 0o660);
     const { agent: name, model, effort, permissions } = start;
     const resume = progress.turn ? progress.session : start.session;
@@ -449,8 +467,13 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       session: resume,
       sessionCheck,
       noProviderWebSearch: start.noProviderWebSearch,
+      main: start.main,
       folder: start.explainer ? "/tmp" : around.workspace,
-      ...(start.explainer ? { explainer: true, ...(start.learner ? { learner: true } : { explainerWorkspace: around.workspace }) } : { tools: { name: "runvo", command: askCommand } }),
+      ...(start.explainer
+        ? { explainer: true, ...(start.learner ? { learner: true } : { explainerWorkspace: around.workspace }) }
+        : start.main
+          ? {}
+          : { tools: { name: "runvo", command: askCommand } }),
       ...(start.memoryIndex && { memoryIndex: start.memoryIndex }),
       ...(start.knowledgeNotes && { knowledgeNotes: start.knowledgeNotes }),
       spawn(command, options) {

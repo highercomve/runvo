@@ -63,6 +63,7 @@ export interface Inbox extends Handles<"inbox"> {
 }
 /** Agent logins, model lists, and the live line to each shim. The slots are counted with those of the scripts (runs/change.ts). */
 export interface Agents extends Handles<"agent"> {
+  mainViews(): import("@runvo/api").MainAgentLogin[];
   /** What agent steps of a pipeline ask for and can't have. */
   check(compiled: c.Compiled): c.Result<null>;
   /** Saves what the agent says until its execution is over. Following twice is the same. */
@@ -148,6 +149,15 @@ export interface Connections extends Handles<"connection" | "secret"> {
 export interface Knowledge extends Handles<"knowledge"> {}
 /** Conversations with the main agent, and its control tools. */
 export interface Chat extends Handles<"chat"> {
+  work(id: c.ConversationId, allowed: () => boolean): Promise<number | undefined>;
+  stopAll(tx: Tx): c.ExecutionId[];
+  fences(): Promise<void>;
+  runnerLost(): void;
+  /** Ends the containers in which no turn runs, so that an update needn't wait for them. */
+  rest(): Promise<void>;
+  /** One part of a reply as it is now. */
+  reply(conversation: c.ConversationId, message: string, index: number): import("@runvo/api").MessagePart | undefined;
+
   message(conversation: c.ConversationId, from: c.Caller, messageId: string, text: string): c.Result<null>;
   tool(conversation: c.ConversationId, action: c.Action, input: unknown): Promise<c.Result<unknown>>;
 }
@@ -194,6 +204,7 @@ export type Services = {
   starts: Starts;
   runs: Runs;
   inbox: Inbox;
+  chat: Chat;
   agents: Agents;
   tools: Tools;
   skills: Handles<"skill">;

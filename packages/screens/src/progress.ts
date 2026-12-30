@@ -1,5 +1,6 @@
 import type * as api from "@runvo/api";
 import type * as c from "@runvo/core";
+import { failureText } from "@runvo/core";
 
 type RunProgress = {
   /** From left to right; the steps of a group are in one column. */
@@ -40,12 +41,12 @@ const allowedFailures = (progress: api.StepLine[]) => progress.filter((step) => 
 
 function noteOf(run: api.RunLine): string | undefined {
   const { state, progress } = run;
-  const allowed = allowedFailures(progress).map(({ name }) => name);
+  const allowed = allowedFailures(progress).map(({ name, words }) => (words === undefined ? name : `${name} (${failureText({ words })})`));
   if (state === "succeeded") return allowed.length ? `${allowed.join(", ")} failed, and the run went on` : undefined;
   const stopped = progress.find((step) => step.state === "stopped");
   if (state === "stopped") return stopped && `Stopped at ${stopped.name}`;
   const broken = brokenOf(run);
-  return broken && `${broken.name}: ${broken.reason ?? (broken.state === "lost" ? "It is unclear how it ended." : "It failed.")}`;
+  return broken && `${broken.name}: ${failureText(broken) ?? (broken.state === "lost" ? "It is unclear how it ended." : "It failed.")}`;
 }
 
 /** What a list shows of a run: how far it is, what works now, what it asks and where it broke. */

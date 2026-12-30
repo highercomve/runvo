@@ -316,7 +316,11 @@ function limitSetting(tx: ReadTx, name: "maxScripts" | "maxAgents"): number {
 export const scriptLimit = (tx: ReadTx) => limitSetting(tx, "maxScripts");
 /** So many steps may use one login at once. */
 export const agentLimit = (tx: ReadTx) => limitSetting(tx, "maxAgents");
-export const loginOf = (tx: ReadTx, agent: AgentName) => tx.table("logins").find({ agent }, { limit: 1 })[0];
+export const loginOf = (tx: ReadTx, agent: AgentName) =>
+  tx
+    .table("logins")
+    .find({ agent })
+    .find((row) => !row.main);
 /** The login that steps of this CLI may use now. */
 export function readyLogin(tx: ReadTx, agent: AgentName) {
   const login = loginOf(tx, agent);

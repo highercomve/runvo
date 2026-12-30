@@ -76,6 +76,7 @@ const LEASE_SECONDS = 10;
 /** Places for jobs that ask the runner for something that may take long. All others are worked on at once, so nothing holds up a Stop. */
 const PLACES = 50;
 const AT_ONCE: Taken["job"]["do"][] = [
+  "chat_work",
   "push",
   "telegram_message",
   "telegram_update",
@@ -823,6 +824,11 @@ export function makeWork(ports: Ports, all: () => Services) {
           telegramSending.delete(job.message);
         }
       }
+      case "chat_work": {
+        if (!life.ready && all().system.locked() === undefined) return task.again(SOON);
+        const wait = await all().chat.work(job.conversation, () => !life.over && life.ready);
+        return wait === undefined ? task.done() : task.again(wait);
+      }
       case "push":
         return sendPush(ports, job.batch, task);
       case "quota_pick":
@@ -1003,6 +1009,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       else {
         life.connection++;
         life.ready = false;
+        if (!life.over) all().chat.runnerLost();
       }
     });
   }
@@ -1055,6 +1062,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       const locked = all().system.locked();
       if (locked !== undefined) await backend.lock(locked);
       await sendFences();
+      await all().chat.fences();
       if (!life.ready) await sendAllowedImages({ store, backend });
       // What was told on an earlier connection says nothing about this one.
       if (life.connection === connection) life.ready = true;

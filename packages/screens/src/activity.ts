@@ -45,7 +45,7 @@ function matchesQuery(activity: c.Activity, needle: string): boolean {
 }
 
 /** Flattens activities into tree order nested by `parent`, guarding against cycles and missing parents. */
-function buildTree(list: c.Activity[]): { activity: c.Activity; depth: number }[] {
+export function buildTree(list: c.Activity[]): { activity: c.Activity; depth: number }[] {
   const byId = new Map<string, c.Activity>();
   const children = new Map<string, c.Activity[]>();
   const roots: c.Activity[] = [];

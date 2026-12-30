@@ -5,6 +5,7 @@
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
 version: 1
 name: Fix a pull request
+title: "#${{ inputs.pull_request }} ${{ steps.fetch.output.title }}"
 inputs:
   pull_request: { type: number, required: true }
   # The commit that was validated. A validation that stopped before it had one starts nothing here.
@@ -41,7 +42,7 @@ steps:
         };
         (async () => {
           if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
-          const { body, base, head, state } = await ask(`pulls/${PR}`);
+          const { title, body, base, head, state } = await ask(`pulls/${PR}`);
           if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main" || state !== "open") throw Error("Only open pull requests from a branch of this repository into main are fixed.");
           if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
           const path = `issues/${PR}/comments`;
@@ -79,7 +80,7 @@ steps:
           const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
-            definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
+            title, definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
             report, findings, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, base: base.sha, round,
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
@@ -125,6 +126,7 @@ steps:
     type: agent
     pick_from: building
     timeout: 2h
+    knowledge: suggest
     prompt: |
       A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with today's main. Read CLAUDE.md and LAWS.md first.
       Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
@@ -136,6 +138,7 @@ steps:
       - Make the smallest change that repairs the point. If a rare case would need much new code, leave it out and say so in "unresolved".
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
       Never make a test weaker, and never change the definition, LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Do nothing beyond the points and their like. Don't commit.
+      If you learned something that a later run would get wrong again and that can't be read from the code or its texts, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
       Docker isn't available here: name the tests that you couldn't run.
       Run `bun run fix`, `bun run check` and the tests of the folders you changed, with TMPDIR=/dev/shm. Never write gigabytes to the disk.
 

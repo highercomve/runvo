@@ -54,6 +54,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
   );
   const said = events<Said>();
   const turns = new Map<string, Turn>();
+  const partial = new Map<string, { text: string; emitted: number; begin: number }>();
   const asks = new Map<AskId, Ask>();
   const requests = new Set<number | string>();
   const quotas = new Map<string, unknown>();
@@ -146,7 +147,10 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
     const before = id ? turn.calls.get(id) : undefined;
     const activity = activityFor(item, tools?.name ?? "", completed, before?.activity);
     if (!activity) return;
-    if (activity.kind === "message") turn.text = text(item.text);
+    if (activity.kind === "message") {
+      turn.text = text(item.text);
+      partial.delete(activity.id);
+    }
     if (!["message", "thinking", "question", "memory", "unknown"].includes(activity.kind)) {
       turn.calls.set(activity.id, { activity, open: !completed, declined: item.status === "declined", changes: item.changes ?? before?.changes });
     }
@@ -231,6 +235,16 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
     if (!id) return;
     if (message.method === "item/started" || message.method === "item/completed") {
       onItem(begin(id), fields(params.item), message.method === "item/completed");
+    }
+    if (options.main && message.method === "item/agentMessage/delta" && typeof params.itemId === "string" && typeof params.delta === "string" && turns.has(id)) {
+      const now = Date.now();
+      const stream = partial.get(params.itemId) ?? { text: "", emitted: 0, begin: now };
+      stream.text = (stream.text + params.delta).slice(0, 96_000);
+      if (now - stream.emitted >= 180) {
+        stream.emitted = now;
+        show({ id: params.itemId, kind: "message", title: "Message", result: stream.text, status: "running", begin: stream.begin });
+      }
+      partial.set(params.itemId, stream);
     }
     if (message.method === "item/fileChange/patchUpdated") {
       const call = turns.get(id)?.calls.get(text(params.itemId) ?? "");

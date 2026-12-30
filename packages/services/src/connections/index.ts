@@ -480,12 +480,18 @@ export function knownSecretIn(tx: ReadTx, vault: Vault | undefined): (text: stri
   return (text) => mask.text(text) !== text || short.some((value) => text.includes(value));
 }
 
-export function explainerMask(tx: ReadTx, vault: Vault | undefined): (text: string) => string {
+export function explainerMask(tx: ReadTx, vault: Vault | undefined, partial = false): (text: string) => string {
   const values = knownSecretValues(tx, vault);
   if (!values) return HIDE_ALL.text;
   const mask = vault?.mask(values);
   const short = values.filter((value) => value.length > 0 && value.length < 4);
   return (text) => {
+    if (partial && mask && values.length) {
+      const stream = mask.stream();
+      stream.add(text);
+      stream.hide();
+      text = stream.take() ?? "";
+    }
     const hidden = maskToolTokens(mask?.text(text) ?? text)
       .replace(/(?:sk-ant-|sk-proj-|sk-|sess-|eyJ)[\w.-]{8,}/g, "***")
       .replace(/(\bBearer\s+)[\w.+/=-]+/gi, "$1***");

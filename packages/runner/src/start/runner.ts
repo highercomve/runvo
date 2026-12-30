@@ -1,5 +1,5 @@
 import { freemem } from "node:os";
-import type { ExecutionId } from "@runvo/core";
+import type { ConversationId, ExecutionId } from "@runvo/core";
 import { GITLAB_TOKEN_ONLY, id, isBuiltInTool, maskToolTokens, ok, reached, refuse, TOOLS, toolHosts, toolImageUnavailable, toolLabel, toolLoginConflict, toolName } from "@runvo/core";
 import { type ExecutionFacts, isolatedHelper, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests, type SignInSpec } from "@runvo/protocol";
 import { chooseVictim } from "../disk";
@@ -69,16 +69,17 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     },
   });
   const diskLimits = (rows: Entry[]) => {
-    const limits = new Map<ExecutionId, { bytes: number; explainerCli?: string }>();
+    const limits = new Map<ExecutionId, { bytes: number; explainerCli?: string; chat?: { cli: string; conversation: ConversationId } }>();
     for (const row of rows) {
       if (row.explainerDiskMb !== undefined) {
         limits.set(row.execution, { bytes: row.explainerDiskMb * 1_000_000 - 2 * (row.logMb ?? 0) * 1_048_576, explainerCli: rowCli(row) });
-      } else if (row.diskMb !== undefined) limits.set(row.execution, { bytes: row.diskMb * 1_000_000 });
+      } else if (row.diskMb !== undefined) limits.set(row.execution, { bytes: row.diskMb * 1_000_000, ...(row.conversation && { chat: { cli: rowCli(row), conversation: row.conversation } }) });
     }
     return limits;
   };
   const cleanups = new Map<ExecutionId, Promise<null>>();
   const deletingSessions = new Set<ExecutionId>();
+  const deletingChats = new Set<ConversationId>();
   const terminals = new Map<ExecutionId, SignInTerminal>();
   const beginnings = new Map<ExecutionId, Promise<void>>();
   let journalBroken = false;
@@ -125,6 +126,11 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
 
   function refusal(spec: LaunchSpec): Refusal | undefined {
     const no = (why: Refusal["why"], again = false): Refusal => ({ admitted: false, why, again });
+    if (spec.kind === "main_agent") {
+      if (spec.conversation && deletingChats.has(spec.conversation)) return no("blocked", true);
+      const open = journal.open().filter(({ conversation, outcome }) => conversation && outcome === undefined);
+      if (open.length >= 2 || open.some((row) => row.conversation === spec.conversation || (row.cli === "codex" && spec.agent?.agent === "codex"))) return no("blocked", true);
+    }
     const startedRun = journal.noted(`start/${spec.startKey}`);
     if (journal.noted("lock")) return no("locked");
     // One event starts one run. A second run with its key means that the databases don't belong together.
@@ -172,9 +178,15 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     }
     if (cli) {
       const folder = spec.login?.folder;
+      if (cli === "codex" && folder?.startsWith("main/login/") && journal.open().some((row) => row.outcome === undefined && usesFolder(row, folder))) return no("blocked", true);
       const using = isolatedHelper(spec.kind) && journal.open().some((row) => row.cli === cli && usesFolder(row, folder));
       const renewing = journal.agentRows?.().some((row) => row.explainerDiskMb !== undefined && !row.cleaned && row.cli === cli && usesFolder(row, folder));
       if (using || renewing) return no("blocked", true);
+      if (
+        spec.login &&
+        (spec.kind === "main_agent" ? !spec.login.folder.startsWith("main/login/") : spec.kind === "agent" || isolatedHelper(spec.kind) ? spec.login.folder.startsWith("main/") : false)
+      )
+        return no("blocked");
       if (!spec.login || !loginBelongs(spec.login.id, spec.login.folder, cli)) return no("login_changed", true);
       const prior = spec.files.goOnWith && journal.row(spec.files.goOnWith);
       if (spec.agent && prior?.agent && (!prior.session || rowCli(prior) !== cli)) return no("blocked");
@@ -231,6 +243,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
         ...(spec.memories && { memories: spec.memories.hash }),
         ...(signIn ? { signIn: true, signInMethod: signIn.method } : spec.ask || spec.toolCheck ? { cliQuestion: true } : {}),
         ...(spec.agent && { agent: true, session: session ?? spec.execution }),
+        ...(spec.conversation && { conversation: spec.conversation }),
         ...((spec.login || (signIn && tool)) && { loginFolder: spec.login?.folder ?? tool?.folder }),
         ...(!COUNTED_BY_SHIM.includes(spec.kind) && { seconds: spec.limits.seconds }),
         logMb: spec.limits.logMb,
@@ -626,6 +639,23 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
     await files.remove({ execution, privateOnly: keep === "files" });
     if (row.explainerDiskMb !== undefined && row.loginFolder && row.session) await agents?.keepRenewedLogin(rowCli(row), row.session, row.loginFolder);
     await agents?.removeRun(execution);
+    if (row.conversation) {
+      const conversation = row.conversation;
+      if (keep === "nothing") {
+        await gate.through(async () => {
+          if (deletingChats.has(conversation) || journal.open().some((other) => other.conversation === conversation && other.outcome === undefined))
+            throw new Error("The conversation is still in use.");
+          deletingChats.add(conversation);
+        });
+        try {
+          await agents?.removeConversation(rowCli(row), conversation);
+        } finally {
+          deletingChats.delete(conversation);
+        }
+      }
+      journal.write({ ...known(execution), cleaned: true, session: undefined });
+      return null;
+    }
     const remove = await gate.through(async () => {
       const current = known(execution);
       const session = keep === "nothing" ? current.session : undefined;
@@ -911,6 +941,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
             row.toolHost === host &&
             row.loginFolder !== undefined &&
             row.loginFolder !== current &&
+            ("tool" in input || row.loginFolder.startsWith("main/") === (input.main === true)) &&
             !row.discardLogin &&
             row.uses?.includes(`login/${login}`) &&
             (row.outcome === undefined ? row.state !== "fenced_started" : loginBelongs(login, row.loginFolder)),
@@ -921,7 +952,7 @@ export function makeRunner({ journal, gate, containers, images, networks, files,
           return ok({ execution: previous.execution, folder: previous.loginFolder });
         }
         const execution = id<"execution">().parse(Bun.randomUUIDv7());
-        const folder = tool ? `${login}/${execution}` : loginPath(execution);
+        const folder = tool ? `${login}/${execution}` : loginPath(execution, "main" in input ? input.main : undefined);
         const spec: LaunchSpec = {
           owner: `sign-in/${login}`,
           epoch: 0,

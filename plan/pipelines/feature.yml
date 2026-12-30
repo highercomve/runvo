@@ -2,6 +2,7 @@
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
 version: 1
 name: Build a feature
+title: "${{ inputs.title }}"
 inputs:
   branch: { type: string, required: true }
   title: { type: string, required: true }
@@ -28,12 +29,14 @@ steps:
     type: agent
     pick_from: building
     timeout: 3h
+    knowledge: suggest
     prompt: |
       Read CLAUDE.md and LAWS.md first. Then build this in /workspace, with tests:
 
       ${{ inputs.task }}
 
       Do only this. Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit.
+      If you learned something that a later run would get wrong again and that can't be read from the code or its texts, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
       Docker isn't available here: name the tests that you couldn't run.
       Run `bun run fix`, `bun run check` and the tests of the folders you changed.
       Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk, also not to measure something.
@@ -90,9 +93,11 @@ steps:
     type: agent
     pick_from: building
     timeout: 2h
+    knowledge: suggest
     prompt: |
       The uncommitted change in /workspace was reviewed. Read CLAUDE.md and LAWS.md, check each finding in the code, and fix those that are right.
       Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit.
+      If you learned something that a later run would get wrong again and that can't be read from the code or its texts, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
       Run `bun run fix`, `bun run check` and the tests of the folders you changed.
       Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk, also not to measure something.
       End with one line for each finding: fixed, or why not.

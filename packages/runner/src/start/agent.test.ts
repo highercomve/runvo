@@ -194,6 +194,47 @@ for (const { cli, config, privateFolder } of layouts) {
         expect(await Array.fromAsync(runner.read_spool(resumed.execution, 0))).toEqual([{ number: 1, at: 1, is: "finished", output: "resumed" }]);
         await runner.cleanup(step.execution, "saved", "nothing");
         await runner.cleanup(resumed.execution, "saved", "nothing");
+        if (cli === "claude" || cli === "codex") {
+          const mainLogin = id<"login">().parse(Bun.randomUUIDv7());
+          const own = await runner.auth_session({ ...loginSpec, login: mainLogin, main: true });
+          if (!own.ok) throw new Error("The main agent sign-in did not start.");
+          expect(own.value.folder).toBe(`main/login/${own.value.execution}`);
+          const session = await runner.open_terminal(own.value.execution);
+          await session.output[Symbol.asyncIterator]().next();
+          session.write(Buffer.from("chat-owner\n"));
+          session.close();
+          expect(await quiet(own.value.execution)).toMatchObject({ ending: { success: true } });
+          await runner.use_login(mainLogin, own.value.folder);
+          const conversation = id<"conversation">().parse(Bun.randomUUIDv7());
+          const chat = launchSpec.parse({
+            ...spec,
+            owner: `main/${conversation}`,
+            conversation,
+            execution: Bun.randomUUIDv7(),
+            kind: "main_agent",
+            agent: { agent: cli, main: true, permissions: "allow", callLimit: 500 },
+            login: { id: mainLogin, folder: own.value.folder },
+            hosts: "any_public",
+          });
+          expect(await runner.launch(chat)).toEqual({ admitted: true });
+          expect(await quiet(chat.execution)).toMatchObject({ ending: { known: true, success: true } });
+          const inspected = JSON.parse(await docker(["inspect", "--format", "{{json .HostConfig.Mounts}}", nameOf(chat.execution)]));
+          expect(inspected).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ Target: "/workspace", VolumeOptions: expect.objectContaining({ Subpath: `main/private/${conversation}/workspace` }) }),
+              expect.objectContaining({ VolumeOptions: expect.objectContaining({ Subpath: own.value.folder }) }),
+            ]),
+          );
+          expect(JSON.stringify(inspected)).not.toContain(loginFolder);
+          expect(JSON.stringify(inspected)).not.toContain("/var/run/docker.sock");
+          await runner.cleanup(chat.execution, "saved", "files");
+          const next = { ...chat, generation: 2, execution: id<"execution">().parse(Bun.randomUUIDv7()) };
+          expect(await runner.launch(next)).toEqual({ admitted: true });
+          expect(await quiet(next.execution)).toMatchObject({ ending: { known: true, success: true } });
+          expect(await Array.fromAsync(runner.read_spool(next.execution, 0))).toMatchObject([{ is: "finished", output: "resumed" }]);
+          await runner.cleanup(next.execution, "saved", "nothing");
+          await expect(stat(join(home, "main", "private", conversation))).rejects.toMatchObject({ code: "ENOENT" });
+        }
         if (cli === "claude") {
           const auth = join(home, loginFolder, ".credentials.json");
           await writeFile(auth, '{"fixture":"original"}');

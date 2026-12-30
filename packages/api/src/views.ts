@@ -60,7 +60,7 @@ export type RunLine = {
   end?: c.Time;
   trust: c.Trust;
   waitingFor?: { id: c.RunId; name: string };
-  /** What tells this run from the others of its pipeline: the input `title`, or else the first text that was given. */
+  /** What tells this run from the others of its pipeline: the pipeline's own `title`, or else the input `title` or the first text that was given. */
   title?: string;
   progress: StepLine[];
 };
@@ -73,6 +73,8 @@ export type StepLine = {
   continuedAnyway?: true;
   fixResult?: true;
   reason?: string;
+  /** The last line of a script that failed, beside its reason. */
+  words?: string;
   doing?: { title: string; kind?: c.ActivityKind; at?: c.Time };
   begin?: c.Time;
   end?: c.Time;
@@ -89,6 +91,8 @@ export type StepView = {
   attempt?: c.AttemptId;
   state: c.AttemptState | "waiting";
   reason?: string;
+  /** The last line of a script that failed, beside its reason. */
+  words?: string;
   begin?: c.Time;
   end?: c.Time;
   tool?: { name: c.ToolName; login?: string };
@@ -177,6 +181,8 @@ export type StepGiven =
 export type Ask = {
   id: c.AskId;
   run?: c.RunId;
+  /** What the run is called in every list. */
+  runName?: string;
   step?: c.StepName;
   kind: c.AskKind;
   waitLeavesUnclear?: true;
@@ -310,7 +316,11 @@ export type MessagePart =
   | { is: "run"; run: c.RunId }
   | { is: "ask"; ask: c.AskId }
   | { is: "proposal"; id: c.ProposalId; action: c.Action; shown: string; needs: c.Verdict; basis: string };
-export type Message = { id: string; from: "person" | "agent"; via: c.Entry; at: c.Time; parts: MessagePart[] };
+export type ChatMessageState = "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
+export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId };
+export type MainAgent = { agents: MainAgentLogin[]; choice?: c.ModelChoice /** Why no turn can begin with this choice now. */; problem?: string };
+export type OpenConversation = Conversation & { messages: Message[]; paused: boolean; working: boolean; restored: boolean /** Other conversations use all containers. */; crowded: boolean };
+export type Message = { id: string; from: "person" | "agent"; via: c.Entry; at: c.Time; state?: ChatMessageState; problem?: string; reply?: MessagePart[]; parts: MessagePart[] };
 export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
@@ -445,8 +455,13 @@ export interface Outputs {
   "knowledge.decide": null;
   "knowledge.export": Uint8Array<ArrayBuffer>[];
   "knowledge.link": null;
+  "chat.settings": MainAgent;
+  "chat.configure": null;
+  "chat.get": OpenConversation;
+  "chat.pending": null;
+  "chat.delete": null;
   "chat.list": Page<Conversation>;
-  "chat.open": Conversation & { messages: Message[] };
+  "chat.open": OpenConversation;
   "chat.send": Message;
   "chat.stop_turn": null;
   "chat.decide_proposal": null;
@@ -513,7 +528,9 @@ export type LiveEvent = { number: number } & (
   | { is: "activity"; attempt: c.AttemptId; activity: c.Activity }
   | { is: "asks"; open: number }
   | { is: "message"; conversation: c.ConversationId; message: Message }
-  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "tools" | "skills" | "triggers" | "connections" | "knowledge" | "system" }
+  /** Part `index` of the reply to a message is new or has changed. */
+  | { is: "reply"; conversation: c.ConversationId; message: string; index: number; part: MessagePart }
+  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "tools" | "skills" | "triggers" | "connections" | "knowledge" | "system" | "chat" }
   | { is: "start_over" }
 );
 
