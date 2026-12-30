@@ -1,4 +1,4 @@
-import { connectionPreparation, inputs, operationInputSchema, programSettings, secretPreparation } from "@runvo/api";
+import { connectionPreparation, inputs, keyPreparation, operationInputSchema, programSettings, secretPreparation } from "@runvo/api";
 import { type Action, id, operationCatalog, type Problem, type ProjectId, refuse } from "@runvo/core";
 import type { ReadTx } from "@runvo/ports";
 
@@ -219,7 +219,6 @@ export function programRestriction(action: Action, input: object): Problem | und
   let text: string | undefined;
   if (action === "notification.telegram_save" && field(input, "token") !== undefined) text = "The owner enters the bot token at /notifications.";
   if (action === "system.save_settings" && !programSettings.safeParse(input).success) text = "Give supported app preferences. Check describe_operation for system.save_settings.";
-  if (action === "tool.sign_in" && field(input, "method") !== "device") text = "Enter a tool token in the app at /agents/tools.";
   if (action === "notification.webhook_save" && field(input, "address") !== undefined)
     text = `The owner enters the webhook address. Open /projects/${field(input, "project")}?webhook=${field(input, "id") ?? "new"}#project-webhooks.`;
   if ((typeof settings === "object" && settings && protectedField(settings)) || (action === "system.save_settings" && protectedField(input)))
@@ -249,7 +248,12 @@ export function ownerHandoff(tx: ReadTx, scope: ProjectId[] | "all", action: Act
   const target = input && programTarget(tx, action, input);
   if (scope !== "all" && (!target?.project || !scope.includes(target.project) || target.extra?.some((project) => !project || !scope.includes(project)))) return;
   let url = handoff.path;
-  if (input && action === "secret.save") {
+  if (input && action === "person.make_key") {
+    url += `?draft=${encodeURIComponent(JSON.stringify(keyPreparation.parse(input)))}`;
+  } else if (input && action === "person.revoke_key") {
+    const { id } = inputs["person.revoke_key"].parse(input);
+    url += `?revoke=${encodeURIComponent(id)}`;
+  } else if (input && action === "secret.save") {
     const prepared = secretPreparation.parse(input);
     url += `?name=${encodeURIComponent(prepared.name)}${prepared.project ? `&project=${prepared.project}` : ""}`;
   } else if (input && action === "connection.save") {

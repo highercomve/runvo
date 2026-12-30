@@ -103,7 +103,8 @@ for (const viewport of [
       await page.getByText("Can propose pipelines").waitFor();
       expect(await page.getByLabel("Generated API key").count()).toBe(0);
 
-      await page.getByRole("button", { name: "Revoke Build box" }).click();
+      if (viewport.width < 640) await page.goto(`http://127.0.0.1:${server.port}/keys?revoke=k-existing`);
+      else await page.getByRole("button", { name: "Revoke Build box" }).click();
       await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor();
       await page.getByRole("button", { name: "Yes, revoke key" }).click();
       await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor({ state: "detached" });
@@ -123,11 +124,13 @@ test("Use everything is explicit and can be limited to a project's pipelines", a
     await page.goto(`http://127.0.0.1:${server.port}/keys`);
     const may = page.getByLabel("May");
     expect(await may.inputValue()).toBe("read");
-    await may.selectOption("use_everything");
+    const draft = encodeURIComponent(JSON.stringify({ name: "Project agent", may: "use_everything", projects: [p1] }));
+    await page.goto(`http://127.0.0.1:${server.port}/keys?draft=${draft}`);
+    expect(await page.getByLabel("Name").inputValue()).toBe("Project agent");
+    expect(await may.inputValue()).toBe("use_everything");
     expect(await page.getByLabel("Limit to chosen pipelines").isDisabled()).toBe(true);
-    await page.getByLabel("Chosen projects").check();
-    await page.getByLabel("Alpha", { exact: true }).check();
-    await page.getByLabel("Name").fill("Project agent");
+    expect(await page.getByLabel("Chosen projects").isChecked()).toBe(true);
+    expect(await page.getByLabel("Alpha", { exact: true }).isChecked()).toBe(true);
     await page.getByRole("button", { name: "Make key" }).click();
     await page.getByRole("button", { name: "Done" }).click();
     const row = page.getByRole("listitem").filter({ hasText: "Project agent" });

@@ -1,4 +1,4 @@
-import type { PipelineExample } from "@runvo/api";
+import { keyPreparation, type PipelineExample } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
@@ -118,9 +118,11 @@ function buildRouter(client: Client, device: Device) {
   const keysRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/keys",
+    validateSearch: (search: Record<string, unknown>) => ({ draft: keyPreparation.safeParse(search.draft).data, revoke: typeof search.revoke === "string" ? search.revoke : undefined }),
     component: function KeysRoute() {
       const navigate = useNavigate();
-      return <KeysPage client={client} onHome={() => void navigate({ to: "/" })} />;
+      const { draft, revoke } = keysRoute.useSearch();
+      return <KeysPage client={client} prepare={draft} revoke={revoke} onHome={() => void navigate({ to: "/" })} />;
     },
   });
   const secretsRoute = createRoute({

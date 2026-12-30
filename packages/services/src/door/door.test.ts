@@ -114,7 +114,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "knowledge.export": { project: null },
   "knowledge.save": { project: null, entry: { title: "t", appliesWhen: "When it applies.", body: "b" } },
   "knowledge.decide": { items: [{ id, version: 1 }], decision: "approve" },
-  "knowledge.link": { from: id, to: id, how: "h" },
+  "knowledge.link": { from: id, to: id, how: "supports" },
   "knowledge.ideas": { project: null },
   "knowledge.idea_start": { id, pipeline: id, version: 1, inputs: {} },
   "knowledge.idea_link": { id, run: id, change: "" },

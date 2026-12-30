@@ -6,6 +6,7 @@ import {
   ideaDays,
   ideaVerdict,
   knowledgeKind,
+  knowledgeRelation,
   learningSettings,
   memoryState,
   memoryText,
@@ -146,14 +147,20 @@ export const inputs = {
     z.strictObject({ id: proposal, decision: z.literal("save"), yaml: yaml.optional(), basedOn: z.int().positive().optional() }),
     z.strictObject({ id: proposal, decision: z.literal("reject"), reason: z.string().trim().min(1).max(500) }),
   ]),
-  "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
+  "pipeline.save": z.strictObject({
+    project,
+    id: pipeline.optional(),
+    basedOn: z.int().optional(),
+    yaml,
+    on: z.boolean().optional().describe("Whether the pipeline can start new runs. Omit to keep its current setting."),
+  }),
   "pipeline.delete": z.strictObject({ id: pipeline, basedOn: z.int().positive().optional() }),
   "pipeline.examples": z.strictObject({ project: project.optional() }),
   "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable(), basedOn: z.int().nonnegative().optional() }),
   "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional(), version: z.int().positive().optional() }),
   "start.get": z.strictObject({ id: z.string().min(1) }),
   "start.held": z.strictObject({ ...perProject, recovered: z.literal(true).optional() }),
-  "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
+  "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean().describe("True starts the held requests. False discards them.") }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
   "run.inspect": z.strictObject({ id: run }),
@@ -306,7 +313,7 @@ export const inputs = {
     reason: z.string().max(4000).optional(),
     edit: memoryText.optional(),
   }),
-  "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: z.string() }),
+  "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: knowledgeRelation.describe("Relationship from the first knowledge entry to the second.") }),
   "chat.settings": z.strictObject({}),
   /** For new conversations. */
   "chat.configure": mainChoice,
@@ -345,7 +352,7 @@ export const inputs = {
     address: z.string().min(1).max(2048).optional(),
     ownNetwork: z.boolean(),
     sign: z.boolean(),
-    waits: z.boolean(),
+    waits: z.boolean().describe("Send a notification when a run waits for an answer."),
     pipelines: z.union([z.literal("all"), z.array(pipeline).min(1)]),
     endings: z.array(z.enum(webhookEndings)).max(webhookEndings.length),
   }),
@@ -452,6 +459,8 @@ export const operationChange = z.strictObject({
   data: z.base64().optional().describe("For chat.upload, the bytes of the attachment encoded as base64."),
   confirm: z.string().optional().describe("For a deletion, repeat the name. To stop everything, use everything."),
 });
+export const keyPreparation = inputs["person.make_key"].partial({ may: true, projects: true });
+
 export const operationSearch = z.strictObject({ words: z.string().max(200).optional(), offset: z.int().nonnegative().optional() });
 export const operationDescription = z.strictObject({ operation: operationName });
 export type OperationRead = z.infer<typeof operationRead>;

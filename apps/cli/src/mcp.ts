@@ -107,11 +107,7 @@ export async function runMcp(write: (text: string) => Promise<void>) {
     try {
       const answer = await tool.call(args, controller.signal);
       if (controller.signal.aborted) return;
-      const text = answer.ok
-        ? typeof answer.value === "string"
-          ? answer.value
-          : JSON.stringify(answer.value, null, tool.name === "read" || tool.name === "change" ? undefined : 2)
-        : answer.problems.map(({ text }) => text).join("\n");
+      const text = answer.ok ? (typeof answer.value === "string" ? answer.value : JSON.stringify(answer.value)) : answer.problems.map(({ text }) => text).join("\n");
       const bounded = Buffer.byteLength(JSON.stringify(text)) > 47_000 ? "This answer is too large. Use find_operations to locate the documented read and pass its page cursor or offset." : text;
       return await textAnswer(bounded, !answer.ok);
     } catch {

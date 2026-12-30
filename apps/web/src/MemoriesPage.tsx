@@ -259,14 +259,14 @@ export function EntryDetails({ entry, onRun, show, restore }: { entry: MemoryDet
 type KnowledgeScreen = ReturnType<typeof openMemories>;
 
 function ConnectEntry({ screen, entry, busy, connection }: { screen: KnowledgeScreen; entry: MemoryDetail; busy: boolean; connection: NonNullable<ReturnType<KnowledgeScreen["now"]>["connection"]> }) {
-  const [how, setHow] = useState<string>("supports");
+  const [how, setHow] = useState<(typeof knowledgeRelation.options)[number]>("supports");
   const { words, next, results } = connection;
   const candidates = results.is === "ready" ? results.value.items.filter(({ id }) => id !== entry.id) : [];
   return (
     <div className="space-y-2">
       <label className="block">
         Relationship
-        <select className="input block w-full" value={how} onChange={(event) => setHow(event.target.value)}>
+        <select className="input block w-full" value={how} onChange={(event) => setHow(knowledgeRelation.parse(event.target.value))}>
           {knowledgeRelation.options.map((relation) => (
             <option key={relation} value={relation}>
               {relations[relation][0]}
@@ -701,6 +701,16 @@ export function MemoriesPage({
                   )}
                 </div>
                 {connection && picked.state === "in_use" && <ConnectEntry screen={screen} entry={picked} busy={busy} connection={connection} />}
+                {picked.id === item && version === picked.version && picked.state === "suggested" && (
+                  <div className="flex gap-2">
+                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void screen.decide([memoryBasis(picked)], "approve")}>
+                      Approve
+                    </button>
+                    <button type="button" className="btn" disabled={busy} onClick={() => void screen.decide([memoryBasis(picked)], "reject")}>
+                      Reject
+                    </button>
+                  </div>
+                )}
                 {picked.id === item && version !== undefined && picked.version !== version && (
                   <p role="status">
                     This item changed from version {version} to {picked.version}. Review the current version below.

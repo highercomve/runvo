@@ -135,7 +135,7 @@ test.each([360, 1400])(
           }
           case "/api/knowledge.get": {
             const input = inputs["knowledge.get"].parse(JSON.parse(url.searchParams.get("input") ?? "{}"));
-            return out(input.id === related.id ? related : saved);
+            return out(input.id === related.id ? related : saved?.id === input.id ? saved : suggestions.find(({ id }) => id === input.id));
           }
           case "/api/knowledge.link": {
             const { input } = await req.json();
@@ -294,6 +294,17 @@ test.each([360, 1400])(
       await region.waitFor({ state: "detached" });
       await page.getByTestId("inbox-empty").waitFor();
       expect(calls[2]).toMatchObject({ decision: "approve", items: [{ id: memory.id, version: 1 }], edit: { body: "Use the local cache." } });
+      suggestions = [third];
+      await page.goto(new URL(`/projects/${project}/knowledge?item=${third.id}&version=2`, server.url).href);
+      await page.getByRole("status").filter({ hasText: "This item changed from version 2 to 1" }).waitFor();
+      expect(await page.getByRole("button", { name: "Approve", exact: true }).count()).toBe(0);
+      await page.goto(new URL(`/projects/${project}/knowledge?item=${third.id}&version=1`, server.url).href);
+      await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === "/api/knowledge.decide"), page.getByRole("button", { name: "Reject", exact: true }).click()]);
+      expect(calls.at(-1)).toMatchObject({ decision: "reject", items: [{ id: third.id, version: 1 }] });
+      suggestions = [global];
+      await page.goto(new URL(`/agents/knowledge?item=${global.id}&version=1`, server.url).href);
+      await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === "/api/knowledge.decide"), page.getByRole("button", { name: "Approve", exact: true }).click()]);
+      expect(calls.at(-1)).toMatchObject({ decision: "approve", items: [{ id: global.id, version: 1 }] });
       await page.goto(new URL("/agents", server.url).href);
       await page.getByRole("button", { name: "Knowledge", exact: true }).click();
       await page.waitForURL("**/agents/knowledge");

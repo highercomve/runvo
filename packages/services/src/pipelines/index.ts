@@ -157,11 +157,12 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
     copies: Row<"pipeline_versions">["savedAgents"],
     modelLists: NonNullable<Row<"pipeline_versions">["modelLists"]>,
     before?: Row<"pipelines">,
+    on = before?.on ?? true,
   ) {
     const by = who.actor;
     const id = before?.id ?? (clock.newId() as PipelineId);
     const version = (before?.version ?? 0) + 1;
-    const row = { ...before, id, project, name: compiled.pipeline.name, on: before?.on ?? true, version };
+    const row = { ...before, id, project, name: compiled.pipeline.name, on, version };
     const old = before && tx.table("pipeline_versions").get(versionId(id, before.version));
     const images = imagesOf(tx, versionId(id, version), compiled, old?.images ?? {});
     tx.table("pipeline_versions").add({
@@ -182,13 +183,13 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
     return ok(view(who, tx, row, vault));
   }
 
-  function prepareSave(tx: ReadTx, project: ProjectId, yaml: string, before?: Row<"pipelines">) {
+  function prepareSave(tx: ReadTx, project: ProjectId, yaml: string, before?: Row<"pipelines">, on?: boolean) {
     const parsed = pipelineText.read(yaml);
     if (!parsed.ok) return parsed;
     const checked = check(tx, project, parsed.value, before);
     if (!checked.ok) return checked;
     const { compiled, copies, modelLists } = checked.value;
-    return ok({ compiled, save: (write: Tx, who: Caller) => save(write, who, project, yaml, compiled, copies, modelLists, before) });
+    return ok({ compiled, save: (write: Tx, who: Caller) => save(write, who, project, yaml, compiled, copies, modelLists, before, on) });
   }
 
   return {
@@ -272,11 +273,11 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         return ok({ problems: checked.ok ? [] : checked.problems, ...(warnings.length && { warnings }) });
       });
     },
-    async "pipeline.catalog"(_who, { project, id }) {
+    async "pipeline.catalog"(who, { project, id }) {
       return store.read((tx) => {
         if (!projectOf(tx, project)) return noProject();
         if (id && pipelineOf(tx, id)?.project !== project) return missing();
-        return ok(catalogOf(tx, project));
+        return ok(catalogOf(tx, project, who.key?.may === "use_everything" && who.key.projects !== "all"));
       });
     },
     async "pipeline.propose"(who, { project, id, basedOn, yaml, why }) {
@@ -366,7 +367,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
       });
     },
     prepareSave,
-    async "pipeline.save"(who, { project, id, basedOn, yaml }) {
+    async "pipeline.save"(who, { project, id, basedOn, yaml, on }) {
       return store.change((tx) => {
         if (!projectOf(tx, project)) return noProject();
         const before = id && pipelineOf(tx, id);
@@ -376,7 +377,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
             "changed_meanwhile",
             who.key?.may === "use_everything" ? `This pipeline is now version ${before.version}. Load it again.` : "Somebody saved this pipeline meanwhile. Load it again.",
           );
-        const prepared = prepareSave(tx, project, yaml, before);
+        const prepared = prepareSave(tx, project, yaml, before, on);
         if (!prepared.ok) return prepared;
         const result = prepared.value.save(tx, who);
         if (result.ok && who.key?.may === "use_everything")

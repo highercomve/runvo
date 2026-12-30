@@ -19,10 +19,20 @@ import {
   stepName,
 } from "@runvo/core";
 import type { Ports, ReadTx } from "@runvo/ports";
+import { knownSecretIn } from "../connections";
 import type { Door, Services, Visitor } from "../interfaces";
 import { notificationHandlers } from "../notifications";
 import { ownerOf, sessionId } from "../people";
 import { ownerHandoff, programConfirmation, programRequired, programRestriction, programTarget } from "./program";
+
+function containsCredential(value: unknown, known: (text: string) => boolean): boolean {
+  if (typeof value === "string") return known(value) || /runvo_[0-9a-f]{64}/.test(value);
+  if (Array.isArray(value)) return value.some((item) => containsCredential(item, known));
+  return value !== null && typeof value === "object" && !ArrayBuffer.isView(value) && Object.entries(value).some(([key, item]) => containsCredential(key, known) || containsCredential(item, known));
+}
+
+const credentialIn = () =>
+  refuse("not_allowed", "Keep credential values in Runvo. Use a named secret or connection in inputs, and remove literal credentials before reading saved content through a tool.");
 
 const DAY = 24 * 60 * 60_000;
 /** Anybody may ask these; who may really set up or sign in is decided by `People`. */
@@ -401,26 +411,32 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
   }
 
   return {
-    async handle(who, action, input, request) {
-      const checked = check(who, action, input);
-      if (!checked.ok) return checked;
-      const turnsTelegramOff = action === "notification.telegram_switch" && "on" in checked.value && checked.value.on === false;
-      const locked = WHILE_LOCKED.includes(action) || turnsTelegramOff ? undefined : all().system.locked();
-      if (locked) return refuse("locked", `The app is locked: ${locked}`);
-      if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
-      if (!request) return refuse("invalid", "This request has no id.");
-      // Opening a review may queue a check, but its provider text must never enter request history.
-      if (who.caller?.key?.may !== "use_everything" && (action === "chat.send" || action === "chat.open" || action === "chat.pending" || action === "chat.delete")) {
-        const answer = await call(who, action, checked.value, request);
-        if (who.caller) record(who.caller, action, checked.value, answer.ok);
-        return answer;
-      }
-      if (action === "trigger.text_review") return call(who, action, checked.value, request);
-      if (who.caller?.entry === "telegram" && (action.startsWith("inbox.") || action === "start.now" || action === "run.press")) return call(who, action, checked.value, request);
-      if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);
-      // Never answered from memory: each session must really end.
-      record(who.caller, action, checked.value, true);
-      return call(who, action, checked.value, request);
+    handle(who, action, input, request) {
+      if (!who.caller?.key) return handle(who, action, input, request);
+      if (store.read((tx) => containsCredential([input, request, who.operation?.confirm], knownSecretIn(tx, ports.vault)))) return Promise.resolve(credentialIn());
+      return handle(who, action, input, request).then((answer) => (store.read((tx) => containsCredential(answer, knownSecretIn(tx, ports.vault))) ? credentialIn() : answer));
     },
   };
+
+  async function handle<A extends Action>(who: Visitor, action: A, input: unknown, request?: RequestId): Promise<Result<Operations[A]["out"]>> {
+    const checked = check<A>(who, action, input);
+    if (!checked.ok) return checked;
+    const turnsTelegramOff = action === "notification.telegram_switch" && "on" in checked.value && checked.value.on === false;
+    const locked = WHILE_LOCKED.includes(action) || turnsTelegramOff ? undefined : all().system.locked();
+    if (locked) return refuse("locked", `The app is locked: ${locked}. Ask the owner to restore a backup into a new installation. Open /backups.`);
+    if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
+    if (!request) return refuse("invalid", "This request has no id.");
+    // Opening a review may queue a check, but its provider text must never enter request history.
+    if (who.caller?.key?.may !== "use_everything" && (action === "chat.send" || action === "chat.open" || action === "chat.pending" || action === "chat.delete")) {
+      const answer = await call(who, action, checked.value, request);
+      if (who.caller) record(who.caller, action, checked.value, answer.ok);
+      return answer;
+    }
+    if (action === "trigger.text_review") return call(who, action, checked.value, request);
+    if (who.caller?.entry === "telegram" && (action.startsWith("inbox.") || action === "start.now" || action === "run.press")) return call(who, action, checked.value, request);
+    if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);
+    // Never answered from memory: each session must really end.
+    record(who.caller, action, checked.value, true);
+    return call(who, action, checked.value, request);
+  }
 }

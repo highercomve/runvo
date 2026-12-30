@@ -1,4 +1,4 @@
-import type { KeyView, PipelineView } from "@runvo/api";
+import type { KeyView, Operations, PipelineView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
@@ -11,21 +11,22 @@ function formatLastUsed(time?: c.Time): string {
   return `Last used ${new Date(time).toLocaleString()}`;
 }
 
-export function KeysPage({ client, onHome }: { client: Client; onHome: () => void }) {
+export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; onHome: () => void; prepare?: Partial<Operations["person.make_key"]["in"]>; revoke?: string }) {
   const [keys, setKeys] = useState<{ is: "loading" } | { is: "failed"; problems: c.Problem[] } | { is: "ready"; value: KeyView[] }>({ is: "loading" });
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
-  const [name, setName] = useState("");
-  const [may, setMay] = useState<c.KeyScope["may"]>("read");
-  const [propose, setPropose] = useState(false);
-  const [limitPipelines, setLimitPipelines] = useState(false);
+  const [name, setName] = useState(prepare?.name ?? "");
+  const [may, setMay] = useState<c.KeyScope["may"]>(prepare?.may ?? "read");
+  const [propose, setPropose] = useState(prepare?.propose ?? false);
+  const [limitPipelines, setLimitPipelines] = useState(!!prepare?.pipelines?.length && prepare.may !== "use_everything");
   const [pipelines, setPipelines] = useState<PipelineView[]>([]);
-  const [pipelineIds, setPipelineIds] = useState<c.PipelineId[]>([]);
-  const [scope, setScope] = useState<"all" | "chosen">("all");
-  const [chosen, setChosen] = useState<c.ProjectId[]>([]);
+  const [pipelineIds, setPipelineIds] = useState<c.PipelineId[]>(prepare?.pipelines ?? []);
+  const [scope, setScope] = useState<"all" | "chosen">(Array.isArray(prepare?.projects) ? "chosen" : "all");
+  const [chosen, setChosen] = useState<c.ProjectId[]>(Array.isArray(prepare?.projects) ? prepare.projects : []);
   const [creating, setCreating] = useState(false);
   const [createdKey, setCreatedKey] = useState<{ key: string; name: string } | undefined>(undefined);
   const [copied, setCopied] = useState(false);
-  const [revoking, setRevoking] = useState<KeyView | undefined>(undefined);
+  const [revokingId, setRevokingId] = useState(revoke);
+  const revoking = keys.is === "ready" ? keys.value.find(({ id }) => id === revokingId) : undefined;
   const [busyRevoke, setBusyRevoke] = useState(false);
   const [problems, setProblems] = useState<c.Problem[]>([]);
 
@@ -134,7 +135,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
     try {
       const result = await client.call("person.revoke_key", { id: revoking.id });
       if (result.ok) {
-        setRevoking(undefined);
+        setRevokingId(undefined);
         await loadKeys();
       } else setProblems(result.problems);
     } finally {
@@ -197,7 +198,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
               <button type="button" className="btn btn-danger min-h-[44px]" onClick={() => void confirmRevoke()} disabled={busyRevoke}>
                 {busyRevoke ? "Revoking..." : "Yes, revoke key"}
               </button>
-              <button type="button" className="btn min-h-[44px]" onClick={() => setRevoking(undefined)} disabled={busyRevoke}>
+              <button type="button" className="btn min-h-[44px]" onClick={() => setRevokingId(undefined)} disabled={busyRevoke}>
                 Cancel
               </button>
             </div>
@@ -332,7 +333,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
                       <span>{formatLastUsed(key.lastUsed)}</span>
                     </div>
                   </div>
-                  <button type="button" className="btn btn-danger min-h-[44px] shrink-0" aria-label={`Revoke ${showHiddenChars(key.name)}`} onClick={() => setRevoking(key)}>
+                  <button type="button" className="btn btn-danger min-h-[44px] shrink-0" aria-label={`Revoke ${showHiddenChars(key.name)}`} onClick={() => setRevokingId(key.id)}>
                     Revoke
                   </button>
                 </li>

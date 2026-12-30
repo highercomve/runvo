@@ -52,6 +52,7 @@ function staleTrigger(who: Caller, row: Row<"triggers">, basedOn: number | undef
 function triggerView(row: Row<"triggers">): TriggerView {
   return {
     id: row.id,
+    project: row.project,
     pipeline: row.pipeline,
     kind: row.kind,
     on: row.on,

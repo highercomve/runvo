@@ -8,7 +8,7 @@ import { askIdOf, fakeAgent, fakeAgents, fakeBackend, fakeClock, fakeFiles, fake
 import { makeServices } from "@runvo/services";
 import { serve } from "./web";
 
-test("an agent manages a project, schedule, run and conversation over MCP", async () => {
+test("an agent manages a project, schedule, run and conversation over MCP on the private listener", async () => {
   const dir = await mkdtemp(join(tmpdir(), "runvo-mcp-server-"));
   const store = fakeStore();
   const clock = fakeClock();
@@ -30,16 +30,16 @@ test("an agent manages a project, schedule, run and conversation over MCP", asyn
   const vault = fakeVault();
   const services = makeServices({ store, clock, backend, files, logs, vault, agents: fakeAgents, webhooks: { valid: async () => true, send: async () => 204 } });
   const address = "http://127.0.0.1";
-  const server = await serve({ store, clock, backend, services, files, pages: dir }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
+  const server = await serve({ store, clock, backend, services, files, pages: dir }, { listener: "private", address, port: 0, hostname: "127.0.0.1" });
   const url = `${address}:${server.port}`;
-  const setup = await services.people.open({ code: services.people.setUpCode() ?? "", name: "Owner", password: "integration test password" }, "local", "local");
+  const setup = await services.people.open({ code: services.people.setUpCode() ?? "", name: "Owner", password: "integration test password" }, "private", "local");
   if (!setup.ok) throw new Error("Setup failed.");
   const session = setup.value.cookie;
   const owner = store.read((tx) => tx.table("users").find()[0]?.id);
   if (!owner) throw new Error("No owner.");
-  const page = { caller: { entry: "app" as const, actor: { user: owner } }, listener: "local" as const, address, session };
-  const makeKey = async (name: string, projects: "all" | ProjectId[]) => {
-    const made = await services.door.handle(page, "person.make_key", { name, may: "use_everything", projects }, id<"request">().parse(clock.newId()));
+  const page = { caller: { entry: "app" as const, actor: { user: owner } }, listener: "private" as const, address, session };
+  const makeKey = async (name: string, projects: "all" | ProjectId[], may: "read" | "use_everything" = "use_everything") => {
+    const made = await services.door.handle(page, "person.make_key", { name, may, projects }, id<"request">().parse(clock.newId()));
     if (!made.ok) throw new Error("Could not make a key.");
     return made.value.key;
   };
@@ -106,6 +106,48 @@ test("an agent manages a project, schedule, run and conversation over MCP", asyn
     const cliCall = await new Response(cliProcess.stdout).json();
     expect(await cliProcess.exited).toBe(0);
     expect(cliCall).toEqual(await read("project.list"));
+    const operations = Bun.spawn([process.execPath, join(import.meta.dir, "../../cli/src/main.ts"), "operations", "schedule"], {
+      env: { ...process.env, RUNVO_CONFIG_DIR: dir },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const listed = await new Response(operations.stdout).text();
+    expect(await operations.exited).toBe(0);
+    expect(listed).toContain("trigger.save");
+
+    const handoff = await result("change", { operation: "person.make_key", input: { name: "Project helper", may: "read", projects: [project.id] } });
+    expect(handoff.isError).toBe(true);
+    const keysLink = handoff.content[0].text.match(/https?:\/\/\S+/)?.[0]?.replace(/\.$/, "");
+    if (!keysLink) throw new Error("No owner link returned.");
+    expect(JSON.parse(new URL(keysLink).searchParams.get("draft") ?? "{}")).toEqual({ name: "Project helper", may: "read", projects: [project.id] });
+
+    await change("project.setup_save", { project: project.id, choices: { branchPrefix: "mcp", pipelines: [] } });
+    expect((await read("project.setup", { project: project.id })).choices.branchPrefix).toBe("mcp");
+    expect((await read("system.audit")).items).toContainEqual(
+      expect.objectContaining({
+        action: "project.setup_save",
+        about: `${project.id} preferences changed`,
+        who: 'Owner, key "MCP story"',
+      }),
+    );
+
+    const agentSignIn = await change("agent.sign_in", { agent: "claude" });
+    const agentTerminal = id<"execution">().parse(new URL(agentSignIn.url).pathname.split("/").at(-1));
+    expect(agentSignIn.url).toBe(`${url}/agents/sign-in/${agentTerminal}`);
+    expect(logins.terminals.has(agentTerminal)).toBe(true);
+    for (const [tool, method] of [
+      ["gh", "device"],
+      ["glab", "token"],
+    ]) {
+      const saved = await result("change", { operation: "tool.save", input: { tool, name: `${tool}-probe`, projects: [], defaults: [] } });
+      expect(saved.isError).toBe(false);
+      const login = id<"login">().parse(saved.content[0].text);
+      const signIn = await change("tool.sign_in", { login, method });
+      const terminal = id<"execution">().parse(new URL(signIn.url).pathname.split("/").at(-1));
+      expect(signIn.url).toBe(`${url}/agents/tools/sign-in/${terminal}?tool=${tool}`);
+      expect(store.read((tx) => tx.table("tool_logins").get(login)?.signIn)).toMatchObject({ method, execution: terminal, step: "terminal" });
+      expect(logins.terminals.has(terminal)).toBe(true);
+    }
     const exampleInput = { project: project.id };
     const first = await read("pipeline.examples", exampleInput);
     let examples = first;
@@ -123,6 +165,15 @@ test("an agent manages a project, schedule, run and conversation over MCP", asyn
     const yaml = `${hello.yaml}  - id: ask\n    type: agent\n    agent: claude\n    prompt: Ask who to greet.\n`;
     const pipeline = await change("pipeline.save", { project: project.id, yaml });
     expect((await read("pipeline.get", { id: pipeline.id })).yaml).toBe(yaml);
+    const followUp = await change("pipeline.save", { project: project.id, yaml: yaml.replace("name: Hello", "name: Follow up"), on: false });
+    expect(followUp.on).toBe(false);
+    await reject("start.now", { pipeline: followUp.id, inputs: {} }, "switched off");
+    const reenabled = await change("pipeline.save", { project: project.id, id: followUp.id, basedOn: followUp.version, yaml: yaml.replace("name: Hello", "name: Follow up"), on: true });
+    expect(reenabled).toMatchObject({ on: true, version: 2 });
+    const trigger = await change("trigger.save", { pipeline: followUp.id, kind: "run", on: true, settings: { source: pipeline.id, endings: ["failed"] } });
+    expect(trigger.url).toBe(`${url}/projects/${project.id}/pipelines/${followUp.id}#trigger-${trigger.id}`);
+    expect((await read("trigger.list", { pipeline: followUp.id })).items).toContainEqual(expect.objectContaining({ id: trigger.id, url: trigger.url }));
+    await change("pipeline.delete", { id: followUp.id, basedOn: reenabled.version }, { confirm: "Follow up" });
     const scheduleExample = (await call("describe_operation", { operation: "trigger.save" })).example.input;
     const schedule = await change("trigger.save", { ...scheduleExample, pipeline: pipeline.id });
     expect(schedule).toMatchObject({ kind: "schedule", on: true });
@@ -252,6 +303,55 @@ test("an agent manages a project, schedule, run and conversation over MCP", asyn
       expect(await post(key, action, input)).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
     const other = await change("project.save", { name: "Other" });
     const scoped = await makeKey("Project A", [id<"project">().parse(project.id)]);
+    const scopedId = (await read("person.keys")).find(({ name }: { name: string }) => name === "Project A").id;
+    await reject("person.revoke_key", { id: scopedId }, `/keys?revoke=${scopedId}`);
+    const marker = `test-marker-${clock.newId()}`;
+    const secret = await services.door.handle(page, "secret.save", { name: "INSTALLATION_CREDENTIAL", value: marker }, id<"request">().parse(clock.newId()));
+    expect(secret.ok).toBe(true);
+    store.change((tx) => tx.table("model_lists").add({ id: "Installation models", version: 1, levels: [[{ agent: "claude", model: "model" }]] }));
+    expect((await read("pipeline.catalog", { project: project.id })).secrets).toContain("INSTALLATION_CREDENTIAL");
+    expect(await post(scoped, "pipeline.catalog", { project: project.id })).toMatchObject({ ok: true, value: { secrets: [], agents: [], modelLists: [], connections: [], savedAgents: [] } });
+    const scopedSetup = await post(scoped, "project.setup", { project: project.id });
+    expect(scopedSetup).toMatchObject({ ok: true, value: { choices: { modelList: "building" }, options: { modelLists: [], connections: [] } } });
+    expect(JSON.stringify(scopedSetup).includes("Installation models")).toBe(false);
+    const unsafe = { project: project.id, yaml: `${yaml}# ${marker}\n` };
+    await reject("pipeline.save", unsafe, "Keep credential values in Runvo");
+    expect(await post(key, "pipeline.propose", { ...unsafe, why: "Try a comment" })).toMatchObject({ ok: false });
+    const ownerSaved = await services.door.handle(page, "pipeline.save", unsafe, id<"request">().parse(clock.newId()));
+    if (!ownerSaved.ok) throw new Error("Owner could not save pipeline.");
+    for (const [name, args] of [
+      ["read", { operation: "pipeline.get", input: { id: ownerSaved.value.id } }],
+      ["get_pipeline", { id: ownerSaved.value.id }],
+    ] as const) {
+      const reply = await result(name, args);
+      expect(reply.isError).toBe(true);
+      expect(reply.content[0].text.includes(marker)).toBe(false);
+    }
+
+    const readerKey = await makeKey("Legacy reader", "all", "read");
+    const legacyConfig = join(dir, "legacy");
+    await Bun.write(join(legacyConfig, "credentials.json"), JSON.stringify({ address: url, key: readerKey }), { mode: 0o600 });
+    store.change((tx) => {
+      for (let i = 0; i < 550; i++) tx.table("projects").add({ id: id<"project">().parse(clock.newId()), name: `Project ${i} ${"a".repeat(75)}`, createdAt: clock.now(), createdBy: { user: owner } });
+    });
+    const legacyPage = async (offset?: number) => {
+      const cli = Bun.spawn([process.execPath, join(import.meta.dir, "../../cli/src/main.ts"), "mcp"], {
+        env: { ...process.env, RUNVO_CONFIG_DIR: legacyConfig },
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      cli.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_projects", arguments: { offset } } }) + "\n");
+      cli.stdin.end();
+      const reply = JSON.parse(await new Response(cli.stdout).text()).result;
+      expect(await cli.exited).toBe(0);
+      expect(reply.isError).toBe(false);
+      return JSON.parse(reply.content[0].text);
+    };
+    const firstLegacy = await legacyPage();
+    expect(firstLegacy).toMatchObject({ encoding: "json-text", nextOffset: expect.any(Number) });
+    expect(await legacyPage(firstLegacy.nextOffset)).toMatchObject({ encoding: "json-text", nextOffset: expect.any(Number) });
+
     const connect = Bun.spawn([process.execPath, join(import.meta.dir, "../../cli/src/main.ts"), "connect", url], {
       env: { ...process.env, RUNVO_CONFIG_DIR: join(dir, "scoped") },
       stdin: "pipe",
@@ -313,6 +413,8 @@ test("an agent manages a project, schedule, run and conversation over MCP", asyn
       expect(audit).toContainEqual(expect.objectContaining({ action, about: expect.stringContaining(pipeline.id), who: 'Owner, key "MCP story"' }));
     await reject("system.stop_everything", {}, "confirm");
     await change("system.stop_everything", {}, { confirm: "everything" });
+    await services.system.lock("Test installation lock");
+    await reject("project.save", { name: "Locked project" }, `restore a backup into a new installation. Open ${url}/backups`);
   } finally {
     cli.kill();
     await cli.exited;

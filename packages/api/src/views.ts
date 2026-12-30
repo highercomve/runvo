@@ -268,6 +268,7 @@ export type PipelineExample = {
   offer?: "weekly" | "pull_request";
 };
 export type TriggerView = {
+  project?: c.ProjectId;
   revision?: number;
   id: c.TriggerId;
   pipeline: c.PipelineId;
@@ -488,7 +489,7 @@ export interface Outputs {
   "tool.enable": null;
   "tool.remove": null;
   "tool.save": c.LoginId;
-  "tool.sign_in": { terminal: string };
+  "tool.sign_in": { terminal: string; tool?: c.ToolName };
   "tool.accept": null;
   "tool.test": null;
   "tool.switch_off": null;

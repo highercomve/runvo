@@ -187,7 +187,7 @@ export function openMemories(client: Client, project?: ProjectId) {
     select(memory: Memory, checked: boolean) {
       update({ selected: choose(state.now().selected, memory, checked) });
     },
-    decide: (items: MemoryBasis[], decision: "still_true" | "retire" | "restore", reason?: string) =>
+    decide: (items: MemoryBasis[], decision: "approve" | "reject" | "still_true" | "retire" | "restore", reason?: string) =>
       work(async () => {
         const result = await client.call("knowledge.decide", { items, decision, reason });
         update({ selected: [] });

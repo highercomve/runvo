@@ -169,7 +169,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
       change(tx, current, { signIn: { ...signIn, method }, problem: undefined });
       queue(tx, row.id, "tool_sign_in", signIn.execution);
       audit(tx, who, "tool.sign_in", row.id);
-      return ok({ terminal: signIn.execution });
+      return ok({ terminal: signIn.execution, ...(who.key?.may === "use_everything" && { tool: row.tool }) });
     });
   }
 
@@ -353,7 +353,8 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
       if (method === "device" && row.tool === "glab") return refuse("invalid", GITLAB_TOKEN_ONLY);
       if (definition && method !== "device") return refuse("invalid", "Open the sign-in command for this tool.");
       const differentMethod = () => refuse("changed_meanwhile", `A different ${toolLabel(row.tool)} sign-in terminal is already open. Finish it or press Ctrl-C to close it before switching methods.`);
-      if (row.signIn?.step === "terminal") return row.signIn.method === method ? ok({ terminal: row.signIn.execution }) : differentMethod();
+      if (row.signIn?.step === "terminal")
+        return row.signIn.method === method ? ok({ terminal: row.signIn.execution, ...(who.key?.may === "use_everything" && { tool: row.tool }) }) : differentMethod();
       if (row.signIn && row.signIn.step !== "accept") return refuse("changed_meanwhile", "Runvo is checking this sign-in. Wait a moment.");
       const pending = opening.get(login);
       if (pending) return pending.method === method ? pending.answer : differentMethod();

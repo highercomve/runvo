@@ -8,7 +8,7 @@ type Change = OperationChange;
 type Schema<A extends Action> = { safeParse(input: unknown): { success: true; data: Operations[A]["in"] } | { success: false; error: { issues: { path: PropertyKey[] }[] } } };
 const schemas: { [A in Action]: Schema<A> } = inputs;
 
-function page(value: unknown, offset: number, requestId?: string) {
+export function pageOperationAnswer(value: unknown, offset: number, requestId?: string) {
   const serialized = JSON.stringify(value) ?? "null";
   const json = serialized.replace(/runvo_[0-9a-f]{64}/g, "[hidden]");
   if (offset === 0 && utf8Length(JSON.stringify(json)) <= 40_000) return ok(json === serialized ? value : JSON.parse(json));
@@ -111,12 +111,15 @@ export async function callOperation(
     if (file) return ok({ ...value, url: `${address}${chatFilePath(file)}`, next: "Send the file bytes by authenticated PUT, or repeat with data and the same requestId.", requestId });
   }
   if (item.handoff && value && typeof value === "object" && "terminal" in value && typeof value.terminal === "string") {
-    return ok({ url: `${address}${item.handoff}${encodeURIComponent(value.terminal)}`, next: "Show this link to the owner to finish sign-in." });
+    const tool = operation === "tool.sign_in" && "tool" in value && typeof value.tool === "string" ? `?tool=${encodeURIComponent(value.tool)}` : "";
+    return ok({ url: `${address}${item.handoff}${encodeURIComponent(value.terminal)}${tool}`, next: "Show this link to the owner to finish sign-in." });
   }
+  if (operation === "trigger.list" && value && typeof value === "object" && "items" in value && Array.isArray(value.items))
+    return pageOperationAnswer({ ...value, items: value.items.map((trigger) => withLink("trigger.save", trigger, address)) }, offset, requestId);
   if (operation === "run.files" && Array.isArray(value)) {
     const artifacts = inputs["run.files"].safeParse(input);
     if (artifacts.success)
-      return page(
+      return pageOperationAnswer(
         {
           items: value.flatMap((entry) => (typeof entry === "object" && "id" in entry && typeof entry.id === "string" ? [{ ...entry, url: `${address}${filePath(entry.id)}` }] : [])),
           next: "Use get_artifact with the run and file IDs for bytes.",
@@ -125,12 +128,14 @@ export async function callOperation(
         requestId,
       );
   }
-  return page(withLink(operation, value, address), offset, requestId);
+  return pageOperationAnswer(withLink(operation, value, address), offset, requestId);
 }
 
 function withLink(action: Action, value: unknown, address: string) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   if (action === "tool.prepare" && "url" in value && typeof value.url === "string") return { ...value, url: address + value.url, next: "Open this link to approve the checked image." };
+  if ((action === "trigger.save" || action === "trigger.switch") && "project" in value && "pipeline" in value && "id" in value)
+    return { ...value, url: `${address}/projects/${value.project}/pipelines/${value.pipeline}#trigger-${value.id}` };
   if (action === "project.save" && "id" in value) return { ...value, url: `${address}/projects/${value.id}` };
   if ((action === "pipeline.get" || action === "pipeline.save" || action === "pipeline.save_inputs") && "project" in value && "id" in value)
     return { ...value, url: `${address}/projects/${value.project}/pipelines/${value.id}` };

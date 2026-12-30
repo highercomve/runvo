@@ -2,7 +2,7 @@ import type { Client } from "@runvo/client";
 import { type InputRule, nextScheduleTimes, type PipelineId, type ProjectId, type Value } from "@runvo/core";
 import { describeSchedule, formatScheduleTime, openSchedules, type ScheduleMode, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
-import { ProblemsList } from "./components";
+import { ProblemsList, useTriggerTarget } from "./components";
 import { useScreen } from "./useScreen";
 
 const WEEKDAYS = [
@@ -47,10 +47,12 @@ export function SchedulesSection({
     if (state?.editing?.mode === "advanced") setShowAdvanced(true);
   }, [state?.editing?.mode]);
 
+  const readyItems = state?.items.is === "ready" ? state.items.value : undefined;
+  useTriggerTarget(readyItems);
   if (!state) return null;
 
   const editing = state.editing;
-  const items = state.items.is === "ready" ? state.items.value : [];
+  const items = readyItems ?? [];
   const weekly = offerWeekly && state.items.is === "ready" && items.length === 0;
   const savedInputNames = savedInputs.map((entry) => entry.name);
   const inputEntries = Object.entries(inputRules);
@@ -399,7 +401,7 @@ export function SchedulesSection({
             const timeZone = typeof item.settings.timeZone === "string" ? item.settings.timeZone : "UTC";
             const nextThree = item.on ? nextScheduleTimes(cron, timeZone, Date.now(), 3) : null;
             return (
-              <div key={item.id} className="rounded-lg border p-3.5 space-y-2.5" style={{ borderColor: "var(--line)" }}>
+              <div key={item.id} id={`trigger-${item.id}`} tabIndex={-1} className="rounded-lg border p-3.5 space-y-2.5 scroll-mt-20" style={{ borderColor: "var(--line)" }}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-semibold text-sm truncate">{name ? showHiddenChars(name) : describeSchedule(item.settings)}</div>

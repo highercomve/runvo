@@ -67,6 +67,7 @@ export function startRun(
   const saved = pipeline?.removedAt === undefined ? tx.table("pipeline_versions").get(`${id}/${version ?? pipeline?.version}`) : undefined;
   if (!pipeline || !saved) return refuse("not_found", "There is no such pipeline.");
   if (mustBeVersion !== undefined && mustBeVersion !== pipeline.version) return refuse("changed_meanwhile", "This pipeline was changed meanwhile. Load it again.");
+  if (!pipeline.on) return refuse("not_allowed", "The pipeline is switched off. Switch it on before starting it.");
   if (system.standby()) return refuse("paused", STANDBY_REFUSAL);
   if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
   const pending = before?.state === "pending" && (before.httpTrigger || before.runTrigger) ? before : undefined;
