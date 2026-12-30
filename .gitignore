@@ -1,6 +1,5 @@
 node_modules/
 dist/
-m0/bin/
 *.db
 *.db-*
 .env*

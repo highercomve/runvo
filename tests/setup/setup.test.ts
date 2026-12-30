@@ -124,7 +124,7 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
           const rel = src.slice(REPO.length);
           if (!rel) return true;
           if (rel.startsWith("/.git") || rel.startsWith("/node_modules") || rel.includes("/node_modules/")) return false;
-          if (rel.startsWith("/.runvo") || rel.startsWith("/m0/bin")) return false;
+          if (rel.startsWith("/.runvo")) return false;
           return true;
         },
       });

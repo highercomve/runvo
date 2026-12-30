@@ -237,7 +237,7 @@ its files aren't passed on. For `lost`, the button says that the step may have d
 | pi | `pi --mode rpc` | Starts in the container; not signed in yet. `pi-acp` does not pass MCP servers to pi, so `ask_human` would fail |
 
 Each agent image pins the CLI, driver and protocol version. All five are in v1, but each ships only after it passes the M0 matrix
-([TESTS.md](TESTS.md)). Results so far: [m0/RESULTS.md](../m0/RESULTS.md).
+([TESTS.md](TESTS.md)). Results so far: [RESULTS.md](RESULTS.md).
 
 ### 5.1 Shim, for agent steps only
 

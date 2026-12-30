@@ -1,4 +1,4 @@
-// Kills the runner at random, while Docker's replies are lost and its requests come late (after m0/kill.ts). `KILLS=200` for the full test.
+// Kills the runner at random, while Docker's replies are lost and its requests come late. `KILLS=200` for the full test.
 import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
