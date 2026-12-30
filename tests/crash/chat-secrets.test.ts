@@ -11,8 +11,7 @@ beforeAll(async () => {
   await lab.prepare();
   await lab.server();
   await lab.call("agent.sign_in", { agent: "claude", main: true });
-  const model = await until("the main agent has a model", async () => (await lab.call("chat.settings", {})).agents.find(({ agent, state }) => agent === "claude" && state === "ready")?.defaultModel);
-  await lab.call("chat.configure", { agent: "claude", model: model.model, effort: model.effort });
+  await until("the main agent has a model", async () => (await lab.call("chat.settings", {})).model);
 }, 90_000);
 afterAll(async () => {
   await lab?.close();
@@ -34,7 +33,7 @@ test.skipIf(!enabled)(
         const candidates = await lab.detached("container", ["--filter", "status=running", "--filter", "label=runvo.role=execution"]);
         for (const container of candidates) {
           if (
-            await docker("exec", container, "test", "-f", "/workspace/read-secret").then(
+            await docker("exec", "--user", "1000:1000", container, "test", "-f", "/workspace/read-secret").then(
               () => true,
               () => false,
             )
@@ -73,7 +72,7 @@ test.skipIf(!enabled)(
       20_000,
     );
     await lab.call("chat.send", { to: id, text: "say A fresh turn" });
-    const next = await until("the next turn uses the conversation record", async () => (await lab.call("chat.get", { id })).messages[1]?.state === "answered", 20_000);
+    const next = await until("the next turn uses the conversation record", async () => (await lab.call("chat.get", { id })).messages[1]?.state === "answered" || undefined, 20_000);
     expect(next).toBe(true);
     const [later] = await lab.detached("container", ["--filter", "status=running", "--filter", "label=runvo.role=execution"]);
     if (!later) throw new Error("The next container is gone.");
