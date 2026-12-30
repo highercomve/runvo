@@ -472,3 +472,48 @@ test("read mode offers reading and feedback, and times out when knowledge is una
     await helper.exited;
   }
 });
+
+test("the main agent's container saves its session and ends after its idle time, and refuses a message that comes meanwhile", async () => {
+  const at = lab({ main: true });
+  const shim = at.start({ LAB_IDLE: "1500" });
+  const server = await line(at.folder);
+  expect(await server.ask({ do: "message", text: "say Hello\nfinally sleep 1500" })).toEqual(done);
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  // Its session is being saved: the CLI still works on what it had to end.
+  await Bun.sleep(2700);
+  expect(at.count("checkpointed") + at.count("checkpoint_failed")).toBe(0);
+  expect(await server.ask({ do: "message", text: "say Too late" })).toEqual(no("too_late"));
+  await shim.exited;
+  expect(at.given("Too late")).toBe(0);
+  expect(at.events().filter((event) => event.is === "turn_began" && event.message)).toHaveLength(1);
+});
+
+test("a turn of the main agent ends when its time is over, and nothing of it runs on", async () => {
+  const at = lab({ main: true, seconds: 1 });
+  const shim = at.start();
+  const server = await line(at.folder);
+  await server.ask({ do: "message", text: "say Hello" });
+  await until("the first turn ends", () => at.count("turn_ended") === 1);
+  // Idle time doesn't count.
+  await Bun.sleep(1200);
+  expect(shim.exitCode).toBeNull();
+  expect(await server.ask({ do: "message", text: "until never" })).toEqual(done);
+  expect(await shim.exited).toBe(124);
+  expect(at.count("turn_ended")).toBe(1);
+  expect(at.agents()).toEqual([]);
+});
+
+test("the beginning of a credential isn't written down while the main agent's answer is still growing", async () => {
+  const at = lab({ main: true });
+  const credential = ["opaque", "fixture", "value"].join("-");
+  writeFileSync(join(at.folder, "home", ".credentials.json"), JSON.stringify({ accessToken: credential }));
+  at.start();
+  const server = await line(at.folder);
+  const raw = (event: object) => `raw ${JSON.stringify({ type: "stream_event", event })}`;
+  const start = raw({ type: "content_block_start", index: 0, content_block: { type: "text" } });
+  const delta = raw({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `It is ${credential.slice(0, 10)}` } });
+  await server.ask({ do: "message", text: `${start}\n${delta}\nsleep 100\nsay It is ${credential}.` });
+  await until("the turn ends", () => at.count("turn_ended") === 1);
+  const said = at.events().flatMap((event) => (event.is === "activity" && event.activity.kind === "message" ? [event.activity.result] : []));
+  expect(said).toEqual(["It is ", "It is ***."]);
+});

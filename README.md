@@ -251,6 +251,12 @@ Run `./update` again after a crash or power loss. Press Ctrl+C or run `./update 
 
 While Runvo is running, run `./setup password` in your installation folder. It asks for a new password twice and signs out all browsers; keys, projects, runs and secrets stay.
 
+## Chat with your main agent
+
+On **Agents**, choose Claude or Codex under **Main agent**. Sign in for Chat, then select a model and effort from the CLI and save. Open **Chat** from the main menu and start a conversation.
+
+Messages wait in order while the agent works. **Stop** ends the turn and marks waiting messages **Not sent**. Use **Send** beside a message to try it again, or **Remove** to discard it. Chat history is kept for 90 days. The files and the session of the agent stay as long as the conversation is used: they are removed 90 days after its last message, or when you delete it. A restore keeps the conversation history. Sign in for Chat again on the restored installation.
+
 ## Logs and stop
 
 View logs:

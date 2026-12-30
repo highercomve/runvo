@@ -1127,6 +1127,13 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         db.run("UPDATE learners SET body = json_remove(body, '$.nextAt')");
       }
 
+      if (tableExists(db, "conversations") && tableExists(db, "chat_messages")) {
+        db.run("UPDATE conversations SET body = json_set(json_remove(body, '$.box', '$.resume', '$.sessions'), '$.restored', json('true'))");
+        db.run("UPDATE chat_messages SET body = json_set(body, '$.state', 'not_sent') WHERE json_extract(body, '$.state') = 'waiting'");
+        db.run("UPDATE chat_messages SET body = json_set(body, '$.state', 'interrupted', '$.problem', 'The turn was interrupted by restore.') WHERE json_extract(body, '$.state') = 'running'");
+        db.run("DELETE FROM conversations WHERE json_extract(body, '$.deleted') = 1");
+      }
+
       // Invalidate everything given out before
       db.run("DELETE FROM jobs");
       db.run(`UPDATE runs SET body = json_set(body, '$.spaceCleanupEnded', json('true'))

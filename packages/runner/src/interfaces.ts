@@ -68,7 +68,7 @@ export interface StepFiles {
 }
 export type DiskLevel = "low" | "emergency" | undefined;
 export type AttemptUsage = { bytes: number; files: number; overLimit: boolean; unreadable?: true };
-export type AttemptDiskLimits = ReadonlyMap<c.ExecutionId, { bytes: number; explainerCli?: string }>;
+export type AttemptDiskLimits = ReadonlyMap<c.ExecutionId, { bytes: number; explainerCli?: string; chat?: { cli: string; conversation: c.ConversationId } }>;
 /** Measures and guards the space (CONTRACTS 6). */
 export interface Disk {
   free(): Promise<{ mb: number; inodesPercent: number }>;

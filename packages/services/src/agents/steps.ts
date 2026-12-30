@@ -25,7 +25,10 @@ export function checkModelChoices(levels: ModelLevels, agents: AgentCatalog | un
   for (const choice of levels.flat()) {
     const { agent } = choice;
     if (!offered.includes(agent)) return refuse("invalid", `There is no agent "${agent}".`, { step, field });
-    const login = tx?.table("logins").find({ agent })[0];
+    const login = tx
+      ?.table("logins")
+      .find({ agent })
+      .find((row) => !row.main);
     if (!login) continue;
     const model = modelOffered(choice, agents?.facts(agent).name ?? agent, login, "for that CLI");
     if (!model.ok) return { ok: false, problems: model.problems.map((problem) => ({ ...problem, at: { step, field } })) };

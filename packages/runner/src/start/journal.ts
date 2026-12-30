@@ -33,6 +33,7 @@ export type Entry = JournalRow & {
   imageCheckExit?: number;
   discardLogin?: true;
   session?: ExecutionId;
+  conversation?: import("@runvo/core").ConversationId;
   /** After this the runner ends it. Not set where the shim counts. */
   seconds?: number;
   logMb?: number;

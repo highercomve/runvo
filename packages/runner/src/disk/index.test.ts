@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExecutionId } from "@runvo/core";
+import type { ConversationId, ExecutionId } from "@runvo/core";
 import type { RunnerSettings } from "../interfaces";
 import { chooseVictim, makeDisk } from "./index";
 
@@ -221,5 +221,24 @@ test("item 16: half a ballast counts as missing", async () => {
     expect(await disk.hasBallast()).toBe(false);
   } finally {
     await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("the main agent's limit counts the conversation's workspace and its private files", async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), "runvo-chat-disk-"));
+  try {
+    const execution = Bun.randomUUIDv7() as ExecutionId;
+    const conversation = Bun.randomUUIDv7() as ConversationId;
+    const [runFolder, homeFolder] = [join(root, "run"), join(root, "home")];
+    const disk = makeDisk({ ...settings, filesFolder: root, agent: { runFolder, serverGroup: 0, homes: { claude: { image: "image", homeFolder } } } });
+    for (const path of [join(runFolder, "main/private", conversation, "workspace"), join(homeFolder, "main/private", conversation)]) {
+      await fs.mkdir(path, { recursive: true });
+      await fs.writeFile(join(path, "data"), Buffer.alloc(4096, 1));
+    }
+    const limits = (bytes: number) => new Map([[execution, { bytes, chat: { cli: "claude", conversation } }]]);
+    expect((await disk.pickVictim([execution], undefined, undefined, limits(6000))).overLimit).toEqual([execution]);
+    expect((await disk.pickVictim([execution], undefined, undefined, limits(10_000))).overLimit).toEqual([]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
   }
 });

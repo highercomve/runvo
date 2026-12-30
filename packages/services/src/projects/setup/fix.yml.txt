@@ -142,6 +142,7 @@ __INSTALL__
     type: agent
     pick_from: __MODELS__
     timeout: 2h
+    knowledge: suggest
     prompt: |
       A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with the target branch. Read the repository instructions.
       Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
@@ -155,6 +156,7 @@ __INSTALL__
       Keep these paths untouched: __PROTECTED_PROMPT__. Keep the definition and tests intact. Leave changes uncommitted.
       Run the relevant project tests and name any checks you could not run.
       Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
+      If you learned something that a later run would get wrong again and that can't be read from the repository, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
 
       The validation:
       ${{ steps.fetch.output.report }}

@@ -10,6 +10,7 @@ import { createJournal, makeContainers, makeGate, makeImages, makeJournal, makeR
 import { serve } from "./socket";
 
 const DOCKER = "/var/run/docker.sock";
+const HELPER = "runvo-helper-test";
 const LABS = 4;
 const MOMENTS = ["before create", "after create", "before start", "after start", "after start", "before kill", "after kill", "any"];
 const KILLS = Number(process.env.KILLS ?? 40);
@@ -38,7 +39,8 @@ async function runnerProgram(folder: string, installation: string): Promise<void
 const [program, folderOfProgram, installationOfProgram] = (process.env.RUNVO_KILLED ?? "").split("|");
 if (program && folderOfProgram && installationOfProgram) await runnerProgram(folderOfProgram, installationOfProgram);
 else {
-  const image = (await run("docker", "image", "inspect", "-f", "{{index .RepoDigests 0}}", "debian:stable-slim")).trim();
+  // An image that was never in a registry may have no digest. The runner needs one; the relay below gives Docker the name instead.
+  const image = `${HELPER}@${(await run("docker", "image", "inspect", "-f", "{{.Id}}", HELPER)).trim()}`;
   const cleanUps: (() => Promise<unknown>)[] = [];
   afterAll(async () => {
     for (const cleanUp of cleanUps) await cleanUp();
@@ -59,7 +61,7 @@ async function lab(image: string, kills: number, cleanUps: (() => Promise<unknow
   const volume = `runvo-r5-${installation}`;
   const own = `label=${LABEL.installation}=${installation}`;
   const left = async () => (await run("docker", "ps", "-aq", "--no-trunc", "--filter", own, "--filter", `label=${LABEL.role}=execution`)).split("\n").filter(Boolean);
-  const inVolume = (script: string) => run("docker", "run", "--rm", "--network", "none", "--label", "runvo-test=R5", "-v", `${volume}:/out`, image, "sh", "-c", script);
+  const inVolume = (script: string) => run("docker", "run", "--rm", "--network", "none", "--user", "0:0", "--label", "runvo-test=R5", "-v", `${volume}:/out`, HELPER, "sh", "-c", script);
   let runner: Bun.Subprocess | undefined;
   let docker: Bun.Server<undefined> | undefined;
   cleanUps.push(async () => {
@@ -88,7 +90,7 @@ async function lab(image: string, kills: number, cleanUps: (() => Promise<unknow
     own.slice(6),
     "--label",
     `${LABEL.role}=service`,
-    image,
+    HELPER,
     "sleep",
     "900",
   );
@@ -105,7 +107,7 @@ async function lab(image: string, kills: number, cleanUps: (() => Promise<unknow
     idleTimeout: 0,
     async fetch(request) {
       const url = new URL(request.url);
-      const body = request.method === "POST" ? await request.text() : undefined;
+      const body = request.method === "POST" ? (await request.text()).replace(`"Image":"${image}"`, `"Image":"${HELPER}"`) : undefined;
       const started = /containers\/(\w+)\/start$/.exec(url.pathname)?.[1];
       if (started) starts.set(started, (starts.get(started) ?? 0) + 1);
       const matters = /(create|start|kill)$/.test(url.pathname) || request.method === "DELETE";
@@ -115,7 +117,7 @@ async function lab(image: string, kills: number, cleanUps: (() => Promise<unknow
       }
       const kind = url.pathname.split("/").at(-1);
       atRequest(`before ${kind}`);
-      const answer = await fetch(`http://docker${url.pathname}${url.search}`, {
+      const answer = await fetch(`http://docker${url.pathname.replace(image, HELPER)}${url.search}`, {
         unix: DOCKER,
         method: request.method,
         keepalive: false,

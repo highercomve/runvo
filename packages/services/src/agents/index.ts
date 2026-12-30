@@ -1,6 +1,7 @@
 import type { AgentView } from "@runvo/api";
 import { type AgentName, type LoginId, ok, refuse } from "@runvo/core";
 import type { ReadTx, Row, Tx } from "@runvo/ports";
+import { mainLogin, mainProvider } from "../chat/state";
 import type { Agents, Make } from "../interfaces";
 import { stopLearning } from "../knowledge/learner";
 import { agentLimit, apply, learningSlots, mark, readyLogin, workingWith } from "../runs/change";
@@ -34,11 +35,17 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       agent: login.agent,
       name: nameOf(login.agent),
       ...(login.account && { account: login.account }),
-      state: step === "accept" ? "other_account" : step === "asking" || step === "use" ? "checking" : readyLogin(tx, login.agent) ? "ready" : "signed_out",
+      state:
+        step === "accept" ? "other_account" : step === "asking" || step === "use" ? "checking" : (login.main ? login.folder && !login.expired : readyLogin(tx, login.agent)) ? "ready" : "signed_out",
       ...(login.signIn?.step === "accept" && { newAccount: login.signIn.account ?? "an unknown account", candidate: login.signIn.execution }),
       ...(login.problem && { problem: login.problem }),
-      slots: agentLimit(tx),
-      working: working.length + learningSlots(tx, login.agent),
+      slots: login.main ? 2 : agentLimit(tx),
+      working: login.main
+        ? tx
+            .table("conversations")
+            .find()
+            .filter(({ box }) => box?.login === login.id).length
+        : working.length + learningSlots(tx, login.agent),
       workingOn: working.map(({ run, step: name }) => ({ run, name: tx.table("runs").get(run)?.facts.compiled.pipeline.name ?? "", step: name })),
     };
   }
@@ -74,7 +81,7 @@ export const makeAgents: Make<Agents> = (ports, all) => {
   async function open(login: Row<"logins">): ReturnType<Agents["agent.sign_in"]> {
     if (!agents) return missing();
     const { loginCommand, hosts } = agents.facts(login.agent);
-    return openLoginTerminal({ store, backend }, login.id, { login: login.id, agent: login.agent, command: loginCommand, hosts: hosts.signIn }, (tx, signIn) => {
+    return openLoginTerminal({ store, backend }, login.id, { login: login.id, agent: login.agent, command: loginCommand, hosts: hosts.signIn, ...(login.main && { main: true }) }, (tx, signIn) => {
       // One that waited for "is this the right account?" is given up by signing in again.
       const before = tx.table("logins").get(login.id)?.signIn;
       if (before) dropSignIn(tx, clock, login.id, before);
@@ -123,14 +130,21 @@ export const makeAgents: Make<Agents> = (ports, all) => {
           return stopping;
         }),
 
+    mainViews: () =>
+      store.read((tx) =>
+        (agents?.list() ?? []).filter(mainProvider).map((agent) => {
+          const login = mainLogin(tx, agent);
+          return login ? view(tx, login) : { agent, name: nameOf(agent), state: "signed_out", slots: 2, working: 0, workingOn: [] };
+        }),
+      ),
     async "agent.list"() {
       const names = agents?.list() ?? [];
       const known = store.read((tx) => tx.table("logins").find());
-      if (names.some((agent) => !known.some((login) => login.agent === agent))) store.change((tx) => void names.map((agent) => ensureLogin(tx, clock, agent)));
+      if (names.some((agent) => !known.some((login) => login.agent === agent && !login.main))) store.change((tx) => void names.map((agent) => ensureLogin(tx, clock, agent)));
       return ok(
         store.read((tx) => {
           const logins = tx.table("logins").find();
-          return names.flatMap((agent) => logins.filter((login) => login.agent === agent)).map((login) => view(tx, login));
+          return names.flatMap((agent) => logins.filter((login) => login.agent === agent && !login.main)).map((login) => view(tx, login));
         }),
       );
     },
@@ -164,10 +178,10 @@ export const makeAgents: Make<Agents> = (ports, all) => {
       if (models && modelsAt !== undefined) return ok({ models, at: modelsAt });
       return refuse("unavailable", ready ? `${nameOf(login.agent)} didn't say which models it offers. Ask again.` : `Sign in to ${nameOf(login.agent)} first.`);
     },
-    async "agent.sign_in"(_who, { agent, login: id }) {
-      if (!agents?.list().includes(agent)) return missing();
+    async "agent.sign_in"(_who, { agent, login: id, main }) {
+      if ((main && !mainProvider(agent)) || !agents?.list().includes(agent)) return missing();
       if (all().system.standby()) return refuse("paused", STANDBY_REFUSAL);
-      const login = store.change((tx) => ensureLogin(tx, clock, agent));
+      const login = store.change((tx) => ensureLogin(tx, clock, agent, main));
       if (id && id !== login.id) return missing();
       const { signIn } = login;
       if (signIn?.step === "terminal") return ok({ terminal: signIn.execution });
@@ -205,8 +219,8 @@ export const makeAgents: Make<Agents> = (ports, all) => {
           usageFailedAt: undefined,
           usageAsk: usageAsk?.started ? usageAsk : undefined,
         });
-        stopSteps(tx, login);
-        if (folder !== undefined) removeFolder(tx, id, folder, [madeBy, asking, usageAsk?.started ? usageAsk.execution : undefined]);
+        if (!login.main) stopSteps(tx, login);
+        if (folder !== undefined) removeFolder(tx, id, folder, [madeBy, asking, usageAsk?.started ? usageAsk.execution : undefined], login.main);
         return ok(null);
       });
     },

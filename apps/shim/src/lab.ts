@@ -60,7 +60,15 @@ const shim = startShim({
   credentialFile: join(home, ".credentials.json"),
   mayCall: () => true,
   ...(process.env.LAB_SPOOL && { spoolLimit: Number(process.env.LAB_SPOOL) }),
-  waits: { overLimit: 700, callsOver: 3, pause: 1500, alive: 100, ...(process.env.LAB_SILENT && { ready: 500 }), ...(stalled && { checkpoint: 200 }) },
+  waits: {
+    overLimit: 700,
+    callsOver: 3,
+    pause: 1500,
+    alive: 100,
+    ...(process.env.LAB_IDLE && { idle: Number(process.env.LAB_IDLE) }),
+    ...(process.env.LAB_SILENT && { ready: 500 }),
+    ...(stalled && { checkpoint: 200 }),
+  },
 });
 process.on("SIGTERM", shim.stop);
 process.exit(await shim.code);

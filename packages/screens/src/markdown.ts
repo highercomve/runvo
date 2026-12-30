@@ -14,7 +14,7 @@ export type MarkdownBlock =
 export { safeHref };
 
 /** Parses inline Markdown without allowing raw HTML, remote images, or hidden/mismatched links. */
-export function parseInlineMarkdown(raw: string): InlinePart[] {
+export function parseInlineMarkdown(raw: string, webLinksOnly = false): InlinePart[] {
   const text = raw;
   const parts: InlinePart[] = [];
   let i = 0;
@@ -59,7 +59,7 @@ export function parseInlineMarkdown(raw: string): InlinePart[] {
           const rawLabel = text.slice(i + 1, closeBracket);
           const rawUrl = text.slice(closeBracket + 2, closeParen).trim();
           const shownUrl = showHiddenChars(rawUrl);
-          const url = shownUrl === rawUrl ? safeHref(rawUrl) : undefined;
+          const url = shownUrl === rawUrl && (!webLinksOnly || /^https?:\/\//i.test(rawUrl)) ? safeHref(rawUrl) : undefined;
           if (url) {
             flush();
             parts.push({ kind: "link", label: showHiddenChars(rawLabel) || url, href: url });
@@ -100,7 +100,7 @@ export function parseInlineMarkdown(raw: string): InlinePart[] {
 }
 
 /** Parses untrusted Markdown text into safe blocks (no raw HTML, no remote images, hidden chars visible). */
-export function parseSafeMarkdown(input: string): MarkdownBlock[] {
+export function parseSafeMarkdown(input: string, webLinksOnly = false): MarkdownBlock[] {
   const lines = input.replace(/\r\n/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
   let i = 0;
@@ -131,7 +131,7 @@ export function parseSafeMarkdown(input: string): MarkdownBlock[] {
     // Heading
     const heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
     if (heading) {
-      blocks.push({ kind: "heading", level: (heading[1] ?? "#").length, parts: parseInlineMarkdown(heading[2] ?? "") });
+      blocks.push({ kind: "heading", level: (heading[1] ?? "#").length, parts: parseInlineMarkdown(heading[2] ?? "", webLinksOnly) });
       i++;
       continue;
     }
@@ -143,7 +143,7 @@ export function parseSafeMarkdown(input: string): MarkdownBlock[] {
         quoteLines.push((lines[i] ?? "").trim().replace(/^>\s?/, ""));
         i++;
       }
-      blocks.push({ kind: "quote", parts: parseInlineMarkdown(quoteLines.join(" ")) });
+      blocks.push({ kind: "quote", parts: parseInlineMarkdown(quoteLines.join(" "), webLinksOnly) });
       continue;
     }
 
@@ -157,7 +157,7 @@ export function parseSafeMarkdown(input: string): MarkdownBlock[] {
         const current = (lines[i] ?? "").trim();
         const match = ordered ? /^\d+\.\s+(.*)$/.exec(current) : /^[-*]\s+(.*)$/.exec(current);
         if (!match) break;
-        items.push(parseInlineMarkdown(match[1] ?? ""));
+        items.push(parseInlineMarkdown(match[1] ?? "", webLinksOnly));
         i++;
       }
       blocks.push({ kind: "list", ordered, items });
@@ -173,7 +173,7 @@ export function parseSafeMarkdown(input: string): MarkdownBlock[] {
       paraLines.push(current);
       i++;
     }
-    blocks.push({ kind: "paragraph", parts: parseInlineMarkdown(paraLines.join("\n")) });
+    blocks.push({ kind: "paragraph", parts: parseInlineMarkdown(paraLines.join("\n"), webLinksOnly) });
   }
 
   return blocks;

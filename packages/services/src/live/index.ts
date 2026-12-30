@@ -10,12 +10,14 @@ const TOO_FAR = 1000;
 const BATCH = 100;
 
 const wantsRun = (topics: Topic[], run: RunId) => topics.some((topic) => topic === "overview" || ("run" in topic && topic.run === run));
+const ownChat = (who: Caller) => !who.key && "user" in who.actor && (who.entry === "app" || who.entry === "public_app");
 const wantsLog = (topics: Topic[], execution: ExecutionId) => topics.some((topic) => typeof topic === "object" && "log" in topic && topic.log === execution);
 
 /**
  * What the writers of events must keep to:
  * `changed` with `data.what`; `log` with `about.execution` and `data` `{ from, to }`, the positions of the new lines;
  * `activity` with `about.run` and `data` `{ attempt, row }`, the row in `activities`;
+ * `reply` with `data` `{ conversation, message, index }`, the part of the reply that changed;
  * every other event with `about.run` sends that run as it is now.
  */
 export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
@@ -28,7 +30,16 @@ export const makeLive: Make<Live> = ({ store, logs, clock }, all) => {
   async function eventOf(saved: SavedEvent, who: Caller, topics: Topic[]): Promise<LiveEvent | undefined> {
     const { number, about } = saved;
     const data = saved.data as { what?: Extract<LiveEvent, { is: "changed" }>["what"]; from?: number; to?: number; attempt?: string; row?: string } | null;
-    if (saved.is === "changed") return data?.what && { number, is: "changed", what: data.what };
+    if (saved.is === "changed") {
+      if (data?.what === "chat" && !ownChat(who)) return undefined;
+      return data?.what && { number, is: "changed", what: data.what };
+    }
+    if (saved.is === "reply") {
+      const { conversation: about, message, index } = saved.data as { conversation: string; message: string; index: number };
+      const conversation = topics.flatMap((topic) => (typeof topic === "object" && "conversation" in topic && topic.conversation === about ? [topic.conversation] : []))[0];
+      const part = conversation && ownChat(who) ? all().chat.reply(conversation, message, index) : undefined;
+      return conversation && part && { number, is: "reply", conversation, message, index, part };
+    }
     if (saved.is === "asks" && topics.includes("overview")) {
       if (who.key?.pipelines) return undefined;
       const open = store.read(

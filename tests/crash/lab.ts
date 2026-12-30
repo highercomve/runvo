@@ -11,7 +11,7 @@ import { createJournal } from "../../packages/runner/src";
 const repo = resolve(import.meta.dir, "../..");
 const DOCKER = "/var/run/docker.sock";
 const ATTACH = /^POST \/v1\.48\/containers\/([a-f0-9]{64})\/attach\?/;
-const HELPER = "runvo-helper-test";
+export const HELPER = "runvo-helper-test";
 const TEST_LABEL = "C1";
 
 export function slots(count: number) {
@@ -179,8 +179,8 @@ export class Lab {
     }
   }
   async openDocker() {
-    this.image = await docker("image", "inspect", "-f", "{{index .RepoDigests 0}}", "debian:stable-slim");
-    if (!/@sha256:[a-f0-9]{64}$/.test(this.image)) throw new Error("Local Debian image has no digest.");
+    // An image that was never in a registry may have no digest. The runner needs one, so the relay stands in for the registry.
+    this.image = `${HELPER}@${await docker("image", "inspect", "-f", "{{.Id}}", HELPER)}`;
     this.usesDocker = true;
     await this.create("volume", "create", ...this.labels, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${this.env.RUNVO_FILES_FOLDER}`, this.installation);
     this.relay = Bun.serve({
@@ -209,17 +209,18 @@ export class Lab {
   private async forward({ method, path, body }: Request) {
     if (method === "POST" && path.startsWith("/images/create?")) {
       const image = new URL(path, "http://docker").searchParams.get("fromImage");
-      return image === this.image || image === "debian:stable-slim" ? new Response("{}\n") : new Response("Pulling is disabled in C1.", { status: 403 });
+      return image === this.image || image === `${HELPER}:latest` ? new Response("{}\n") : new Response("Pulling is disabled in C1.", { status: 403 });
     }
     // The host address reader is outside these tests; no lab container uses the host network.
     if (body && JSON.parse(body).HostConfig?.NetworkMode === "host") return new Response("Host networking is disabled in C1.", { status: 403 });
-    const answer = await fetch(`http://docker/v1.48${path}`, {
+    const answer = await fetch(`http://docker/v1.48${path.replace(this.image, HELPER)}`, {
       unix: DOCKER,
       method,
-      body,
+      body: body?.replace(`"Image":"${this.image}"`, `"Image":"${HELPER}"`),
       headers: { "content-type": "application/json" },
       signal: AbortSignal.timeout(60_000),
     });
+    if (answer.ok && method === "GET" && path.startsWith(`/images/${HELPER}`)) return Response.json({ ...(await answer.json()), RepoDigests: [this.image] });
     if (answer.ok && method === "POST") {
       if (path.startsWith("/containers/create?")) {
         const execution = JSON.parse(body ?? "{}").Labels?.["runvo.execution"];
@@ -454,10 +455,12 @@ export class Lab {
         "--pull=never",
         "--network",
         "none",
+        "--user",
+        "0:0",
         ...this.labels,
         "--mount",
         `type=bind,src=${this.env.RUNVO_FILES_DIR},dst=/files`,
-        "debian:stable-slim",
+        HELPER,
         "sh",
         "-ec",
         "rm -rf -- /files/attempts/*/work /files/attempts/*/private-work",

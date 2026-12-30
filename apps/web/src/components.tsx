@@ -22,6 +22,7 @@ export const PauseContext = createContext<{
   locked?: string;
   standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };
   onOpenGoLive?: () => void;
+  onOpenChat?: () => void;
   onOpenInbox?: () => void;
   openAsks?: number;
   onOpenAgents?: () => void;
@@ -206,6 +207,7 @@ export function PageShell({
   breadcrumbs,
   offline = false,
   wide = false,
+  chat = false,
   children,
 }: {
   onHome: () => void;
@@ -213,6 +215,7 @@ export function PageShell({
   breadcrumbs?: ReactNode;
   offline?: boolean;
   wide?: boolean;
+  chat?: boolean;
   children: ReactNode;
 }) {
   const showOffline = useLasting(offline);
@@ -221,7 +224,7 @@ export function PageShell({
   const pauseText = formatPauseText(pause.paused, pause.stopping);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const hasMenuItems = Boolean(pause.onOpenAgents || right);
+  const hasMenuItems = Boolean(pause.onOpenAgents || pause.onOpenChat || right);
   useEffect(() => {
     if (!menuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -234,7 +237,7 @@ export function PageShell({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [menuOpen]);
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={chat ? "chat-shell flex flex-col" : "min-h-screen flex flex-col"}>
       <header className="sticky top-0 z-10 border-b" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
         <div className="px-3 sm:px-4 lg:px-6 h-14 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -263,6 +266,11 @@ export function PageShell({
               </button>
             ) : null}
             <div className="hidden sm:flex items-center gap-2">
+              {pause.onOpenChat ? (
+                <button type="button" className="btn text-sm min-h-[36px]" onClick={pause.onOpenChat}>
+                  Chat
+                </button>
+              ) : null}
               {pause.onOpenAgents ? (
                 <button type="button" className="btn text-sm min-h-[36px] inline-flex items-center" onClick={pause.onOpenAgents}>
                   Agents
@@ -306,6 +314,11 @@ export function PageShell({
               }
             }}
           >
+            {pause.onOpenChat ? (
+              <button type="button" className="btn text-sm min-h-11" onClick={pause.onOpenChat}>
+                Chat
+              </button>
+            ) : null}
             {pause.onOpenAgents ? (
               <button type="button" className="btn text-sm min-h-[44px]" onClick={() => pause.onOpenAgents?.()}>
                 Agents
@@ -369,7 +382,7 @@ export function PageShell({
           </div>
         ) : null}
       </header>
-      <main className={`flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>
+      <main className={chat ? "chat-main" : `flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>
         {breadcrumbs ? (
           <button type="button" onClick={onHome} className="sm:hidden -mt-4 mb-1 text-sm underline min-h-11 cursor-pointer">
             ‹ Overview

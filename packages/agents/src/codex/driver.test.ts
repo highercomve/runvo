@@ -239,3 +239,11 @@ test("the learner starts Codex with no command environment, file tools, MCP serv
   expect(params).toMatchObject({ dynamicTools: [], environments: [], config: { mcp_servers: {}, web_search: "disabled" } });
   await session.close();
 });
+
+test("Codex streams main-agent text and completes the same activity", async () => {
+  const { heard, turn, session } = await talk({ main: true, tools: undefined });
+  expect(await turn("stream reply")).toMatchObject({ how: "normal", text: "Partial reply" });
+  const replies = heard.flatMap((event) => (event.is === "activity" && event.activity.kind === "message" ? [event.activity] : []));
+  expect(replies).toEqual([expect.objectContaining({ status: "running", result: "Partial" }), expect.objectContaining({ id: replies[0]?.id, status: "done" })]);
+  await session.close();
+});
