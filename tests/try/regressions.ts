@@ -34,11 +34,12 @@ if (findings.length) {
     }
     for (const finding of findings) {
       const after = testRun(process.cwd(), changed, finding);
-      if (after.code !== 0 || !new RegExp(`^\\(pass\\) ${finding} `, "m").test(after.log)) {
+      // Counted, since Bun names the passed tests only for people, not for agents. Only tests of this finding run.
+      if (after.code !== 0 || !/^\s+[1-9]\d* pass$/m.test(after.log)) {
         throw Error(`${finding}: A new or updated regression test named "${finding} …" must pass with the repair.\n${after.log}`);
       }
       const before = testRun(baseline, changed, finding);
-      if (before.code !== 1 || !new RegExp(`^\\(fail\\) ${finding} `, "m").test(before.log) || !/^\s+0 pass$/m.test(before.log)) {
+      if (before.code !== 1 || !/^\s+[1-9]\d* fail$/m.test(before.log) || !/^\s+0 pass$/m.test(before.log)) {
         throw Error(`${finding}: The regression test must fail on joined before the repair.\n${before.log}`);
       }
     }
