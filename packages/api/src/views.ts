@@ -575,7 +575,7 @@ export interface Outputs {
   "notification.telegram_switch": null;
   "notification.telegram_remove": null;
   "notification.telegram_unlink": null;
-  "notification.telegram_test": { name: string };
+  "notification.telegram_test": { name: string /** A message went to the linked account. */; sent: boolean };
   "notification.status": { enabled: boolean; standby: boolean };
   "notification.prepare": { publicKey: string };
   "notification.enable": null;

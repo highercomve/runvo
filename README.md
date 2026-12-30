@@ -3,7 +3,7 @@
   <img alt="Runvo" src="brand/logo.svg" height="48">
 </picture>
 
-Runvo runs pipelines of scripts and AI agents on your own computer using Docker.
+Runvo is a software factory for your own computer: it runs pipelines of scripts and AI agents in Docker. See [one night with it](https://highercomve.github.io/runvo/).
 
 AI agents can work for hours, but somebody still has to watch them: they stop to ask, the computer restarts in the middle of a step, and the agent that wrote the code is the one saying that it works. Runvo sends the question to you, never runs a step twice by surprise, and lets another agent and real tests check the work.
 
@@ -302,7 +302,7 @@ When the agent asks a question, choose an answer or enter your own. Use number k
 
 **Secrets:** use the key beside the paperclip, or answer a **Secret request** card from Claude, Codex or Antigravity. Enter values in the protected fields and choose **Give it** or **No**. Chat can offer to move a detected token or password out of the message box.
 
-- **Use once here** gives the agent file paths for the current turn or the next one. The files live in container memory and expire when the turn ends, when you stop it, or after 15 minutes. Runvo masks known values in the output it records. A value the agent prints can reach its provider. The CLI session stays in container memory. After a turn with a temporary secret, the container closes. The next turn starts from Runvo’s masked conversation record.
+- **Use once here** gives the agent file paths for the current turn or the next one. The files live in container memory and expire when the turn ends, when you stop it, or after 15 minutes. Runvo masks known values in the output it records. A value the agent prints can reach its provider. After a turn with a temporary secret, the container closes and the agent’s own session is deleted. The next turn starts from Runvo’s masked conversation record.
 - **Save in Runvo** stores the value in the selected project's vault and tells the agent only the name. The card marks replacements. If there are several fields, the saved secret is a JSON object keyed by field name.
 - The agent waits up to five minutes. An open card expires after 24 hours. If a temporary answer is lost, the card says **Ask again**. Give answers in Runvo. Telegram, Slack and email cannot receive them.
 - To send these notices to a webhook, enable **Also for secret requests in Chat or the Inbox** on its address. The message gives a link to Runvo.

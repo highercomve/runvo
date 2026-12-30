@@ -80,7 +80,7 @@ function appServer() {
           return ok(null);
         }
         case "/api/notification.telegram_test":
-          return ok({ name: "runvo_test_bot" });
+          return ok({ name: "runvo_test_bot", sent: bot.account !== undefined });
         case "/api/notification.telegram_switch":
           bot = { ...bot, on: (await request.json()).input.on };
           changed();
@@ -325,11 +325,13 @@ for (const width of [360, 1400]) {
       expect(await panel.getByLabel("Replace bot token").inputValue()).toBe("");
       expect(await panel.getByRole("checkbox", { name: "Build project" }).isChecked()).toBe(true);
       await panel.getByRole("button", { name: "Test", exact: true }).press("Enter");
-      await panel.getByText("Connected to runvo_test_bot.").waitFor();
+      await panel.getByText("runvo_test_bot works, but no account is linked yet, so nothing is sent.").waitFor();
       await panel.getByRole("button", { name: "Get pairing code" }).press("Enter");
       await panel.getByText("fixture-code", { exact: true }).waitFor();
       app.paired();
       await panel.getByText("Linked to Sam (ID 7304).").waitFor();
+      await panel.getByRole("button", { name: "Test", exact: true }).press("Enter");
+      await panel.getByText("Sent a test message to your Telegram.").waitFor();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await panel.getByRole("button", { name: "Unlink" }).press("Enter");
       await panel.getByRole("button", { name: "Get pairing code" }).waitFor();
