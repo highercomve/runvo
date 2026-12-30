@@ -842,7 +842,7 @@ export function makeStepFiles(settings: RunnerSettings, startHelper: StartHelper
               return refuse("changed_meanwhile", "The step's private folders were already prepared.");
             }
             const results = join(base, "results");
-            const cliOnly = spec.ask !== undefined;
+            const cliOnly = spec.ask !== undefined || spec.kind === "main_agent";
             const mounts = cliOnly ? [] : [mount(results, resultsMount, !!spec.reuse)];
             const paths = [...privateTargets];
             const supplied = [resultsMount, stepWorkingDirectory, "/siblings", ...(spec.agent ? [SHIM_FOLDER] : []), ...paths];

@@ -26,7 +26,10 @@ export function checkAgentModel(tx: ReadTx, agents: Ports["agents"], step: Agent
   if (step.effort && !step.model) {
     return refuse("invalid", ref ? `Choose a model for the effort set in "${ref}". Edit the saved agent or choose another version.` : "Choose a model before setting effort.", at);
   }
-  const login = tx.table("logins").find({ agent: step.agent })[0];
+  const login = tx
+    .table("logins")
+    .find({ agent: step.agent })
+    .find((row) => !row.main);
   const offered = login && step.agent ? modelOffered(step, agents?.facts(step.agent).name ?? step.agent, login, "in the saved agent") : ok(null);
   return offered.ok
     ? offered

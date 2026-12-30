@@ -3,6 +3,7 @@ import type { Client, Loaded } from "@runvo/client";
 import { openAgents, showHiddenChars } from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
+import { MainAgentSection } from "./MainAgentSection";
 import { ModelListsSection } from "./ModelListsSection";
 import { useScreen } from "./useScreen";
 
@@ -170,6 +171,7 @@ export function AgentsPage({
         </div>
 
         {state?.problems && state.problems.length > 0 ? <ProblemsList problems={state.problems} /> : null}
+        <MainAgentSection client={client} openTerminal={onOpenTerminal} />
         {screen && state ? <ModelListsSection client={client} screen={screen} state={state} /> : null}
 
         {confirmSignOut ? (

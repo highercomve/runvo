@@ -61,6 +61,7 @@ export const launchSpec = z
   .strictObject({
     ...epoch.shape,
     execution,
+    conversation: id<"conversation">().optional(),
     /** The event that started the run (CONTRACTS 1, Start keys). */
     startKey: z.string().min(1),
     run: id<"run">().optional(),
@@ -129,7 +130,7 @@ export const launchSpec = z
   })
   .refine(
     (spec) =>
-      (spec.kind === "agent" || isolatedHelper(spec.kind)) === (spec.agent !== undefined) &&
+      (spec.kind === "agent" || spec.kind === "main_agent" || isolatedHelper(spec.kind)) === (spec.agent !== undefined) &&
       (spec.kind === "ask_cli" || (spec.kind === "account_check" && !spec.toolCheck)) === (spec.ask !== undefined),
     {
       message: "`agent` belongs to an agent step, `ask` to a question to a CLI.",
@@ -165,6 +166,38 @@ export const launchSpec = z
         : !spec.agent?.explainer && !spec.agent?.learner,
     { message: "The explainer may only use its input and a supported provider." },
   )
+  .refine(
+    (spec) => {
+      if (spec.kind !== "main_agent") return !spec.conversation && !spec.agent?.main && (!spec.login?.folder.startsWith("main/") || spec.kind === "ask_cli" || spec.kind === "account_check");
+      return (
+        !!spec.conversation &&
+        spec.owner === "main/" + spec.conversation &&
+        !!spec.agent?.main &&
+        (spec.agent.agent === "claude" || spec.agent.agent === "codex") &&
+        spec.agent.permissions === "allow" &&
+        !spec.agent.knowledge &&
+        !spec.agent.knowledgeNotes &&
+        !spec.agent.remember &&
+        !spec.agent.memoryIndex &&
+        !spec.agent.toolPath &&
+        spec.login?.folder.startsWith("main/login/") &&
+        spec.image === "agent" &&
+        spec.files.from === "none" &&
+        !spec.files.readOnly &&
+        !spec.files.goOnWith &&
+        !Object.keys(spec.files.siblings).length &&
+        !spec.run &&
+        !spec.attempt &&
+        !spec.skills &&
+        !spec.memories &&
+        !spec.secrets.length &&
+        !Object.keys(spec.env).length &&
+        !spec.script &&
+        spec.limits.seconds <= 1800
+      );
+    },
+    { message: "The main agent needs its own private workspace and login." },
+  )
   .refine((spec) => (spec.agent === undefined && spec.ask === undefined) || (spec.login !== undefined && spec.image !== "helper"), { message: "A CLI needs its login and its image." });
 export type LaunchSpec = z.infer<typeof launchSpec>;
 /** The only facts the engine uses. Container ids, folders and exit codes stay with the backend. */
@@ -189,7 +222,7 @@ export type ExecutionFacts = {
 
 /** A CLI with a terminal and its sign-in hosts, in a new empty login folder. It ends by itself after 15 minutes. */
 export const signInSpec = z.union([
-  z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()) }),
+  z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()), main: z.literal(true).optional() }),
   z
     .strictObject({ login, tool: toolName, host: toolHost.optional(), method: z.enum(["device", "token"]), definition: savedTool.optional() })
     .refine(({ tool, host, definition }) => (definition ? definition.id === tool && definition.enabled && !!definition.login && !host : builtInTool.safeParse(tool).success)),

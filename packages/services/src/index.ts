@@ -17,6 +17,7 @@ export * from "./triggers";
 
 import type { Ports } from "@runvo/ports";
 import { makeAgents } from "./agents";
+import { makeChat } from "./chat";
 import { makeConnections } from "./connections";
 import { makeDoor } from "./door";
 import { makeInbox } from "./inbox";
@@ -44,6 +45,7 @@ export function makeServices(ports: Ports): Services {
     runs: makeRuns(ports, all),
     inbox: makeInbox(ports, all),
     agents: makeAgents(ports, all),
+    chat: makeChat(ports, all),
     skills: makeSkills(ports, all),
     knowledge: makeKnowledge(ports, all),
     people: makePeople(ports, all),

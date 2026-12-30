@@ -1,5 +1,5 @@
 import type { ExecutionId, ModelChoice } from "@runvo/core";
-import { type Backend, explainerHosts, type ShimEvent } from "@runvo/ports";
+import { type Backend, explainerHosts, type ShimCommand, type ShimEvent } from "@runvo/ports";
 
 type Spec = Parameters<Backend["launch"]>[0];
 
@@ -46,10 +46,14 @@ export async function helperTurn(backend: Backend, id: ExecutionId, deadline?: n
 }
 
 export async function sendHelper(backend: Backend, id: ExecutionId, cursor: number, command: string, text: string, wanted: () => boolean) {
+  return sendAgentCommand(backend, id, cursor, { do: "message", id: command, text }, wanted);
+}
+
+export async function sendAgentCommand(backend: Backend, id: ExecutionId, cursor: number, command: ShimCommand, wanted: () => boolean) {
   const line = await backend.connect_shim(id);
   try {
     line.events(cursor);
-    if (wanted()) await line.send({ do: "message", id: command, text });
+    if (wanted()) return await line.send(command);
   } finally {
     line.close();
   }

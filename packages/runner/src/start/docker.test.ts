@@ -176,7 +176,7 @@ test("the template is closed, and refuses what this version can't do", () => {
   expect(names("http://10.0.0.2:3128")).toContain("https_proxy=http://10.0.0.2:3128");
   expect(names("http://10.0.0.2:3128")).toContain("HTTPS_PROXY=http://10.0.0.2:3128");
   expect(names("http://10.0.0.2:3128")).toContain("NODE_USE_ENV_PROXY=1");
-  expect(() => template(specOf("true", { kind: "main_agent" }), "net", [], {})).toThrow("isn't supported");
+  expect(() => template(specOf("true", { kind: "main_agent" }), "net", [], {})).toThrow("The main agent needs its own private workspace and login");
   expect(() => template(specOf("true", { tools: ["gh"] }), "net", [], {})).toThrow("tools");
 });
 test.concurrent("a helper container gives its output and leaves nothing", async () => {

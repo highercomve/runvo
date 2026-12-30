@@ -126,6 +126,7 @@ steps:
     type: agent
     pick_from: building
     timeout: 2h
+    knowledge: suggest
     prompt: |
       A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with today's main. Read CLAUDE.md and LAWS.md first.
       Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
@@ -137,6 +138,7 @@ steps:
       - Make the smallest change that repairs the point. If a rare case would need much new code, leave it out and say so in "unresolved".
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
       Never make a test weaker, and never change the definition, LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Do nothing beyond the points and their like. Don't commit.
+      If you learned something that a later run would get wrong again and that can't be read from the code or its texts, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
       Docker isn't available here: name the tests that you couldn't run.
       Run `bun run fix`, `bun run check` and the tests of the folders you changed, with TMPDIR=/dev/shm. Never write gigabytes to the disk.
 

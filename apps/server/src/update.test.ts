@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { LoginId } from "@runvo/core";
+import { id, type LoginId } from "@runvo/core";
 import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
 import { serveMaintenance, updateStatus } from "./update";
@@ -38,4 +38,39 @@ test("maintenance gives browsers a refreshing page and other callers a retryable
   } finally {
     maintenance.stop(true);
   }
+});
+
+test("an update names a chat that works, and doesn't wait for one that is idle", async () => {
+  const [store, clock, runner] = [fakeStore(), fakeClock(), fakeBackend()];
+  const services = makeServices({ store, clock, backend: runner, files: fakeFiles(), logs: fakeLogs(), agents: fakeAgents });
+  const conversation = id<"conversation">().parse(clock.newId());
+  const execution = id<"execution">().parse(clock.newId());
+  const login = id<"login">().parse(clock.newId());
+  const box = { id: execution, generation: 1, agent: "claude", login, folder: "f", model: "m", cursor: 0, turn: 1, idleAt: 0, ready: true } as const;
+  store.change((tx) => tx.table("conversations").add({ id: conversation, title: "Private title", request: "r", at: 0, box: { ...box, message: "one" } }));
+  await runner.launch({
+    owner: `main/${conversation}`,
+    conversation,
+    execution,
+    startKey: "k",
+    generation: 1,
+    epoch: 0,
+    kind: "main_agent",
+    image: "agent",
+    env: {},
+    secrets: [],
+    tools: [],
+    hosts: "any_public",
+    files: { from: "none", siblings: {} },
+    limits: { seconds: 1, memoryMb: 1, diskMb: 1, logMb: 1, cpu: 1 },
+  });
+  const status = () => updateStatus({ store, clock, backend: runner }, services, "status");
+  expect(await status()).toEqual(["Chat with the main agent"]);
+  expect(runner.executions.get(execution)?.facts.state).toBe("running");
+  store.change((tx) => {
+    const row = tx.table("conversations").get(conversation);
+    if (row) tx.table("conversations").replace(row, { ...row, box });
+  });
+  await status();
+  expect(runner.executions.get(execution)?.facts.state).toBe("over");
 });

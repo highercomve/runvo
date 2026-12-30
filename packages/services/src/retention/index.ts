@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type AttemptId, type Caller, canExpireRestartEarly, type ExecutionId, type FileId, ok, type RunId, refuse } from "@runvo/core";
 import type { Ports, ReadTx, Row, SpaceCleanup, Tx } from "@runvo/ports";
+import { ageChat } from "../chat/state";
 import { pruneOldSecrets } from "../connections";
 import { unfinished } from "../projects";
 import { apply } from "../runs/change";
@@ -307,6 +308,7 @@ export async function tidyUp(
     const { disk } = releasedFiles ? { disk: undefined } : await backend.usage().catch(() => ({ disk: undefined }));
     if (!releasedFiles) {
       endOld(store, clock, disk === "emergency");
+      store.change((tx) => ageChat(tx, clock));
       eachRun(store, syncPins);
     }
 
