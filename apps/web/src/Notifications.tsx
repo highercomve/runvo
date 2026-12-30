@@ -1,8 +1,14 @@
 import type { Client } from "@runvo/client";
 import { type Device, openNotifications } from "@runvo/screens";
+import { DesktopNotifications } from "./DesktopNotifications";
 import { useScreen } from "./useScreen";
 
 export function Notifications({ client, device }: { client: Client; device: Device }) {
+  const desktop = window.runvoDesktopNotifications;
+  return desktop ? <DesktopNotifications client={client} bridge={desktop} /> : <BrowserNotifications client={client} device={device} />;
+}
+
+function BrowserNotifications({ client, device }: { client: Client; device: Device }) {
   const { screen, state } = useScreen(() => openNotifications(client, device), [client, device]);
 
   return (

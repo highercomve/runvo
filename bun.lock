@@ -31,6 +31,9 @@
     },
     "apps/desktop": {
       "name": "@runvo/app-desktop",
+      "dependencies": {
+        "@runvo/client": "workspace:*",
+      },
     },
     "apps/proxy": {
       "name": "@runvo/app-proxy",

@@ -22,7 +22,7 @@ test("a second user, and their services, may do nothing from anywhere", () => {
 });
 
 test("the owner may use app actions and program requests require a key", () => {
-  const onlyPrograms: Action[] = ["pipeline.propose", "secret.request", "secret.request_status"];
+  const onlyPrograms: Action[] = ["pipeline.propose", "secret.request", "secret.request_status", "notification.desktop_read"];
   for (const action of actions) expect(can(me("app"), action)).toBe(onlyPrograms.includes(action) ? "no" : "yes");
 });
 
@@ -107,4 +107,12 @@ test("only the owner in the app may fix a failure, explain it or stop an explana
 test("the versions are for the owner in the app and for a key that may read, never at the public address", () => {
   expect(entries.filter((entry) => can(me(entry), "system.about") !== "no")).toEqual(["app", "cli"]);
   expect(can(agent, "system.about")).toBe("no");
+});
+
+test("the desktop notification key authorizes exactly one read", () => {
+  const desk: Caller = { ...me("cli"), key: { id: "desktop", name: "Runvo desktop notifications", may: "desktop_notifications", projects: "all" } };
+  expect(actions.filter((action) => can(desk, action) !== "no")).toEqual(["notification.desktop_read"]);
+  for (const may of ["read", "read_and_run", "use_everything"] as const) {
+    expect(can({ ...me("cli"), key: { id: "program", name: "Program", may, projects: "all" } }, "notification.desktop_read")).toBe("no");
+  }
 });

@@ -160,6 +160,9 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "notification.enable": { device: id, endpoint: "https://fcm.googleapis.com/push", p256dh: "A".repeat(87), auth: "A".repeat(22) },
   "notification.disable": { device: id },
   "notification.test": { device: id },
+  "notification.desktop_status": { id },
+  "notification.desktop_switch": { id, on: false },
+  "notification.desktop_read": {},
   "person.set_up": { code: "c", name: "n", password: "a long password" },
   "person.me": {},
   "person.sign_in": { password: "p" },
@@ -625,4 +628,18 @@ test("repeating a confirmed deletion still returns its first answer after the ro
   expect(store.read((tx) => tx.table("skills").get(id))).toBeUndefined();
   expect(await door.handle(key, "skill.delete", { id }, request(1))).toEqual(first);
   expect(audit().filter(({ action, allowed }) => action === "skill.delete" && allowed)).toHaveLength(1);
+});
+
+test("a desktop notification key is refused for every other operation through the Door", async () => {
+  const { door, visitor, owner } = await start();
+  const app = visitor(owner);
+  const desktop: Visitor = {
+    ...app,
+    session: undefined,
+    caller: { actor: { user: owner }, entry: "cli", key: { id, name: "Runvo desktop notifications", may: "desktop_notifications", projects: "all" } },
+  };
+  for (const action of Object.keys(good) as Action[]) {
+    if (action !== "notification.desktop_read") expect(code(await door.handle(desktop, action, good[action], request(1))), action).toBe("not_allowed");
+  }
+  expect(code(await door.handle({ ...app, session: undefined }, "notification.desktop_switch", good["notification.desktop_switch"], request(2)))).toBe("not_allowed");
 });

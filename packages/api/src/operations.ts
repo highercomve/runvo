@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { connectionPreparation, inputs, keyPreparation, operationChange, operationDescription, operationRead, operationSearch, programSettings, programTriggerSave, secretPreparation } from "./inputs";
 
 export function isOperation(value: string): value is Action {
-  return Object.hasOwn(operationCatalog, value);
+  return !value.startsWith("notification.desktop_") && Object.hasOwn(operationCatalog, value);
 }
 
 const areas: Record<string, string> = {
