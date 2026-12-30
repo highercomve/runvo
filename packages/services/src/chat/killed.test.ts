@@ -251,3 +251,39 @@ test("Send now saved before a crash: the old turn ends, and the messages go on i
   expect(heard).toEqual(["hold", "two", "one"]);
   await engine.stop();
 });
+
+const switchCrashes: typeof crashes = [...crashes, ["server.chat_checkpoint_sent", "answered"], ["server.chat_session_saved", "answered"]];
+test.each(switchCrashes)("a provider switch recovers at %s without handing the same request twice", async (point, outcome) => {
+  const w = await chatWorld((heard) => (point === "server.chat_sent" && heard.at(-1)?.endsWith("Switch to Gemini") ? { holds: true } : { says: "Done" }));
+  await w.login("agy");
+  await w.login("claude");
+  const id = await w.create();
+  await w.send(id, "Started in Claude");
+  expect(await w.pass(100, () => w.states(id)[0] === "answered")).toBe(true);
+  let killed = false;
+  onPoint((at) => {
+    if (killed || at !== point) return;
+    killed = true;
+    if (at === "server.chat_sent") w.cli.goOn();
+    void w.engine.stop();
+    throw new Error("power lost");
+  });
+  try {
+    value(await w.chat["chat.send"](who, { to: id, choice: { agent: "agy", model: "offered" }, text: "Switch to Gemini" }, request("switch")));
+    expect(await w.pass(150, () => killed, w.checkpoint)).toBe(true);
+  } finally {
+    onPoint(() => {});
+    await w.engine.stop();
+  }
+  const after = w.live();
+  await after.services.runs.reconcile();
+  const engine = after.services.runs.work();
+  value(await after.services.chat["chat.send"](who, { to: id, choice: { agent: "claude", model: "offered" }, text: "Back to Claude" }, request("return")));
+  expect(await w.pass(240, () => w.states(id)[2] === "answered", w.checkpoint)).toBe(true);
+  expect(w.states(id)).toEqual(["answered", outcome, "answered"]);
+  expect(w.boxes().at(-1)?.spec.agent?.session).toBe(w.boxes()[0]?.spec.agent?.session ?? [...w.cli.conversations.keys()][0]);
+  const heard = [...w.cli.conversations.values()].flat();
+  expect(heard.filter((text) => text.endsWith("Switch to Gemini"))).toHaveLength(point === "server.chat_turn_saved" || point === "server.chat_launch_saved" ? 0 : 1);
+  expect(heard.filter((text) => text.endsWith("Back to Claude"))).toHaveLength(1);
+  await engine.stop();
+});

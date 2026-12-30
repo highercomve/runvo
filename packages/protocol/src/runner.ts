@@ -198,9 +198,9 @@ export const launchSpec = z
       if (spec.kind !== "main_agent") return !spec.conversation && !spec.agent?.main && (!spec.login?.folder.startsWith("main/") || spec.kind === "ask_cli" || spec.kind === "account_check");
       return (
         !!spec.conversation &&
-        spec.owner === "main/" + spec.conversation &&
+        spec.owner === `main/${spec.conversation}` &&
         !!spec.agent?.main &&
-        (spec.agent.agent === "claude" || spec.agent.agent === "codex") &&
+        (spec.agent.agent === "claude" || spec.agent.agent === "codex" || (spec.agent.agent === "agy" && spec.hosts === "any_public" && !spec.agent.noProviderWebSearch)) &&
         spec.agent.permissions === "allow" &&
         !spec.agent.knowledge &&
         !spec.agent.knowledgeNotes &&

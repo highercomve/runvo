@@ -384,3 +384,32 @@ test("the first prompt of a resumed agy session carries the new index once", asy
   expect(next.noted("prompts").slice(1)).toEqual(["[message two]\n\nNew index\n\nsay Two", "[message three]\n\nsay Three"]);
   await next.session.close();
 });
+
+test("main chat streams Antigravity answers from the safe start folder without an MCP server", async () => {
+  const t = await talk({ main: true, tools: undefined });
+  const ended = await t.turn("say Hello");
+  expect(t.started[0]).toMatchObject({ command: ["agy", "acp"], cwd: "/opt/runvo/start" });
+  expect(t.shown()).toContainEqual(expect.objectContaining({ kind: "message", status: "running" }));
+  expect(ended.how).toBe("normal");
+  await t.session.close();
+});
+
+test("main chat coalesces long answers and keeps streaming past 32 KB", async () => {
+  const t = await talk({ main: true, tools: undefined });
+  const answer = "abcdefghij".repeat(10_000);
+  expect(await t.turn(`stream ${answer}`)).toMatchObject({ how: "normal", text: answer });
+  const partials = t.shown().flatMap(({ kind, status, result }) => (kind === "message" && status === "running" && typeof result === "string" ? [result] : []));
+  expect(partials.length).toBeLessThan(10);
+  expect(partials.some((text) => text.length > 32_768)).toBe(true);
+  expect(partials.every((text) => answer.startsWith(text))).toBe(true);
+  await t.session.close();
+});
+
+test("main chat runs Antigravity's own commands without asking, as with the other agents", async () => {
+  const t = await talk({ main: true, permissions: "allow", tools: undefined });
+  const output = join(t.home, "made");
+  await t.turn(`run touch ${output}`);
+  expect(existsSync(output)).toBe(true);
+  expect(t.shown().some(({ kind }) => kind === "permission")).toBe(false);
+  await t.session.close();
+});

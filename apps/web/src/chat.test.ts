@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { expect as browser, chromium, type Page } from "@playwright/test";
-import type { ChatFile, ChatModel, Message } from "@runvo/api";
-import type { FileId } from "@runvo/core";
+import type { ChatFile, ChatModel, ChatPreference, MainAgentLogin, Message } from "@runvo/api";
+import { type FileId, id } from "@runvo/core";
 
 const dist = join(import.meta.dir, "../dist");
 const first = "01900000-0000-7000-8000-000000000001";
-const login = "01900000-0000-7000-8000-000000000002";
+const login = id<"login">().parse("01900000-0000-7000-8000-000000000002");
 const title = "A private conversation";
 const at = Date.now();
 const mime = (path: string) => (path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html");
@@ -26,12 +26,14 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
   let messages: Message[] = [];
   let sentToMain = false;
   const thread = { id: first, title, kind: "normal" };
+  const older = Array.from({ length: 10 }, (_, index) => ({ ...thread, id: `previous-${index}`, title: `Previous chat ${index}`, at }));
+  const defaultModel = { agent: "claude", model: "cli-model", effort: "deep", name: "Offered model" };
   const settings = () => ({
     agents: [
       { login, agent: "claude", name: "Claude Code", state: ready ? "ready" : "signed_out", slots: 2, working: 0, workingOn: [] },
       { agent: "codex", name: "Codex", state: "signed_out", slots: 2, working: 0, workingOn: [] },
     ],
-    ...(chosen && { choice: { agent: "claude", model: "cli-model", effort: "deep" } }),
+    ...(chosen && { choice: defaultModel, model: defaultModel }),
   });
   const open = () => ({
     ...thread,
@@ -94,8 +96,8 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
       }
       if (url.pathname.startsWith("/api/")) {
-        const body: { input?: { text?: string; main?: boolean; message?: string; action?: string; model?: string } } = req.method === "POST" ? await req.json() : {};
-        const input = body.input;
+        const body: { input?: { text?: string; main?: boolean; message?: string; action?: string; model?: string; search?: string } } = req.method === "POST" ? await req.json() : {};
+        const input: typeof body.input = body.input ?? JSON.parse(url.searchParams.get("input") ?? "{}");
         switch (url.pathname.slice(5)) {
           case "system.status":
             return ok({ version: "1", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
@@ -112,6 +114,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
           case "agent.sign_in":
             sentToMain = input?.main === true;
             ready = true;
+            chosen = true;
             changed("agents");
             return ok({ terminal: login });
           case "agent.choices":
@@ -125,7 +128,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
             changed();
             return ok(open());
           case "chat.list":
-            return ok({ items: opened ? [thread] : [] });
+            return ok({ items: (opened && messages.length ? [...older, thread] : older).filter(({ title }) => !input?.search || title.toLowerCase().includes(input.search.toLowerCase())) });
           case "chat.get":
             return ok(open());
           case "chat.send": {
@@ -179,27 +182,37 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         if (width < 640) await page.getByRole("button", { name: "Menu", exact: true }).click();
         await page.getByRole("button", { name: "Chat", exact: true }).click();
         await browser(page.getByRole("heading", { name: "Chat", exact: true })).toBeVisible();
-        await page.getByRole("button", { name: "Open Agents" }).click();
-        const panel = page.getByRole("region", { name: "Main agent" });
-        await panel.getByRole("combobox", { name: "Agent", exact: true }).selectOption("claude");
-        await panel.getByRole("button", { name: "Sign in for Chat" }).click();
-        await page.waitForURL("**/agents/sign-in/**");
-        expect(sentToMain).toBe(true);
-        await page.goto(new URL("/agents", server.url).href);
-        await panel.getByRole("combobox", { name: "Agent", exact: true }).selectOption("claude");
-        await panel.getByLabel("Model", { exact: true }).selectOption("cli-model");
-        await panel.getByLabel("Effort", { exact: true }).selectOption("deep");
-        await panel.getByRole("button", { name: "Save main agent" }).click();
-        await browser(panel.getByText(/Selected for Chat/)).toBeVisible();
-        if (width < 640) await page.getByRole("button", { name: "Menu", exact: true }).click();
-        await page.getByRole("button", { name: "Chat", exact: true }).click();
-        const newChat = page.getByRole("button", { name: "New conversation" });
-        await browser(newChat).toBeEnabled();
-        await newChat.press("Enter");
+        await browser(page.getByRole("heading", { name: "What are we working on?" })).toBeVisible();
+        await page.keyboard.press("Control+Shift+O");
+        expect(opened).toBe(false);
         const field = page.getByRole("textbox", { name: "Message the main agent" });
+        await page.getByRole("button", { name: "Explain what this error means…" }).press("Enter");
+        await browser(field).toHaveValue("Explain what this error means: ");
+        expect(opened).toBe(false);
+        await browser(page.getByRole("region", { name: "Examples" })).toHaveCount(0);
+        await page.getByRole("button", { name: "Connect Claude", exact: true }).press("Enter");
+        await browser(page.getByRole("dialog", { name: "Connect Claude", exact: true })).toBeVisible();
+        expect(sentToMain).toBe(true);
+        expect(new URL(page.url()).pathname).toBe("/chat");
+        await page.keyboard.press("Escape");
+        await browser(field).toHaveValue("Explain what this error means: ");
+        await browser(page.getByText("Connected", { exact: true })).toBeVisible();
+        if (width < 640) await page.getByRole("button", { name: "Conversations", exact: true }).click();
+        const search = page.getByRole("textbox", { name: "Search conversations" });
+        await search.click();
+        await search.pressSequentially("Previous chat 9");
+        await browser(page.getByRole("button", { name: /Previous chat 9/ })).toBeVisible();
+        await browser(page.getByRole("button", { name: /Previous chat 8/ })).toHaveCount(0);
+        await browser(search).toBeFocused();
+        await search.clear();
+        await browser(page.getByRole("button", { name: /Previous chat 8/ })).toBeVisible();
+        await page.keyboard.press("Control+k");
+        await browser(search).toBeFocused();
+        await page.keyboard.press("Escape");
         await field.fill("A question");
         await field.press("Enter");
-        await browser(page.getByText("A question", { exact: true })).toBeVisible();
+        await page.waitForURL("**/chat?conversation=*");
+        await browser(page.getByRole("region", { name: "Messages" }).getByText("A question", { exact: true })).toBeVisible();
         await field.fill("Next question");
         paused = true;
         await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -243,7 +256,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         await browser(log.getByText("Next question", { exact: true })).toHaveCount(0);
         await page.getByRole("button", { name: "Delete", exact: true }).click();
         await page.getByRole("button", { name: "Delete conversation", exact: true }).click();
-        await browser(page.getByText("Open a conversation or start a new one.")).toBeVisible();
+        await browser(page.getByRole("heading", { name: "What are we working on?" })).toBeVisible();
       } finally {
         await context.close();
       }
@@ -267,6 +280,7 @@ function chatServer() {
   const models = [
     { id: "opus", name: "Opus 5.6", efforts: ["medium", "high"] },
     { id: "sonnet", name: "Sonnet 5.6", efforts: ["medium"] },
+    { id: "plain", name: "Plain Model" },
   ];
   const state: { messages: Message[]; title: string; model: ChatModel } = { messages: [], title: "Plans", model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" } };
   const changed = (what = "chat") => {
@@ -285,9 +299,10 @@ function chatServer() {
     model: state.model,
     unsent: [...stored.values()].flatMap(({ file, sent, bytes }) => (sent || (!bytes.length && file.size) ? [] : [file])),
   });
-  const agents = [
-    { login, agent: "claude", name: "Claude Code", state: "ready", slots: 2, working: 0, workingOn: [] },
-    { agent: "codex", name: "Codex", state: "signed_out", slots: 2, working: 0, workingOn: [] },
+  const preferences: Record<string, ChatPreference> = {};
+  const agents: MainAgentLogin[] = [
+    { login, agent: "claude", name: "Claude Code", state: "ready", slots: 2, working: 0, workingOn: [], windows: [{ name: "Weekly", used: 62, resetsAt: at + 3_600_000, counts: "all" }] },
+    { agent: "codex", name: "Codex", state: "signed_out", slots: 2, working: 0, workingOn: [], problem: "Nobody signed in. Open the sign-in again." },
   ];
   const answer = (action: string, input: Record<string, unknown>) => {
     switch (action) {
@@ -302,12 +317,21 @@ function chatServer() {
       case "chat.get":
         return ok(open());
       case "chat.settings":
-        return ok({ agents, choice: { agent: "claude", model: "opus", effort: "medium" } });
+        return ok({ agents, preferences, choice: { agent: "claude", model: "opus", effort: "medium" } });
+      case "agent.refresh_usage":
+        return ok(null);
+      case "chat.preference": {
+        const choice = input.choice as ChatModel;
+        const key = JSON.stringify([choice.agent, choice.model]);
+        preferences[key] = typeof input.favorite === "boolean" ? { ...preferences[key], favorite: input.favorite } : { ...preferences[key], effort: choice.effort };
+        changed("agents");
+        return ok(null);
+      }
       case "agent.choices":
         return ok({ models, at });
       case "chat.choose": {
         const choice = input.choice as ChatModel;
-        state.model = { ...choice, name: models.find(({ id }) => id === choice.model)?.name ?? "" };
+        state.model = { ...choice, name: models.find(({ id }) => id === choice.model)?.name ?? agents.find(({ agent }) => agent === choice.agent)?.defaultModel?.name ?? "" };
         changed();
         return ok(null);
       }
@@ -398,7 +422,7 @@ function chatServer() {
     },
   });
   const inputs = (action: string) => calls.filter((call) => call.action === action).map(({ input }) => input);
-  return { server, steer, state, inputs, url: new URL(`/chat?conversation=${first}`, server.url).href };
+  return { server, steer, state, agents, inputs, url: new URL(`/chat?conversation=${first}`, server.url).href };
 }
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -518,26 +542,44 @@ test(
       await field.fill("one");
       await field.press("Enter");
       const model = page.getByRole("button", { name: /^Model: / });
-      await browser(model).toHaveText("Opus 5.6 Medium");
+      await browser(model).toHaveAccessibleName("Model: Opus 5.6 Medium");
+      await browser(page.getByText("62%")).toBeVisible();
       await model.press("Enter");
       const menu = page.getByRole("dialog", { name: "Model" });
-      await browser(menu.getByRole("button", { name: "Opus 5.6" })).toHaveAttribute("aria-pressed", "true");
-      await browser(menu.getByRole("button", { name: "Sign in to Codex" })).toBeVisible();
+      await browser(menu.getByText(/Weekly: 62% used\. Resets/)).toBeVisible();
+      await browser(menu.getByRole("button", { name: "Opus 5.6", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await browser(menu.getByRole("textbox", { name: "Search models" })).toBeFocused();
+      await menu.getByRole("button", { name: "Codex", exact: true }).press("Enter");
+      await browser(menu.getByRole("button", { name: "Connect Codex" })).toBeVisible();
+      await browser(menu.getByText("Nobody signed in. Open the sign-in again.")).toBeVisible();
+      await menu.getByRole("textbox", { name: "Search models" }).fill("Sonnet");
       const box = await menu.boundingBox();
       expect(box?.x).toBeGreaterThanOrEqual(0);
       expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(360);
-      await menu.getByRole("button", { name: "Sonnet 5.6" }).press("Enter");
-      await browser(model).toHaveText("Sonnet 5.6 Medium");
-      await browser(menu.getByRole("button", { name: "Use for new conversations" })).toBeEnabled();
+      await page.keyboard.press("Control+1");
+      await browser(model).toHaveAccessibleName("Model: Sonnet 5.6");
+      await menu.getByRole("textbox", { name: "Search models" }).press("Tab");
+      await browser(menu.getByRole("button", { name: "CLI default" })).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await browser(model).toHaveAccessibleName("Model: Sonnet 5.6 Medium");
+      const favorite = menu.getByRole("button", { name: "Favourite Sonnet 5.6" });
+      await favorite.press("Enter");
+      await browser(favorite).toHaveAttribute("aria-pressed", "true");
+      await menu.getByRole("button", { name: "Favourites", exact: true }).press("Enter");
+      await browser(menu.getByRole("button", { name: "Sonnet 5.6", exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
       await browser(menu).toHaveCount(0);
       await browser(model).toBeFocused();
       const log = page.getByRole("region", { name: "Messages" });
-      await browser(log.getByText("Now Sonnet 5.6 Medium")).toBeVisible();
+      await browser(log.getByText("Now Sonnet 5.6 Medium")).toHaveCount(0);
       await field.fill("two");
       await field.press("Enter");
       await browser(log.locator(".chat-transcript > *")).toHaveText(["one", "Now Sonnet 5.6 Medium", "two"]);
-      expect(world.inputs("chat.choose")).toEqual([{ id: first, choice: { agent: "claude", model: "sonnet", effort: "medium" } }]);
+      expect(world.inputs("chat.choose")).toEqual([
+        { id: first, choice: { agent: "claude", model: "sonnet" } },
+        { id: first, choice: { agent: "claude", model: "sonnet", effort: "medium" } },
+      ]);
     }),
   60_000,
 );
@@ -606,7 +648,7 @@ test(
   "the field grows to 40 % of the height, a long pasted text can become a file, and the title can be changed",
   () =>
     withChat(1200, async (page, world) => {
-      await browser(page.getByRole("button", { name: "Conversations" })).toBeHidden();
+      await browser(page.getByRole("button", { name: "Conversations" })).toBeVisible();
       const field = page.getByRole("textbox", { name: "Message the main agent" });
       const height = async () => (await field.boundingBox())?.height ?? 0;
       const small = await height();
@@ -681,5 +723,56 @@ test(
       },
       { hasTouch: true, isMobile: true },
     ),
+  60_000,
+);
+
+test("Gemini is offered after a usage limit, and choosing it keeps the next message in the box", () =>
+  withChat(360, async (page, world) => {
+    const until = Date.now() + 10_000_000;
+    world.agents.push({
+      agent: "agy",
+      name: "Antigravity",
+      state: "ready",
+      account: "owner@example.com",
+      slots: 1,
+      working: 0,
+      defaultModel: { agent: "agy", model: "gemini-one", name: "Gemini One" },
+    });
+    const claude = world.agents[0];
+    if (claude) claude.windows = [{ name: "Week", counts: "all", used: 100, resetsAt: until }];
+    world.state.messages = [{ id: "quota", at, from: "person", via: "app", state: "failed", parts: [{ is: "text", markdown: "A question" }], quota: { until }, model: world.state.model }];
+    await page.reload();
+    const model = page.getByRole("button", { name: /^Model:/ });
+    await browser(model).toHaveAccessibleName("Model: Opus 5.6 Medium");
+    await browser(page.getByText("100%")).toBeVisible();
+    expect(world.inputs("chat.choose")).toEqual([]);
+    const field = page.getByRole("textbox", { name: "Message the main agent" });
+    await field.fill("Next thought");
+    await page.getByRole("button", { name: "Use Gemini (Antigravity)", exact: true }).press("Enter");
+    await browser(model).toHaveAccessibleName("Model: Gemini One");
+    await browser(field).toHaveValue("Next thought");
+    expect(world.inputs("chat.send")).toEqual([]);
+  }));
+
+test(
+  "empty model search keeps the selected model and Tab skips empty reasoning",
+  () =>
+    withChat(1400, async (page, world) => {
+      world.state.model = { agent: "claude", model: "plain", name: "Plain Model" };
+      await page.reload();
+      const model = page.getByRole("button", { name: "Model: Plain Model" });
+      await model.press("Enter");
+      const menu = page.getByRole("dialog", { name: "Model" });
+      await browser(menu.getByRole("button", { name: "Plain Model", exact: true })).toBeVisible();
+      const search = menu.getByRole("textbox", { name: "Search models" });
+      await search.press("Enter");
+      expect(world.inputs("chat.choose")).toEqual([]);
+      await search.press("Tab");
+      await browser(menu.getByRole("button", { name: "Favourites" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await browser(search).toBeFocused();
+      await page.keyboard.press("Escape");
+      await browser(model).toBeFocused();
+    }),
   60_000,
 );

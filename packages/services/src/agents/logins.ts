@@ -262,7 +262,7 @@ export function makeLoginJobs({ store, backend, clock, agents }: Ports, all: () 
         expired: undefined,
         problem: undefined,
         asking: undefined,
-        ...(row.main && { models: undefined, modelsAt: undefined }),
+        ...(row.main && { models: undefined, modelsAt: undefined, connectedAt: folder && !row.expired ? (row.connectedAt ?? 0) : clock.now() }),
         ...((account === undefined || previous !== account) && { usage: undefined, usageFailedAt: undefined }),
       });
       askModels(tx, id);

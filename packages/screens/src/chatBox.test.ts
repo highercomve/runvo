@@ -38,22 +38,24 @@ function world() {
   const uploads: { file: FileId; bytes: unknown; sent(bytes: number): void; end(answer: Result<ChatFile>): void; stopped: boolean }[] = [];
   let files = 0;
   let made = 0;
+  let drafts = 0;
   const sent: { input: Operations["chat.send"]["in"]; request?: string }[] = [];
   const answers = {
     send: (): Promise<Result<Message>> => Promise.resolve(ok(say())),
+    get: (to: ConversationId): Result<OpenConversation> => ok({ ...structuredClone(conversation), id: to }),
     pending: (): Result<null> => ok(null),
     choose: (): Result<null> => ok(null),
     models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "medium"] }],
   };
   const client = fakeClient({
-    "chat.get": () => ok(structuredClone(conversation)),
-    "chat.settings": () => ok(settings),
+    "chat.get": ({ id }) => answers.get(id),
+    "chat.open": () => ok({ ...conversation, id: sampleId<"conversation">(20 + ++drafts) }),
+    "chat.settings": () => ok({ ...settings, model: opus }),
     "system.status": () => ok({ version: "1", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true }),
     "agent.choices": () => ok({ models: answers.models, at: 1 }),
     "chat.upload": ({ name, size }) => ok({ id: sampleId<"file">(100 + ++files) as FileId, name, size }),
     "chat.drop_file": () => ok(null),
     "chat.choose": () => answers.choose(),
-    "chat.configure": () => ok(null),
     "chat.stop_turn": () => ok(null),
     "chat.pending": () => answers.pending(),
     "agent.sign_in": () => ok({ terminal: "terminal" }),
@@ -80,8 +82,9 @@ function world() {
       };
     },
   };
-  const page = () =>
-    openChatBox({ ...client, call, transfers }, id, {
+  const compose = (to: ConversationId | undefined, opened?: (to: ConversationId) => void) =>
+    openChatBox({ ...client, call, transfers }, to, {
+      opened,
       remember: { get: (name) => kept.get(name), set: (name, value) => void kept.set(name, value) },
       newId: () => `id-${++made}`,
     });
@@ -100,7 +103,7 @@ function world() {
   };
   const asked = (action: string) => client.asked.filter((one) => one.action === action).map(({ input }) => input);
   const requestsOf = (action: string) => requests.filter((one) => one.action === action).map(({ request }) => request);
-  return { conversation, settings, kept, uploads, sent, answers, page, arrive, tell, asked, requests: requestsOf };
+  return { conversation, settings, kept, uploads, sent, answers, page: () => compose(id), compose, arrive, tell, asked, requests: requestsOf };
 }
 
 test("text and files are kept for the conversation in this browser, and what the server lost is named", async () => {
@@ -125,7 +128,7 @@ test("text and files are kept for the conversation in this browser, and what the
   for (const { key, state } of second.now().files) if (state === "failed") second.drop(key);
   expect(second.now().canSend).toBe(true);
   await second.send();
-  expect(w.sent.at(-1)?.input).toEqual({ to: id, text: "a draft", files: [w.uploads[0]?.file as FileId] });
+  expect(w.sent.at(-1)?.input).toMatchObject({ to: id, text: "a draft", files: [w.uploads[0]?.file as FileId] });
   expect([second.now().text, second.now().files, [...w.kept.values()]]).toEqual(["", [], [""]]);
 });
 
@@ -355,11 +358,10 @@ test("quick presses in the menu build on each other, not on what the server said
   box.openMenu(true);
   await tick();
   const first = box.choose({ agent: "claude", model: "sonnet" });
-  expect(box.now()).toMatchObject({ model: { model: "sonnet", name: "Sonnet 5.6" }, menu: { efforts: ["low", "high"], saved: false } });
+  expect(box.now()).toMatchObject({ model: { model: "sonnet", name: "Sonnet 5.6" }, menu: { efforts: ["low", "high"] } });
   const second = box.choose({ agent: "claude", model: box.now().model?.model ?? "", effort: "high" });
-  await Promise.all([first, second, box.keepForNew()]);
+  await Promise.all([first, second]);
   expect(w.asked("chat.choose").at(-1)).toEqual({ id, choice: { agent: "claude", model: "sonnet", effort: "high" } });
-  expect(w.asked("chat.configure")).toEqual([{ agent: "claude", model: "sonnet", effort: "high" }]);
   // Later somebody chooses another one elsewhere.
   w.conversation.model = { ...opus, effort: "low" };
   await w.tell();
@@ -421,7 +423,6 @@ test("the menu shows what the CLI offers and who has to sign in; a choice counts
       ],
     },
     efforts: ["low", "medium"],
-    saved: true,
   });
   const choosing = box.choose({ agent: "claude", model: "opus", effort: "low" });
   box.type("next");
@@ -432,9 +433,6 @@ test("the menu shows what the CLI offers and who has to sign in; a choice counts
   expect(w.sent).toHaveLength(1);
   w.conversation.model = { ...opus, effort: "low" };
   await w.tell();
-  expect(box.now().menu?.saved).toBe(false);
-  await box.keepForNew();
-  expect(w.asked("chat.configure")).toEqual([{ agent: "claude", model: "opus", effort: "low" }]);
   expect(await box.signIn("codex")).toBe("terminal");
   expect(box.escape()).toBe(true);
   expect(box.now().menu).toBeUndefined();
@@ -449,4 +447,63 @@ test("a model that isn't offered any more is said at the box, and nothing is sen
   expect(box.now()).toMatchObject({ canSend: false, problem: "Claude Code doesn't offer the model.", text: "hello" });
   await box.send();
   expect(w.sent).toEqual([]);
+});
+
+test("a composer sends its displayed choice and keeps it with the request when a reply is lost", async () => {
+  const w = world();
+  const box = w.page();
+  await tick();
+  box.type("first");
+  w.answers.send = async () => refuse("unavailable", "The reply was lost.");
+  await box.send();
+  expect(w.sent[0]?.input.choice).toEqual({ agent: "claude", model: "opus", effort: "medium" });
+  w.conversation.model = { agent: "codex", model: "other", name: "Other" };
+  await w.tell();
+  w.answers.send = async () => ok(say());
+  await box.send();
+  expect(w.sent[1]).toEqual(w.sent[0]);
+  box.type("second");
+  await box.send();
+  expect(w.sent[2]?.input.choice).toEqual({ agent: "codex", model: "other" });
+  box.close();
+});
+
+test("the new composer finds a saved first message when the send reply is lost", async () => {
+  const w = world();
+  const opened: ConversationId[] = [];
+  const box = w.compose(undefined, (to) => opened.push(to));
+  await tick();
+  const pending = Promise.withResolvers<Result<Message>>();
+  w.answers.send = () => pending.promise;
+  box.type("First");
+  const sent = box.send();
+  await tick();
+  const request = w.sent[0]?.request;
+  expect(request).toBeDefined();
+  w.conversation.messages = [say({ request })];
+  await w.tell();
+  expect(opened).toEqual([]);
+  pending.resolve(refuse("unavailable", "The reply was lost."));
+  await sent;
+  expect(opened).toEqual([sampleId<"conversation">(21)]);
+  expect(box.now()).toMatchObject({ text: "", problems: [] });
+  box.close();
+});
+
+test("an expired draft names the missing file and can send after it is removed", async () => {
+  const w = world();
+  const box = w.compose(undefined);
+  await tick();
+  box.type("Keep this");
+  box.add([file("a.txt")]);
+  await tick();
+  await w.arrive(0);
+  expect(box.now().canSend).toBe(true);
+  w.answers.get = (to) => (to === sampleId<"conversation">(21) ? refuse("not_found", "Gone.") : ok({ ...w.conversation, id: to }));
+  await w.tell();
+  expect(box.now()).toMatchObject({ text: "Keep this", canSend: false, files: [{ name: "a.txt", state: "failed" }] });
+  for (const { key } of box.now().files) box.drop(key);
+  await box.send();
+  expect(w.sent.map(({ input }) => input)).toMatchObject([{ to: sampleId<"conversation">(22), text: "Keep this" }]);
+  box.close();
 });

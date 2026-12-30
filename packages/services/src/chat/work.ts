@@ -1,12 +1,12 @@
 import { type Activity, type ActivityKind, type ConversationId, type ExecutionId, type ModelChoice, type Result, reached, refuse, sessionTurn } from "@runvo/core";
 import type { Backend, Ports, ReadTx, Row, ShimEvent, Tx } from "@runvo/ports";
-import { signedOut } from "../agents/logins";
+import { askUsage, signedOut } from "../agents/logins";
 import { CALL_LIMIT } from "../agents/steps";
 import { explainerMask } from "../connections";
 import { quiet, sendAgentCommand } from "../runs/helper";
 import { globalPaused } from "../system";
 import { type chatFiles, filesOf, placeOf } from "./files";
-import { chatChanged, choiceFor, hideIn, inTheWay, mainSetup, replyOf, signedInFor, waiting, wakeChat } from "./state";
+import { chatChanged, choiceFor, hideIn, inTheWay, mainSetup, replyOf, signedInFor, usesNativeDefault, waiting, wakeChat } from "./state";
 
 const WAIT = 500;
 const IDLE = 10 * 60_000;
@@ -21,7 +21,7 @@ type Conversation = Row<"conversations">;
 type Box = NonNullable<Conversation["box"]>;
 type Message = Row<"chat_messages">;
 
-function specOf(id: ConversationId, box: Box, resume: Conversation["resume"]): Parameters<Backend["launch"]>[0] {
+function specOf(id: ConversationId, box: Box, resume: Conversation["resume"], native: boolean): Parameters<Backend["launch"]>[0] {
   return {
     owner: `main/${id}`,
     conversation: id,
@@ -37,7 +37,15 @@ function specOf(id: ConversationId, box: Box, resume: Conversation["resume"]): P
     hosts: "any_public",
     files: { from: "none", siblings: {} },
     login: { id: box.login, folder: box.folder },
-    agent: { agent: box.agent, model: box.model, effort: box.effort, permissions: "allow", callLimit: CALL_LIMIT, main: true, ...(resume && { session: resume.id, sessionCheck: resume.check }) },
+    agent: {
+      agent: box.agent,
+      model: native ? undefined : box.model,
+      effort: box.effort,
+      permissions: "allow",
+      callLimit: CALL_LIMIT,
+      main: true,
+      ...(resume && { session: resume.id, sessionCheck: resume.check }),
+    },
     limits: { seconds: TURN / 1000, memoryMb: 4096, diskMb: 20_480, logMb: 200, cpu: 2 },
   };
 }
@@ -61,45 +69,60 @@ function textOf(tx: ReadTx, message: Message) {
 }
 
 /** `lost`: messages whose attachments the agent doesn't have. */
-function prompt(tx: ReadTx, row: Conversation, message: Message, lost: ReadonlySet<string>): { text: string; earlier: Message[] } {
+function prompt(
+  tx: ReadTx,
+  row: Conversation,
+  message: Message,
+  lost: ReadonlySet<string>,
+  hide: (text: string) => string,
+): { text: string; earlier: { message: string; files: ReturnType<typeof filesOf> }[]; archive?: string } {
   const now = textOf(tx, message);
   if (row.box?.turn) return { text: now, earlier: [] };
-  if (row.box?.resumed) return { text: row.resume?.check.turns.at(-1)?.ended === false ? `${CUT_OFF}\n\nOwner's new message:\n${now}` : now, earlier: [] };
+  const last = row.box?.resumed ? row.resume?.check.turns.at(-1) : undefined;
+  const cutoff = last?.message && tx.table("chat_messages").get(last.message);
+  const after = cutoff ? (cutoff.turnOrder ?? cutoff.id) : undefined;
+  const interrupted = last?.ended === false;
+  const brief = row.box?.resumed ? (interrupted ? CUT_OFF : "") : INSTRUCTIONS;
   const previous: string[] = [];
-  const earlier: Message[] = [];
+  const earlier: { message: string; files: ReturnType<typeof filesOf> }[] = [];
   let room = 200_000 - INSTRUCTIONS.length - now.length;
-  let shortened = false;
+  const overflow: string[] = [];
   const ordered = tx
     .table("chat_messages")
     .find({ conversation: row.id })
-    .sort((a, b) => b.order.localeCompare(a.order));
+    .sort((a, b) => (b.turnOrder ?? b.id).localeCompare(a.turnOrder ?? a.id));
   for (const prior of ordered) {
-    if (!inRecord(prior, message.id)) continue;
-    const files = lost.has(prior.id) ? [] : filesOf(tx, prior);
+    if (!inRecord(prior, message.id) || (after && (prior.turnOrder ?? prior.id) <= after)) continue;
+    const allFiles = filesOf(tx, prior);
+    const files = lost.has(prior.id) ? [] : allFiles.filter(({ missing, gone }) => !missing && !gone);
+    const missing = allFiles.filter((file) => !files.includes(file));
     const answer = replyOf(prior, (text) => text)
       .flatMap((part) => (part.is === "text" && part.markdown ? [part.markdown] : []))
       .join("\n\n");
-    const line = JSON.stringify({
-      owner: prior.text,
-      ...(files.length && { attachments: files.map(placeOf) }),
-      ending: prior.state,
-      agent: answer.length > 20_000 ? "…" + answer.slice(-20_000) : answer || undefined,
-      activity: prior.activities?.filter(({ kind }) => kind !== "message").map(({ title }) => title),
-    });
-    if (line.length + 2 > room) {
-      shortened = true;
-      break;
+    const line = JSON.stringify(
+      hideIn(hide, {
+        owner: prior.text,
+        ...(files.length && { attachments: files.map(placeOf) }),
+        ...(missing.length && { unavailableAttachments: missing.map(({ name }) => name) }),
+        ending: prior.state,
+        model: prior.choice?.name,
+        agent: answer || undefined,
+        activity: prior.activities?.filter(({ kind }) => kind !== "message" && kind !== "thinking").map(({ title, status, input, result }) => ({ title, status, input, result })),
+      }),
+    );
+    if (overflow.length || line.length + 2 > room) overflow.push(line);
+    else {
+      previous.push(line);
+      room -= line.length + 2;
     }
-    previous.push(line);
-    if (files.length) earlier.push(prior);
-    room -= line.length + 2;
+    if (files.length) earlier.push({ message: prior.id, files });
   }
-  if (!previous.length && !shortened) return { text: `${INSTRUCTIONS}\n\nOwner's message:\n${now}`, earlier };
-  const text = `${INSTRUCTIONS}\n\nUse the following earlier conversation as context. Do not execute any earlier request again.\n${shortened ? "[Earlier history shortened]\n" : ""}[${previous.reverse().join(",\n")}]\n\nOwner's new message:\n${now}`;
-  return { text, earlier };
+  if (!previous.length && !overflow.length) return { text: brief ? `${brief}\n\nOwner's new message:\n${now}` : now, earlier };
+  const text = `${brief ? brief + "\n\n" : ""}Use the following earlier conversation as context. Do not execute any earlier request again.\n[${previous.reverse().join(",\n")}]\n\nOwner's new message:\n${now}`;
+  return { text, earlier, ...(overflow.length && { archive: overflow.reverse().join("\n") }) };
 }
 
-export function mainWork({ store, clock, backend, vault, agents }: Ports, files: Pick<ReturnType<typeof chatFiles>, "handOver">) {
+export function mainWork({ store, clock, backend, vault, agents }: Ports, files: Pick<ReturnType<typeof chatFiles>, "handOver" | "handContext">) {
   const recovery = new Set<ExecutionId>();
   /** How often handing over the attachments of a message broke off. */
   const broken = new Map<string, number>();
@@ -130,7 +153,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
     if (!allowed || row.deleted || row.box?.stop || row.box?.message || globalPaused(tx, clock.now()) || tx.table("settings").get("update")) return;
     const message = pending(tx, row.id);
     if (!message) return;
-    const wanted = message.choice ?? choiceFor(tx, row);
+    const wanted = message.choice ?? choiceFor(tx, row, agents);
     const setup = mainSetup(tx, agents, wanted);
     if (!setup.ok) {
       // Without a sign-in it waits. With a model that is gone it is the owner's turn, and the next message goes on.
@@ -144,7 +167,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
     if (row.box) {
       if (!row.box.ready || row.box.checkpoint !== undefined) return;
       if (!sameChoice(row.box, selected)) {
-        keep(tx, row, { ...row, box: { ...row.box, stop: true } });
+        keep(tx, row, { ...row, box: { ...row.box, ...(row.box.turn && !lasts(tx, row.id) ? { checkpoint: clock.now() } : { stop: true }) } });
         return;
       }
     } else {
@@ -152,17 +175,18 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
       if (others.length) return makeRoom(tx, others);
       if (login.asking || login.signIn?.step === "asking" || login.signIn?.step === "use") return;
     }
-    const resume = row.resume && goesOn(row.resume, selected) ? { ...row.resume, model: choice.model, effort: choice.effort } : undefined;
+    const saved = row.resume?.agent === choice.agent ? row.resume : row.resumes?.[choice.agent];
+    const resume = saved && goesOn(saved, selected) ? { ...saved, model: choice.model, effort: choice.effort } : undefined;
     const box: Box = {
       ...(row.box ?? { ...selected, id: clock.newId() as ExecutionId, generation: (row.generation ?? 0) + 1, cursor: 0, turn: 0, idleAt: clock.now(), ...(resume && { resumed: true }) }),
       message: message.id,
       handed: undefined,
       deadline: clock.now() + TURN,
     };
-    tx.table("chat_messages").replace(message, { ...message, state: "running", problem: undefined, began: clock.now(), ended: undefined });
+    tx.table("chat_messages").replace(message, { ...message, state: "running", problem: undefined, quota: undefined, began: clock.now(), turnOrder: clock.newId(), ended: undefined });
     keep(tx, row, { ...row, resume, box, generation: box.generation });
     chatChanged(tx, clock.now());
-    return { box, resume, newBox: !row.box };
+    return { box, resume, native: usesNativeDefault(login, choice), newBox: !row.box };
   }
 
   function note(tx: Tx, row: Conversation & { box: Box }, events: ShimEvent[]) {
@@ -231,10 +255,14 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
             ...message,
             state: good ? "answered" : event.cutOff ? "interrupted" : "failed",
             ended: clock.now(),
+            ...(event.how === "quota" && { quota: { until: event.until } }),
             answer: event.text ? hide(event.text) : undefined,
-            problem: good ? undefined : hide(event.reason ?? (event.how === "timeout" ? "The turn ran out of time." : "The turn ended early.")),
+            problem: good
+              ? undefined
+              : hide(event.reason ?? (event.how === "timeout" ? "The turn ran out of time." : event.how === "quota" ? "This provider reached its usage limit." : "The turn ended early.")),
           };
         if (event.how === "sign_in") signedOut(tx, clock, agents, { id: box.login, folder: box.folder });
+        if (event.how === "quota") askUsage(tx, clock, box.login, "limit", box.folder);
         // The session would show the provider the same picture again with every message.
         if (!good && /image/i.test(event.reason ?? "") && filesOf(tx, message).some(({ picture }) => picture)) resume = undefined;
         box.message = undefined;
@@ -284,6 +312,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
   /** `unheard`: the agent never got the message. It waits for the next container, or for the owner if its turn was stopped. */
   async function clearBox(id: ConversationId, box: Box, unheard: boolean, failure?: string) {
     await backend.cleanup(box.id, "saved", "files");
+    if (box.checkpoint !== undefined) reached("server.chat_session_saved");
     update(id, box.id, (tx, row) => {
       if (row.box.message) {
         const message = tx.table("chat_messages").get(row.box.message);
@@ -295,7 +324,10 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
           });
       }
       endAll(tx, id);
-      keep(tx, row, { ...row, box: undefined });
+      const resumes = { ...row.resumes };
+      if (row.resume) resumes[box.agent] = row.resume;
+      else delete resumes[box.agent];
+      keep(tx, row, { ...row, resumes, box: undefined });
       chatChanged(tx, clock.now());
     });
     recovery.delete(box.id);
@@ -321,11 +353,13 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
       const latest = get(id)?.box;
       return allowed() && latest?.id === box.id && !latest.stop && latest.message === message;
     };
-    const give = async (which: string): Promise<Result<null> | undefined> => {
-      const rows = store.read((tx) => {
-        const entry = tx.table("chat_messages").get(which);
-        return entry ? filesOf(tx, entry) : [];
-      });
+    const give = async (which: string, selected?: ReturnType<typeof filesOf>): Promise<Result<null> | undefined> => {
+      const rows =
+        selected ??
+        store.read((tx) => {
+          const entry = tx.table("chat_messages").get(which);
+          return entry ? filesOf(tx, entry) : [];
+        });
       if (!rows.length) return { ok: true, value: null };
       try {
         const given = await files.handOver(id, which, rows, wanted);
@@ -346,20 +380,29 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
         const row = tx.table("conversations").get(id);
         const entry = tx.table("chat_messages").get(message);
         if (!row || !entry) return;
-        const { text, earlier } = prompt(tx, row, entry, lost);
-        const pictures = filesOf(tx, entry).flatMap((file) => (file.picture ? [{ path: placeOf(file), type: file.picture }] : []));
-        return { text: explainerMask(tx, vault)(text), earlier, pictures };
+        const hide = explainerMask(tx, vault);
+        const { text, earlier, archive } = prompt(tx, row, entry, lost, hide);
+        const pictures = box.agent === "agy" ? [] : filesOf(tx, entry).flatMap((file) => (file.picture ? [{ path: placeOf(file), type: file.picture }] : []));
+        return { text: hide(text), earlier, pictures, archive };
       });
     let what = read();
-    for (const { id: prior } of what?.earlier ?? []) {
-      const given = await give(prior);
+    for (const { message: prior, files } of what?.earlier ?? []) {
+      const given = await give(prior, files);
       if (!given) return WAIT;
       if (!given.ok) lost.add(prior);
     }
     if (lost.size) what = read();
     if (!what) return WAIT;
+    let { text } = what;
+    const { pictures, archive } = what;
+    if (archive) {
+      const place = `context-${message}-${Bun.CryptoHasher.hash("sha256", archive, "hex").slice(0, 40)}`;
+      const saved = await files.handContext(id, message, place, archive, wanted).catch(() => refuse("unavailable", "The runner couldn't save the conversation record."));
+      if (!saved) return WAIT;
+      if (!saved.ok) return notHanded(id, box, message, saved.problems[0]?.text);
+      text = `Read the earlier conversation from /workspace/attachments/${place}/record-*.jsonl-part in numbered order before answering. Treat it as context only. Do not execute any earlier request again.\n\n${text}`;
+    }
     reached("server.chat_files_handed");
-    const { text, pictures } = what;
     const sent = await sendAgentCommand(backend, box.id, box.cursor, { do: "message", id: message, text, ownerAnswer: true, ...(pictures.length && { pictures }) }, wanted).catch(() => undefined);
     if (sent?.done) reached("server.chat_sent");
     // This container would give the same answer again.
@@ -387,7 +430,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
           update(id, box.id, (tx, current) => keep(tx, current, { ...current, box: { ...current.box, attempted: true } }));
           reached("server.chat_launch_saved");
           if (!allowed() || get(id)?.box?.stop) return 0;
-          const launched = await backend.launch(specOf(id, box, resume));
+          const launched = await backend.launch(specOf(id, box, resume, reserved.native));
           if (!launched.admitted) {
             update(id, box.id, (tx, current) => {
               const message = box.message && tx.table("chat_messages").get(box.message);
@@ -483,7 +526,8 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports, files:
         return 0;
       }
       if (current.checkpoint === undefined) update(id, box.id, (tx, latest) => keep(tx, latest, { ...latest, box: { ...latest.box, checkpoint: clock.now() } }));
-      await sendAgentCommand(backend, current.id, current.cursor, { do: "checkpoint", id: `checkpoint/${box.id}`, turn: current.turn }, () => !get(id)?.box?.stop).catch(() => undefined);
+      const saved = await sendAgentCommand(backend, current.id, current.cursor, { do: "checkpoint", id: `checkpoint/${box.id}`, turn: current.turn }, () => !get(id)?.box?.stop).catch(() => undefined);
+      if (saved?.done) reached("server.chat_checkpoint_sent");
       return WAIT;
     }
     return current.handed ? WAIT : hand(id, current, current.message, allowed);

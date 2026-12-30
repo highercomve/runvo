@@ -39,7 +39,7 @@ const trigger = id<"trigger">() satisfies z.ZodType<TriggerId>;
 const login = id<"login">() satisfies z.ZodType<LoginId>;
 const conversation = id<"conversation">() satisfies z.ZodType<ConversationId>;
 const file = id<"file">() satisfies z.ZodType<FileId>;
-const mainChoice = z.strictObject({ agent: z.enum(["claude", "codex"]), model: z.string().min(1), effort: z.string().min(1).optional() });
+const mainChoice = z.strictObject({ agent: z.enum(["claude", "codex", "agy"]), model: z.string().min(1), effort: z.string().min(1).optional() });
 const knowledge = id<"knowledge">() satisfies z.ZodType<KnowledgeId>;
 const execution = id<"execution">() satisfies z.ZodType<ExecutionId>;
 export const runPageFields = z.strictObject({ id: run, execution: execution.optional(), attempt: id<"attempt">().optional(), before: z.string().max(100).optional() });
@@ -311,6 +311,7 @@ export const inputs = {
   /** For new conversations. */
   "chat.configure": mainChoice,
   "chat.choose": z.strictObject({ id: conversation, choice: mainChoice }),
+  "chat.preference": z.strictObject({ choice: mainChoice, favorite: z.boolean().optional() }),
   "chat.rename": z.strictObject({ id: conversation, title: z.string().trim().min(1).max(200) }),
   /** Says that a file will come; its bytes go to `chatFilePath`. */
   "chat.upload": z.strictObject({ to: conversation, name: z.string().max(1000), size: z.int().min(0).max(CHAT_FILES.file, "A file can have at most 50 MB.") }),
@@ -319,14 +320,15 @@ export const inputs = {
   "chat.activity": z.strictObject({ id: conversation, message: z.string().min(1), activity: z.string().min(1) }),
   "chat.pending": z.strictObject({ id: conversation, message: z.string().min(1), action: z.enum(["send", "remove", "edit", "now"]) }),
   "chat.delete": z.strictObject({ id: conversation }),
-  "chat.list": z.strictObject(page),
+  "chat.list": z.strictObject({ ...page, search: z.string().trim().max(200).optional() }),
   "chat.open": z.union([
     z.strictObject({ id: conversation }),
-    z.strictObject({ kind: z.enum(["normal", "closed"]), about: z.strictObject({ run: run.optional(), pipeline: pipeline.optional() }).optional() }),
+    z.strictObject({ kind: z.enum(["normal", "closed"]), draft: z.literal(true).optional(), about: z.strictObject({ run: run.optional(), pipeline: pipeline.optional() }).optional() }),
   ]),
   "chat.send": z
     .strictObject({
       to: conversation,
+      choice: mainChoice.optional(),
       text: z.string().max(CHAT_TEXT),
       files: z.array(file).max(CHAT_FILES.count).optional(),
       /** Ends the running turn and goes before the messages that wait. */

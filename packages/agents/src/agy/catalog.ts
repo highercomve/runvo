@@ -33,7 +33,8 @@ export const agyEntry = {
         const level = levels.find((one) => known.some(({ value }) => modelId === `${value}-${one}`));
         const id = level ? modelId.slice(0, -level.length - 1) : modelId;
         const choice = choices.get(id) ?? { id, name: known.find(({ value }) => value === id)?.name ?? name };
-        choices.set(id, level ? { ...choice, efforts: levels.filter((one) => one === level || choice.efforts?.includes(one)) } : choice);
+        const marked: ModelChoice = found?.models?.currentModelId === modelId ? { ...choice, default: true, ...(level && { defaultEffort: level }) } : choice;
+        choices.set(id, level ? { ...marked, efforts: levels.filter((one) => one === level || choice.efforts?.includes(one)) } : marked);
       }
       return ok([...choices.values()]);
     },

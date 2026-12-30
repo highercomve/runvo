@@ -124,6 +124,7 @@ const table: AccessTable = {
   "knowledge.idea_compare": owner,
   "chat.settings": { app: "yes", public_app: "yes" },
   "chat.configure": { app: "yes", public_app: "yes" },
+  "chat.preference": { app: "yes", public_app: "yes" },
   "chat.choose": { app: "yes", public_app: "yes" },
   "chat.rename": { app: "yes", public_app: "yes" },
   "chat.upload": { app: "yes", public_app: "yes" },

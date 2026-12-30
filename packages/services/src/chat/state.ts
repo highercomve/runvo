@@ -1,16 +1,36 @@
 import type { ChatModel, MessagePart } from "@runvo/api";
-import { type Activity, type ConversationId, type ExecutionId, type LoginId, type ModelChoice, modelChoice, ok, type Result, refuse, type Time, visibleName } from "@runvo/core";
+import { type Activity, type ConversationId, type ExecutionId, type LoginId, type ModelChoice, modelChoice, ok, type Result, refuse, type Time, UNSENT_FILE_LIFE, visibleName } from "@runvo/core";
 import type { AgentCatalog, Clock, ReadTx, Row, Tx } from "@runvo/ports";
 import { modelOffered } from "../agents/steps";
 import { lighten } from "../held";
-import { dropFiles, filesOf } from "./files";
+import { dropContext, dropFiles, filesOf } from "./files";
 
 /** What the Agents page says, for new conversations. */
 export const choiceOf = (tx: ReadTx): ModelChoice | undefined => modelChoice.safeParse(tx.table("settings").get("main_agent")?.value).data;
 
-export const choiceFor = (tx: ReadTx, { choice }: Row<"conversations">) => choice ?? choiceOf(tx);
+export const usesNativeDefault = (login: Row<"logins">, { model, effort }: ModelChoice) => model === "default" && !effort && !login.models?.some(({ id }) => id === model);
 
-export const mainProvider = (agent: string) => agent === "claude" || agent === "codex";
+export function cliDefault(login: Row<"logins">): ModelChoice {
+  const model = login.models?.find((one) => one.default) ?? login.models?.find(({ id }) => id === "default");
+  return { agent: login.agent, model: model?.id ?? "default", ...(model?.defaultEffort && { effort: model.defaultEffort }) };
+}
+export function offeredInChat(login: Row<"logins">, choice: ModelChoice, name: string, where: string) {
+  return usesNativeDefault(login, choice) ? ok(null) : modelOffered(choice, name, login, where);
+}
+export function choiceForNew(tx: ReadTx, agents: AgentCatalog | undefined) {
+  const saved = choiceOf(tx);
+  if (saved && mainSetup(tx, agents, saved).ok) return saved;
+  return tx
+    .table("logins")
+    .find({ main: true })
+    .filter(({ agent, folder, expired }) => mainProvider(agent) && agents?.list().includes(agent) && folder && !expired)
+    .sort((a, b) => (a.connectedAt ?? 0) - (b.connectedAt ?? 0) || a.id.localeCompare(b.id))
+    .map(cliDefault)[0];
+}
+export const choiceFor = (tx: ReadTx, { choice }: Row<"conversations">, agents: AgentCatalog | undefined) => choice ?? choiceForNew(tx, agents);
+export const preferenceKey = ({ agent, model }: ModelChoice) => JSON.stringify([agent, model]);
+
+export const mainProvider = (agent: string) => agent === "claude" || agent === "codex" || agent === "agy";
 export const chatTitleOf = (text: string) => text.split(/\s+/u).join(" ").slice(0, 80);
 export const CHAT_HISTORY = 90 * 24 * 60 * 60_000;
 
@@ -30,14 +50,14 @@ export function mainSetup(
   where = "at the message box",
 ): Result<{ choice: ModelChoice; login: Row<"logins"> & { folder: string } }> {
   const login = signedInFor(tx, agents, choice?.agent);
-  if (!choice || !login || !agents) return refuse("unavailable", `Choose a model and sign in to the main agent ${where}.`);
-  const offered = modelOffered(choice, agents.facts(choice.agent).name, login, where);
+  if (!choice || !mainProvider(choice.agent) || !login || !agents) return refuse("unavailable", `Choose a model and sign in to the main agent ${where}.`);
+  const offered = offeredInChat(login, choice, agents.facts(choice.agent).name, where);
   return offered.ok ? ok({ choice, login }) : offered;
 }
 
 /** With the name that the CLI gives the model. */
 export function namedChoice(tx: ReadTx, choice: ModelChoice): ChatModel {
-  return { ...choice, name: mainLogin(tx, choice.agent)?.models?.find(({ id }) => id === choice.model)?.name ?? choice.model };
+  return { ...choice, name: mainLogin(tx, choice.agent)?.models?.find(({ id }) => id === choice.model)?.name ?? (choice.model === "default" ? "CLI default" : choice.model) };
 }
 
 /** The containers that a new one has to wait for. A Codex login serves one at a time. */
@@ -46,7 +66,7 @@ export function inTheWay(tx: ReadTx, agent: string) {
     .table("conversations")
     .find()
     .flatMap((row) => (row.box ? [{ ...row, box: row.box }] : []));
-  const same = agent === "codex" ? open.filter(({ box }) => box.agent === "codex") : [];
+  const same = agent === "codex" || agent === "agy" ? open.filter(({ box }) => box.agent === agent) : [];
   if (same.length) return same;
   return open.length >= TURNS ? open : [];
 }
@@ -131,7 +151,10 @@ export function deleteChat(tx: Tx, clock: Clock, row: Row<"conversations">) {
   const rows = tx.table("conversations");
   const current = rows.get(row.id);
   if (current) rows.replace(current, { ...current, deleted: true });
-  for (const { id } of tx.table("chat_messages").find({ conversation: row.id })) tx.table("chat_messages").remove(id);
+  for (const message of tx.table("chat_messages").find({ conversation: row.id })) {
+    dropContext(tx, clock, message);
+    tx.table("chat_messages").remove(message.id);
+  }
   dropFiles(
     tx,
     tx
@@ -149,11 +172,12 @@ export function ageChat(tx: Tx, clock: Clock) {
   for (const row of messages.find()) {
     if (row.at > cutoff) continue;
     dropFiles(tx, filesOf(tx, row));
+    dropContext(tx, clock, row);
     messages.remove(row.id);
   }
   for (const row of conversations.find()) {
     if (row.deleted) continue;
-    if (row.at <= cutoff) deleteChat(tx, clock, row);
+    if (row.at <= cutoff || (row.draft && row.at <= clock.now() - UNSENT_FILE_LIFE)) deleteChat(tx, clock, row);
     else if (row.titleMessage && !messages.get(row.titleMessage)) {
       const next = messages.find({ conversation: row.id }).findLast(({ removed }) => !removed);
       conversations.replace(row, { ...row, ...(!row.named && { title: next ? titleFor(tx, next) : "New conversation" }), titleMessage: next?.id });

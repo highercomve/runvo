@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
+import { maskCredentials } from "./credentials";
 import { cleanUp, done, lab, line, no, token, until } from "./lab-line";
 
 cleanUp();
@@ -546,4 +547,17 @@ test("the beginning of a credential isn't written down while the main agent's an
   await until("the turn ends", () => at.count("turn_ended") === 1);
   const said = at.events().flatMap((event) => (event.is === "activity" && event.activity.kind === "message" ? [event.activity.result] : []));
   expect(said).toEqual(["It is ", "It is ***."]);
+});
+
+test("Antigravity masks opaque credential files and JSON values under unfamiliar keys", () => {
+  const at = lab();
+  const raw = join(at.folder, "home", "opaque");
+  const json = join(at.folder, "home", "json");
+  const sample = "opaque-fixture";
+  const other = "unfamiliar-fixture";
+  writeFileSync(raw, `${sample}\n`);
+  writeFileSync(json, JSON.stringify({ account: { value: other } }));
+  const mask = maskCredentials([raw, json], true)();
+  expect(mask.hide({ input: sample, result: [other] })).toEqual({ input: "***", result: ["***"] });
+  expect(mask.unfinished(`An answer: ${sample.slice(0, -1)}`)).toBe("An answer: ");
 });

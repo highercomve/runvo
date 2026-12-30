@@ -116,6 +116,7 @@ export type Action =
   | "chat.settings"
   | "chat.configure"
   | "chat.choose"
+  | "chat.preference"
   | "chat.rename"
   | "chat.upload"
   | "chat.drop_file"

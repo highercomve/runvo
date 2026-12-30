@@ -88,7 +88,17 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   if (!driver) throw new Error(`There is no agent "${start.agent}" in this image.`);
 
   const home = AGENT_HOMES[start.agent];
-  const credentials = (start.explainer || start.main) && home ? maskCredentials(around.credentialFile ?? join(home.config, explainerCredential(start.agent))) : undefined;
+  const credentials =
+    (start.explainer || start.main) && home
+      ? maskCredentials(
+          around.credentialFile
+            ? [around.credentialFile]
+            : start.agent === "agy"
+              ? ["antigravity-cli/antigravity-oauth-token-unified", "antigravity-cli/antigravity-oauth-token-unified-session"].map((path) => join(home.config, path))
+              : [join(home.config, explainerCredential(start.agent))],
+          start.agent === "agy",
+        )
+      : undefined;
   const spool = openLines(join(folder, SHIM_FILES.spool), isEvent);
   const progress = newProgress();
   const delivered = new Set(spool.old.flatMap((event) => (event.is === "remember" ? [event.delivery] : [])));
