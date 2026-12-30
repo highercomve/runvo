@@ -7,6 +7,89 @@ Runvo is a software factory for your own computer: it runs pipelines of scripts 
 
 AI agents can work for hours, but somebody still has to watch them: they stop to ask, the computer restarts in the middle of a step, and the agent that wrote the code is the one saying that it works. Runvo sends the question to you, never runs a step twice by surprise, and lets another agent and real tests check the work.
 
+## Quick start
+
+You need [Docker](https://docs.docker.com/engine/install/) with Docker Compose, Git, and your own subscription for at least one of Claude, Codex or Antigravity. For your phone you also need a free [Tailscale](https://tailscale.com) account.
+
+### 1. Install and start
+
+```sh
+git clone https://github.com/highercomve/runvo.git
+cd runvo
+./setup    # builds the images, the first time takes a few minutes
+./start    # prints the address, for example http://localhost:8080
+```
+
+Get your setup code with `./start logs server`, open the address in your browser, and enter the code with a name and a password of at least 12 characters. The code works for 15 minutes. The first page then shows what comes next: save your recovery key, make a project, run an example.
+
+### 2. Sign in to the agents
+
+You don't have to install Claude Code, Codex or Antigravity on your computer: Runvo brings them in its own containers. They use your subscriptions, not API keys.
+
+Open **Agents** and choose **Sign in** beside each one that you have. A terminal opens in the page, with a button for the sign-in link above it.
+
+| Agent | What you do |
+|---|---|
+| **Claude** | Open the link, allow access, copy the code you get, and paste it into the terminal in Runvo |
+| **Codex** | Open the link and enter the code that Runvo shows above the terminal |
+| **Antigravity** | Open the link, choose your Google account, copy the code you get, and paste it into the terminal in Runvo |
+
+The agent then says **Ready** and lists its models. One of the three is enough to begin.
+
+To use **Chat**, also choose your **Main agent** at the top of the same page and sign in there. Chat has a sign-in of its own, so that it never waits for a pipeline. If steps should use `gh` or `glab`, sign in to them under **Agents → Tools**.
+
+### 3. Connect your phone with Tailscale
+
+Tailscale gives Runvo a private address that only your own devices can open. It runs in Runvo's container, so nothing has to be installed on the computer.
+
+1. Run `./start` again, open the sign-in link that it prints, and choose your Tailscale account.
+2. In Tailscale, turn on **MagicDNS** and **HTTPS Certificates** on the [DNS page](https://login.tailscale.com/admin/dns), and allow **Serve** if `./start` prints a link for it.
+3. Run `./start` once more. It prints your private address, such as `https://runvo.<your network>.ts.net`.
+4. Install Tailscale on your phone, sign in with the same account, and open that address.
+
+If it doesn't open, see [Private address with Tailscale](#private-address-with-tailscale).
+
+### 4. Use the desktop app
+
+The desktop app is optional. It is a window around the same pages, with a tray icon and notifications of your system. Everything also works in the browser. It has been tried on Linux (x64) so far.
+
+You need [Bun](https://bun.sh) and these system packages:
+
+| System | Packages |
+|---|---|
+| Debian, Ubuntu | `libwebkit2gtk-4.1-0 libayatana-appindicator3-1 libnotify-bin libglib2.0-bin` |
+| Arch | `webkit2gtk-4.1 libayatana-appindicator libnotify glib2` |
+
+1. Install Hutch, the tool that builds the app. Then open a new terminal.
+
+   ```sh
+   curl -fsSL https://hutch.blackboard.sh/hutch/install.sh | sh -s -- --version 0.31.0
+   ```
+
+2. Build the app in the `runvo` folder:
+
+   ```sh
+   bun install
+   cd apps/desktop
+   hutch electrobun build --env=dev
+   ```
+
+3. Open it. `RUNVO_FOLDER` is the folder where you ran `./setup`:
+
+   ```sh
+   RUNVO_FOLDER=~/runvo build/dev-linux-x64/Runvo-dev/bin/launcher
+   ```
+
+If Runvo isn't running yet, the app starts it. Closing the window leaves the icon in the tray, with **Open Runvo**, **Quit** and **Stop Runvo and quit**. After **Quit**, Runvo goes on running, so your phone and your schedules still work.
+
+For notifications, sign in and choose **Inbox → Notifications → Turn on**. To open a Runvo on another computer, give its address instead of a folder: `RUNVO_ADDRESS=https://runvo.<your network>.ts.net`. After an update of Runvo, build the app again. More is in [apps/desktop](apps/desktop/README.md).
+
+### 5. If you want more
+
+- **Start pipelines from GitHub or GitLab:** `./hooks on` opens a public address for their messages only. See [Start pipelines from GitHub](#start-pipelines-from-github).
+- **Use Runvo in the terminal**, or let Claude Code, Codex and Antigravity use it: see [Use the command line](#use-the-command-line).
+- **Update:** run `git pull`, then `./update`. See [Update](#update).
+
 ## How it works
 
 A pipeline is a list of steps in one YAML file. A step is a script, an AI agent or an approval, and steps can run side by side:
@@ -59,10 +142,6 @@ flowchart LR
 | What must always hold | [LAWS.md](LAWS.md), checked against the models in [plan/model](plan/model) |
 | Tests that stop the programs at the worst moment | [tests/crash](tests/crash) |
 | The pipelines that build and check Runvo itself | [plan/pipelines](plan/pipelines) |
-
-## What you need
-
-- Docker with Docker Compose
 
 ## Start Runvo
 

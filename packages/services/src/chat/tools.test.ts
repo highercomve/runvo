@@ -508,6 +508,18 @@ test("a second approval starts another follow-up and Runvo's notice is not an ow
     value(await w.program.services.inbox["inbox.approve"](who, { id: first.id, basis: first.basis, approve: true }, request("first")));
     expect(await w.pass(120, () => waiting() === 2)).toBe(true);
     const view = await w.status(w.conversation);
+    const second = view.asks?.find(({ closed }) => !closed);
+    if (!second?.run) throw new Error("No second approval.");
+    const run = second.run;
+    // A previously ignored entry can still exist while the run is active again.
+    w.store.change((tx) => {
+      const table = tx.table("asks");
+      const row = table.get(second.id);
+      if (!row) throw new Error("No approval.");
+      table.add({ ...row, id: id<"ask">().parse(w.clock.newId()), kind: "unclear", ignored: { at: w.clock.now(), token: "ignored" } });
+      tx.events.add({ at: w.clock.now(), about: { run }, is: "asks", data: null });
+    });
+    expect(await w.pass(20, () => waiting() > 2)).toBe(false);
     const notice = view.messages.find(({ from }) => from === "runvo");
     expect(notice?.parts).toEqual([{ is: "text", markdown: "Run Build needs your attention." }]);
     if (!notice) throw new Error("No follow-up notice.");
@@ -616,5 +628,60 @@ test("an old saved receipt closes a recovered card without replaying the change"
     expect(w.store.read((tx) => tx.table("projects").find({ name: "No replay" }))).toHaveLength(0);
   } finally {
     await engine.stop();
+  }
+});
+
+test("Inbox changes from the main agent need an owner tap even with Without asking on", async () => {
+  const w = await chatWorld(() => ({ holds: true }));
+  try {
+    await w.login();
+    const conversation = await w.create();
+    value(await w.chat["chat.without_asking"](who, { id: conversation, on: true }, request("automatic")));
+    const { services } = w.program;
+    const pipe = await savePipeline(w.program, pipeline(script("build")));
+    const { run } = value(await services.starts["start.now"](who, { pipeline: pipe, inputs: {} }, request("start")));
+    const attempt = run && w.store.read((tx) => tx.table("runs").get(run)?.facts.attempts[0]?.id);
+    if (!run || !attempt) throw new Error("Missing run.");
+    w.store.change((tx) => {
+      value(services.runs.apply(tx, run, { is: "started", attempt }));
+      value(services.runs.apply(tx, run, { is: "ended", attempt, ending: { known: false } }));
+    });
+    const list = async (ignored = false) => value(await services.inbox["inbox.list"](who, { ignored }, request("list"))).items;
+    const ask = (await list())[0];
+    if (!ask?.canIgnore) throw new Error("Missing unclear entry.");
+    await w.send(conversation, "hold");
+    expect(await w.pass(80, () => [...w.cli.conversations.values()].flat().some((heard) => heard.includes("hold")))).toBe(true);
+    const execution = w.boxes()[0]?.spec.execution;
+    const shim = execution && w.runner.shims.get(execution);
+    if (!shim) throw new Error("Missing main agent.");
+    const call = (n: string, tool: string, args: unknown) => shim.main({ id: n.repeat(64), tool, args });
+    for (const [n, words] of [
+      ["1", "ignore"],
+      ["2", "read"],
+      ["3", "inbox"],
+    ] as const) {
+      const result = await call(n, "runvo_find", { words });
+      expect(result.text).toContain("inbox.ignore");
+      expect(result.text).toContain("inbox.move_back");
+    }
+    const tap = async (shown: string, n: string) => {
+      const card = (await w.status(conversation)).cards?.find((card) => card.state === "open" && card.shown?.includes(shown));
+      if (!card) throw new Error("Missing proposal.");
+      expect(card.shown).toContain("Build · build");
+      expect(card.shown).not.toContain(ask.id);
+      value(await w.chat["chat.decide_proposal"](who, { id: card.id, basis: card.basis, approve: true }, request(n)));
+    };
+    expect(await call("4", "runvo_change", { operation: "inbox.ignore", args: { ids: [ask.id] } })).toMatchObject({ sent: true });
+    expect(await list()).toMatchObject([{ id: ask.id }]);
+    await tap("Ignore unclear Inbox entries", "ignore");
+    expect(await list()).toEqual([]);
+    const token = (await list(true))[0]?.ignored?.token;
+    if (!token) throw new Error("Missing ignore.");
+    expect(await call("5", "runvo_change", { operation: "inbox.move_back", args: { entries: [{ id: ask.id, token }] } })).toMatchObject({ sent: true });
+    expect(await list()).toEqual([]);
+    await tap("Mark ignored Inbox entries unread", "move");
+    expect(await list()).toMatchObject([{ id: ask.id }]);
+  } finally {
+    await w.engine.stop();
   }
 });

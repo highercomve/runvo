@@ -4,6 +4,7 @@ import { activityId } from "../agents/line";
 import { modelOffered } from "../agents/steps";
 import { explainerMask, maskRunText } from "../connections";
 import { lighten } from "../held";
+import { ignoreRestartedRun, openInInbox } from "../inbox/ignored";
 import type { Make, Runs } from "../interfaces";
 import { allowed as canManageKnowledge } from "../knowledge";
 import { telegramChange } from "../notifications/telegram/decisions";
@@ -128,6 +129,8 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         begin,
       };
       saveRun(tx, clock, undefined, row);
+      const restartOf = start?.restartOf ?? (start?.outsideAgain && !start.outsideAgain.step && !start.outsideAgain.button ? start.outsideAgain.run : undefined);
+      if (restartOf) ignoreRestartedRun(tx, clock, restartOf, id);
       if (start?.idea && tx.table("knowledge_items").get(start.idea)?.kind === "idea") tx.table("idea_runs").add({ id, run_id: id, item_id: start.idea });
       tx.events.add({ at: begin, about: { run: id, project }, is: "run", data: null, by });
       if (hold) addJobs(tx, clock, facts, jobs);
@@ -176,7 +179,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         const open = tx
           .table("asks")
           .find({ run: id, state: "open" })
-          .filter((ask) => notificationRules.waits(ask.state, ask.until, clock.now()));
+          .filter((ask) => openInInbox(tx, ask) && notificationRules.waits(ask.state, ask.until, clock.now()));
         const needsOwner = open.length > 0;
         if (row.trust !== "trusted") {
           const { project, pipeline, state, begin, end, trust } = row;
@@ -334,7 +337,20 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           if (unfinished(row.state)) return refuse("not_allowed", "This run isn't over yet.");
           const ending = runEnding(row);
           const endedStates = [...new Set([...(row.endedStates ?? []), ...(ending ? [ending] : [])])];
-          const started = startRun(tx, clock, all(), { pipeline: row.pipeline, inputs: row.facts.inputs, startKey: startKeyOf("again", who, request), endedStates, ...byOwner(who) }, row.version);
+          const started = startRun(
+            tx,
+            clock,
+            all(),
+            {
+              pipeline: row.pipeline,
+              inputs: row.facts.inputs,
+              startKey: startKeyOf("again", who, request),
+              endedStates,
+              restartOf: id,
+              ...byOwner(who),
+            },
+            row.version,
+          );
           if (!started.ok) return started;
           if (who.key) tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, key: who.key.name, action: "run.press", about: id, allowed: true });
           if (started.value.checking) checking = started.value.checking;

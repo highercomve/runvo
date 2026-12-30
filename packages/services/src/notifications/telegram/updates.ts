@@ -3,7 +3,7 @@ import { type Caller, failureText, type PipelineId, type RequestId, type RunStat
 import type { Ports, Row, TelegramAction } from "@runvo/ports";
 import type { Services, Visitor } from "../../interfaces";
 import type { PushTask } from "../index";
-import { privateRun, telegramLink, visibleTelegramText } from "./messages";
+import { privateRun, telegramItemAsk, telegramLink, visibleTelegramText } from "./messages";
 import { activeBot, requeueMessage, saveMessage } from "./poll";
 import { botOf, MINUTE } from "./settings";
 
@@ -123,9 +123,8 @@ function recoverCopy(ports: Ports, source: Row<"telegram_messages">, remote: num
     if (!row || !bot?.account || (bot.deliveryGeneration ?? bot.generation) !== (row.deliveryGeneration ?? row.generation) || row.remote === remote || row.copies?.includes(remote)) return;
     table.replace(row, { ...row, copies: [...(row.copies ?? []), remote], shown: undefined });
     const closed = row.items?.some((item) => {
-      if (!("ask" in item)) return false;
-      const ask = tx.table("asks").get(item.ask);
-      return ask?.state !== "open" || ask.basis !== item.basis || (ask.until !== undefined && ask.until <= clock.now());
+      const ask = telegramItemAsk(tx, item);
+      return ask ? ask.state !== "open" || !!ask.ignored || ("basis" in item && ask.basis !== item.basis) || (ask.until !== undefined && ask.until <= clock.now()) : "ask" in item;
     });
     if (closed) requeueMessage(tx, row.id, clock.now());
   });
@@ -145,7 +144,7 @@ async function answer(ports: Ports, services: Services, who: Visitor, update: Up
   const ask = ports.store.read((tx) => tx.table("asks").get(action.ask));
   if (!ask || ask.basis !== action.basis) return OLD;
   if (ask.state === "answered") return ANSWERED;
-  if (ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now())) return OLD;
+  if (ask.ignored || ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now())) return OLD;
   const args = { id: ask.id, basis: action.basis };
   const request = update.id;
   const result = await (() => {

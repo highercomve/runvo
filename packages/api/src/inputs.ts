@@ -187,7 +187,19 @@ export const inputs = {
   "run.activity": z.strictObject({ attempt: id<"attempt">(), ...page, words: z.string().min(1).max(200).optional(), one: z.string().min(1).optional() }),
   "run.given": z.union([z.strictObject({ attempt: id<"attempt">(), id: run }), z.strictObject({ id: run, step: stepName })]),
   "run.files": z.strictObject({ id: run }),
-  "inbox.list": z.strictObject({ ...perProject, focus: ask.optional(), group: ask.optional() }),
+  "inbox.list": z.strictObject({ ...perProject, focus: ask.optional(), group: ask.optional(), ignored: z.boolean().optional().describe("List ignored entries that are still unsettled.") }),
+  "inbox.ignore": z.strictObject({ ids: z.array(ask).min(1).describe("IDs of the unclear Inbox entries to ignore.") }),
+  "inbox.move_back": z.strictObject({
+    entries: z
+      .array(
+        z.strictObject({
+          id: ask.describe("ID of an ignored Inbox entry."),
+          token: z.string().min(1).describe("The token returned when the entry was ignored or listed."),
+        }),
+      )
+      .min(1)
+      .describe("Ignored Inbox entries to move back to the open list."),
+  }),
   "inbox.get": z.strictObject({ id: ask }),
   "inbox.answer": z.strictObject({ id: ask, text: z.string().min(1) }),
   "inbox.permit": z.strictObject({ id: ask, allow: z.boolean(), basis: z.string() }),
@@ -418,6 +430,25 @@ export const inputs = {
       .regex(/^[A-Za-z0-9_-]+$/),
   }),
   "notification.disable": z.strictObject({ device: z.uuid() }),
+  "notification.desktop_status": z.strictObject({ id: z.uuid() }),
+  "notification.desktop_switch": z.discriminatedUnion("on", [
+    z.strictObject({ id: z.uuid(), on: z.literal(true), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) }),
+    z.strictObject({ id: z.uuid(), on: z.literal(false) }),
+  ]),
+  "notification.desktop_read": z.strictObject({
+    after: z
+      .string()
+      .regex(/^\d{16}$/)
+      .optional(),
+    seen: z
+      .array(z.string().regex(/^\d{16}$/))
+      .max(256)
+      .optional(),
+    quiet: z
+      .array(z.string().regex(/^\d{16}$/))
+      .max(256)
+      .optional(),
+  }),
   "notification.test": z.strictObject({ device: z.uuid() }),
   "person.set_up": z.strictObject({ code: z.string(), name, password: z.string().min(12).max(1000), timeZone: z.string().max(100).optional() }),
   "person.me": none,

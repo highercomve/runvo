@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type AgentName, type AskId, type Attempt, type AttemptId, type ExecutionId, id, ok, type Result, type RunEvent, type RunFacts, type RunId, type RunJob, refuse, runRules } from "@runvo/core";
 import { type Clock, given, type ReadTx, type Row, type Tx } from "@runvo/ports";
+import { unclearAttempt, unclearText } from "../inbox/ignored";
 import { askNotification, failureNotification } from "../notifications";
 import { telegramClosed } from "../notifications/telegram/messages";
 import { unfinished } from "../projects";
@@ -95,19 +96,16 @@ function closeAsk(tx: Tx, clock: Clock, ask: AskId, state: "answered" | "expired
 
 /** An unclear step waits for a decision through its buttons in the run. */
 function syncUnclear(tx: Tx, clock: Clock, run: Row<"runs">) {
+  for (const ask of tx.table("asks").find({ run: run.id, kind: "unclear", state: "open" })) {
+    if (!unclearAttempt(run, ask)) closeAsk(tx, clock, ask.id, "cancelled");
+  }
   for (const attempt of currentOf(run)) {
     const undecided = attempt.state === "lost" && !attempt.toleratedBy && !run.facts.restartsExpired;
-    const unclear = tx.table("asks").get(id<"ask">().parse(attempt.id));
-    if (undecided && unclear?.kind !== "unclear")
-      putAsk(tx, clock, run, attempt, {
-        id: id<"ask">().parse(attempt.id),
-        kind: "unclear",
-        text: attempt.agent
-          ? "Nobody knows how far the agent got. Look at the step, then choose Resume, Restart or Continue anyway."
-          : "Nobody knows how far the step got. Open the run to see what you can do next.",
-      });
-    if (undecided || attempt.state !== "lost") continue;
-    for (const ask of tx.table("asks").find({ attempt: attempt.id, state: "open" })) closeAsk(tx, clock, ask.id, "cancelled");
+    const ask = id<"ask">().parse(attempt.id);
+    if (undecided && tx.table("asks").get(ask)?.kind !== "unclear") putAsk(tx, clock, run, attempt, { id: ask, kind: "unclear", text: unclearText(!!attempt.agent) });
+    if (attempt.state === "lost" && !undecided) {
+      for (const row of tx.table("asks").find({ attempt: attempt.id, state: "open" })) closeAsk(tx, clock, row.id, "cancelled");
+    }
   }
 }
 

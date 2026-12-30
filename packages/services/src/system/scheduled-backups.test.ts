@@ -120,6 +120,11 @@ test("one alert is queued when a device becomes available and remains deduplicat
   w.clock.pass(hour);
   await system.tickBackups();
   const batches = () => w.store.read((tx) => tx.table("push_batches").find());
+  const desktop = () => w.store.read((tx) => tx.table("desktop_notifications").find());
+  expect(batches()).toHaveLength(0);
+  w.store.change((tx) => tx.table("api_keys").add({ id: w.clock.newId(), user: owner.actor.user, name: "Desktop", may: "desktop_notifications", hash: "", projects: "all", createdAt: w.clock.now() }));
+  await system.tickBackups();
+  expect(desktop()).toHaveLength(1);
   expect(batches()).toHaveLength(0);
   w.store.change((tx) =>
     tx.table("push_subscriptions").add({
@@ -139,6 +144,7 @@ test("one alert is queued when a device becomes available and remains deduplicat
   await system["system.backup_now"](owner, {}, request);
   await system.tickBackups();
   expect(batches()).toHaveLength(0);
+  expect(desktop()).toHaveLength(1);
 });
 
 test("scheduled failures are audited; disabling backups or recovering the folder clears the overview", async () => {

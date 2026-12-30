@@ -61,6 +61,7 @@ export function openInbox(client: Client, device: Device, project?: c.ProjectId,
     const asks = view.is === "ready" ? ({ is: "ready", value: view.value.items, old: view.old } as const) : view;
     return {
       asks,
+      ...(view.is === "ready" && { openCount: view.value.openCount }),
       ...(picked !== undefined && { picked }),
       draft,
       busy,
@@ -141,6 +142,8 @@ export function openInbox(client: Client, device: Device, project?: c.ProjectId,
       const picked = currentPicked();
       return runAction(picked, (target) => client.call("inbox.finish", { id: target.id }), true);
     },
+    ignore: (ids) => client.call("inbox.ignore", { ids }),
+    moveBack: (entries) => client.call("inbox.move_back", { entries }),
     close() {
       closed = true;
       stopWatch();

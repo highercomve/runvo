@@ -165,7 +165,7 @@ function queueTurn(tx: Tx, clock: Ports["clock"], row: Conversation, card: Card,
   wakeChat(tx, row.id);
 }
 
-function preparation(tx: ReadTx, tools: Services["tools"], action: Action, input: unknown): Result<Canonical> {
+function preparation(tx: ReadTx, tools: Services["tools"], action: Action, input: unknown, vault: Ports["vault"]): Result<Canonical> {
   const pipeline = (value: string) => tx.table("pipelines").get(value as Row<"pipelines">["id"]);
   if (startsPipeline(action)) {
     const args = inputs[action].parse(input);
@@ -270,7 +270,11 @@ function preparation(tx: ReadTx, tools: Services["tools"], action: Action, input
     const args = inputs[action].parse(input);
     if (args.restore || (args.id && tx.table("knowledge_items").get(args.id)?.state !== "in_use")) return refused("knowledge.decide");
   }
-  const { basis, label } = basisOf(tx, action, input);
+  const { basis, label } = basisOf(tx, action, input, vault);
+  if (action === "inbox.ignore" || action === "inbox.move_back") {
+    if (!label) return refuse("changed_meanwhile", "There are no matching Inbox entries.");
+    return ok({ input, basis, shown: `${description}\n${label}` });
+  }
   return ok({
     input,
     basis,
@@ -318,7 +322,7 @@ export function chatTools(ports: Ports, all: () => Services, secrets: ReturnType
       if (auto && (!row.withoutAsking || !card.automatic || !current(tx, row.id, card.message))) return stopped();
       const blocked = approve && startBlocked(tx, card, clock.now());
       if (blocked) return refuse("paused", blocked);
-      const updated = approve ? preparation(tx, all().tools, card.operation, card.input) : undefined;
+      const updated = approve ? preparation(tx, all().tools, card.operation, card.input, vault) : undefined;
       const state = !approve ? "declined" : updated?.ok && updated.value.basis === card.basis && updated.value.shown === card.shown && updated.value.previous === card.previous ? "doing" : "failed";
       const result = state === "declined" ? "The owner chose No." : state === "failed" ? answer(changed()) : undefined;
       const approved: Card = { ...card, state, result, automatic: auto, approvedBy: who.actor.user, approvedEntry: who.entry };
@@ -405,7 +409,7 @@ export function chatTools(ports: Ports, all: () => Services, secrets: ReturnType
           const key = card.operation === "knowledge.idea_start" ? "idea" : card.operation === "run.press" ? "again" : "page";
           const start = tx.table("start_requests").get(`${key}:${card.id}`);
           const now = clock.now();
-          const before = request ? undefined : preparation(tx, all().tools, card.operation, card.input);
+          const before = request ? undefined : preparation(tx, all().tools, card.operation, card.input, vault);
           const matches = before?.ok && before.value.basis === card.basis && before.value.shown === card.shown && before.value.previous === card.previous;
           const current =
             row &&
@@ -453,7 +457,7 @@ export function chatTools(ports: Ports, all: () => Services, secrets: ReturnType
           ? tx
               .table("asks")
               .find({ run: run.id, state: "open" })
-              .filter(({ id, until }) => !card.notifiedAsks?.includes(id) && (until === undefined || until > now))
+              .filter(({ id, until, ignored }) => !ignored && !card.notifiedAsks?.includes(id) && (until === undefined || until > now))
               .map(({ id }) => id)
           : [];
         const ended = run ? finished(run.state) : start && ["refused", "skipped"].includes(start.state);
@@ -614,7 +618,7 @@ export function chatTools(ports: Ports, all: () => Services, secrets: ReturnType
       if (question && tab(tx, conversation).some((card) => card.question && pending(card, now)))
         return refuse("changed_meanwhile", "The owner already has a question. End your turn and wait for the answer.");
       if (openCards(tx, conversation, now) >= 20) return refuse("unavailable", "There are already 20 open cards.");
-      const canon = operation && checked?.ok ? preparation(tx, all().tools, operation, checked.value) : undefined;
+      const canon = operation && checked?.ok ? preparation(tx, all().tools, operation, checked.value, vault) : undefined;
       if (canon && !canon.ok) return canon;
       const card = { ...cardOf(row, message, delivery), ...canon?.value, operation, question };
       if (startsPipeline(operation)) {

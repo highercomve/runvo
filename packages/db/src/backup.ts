@@ -289,9 +289,9 @@ function databaseFingerprint(db: Database): string {
   const hash = createHash("sha256");
   const tables = db.query<{ name: string; sql: string }, []>("SELECT name, sql FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
   for (const { name, sql } of tables) {
-    if (["events", "jobs", "requests", "push_batches", "sqlite_sequence"].includes(name)) continue;
+    if (["events", "jobs", "requests", "push_batches", "desktop_notifications", "sqlite_sequence"].includes(name)) continue;
     hash.update(JSON.stringify([name, sql]));
-    const filter = name === "audit" ? " WHERE json_extract(body, '$.action') NOT LIKE 'system.backup%' " : "";
+    const filter = name === "audit" ? " WHERE json_extract(body, '$.action') NOT LIKE 'system.backup%' " : name === "settings" ? " WHERE id != 'desktop_notification_sequence' " : "";
     const query = db.prepare<Record<string, string | number | bigint | Uint8Array | null>, []>(`SELECT * FROM "${name.replaceAll('"', '""')}"${filter} ORDER BY 1`);
     try {
       for (const row of query.iterate()) {
@@ -1044,6 +1044,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
           );
         }
       }
+      if (tableExists(db, "desktop_notifications")) db.run("DELETE FROM desktop_notifications");
       if (tableExists(db, "push_batches")) db.run("DELETE FROM push_batches");
       if (tableExists(db, "push_subscriptions")) {
         if (recoveryMissing) db.run("DELETE FROM push_subscriptions");

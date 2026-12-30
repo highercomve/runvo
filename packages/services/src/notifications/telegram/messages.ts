@@ -1,5 +1,5 @@
 import type { AskId, RunTriggerEnding } from "@runvo/core";
-import { failureText, reached, SECRET_CHAT_NOTICE, SECRET_INBOX_NOTICE } from "@runvo/core";
+import { failureText, id as makeId, reached, SECRET_CHAT_NOTICE, SECRET_INBOX_NOTICE } from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, TelegramAction, TelegramButton, TelegramItem, TelegramResult, Tx } from "@runvo/ports";
 import { explainerMask, maskRunText } from "../../connections";
 import { causeOf } from "../../runs/ending";
@@ -16,6 +16,16 @@ type Message = Row<"telegram_messages">;
 type Run = Row<"runs">;
 type Ask = Row<"asks">;
 type Section = { text: string; actions?: { label: string; action: TelegramAction }[]; reply?: { ask: AskId; basis: string } };
+
+function legacyUnclearAsk(tx: ReadTx, run: NonNullable<Ask["run"]>, step: NonNullable<Ask["step"]>) {
+  // Old notices name only the step. Its newest entry is the one that still counts.
+  return tx.table("asks").find({ run, step, kind: "unclear" }, { limit: 1 })[0];
+}
+
+export function telegramItemAsk(tx: ReadTx, item: TelegramItem) {
+  if ("ask" in item) return tx.table("asks").get(item.ask);
+  if ("run" in item && item.state === "unclear" && item.step) return legacyUnclearAsk(tx, item.run, item.step);
+}
 
 /** The step that a message is about, as one word. */
 function stepOf(tx: ReadTx, item: TelegramItem) {
@@ -80,7 +90,11 @@ export function telegramEnding(tx: Tx, clock: Clock, run: Run, state: RunTrigger
   const chosen = projectNotices(tx, run.project, "telegram");
   if (!bot || !(chosen ? chosen.includes(state) : state !== "stopped" && bot.notices.includes(state))) return;
   const attempt = causeOf(run, state, before);
-  queue(tx, clock, bot, { run: run.id, state, step: attempt?.step, reason: attempt?.reason, ...(attempt?.words && { words: attempt.words }), ...(attempt?.agent && { agent: true }) });
+  const details = { reason: attempt?.reason, ...(attempt?.words && { words: attempt.words }), ...(attempt?.agent && { agent: true as const }) };
+  if (state === "unclear" && attempt && !run.facts.restartsExpired) {
+    // The Inbox uses the attempt ID for this entry and saves it in the same transaction.
+    queue(tx, clock, bot, { ask: makeId<"ask">().parse(attempt.id), unclear: details });
+  } else queue(tx, clock, bot, { run: run.id, state, step: attempt?.step, ...details });
 }
 
 export function telegramAsk(tx: Tx, clock: Clock, ask: Ask, run: Run) {
@@ -103,6 +117,14 @@ export function telegramClosed(tx: Tx, clock: Clock, ask: AskId) {
   for (const { message } of tx.table("telegram_questions").find({ ask })) {
     const row = tx.table("telegram_messages").get(message);
     if (row && !row.pending) requeueMessage(tx, row.id, clock.now());
+  }
+  const entry = tx.table("asks").get(ask);
+  if (entry?.kind !== "unclear" || !entry.run || !entry.step || legacyUnclearAsk(tx, entry.run, entry.step)?.id !== ask) return;
+  for (const row of tx.table("telegram_messages").find()) {
+    if (row.pending || !(row.question || row.remote !== undefined || row.copies?.length)) continue;
+    if (row.items?.some((item) => "run" in item && item.state === "unclear" && item.run === entry.run && item.step === entry.step)) {
+      requeueMessage(tx, row.id, clock.now());
+    }
   }
 }
 
@@ -138,7 +160,7 @@ export function privateRun(tx: ReadTx, run: Run) {
   return run.trust !== "trusted" || start?.origin.starter === "stranger" || start?.origin.text.some(({ by }) => by !== "trusted");
 }
 
-function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text: string) => string, room: number): Section | undefined {
+function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text: string) => string, room: number, editing: boolean): Section | undefined {
   if ("secretRequest" in item) {
     const card = tx.table("chat_secrets").get(item.secretRequest);
     if (card?.state !== "open" || card.at + DAY <= ports.clock.now()) return;
@@ -147,18 +169,19 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
       text: [`${card.conversation ? SECRET_CHAT_NOTICE : SECRET_INBOX_NOTICE} Open Runvo to give it. Telegram, Slack and email cannot receive secret answers.`, link].filter(Boolean).join("\n"),
     };
   }
-  const ask = "ask" in item ? tx.table("asks").get(item.ask) : undefined;
+  const ask = telegramItemAsk(tx, item);
+  if (ask?.ignored && !editing) return;
   const runId = "run" in item ? item.run : ask?.run;
   const run = runId && tx.table("runs").get(runId);
   if (!run) return;
-  const state = "state" in item ? item.state : "waiting";
-  const closed = ask && (ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now()) || ("basis" in item && ask.basis !== item.basis));
+  const state = "state" in item ? item.state : "unclear" in item ? "unclear" : "waiting";
+  const closed = ask && (ask.ignored || ask.state !== "open" || (ask.until !== undefined && ask.until <= ports.clock.now()) || ("basis" in item && ask.basis !== item.basis));
   const label = closed
     ? ask.state === "answered"
       ? "This was already answered."
       : "This request is closed."
     : { waiting: "Waiting for you", failed: "Run failed", unclear: "Run stopped as unclear", succeeded: "Run succeeded", stopped: "Run stopped" }[state];
-  const link = telegramLink(ports, ask && !closed ? `/inbox?ask=${ask.id}` : `/runs/${run.id}`);
+  const link = telegramLink(ports, "ask" in item && ask && !closed ? `/inbox?ask=${ask.id}` : `/runs/${run.id}`);
   const opened = link ? `\n${link}` : "";
   if (privateRun(tx, run)) return { text: label + opened };
   const maskRun = maskRunText(tx, ports.vault, run.id);
@@ -170,9 +193,10 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
   const step = "run" in item ? item.step : (ask?.step ?? run.facts.attempts.find(({ id }) => id === ask?.attempt)?.step);
   const where = [brief(project, 70), brief(run.facts.compiled.pipeline.name, 70), title && brief(title, 90), step && brief(step, 70)].filter(Boolean).join(" · ");
   const header = `${where}\n${label}`;
-  if (closed || !ask) {
-    const why = "run" in item ? failureText(item) : undefined;
-    const reason = why && "run" in item ? `\n${item.agent ? "Agent: " : ""}${brief(why, item.words ? 220 : 140)}` : "";
+  if (closed || !ask || state === "unclear") {
+    const details = closed ? undefined : "run" in item ? item : "unclear" in item ? item.unclear : undefined;
+    const why = details && failureText(details);
+    const reason = why && details ? `\n${details.agent ? "Agent: " : ""}${brief(why, details.words ? 220 : 140)}` : "";
     return { text: header + reason + opened };
   }
 
@@ -217,7 +241,7 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
   return text.length > room ? { text: `Open in the app${opened}` } : { text, actions: choices.map((choice, index) => make(`${index + 1}) ${choice}`, undefined, index)) };
 }
 
-function compose(tx: ReadTx, ports: Ports, row: Message, token: string, replyRef: string) {
+function compose(tx: ReadTx, ports: Ports, row: Message, token: string, replyRef: string, editing: boolean) {
   const tokenMask = ports.vault?.mask([token]);
   const hideToken = (text: string) => {
     const hidden = text.replaceAll(token, "***");
@@ -226,10 +250,10 @@ function compose(tx: ReadTx, ports: Ports, row: Message, token: string, replyRef
   const mask = explainerMask(tx, ports.vault);
   const sections = row.items ? sectionsOf(row.items) : [{ text: row.text ?? "", actions: row.consumed ? [] : row.buttons }];
   function sectionsOf(items: TelegramItem[]) {
-    const full = items.map((item) => section(tx, ports, item, hideToken, TEXT_LIMIT));
+    const full = items.map((item) => section(tx, ports, item, hideToken, TEXT_LIMIT, editing));
     if (full.reduce((size, part) => size + (part?.text.length ?? 0) + (part?.reply ? 64 : 2), 0) <= TEXT_LIMIT) return full;
     const room = Math.floor((TEXT_LIMIT - 64) / items.length);
-    return items.map((item) => section(tx, ports, item, hideToken, room));
+    return items.map((item) => section(tx, ports, item, hideToken, room, editing));
   }
   const actions: Record<string, TelegramAction> = {};
   const buttons: TelegramButton[] = [];
@@ -262,9 +286,8 @@ function compose(tx: ReadTx, ports: Ports, row: Message, token: string, replyRef
 
 function retire(tx: Tx, row: Message, now: number) {
   const open = row.items?.some((item) => {
-    if (!("ask" in item)) return false;
-    const ask = tx.table("asks").get(item.ask);
-    return ask?.state === "open" && ask.basis === item.basis && (ask.until === undefined || ask.until > now);
+    const ask = telegramItemAsk(tx, item);
+    return ask?.state === "open" && !ask.ignored && (!("basis" in item) || ask.basis === item.basis) && (ask.until === undefined || ask.until > now);
   });
   if (!open) tx.jobs.add({ key: `telegram:expire:${row.id}`, notBefore: now + DAY, job: { do: "telegram_message", message: row.id, expire: true } });
 }
@@ -302,16 +325,23 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
   const now = clock.now();
   const unsent = !edits && row.shown === undefined && row.items?.length ? row.items : undefined;
   if (unsent) {
-    // Answered before it was sent, also while Telegram couldn't be reached.
-    const over = (item: TelegramItem) => "ask" in item && store.read((tx) => tx.table("asks").get(item.ask)?.state !== "open");
-    if (unsent.every(over)) return remove();
-    // Later the numbers of the buttons must stay as they were sent.
-    if (row.pending && unsent.some(over)) {
-      const items = unsent.filter((item) => !over(item));
+    // Settled or ignored before it was sent, also while Telegram couldn't be reached.
+    const linked = store.read((tx) => unsent.map((item) => ({ item, ask: telegramItemAsk(tx, item) })));
+    const over = ({ item, ask }: (typeof linked)[number]) => (ask ? ask.state !== "open" || !!ask.ignored : "ask" in item);
+    if (linked.every(over)) return remove();
+    // Once sending was tried, preserve the button numbers that may already be in chat.
+    const kept = row.pending ? linked.filter((item) => !over(item)) : linked;
+    const items = kept.map(({ item, ask }): TelegramItem => {
+      if (!ask || !("run" in item) || item.state !== "unclear") return item;
+      const { reason, words, agent } = item;
+      return { ask: ask.id, unclear: { reason, words, agent } };
+    });
+    if (items.length !== unsent.length || items.some((item, index) => item !== unsent[index])) {
       const fresh = { ...row, items, question: items.some((item) => "ask" in item) || undefined };
       store.change((tx) => {
         tx.table("telegram_messages").replace(row, fresh);
         for (const item of unsent) if ("ask" in item && !items.includes(item)) tx.table("telegram_questions").remove(`${item.ask}/${row.id}`);
+        for (const item of items) if (!unsent.includes(item)) indexQuestion(tx, item, row.id);
       });
       row = fresh;
     }
@@ -339,7 +369,7 @@ export async function sendTelegram(ports: Ports, id: string, task: PushTask, loc
     const bot = openBot(ports, current, controller.signal);
     if (!bot) return task.again(telegramPause(row.failures ?? 0));
     const replyRef = row.replyRef ?? clock.secret().slice(0, 16);
-    const { text, actions, buttons, replies } = store.read((tx) => compose(tx, ports, row, bot.token, replyRef));
+    const { text, actions, buttons, replies } = store.read((tx) => compose(tx, ports, row, bot.token, replyRef, edits));
     const shownButtons = Object.keys(actions).map(Number);
     if (!text) return remove();
     if (row.shown === text && Bun.deepEquals(row.shownButtons, shownButtons)) return task.done((tx) => retire(tx, row, clock.now()));

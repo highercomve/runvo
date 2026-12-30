@@ -820,6 +820,33 @@ test("an answer that the agent got is never sent again by itself, however early 
   }
 });
 
+test("the Inbox explains the two Resume choices when an answer is in doubt", async () => {
+  const s = await story([agent("one")], { think: (heard) => (heard.length === 1 ? { asks: [question] } : { how: "error" }) });
+  await s.becomes("waiting_input");
+  expect((await s.services().inbox["inbox.answer"](who, { id: askIdOf(question), text: "left" }, s.next())).ok).toBe(true);
+  await s.becomes("lost");
+  const run = await s.view();
+  expect(run.steps[0]?.inDoubt).toContainEqual({ kind: "answer" });
+  expect(run.buttons).toContainEqual(expect.objectContaining({ name: "resume_run", needsSendAgain: true }));
+  const inbox = await s.services().inbox["inbox.list"](who, {}, s.next());
+  const text = inbox.ok && inbox.value.items.find((ask) => ask.kind === "unclear")?.text;
+  expect(text).not.toMatch(/Resume run|Resume one/);
+  expect(text).toContain("Send my answer again goes on with the saved files and sends your answer again.");
+  expect(text).toContain("Go on without it goes on with the saved files without sending your answer again.");
+});
+
+test("the Inbox explains Stop run if a parallel step is still running", async () => {
+  const s = await story(["  - id: checks\n    parallel:\n      - { id: one, type: script, image: 'alpine:3', run: ./one.sh }\n      - { id: two, type: script, image: 'alpine:3', run: ./two.sh }\n"], {
+    play: (step) => (step === "one" ? "unknown" : "never"),
+  });
+  await s.becomes("running", "two");
+  await s.becomes("lost");
+  expect((await s.view()).buttons).toContainEqual(expect.objectContaining({ name: "stop_run" }));
+  const inbox = await s.services().inbox["inbox.list"](who, {}, s.next());
+  const text = inbox.ok && inbox.value.items.find((ask) => ask.kind === "unclear")?.text;
+  expect(text).toContain("Stop run stops the run and its active steps.");
+});
+
 test("Given for Resume includes an answer sent again and excludes an earlier answer", async () => {
   const s = await story([agent("one")], {
     think: (heard) => {

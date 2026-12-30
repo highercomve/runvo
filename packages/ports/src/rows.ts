@@ -28,6 +28,7 @@ import type {
   PipelineId,
   ProjectId,
   ProviderId,
+  PushItem,
   PushQueue,
   PushSubscription,
   RequestId,
@@ -61,7 +62,11 @@ export type SavedWebhook = WebhookView & { sealed: string; signing?: string; rev
 
 export type TelegramAction =
   { kind: "ask"; ask: AskId; basis: string; choice?: number; yes?: boolean } | { kind: "start"; pipeline: PipelineId; version: number } | { kind: "stop"; run: RunId; basis: string };
-export type TelegramItem = { secretRequest: string } | { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; words?: string; agent?: true };
+export type TelegramItem =
+  | { secretRequest: string }
+  | { ask: AskId; basis: string }
+  | { ask: AskId; unclear: { reason?: string; words?: string; agent?: true } }
+  | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; words?: string; agent?: true };
 
 export interface Tables {
   conversations: {
@@ -401,6 +406,7 @@ export interface Tables {
     outside?: { reason: string; overflow?: true };
     pull?: { repository: ProviderId; number: number; commit: string; fork: boolean; push?: true; deliveryCommit?: string };
     pullRef?: string;
+    restartOf?: RunId;
     outsideAgain?: { run: RunId; commit?: string; step?: StepName; button?: "restart_step" | "resume_run" | "resume_step"; basis: number };
     outsideApproved?: true;
     textCheck?: { key: string; commit?: string };
@@ -473,6 +479,7 @@ export interface Tables {
     until?: Time;
     basis: string;
     state: "open" | "answered" | "expired" | "cancelled";
+    ignored?: { token: string; at: Time; startedAgain?: RunId };
     answer?: "approved" | "rejected";
     comment?: string;
     by?: Actor;
@@ -620,6 +627,7 @@ export interface Tables {
     step?: StepName;
     pipeline?: string;
   };
+  desktop_notifications: { id: string; user: UserId; item: PushItem; group?: string; step?: StepName; pipeline?: string };
   /** People. `hash` is SHA-256 of the CLI key, never the key itself. */
   pipeline_proposals: {
     id: import("@runvo/core").ProposalId;
@@ -643,7 +651,8 @@ export interface Tables {
     user: UserId;
     name: string;
     hash: string;
-    may: "read" | "read_and_run" | "use_everything";
+    may: import("@runvo/core").KeyScope["may"];
+    notificationStart?: string;
     projects: ProjectId[] | "all";
     pipelines?: PipelineId[];
     propose?: boolean;
