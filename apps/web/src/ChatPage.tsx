@@ -144,7 +144,8 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
     const element = page.current?.closest<HTMLElement>(".chat-shell");
     if (!viewport || !element) return;
     const resize = () => {
-      element.style.setProperty("--chat-height", `${viewport.height}px`);
+      // A notice, such as "Runvo was updated", can stand above the page.
+      element.style.setProperty("--chat-height", `${viewport.height - element.offsetTop}px`);
       // A phone scrolls the page to the field when its keyboard opens; now everything fits above it.
       window.scrollTo(0, 0);
       const el = scroller.current;
@@ -153,8 +154,13 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
       if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 48) setAway("no");
     };
     viewport.addEventListener("resize", resize);
+    const watch = new ResizeObserver(resize);
+    watch.observe(document.body);
     resize();
-    return () => viewport.removeEventListener("resize", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      watch.disconnect();
+    };
   }, []);
   const toEnd = () => {
     follow.current = true;

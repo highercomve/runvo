@@ -883,3 +883,45 @@ test(
     }),
   60_000,
 );
+
+test("the whole model menu can be reached on the empty page, where the message box stands in the middle", () =>
+  withChat(1400, async (page) => {
+    await page.setViewportSize({ width: 1300, height: 760 });
+    await page.getByRole("button", { name: "New conversation" }).click();
+    await browser(page.getByRole("heading", { name: "What are we working on?" })).toBeVisible();
+    await page.locator(".chat-model-button").click();
+    const menu = page.getByRole("dialog", { name: "Model" });
+    await menu.getByRole("button", { name: "Claude", exact: true }).click({ timeout: 2000 });
+    await browser(menu.locator(".chat-picker-model").first()).toBeVisible();
+    // A long list, as the real agents offer.
+    await menu.locator(".chat-picker-models").evaluate((element) => {
+      const row = element.querySelector(".chat-picker-model");
+      for (let i = 0; row && i < 12; i++) element.append(row.cloneNode(true));
+    });
+    await menu.getByRole("button", { name: "Favourites" }).click({ timeout: 2000 });
+    const top = await page.locator(".chat-layout").evaluate((element) => element.getBoundingClientRect().top);
+    expect((await menu.boundingBox())?.y).toBeGreaterThanOrEqual(top);
+  }));
+
+test("a notice above the page doesn't push the message box off a phone's screen", () =>
+  withChat(360, async (page) => {
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const bottom = async () => {
+      const box = await page.locator(".chat-box").boundingBox();
+      return box ? box.y + box.height : Number.NaN;
+    };
+    await browser(send).toBeVisible();
+    await page.evaluate(() => {
+      const notice = document.createElement("div");
+      notice.id = "notice";
+      notice.style.height = "90px";
+      document.querySelector("#root")?.prepend(notice);
+    });
+    await browser.poll(bottom).toBeLessThanOrEqual(740);
+    await page.setViewportSize({ width: 360, height: 420 });
+    await browser.poll(bottom).toBeLessThanOrEqual(420);
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.evaluate(() => document.querySelector("#notice")?.remove());
+    await browser.poll(bottom).toBeGreaterThan(700);
+    expect(await bottom()).toBeLessThanOrEqual(740);
+  }));
