@@ -11,7 +11,7 @@ import { createJournal } from "../../packages/runner/src";
 const repo = resolve(import.meta.dir, "../..");
 const DOCKER = "/var/run/docker.sock";
 const ATTACH = /^POST \/v1\.48\/containers\/([a-f0-9]{64})\/attach\?/;
-const HELPER = "harnessnitor-m0";
+const HELPER = "runvo-helper-test";
 const TEST_LABEL = "C1";
 
 export function slots(count: number) {

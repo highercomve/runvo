@@ -92,7 +92,7 @@ dockerTest(
         "-v",
         `${folder}:/run/runvo-proxy`,
         "--entrypoint=bun",
-        "harnessnitor-m0",
+        "runvo-helper-test",
         "/work/apps/proxy/src/index.ts",
       );
       containers.push(proxy);
@@ -107,7 +107,7 @@ dockerTest(
           "--ip=11.213.0.3",
           "--sysctl=net.ipv4.ip_unprivileged_port_start=0",
           "--entrypoint=bun",
-          "harnessnitor-m0",
+          "runvo-helper-test",
           "-e",
           'import { createServer } from "node:net"; createServer(c=>c.on("data",()=>c.write("relay"))).listen(443,"0.0.0.0")',
         ),
@@ -122,12 +122,12 @@ dockerTest(
         neighborNetwork,
         "--ip=10.214.1.3",
         "--entrypoint=bun",
-        "harnessnitor-m0",
+        "runvo-helper-test",
         "-e",
         'Bun.serve({hostname:"0.0.0.0",port:8099,fetch:()=>new Response("ready")})',
       );
       containers.push(neighbor);
-      const client = await docker("run", "-d", ...sandbox, "--network", stepNetwork, "-v", `${folder}:/test`, "--entrypoint=bun", "harnessnitor-m0", "-e", "setInterval(() => {}, 1000)");
+      const client = await docker("run", "-d", ...sandbox, "--network", stepNetwork, "-v", `${folder}:/test`, "--entrypoint=bun", "runvo-helper-test", "-e", "setInterval(() => {}, 1000)");
       containers.push(client);
       for (let retry = 0; retry < 100 && !existsSync(socket); retry++) await Bun.sleep(20);
 
