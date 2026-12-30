@@ -28,6 +28,8 @@ export type TurnView = {
   over: boolean;
   /** Addresses for mail are links too, as in the activity of a step. */
   mail?: boolean;
+  appLink?(href: string): boolean;
+  card?(id: string): ReactNode;
   isOpen(key: string): boolean | undefined;
   toggle(key: string, open: boolean): void;
   /** Asks for a call that was too large to be sent at once. */
@@ -88,10 +90,10 @@ export function TimelineRows({ rows }: { rows: TimelineRow[] }) {
 }
 
 export function Row({ row }: { row: TimelineRow }) {
-  const { part, over, mail } = use(Turn);
+  const { part, over, mail, appLink, card } = use(Turn);
   switch (row.is) {
     case "text":
-      return <SafeMarkdown text={row.markdown} webLinksOnly={!mail} writing={row.writing && !over} />;
+      return <SafeMarkdown text={row.markdown} webLinksOnly={!mail} appLink={appLink} writing={row.writing && !over} />;
     case "line":
       return <CallRow call={{ activity: row.activity, held: row.held, inside: [] }} />;
     case "calls": {
@@ -102,6 +104,8 @@ export function Row({ row }: { row: TimelineRow }) {
       return <Plan items={row.items} />;
     case "part":
       return part?.(row.part) ?? null;
+    case "card":
+      return card?.(row.id) ?? null;
   }
 }
 

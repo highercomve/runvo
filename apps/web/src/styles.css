@@ -1719,3 +1719,9 @@ body {
 .turn-line {
   user-select: none;
 }
+
+@container chat (max-height: 460px) {
+  .chat-shell:has(.chat-draft:focus) .chat-switch {
+    display: none;
+  }
+}

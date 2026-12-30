@@ -74,6 +74,7 @@ test("the browser follows a real chat proposal from a failed run to its replacem
       expect(overview.text).toContain(failed);
       const read = await tool("runvo_read", { operation: "run.inspect", args: { id: failed } });
       expect(read.text).toContain('"name":"failed"');
+      await browser(transcript.getByRole("region", { name: "Live run" })).toHaveCount(0);
       reply(1, "Build failed at the failed step.");
       await browser(transcript.getByText("Build failed at the failed step.", { exact: true })).toBeVisible();
 
@@ -85,6 +86,7 @@ test("the browser follows a real chat proposal from a failed run to its replacem
       await card.getByRole("button", { name: "Do it" }).press("Enter");
       const live = page.getByRole("region", { name: "Live run" }).filter({ hasText: "Replacement" });
       await browser(live).toContainText("Running");
+      await browser(card).toHaveCount(0);
       const execution = w.launched("print")[0]?.spec.execution;
       if (!execution) throw new Error("The replacement never started.");
       w.runner.end(execution, { success: true });

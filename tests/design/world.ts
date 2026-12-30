@@ -134,7 +134,7 @@ export async function world(pages: string) {
       const failed = addRun("failed", 350_000, "failed", "pending", "Winter guide proofs with the enlarged elevation key");
       const waiting = addRun("waiting", 100_000, "succeeded", "waiting_input", "Winter field guide");
       const running = addRun("running", 44_000, "running", "pending", "Large print edition");
-      addRun("running", 24_000, "running", "pending", "Pocket edition without the route photographs");
+      const pocket = addRun("running", 24_000, "running", "pending", "Pocket edition without the route photographs");
       tx.table("activities").add({
         id: activityId(running.attempt, 0),
         key: "route-labels",
@@ -273,6 +273,24 @@ export async function world(pages: string) {
         },
       });
       tx.table("chat_cards").add({ ...card, id: next<"proposal">(), delivery: "watch", state: "done", operation: "run.inspect", run: waiting.run });
+      const runsChat = next<"conversation">();
+      tx.table("conversations").add({ id: runsChat, request: "run-pictures", title: "Preparing the winter guide", at: now });
+      const updates = [
+        ["Start preparing the pocket edition.", "I started the guide. It is checking the updated route and captions."],
+        ["Start the field guide as well.", "The field guide needs approval before publishing."],
+        ...Array.from({ length: 10 }, (_, index) => [
+          `Review trail note ${index + 1}.`,
+          index === 9 ? "The orchard diversion is the last change. The print notes now agree with the map." : "The route notes are ready for the next proof.",
+        ]),
+      ];
+      for (const [index, [text, answer]] of updates.entries()) {
+        if (!text) continue;
+        const message = clock.newId();
+        const at = now - (updates.length - index) * 1000;
+        tx.table("chat_messages").add({ id: message, request: message, order: message, conversation: runsChat, text, answer, via: "app", at, state: "answered" });
+        const run = index === 0 ? pocket.run : index === 1 ? waiting.run : undefined;
+        if (run) tx.table("chat_cards").add({ id: next<"proposal">(), conversation: runsChat, message, at, delivery: message, state: "done", operation: "start.now", run });
+      }
       const secretsChat = next<"conversation">();
       tx.table("conversations").add({ id: secretsChat, request: "secret-pictures", title: "Connect the guide repository", at: now });
       const secretMessage = clock.newId();
@@ -345,7 +363,7 @@ export async function world(pages: string) {
         purpose: "Check the trail guide before printing.",
         definition: { cli: "codex", instructions: "Check distances and captions." },
       });
-      return { chat, cardsChat, secretsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
+      return { chat, cardsChat, runsChat, secretsChat, running: running.run, failed: failed.run, waiting: waiting.run, execution: failed.execution };
     });
     const artifact = async (name: string, bytes: Uint8Array) => {
       const file = next<"file">();

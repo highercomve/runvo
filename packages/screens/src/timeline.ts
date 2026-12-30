@@ -12,13 +12,14 @@ export type TimelineRow = { key: string } & (
   | { is: "line"; activity: Activity; held?: number }
   | { is: "calls"; calls: TimelineCall[] }
   | { is: "plan"; items: PlanItem[] }
+  | { is: "card"; id: string }
   /** Parts of other kinds, each with a drawing of its own. */
   | { is: "part"; part: Exclude<MessagePart, { is: "text" | "activity" }> }
 );
 type Entry = { part: MessagePart; key: string };
 
 /** What an answer consists of, in the order in which it happened. Calls that follow each other are one group. `every`: also what says nothing to a reader. */
-export function timelineRows(parts: MessagePart[], every = false): TimelineRow[] {
+export function timelineRows(parts: MessagePart[], every = false, cardAt?: (activity: string) => string | undefined): TimelineRow[] {
   const place = new Map(parts.flatMap((part, index) => (part.is === "activity" ? [[part.activity.id, index] as const] : [])));
   const inside = new Map<string, Entry[]>();
   const top: Entry[] = [];
@@ -32,11 +33,11 @@ export function timelineRows(parts: MessagePart[], every = false): TimelineRow[]
       else inside.set(parent, [entry]);
     } else top.push(entry);
   }
-  return rowsOf(top, inside, 0, every);
+  return rowsOf(top, inside, 0, every, cardAt);
 }
 
 const DEEPEST = 8;
-function rowsOf(entries: Entry[], inside: Map<string, Entry[]>, depth: number, every: boolean): TimelineRow[] {
+function rowsOf(entries: Entry[], inside: Map<string, Entry[]>, depth: number, every: boolean, cardAt?: (activity: string) => string | undefined): TimelineRow[] {
   const rows: TimelineRow[] = [];
   const plan = planner();
   for (const { part, key } of entries) {
@@ -71,6 +72,8 @@ function rowsOf(entries: Entry[], inside: Map<string, Entry[]>, depth: number, e
     const last = rows.at(-1);
     if (last?.is === "calls") last.calls.push(call);
     else rows.push({ key, is: "calls", calls: [call] });
+    const card = cardAt?.(activity.id);
+    if (card) rows.push({ key: `card-${card}`, is: "card", id: card });
   }
   return rows;
 }
@@ -107,18 +110,28 @@ function planner() {
 }
 
 /** What folds into one line when the answer is there: everything before its last text, but never a part that waits for the person. What came after that text stays. */
-export function foldRows(rows: TimelineRow[], answered: boolean): { steps: TimelineRow[]; rest: TimelineRow[]; count: number } {
+export function foldRows(rows: TimelineRow[], answered: boolean, keepText = false): { steps: TimelineRow[]; rest: TimelineRow[]; count: number } {
   const last = answered
     ? Math.max(
         0,
         rows.findLastIndex(({ is }) => is === "text"),
       )
     : 0;
+  const visible = new Set<TimelineRow>();
+  for (const [index, row] of rows.entries()) {
+    if (row.is === "text" && keepText) visible.add(row);
+    if (row.is === "card" || row.is === "part") {
+      visible.add(row);
+      const previous = rows[index - 1];
+      const text = row.is === "card" && previous?.is === "calls" && previous.calls.length === 1 ? rows[index - 2] : previous;
+      if (text?.is === "text" && (row.is === "card" || row.part.is !== "run")) visible.add(text);
+    }
+  }
   const before = rows.slice(0, last);
-  const steps = before.filter(({ is }) => is !== "part");
+  const steps = before.filter((row) => !visible.has(row));
   return {
     steps,
-    rest: [...before.filter(({ is }) => is === "part"), ...rows.slice(last)],
+    rest: [...before.filter((row) => visible.has(row)), ...rows.slice(last)],
     count: steps.reduce((sum, row) => sum + (row.is === "calls" ? row.calls.length : row.is === "text" ? 0 : 1), 0),
   };
 }

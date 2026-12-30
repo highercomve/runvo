@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Ask, type ChatCard, type ChatRun, chatRunPress, chatTriggerSave, inputs, READS } from "@runvo/api";
+import { type ChatCard, type ChatRun, chatRunPress, chatTriggerSave, inputs, type OpenConversation, READS } from "@runvo/api";
 import {
   type Action,
   type Caller,
@@ -16,13 +16,14 @@ import {
   refuse,
   runRules,
 } from "@runvo/core";
-import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
-import { explainerMask } from "../connections";
+import type { Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
+import { explainerMask, maskRunText } from "../connections";
 import type { Services, Visitor } from "../interfaces";
 import { chatNotification } from "../notifications";
 import { ownerOf } from "../people";
 import { savedInputsOf } from "../pipelines";
 import { queueKeyOf, queueStops } from "../queue";
+import { titleOf } from "../runs/view";
 import { trustedReposKey } from "../starts/github-repository";
 import { resolveWorkspace } from "../starts/request";
 import { globalPaused, pausedIn } from "../system";
@@ -63,10 +64,15 @@ const refused = (operation: string) => refuse("not_allowed", `This operation is 
 
 export function openCards(tx: ReadTx, conversation: ConversationId, now: number) {
   const { asks } = chatCards(tx, conversation, now);
-  return tab(tx, conversation).filter((card) => pending(card, now)).length + asks.filter(({ closed }) => !closed).length;
+  return tab(tx, conversation).filter((card) => pending(card, now)).length + asks.filter(({ closed, kind }) => !closed && notificationRules.shownInChat(kind)).length;
 }
 
 const startsPipeline = (action: Action | undefined): action is "start.now" | "knowledge.idea_start" => action === "start.now" || action === "knowledge.idea_start";
+
+function resumesRun(card: Card) {
+  const press = card.operation === "run.press" ? chatRunPress.safeParse(card.input).data : undefined;
+  if (press?.button === "resume_run" || press?.button === "resume_step" || press?.button === "restart_step") return press.id;
+}
 
 function startBlocked(tx: ReadTx, card: Card, now: number) {
   const press = card.operation === "run.press" ? inputs["run.press"].safeParse(card.input).data : undefined;
@@ -77,43 +83,65 @@ function startBlocked(tx: ReadTx, card: Card, now: number) {
   if (project && pausedIn(tx, project, now)) return "This project is paused. Unpause it before starting the pipeline.";
 }
 
-export function chatCards(tx: ReadTx, conversation: ConversationId, now: number) {
+export function chatCards(tx: ReadTx, conversation: ConversationId, now: number, vault?: Vault) {
   const cards: ChatCard[] = [];
   const runs = new Map<string, ChatRun>();
+  const related = new Map<string, { run: Row<"runs">; message?: string }>();
   for (const card of tab(tx, conversation)) {
-    if (card.operation !== "run.inspect") {
-      const { id, message, state, shown, previous, question, result } = card;
-      cards.push({
-        id,
-        message,
-        state: state === "open" && !pending(card, now) ? "expired" : state,
-        shown,
-        previous,
-        question,
-        result,
-        basis: id,
-        blocked: pending(card, now) ? startBlocked(tx, card, now) : undefined,
-      });
-    }
-    const id = card.run ?? (card.checking && tx.table("start_requests").get(card.checking)?.run);
+    const id = card.run ?? (card.checking && tx.table("start_requests").get(card.checking)?.run) ?? (card.state === "done" && resumesRun(card));
     const row = id && tx.table("runs").get(id);
-    if (row)
-      runs.set(row.id, {
-        id: row.id,
-        name: row.facts.compiled.pipeline.name,
-        state: row.state,
-        steps: row.facts.compiled.steps.map(({ step }) => ({ name: step.id, state: row.facts.attempts.findLast((attempt) => attempt.step === step.id)?.state ?? "waiting" })),
-      });
+    if (row && !related.has(row.id)) related.set(row.id, { run: row, message: card.message });
+    // An inspected run can have an answerable question in chat without a run line.
+    if (card.operation === "run.inspect") continue;
+    const { message, at, state, shown, previous, question, result } = card;
+    cards.push({
+      id: card.id,
+      message,
+      at,
+      run: row ? row.id : undefined,
+      state: state === "open" && !pending(card, now) ? "expired" : state,
+      shown,
+      previous,
+      question,
+      result,
+      basis: card.id,
+      blocked: pending(card, now) ? startBlocked(tx, card, now) : undefined,
+    });
+    if (!row || runs.has(row.id)) continue;
+    const { compiled, attempts } = row.facts;
+    const latest = new Map(attempts.map((attempt) => [attempt.step, attempt]));
+    const needed = new Set(
+      attempts.filter(({ when, state, ranBefore, mayHaveRun }) => when?.run ?? (ranBefore || mayHaveRun || !["pending", "skipped", "stopped", "replaced"].includes(state))).map(({ step }) => step),
+    );
+    const waitsForReset = [...latest.values()].some(({ state, modelPick }) => state === "waiting_input" && modelPick?.quota && !modelPick.choice);
+    runs.set(row.id, {
+      id: row.id,
+      name: titleOf(row.facts, maskRunText(tx, vault, row.id)) ?? compiled.pipeline.name,
+      message,
+      at,
+      state: row.state,
+      ...(waitsForReset && { waitingFor: "usage_reset" as const }),
+      steps: compiled.steps.flatMap(({ step, repair, recheck, fixResult }) => {
+        if ((repair || recheck || fixResult) && !needed.has(step.id)) return [];
+        return [{ name: step.id, state: latest.get(step.id)?.state ?? "waiting" }];
+      }),
+    });
   }
-  const asks: Ask[] = [...runs.values()].flatMap((run) =>
+  const asks: NonNullable<OpenConversation["asks"]> = [...related.values()].flatMap(({ run, message }) =>
     tx
       .table("asks")
       .find({ run: run.id })
-      .filter(({ kind }) => notificationRules.shownInChat(kind))
-      .map(({ id, step, kind, title, text, choices, until, basis, tool, parts, state, attempt }) => ({
+      .filter(
+        ({ kind, attempt }) =>
+          notificationRules.shownInChat(kind) ||
+          (runs.has(run.id) && (kind === "finish" || kind === "sign_in" || (kind === "model_pick" && !run.facts.attempts.find(({ id }) => id === attempt)?.modelPick?.quota))),
+      )
+      .map(({ id, step, kind, title, text, choices, until, basis, tool, parts, state, attempt, at }) => ({
         id,
+        at: at ?? run.begin,
+        message: runs.get(run.id)?.message ?? message,
         run: run.id,
-        runName: run.name,
+        runName: runs.get(run.id)?.name ?? run.facts.compiled.pipeline.name,
         step,
         kind,
         title,
@@ -122,11 +150,7 @@ export function chatCards(tx: ReadTx, conversation: ConversationId, now: number)
         until,
         basis,
         tool,
-        ...(kind === "quota_switch" &&
-          tx
-            .table("runs")
-            .get(run.id)
-            ?.facts.attempts.some((entry) => entry.id === attempt && entry.state === "lost") && { waitLeavesUnclear: true as const }),
+        ...(kind === "quota_switch" && run.facts.attempts.some((entry) => entry.id === attempt && entry.state === "lost") && { waitLeavesUnclear: true as const }),
         whole: kind === "approval" ? { message: parts?.message ?? text, shown: parts ? [...parts.facts, ...parts.results] : [] } : undefined,
         closed: state !== "open" || (until !== undefined && until <= now),
       })),
@@ -328,7 +352,8 @@ export function chatTools(ports: Ports, all: () => Services, secrets: ReturnType
       const caller = starts ? { ...who, chatStart: card.conversation, chatStops: card.stops } : who;
       const done = await all().door.handle({ ...asVisitor(caller), chatApproved: true }, operation, card.input, id as string as RequestId);
       const start = starts && done.ok ? inputs["start.get"].safeParse({ id: Reflect.get(Object(done.value), "checking") }).data?.id : undefined;
-      const run = starts && done.ok && !start ? idRun(Reflect.get(Object(done.value), restarting ? "id" : "run")) : undefined;
+      const resumed = done.ok ? resumesRun(card) : undefined;
+      const run = starts && done.ok && !start ? idRun(Reflect.get(Object(done.value), restarting ? "id" : "run")) : resumed;
       store.change((tx) => {
         const table = tx.table("chat_cards");
         const latest = table.get(id);
@@ -337,7 +362,7 @@ export function chatTools(ports: Ports, all: () => Services, secrets: ReturnType
           ? operation === "tool.prepare"
             ? explainerMask(tx, vault)(answer(done))
             : run
-              ? `Started the run (${link(run)}).`
+              ? `${resumed ? "Resumed" : "Started"} the run (${link(run)}).`
               : start
                 ? "The start is being checked."
                 : "Done."

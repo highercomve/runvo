@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { expect as browser, chromium, type Page } from "@playwright/test";
-import type { ChatFile, ChatModel, ChatPreference, MainAgentLogin, Message } from "@runvo/api";
+import type { ChatFile, ChatModel, ChatPreference, MainAgentLogin, Message, OpenConversation } from "@runvo/api";
 import { type FileId, id } from "@runvo/core";
 
 const dist = join(import.meta.dir, "../dist");
@@ -282,7 +282,11 @@ function chatServer(story = false) {
     { id: "sonnet", name: "Sonnet 5.6", efforts: ["medium"] },
     { id: "plain", name: "Plain Model" },
   ];
-  const state: { messages: Message[]; title: string; model: ChatModel } = { messages: [], title: "Plans", model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" } };
+  const state: { messages: Message[]; title: string; model: ChatModel; extras?: Pick<OpenConversation, "cards" | "runs" | "asks"> } = {
+    messages: [],
+    title: "Plans",
+    model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" },
+  };
   const proposal = { id: login, basis: "start-basis", shown: 'Start Guide, version 2.\nInputs: { "edition": "winter" }' };
   const question = {
     id: first,
@@ -309,6 +313,10 @@ function chatServer(story = false) {
   };
   let cardState = "";
   let questionState = "";
+  let questionMessage: string | undefined;
+  let answerText: string | undefined;
+  let startMessage: string | undefined;
+  const guide = id<"run">().parse(login);
   let runState = "";
   let withoutAsking = false;
   const changed = (what = "chat") => {
@@ -320,8 +328,12 @@ function chatServer(story = false) {
     title: state.title,
     withoutAsking,
     openCards: Number(cardState === "open") + Number(questionState === "open"),
-    cards: [...(cardState ? [{ ...proposal, state: cardState }] : []), ...(questionState ? [{ ...question, state: questionState }] : [])],
-    runs: runState ? [{ id: login, name: "Guide", state: runState, steps: [{ name: "print", state: runState }] }] : [],
+    cards: [
+      ...(cardState ? [{ ...proposal, state: cardState, message: startMessage, run: runState ? guide : undefined }] : []),
+      ...(questionState ? [{ ...question, state: questionState, message: questionMessage, result: answerText }] : []),
+    ],
+    runs: runState ? [{ id: guide, message: startMessage, name: "Guide", state: runState, steps: [{ name: "print", state: runState }] }] : [],
+    ...state.extras,
     kind: "normal",
     messages: state.messages,
     paused: false,
@@ -385,6 +397,20 @@ function chatServer(story = false) {
         return ok(null);
       case "chat.answer_owner":
         questionState = "done";
+        answerText = `You chose: ${Array.isArray(input.answers) ? input.answers.map((choices) => choices.join(", ")).join(" / ") : ""}`;
+        state.messages = [
+          ...state.messages,
+          {
+            id: "choice",
+            at,
+            from: "runvo",
+            via: "app",
+            state: "answered",
+            request: `card/${question.id}`,
+            parts: [{ is: "text", markdown: answerText }],
+            reply: [{ is: "text", markdown: "I will prepare those versions." }],
+          },
+        ];
         changed();
         return ok(null);
       case "chat.decide_proposal":
@@ -408,8 +434,21 @@ function chatServer(story = false) {
         };
         if (!steer.working) message.state = "answered";
         if (story && input.text === "What failed today?") message.reply = [{ is: "text", markdown: "Guide failed at print." }];
-        if (story && input.text === "start it") cardState = "open";
-        if (story && input.text === "which edition") questionState = "open";
+        if (story && input.text === "start it") {
+          cardState = "open";
+          startMessage = message.id;
+        }
+        if (story && input.text === "which edition") {
+          questionState = "open";
+          questionMessage = message.id;
+          message.began = at;
+          message.ended = at + 17_000;
+          message.reply = [
+            { is: "text", markdown: "Both editions are ready to format." },
+            { is: "activity", activity: { id: "ask-edition", begin: at + 5_000, kind: "mcp_call", title: "runvo: ask_owner", status: "done" } },
+            { is: "text", markdown: "I will wait for your choice." },
+          ];
+        }
         state.messages = [...state.messages.map((one) => (input.now && one.state === "running" ? { ...one, state: "stopped" as const } : one)), message];
         changed();
         return ok(message);
@@ -476,7 +515,7 @@ function chatServer(story = false) {
     state.messages = state.messages.map((message, index) => (index === state.messages.length - 1 ? { ...message, reply: [{ is: "text", markdown: "Guide finished successfully." }] } : message));
     changed();
   };
-  return { server, steer, state, agents, inputs, finish, url: new URL(`/chat?conversation=${first}`, server.url).href };
+  return { server, steer, state, agents, inputs, finish, changed, url: new URL(`/chat?conversation=${first}`, server.url).href };
 }
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -808,6 +847,7 @@ test.each([360, 1400])(
       await browser(page.getByText("A web page or a log the agent reads could trick it into making a change.")).toBeVisible();
       await send("which edition");
       const question = page.getByRole("region", { name: "Question from the main agent" });
+      await browser(page.getByRole("region", { name: "Messages" }).getByText("Both editions are ready to format.", { exact: true })).toBeVisible();
       const choice = question.getByRole("button", { name: /Winter/ });
       await choice.press("1");
       await browser(choice).toHaveAttribute("aria-pressed", "true");
@@ -822,7 +862,9 @@ test.each([360, 1400])(
       await digital.press("Enter");
       await browser(digital).toHaveAttribute("aria-pressed", "true");
       await question.getByRole("button", { name: "Send answers" }).press("Enter");
-      await browser(question).toContainText("Done.");
+      await browser(question).toContainText("You chose: Summer / Print, Digital");
+      await browser(page.getByText("You chose: Summer / Print, Digital", { exact: true })).toHaveCount(1);
+      await browser(page.getByRole("region", { name: "Messages" }).getByText("I will prepare those versions.", { exact: true })).toBeVisible();
       expect(fixture.inputs("chat.answer_owner")).toEqual([{ id: first, answers: [["Summer"], ["Print", "Digital"]] }]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     } finally {
@@ -925,3 +967,118 @@ test("a notice above the page doesn't push the message box off a phone's screen"
     await browser.poll(bottom).toBeGreaterThan(700);
     expect(await bottom()).toBeLessThanOrEqual(740);
   }));
+
+test.each([390, 1400])("chat runs stay with their turns and the active bar jumps to a question at %i px", (width) =>
+  withChat(
+    width,
+    async (page, world) => {
+      const run = id<"run">().parse("01900000-0000-7000-8000-000000000021");
+      const other = id<"run">().parse("01900000-0000-7000-8000-000000000022");
+      const ask = id<"ask">().parse("01900000-0000-7000-8000-000000000023");
+      world.state.messages = Array.from({ length: 12 }, (_, i) => ({
+        id: `message-${i}`,
+        at: at + i * 1000,
+        from: "person",
+        via: "app",
+        state: "answered",
+        parts: [{ is: "text", markdown: `Message ${i}` }],
+        reply: [
+          {
+            is: "text",
+            markdown: i === 11 ? `See [the run](/runs/${run}?step=print), [unknown](/unknown), [unknown chat](/chat/nope) and [unknown run](/runs/${run}/unknown).` : "The guide is ready to review.",
+          },
+        ],
+      }));
+      const runs: NonNullable<OpenConversation["runs"]> = [
+        {
+          id: run,
+          name: "Field guide",
+          message: "message-0",
+          state: "running",
+          steps: [
+            { name: "print", state: "running" },
+            { name: "pack", state: "pending" },
+          ],
+        },
+        { id: other, name: "Route map", message: "message-1", state: "waiting", steps: [{ name: "review", state: "waiting_input" }] },
+      ];
+      const question = { id: ask, kind: "question", run: other, title: "Use the winter route?", text: "", basis: "1" } as const;
+      world.state.extras = { runs, asks: [question] };
+      await page.reload();
+      const log = page.getByRole("region", { name: "Messages" });
+      const bar = page.getByRole("region", { name: "Active runs" });
+      const lines = log.getByRole("region", { name: "Live run" });
+      await browser(lines).toHaveCount(2);
+      expect(
+        await log.locator(".chat-transcript > :is(.chat-turn, .chat-run)").evaluateAll((items) => items.slice(0, 5).map((item) => item.querySelector(".chat-run-name, .chat-owner p")?.textContent)),
+      ).toEqual(["Message 0", "Field guide", "Message 1", "Route map", "Message 2"]);
+      await browser(log.locator(".chat-transcript > :last-child")).toContainText("Message 11");
+      await browser(bar.getByRole("button", { name: /2 runs.*Waiting for you/ })).toBeVisible();
+      await bar.getByRole("button", { name: /2 runs/ }).press("Enter");
+      expect(await bar.getByRole("list").getByRole("button").first().textContent()).toContain("Route map");
+      await bar.getByRole("button", { name: /Route map/ }).press("Enter");
+      await browser(log.getByRole("region", { name: /Use the winter route/ })).toBeFocused();
+      const toggle = lines.first().getByRole("button", { name: /Field guide.*step 1 of 2/ });
+      await toggle.press("Enter");
+      await browser(toggle).toHaveAttribute("aria-expanded", "true");
+      await browser(lines.first().getByText("pack · Waiting")).toBeVisible();
+      expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await toggle.press("Enter");
+      await browser(lines.first().getByText("pack · Waiting")).toBeHidden();
+      const openQuestion = log.getByRole("region", { name: /Use the winter route/ });
+      await openQuestion.evaluate(async (node) => {
+        const log = node.closest(".chat-log");
+        if (log) log.scrollTop += node.getBoundingClientRect().top - log.getBoundingClientRect().top + 20;
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+      const afterQuestion = log.getByText("Message 2", { exact: true });
+      const afterQuestionTop = (await afterQuestion.boundingBox())?.y ?? 0;
+      world.state.extras = { runs, asks: [{ ...question, closed: true }] };
+      world.changed();
+      await browser(log.getByText("Use the winter route? · Closed")).toBeVisible();
+      expect((await afterQuestion.boundingBox())?.y).toBeCloseTo(afterQuestionTop, 0);
+      const reading = log.getByText("Message 5", { exact: true });
+      await reading.evaluate(async (node) => {
+        node.scrollIntoView({ block: "center" });
+        await new Promise((done) => requestAnimationFrame(done));
+      });
+      const jump = page.getByRole("button", { name: /Jump to the newest/ });
+      await browser(jump).toBeVisible();
+      const top = (await reading.boundingBox())?.y;
+      world.state.extras = { runs: runs.map((item) => ({ ...item, state: "succeeded" })), asks: [{ ...question, closed: true }] };
+      world.changed();
+      await browser(bar).toHaveCount(0);
+      await browser(log.getByText("Use the winter route? · Closed")).toHaveCount(1);
+      expect((await reading.boundingBox())?.y).toBeCloseTo(top ?? 0, 0);
+
+      if (width === 390) {
+        world.state.extras = { runs: runs.slice(0, 1) };
+        world.changed();
+        const box = page.getByRole("textbox", { name: "Message the main agent" });
+        await box.focus();
+        await page.setViewportSize({ width, height: 390 });
+        await browser(bar.getByRole("button", { name: /Field guide.*step 1 of 2/ })).toBeVisible();
+        await browser
+          .poll(async () => {
+            const bounds = await bar.boundingBox();
+            return bounds !== null && bounds.height >= 44 && bounds.y + bounds.height <= ((await box.boundingBox())?.y ?? 0);
+          })
+          .toBe(true);
+        const barBox = await bar.boundingBox();
+        expect((await jump.boundingBox())?.y).toBeLessThan(barBox?.y ?? 0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await page.setViewportSize({ width, height: 740 });
+      }
+      await jump.click();
+      await browser(log.getByRole("link", { name: /^unknown/ })).toHaveCount(0);
+      // A document reload would reset this value.
+      await page.evaluate(() => {
+        document.documentElement.dataset.chatNavigation = "same document";
+      });
+      await log.getByRole("link", { name: "the run" }).click();
+      await browser(page).toHaveURL(new RegExp(`/runs/${run}\\?step=print$`));
+      expect(await page.evaluate(() => document.documentElement.dataset.chatNavigation)).toBe("same document");
+    },
+    { colorScheme: width === 390 ? "dark" : "light" },
+  ),
+);
