@@ -299,7 +299,7 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
                 field.current?.focus();
               }}
             >
-              {example.trim()}…
+              {example.replace(/:? $/, "")}…
             </button>
           ))}
         </section>

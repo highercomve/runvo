@@ -271,7 +271,8 @@ export function ChatModelMenu({ screen, menu, model, connections, preferences, c
     <div className="chat-model" ref={around}>
       {fullest ? (
         <span className="chat-model-usage" title={details}>
-          {showHiddenChars(fullest.name)} {fullest.used}%
+          <span>{showHiddenChars(fullest.name)} </span>
+          {fullest.used}%
         </span>
       ) : null}
       <button

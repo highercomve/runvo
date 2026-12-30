@@ -1670,7 +1670,8 @@ body {
   font-size: 0.85rem;
 }
 @media (max-width: 639px) {
-  .chat-new > span {
+  .chat-new > span,
+  .chat-model-usage > span {
     display: none;
   }
 }

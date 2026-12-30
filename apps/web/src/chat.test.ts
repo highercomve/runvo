@@ -186,7 +186,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         await page.keyboard.press("Control+Shift+O");
         expect(opened).toBe(false);
         const field = page.getByRole("textbox", { name: "Message the main agent" });
-        await page.getByRole("button", { name: "Explain what this error means:…" }).press("Enter");
+        await page.getByRole("button", { name: "Explain what this error means…" }).press("Enter");
         await browser(field).toHaveValue("Explain what this error means: ");
         expect(opened).toBe(false);
         await browser(page.getByRole("region", { name: "Examples" })).toHaveCount(0);
@@ -543,7 +543,7 @@ test(
       await field.press("Enter");
       const model = page.getByRole("button", { name: /^Model: / });
       await browser(model).toHaveAccessibleName("Model: Opus 5.6 Medium");
-      await browser(page.getByText("Weekly 62%")).toBeVisible();
+      await browser(page.getByText("62%")).toBeVisible();
       await model.press("Enter");
       const menu = page.getByRole("dialog", { name: "Model" });
       await browser(menu.getByText(/Weekly: 62% used\. Resets/)).toBeVisible();
@@ -744,7 +744,7 @@ test("Gemini is offered after a usage limit, and choosing it keeps the next mess
     await page.reload();
     const model = page.getByRole("button", { name: /^Model:/ });
     await browser(model).toHaveAccessibleName("Model: Opus 5.6 Medium");
-    await browser(page.getByText("Week 100%")).toBeVisible();
+    await browser(page.getByText("100%")).toBeVisible();
     expect(world.inputs("chat.choose")).toEqual([]);
     const field = page.getByRole("textbox", { name: "Message the main agent" });
     await field.fill("Next thought");
