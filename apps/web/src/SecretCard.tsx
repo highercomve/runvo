@@ -207,7 +207,7 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
                   ref={(field) => {
                     fields.current[i] = field;
                   }}
-                  type={visible[i] ? "text" : "password"}
+                  type={visible[i] || !secret ? "text" : "password"}
                   className="input min-w-0 w-full"
                   required={!optional}
                   maxLength={4096}
@@ -228,15 +228,17 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
                   }}
                 />
               </label>
-              <button
-                type="button"
-                className="btn min-h-11"
-                aria-pressed={!!visible[i]}
-                aria-label={`${visible[i] ? "Hide" : "Show"} ${label}`}
-                onClick={() => setVisible({ ...visible, [i]: !visible[i] })}
-              >
-                {visible[i] ? "Hide" : "Show"}
-              </button>
+              {secret ? (
+                <button
+                  type="button"
+                  className="btn min-h-11"
+                  aria-pressed={!!visible[i]}
+                  aria-label={`${visible[i] ? "Hide" : "Show"} ${label}`}
+                  onClick={() => setVisible({ ...visible, [i]: !visible[i] })}
+                >
+                  {visible[i] ? "Hide" : "Show"}
+                </button>
+              ) : null}
             </div>
           ))}
         {problem && <p role="alert">{problem}</p>}
