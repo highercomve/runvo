@@ -72,26 +72,35 @@ export function externalTools(client: Client | undefined, address: string, revok
       const parsed = pipelineText.read(yaml);
       return ok({ id, project, name, on, version, yaml, ...(parsed.ok && { inputs: parsed.value.inputs ?? {} }), url: link(`/projects/${project}/pipelines/${id}`) });
     }),
-    tool("list_runs", "List runs, newest first. Filter by project, pipeline, or state. Pass next for the next page.", inputs["run.list"], async (c, args) => {
-      const result = await c.call("run.list", args);
-      return result.ok
-        ? ok({
-            ...result.value,
-            items: result.value.items.map(({ id, project, pipeline, name, state, trust, begin, end }) => ({
-              id,
-              project,
-              pipeline,
-              name,
-              state,
-              trust,
-              begin,
-              end,
-              url: runLink(id),
-              ...(trust !== "trusted" && { note: HIDDEN }),
-            })),
-          })
-        : result;
-    }),
+    tool(
+      "list_runs",
+      "List runs, newest first. The title says what a run is about, and words is the last line of a failed script. Filter by project, pipeline, or state. Pass next for the next page.",
+      inputs["run.list"],
+      async (c, args) => {
+        const result = await c.call("run.list", args);
+        return result.ok
+          ? ok({
+              ...result.value,
+              ...(result.value.items.length && { dataNotice: DATA }),
+              items: result.value.items.map(({ id, project, pipeline, name, title, state, trust, begin, end, progress }) => ({
+                id,
+                project,
+                pipeline,
+                name,
+                ...(trust === "trusted" && title && { title }),
+                state,
+                ...(trust === "trusted" &&
+                  state === "failed" && { failed: progress.filter((step) => step.state === "failed" && !step.continuedAnyway).map(({ name, reason, words }) => ({ name, reason, words })) }),
+                trust,
+                begin,
+                end,
+                url: runLink(id),
+                ...(trust !== "trusted" && { note: HIDDEN }),
+              })),
+            })
+          : result;
+      },
+    ),
     tool("get_run", "Read the run's steps, reasons, model picks and open questions. The owner answers and approves in Runvo.", run, async (c, args) => {
       const result = await inspect(c, args);
       if (!result.ok) return result;

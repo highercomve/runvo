@@ -15,6 +15,7 @@ import {
   step as stepSchema,
 } from "../types";
 import { explain } from "./explain";
+import { parseRef } from "./expr";
 
 function isGroup(item: Step | Group): item is Group {
   return "parallel" in item;
@@ -200,63 +201,67 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function replaceStepRefInTemplate(text: string, from: StepName, to: StepName): string {
-  const stepRef = new RegExp(`(?<![a-zA-Z0-9_-])steps\\.${escapeRegExp(from)}(?![a-zA-Z0-9_-])`, "g");
-  return text.replace(/\$\{\{[\s\S]*?\}\}/g, (expr) => expr.replace(stepRef, `steps.${to}`));
+/** `from` and `to` are the beginning of a lookup: "steps.build" or "inputs.branch". */
+function replaceRefInTemplate(text: string, from: string, to: string): string {
+  const ref = new RegExp(`(?<![a-zA-Z0-9_.-])${escapeRegExp(from)}(?![a-zA-Z0-9_-])`, "g");
+  return text.replace(/\$\{\{[\s\S]*?\}\}/g, (expr) => expr.replace(ref, to));
 }
 
-function renameConditionKeys(when: Record<string, unknown>, from: StepName, to: StepName): Record<string, unknown> {
-  const keyRef = new RegExp(`^(\\s*)steps\\.${escapeRegExp(from)}(?![a-zA-Z0-9_-])`);
+function renameConditionKeys(when: Record<string, unknown>, from: string, to: string): Record<string, unknown> {
+  const keyRef = new RegExp(`^(\\s*)${escapeRegExp(from)}(?![a-zA-Z0-9_-])`);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(when)) {
-    out[k.replace(keyRef, `$1steps.${to}`)] = v;
+    out[k.replace(keyRef, `$1${to}`)] = v;
   }
   return out;
 }
 
-function renameRefsInStep(step: Step, from: StepName, to: StepName): void {
-  if (step.type === "agent" && step.other_maker_than === from) step.other_maker_than = to;
-  if (step.type === "script" && step.fix?.other_maker_than === from) step.fix.other_maker_than = to;
+function renameMaker(item: Step | Group, from: StepName, to: StepName): void {
+  const setting = isGroup(item) || item.type === "script" ? item.fix : item.type === "agent" ? item : undefined;
+  if (setting?.other_maker_than === from) setting.other_maker_than = to;
+}
+
+function renameRefsInStep(step: Step, from: string, to: string): void {
   if (step.when) {
     step.when = renameConditionKeys(step.when, from, to) as Step["when"];
   }
   if (step.type === "agent") {
-    if (step.prompt) step.prompt = replaceStepRefInTemplate(step.prompt, from, to);
+    if (step.prompt) step.prompt = replaceRefInTemplate(step.prompt, from, to);
     if (step.env) {
       for (const [k, v] of Object.entries(step.env)) {
-        step.env[k] = replaceStepRefInTemplate(v, from, to);
+        step.env[k] = replaceRefInTemplate(v, from, to);
       }
     }
     return;
   }
   if (step.type === "script") {
-    if (step.fix?.prompt) step.fix.prompt = replaceStepRefInTemplate(step.fix.prompt, from, to);
+    if (step.fix?.prompt) step.fix.prompt = replaceRefInTemplate(step.fix.prompt, from, to);
     if (step.env) {
       for (const [k, v] of Object.entries(step.env)) {
-        step.env[k] = replaceStepRefInTemplate(v, from, to);
+        step.env[k] = replaceRefInTemplate(v, from, to);
       }
     }
     return;
   }
-  step.message = replaceStepRefInTemplate(step.message, from, to);
+  step.message = replaceRefInTemplate(step.message, from, to);
   if (step.show) {
-    const showRef = new RegExp(`^(\\s*)steps\\.${escapeRegExp(from)}(?![a-zA-Z0-9_-])`);
-    step.show = step.show.map((entry) => entry.replace(showRef, `$1steps.${to}`));
+    const showRef = new RegExp(`^(\\s*)${escapeRegExp(from)}(?![a-zA-Z0-9_-])`);
+    step.show = step.show.map((entry) => entry.replace(showRef, `$1${to}`));
   }
 }
 
-function renameRefsInPipeline(pipeline: Pipeline, from: StepName, to: StepName): void {
+function renameRefsInPipeline(pipeline: Pipeline, from: string, to: string): void {
+  if (pipeline.title) pipeline.title = replaceRefInTemplate(pipeline.title, from, to);
   if (pipeline.workspace) {
-    pipeline.workspace.repo = replaceStepRefInTemplate(pipeline.workspace.repo, from, to);
-    pipeline.workspace.ref = replaceStepRefInTemplate(pipeline.workspace.ref, from, to);
+    pipeline.workspace.repo = replaceRefInTemplate(pipeline.workspace.repo, from, to);
+    pipeline.workspace.ref = replaceRefInTemplate(pipeline.workspace.ref, from, to);
   }
   if (pipeline.concurrency) {
-    pipeline.concurrency.key = replaceStepRefInTemplate(pipeline.concurrency.key, from, to);
+    pipeline.concurrency.key = replaceRefInTemplate(pipeline.concurrency.key, from, to);
   }
   for (const item of pipeline.steps) {
     if (isGroup(item)) {
-      if (item.fix?.other_maker_than === from) item.fix.other_maker_than = to;
-      if (item.fix?.prompt) item.fix.prompt = replaceStepRefInTemplate(item.fix.prompt, from, to);
+      if (item.fix?.prompt) item.fix.prompt = replaceRefInTemplate(item.fix.prompt, from, to);
       if (item.when) {
         item.when = renameConditionKeys(item.when, from, to) as Group["when"];
       }
@@ -441,7 +446,20 @@ function applyEdit(pipeline: Pipeline, edit: Parameters<PipelineEdit["apply"]>[1
         });
       }
       found.step.id = edit.to;
-      renameRefsInPipeline(next, edit.step, edit.to);
+      renameRefsInPipeline(next, `steps.${edit.step}`, `steps.${edit.to}`);
+      for (const item of next.steps) for (const step of isGroup(item) ? [item, ...item.parallel] : [item]) renameMaker(step, edit.step, edit.to);
+      return validatePipeline(next);
+    }
+
+    case "rename_input": {
+      const inputs = Object.entries(next.inputs ?? {});
+      const refused = (text: string) => refuse("invalid", text, { field: "inputs" });
+      if (!inputs.some(([name]) => name === edit.input)) return refused(`Input "${edit.input}" does not exist`);
+      if (!parseRef(`inputs.${edit.to}`).ok) return refused(`"${edit.to}" can't be the name of an input. Use letters, digits, - and _`);
+      if (edit.to === edit.input) return ok(next);
+      if (inputs.some(([name]) => name === edit.to)) return refused(`An input named "${edit.to}" already exists`);
+      next.inputs = Object.fromEntries(inputs.map(([name, rule]) => [name === edit.input ? edit.to : name, rule]));
+      renameRefsInPipeline(next, `inputs.${edit.input}`, `inputs.${edit.to}`);
       return validatePipeline(next);
     }
 
@@ -592,7 +610,8 @@ function normalizeStepRefs(step: Step, renamedIds: Map<StepName, StepName>): Ste
   if (renamedIds.size === 0) return step;
   const copy = clone(step);
   for (const [oldId, newId] of renamedIds) {
-    renameRefsInStep(copy, oldId, newId);
+    renameRefsInStep(copy, `steps.${oldId}`, `steps.${newId}`);
+    renameMaker(copy, oldId, newId);
   }
   return copy;
 }
@@ -601,7 +620,7 @@ function normalizeConditionRefs(when: Record<string, unknown> | undefined, renam
   if (!when || renamedIds.size === 0) return when;
   let current = clone(when);
   for (const [oldId, newId] of renamedIds) {
-    current = renameConditionKeys(current, oldId, newId);
+    current = renameConditionKeys(current, `steps.${oldId}`, `steps.${newId}`);
   }
   return current;
 }
@@ -610,7 +629,7 @@ function normalizeTemplateRefs(text: string | undefined, renamedIds: Map<StepNam
   if (text === undefined || renamedIds.size === 0) return text;
   let current = text;
   for (const [oldId, newId] of renamedIds) {
-    current = replaceStepRefInTemplate(current, oldId, newId);
+    current = replaceRefInTemplate(current, `steps.${oldId}`, `steps.${newId}`);
   }
   return current;
 }
@@ -741,7 +760,8 @@ export const pipelineEdit: PipelineEdit = {
       if (key === "version" || key === "steps") continue;
       let b = (from as Record<string, unknown>)[key];
       const a = (to as Record<string, unknown>)[key];
-      if (key === "workspace" && isPlainObject(b) && renamedIds.size > 0) {
+      if (key === "title") b = normalizeTemplateRefs(from.title, renamedIds);
+      else if (key === "workspace" && isPlainObject(b) && renamedIds.size > 0) {
         b = {
           ...b,
           repo: normalizeTemplateRefs(typeof b.repo === "string" ? b.repo : undefined, renamedIds),

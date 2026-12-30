@@ -21,6 +21,7 @@ test("explaining a failed step live and after reload at 390 px", async () => {
   const runView = () => ({
     id: run,
     name: "Build",
+    title: "#56 Desktop app\u202e",
     state: retried ? "running" : "failed",
     startedBy: "Sam",
     begin: 1000,
@@ -36,6 +37,7 @@ test("explaining a failed step live and after reload at 390 px", async () => {
         attempt: retried ? "01900000-0000-7000-8000-000000000201" : attempt,
         state: retried ? "running" : "failed",
         reason: retried ? undefined : "exit code 1",
+        words: retried ? undefined : "main moved during the validation.",
         continuedAnyway: false,
         executions: [],
         explain: state,
@@ -95,6 +97,10 @@ test("explaining a failed step live and after reload at 390 px", async () => {
     await page.goto(`http://127.0.0.1:${server.port}/runs/${run}`, { waitUntil: "domcontentloaded" });
     const panel = page.getByRole("region", { name: "Failure explanation" });
     const explain = panel.getByRole("button", { name: "Explain this failure" });
+    await page.getByRole("heading", { level: 1, name: "#56 Desktop app[U+202E]" }).waitFor();
+    await page.getByText("Build · Started by Sam").waitFor();
+    await page.getByText("“main moved during the validation.”", { exact: true }).waitFor();
+    await page.getByText("exit code 1", { exact: false }).first().waitFor();
     await explain.click();
     await panel.getByText("Explaining this failure…").waitFor();
     expect(requested).toMatchObject({ id: run, failedAttempt: attempt, step: "build", button: "explain_failure" });

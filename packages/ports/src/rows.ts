@@ -56,7 +56,7 @@ export type SavedWebhook = WebhookView & { sealed: string; signing?: string; rev
 
 export type TelegramAction =
   { kind: "ask"; ask: AskId; basis: string; choice?: number; yes?: boolean } | { kind: "start"; pipeline: PipelineId; version: number } | { kind: "stop"; run: RunId; basis: string };
-export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; agent?: true };
+export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; words?: string; agent?: true };
 
 export interface Tables {
   idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };

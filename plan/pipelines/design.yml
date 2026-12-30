@@ -2,6 +2,7 @@
 # its ordinary GitHub pull request trigger (opened or synchronized).
 version: 1
 name: Design review
+title: "${{ steps.fetch.output.title }}"
 inputs:
   pull_request: { type: number, default: 0 }
   focus: { type: string, default: "" }
@@ -36,11 +37,12 @@ steps:
       if (PR !== "0") {
         const res = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { accept: "application/vnd.github+json" } });
         if (!res.ok) throw Error(`GitHub answered ${res.status} for pull request ${PR}.`);
-        const { head, base, body, state } = await res.json();
+        const { title, head, base, body, state } = await res.json();
         if (head?.repo?.full_name !== "highercomve/runvo" || base?.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are reviewed.");
         if (state !== "open" || head.ref === "main" || !/^[0-9a-f]{40}$/.test(head.sha)) throw Error("Use an open pull request from a topic branch.");
         writeFileSync(process.argv[2] + "/head", head.sha);
         writeFileSync(process.argv[2] + "/branch", head.ref);
+        writeFileSync(process.argv[2] + "/title", `#${PR} ${title}`);
         writeFileSync(process.argv[2] + "/definition", (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim().slice(0, 40000));
       }
       SCRIPT
@@ -63,6 +65,7 @@ steps:
       import { readFileSync, writeFileSync } from "node:fs";
       const [main, head, branch, joined, work] = process.argv.slice(2);
       writeFileSync(process.env.RUNVO_OUTPUT, JSON.stringify({
+        title: branch ? readFileSync(work + "/title", "utf8") : "main",
         main, head, branch: branch || `runvo/design-${randomUUID()}`, joined,
         date: new Date().toISOString(),
         definition: branch ? readFileSync(work + "/definition", "utf8") : "",

@@ -1,4 +1,4 @@
-import { Document, isAlias, isMap, isPair, isScalar, isSeq, LineCounter, type Node, parseDocument, Scalar } from "yaml";
+import { Document, isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, type Node, parseDocument, Scalar, type YAMLMap } from "yaml";
 import type { z } from "zod";
 import {
   type AgentStep,
@@ -21,7 +21,7 @@ import {
 import { envFits, MAX_RUN_BYTES, parseDuration, utf8Length } from "./duration";
 import { deepEqual } from "./edit";
 import { explain } from "./explain";
-import { extractRefs, fillTemplate, matchesCondition, parseRef, type Ref } from "./expr";
+import { extractRefs, fillKnown, fillTemplate, matchesCondition, parseRef, type Ref } from "./expr";
 
 import { expandFixes } from "./fix";
 
@@ -204,6 +204,13 @@ function checkTemplate(ctx: CheckContext, text: string, path: (string | number)[
     return;
   }
   checkRefs(ctx, extracted.value, at, false);
+}
+
+function checkTitle(ctx: CheckContext, title: string): void {
+  checkTemplate(ctx, title, ["title"]);
+  const refs = extractRefs(title);
+  if (refs.ok && refs.value.some(({ kind }) => kind === "status"))
+    ctx.problems.push({ code: "invalid", text: "A title can use inputs and the output of steps, not their status", at: ctx.locate(["title"]) });
 }
 
 function checkCondition(ctx: CheckContext, when: Condition, path: (string | number)[]): void {
@@ -449,6 +456,7 @@ function validateAndCompile(data: Pipeline, locate: Locate, draft?: boolean): Re
       finished(item.id);
     }
   });
+  if (data.title !== undefined) checkTitle({ ...topCtx, earlierSteps }, data.title);
 
   if (problems.length > 0) return { ok: false, problems };
   if (expanded.ok) return expanded;
@@ -503,6 +511,17 @@ function plainValue(v: unknown): unknown {
     return out;
   }
   return v;
+}
+
+/** A new key with the value and the place of one that is gone is the same one renamed, so it keeps its place and comments. */
+function renameKeys(doc: Document, existing: YAMLMap, next: Record<string, unknown>, keys: string[]) {
+  if (existing.items.length !== keys.length) return;
+  const old = new Set(existing.items.map(({ key }) => (isScalar(key) ? key.value : undefined)));
+  for (const [i, { key, value }] of existing.items.entries()) {
+    const to = keys[i];
+    if (to === undefined || old.has(to) || !isScalar(key) || typeof key.value !== "string" || keys.includes(key.value)) continue;
+    if (deepEqual(isNode(value) ? value.toJS(doc, { maxAliasCount: MAX_ALIAS_COUNT }) : value, next[to])) key.value = to;
+  }
 }
 
 function updateNodeInPlace(doc: Document, existing: unknown, next: unknown): Node {
@@ -566,6 +585,7 @@ function updateNodeInPlace(doc: Document, existing: unknown, next: unknown): Nod
   const keySet = new Set(keys);
 
   if (isMap(existing)) {
+    renameKeys(doc, existing, nextObj, keys);
     const kept = existing.items.filter((pair) => isScalar(pair.key) && typeof pair.key.value === "string" && keySet.has(pair.key.value));
     const seen = new Set<string>();
     for (const pair of kept) {
@@ -746,5 +766,6 @@ export const pipelineText: PipelineText = {
   },
 
   fill: fillTemplate,
+  fillKnown,
   matches: matchesCondition,
 };

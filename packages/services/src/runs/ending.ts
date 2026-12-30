@@ -1,4 +1,4 @@
-import type { RunTriggerEnding } from "@runvo/core";
+import type { Attempt, RunTriggerEnding } from "@runvo/core";
 import type { Clock, Row, Tx } from "@runvo/ports";
 import { projectBrowserEnding } from "../notifications";
 import { telegramEnding } from "../notifications/telegram/messages";
@@ -16,6 +16,15 @@ export function runEnding(row: Row<"runs">): RunTriggerEnding | undefined {
       : "failed";
   }
   if (row.state === "stopped" || row.state === "succeeded") return row.state;
+}
+
+/** The attempt that ended the run like this: the one that did it just now, or else the last one. */
+export function causeOf(run: Row<"runs">, state: RunTriggerEnding, before?: Row<"runs">): Attempt | undefined {
+  const wanted = state === "unclear" ? "lost" : state;
+  const previous = new Map(before?.facts.attempts.map((attempt) => [attempt.id, attempt.state]));
+  const current = [...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt])).values()];
+  const causes = current.filter((attempt) => attempt.state === wanted && !attempt.toleratedBy);
+  return causes.findLast((attempt) => previous.get(attempt.id) !== attempt.state) ?? causes.at(-1);
 }
 
 /** Saves the run, its ending history and the work caused by this ending together. */

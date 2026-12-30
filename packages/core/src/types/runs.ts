@@ -16,6 +16,8 @@ export type Attempt = {
   epoch: number;
   state: AttemptState;
   reason?: string;
+  /** The last line of a script that failed. A fact for people beside the reason: nothing is decided by it. */
+  words?: string;
   held: boolean;
   toleratedBy?: Actor;
   tries: number;
@@ -98,7 +100,7 @@ export type RunEvent =
   /** Echo `launchVersion` from the launch job so a late refusal cannot settle a later dispatch. */
   | { is: "refused"; attempt: AttemptId; reason: string; again: boolean; launchVersion?: number }
   /** The execution is quiet and the runner has reported its durable ending. */
-  | { is: "ended"; attempt: AttemptId; ending: Ending; powerCut?: boolean; filesUnsafe?: true }
+  | { is: "ended"; attempt: AttemptId; ending: Ending; powerCut?: boolean; filesUnsafe?: true; words?: string }
   | { is: "never_started"; attempt: AttemptId; keepFiles?: boolean }
   | { is: "resume_expired"; attempt: AttemptId }
   | { is: "release_copy"; attempt: AttemptId; reason: "retention" | "disk_full" }

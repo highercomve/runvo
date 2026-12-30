@@ -39,7 +39,7 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
     case "run":
       return (
         (action === "run.get" || action === "run.files" || action === "run.given" ? about("id", event.run.id) : action === "run.list") ||
-        starts("project.", "pipeline.list", "pipeline.get") ||
+        starts("project.", "pipeline.list", "pipeline.get", "inbox.list") ||
         (action === "knowledge.ideas" && !!event.run.idea) ||
         (action === "knowledge.idea_compare" && about("pipeline", event.run.pipeline))
       );

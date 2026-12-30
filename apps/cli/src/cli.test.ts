@@ -144,6 +144,13 @@ test("the list of runs says when there are more, apart from the JSON", async () 
   expect(JSON.parse((await runvo(["runs", "--json"])).out)).toHaveLength(1);
 });
 
+test("the list of runs says what each is about and why one failed", async () => {
+  const step = { name: "verdict", state: "failed", reason: "exit code 1", words: "main moved.\x1b[2J" };
+  const run = { id: RUN, state: "failed", name: "Validate", title: "#56 Desktop app", progress: [{ name: "fetch", state: "succeeded" }, step] };
+  server.answers["run.list"] = () => ({ items: [run, { ...run, title: undefined, progress: [{ ...step, words: undefined }] }] });
+  expect((await runvo(["runs"])).out).toBe(`${RUN}  failed  #56 Desktop app  (verdict: “main moved.^[[2J”)\n${RUN}  failed  Validate  (verdict: exit code 1)\n`);
+});
+
 test("a restart whose code is checked first answers with the new run, or why there is none", async () => {
   const checks = [{ state: "checking" }, { state: "started", run: RUN }, { state: "refused", problem: "The checkout failed." }];
   server.answers["start.get"] = () => checks.shift();
@@ -164,6 +171,12 @@ test("the exit code of a watched run says whether it succeeded", async () => {
   server.step("one", "lost");
   server.end("failed");
   expect(await runvo(["watch", RUN])).toMatchObject({ code: 1, out: expect.stringContaining("[step] one: unclear\n[run] failed\n") });
+});
+
+test("a watched script that fails says its exit code and its last words", async () => {
+  const step = { name: "verdict", state: "failed", reason: "exit code 1", words: "main moved.", executions: [], continuedAnyway: false };
+  server.answers["run.get"] = () => ({ id: RUN, name: "Validate", state: "failed", steps: [step], basis: "1", buttons: [] });
+  expect(await runvo(["watch", RUN])).toMatchObject({ code: 1, out: "[step] verdict: failed (exit code 1: main moved.)\n[run] failed\n" });
 });
 
 test("with more than one step, each line says whose it is", async () => {
