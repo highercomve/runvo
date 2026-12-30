@@ -150,6 +150,8 @@ function fixture() {
         types: done(""),
         tests: done(""),
         laws: done(""),
+        "try-scope": done({ required: false }),
+        ...Object.fromEntries(["try-phone", "try-much", "try-interruptions", "try-access"].map((id) => [id, { status: "skipped" as const, output: "", tolerated: false }])),
       },
     }), checkout, validationSteps);
   };
@@ -489,4 +491,37 @@ test("a validation that GitHub starts at the pull request's commit joins today's
   expect(readFileSync(join(f.checkout, "newer.txt"), "utf8")).toBe("main went on\n");
   expect(f.finishValidation("met").log).toContain("Merged.");
   expect(f.read().merged).toBe(f.head);
+});
+
+test("browser regressions reach the fixer and a third repair needs the owner", () => {
+  const f = fixture();
+  const faults = "### Browser faults\n**T1** Model picker was cut off. Steps: open Chat at phone width.";
+  const previous = (round: number) => comment(`## Started a fix after a validation (round ${round})\n\nCommit: older\n\n<!-- browser repair -->`);
+  f.save({ ...f.state, comments: [previous(1), report(f.head, faults)] });
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ question: false, browser: true, findings: [["T1", expect.stringContaining("open Chat")]] });
+  f.save({ ...f.state, comments: [previous(1), previous(2), report(f.head, faults)] });
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ question: true, why: expect.stringContaining("Two browser repair rounds") });
+  // A program can start one without naming the commit.
+  f.save({ ...f.state, comments: [previous(1), previous(2), report(f.head, faults)] });
+  expect(f.fetchReport()).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ question: true });
+  f.save({ ...f.state, comments: [previous(1), previous(2), report(f.head)] });
+  expect(f.fetchReport()).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ question: false, browser: false });
+});
+
+test("the fixer gets the reviewers' browser before it repairs a fault of a page", () => {
+  const order = steps.map(({ step }) => step.id);
+  expect(order.indexOf("browser")).toBe(order.indexOf("repair") - 1);
+  const browser = steps.find(({ step }) => step.id === "browser")?.step;
+  const repair = steps.find(({ step }) => step.id === "repair")?.step;
+  const reviewer = validation.steps.flatMap((item) => ("parallel" in item ? item.parallel : [item])).find(({ id }) => id === "try-phone");
+  const prepare = validationSteps.find(({ id }) => id === "try-browser");
+  if (browser?.type !== "script" || repair?.type !== "agent" || reviewer?.type !== "agent" || prepare?.type !== "script") throw new Error("Expected the browser steps");
+  expect(browser.when).toEqual({ "steps.fetch.output.browser": true });
+  expect({ image: browser.image, run: browser.run }).toEqual({ image: prepare.image, run: prepare.run });
+  const { TMPDIR: _, ...paths } = reviewer.env ?? {};
+  expect(repair.env).toEqual(paths);
 });

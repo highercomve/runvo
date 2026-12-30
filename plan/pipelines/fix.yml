@@ -47,6 +47,8 @@ steps:
           if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
           const path = `issues/${PR}/comments`;
           const rounds = [0];
+          const browserRounds = new Set();
+          const browserRepairLimit = 2;
           const left = [];
           let latest;
           for (let page = 1; ; page++) {
@@ -55,12 +57,15 @@ steps:
             for (const { author_association, body: text } of more) {
               if (author_association !== "OWNER") continue;
               const round = /^## (?:Started a fix|Fixed) after a validation \(round (\d+)\)(?:\r?\n|$)/.exec(text);
-              if (round) rounds.push(Number(round[1]));
+              if (round) {
+                rounds.push(Number(round[1]));
+                if (text.includes("<!-- browser repair -->")) browserRounds.add(Number(round[1]));
+              }
               if (!text.startsWith("## Validation: ")) continue;
               latest = text;
               // Unclear ones may only wait for a check that runs elsewhere: no repair changes that.
               const [, unmet, checks] = /^\d+ of \d+ requirements met, (\d+) not met, \d+ unclear\.(.*)$/m.exec(text) ?? [];
-              if (unmet) left.push(Number(unmet) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
+              if (unmet) left.push(Number(unmet) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1 + [...text.matchAll(/^\*\*T[1-9]\d*\*\* /gm)].length);
             }
             if (more.length < 100) break;
           }
@@ -68,27 +73,29 @@ steps:
           if (!latest?.includes(`<!-- validated ${head.sha} -->`)) throw Error("There is no finished validation of the newest commit. Validate it first.");
           if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
           const report = latest.split("<details>")[0].trim();
-          const findings = [...report.matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
+          const findings = [...report.matchAll(/^\*\*([RT][1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
           const checks = /^\d+ of \d+ requirements met, .*? Checks: (.*?)\. Docker tests: (.*?)\./m.exec(report);
           for (const check of checks?.[1].split(", ") ?? []) {
             const problem = /^(.*?) (failed|lost|skipped)$/.exec(check);
             if (problem) findings.push([problem[1], check]);
           }
           if (checks?.[2] === "failed") findings.push(["Docker tests", "Docker tests failed"]);
-          // As long as fewer points are left, the next round starts by itself. A person who starts one needs no question.
+          const browser = findings.some(([id]) => /^T[1-9]\d*$/.test(id));
+          const askAboutBrowser = browser && browserRounds.size >= browserRepairLimit;
+          // As long as fewer points are left, the next round starts by itself. A person who starts one needs no question, except about what agents failed to repair in the browser: a program can start one too.
           const stuck = round > 2 && left.length > 2 && left.at(-1) >= left.at(-2) && left.at(-2) >= left.at(-3);
-          const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
-          await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
+          const why = (askAboutBrowser ? "Two browser repair rounds are complete. Review the evidence before another attempt.\n" : "") + `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
+          await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}${browser ? "\n\n<!-- browser repair -->" : ""}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
             title, definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
-            report, findings, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, base: base.sha, round,
+            report, findings, branch: head.ref, head: head.sha, browser, question: askAboutBrowser || (Boolean(COMMIT) && (stuck || round > 6)), why, base: base.sha, round,
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
       '
   - id: go_on
     type: approval
     when: { steps.fetch.output.question: true }
-    message: "Pull request ${{ inputs.pull_request }}: the last fixes brought no progress, or there were six rounds already. Try round ${{ steps.fetch.output.round }}?"
+    message: "Pull request ${{ inputs.pull_request }}: the repair limit was reached. Try round ${{ steps.fetch.output.round }}?"
     show: [steps.fetch.output.why]
     interaction: { timeout: 24h, notify: [telegram] }
   # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its own change.
@@ -122,14 +129,28 @@ steps:
       set -eu
       npm install --loglevel error --prefix /tmp/bun bun@1.5.0
       /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
+  # The repairer sees a fault of the real pages as the reviewers did. Without a browser it can still repair the rest.
+  - id: browser
+    type: script
+    image: "node:24-trixie-slim"
+    when: { steps.fetch.output.browser: true }
+    timeout: 5m
+    continue_on_error: true
+    resources: { memory: 2g }
+    run: sh tests/try/prepare.sh
   - id: repair
     type: agent
     pick_from: building
     timeout: 2h
     knowledge: suggest
+    # Made by tests/try/prepare.sh, as in validate.yml.
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /workspace/.git/try-browser
+      LD_LIBRARY_PATH: "/workspace/.git/try-libs/usr/lib/x86_64-linux-gnu:/workspace/.git/try-libs/usr/lib/aarch64-linux-gnu"
+      FONTCONFIG_FILE: /workspace/.git/try-libs/fonts.conf
     prompt: |
       A pull request was checked against its definition and some points were not met. The change is `git diff pr-base pr-head`; /workspace is that change joined with today's main. Read CLAUDE.md and LAWS.md first.
-      Take every point under "Not met" and "Unclear", and every check that failed. Look in the code whether it is right.
+      Take every point under "Not met", "Browser faults" and "Unclear", and every check that failed. Reproduce browser faults with bun run try (see README.md; Chromium is ready if the step "browser" worked), then add a test that fails before the repair. Look in the code whether it is right.
       - If it is right, fix the cause, with a test that fails without the fix. If only a test was missing, add it and see it fail once with the protection removed.
       - A validation names one place, not every place. Look for the same fault in the rest of the change and fix it there too. Then follow what you repaired from start to end as it really runs, not only as its tests run it, and fix what would stop it there.
       - If it isn't a fault, because the definition, plan/PLAN.md or plan/CONTRACTS.md decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.

@@ -1,9 +1,10 @@
 import { join } from "node:path";
-import { type AttemptState, id, pipelineText, type RunState } from "@runvo/core";
+import { type AttemptState, type ExecutionId, id, pipelineText, type RunState } from "@runvo/core";
+import { serveMaintenance } from "../../apps/server/src/update";
 import { serve } from "../../apps/server/src/web";
 import { makeServices } from "../../packages/services/src";
 import { activityId } from "../../packages/services/src/agents/line";
-import { fakeBackend, fakeChatAgents, fakeClock, fakeFiles, fakeLogs, fakeStore } from "../fakes/src";
+import { fakeAgent, fakeBackend, fakeChatAgents, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore, fakeVault } from "../fakes/src";
 import { conversation } from "./conversation";
 
 export const now = Date.UTC(2026, 11, 29, 12);
@@ -30,27 +31,98 @@ steps:
     message: Publish the corrected elevation chart?
 `;
 
+// Already fetched and approved, so that a person can start a run.
+const images = { "oven/bun:1": { digest: `oven/bun@sha256:${"a".repeat(64)}` } };
 const about = { build: { version: "1.0.0" }, schema: 1, bun: "1.0.8", sqlite: "1.0.9", system: "Linux 1.0.0", processor: "x64", updatedAt: now };
 
 async function start(pages: string) {
   const clock = fakeClock(now);
   const store = fakeStore();
   const files = fakeFiles();
-  const backend = fakeBackend();
-  const services = makeServices({ store, files, backend, logs: fakeLogs(), agents: fakeChatAgents, clock, about });
-  const address = "http://localhost";
-  const server = await serve({ services, store, files, pages, clock, backend }, { listener: "local", address, hostname: "127.0.0.1", port: 0 });
-  const origin = `http://127.0.0.1:${server.port}`;
-  return { clock, store, files, services, address, server, origin };
+  const runner = fakeBackend();
+  const logins = fakeLogins(runner, clock);
+  const backend = new Proxy(runner, { get: (target, name) => Reflect.get(logins.requests, name) ?? Reflect.get(target, name) });
+  const cli = fakeAgent(runner, () => ({ says: "I checked the stand-in trail notes.", calls: ["Read the trail notes"] }));
+  const logs = fakeLogs();
+  const vault = fakeVault();
+  const makeProgram = () => makeServices({ store, files, backend, logs, agents: fakeChatAgents, clock, about, vault });
+  let services = makeProgram();
+  const hostname = "127.0.0.1";
+  const reserved = Bun.serve({ hostname, port: 0, fetch: () => new Response(null) });
+  const port = reserved.port;
+  await reserved.stop(true);
+  if (!port) throw new Error("No browser port.");
+  const origin = `http://${hostname}:${port}`;
+  const address = origin;
+  const listen = () => serve({ services, store, files, pages, clock, backend }, { listener: "local", address, hostname, port });
+  let current = await listen();
+  let work: ReturnType<typeof services.runs.work> | undefined;
+  let working = false;
+  async function beginWork() {
+    await services.runs.reconcile();
+    work = services.runs.work();
+  }
+  // What is saved and the runner outlive the server, as they do after an update or a crash.
+  const server = {
+    port,
+    async stop() {
+      current.stop();
+      await work?.stop();
+      work = undefined;
+    },
+    async start() {
+      services = makeProgram();
+      current = await listen();
+      if (working) await beginWork();
+    },
+    async showUpdate(observe: () => Promise<void>) {
+      await server.stop();
+      const maintenance = serveMaintenance({ port, hostname });
+      try {
+        await observe();
+      } finally {
+        await maintenance.stop(true);
+        await server.start();
+      }
+    },
+  };
+  async function runStandIns() {
+    const saved = store.read((tx) => tx.table("logins").find());
+    for (const login of saved) {
+      if (login.folder) logins.current.set(login.id, login.folder);
+      if (login.models) logins.models.set(login.agent, JSON.stringify(login.models));
+    }
+    working = true;
+    await beginWork();
+    const scripts = new Set<ExecutionId>();
+    const tick = setInterval(() => {
+      clock.pass(250);
+      cli.goOn();
+      for (const { spec, facts } of runner.executions.values()) {
+        if (spec.kind === "script" && facts.state === "running" && scripts.has(spec.execution)) {
+          runner.say(spec.execution, "The stand-in step ran.");
+          runner.end(spec.execution, { success: true, output: "Stand-in result" });
+        } else if (spec.kind === "script" && facts.state === "running") scripts.add(spec.execution);
+      }
+    }, 250);
+    return async () => {
+      clearInterval(tick);
+      working = false;
+      await work?.stop();
+      work = undefined;
+    };
+  }
+  return { clock, store, files, setUpCode: () => services.people.setUpCode(), address, server, origin, runStandIns };
 }
 
 export const worldForFirstUse = start;
 
-export async function world(pages: string) {
-  const { clock, store, files, services, address, server, origin } = await start(pages);
+export async function world(pages: string, size?: "day" | "much") {
+  const much = size === "much";
+  const { clock, store, files, setUpCode, address, server, origin, runStandIns } = await start(pages);
   const next = <T extends string>() => id<T>().parse(clock.newId());
   try {
-    const code = services.people.setUpCode();
+    const code = setUpCode();
     const password = clock.secret();
     const call = (action: string, input: unknown) =>
       fetch(`${origin}/api/${action}`, {
@@ -90,9 +162,22 @@ export async function world(pages: string) {
       tx.table("projects").add({ id: empty, name: "Rain Gauge Archive", createdBy: by, createdAt: now });
       tx.table("projects").add({ id: project, name: projectName, createdBy: by, createdAt: now });
       tx.table("pipelines").add({ id: pipeline, project, name: pipelineName, on: true, version: 1 });
-      tx.table("pipeline_versions").add({ id: `${pipeline}/1`, pipeline, version: 1, yaml, compiled: compiled.value, images: {}, by, at: now });
+      tx.table("pipeline_versions").add({ id: `${pipeline}/1`, pipeline, version: 1, yaml, compiled: compiled.value, images, by, at: now });
       tx.table("pipelines").add({ id: indexPipeline, project, name: indexName, on: false, version: 1 });
-      tx.table("pipeline_versions").add({ id: `${indexPipeline}/1`, pipeline: indexPipeline, version: 1, yaml: indexYaml, compiled: indexed.value, images: {}, by, at: now });
+      tx.table("pipeline_versions").add({ id: `${indexPipeline}/1`, pipeline: indexPipeline, version: 1, yaml: indexYaml, compiled: indexed.value, images, by, at: now });
+      if (much) {
+        for (let number = 2; number < 200; number++) {
+          const extra = next<"pipeline">();
+          const name = `${number} ${"دليل المسار ".repeat(10)}`.slice(0, 96);
+          const extraYaml = yaml.replace(pipelineName, name);
+          const definition = pipelineText.read(extraYaml);
+          if (!definition.ok) throw new Error("Could not read the large world pipeline.");
+          const extraCompiled = pipelineText.compile(definition.value);
+          if (!extraCompiled.ok) throw new Error("Could not compile the large world pipeline.");
+          tx.table("pipelines").add({ id: extra, project, name, on: true, version: 1 });
+          tx.table("pipeline_versions").add({ id: `${extra}/1`, pipeline: extra, version: 1, yaml: extraYaml, compiled: extraCompiled.value, images, by, at: now });
+        }
+      }
       const addRun = (state: RunState, age: number, check: AttemptState, publish: AttemptState, edition: string) => {
         const run = next<"run">();
         const collect = next<"attempt">();
@@ -101,7 +186,7 @@ export async function world(pages: string) {
         const execution = next<"execution">();
         const begin = now - age;
         const reason = check === "failed" ? "The elevation chart was missing a caption. Add one before printing the guide." : undefined;
-        const end = reason ? begin + 50_000 : undefined;
+        const end = reason || state === "succeeded" ? begin + 50_000 : undefined;
         const message = { message: approval, shown: [{ name: "Print notes", value: "The chart now uses metres and includes a text description." }] };
         tx.table("runs").add({
           id: run,
@@ -135,6 +220,7 @@ export async function world(pages: string) {
       const waiting = addRun("waiting", 100_000, "succeeded", "waiting_input", "Winter field guide");
       const running = addRun("running", 44_000, "running", "pending", "Large print edition");
       addRun("running", 24_000, "running", "pending", "Pocket edition without the route photographs");
+      if (much) for (let number = 4; number < 5000; number++) addRun("succeeded", 400_000 + number, "succeeded", "succeeded", `Proof ${number}`);
       tx.table("activities").add({
         id: activityId(running.attempt, 0),
         key: "route-labels",
@@ -195,6 +281,11 @@ export async function world(pages: string) {
         models: [
           { id: "offered", name: "Claude Opus 5.6", efforts: ["low", "medium", "deep"], default: true },
           { id: "sonnet", name: "Claude Sonnet 5.6", efforts: ["low", "medium"] },
+          ...Array.from({ length: much ? 38 : size ? 8 : 0 }, (_, index) => ({
+            id: `trail-${index + 1}`,
+            name: much && index === 0 ? "دليل المسار ".repeat(20).slice(0, 200) : `Trail model ${index + 1}`,
+            efforts: ["low", "deep"],
+          })),
         ],
         modelsAt: now,
         usage: { at: now, windows: [{ name: "Week", counts: "all", used: 45, resetsAt: now + 86_400_000 }] },
@@ -208,13 +299,49 @@ export async function world(pages: string) {
         modelsAt: now,
         models: [{ id: "codex-example", name: "Codex", default: true }],
       });
+      // Steps have a sign-in of their own.
+      tx.table("logins").add({
+        id: next<"login">(),
+        agent: "codex",
+        folder: "codex",
+        account: "owner@example.com",
+        modelsAt: now,
+        models: [{ id: "codex-example", name: "Codex", default: true }],
+      });
       tx.table("settings").add({ id: "chat_preferences", value: { '["claude","offered"]': { favorite: true, effort: "deep" } } });
       tx.table("settings").add({ id: "main_agent", value: { agent: "claude", model: "offered", effort: "deep" } });
-      const talk = conversation(now).map((message) => ({ ...message, id: clock.newId() }));
+      if (much) {
+        tx.table("asks").add({
+          id: next<"ask">(),
+          run: running.run,
+          attempt: running.attempt,
+          step: "check-guide",
+          project,
+          kind: "work_limit",
+          title: "Work limit reached",
+          text: "The trail guide check reached its work limit.",
+          state: "open",
+          mayAnswer: [owner],
+          basis: "1",
+        });
+      }
+      const supplied = conversation(now);
+      if (much) {
+        while (supplied.length < 2000) {
+          const number = supplied.length + 1;
+          supplied.push({
+            at: now,
+            state: "answered",
+            text: `رسالة عن دليل المسار ${number}`,
+            answer: number === 2000 ? "Trail notes. ".repeat(80_000).slice(0, 1_000_000) : `Orchard notes ${number}`,
+          });
+        }
+      }
+      const talk = supplied.map((message) => ({ ...message, id: clock.newId() }));
       tx.table("conversations").add({
         id: chat,
         request: "pictures",
-        title: "Distances in the winter guide",
+        title: much ? "دليل المسار ".repeat(20).slice(0, 200) : "Distances in the winter guide",
         at: now,
         box: {
           id: execution,
@@ -383,7 +510,7 @@ export async function world(pages: string) {
           }
         });
     };
-    return { server, origin, cookie, project, empty, pipeline, asked, approved, knowledge, idea, missing, terminal, clearInbox, ...runs };
+    return { server, origin, clock, store, runStandIns, cookie, project, empty, pipeline, asked, approved, knowledge, idea, missing, terminal, clearInbox, ...runs };
   } catch (error) {
     server.stop();
     throw error;

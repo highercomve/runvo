@@ -254,6 +254,7 @@ __INSTALL__
       git --literal-pathspecs diff --exit-code --stat pr-base pr-head -- __PROTECTED_SHELL__
   # Again, because the target branch may have moved since the pull request was built.
 __CHECKS__
+__BROWSER_TRY__
   - id: verdict
     type: script
     timeout: 35m
@@ -276,6 +277,7 @@ __CHECKS__
       SECOND: "${{ steps.second.output }}"
       SETTLED: "${{ steps.settle.output }}"
       CHECKS: __CHECK_STATUS__
+      BROWSER: "__BROWSER_RESULT__"
     run: |
       set -eu
       __LOGIN__
@@ -286,6 +288,13 @@ __CHECKS__
         const settled = read(SETTLED);
         // Agents wrote these texts: they may neither call a person nor break the table.
         const clean = (text) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/\|/g, "\\|").replace(/\s+/g, " ").slice(0, 700);
+        const browser = (() => { try { return JSON.parse(process.env.BROWSER); } catch { return undefined; } })();
+        const tried = browser && [
+          "### Tried in the app",
+          "| Tried by | What | Result | Pictures |",
+          "| --- | --- | --- | --- |",
+          `| Playwright, phone and desktop | ${clean(browser.did.join("; then ") || "Could not begin")} | ${browser.fine ? "Fine" : "Broken"} | ${clean(browser.pictures.join(", ") || "None")} in the browser step of run ${process.env.RUNVO_RUN_ID} |`,
+        ].join("\n");
         let docker = "not run";
         const words = () => ({ met: "yes", not_met: "**NO**", external_check: `by an external check (${docker})`, unclear: "unclear" });
         const proved = ({ verdict }) => verdict === "met" || (verdict === "external_check" && docker === "passed");
@@ -340,6 +349,8 @@ __CHECKS__
             // The fixer only accepts a report about the current commit.
             `<!-- validated ${HEAD} -->`,
             `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}. Commit status: ${docker}.`,
+            tried,
+            browser?.faults.length && `### Browser faults\n${browser.faults.slice(0, 20).map((fault, index) => `**T${index + 1}** ${clean(fault)}`).join("\n")}`,
             of("not_met").length && `### Not met\n${detail(of("not_met"))}`,
             of("unclear").length && `### Unclear\n${detail(of("unclear"))}`,
             later.length && `### For later\n${later.join("\n")}`,

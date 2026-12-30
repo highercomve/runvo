@@ -820,3 +820,28 @@ test("an install whose publication reply was lost becomes reusable only with its
   const file = world.facts(run).attempts.at(-1)?.files;
   expect(file && world.store.read((tx) => tx.table("generations").get(file)?.layer)).toBe(reusable()[0]?.id);
 });
+
+test("a later script can require evidence from artifacts saved by earlier steps", async () => {
+  const yaml = pipeline(script("one"), script("verify", '    workspace: none\n    env: { RUNVO_ARTIFACT_STEPS: "one" }\n'));
+  let taking: ExecutionId | undefined;
+  // A tester takes many pictures, and none may be missing without a word.
+  const names = Array.from({ length: 130 }, (_, index) => `picture-${index}.png`);
+  const fileId = (index: number) => id<"file">().parse(`00000000-0000-7000-8000-${String(index).padStart(12, "0")}`);
+  const { world, until, run } = await start(yaml, undefined, (runner) => {
+    const artifact = withArtifact(["all ", "good"], 8)(runner);
+    return {
+      ...artifact,
+      collect(execution) {
+        taking ??= execution;
+        if (taking !== execution) return runner.collect(execution);
+        return artifact.collect(execution).then((found) => (found.ok ? ok({ ...found.value, artifacts: names.map((name, index) => ({ id: fileId(index), name, size: 8 })) }) : found));
+      },
+    };
+  });
+  await until("succeeded");
+  const env = world.launched("verify")[0]?.spec.env;
+  expect(env?.RUNVO_RUN_ID).toBe(run);
+  const files: { step: string; name: string }[] = JSON.parse(env?.RUNVO_RUN_ARTIFACTS ?? "[]");
+  expect(files.map(({ name }) => name).toSorted()).toEqual(names.toSorted());
+  expect(new Set(files.map(({ step }) => step))).toEqual(new Set(["one"]));
+});

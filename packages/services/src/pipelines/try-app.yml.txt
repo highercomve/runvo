@@ -1,0 +1,82 @@
+  # The app starts in Playwright's image, which has Node and npm. The start command installs whatever else it needs.
+  - id: browser-proof
+    type: script
+    image: "mcr.microsoft.com/playwright:v1.66.1-noble"
+    timeout: 20m
+    continue_on_error: true
+    env:
+      START: "${{ inputs.start }}"
+      ADDRESS: "${{ inputs.address }}"
+      WALK: "${{ steps.browser-walk.output }}"
+    run: |
+      set -eu
+      work=$(mktemp -d)
+      npm install --loglevel error --prefix "$work" playwright@1.66.1
+      (sh -ec "$START" || echo "$?" > "$work/ended") &
+      app=$!
+      trap 'kill "$app" 2>/dev/null || true; rm -rf "$work"' EXIT
+      cat > "$work/walk.cjs" <<'NODE'
+      const { chromium } = require("playwright");
+      const { existsSync, readFileSync, writeFileSync } = require("node:fs");
+      const { join } = require("node:path");
+      const { ADDRESS, WALK, RUNVO_ARTIFACTS, RUNVO_OUTPUT } = process.env;
+      const faults = [];
+      const pictures = [];
+      let did = [];
+      const describe = ({ path, button, expect }) => [path && "open " + path, button && "click \"" + button + "\"", "expect \"" + expect + "\""].filter(Boolean).join(", ");
+      (async () => {
+        const address = new URL(ADDRESS);
+        if (!["localhost", "127.0.0.1", "[::1]"].includes(address.hostname) || !["http:", "https:"].includes(address.protocol) || address.username || address.password) {
+          throw Error("Enter the app address on localhost inside the step.");
+        }
+        const actions = JSON.parse(WALK).actions;
+        if (!Array.isArray(actions) || !actions.length || actions.length > 6) throw Error("The browser walk needs one to six actions.");
+        did = actions.map(describe);
+        // Long enough to install and build the app first.
+        const end = Date.now() + 8 * 60_000;
+        for (;;) {
+          if (await fetch(address, { redirect: "manual", signal: AbortSignal.timeout(1500) }).then(response => response.status < 500, () => false)) break;
+          if (existsSync(join(__dirname, "ended"))) throw Error("The command that starts the app failed with " + readFileSync(join(__dirname, "ended"), "utf8").trim() + ". See the log of this step.");
+          if (Date.now() >= end) throw Error("The app did not answer at its address within 8 minutes.");
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        const browser = await chromium.launch();
+        try {
+          for (const width of [390, 1280]) {
+            const context = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: "block" });
+            await context.route("**/*", route => new URL(route.request().url()).origin === address.origin ? route.continue() : route.abort());
+            await context.routeWebSocket("**/*", route => new URL(route.url()).host === address.host ? route.connectToServer() : route.close());
+            const page = await context.newPage();
+            page.setDefaultTimeout(5000);
+            page.on("pageerror", error => faults.push(width + "px: " + error.message));
+            await page.goto(address.href, { timeout: 10_000 });
+            for (const [index, action] of actions.entries()) {
+              try {
+                if (action.path) {
+                  const next = new URL(action.path, address);
+                  if (next.origin !== address.origin) throw Error("Choose a path within the app.");
+                  const response = await page.goto(next.href, { timeout: 10_000 });
+                  if (!response?.ok()) throw Error("The page returned HTTP " + response?.status());
+                }
+                if (action.button) await page.getByRole("button", { name: action.button, exact: true }).click();
+                await page.getByText(action.expect, { exact: false }).first().waitFor();
+                if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw Error("The page overflows horizontally.");
+              } catch (error) {
+                faults.push(width + "px, action " + (index + 1) + " (" + did.slice(0, index + 1).join("; then ") + "): " + error.message.split("\n")[0]);
+              }
+              const picture = width + "-" + (index + 1) + ".png";
+              await page.screenshot({ path: join(RUNVO_ARTIFACTS, picture), timeout: 5000 });
+              pictures.push(picture);
+            }
+            await context.close();
+          }
+        } finally {
+          await browser.close();
+        }
+      })().catch(error => { faults.push(error.message); }).then(() => {
+        // Also what stopped the walk is an answer that somebody must read.
+        writeFileSync(RUNVO_OUTPUT, JSON.stringify({ fine: faults.length === 0, faults, did, pictures }));
+        console.log(faults.join("\n") || "The browser walk passed.");
+      });
+      NODE
+      node "$work/walk.cjs"
