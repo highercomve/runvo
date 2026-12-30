@@ -1,8 +1,9 @@
 import { test } from "bun:test";
 import { equal, match, ok } from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { brokenCopy } from "./broken";
 
 type BrokenCase = {
   target: "runs" | "queue";
@@ -123,22 +124,11 @@ const brokenP1: BrokenCase[] = [
 
 test("each P1 broken copy is caught by group or queue replay", async () => {
   const dir = await mkdtemp(join(tmpdir(), "runvo-broken-p1-"));
-  const sourceDir = resolve(import.meta.dir, "../../packages/core/src");
-  const runsOriginal = await readFile(join(sourceDir, "runs/index.ts"), "utf8");
-  const queueOriginal = await readFile(join(sourceDir, "queue/index.ts"), "utf8");
   try {
     for (let start = 0; start < brokenP1.length; start += 4) {
       const results = await Promise.allSettled(
         brokenP1.slice(start, start + 4).map(async (broken, offset) => {
-          const original = broken.target === "runs" ? runsOriginal : queueOriginal;
-          equal(original.split(broken.before).length, 2, broken.law);
-          const file = join(dir, `broken-p1-${start + offset}.ts`);
-          const source = original
-            .replace(broken.before, broken.after)
-            .replace('"../agents"', JSON.stringify(join(sourceDir, "agents/index.ts")))
-            .replace('"../pipeline"', JSON.stringify(join(sourceDir, "pipeline/index.ts")))
-            .replace('"../types"', JSON.stringify(join(sourceDir, "types/index.ts")));
-          await writeFile(file, source);
+          const file = await brokenCopy(broken.target, join(dir, `broken-p1-${start + offset}`), broken);
           const env = broken.target === "runs" ? { RUNVO_BROKEN_RULES: file } : { RUNVO_BROKEN_QUEUE: file };
           const child = Bun.spawn([process.execPath, "test", join(import.meta.dir, `${broken.test}.test.ts`), "--test-name-pattern", broken.matches], {
             env,
