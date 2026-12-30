@@ -433,7 +433,7 @@ test("the ordinary repository check creates a run linked to the idea only when i
   });
 });
 
-test("a new manual checkout closes the old approval before the new run exists", async () => {
+test("a newer start replaces the older run once it is accepted, and one that is refused leaves it alone", async () => {
   const yaml =
     'version: 1\nname: Review\nworkspace: { connection: public, repo: "' +
     REPO +
@@ -458,12 +458,29 @@ test("a new manual checkout closes the old approval before the new run exists", 
   program.dead = true;
   expect(await world.now("second")).toMatchObject({ value: { checking: "page:second" } });
   expect(world.runs()).toHaveLength(1);
-  expect(await world.services.runs["run.get"](who, { id: first }, request("replaced"))).toMatchObject({
-    value: { state: "stopped", replacedByStart: true },
-  });
+  const older = async (name: string) => {
+    const answer = await world.services.runs["run.get"](who, { id: first }, request(name));
+    if (!answer.ok) throw Error("The older run is missing.");
+    return { state: answer.value.state, replaced: answer.value.replacedByStart };
+  };
+  // The question stays while the newer start is checked. Whoever acts on its answer sees that it no longer counts.
+  expect(await older("checking")).toEqual({ state: "waiting", replaced: true });
+  const trust = (repos: string[]) =>
+    world.store.change((tx) => {
+      const row = tx.table("settings").get(`trusted_repos:${world.project}`);
+      if (!row) throw Error("The trusted repositories are missing.");
+      tx.table("settings").replace(row, { ...row, value: repos });
+    });
+  trust([]);
+  await drainChecks(world, world.services, "page:second");
+  expect(await world.get("page:second")).toMatchObject({ value: { state: "refused" } });
+  expect(await older("refused")).toEqual({ state: "waiting", replaced: undefined });
+  trust([REPO]);
+  await world.now("fourth");
   await world.now("third");
   await drainChecks(world, world.services, "page:third");
-  await drainChecks(world, world.services, "page:second");
-  expect(await world.get("page:second")).toMatchObject({ value: { state: "refused", problem: "A newer start replaced this request." } });
+  await drainChecks(world, world.services, "page:fourth");
+  expect(await world.get("page:fourth")).toMatchObject({ value: { state: "refused", problem: "A newer start replaced this request." } });
   expect(await world.get("page:third")).toMatchObject({ value: { state: "started" } });
+  expect(await older("replaced")).toEqual({ state: "stopped", replaced: true });
 });

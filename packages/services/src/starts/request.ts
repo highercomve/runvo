@@ -1,7 +1,7 @@
 import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type RequestId, type Result, type RunId, refuse, trustRules, type Value } from "@runvo/core";
 import type { Clock, Row, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
-import { latestCheckedStart, queueKeyOf, queueLine, queueStops } from "../queue";
+import { latestCheckedStart, queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { checkTools } from "../tools";
@@ -134,10 +134,6 @@ export function startRun(
         const earlier = settings.get(marker.id);
         if (earlier) settings.replace(earlier, marker);
         else settings.add(marker);
-        for (const id of queueStops(tx, key.value)) {
-          const run = tx.table("runs").get(id);
-          if (run) runs.apply(tx, id, { is: "tap", button: "stop_run", by: { service: "app", id: "concurrency" }, basis: run.facts.basis });
-        }
       }
     }
     keep({

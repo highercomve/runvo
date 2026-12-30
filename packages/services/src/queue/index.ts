@@ -6,6 +6,13 @@ import { titleOf } from "../runs/view";
 
 export const latestCheckedStart = (key: string) => `latest_checked_start:${key}`;
 
+/** The start by a person that came after this one with the same key. One that was refused or skipped replaces nothing. */
+export function newerStart(tx: ReadTx, key: string, startKey: string) {
+  const latest = tx.table("settings").get(latestCheckedStart(key))?.value;
+  const start = typeof latest === "string" && latest !== startKey ? tx.table("start_requests").get(latest) : undefined;
+  return start && start.state !== "refused" && start.state !== "skipped" ? start : undefined;
+}
+
 /** Computes the concurrency key scoped to one pipeline (not its version), if declared. */
 export function queueKeyOf(pipeline: PipelineId, compiled: Compiled, inputs: Record<string, Value>): Result<string | undefined> {
   const key = compiled.pipeline.concurrency?.key;
